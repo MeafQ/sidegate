@@ -24,12 +24,12 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/sidegate/api/state
 
 1. **Connect UniFi:** Create a UniFi Network API key in UniFi (**Settings → Control Plane → Integrations**), then paste it into sidegate's **Settings** and click **Save**.
 2. **Add a source:** In the sidebar, click **Add → Source** and paste an HTTPS subscription URL or server list (share links, Xray, sing-box, Clash, or SIP008).
-3. **Create a VPN Client:** On the **Dashboard**, click **Add**, give the slot a name, choose an Exit (such as your source or a group), and click **Create**. sidegate creates a matching VPN Client in UniFi.
+3. **Create a VPN Client:** On the **Dashboard**, click **Add VPN Client**, give the slot a name, choose an Exit (such as **All servers**, a source, or a group), and click **Create**. sidegate creates a matching VPN Client in UniFi.
 4. **Route a device:** In UniFi Network's **Policy Table**, route a test device through that VPN Client.
 5. **Confirm:** Check the device's public IPv4 address to confirm traffic exits through your proxy.
 
 ![Source view showing expiry, data remaining, 7-day failover history, and servers](img/source.png)
 
-An Exit can be a source, a custom server group (**Add → Group**), a single server, **Direct**, or **Block**. Single-server exits never fail over. **Events** logs the last 200 switches and their probe checks.
+An Exit can be **All servers** (across two or more sources), a source, a custom server group (**Add → Group**), a single server, **Direct**, or **Block**. Single-server exits never fail over. Click a VPN Client's **Split routing** bar to route domains or IPv4 CIDRs from **Rule lists** through a separate exit. **Events** logs the last 200 switches and their probe checks.
 
 ![Events timeline with a failover expanded to show probe checks](img/events.png)

@@ -2,7 +2,7 @@
 
 `sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It turns proxy subscriptions and server lists into standard UniFi WireGuard VPN Clients, keeping routing inside UniFi's Policy Table while Xray carries traffic and the daemon handles health checks, failover, analytics, and the embedded web UI.
 
-A **slot** maps 1-to-1 to a UniFi VPN Client. Its **Exit** chooses where traffic goes: a server, a group, a source, **Direct** (WAN), or **Block**.
+A **slot** maps 1-to-1 to a UniFi VPN Client. Its default **Exit** — plus optional ordered per-slot split-route rules — chooses where traffic goes: a server, a group, a source, **All servers**, **Direct** (WAN), or **Block**.
 
 ## Data path
 
@@ -22,7 +22,7 @@ UniFi Policy Table
 - **Traffic interception.** `sidegate-*` iptables chains mark `pxaN` traffic as `NOTRACK` and forward TCP/UDP to Xray via `TPROXY`. UDP 443 is dropped so QUIC clients fall back cleanly to TCP.
 - **Leak prevention.** An `iif pxaN unreachable` policy rule catches any packet not intercepted by `TPROXY`, so an iptables flush fails closed instead of leaking to WAN.
 - **Return traffic.** Xray replies directly to the VPN Client's tunnel IP; UniFi's standard masquerade rule handles return routing to LAN clients.
-- **Xray routing.** Each slot gets dedicated TCP/UDP inbounds and a balancer locked to its active server. **Direct** and **Block** route to Xray's `freedom` (blocking private/loopback targets) and `blackhole` outbounds so the tunnel stays up.
+- **Xray routing.** Each slot gets dedicated TCP/UDP inbounds, per-rule balancers evaluated top to bottom (matching TLS/HTTP hostnames on TCP and IPv4 CIDRs on TCP/UDP with `routeOnly` sniffing), and a default balancer locked to its active server. **Direct** and **Block** route to Xray's `freedom` (blocking private/loopback targets) and `blackhole` outbounds so the tunnel stays up.
 - **Scope.** IPv4 only.
 
 ## Fail-closed gates
@@ -32,18 +32,19 @@ A slot's **gate** is its `pxaN` interface (`UP` = open, `DOWN` = closed). The co
 - **Before opening:** The Worker rewrites Xray's routing rules from the current plan (with exponential backoff on repeated failure), reads back inbounds, rules, balancers, and route tests (`TestRoute` for TCP/UDP), verifies kernel links/rules/chains, and re-checks Xray under a gate lock immediately before bringing `pxaN` up.
 - **While open:** Every reconciliation pass re-verifies state. Any failed check closes the affected gate; if state cannot be read for 30 s, all gates close.
 - **If Xray crashes:** `sidegate-core.service` runs `sidegated close-gates` via `ExecStopPost`, immediately taking all `pxaN` links down even if `sidegated` is stopped or hung.
-- **When all servers fail:** The gate closes, UniFi marks the VPN Client disconnected, and UniFi's own kill switch or fallback applies.
+- **When exits fail:** If an individual split-route rule's exit goes offline, its balancer switches to `blackhole` so matching traffic blocks instead of falling through while healthy routes remain open. When all exits on a slot fail, the gate closes, UniFi marks the VPN Client disconnected, and UniFi's own kill switch or fallback applies.
 - **At boot:** No `pxaN` interface exists until verified, so all slots start fail-closed.
 
-Server switches are hitless: add new outbound → switch balancer override → remove old outbound. Because Xray runs in its own systemd unit, restarting `sidegated` keeps active flows alive (without failover until the daemon returns and adopts the running core).
+Server switches are hitless: add new outbound → switch balancer override → remove old outbound, leaving unrelated slots and split-route rules untouched. Because Xray runs in its own systemd unit, restarting `sidegated` keeps active flows alive (without failover until the daemon returns and adopts the running core).
 
 ## Package layout
 
 | Package | Responsibility |
 |---|---|
 | `cmd/sidegated` | CLI entry points: `serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall` |
-| `internal/domain` | Validated domain types (servers, groups, sources, slots, selections) |
+| `internal/domain` | Validated domain types (servers, groups, sources, slots, rule lists, selections) |
 | `internal/catalogue` | Subscription fetching (HTTPS-only with SSRF guards), feed parsing, and server lineage matching across renames |
+| `internal/rulelist` | Manual and remote rule list parsing, SSRF-safe fetching, caching, and Xray rule compilation |
 | `internal/runtime` | The single Worker actor managing Xray, WireGuard links, `iptables`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client (manages only sidegate-owned VPN Clients; reads routes to guard deletions) |
 | `internal/metrics` | `metrics.db` storage: batched samples, rollups, retention |
@@ -55,7 +56,7 @@ A UniFi VPN Client's `_id` is preserved for the lifetime of its slot so Policy T
 
 ## Selection and failover
 
-The daemon makes all routing decisions (Xray's built-in observatory is disabled). A group or source maintains one shared selection for every slot assigned to it.
+The daemon makes all routing decisions (Xray's built-in observatory is disabled). A group, a source, or the built-in **All servers** pool maintains one shared selection for every slot or split rule assigned to it.
 
 - **Active checks & probe window:** Serving servers get a heartbeat every 60 s (10 s when suspect) and a UDP check every 5 min. Unprobed servers use a higher discovery budget (120/min) before settling into steady-state checks (24/min) and failure backoff from 1 min up to 6 h. All probes run through a dedicated loopback Xray inbound, and large pools rotate through a bounded working window of 48 probe routes (plus serving, handover, campaign, and manual-test pins) so Xray never mounts hundreds of idle outbounds at once.
 - **Passive signals:** Stalled TCP sockets, retransmits, uplink-without-downlink, and Xray dial warnings trigger confirmation probes — they never switch traffic unilaterally.

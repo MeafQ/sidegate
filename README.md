@@ -9,9 +9,9 @@
 ## How it works
 
 - **Native UniFi routing.** Exits appear as standard WireGuard VPN Clients — route devices, VLANs, apps, or domains in UniFi's Policy Table without a second routing stack.
-- **Up to 8 simultaneous exits.** Run independent tunnels side by side (for example: Europe auto-balanced for daily traffic, US for streaming, a pinned server, or a `Block` kill-switch).
-- **Unpacked configs, custom groups.** Parses share links, Xray JSON, sing-box, Clash, and SIP008 feeds into individual, deduplicated servers — stripping provider routing and DNS rules so you can build your own rule-based or hand-picked groups across multiple subscriptions.
-- **Daemon-driven failover.** Ranks servers by latency, jitter, and stability using active TCP/UDP checks, passive TCP stall detection, and WAN outage tracking — replacing Xray's built-in observatory with two-round failover confirmation, fast recovery from slow picks, and manual server overrides.
+- **Up to 8 simultaneous exits with split routing.** Run independent tunnels side by side, and attach ordered domain or IPv4 CIDR **rule lists** (manual or auto-refreshing remote URLs) to send matching traffic to a different exit, **Direct**, or **Block**. Offline rule exits fail closed without dropping healthy routes on the same VPN Client.
+- **Unpacked configs, custom groups.** Parses share links, Xray JSON, sing-box, Clash, and SIP008 feeds into individual, deduplicated servers — stripping provider routing and DNS rules so you can build rule-based or hand-picked groups, or use the built-in **All servers** exit across multiple subscriptions.
+- **Daemon-driven failover.** Ranks servers by latency, jitter, and 7-day stability using active TCP/UDP checks, passive TCP stall detection, and WAN outage tracking — replacing Xray's built-in observatory with two-round failover confirmation, fast recovery from slow picks, and manual server overrides.
 - **Modern Xray protocols.** Supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, and HTTP — including Reality (with `mldsa65Verify`), XHTTP, ECH, VLESS encryption, TCP fragmentation, and Xray v26 `finalmask` / Salamander.
 
 ## Install
