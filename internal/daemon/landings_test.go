@@ -91,6 +91,7 @@ func TestALandingThatFailsToCommitIsOwedAfterARestart(t *testing.T) {
 }
 
 func TestTrimBoundsLandingsAndSwitches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := newRig(t, t.TempDir())
 	electA(t, r)

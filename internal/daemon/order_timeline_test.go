@@ -54,6 +54,7 @@ func (l *timeline) seenDays(id domain.LineageID) float64 {
 // record, too dear to win a comparison. Each comparison it passes credits it with the half hour since
 // its last, so it pays the incident down without serving, and three wins in a row take it back.
 func TestAFormerlyBestServerEarnsItsWayBackThroughComparisons(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 60, "b": 100})
 	if to := l.failOver(); to != "b" {
 		t.Fatalf("a's failure moved the group to %s", to)
@@ -96,6 +97,7 @@ func TestAFormerlyBestServerEarnsItsWayBackThroughComparisons(t *testing.T) {
 // x dies, and b and c both pass both failure rounds. c answers faster, but its incident ranks it below
 // b, and the better ranked rival takes over.
 func TestAFailoverTieGoesToTheBetterRankedRival(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"x": 10, "b": 50, "c": 30})
 	now := l.now()
 	flaky, _ := introduced(now, 30).charged(now.Add(-30 * time.Hour))
@@ -115,6 +117,7 @@ func TestAFailoverTieGoesToTheBetterRankedRival(t *testing.T) {
 // and new, met ten minutes ago. By the plan's formula long counts its 100 ms Ping at about 110%, and
 // new pays the unknown price of 125%, so new takes over only below about 88 ms.
 func TestAFailoverWeighsANeverUsedServerAgainstALongRecordWithOneIncident(t *testing.T) {
+	t.Parallel()
 	decayed := func(days float64) float64 { return math.Exp2(-days / 7) }
 	seen := 7 / math.Ln2 * (1 - decayed(21))
 	longShare := 1 + (decayed(3)+0.25)/(seen+1)
@@ -140,6 +143,7 @@ func TestAFailoverWeighsANeverUsedServerAgainstALongRecordWithOneIncident(t *tes
 // far and near have the same history: two hours seen working and one incident. Each pays the same
 // share of its own Ping, so near stays ahead of far by their Pings alone and takes over when x dies.
 func TestAFarAndANearServerWithTheSameHistoryKeepTheirPlacesInAFailover(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"x": 10, "far": 250, "near": 40})
 	now := l.now()
 	history := observed(record{FirstSeen: now.Add(-72 * time.Hour)}, now.Add(-2*time.Hour), now, time.Minute)
@@ -164,6 +168,7 @@ func TestAFarAndANearServerWithTheSameHistoryKeepTheirPlacesInAFailover(t *testi
 // of 125%. The rivals' Pings put each one halfway between where its record starts and where 4 weeks of
 // decay take it, so each group's published order flips.
 func TestDormantRecordsDecayTowardTheUnknownPriceFromBothSides(t *testing.T) {
+	t.Parallel()
 	flakyAfter := 1 + (math.Exp2(-4)+0.25)/(2.0/24*math.Exp2(-4)+1)
 	rival := func(fromShare, toShare float64) int { return int(math.Round(60 * (fromShare + toShare) / 2 / 1.25)) }
 	l := newTimeline(t, map[string]int{"x": 40, "y": 50, "clean": 60, "flaky": 60, "fair-clean": rival(1.04, 1.19), "fair-flaky": rival(2.15, flakyAfter)})

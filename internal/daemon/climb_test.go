@@ -29,6 +29,7 @@ func outpaced(t *testing.T, aMs, bMs int) *timeline {
 // 300 new servers behind one slot, the first the slot could be put on all at 350 ms. One of the last is
 // at 35 ms. The slot is on it minutes later, discovery included.
 func TestASlotClimbsOffABadFirstPickInMinutes(t *testing.T) {
+	t.Parallel()
 	l := freshTimeline(t, manyServers(300, func(i int) int {
 		if i == 270 {
 			return 35
@@ -45,6 +46,7 @@ func TestASlotClimbsOffABadFirstPickInMinutes(t *testing.T) {
 
 // A ready server at a tenth of the current one's price takes the group in two rounds a minute apart.
 func TestAServerThatOutpacesTheCurrentOneTakesTwoRounds(t *testing.T) {
+	t.Parallel()
 	l := outpaced(t, 350, 35)
 	took := l.runUntil(3*time.Minute, "a move", l.moved)
 	if got := l.comparisons(); got != climbWins {
@@ -62,6 +64,7 @@ func TestAServerThatOutpacesTheCurrentOneTakesTwoRounds(t *testing.T) {
 // Short of outpacing, by ratio or by gap, a faster server is compared every half hour and takes three
 // wins, and one that isn't a fifth faster never moves the group.
 func TestAServerThatDoesNotOutpaceKeepsTheSteadyHysteresis(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		a, b  int
@@ -128,6 +131,7 @@ func TestWhatOutpaces(t *testing.T) {
 
 // A preferred server ten times slower than another stays at the half-hour pace.
 func TestAPickByHandIsNotClimbedOff(t *testing.T) {
+	t.Parallel()
 	l := outpaced(t, 350, 35)
 	m := l.r.memory("eu")
 	m.Hand = handPick{at: heldPick{server: "a", boost: boost{At: l.now(), Size: 400}}}
@@ -141,6 +145,7 @@ func TestAPickByHandIsNotClimbedOff(t *testing.T) {
 // Every owner there can be climbs at once, each on servers of its own. They share the comparison budget, and
 // all of them arrive.
 func TestSeveralOwnersClimbAtOnce(t *testing.T) {
+	t.Parallel()
 	const owners = domain.MaxSlots
 	pings := map[string]int{}
 	groups := map[domain.SlotID][]domain.LineageID{}
@@ -192,6 +197,7 @@ func explored(l *timeline) (out []domain.LineageID) {
 // Each comparison of a group of eight or more measures one server below the next two as well, the one
 // measured longest ago, so they all come round in turn. One that fails is its ladder's.
 func TestAComparisonExploresTheServersBelowTheNextTwoInTurn(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, manyServers(10, func(i int) int { return 40 + i }))
 	l.stride = time.Second
 	l.failedOnce("s009")
@@ -209,6 +215,7 @@ func TestAComparisonExploresTheServersBelowTheNextTwoInTurn(t *testing.T) {
 // A server far down the order becomes the fastest. Its record still says it is slow, so it ranks where it
 // did, and it stays in the comparisons it wins until its third takes the group.
 func TestAServerThatBecameFasterIsFoundAndTakesTheGroup(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, manyServers(10, func(i int) int { return 70 + i }))
 	l.stride = time.Second
 	l.set("s008", healthy(30))
@@ -224,6 +231,7 @@ func TestAServerThatBecameFasterIsFoundAndTakesTheGroup(t *testing.T) {
 
 // A group under eight compares with its next two alone.
 func TestASmallGroupExploresNothing(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, manyServers(exploreFrom-1, func(i int) int { return 40 + i }))
 	l.stride = time.Second
 	l.run(3 * compareEvery)

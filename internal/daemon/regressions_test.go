@@ -69,6 +69,7 @@ func TestProbesLeakNoGoroutines(t *testing.T) {
 }
 
 func TestEvidenceAndLoopMapsStayBoundedOverRotations(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"), lineage(t, "b", "good", "DE", "198.51.100.20"))
 	r.c.evidence.epoch = "e1"
@@ -92,6 +93,7 @@ func TestEvidenceAndLoopMapsStayBoundedOverRotations(t *testing.T) {
 }
 
 func TestTimelineASilentServerOnAListMovesInTime(t *testing.T) {
+	t.Parallel()
 	l, _ := silentOnAList(t, fourServers)
 	if took := l.runUntil(failover+5*time.Second, "move", l.moved); took >= failover {
 		t.Fatalf("moved after %s, limit %s", took, failover)
@@ -99,6 +101,7 @@ func TestTimelineASilentServerOnAListMovesInTime(t *testing.T) {
 }
 
 func TestABlockedSlotProbesAndReopensNothing(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.r.seed(lineage(t, "origin", "outside", "", "198.51.100.200"))
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
@@ -133,6 +136,7 @@ func TestABlockedSlotProbesAndReopensNothing(t *testing.T) {
 }
 
 func TestABridgesDeadlineSurvivesARotationAnEditAndARestart(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	rest := l.otherServers()
 	l.silence(rest)

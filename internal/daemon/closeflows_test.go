@@ -50,6 +50,7 @@ func TestWhatEachReasonDoesToOpenFlows(t *testing.T) {
 }
 
 func TestAForcedMoveOwesACloseAndAnOptionalOneDoesNot(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	if got := l.r.targetOf("eu").CloseFlows; got != "" {
 		t.Fatalf("an initial selection owes a close: %s", got)
@@ -67,6 +68,7 @@ func TestAForcedMoveOwesACloseAndAnOptionalOneDoesNot(t *testing.T) {
 }
 
 func TestALowerPingMoveOwesNoClose(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 20, "b": 40})
 	current := l.r.server("eu")
 	rival := domain.LineageID("b")

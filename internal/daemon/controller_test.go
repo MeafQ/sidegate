@@ -83,7 +83,7 @@ func newRigWith(t *testing.T, dir string, now time.Time, targets []probeTarget) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Queries: &Queries{state: q, metrics: reader}, writer: writer, bootstrap: Bootstrap{DataDir: dir}}
+	app := &App{Queries: &Queries{state: q, metrics: reader}, writer: writer, bootstrap: Bootstrap{DataDir: dir, ClientDNS: "1.1.1.1"}}
 	r := &rig{t: t, dir: dir, app: app, clock: now, writer: writer}
 	c := newController(st, state, recovered, app, targets)
 	c.now = func() time.Time { return r.clock }

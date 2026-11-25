@@ -712,6 +712,7 @@ func (l *timeline) beside() (current, rival domain.LineageID) {
 }
 
 func TestTimelineOfBrokenUDP(t *testing.T) {
+	t.Parallel()
 	every := defaultTimings().UDPCheckEvery
 	t.Run("the selected server's UDP breaks beside a server that passes", func(t *testing.T) {
 		l := newTimeline(t, fourServers)
@@ -848,6 +849,7 @@ func TestTimelineOfBrokenUDP(t *testing.T) {
 }
 
 func TestServerPageShowsUDP(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.r.c.evidence.server(l.r.ref("a")).udp = udpEvidence{state: udpPassed}
 	l.r.c.evidence.server(l.r.ref("b")).udp = udpEvidence{state: udpPassed}
@@ -929,6 +931,7 @@ func TestAHeldUDPFailurePastItsPeriodSaysNothing(t *testing.T) {
 // the fourteen, which couldn't win it, so its rounds run within their expiry and the group moves to a
 // working rival.
 func TestUnverifiedMembersNeverHoldUpAUDPFailover(t *testing.T) {
+	t.Parallel()
 	pings := map[string]int{"a": 40, "b": 50, "c": 60}
 	var extras []domain.LineageID
 	for i := range 14 {

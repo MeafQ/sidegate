@@ -71,6 +71,15 @@ func (r *installRig) started() {
 func TestTheDaemonUnitRunsTheJournalsRecoveryBeforeEachStart(t *testing.T) {
 	logs := t.TempDir()
 	ran, served := filepath.Join(logs, "ran"), filepath.Join(logs, "served")
+	daemon, recovery := filepath.Join(logs, "daemon"), filepath.Join(logs, "recovery")
+	for path, text := range map[string]string{
+		daemon:   "#!/bin/sh\nprintf '%s\\n' $$ \"$@\" >" + served + "\n",
+		recovery: "#!/bin/sh\nprintf '%s\\n' \"$@\" >" + ran + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, name := range append([]string{"data"}, carriedNames...) {
 		t.Run(name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), name, "sidegate")
@@ -94,7 +103,7 @@ func TestTheDaemonUnitRunsTheJournalsRecoveryBeforeEachStart(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(current), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(current, []byte("#!/bin/sh\nprintf '%s\\n' $$ \"$@\" >"+served+"\n"), 0o755); err != nil {
+			if err := os.Symlink(daemon, current); err != nil {
 				t.Fatal(err)
 			}
 			// start runs the main process and says whether it became the daemon.
@@ -130,8 +139,7 @@ func TestTheDaemonUnitRunsTheJournalsRecoveryBeforeEachStart(t *testing.T) {
 			if err := os.MkdirAll(journalDir(dataDir), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" >" + ran + "\n"
-			if err := os.WriteFile(journalBinary(dataDir), []byte(stub), 0o755); err != nil {
+			if err := os.Symlink(recovery, journalBinary(dataDir)); err != nil {
 				t.Fatal(err)
 			}
 			if got := preStart(); got != "recover\n--data-dir\n"+dataDir+"\n--yes\n" {

@@ -350,7 +350,10 @@ func TestACoreTheConfigurationNeedsMustComeUp(t *testing.T) {
 			r.coreBytes = []byte(c.core)
 			r.pinCore()
 			request := r.request(Upgrade, r.release("two"))
-			request.steady.limit = 3 * time.Second
+			request.steady.limit = time.Second
+			if c.landed {
+				request.steady.limit = 3 * time.Second
+			}
 			plan, err := PlanLifecycle(context.Background(), request)
 			if err != nil {
 				t.Fatal(err)

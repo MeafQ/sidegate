@@ -163,7 +163,6 @@ func TestTheOwnerTurnsAClientBackOnAndRecreatesOne(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
 	ctx := context.Background()
-	r.app.bootstrap.ClientDNS = "1.1.1.1"
 	off := false
 	r.c.clientsKnown = true
 	r.c.owned["eu"] = unifi.Owned{NetworkID: r.c.state.slots["eu"].Slot.Allocation.NetworkID, Slot: "eu", Enabled: &off}
@@ -200,7 +199,6 @@ func TestTheOwnerTurnsAClientBackOnAndRecreatesOne(t *testing.T) {
 func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
-	r.app.bootstrap.ClientDNS = "1.1.1.1"
 	off := false
 	r.c.clientsKnown = true
 	id := r.c.state.slots["eu"].Slot.Allocation.NetworkID
@@ -211,7 +209,6 @@ func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	r.close()
 
 	again := newRigAt(t, r.dir, r.clock.Add(time.Second))
-	again.app.bootstrap.ClientDNS = "1.1.1.1"
 	if want, err := again.c.wantOf(again.c.state.slots["eu"]); err != nil || !want.Enable {
 		t.Fatalf("after a restart before any pass, the next pass won't turn the client on: %v", err)
 	}
@@ -223,7 +220,6 @@ func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	again.close()
 
 	third := newRigAt(t, r.dir, r.clock.Add(2*time.Second))
-	third.app.bootstrap.ClientDNS = "1.1.1.1"
 	if want, err := third.c.wantOf(third.c.state.slots["eu"]); err != nil || want.Enable {
 		t.Errorf("a pass showed the client on, and a restart still asks to turn it on: %v", err)
 	}

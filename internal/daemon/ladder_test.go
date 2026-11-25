@@ -22,6 +22,7 @@ func (l *timeline) standing(id domain.LineageID) standing {
 // A member that failed is retried at 1, 2 and 4 minutes, and once a retry passes it is checked twice
 // more, 30 s apart, which is its recovery. Ranked below the next two, it then gets nothing.
 func TestTheLadderRetriesAndRecovers(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 100 * time.Millisecond
 	failed := l.now()
@@ -48,6 +49,7 @@ func TestTheLadderRetriesAndRecovers(t *testing.T) {
 // The ladder never ends. Its first six steps fail, so d is unverified, and it goes on doubling to
 // 6 h, which repeats. When d works again its next retry passes and starts its recovery.
 func TestTheLadderDoublesToSixHoursAndTheMemberComesBackOnIt(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = time.Second
 	l.failedOnce("d")
@@ -79,6 +81,7 @@ func TestTheLadderDoublesToSixHoursAndTheMemberComesBackOnIt(t *testing.T) {
 // A restart in the middle of the ladder, after ten minutes down, owes one retry at once and then the
 // next step after it, never every step it slept through.
 func TestARestartMidLadderOwesOnlyTheNextStep(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 100 * time.Millisecond
 	l.failedOnce("d")
@@ -105,6 +108,7 @@ func TestARestartMidLadderOwesOnlyTheNextStep(t *testing.T) {
 // a fails and the group moves to b, next in order. a passes its retries and recovers, but b failing
 // next moves the group to c, never used, ahead of a and its fresh incident.
 func TestASecondFailureTriesTheNextBeforeEitherReturns(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	if current := l.r.server("eu"); current != "a" {
 		t.Fatalf("serving %s, want a", current)
@@ -130,6 +134,7 @@ func TestASecondFailureTriesTheNextBeforeEitherReturns(t *testing.T) {
 // failure round measures b, which it couldn't win, so the group serves b only once its spaced passes
 // have made it stand passing.
 func TestAnUnverifiedMemberIsInNoRoundAndServesOnlyOnceRecovered(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 40, "b": 50})
 	l.stride = time.Second
 	l.failedOnce("b")
@@ -157,6 +162,7 @@ func TestAnUnverifiedMemberIsInNoRoundAndServesOnlyOnceRecovered(t *testing.T) {
 // d spends its ladder, and then its credentials are corrected. The new ref costs one check, which
 // passes and starts its recovery.
 func TestACredentialChangeOnAnUnverifiedMemberCostsOneCheck(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = time.Second
 	l.failedOnce("d")
@@ -177,6 +183,7 @@ func TestACredentialChangeOnAnUnverifiedMemberCostsOneCheck(t *testing.T) {
 // The serving server dies, and the failure that moved the group off it puts it on the ladder. The
 // rounds and heartbeats that saw it fail spend no step, so its first six retries all come.
 func TestAServingFailureGetsTheLaddersFirstSixSteps(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = time.Second
 	old := l.heartbeatJustBeat()
@@ -192,6 +199,7 @@ func TestAServingFailureGetsTheLaddersFirstSixSteps(t *testing.T) {
 // d fails five retries and passes its sixth. That pass starts its recovery and spends no step, so
 // across a restart d is recovering and not unverified, and its spaced passes make it stand passing.
 func TestAPassingLastRetryLeavesTheMemberVerifiedAcrossARestart(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = 100 * time.Millisecond
 	l.failedOnce("d")
@@ -213,6 +221,7 @@ func TestAPassingLastRetryLeavesTheMemberVerifiedAcrossARestart(t *testing.T) {
 // while the round waits for tokens, so b is unverified when the round runs. It passes both rounds and
 // still can't take the group until its spaced passes have made it stand passing.
 func TestARivalThatSpendsItsLadderBeforeItsRoundCantWinIt(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 40, "b": 50})
 	l.stride = time.Second
 	l.adoptPlan()
@@ -249,6 +258,7 @@ func TestARivalThatSpendsItsLadderBeforeItsRoundCantWinIt(t *testing.T) {
 // b's retry and a comparison start together, and the comparison's failure lands first. The retry's
 // failed check is still a step of the ladder, so b gets six checks and no more.
 func TestAComparisonLandingFirstCostsTheLadderNoStep(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 40, "b": 50})
 	l.stride = time.Second
 	l.failedOnce("b")

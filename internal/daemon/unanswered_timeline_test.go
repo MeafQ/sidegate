@@ -114,6 +114,7 @@ func chained(root domain.Hop) []domain.Hop {
 // request, a new one through the slot works within 80 s of the first that got no answer. Idle, the
 // slot moves within 80 s of the death.
 func TestTimelineAnUnansweredServerMovesWithinTheBound(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		shape   func(domain.Hop) []domain.Hop
@@ -168,6 +169,7 @@ func TestTimelineAnUnansweredServerMovesWithinTheBound(t *testing.T) {
 // A device request to a destination that never answers, through a healthy server, reaches the server
 // and gets nothing back. The server's heartbeats keep passing, so the slot stays.
 func TestTimelineADeadDestinationOnAHealthyServerMovesNothing(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	l.reshape(current.Lineage, addressed)

@@ -146,7 +146,6 @@ func writesNothingToUniFi(t *testing.T, exit domain.Exit) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.app.control.key.syncer = client
-	r.app.bootstrap.ClientDNS = "1.1.1.1"
 	wants := make(chan []unifi.Want, 1)
 	r.c.wants = wants
 	r.putSlot("eu", poolIntent(t, "EU"))

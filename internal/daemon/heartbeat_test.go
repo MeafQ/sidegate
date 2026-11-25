@@ -19,6 +19,7 @@ func (l *timeline) beatEvery(ref domain.ServerRef) time.Duration {
 // The serving server's heartbeat is a minute apart, flowing or idle, and ten seconds while a suspicion
 // is raised on it, until the quiet after the rounds that cleared it.
 func TestTheServingHeartbeatIsAMinuteAndTenSecondsUnderSuspicion(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	if got := l.beatEvery(current); got != time.Minute {
@@ -63,6 +64,7 @@ func (l *timeline) stalling(server domain.ServerRef, died time.Time) {
 // Open point 2. A silent death with traffic flowing is caught by the stall detector, 10 to 15 s in,
 // and then by two rounds, so it moves long before the next heartbeat would have seen it.
 func TestAStallIsCaughtLongBeforeTheMinuteHeartbeat(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current := l.heartbeatJustBeat()
 	died := l.now()
@@ -77,6 +79,7 @@ func TestAStallIsCaughtLongBeforeTheMinuteHeartbeat(t *testing.T) {
 
 // The heartbeat of a serving server reaches metrics.db whether it passed or failed, one a minute.
 func TestServingHeartbeatsAreRecorded(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	start := l.now()
@@ -124,6 +127,7 @@ func (l *timeline) traffic(perServer func() float64) {
 // Four servers at 6 Mbps each are 24 Mbps on the line, past the guard, though none is past it alone.
 // A slow server then moves nothing, and moves once the line is quiet again.
 func TestTheLineGuardIgnoresSlownessOnAFullLine(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	rate := 6e6
 	l.traffic(func() float64 { return rate })

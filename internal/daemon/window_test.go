@@ -49,6 +49,7 @@ func largePool(t *testing.T, n int) *rig {
 // it, the server the slot is on among them. Every server is measured once within four minutes, though
 // some are dead and some never say anything, and the plan changes a batch at a time.
 func TestALargePoolIsDiscoveredThroughABoundedWindow(t *testing.T) {
+	t.Parallel()
 	const n = 350
 	l := freshTimeline(t, manyServers(n, func(i int) int { return 60 + i%40 }))
 	for i := range n {
@@ -111,6 +112,7 @@ func TestALargePoolIsDiscoveredThroughABoundedWindow(t *testing.T) {
 // More servers than the window holds never say anything, and they come first in the order. They give
 // their places up, so the rest are discovered beside them.
 func TestServersThatNeverAnswerStrandNobody(t *testing.T) {
+	t.Parallel()
 	const n = 350
 	l := freshTimeline(t, manyServers(n, func(i int) int { return 60 + i%40 }))
 	mute := map[domain.LineageID]bool{}
@@ -162,6 +164,7 @@ func TestASmallPoolIsMountedWhole(t *testing.T) {
 // What a slot is on, moves from or is moving to, what a campaign measures, what a Test or a probe holds
 // and what the core last showed are in the plan at once and stay, wherever they rank in the pool.
 func TestAServerThePlanNeedsIsAlwaysMounted(t *testing.T) {
+	t.Parallel()
 	r := largePool(t, 350)
 	r.frame(domain.WANUp, r.probe("s000", domain.Succeeded, 10))
 	r.clock = r.clock.Add(defaultTimings().SettleFor)
@@ -338,6 +341,7 @@ func TestTheNextServersHoldTheirPlaces(t *testing.T) {
 // Nothing new is due, so the window holds still: no probe's answer and no passing of time changes what
 // the core is asked to run until a check comes due.
 func TestAWindowWithNothingDueHoldsStill(t *testing.T) {
+	t.Parallel()
 	r := largePool(t, 350)
 	for i := range 350 {
 		rec := introduced(r.clock, 60+i%40)
@@ -366,6 +370,7 @@ func TestAWindowWithNothingDueHoldsStill(t *testing.T) {
 // Every server of a closed slot's pool is dead but one with no place. The sweep reaches it through the
 // window.
 func TestASweepReachesEveryServerOfALargePool(t *testing.T) {
+	t.Parallel()
 	l := freshTimeline(t, manyServers(200, func(int) int { return 60 }))
 	l.stride = 500 * time.Millisecond
 	l.run(5 * time.Minute)

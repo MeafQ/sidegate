@@ -79,6 +79,7 @@ func fiveServers() map[string]int { return map[string]int{"a": 40, "b": 50, "c":
 // A new server gets the introduction's eleven checks over two days, and a member ranked below the
 // next two gets nothing after it.
 func TestAnIntroductionThenSilence(t *testing.T) {
+	t.Parallel()
 	l := freshTimeline(t, fiveServers())
 	l.stride = time.Second
 	l.run(49 * time.Hour)
@@ -107,6 +108,7 @@ func TestAnIntroductionThenSilence(t *testing.T) {
 // A restart in the middle of the quick probes owes nothing again: each server still has three in its
 // first quarter hour.
 func TestARestartMidIntroductionResumesWhereTheRecordSays(t *testing.T) {
+	t.Parallel()
 	l := freshTimeline(t, fiveServers())
 	l.stride = 200 * time.Millisecond
 	l.run(5 * time.Minute)
@@ -121,6 +123,7 @@ func TestARestartMidIntroductionResumesWhereTheRecordSays(t *testing.T) {
 
 // A new credential or port on a lineage the catalogue matched keeps its record and costs one check.
 func TestACredentialChangeKeepsTheRecordAndCostsOneCheck(t *testing.T) {
+	t.Parallel()
 	l := freshTimeline(t, fiveServers())
 	l.stride = time.Second
 	l.run(20 * time.Minute)
@@ -160,6 +163,7 @@ func (l *timeline) addTarget(id domain.TargetID) {
 // on those checks, every member gets its three quick probes against the new one, and the old site's
 // numbers order the group until they have landed.
 func TestTheSiteJudgeMovesTheTargetAndTheRecordRefills(t *testing.T) {
+	t.Parallel()
 	l := freshTimeline(t, fiveServers())
 	l.stride = time.Second
 	l.addTarget("t2")
@@ -211,6 +215,7 @@ func (l *timeline) moveRanking() {
 // b then ranks on the Ping it had, at the unknown price, so a's failure goes to c, 40 ms on the new
 // site, and not to b at 200.
 func TestARefillWithoutAPingLeavesTheServerWhereItsNumbersPutIt(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 20, "b": 200, "c": 40})
 	l.stride = time.Second
 	l.addTarget("t2")
@@ -231,6 +236,7 @@ func TestARefillWithoutAPingLeavesTheServerWhereItsNumbersPutIt(t *testing.T) {
 // The judge moved the ranking target to t2 and the refill reordered the group. A restart keeps t2 and
 // the order it gave.
 func TestARestartKeepsTheRankingTarget(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fiveServers())
 	l.stride = time.Second
 	l.addTarget("t2")
@@ -255,6 +261,7 @@ func TestARestartKeepsTheRankingTarget(t *testing.T) {
 
 // A restart a minute into a refill still owes the two quick probes each member hasn't had.
 func TestARestartMidRefillOwesTheRest(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fiveServers())
 	l.stride = time.Second
 	l.addTarget("t2")
@@ -276,6 +283,7 @@ func TestARestartMidRefillOwesTheRest(t *testing.T) {
 // The serving server's refill check and its heartbeat start together, and the heartbeat lands first.
 // The check's sample and its step still count, so the refill costs its three probes.
 func TestAHeartbeatLandingFirstCostsTheRefillNothing(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = time.Second
 	l.addTarget("t2")
@@ -330,6 +338,7 @@ func TestTheSameHistoryKeepsTheFasterAheadAcrossASiteChange(t *testing.T) {
 // b's quick probes against the new site pass without a Ping, so b keeps its 200 ms from before, and
 // c measures 230 there. a fails, both pass, and the group moves to b, the faster.
 func TestARefillWithoutAPingKeepsTheFasterServerFirstForAFailover(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 20, "b": 200, "c": 230})
 	l.stride = time.Second
 	l.addTarget("t2")

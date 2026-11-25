@@ -419,6 +419,7 @@ var fourServers = map[string]int{"a": 65, "b": 67, "c": 70, "d": 72}
 const failover = heartbeatServing + 20*time.Second
 
 func TestTimelines(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		breakIt func(pingMs int) behaviour
@@ -456,6 +457,7 @@ func TestTimelines(t *testing.T) {
 // A passive suspicion that a matched round cleared leaves a quiet period, and severe slowness starting
 // right after it still moves within failover.
 func TestTimelineSlownessRightAfterAHarmlessSuspicion(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"1": 20, "2": 40})
 	sig := l.r.probe("1", domain.Failed, 0)
 	sig.Kind = domain.TCPInfo
@@ -476,6 +478,7 @@ func TestTimelineSlownessRightAfterAHarmlessSuspicion(t *testing.T) {
 // A server that reads slow against itself but no worse than its rivals loses nothing in its rounds,
 // so it runs at most four per quiet period.
 func TestTimelineASlowServerThatLosesNothingDoesntKeepRunningRounds(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"1": 20, "2": 40})
 	l.run(2 * time.Minute)
 	l.set("1", slowed(20))
@@ -508,6 +511,7 @@ func measuredLoss(beats []int, rounds []int) behaviour {
 }
 
 func TestTimelineLossShowsInSomeProbesAndStillMovesInTime(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.warm()
 	current := l.heartbeatJustBeat()
@@ -528,6 +532,7 @@ const lossWindow = 200 * time.Second
 
 // The lossy server's first two heartbeats lose no packet, and its third does.
 func TestTimelineLossWhoseFirstTwoHeartbeatsShowNothingMovesWithinTheLabWindow(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.warm()
 	current := l.heartbeatJustBeat()
@@ -542,6 +547,7 @@ func TestTimelineLossWhoseFirstTwoHeartbeatsShowNothingMovesWithinTheLabWindow(t
 
 // Spikes on the server's own heartbeats start rounds, and rounds that show nothing move nothing.
 func TestTimelineAJitteryServerRunsRoundsAndStays(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.warm()
 	current := l.heartbeatJustBeat()
@@ -559,6 +565,7 @@ func TestTimelineAJitteryServerRunsRoundsAndStays(t *testing.T) {
 // Every server goes silent at once, moments after each answered. Those successes say nothing after
 // the closure, so it stands until a server answers again.
 func TestTimelineASilentGroupClosesInTimeAndStaysClosed(t *testing.T) {
+	t.Parallel()
 	pings := map[string]int{}
 	var last string
 	for i := range 12 {
@@ -592,6 +599,7 @@ const fastSearchBound = heartbeatSweep + (recoverPasses-1)*recoverSpacing + 2*ti
 // Twelve servers go silent and the slot closes. Then the lowest-ranked answers again, at every phase of
 // the sweep. Eleven silent servers hold a worker 4 s each, and the search still keeps its periods.
 func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing.T) {
+	t.Parallel()
 	pings := map[string]int{}
 	var last domain.LineageID
 	for i := range 12 {
@@ -628,6 +636,7 @@ func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing
 // The current server goes silent as a comparison round starts. The round's failure starts the failure
 // path at once, whatever the comparison's streaks say, and the comparison leaves the plan.
 func TestTimelineFailureDuringAComparison(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current := l.heartbeatJustBeat()
 	comparing := l.r.improving("eu", l.r.ref("b")).ID
@@ -644,6 +653,7 @@ func TestTimelineFailureDuringAComparison(t *testing.T) {
 }
 
 func TestTimelinePoolShrink(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	var rest []domain.LineageID
@@ -707,6 +717,7 @@ func (l *timeline) closed() bool {
 }
 
 func TestTimelineExitChange(t *testing.T) {
+	t.Parallel()
 	t.Run("a ready server takes over at once and the gate stays up", func(t *testing.T) {
 		l := newTimeline(t, fourServers)
 		current, _ := l.r.c.state.slots["eu"].Selection.Server()
@@ -858,6 +869,7 @@ func (l *timeline) rotate(id domain.LineageID) {
 }
 
 func TestTimelineAConfirmationOutlivesARivalsRotationOrRemoval(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		members map[string]int
@@ -943,6 +955,7 @@ func (l *timeline) movedOf(slot domain.SlotID) (move, bool) {
 // One dead server is one failure. Slots on it with different groups measure each server once, so the
 // third of them waits for nothing.
 func TestTimelineThreeGroupsOnOneDeadServer(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 20, "b": 30, "c": 40, "d": 50, "e": 60})
 	l.slots(map[domain.SlotID][]domain.LineageID{"eu": {"a", "b", "c", "d"}, "two": {"a", "b", "c", "e"}, "three": {"a", "b", "d", "e"}})
 	current := l.heartbeatJustBeat()
@@ -1001,6 +1014,7 @@ func (l *timeline) noise(heads []domain.LineageID) {
 }
 
 func TestTimelineSuspicionNoiseCantDelayAFailover(t *testing.T) {
+	t.Parallel()
 	for _, noisy := range []int{0, 1, 2, 3} {
 		t.Run(fmt.Sprintf("noisy=%d", noisy), func(t *testing.T) {
 			pings, groups, heads := noisyGroups(noisy)
@@ -1027,6 +1041,7 @@ func TestTimelineSuspicionNoiseCantDelayAFailover(t *testing.T) {
 
 // Noise can empty the bucket, and that costs a failure nothing.
 func TestTimelineAFailureWithTheBudgetDrainedByNoiseStillMoves(t *testing.T) {
+	t.Parallel()
 	pings, groups, heads := noisyGroups(3)
 	l := newTimeline(t, pings)
 	l.slots(groups)
@@ -1050,6 +1065,7 @@ func TestTimelineAFailureWithTheBudgetDrainedByNoiseStillMoves(t *testing.T) {
 // A server that was only suspected dies while its round waits for the bucket. The heartbeat that
 // fails makes that campaign real, and it doesn't wait for the campaign to expire.
 func TestTimelineASuspectedServerThatDiesIsntHeldForTheBucket(t *testing.T) {
+	t.Parallel()
 	pings, groups, heads := noisyGroups(1)
 	l := newTimeline(t, pings)
 	l.slots(groups)
@@ -1080,6 +1096,7 @@ func TestTimelineASuspectedServerThatDiesIsntHeldForTheBucket(t *testing.T) {
 
 // A healthy server's passing rounds buy it a long quiet, so noise that never stops costs little.
 func TestTimelineAServerWhoseRoundsKeepPassingStopsSpending(t *testing.T) {
+	t.Parallel()
 	pings, groups, heads := noisyGroups(3)
 	l := newTimeline(t, pings)
 	l.slots(groups)
@@ -1101,6 +1118,7 @@ func TestTimelineAServerWhoseRoundsKeepPassingStopsSpending(t *testing.T) {
 // The baseline goes silent for 5 s in the middle of a confirmation, so the WAN reads down, while the
 // rivals go on passing through it.
 func TestTimelineABaselineBlipCostsARunningConfirmationNothing(t *testing.T) {
+	t.Parallel()
 	l, _ := silentOnAList(t, fourServers)
 	start := l.now()
 	l.onStep = func() {
@@ -1124,6 +1142,7 @@ func TestTimelineABaselineBlipCostsARunningConfirmationNothing(t *testing.T) {
 // The server goes silent and the baseline blips just as its heartbeat needs an answer, so that
 // heartbeat blames nobody. It still starts rounds, and the rivals passing in them prove the WAN.
 func TestTimelineABaselineBlipOnTheFailingHeartbeatCostsNoHeartbeat(t *testing.T) {
+	t.Parallel()
 	l, _ := silentOnAList(t, fourServers)
 	start := l.now()
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
@@ -1144,6 +1163,7 @@ func TestTimelineABaselineBlipOnTheFailingHeartbeatCostsNoHeartbeat(t *testing.T
 // Dead servers keep no place for their good history, so a sweep finds it and it earns one, and its
 // spaced passes reopen the slot.
 func TestTimelineAClosedSlotFindsALiveServerWithinTwoMinutes(t *testing.T) {
+	t.Parallel()
 	slowTest(t)
 	for _, c := range []struct {
 		name string
@@ -1185,6 +1205,7 @@ func TestTimelineAClosedSlotFindsALiveServerWithinTwoMinutes(t *testing.T) {
 
 // Another slot serving costs the sweep a worker, and costs that slot nothing.
 func TestTimelineASweepBesideAServingSlot(t *testing.T) {
+	t.Parallel()
 	pings := map[string]int{"x": 20}
 	var members []domain.LineageID
 	var worst domain.LineageID
@@ -1228,6 +1249,7 @@ func TestTimelineASweepBesideAServingSlot(t *testing.T) {
 }
 
 func TestTimelineRestartDuringABridge(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	rest := l.otherServers()
 	l.silence(rest)

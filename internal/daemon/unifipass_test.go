@@ -43,7 +43,6 @@ func newPassRig(t *testing.T, syncer unifi.Syncer) *passRig {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.app.control.key.syncer = syncer
-	r.app.bootstrap.ClientDNS = "1.1.1.1"
 	r.c.publish(r.clock)
 	wants := make(chan []unifi.Want, 1)
 	p := &passRig{rig: r, pace: &passClock{armed: make(chan time.Duration, 8), fire: make(chan time.Time)}, syncers: make(chan unifi.Syncer, 1), out: make(chan clientReport, 1)}

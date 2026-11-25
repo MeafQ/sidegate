@@ -26,6 +26,7 @@ func (l *timeline) suspectAll(heads ...domain.LineageID) {
 
 // A slow heartbeat makes real a campaign a passive suspicion started and the bucket holds.
 func TestSlownessBehindAHeldPassiveRound(t *testing.T) {
+	t.Parallel()
 	for _, noisy := range []int{1, 4, 7} {
 		t.Run(fmt.Sprintf("noisy=%d", noisy), func(t *testing.T) {
 			pings, groups, heads := noisyGroups(noisy)
@@ -61,6 +62,7 @@ func TestSlownessBehindAHeldPassiveRound(t *testing.T) {
 // Noise on healthy servers empties the bucket, and then eu's server turns slow with a suspicion of
 // its own.
 func TestSlownessAfterNoiseEmptiedTheBucket(t *testing.T) {
+	t.Parallel()
 	pings, groups, heads := noisyGroups(4)
 	l := newTimeline(t, pings)
 	l.slots(groups)
@@ -82,6 +84,7 @@ func TestSlownessAfterNoiseEmptiedTheBucket(t *testing.T) {
 // A round held until just before its expiry, and then proven, gets its own time to answer. Otherwise
 // the expiry ends it with its round running, and the failover loses a whole heartbeat.
 func TestAProvenRoundHeldNearlyToItsExpiryStillAnswers(t *testing.T) {
+	t.Parallel()
 	pings, groups, heads := noisyGroups(1)
 	l := newTimeline(t, pings)
 	l.slots(groups)
@@ -120,6 +123,7 @@ func TestAProvenRoundHeldNearlyToItsExpiryStillAnswers(t *testing.T) {
 // fails just after the expiry of a campaign the bucket held, and this failover needs that very
 // heartbeat, since the next one is 10 s further from the death.
 func TestAHeartbeatInFlightWhenAHeldCampaignExpiresIsRead(t *testing.T) {
+	t.Parallel()
 	pings, groups, heads := noisyGroups(1)
 	l := newTimeline(t, pings)
 	l.slots(groups)
@@ -153,6 +157,7 @@ func TestAHeartbeatInFlightWhenAHeldCampaignExpiresIsRead(t *testing.T) {
 
 // The server a slot just moved to dies while a heartbeat of it is in flight as the move applies.
 func TestAHeartbeatInFlightWhenAMoveAppliesIsRead(t *testing.T) {
+	t.Parallel()
 	l, current := silentOnAList(t, fourServers)
 	l.runUntil(failover, "move", l.moved)
 	if next := l.r.c.state.slots["eu"].Selection; next == domain.Serving(current) {
@@ -247,6 +252,7 @@ const (
 
 // The worst any failure can cost. Proven rounds spend no budget, so this is their only bound.
 func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
+	t.Parallel()
 	t.Run("all eight die together", func(t *testing.T) {
 		l, start, _, _ := structuralRun(t, "all eight die", failover, func(l *timeline, heads []string) {
 			for _, h := range heads {
@@ -382,6 +388,7 @@ func ringOfRivals(t *testing.T, slots int) (*timeline, []domain.LineageID) {
 // A heartbeat of the server is what starts rounds. What other slots' rounds and the owner's Test say of
 // it counts toward whether it has recovered, and starts nothing.
 func TestOnlyAFailedHeartbeatStartsACampaign(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	failed := func(purpose domain.ProbePurpose, campaign domain.CampaignID) domain.Signal {
@@ -405,6 +412,7 @@ func TestOnlyAFailedHeartbeatStartsACampaign(t *testing.T) {
 // this campaign. Each dead server's rounds stop at campaignRounds, and the next failed heartbeat starts
 // the next campaign.
 func TestRivalsTakingTurnsCantKeepACampaignRunning(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.run(30 * time.Second)
 	current := l.heartbeatJustBeat()
@@ -467,6 +475,7 @@ func disjointOnOne(n int) (map[string]int, map[domain.SlotID][]domain.LineageID)
 }
 
 func TestOneDeadServerWithDisjointRivalsIsOneFailure(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		n    int
@@ -519,6 +528,7 @@ func excludedAll() behaviour {
 // A flaky WAN: every minute, a 5 s blip that fails whatever heartbeats it catches and blames nobody.
 // No server is at fault. What does it leave of the budget, and what does a death then cost?
 func TestWANBlipsLeaveARealFailureItsTime(t *testing.T) {
+	t.Parallel()
 	const slots = 8
 	pings, groups, _ := noisyGroups(slots - 1)
 	l := newTimeline(t, pings)
@@ -568,6 +578,7 @@ func TestWANBlipsLeaveARealFailureItsTime(t *testing.T) {
 // One WAN outage with the slots serving, ending just before one heartbeat's period. Nothing is blamed,
 // and then a server dies 20 s after the WAN is back.
 func TestADeathAfterAnOutageTakesWhatAnyDeathTakes(t *testing.T) {
+	t.Parallel()
 	for _, after := range []time.Duration{0, 10 * time.Second, 20 * time.Second, 30 * time.Second, 45 * time.Second} {
 		t.Run(fmt.Sprintf("death %s after the outage", after), func(t *testing.T) {
 			const slots = 8
@@ -608,6 +619,7 @@ func TestADeathAfterAnOutageTakesWhatAnyDeathTakes(t *testing.T) {
 
 // A rival rotates in the second between two rounds.
 func TestEveryRivalRotatingBetweenRoundsCostsNothing(t *testing.T) {
+	t.Parallel()
 	l, current := silentOnAList(t, fourServers)
 	start := l.now()
 	l.runUntil(failover, "round 2 queued", func() bool {
@@ -627,6 +639,7 @@ func TestEveryRivalRotatingBetweenRoundsCostsNothing(t *testing.T) {
 
 // Serving heartbeats beside a closed slot sweeping many servers, dead or alive.
 func TestASweepDelaysNoServingHeartbeat(t *testing.T) {
+	t.Parallel()
 	slowTest(t)
 	for _, c := range []struct {
 		name    string
@@ -701,6 +714,7 @@ func TestASweepDelaysNoServingHeartbeat(t *testing.T) {
 
 // A restart during a pending move off a forbidden server renews nothing.
 func TestARestartRenewsNoDeadline(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	var others []domain.LineageID

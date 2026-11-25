@@ -42,6 +42,7 @@ func improvementOn(t *testing.T, aMs int, others map[string]int) *timeline {
 // Every half hour the group compares a with the next two, and b and c beat it each time. Their third
 // win in a row moves the group, to b, the better ranked of the two.
 func TestAGroupMovesOnThreeConsecutiveWins(t *testing.T) {
+	t.Parallel()
 	l := improvementOn(t, 100, map[string]int{"b": 67, "c": 70})
 	l.runUntil(2*time.Hour, "a move", l.moved)
 	if to, _ := l.moves[0].to.Server(); to.Lineage != "b" || l.moves[0].reason != "improvementMove" {
@@ -75,6 +76,7 @@ func alternating(fastMs, slowMs int, fast bool) behaviour {
 
 // b and c take turns beating a, so neither wins two in a row and the group never moves.
 func TestTwoRivalsAlternatingWinsNeverMoveTheGroup(t *testing.T) {
+	t.Parallel()
 	l := improvementOn(t, 100, map[string]int{"b": 67, "c": 70})
 	l.set("b", alternating(60, 100, true))
 	l.set("c", alternating(60, 100, false))
@@ -89,6 +91,7 @@ func TestTwoRivalsAlternatingWinsNeverMoveTheGroup(t *testing.T) {
 
 // A win needs the rival 20% faster and 20 ms faster, both.
 func TestAComparisonWinNeedsBothMargins(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		current, rival int
@@ -111,6 +114,7 @@ func TestAComparisonWinNeedsBothMargins(t *testing.T) {
 
 // After two wins a restart starts the streak over, so the group moves on the third win after it.
 func TestARestartMidComparisonStartsTheStreakOver(t *testing.T) {
+	t.Parallel()
 	l := improvementOn(t, 100, map[string]int{"b": 60})
 	l.runUntil(3*compareEvery, "two wins", func() bool { return l.comparisons() == 2 && l.r.memory("eu").Campaign == nil })
 	l.restart()
@@ -125,6 +129,7 @@ func TestARestartMidComparisonStartsTheStreakOver(t *testing.T) {
 // A change of ranking site voids a comparison round that hasn't answered: it leaves the plan, and the
 // streaks it would have added to stay as they were.
 func TestARankingSiteChangeVoidsAComparisonInFlight(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.addTarget("t2")
 	c := l.r.improving("eu", l.r.ref("b"))
@@ -146,6 +151,7 @@ func TestARankingSiteChangeVoidsAComparisonInFlight(t *testing.T) {
 // A slot on a server Exit never switches: no comparison, no rival, and when the server dies the slot
 // closes until it answers again.
 func TestAServerExitNeverSwitches(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.r.setExit("eu", domain.ServerExit("d"))
 	l.stride = 200 * time.Millisecond
@@ -175,6 +181,7 @@ func TestAServerExitNeverSwitches(t *testing.T) {
 // the current server and the next 2, which s05, ranked last, never is; 1,440 heartbeats for each of the
 // 2 serving servers; and no failure round.
 func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
+	t.Parallel()
 	pings := map[string]int{}
 	var first, second []domain.LineageID
 	for i := range 12 {
@@ -217,6 +224,7 @@ func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
 // An unverified member is in no comparison, however fast it answers. Its ladder's next retry, 64 min
 // after the sixth, finds it working and starts its recovery.
 func TestAnUnverifiedMemberStaysOutOfComparisonsUntilItsLadderBringsItBack(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, fourServers)
 	l.stride = time.Second
 	l.failedOnce("d")
@@ -256,6 +264,7 @@ func TestTheComparisonMarginIsAFifthAndTwentyMilliseconds(t *testing.T) {
 
 // b answers in 205 ms to a's 250, 18% faster with the same record, so it never wins and the group stays.
 func TestARivalLessThanAFifthFasterNeverWins(t *testing.T) {
+	t.Parallel()
 	l := improvementOn(t, 250, map[string]int{"b": 205})
 	l.run(4 * compareEvery)
 	if l.moved() || len(l.r.memory("eu").Streaks) > 0 {
@@ -266,6 +275,7 @@ func TestARivalLessThanAFifthFasterNeverWins(t *testing.T) {
 // Two servers at 12 Mbps each are 24 Mbps on the line. Comparisons on that line are void: b, far
 // faster, keeps the two wins it had, gains none, and its third, on a quiet line, moves the group.
 func TestAComparisonOnAFullLineIsVoid(t *testing.T) {
+	t.Parallel()
 	l := improvementOn(t, 100, map[string]int{"b": 60})
 	rate := 0.0
 	l.traffic(func() float64 { return rate })
@@ -285,6 +295,7 @@ func TestAComparisonOnAFullLineIsVoid(t *testing.T) {
 // Four of seven members are unverified. A comparison still runs every half hour, and measures the
 // current server and the next two alone, none of the four, all charged to the improvement bucket.
 func TestAComparisonBesideFourUnverifiedMembersMeasuresThreeAndRuns(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 40, "b": 50, "c": 60, "d": 70, "e": 80, "f": 90, "g": 100})
 	l.stride = time.Second
 	for _, id := range []domain.LineageID{"d", "e", "f", "g"} {

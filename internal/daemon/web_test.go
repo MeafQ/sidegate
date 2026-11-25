@@ -403,7 +403,6 @@ func clientRig(t *testing.T) (*rig, *recordingSyncer, func()) {
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	s := &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
 	r.app.control.key.syncer = s
-	r.app.bootstrap.ClientDNS = "1.1.1.1"
 	wants := make(chan []unifi.Want, 1)
 	out := make(chan clientReport, 1)
 	r.c.wants, r.c.clientReports = wants, out
@@ -618,7 +617,6 @@ func networkAppRig(t *testing.T) (*rig, *fakeNetworkApp, func()) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.app.control.key.syncer = client
-	r.app.bootstrap.ClientDNS = "1.1.1.1"
 	var wants []unifi.Want
 	pass := func() {
 		t.Helper()

@@ -202,6 +202,7 @@ func TestAnEraseAReaderHeldUpIsPaidOnceItLetsGo(t *testing.T) {
 	dir := t.TempDir()
 	r := newRig(t, dir)
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.1"))
+	mustExec(t, r.c.store.writer, `PRAGMA busy_timeout=20`)
 	ctx := context.Background()
 	read, err := r.app.Queries.state.reader.BeginTx(ctx, nil)
 	if err != nil {

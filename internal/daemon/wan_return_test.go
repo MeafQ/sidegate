@@ -16,6 +16,7 @@ import (
 // baseline it asks after passes. Seen in the control lab's wan step, 2026-11-10: both failures of 12
 // begun in the outage's last 5 s, charged to the provider.
 func TestAProbeSpanningTheWANsReturnChargesNobody(t *testing.T) {
+	t.Parallel()
 	l := newTimeline(t, map[string]int{"a": 20, "b": 30})
 	l.warm()
 	serving := l.heartbeatJustBeat()

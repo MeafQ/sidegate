@@ -65,35 +65,7 @@ func newInstallRig(t *testing.T) *installRig {
 			t.Fatal(err)
 		}
 	}
-	nginx := fmt.Sprintf(`#!/bin/sh
-echo "nginx $*" >>%q
-case "$1" in
--t|-T) [ "$1" = -t ] && echo "owed $([ -e %q ] && echo yes || echo no)" >>%q
-    [ "$1" = -t ] && [ -e %q ] && { kill -9 "$PPID"; while kill -0 "$PPID" 2>/dev/null; do sleep 0.01; done; exit 1; }
-    [ ! -e %q ] && { [ ! -e %q ] || [ ! -e %q ]; } || { echo 'nginx: [emerg] refused' >&2; exit 1; }
-    if [ "$1" = -T ]; then echo 'user nobody;'; fi;;
-esac
-`, r.calls, filepath.Join(r.data, "nginx-owed"), r.calls, filepath.Join(root, "nginx-kills"), filepath.Join(root, "nginx-refuses"), filepath.Join(root, "nginx-refuses-hook"), filepath.Join(r.hooks, hookName))
-	systemctl := fmt.Sprintf(`#!/bin/sh
-echo "systemctl $*" >>%q
-pid=$(cat %q 2>/dev/null)
-case "$1 $2" in
-"show sidegate-core.service") if [ -n "$pid" ] && [ -e %[16]q ]; then exe=$(readlink %[4]q/$pid/exe); pid=$$; mkdir -p %[4]q/$pid && ln -sfn "$exe" %[4]q/$pid/exe; fi
-    echo "MainPID=${pid:-0}";;
-"try-restart sidegate-core.service") if [ -n "$pid" ]; then ln -sfn "$(readlink -f %[3]q)" %[4]q/$pid/exe; if grep -q dies %[3]q; then rm -f %[2]q; fi; fi;;
-"start sidegate-core.service") mkdir -p %[4]q/4242 && ln -sfn "$(readlink -f %[3]q)" %[4]q/4242/exe && echo 4242 >%[2]q; if grep -q dies %[3]q; then rm -f %[2]q; fi;;
-"restart sidegated.service") echo "refused $([ -e %[5]q ] && echo yes || echo no)" >>%q; [ ! -e %q ] || exit 1
-    daemon=%q; if [ -e "$daemon" ]; then printf '%%s\n%%s' "$(readlink -f "$daemon")" "$(cat "$daemon")" >%q; else rm -f %q; fi;;
-"stop sidegated.service") rm -f %q;;
-"daemon-reload ") [ ! -e %q ] || exit 1; rm -rf %q; cp -R %q %q;;
-esac
-`, r.calls, filepath.Join(root, "core-pid"), filepath.Join(r.data, "current", bundleCore), filepath.Join(root, "proc"), refusedPath(r.data), r.calls, filepath.Join(root, "restart-fails"),
-		filepath.Join(r.data, "current", bundleDaemon), r.daemonRuns(), r.daemonRuns(), r.daemonRuns(), filepath.Join(root, "reload-fails"), r.loaded(), r.units, r.loaded(), filepath.Join(root, "core-flaps"))
-	for name, text := range map[string]string{"nginx": nginx, "systemctl": systemctl} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	linkHostTools(t, bin)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	if err := os.WriteFile(filepath.Join(r.hooks, "shared-runnable-network.conf"), []byte(networkFile), 0o644); err != nil {
 		t.Fatal(err)
@@ -830,6 +802,7 @@ func TestARollbackAfterAnInterruptedUpgradeKeepsTheBinaryTheCoreRuns(t *testing.
 func TestAnUpgradeThatCantNameTheRunningCoreDeletesNoCore(t *testing.T) {
 	for name, blind := range map[string]func(r *installRig){
 		"systemd doesn't answer": func(r *installRig) {
+			os.Remove(filepath.Join(r.root, "bin", "systemctl"))
 			os.WriteFile(filepath.Join(r.root, "bin", "systemctl"), []byte("#!/bin/sh\n[ \"$1\" = show ] && exit 1\nexit 0\n"), 0o755)
 		},
 		"its process can't be read": func(r *installRig) {
