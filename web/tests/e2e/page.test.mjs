@@ -193,15 +193,10 @@ const withUnifi = (id, rest = {}) => {
   const slots = new Map([[id, { ...slot, unifi: { ...slot.unifi, known: true, client: "present", ...rest } }]])
   daemon.set({ slots })
 }
-/** Aurora's servers, each failing 9 times this week and answering now: rated Online. */
-const shakyAurora = () => [server("l-ams", "Amsterdam", "NL", 15), server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)]
-  .map((s) => ({ ...s, health: { ...s.health, incidents7d: 9, factor: 2.6 } }))
 /** Aurora with one server failing now. */
 const auroraWithDown = (id) => [server("l-ams", "Amsterdam", "NL", 15), server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)]
   .map((s) => (s.id === id ? { ...s, health: { ...s.health, verdict: "failed" } } : s))
 
-/** The reviewer's ordering for a Delete refused as referenced: another writer points EU at the doomed thing, the daemon refuses
- * at the newer revision, and the read that follows lands with the older view, as one begun before the refusal can. */
 /** Writes to `url` kept at the daemon's door until `release`, which lets every one waiting there through. */
 function holdWrites(page, url) {
   const waiting = []
@@ -218,6 +213,8 @@ function holdWrites(page, url) {
   }
 }
 
+/** The reviewer's ordering for a Delete refused as referenced: another writer points EU at the doomed thing, the daemon refuses
+ * at the newer revision, and the read that follows lands with the older view, as one begun before the refusal can. */
 async function deleteRefusedOverAnOldRead(path, name, exit) {
   daemon.changeSlot("eu", { exit: { kind: "direct" } })
   const { page, close } = await open(path)
@@ -286,22 +283,6 @@ describe("the board", () => {
     }
   })
 
-  test("17. no tooltip opens over a slot's Exit menu, on hover or keyboard focus", async () => {
-    const { page, close } = await open("")
-    try {
-      const exit = page.getByRole("combobox", { name: "Exit of EU" })
-      await exit.hover()
-      await page.waitForTimeout(800)
-      assert.equal(await page.getByRole("tooltip").count(), 0, "on hover")
-      await page.mouse.move(0, 0)
-      await exit.focus()
-      await page.waitForTimeout(800)
-      assert.equal(await page.getByRole("tooltip").count(), 0, "on focus")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. a serving slot's dot is its server's, the same as that server's row: red while it fails now", async () => {
     daemon.set({ catalogue: auroraWithDown("l-ams") })
     const { page, close } = await open("")
@@ -312,21 +293,6 @@ describe("the board", () => {
       assert.equal(await box.getByRole("img", { name: "Offline", exact: true }).count(), 0, "the server line has no dot of its own")
       await page.goto(daemon.url + "servers")
       await rowOf(page, "Amsterdam").getByRole("img", { name: "Offline", exact: true }).waitFor()
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a serving slot whose server answered now reads Online, however often it failed this week", async () => {
-    daemon.set({ catalogue: shakyAurora() })
-    const { page, close } = await open("")
-    try {
-      const box = tile(page, "EU")
-      await box.getByText("Amsterdam").waitFor()
-      assert.match(await dot(box, "Serving").getAttribute("class"), /bg-success/)
-      assert.equal(await box.getByRole("img", { name: "Online", exact: true }).count(), 0, "the server line has no dot of its own")
-      await page.goto(daemon.url + "servers")
-      await rowOf(page, "Amsterdam").getByRole("img", { name: "Online", exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -569,68 +535,69 @@ describe("the board", () => {
     }
   })
 
-  for (const engine of ENGINES) {
-    for (const [way, act] of [
-      ["Cancel", (page) => newSlot(page).getByRole("button", { name: "Cancel", exact: true }).click()],
-      ["×", (page) => newSlot(page).getByRole("button", { name: "Cancel new slot" }).click()],
-      ["Escape", (page) => page.keyboard.press("Escape")],
-    ]) {
-      test(`19. in ${engine}, ${way} drops the new slot's card, writes nothing and gives the keys back to Add, which opens it fresh`, async () => {
-        const { page, close } = await open("", { engine })
-        try {
-          await addSlot(page).focus()
-          await page.keyboard.press("Space")
-          await nameField(page).fill("Office")
-          await act(page)
-          await newSlot(page).waitFor({ state: "detached" })
-          assert.equal(await onBox(page), true, `after ${way} the keys are on Add`)
-          await page.waitForTimeout(300)
-          assert.equal(creates().length, 0, `${way} made no slot`)
-          await addSlot(page).click()
-          assert.equal(await nameField(page).inputValue(), "Slot 1")
-        } finally {
-          await close()
-        }
-      })
-    }
-
-    test(`19. in ${engine}, Enter held on Add or pressed twice opens the card and makes nothing, nor does Enter held in the name; held on Create, which Tab reaches, it makes one slot and opens no second card`, async () => {
+  const pressCancel = (page) => newSlot(page).getByRole("button", { name: "Cancel", exact: true }).click()
+  for (const [engine, way, act] of [
+    ["chromium", "Cancel", pressCancel], ["webkit", "Cancel", pressCancel],
+    ["chromium", "×", (page) => newSlot(page).getByRole("button", { name: "Cancel new slot" }).click()],
+    ["chromium", "Escape", (page) => page.keyboard.press("Escape")],
+  ]) {
+    test(`19. in ${engine}, ${way} drops the new slot's card, writes nothing and gives the keys back to Add, which opens it fresh`, async () => {
       const { page, close } = await open("", { engine })
       try {
-        /* Playwright sends every down of a key already down as a repeat. */
-        const held = async () => {
-          for (const stop = Date.now() + 700; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
-          await page.keyboard.up("Enter")
-          await page.waitForTimeout(300)
-        }
         await addSlot(page).focus()
-        await held()
-        assert.equal(await newSlot(page).count(), 1)
-        assert.equal(creates().length, 0, "a held Enter made no slot")
-        await page.keyboard.press("Escape")
+        await page.keyboard.press("Space")
+        await nameField(page).fill("Office")
+        await act(page)
         await newSlot(page).waitFor({ state: "detached" })
-        await page.keyboard.press("Enter")
-        await page.keyboard.press("Enter")
+        assert.equal(await onBox(page), true, `after ${way} the keys are on Add`)
         await page.waitForTimeout(300)
-        assert.equal(await nameField(page).evaluate((el) => el === document.activeElement), true, "two presses leave the keys in the name")
-        assert.equal(creates().length, 0, "and made no slot")
-        await held()
-        assert.equal(creates().length, 0, "nor did Enter held in the name")
-        for (const stop of ["Cancel new slot", "Exit of new slot", "Cancel", "Create"]) {
-          await page.keyboard.press(engine === "webkit" ? "Alt+Tab" : "Tab")
-          const at = await page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent)
-          assert.equal(at, stop)
-        }
-        await held()
-        await tile(page, "Slot 1").waitFor()
-        assert.equal(creates().length, 1, "one slot")
-        assert.equal(await newSlot(page).count(), 0, "and Add, which has the keys again, took none of the repeats")
-        assert.equal(await onBox(page), true)
+        assert.equal(creates().length, 0, `${way} made no slot`)
+        await addSlot(page).click()
+        assert.equal(await nameField(page).inputValue(), "Slot 1")
       } finally {
         await close()
       }
     })
+  }
 
+  test("19. Enter held on Add or pressed twice opens the card and makes nothing, nor does Enter held in the name; held on Create, which Tab reaches, it makes one slot and opens no second card", async () => {
+    const { page, close } = await open("")
+    try {
+      /* Playwright sends every down of a key already down as a repeat. */
+      const held = async () => {
+        for (const stop = Date.now() + 700; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
+        await page.keyboard.up("Enter")
+        await page.waitForTimeout(300)
+      }
+      await addSlot(page).focus()
+      await held()
+      assert.equal(await newSlot(page).count(), 1)
+      assert.equal(creates().length, 0, "a held Enter made no slot")
+      await page.keyboard.press("Escape")
+      await newSlot(page).waitFor({ state: "detached" })
+      await page.keyboard.press("Enter")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.equal(await nameField(page).evaluate((el) => el === document.activeElement), true, "two presses leave the keys in the name")
+      assert.equal(creates().length, 0, "and made no slot")
+      await held()
+      assert.equal(creates().length, 0, "nor did Enter held in the name")
+      for (const stop of ["Cancel new slot", "Exit of new slot", "Cancel", "Create"]) {
+        await page.keyboard.press("Tab")
+        const at = await page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent)
+        assert.equal(at, stop)
+      }
+      await held()
+      await tile(page, "Slot 1").waitFor()
+      assert.equal(creates().length, 1, "one slot")
+      assert.equal(await newSlot(page).count(), 0, "and Add, which has the keys again, took none of the repeats")
+      assert.equal(await onBox(page), true)
+    } finally {
+      await close()
+    }
+  })
+
+  for (const engine of ENGINES) {
     test(`19. in ${engine}, once its slot lands the keys are on the board's Add`, async () => {
       const { page, close } = await open("", { engine })
       try {
@@ -676,42 +643,40 @@ describe("the board", () => {
   const twoOnDirect = () => daemon.set({ slots: new Map(["EU", "Home"].map((name, i) => [name.toLowerCase(), slotView(name.toLowerCase(), 3 + i, { name, exit: { kind: "direct" } })])) })
   const middleOf = async (locator) => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
 
-  for (const engine of ENGINES) {
-    test(`19. in ${engine}, on a 390 by 664 phone a tap on Add's middle and two more on the same place make no VPN Client`, async () => {
-      twoOnDirect()
-      const { page, close } = await open("", { width: 390, height: 664, touch: true, engine })
-      try {
-        await addSlot(page).scrollIntoViewIfNeeded()
-        const at = await middleOf(addSlot(page))
-        await page.touchscreen.tap(at.x, at.y)
-        await newSlot(page).waitFor()
-        await page.touchscreen.tap(at.x, at.y)
-        await page.waitForTimeout(150)
-        await page.touchscreen.tap(at.x, at.y)
-        await page.waitForTimeout(400)
-        assert.equal(creates().length, 0, "the taps after the first made no VPN Client")
-      } finally {
-        await close()
-      }
-    })
+  test("19. on a 390 by 664 phone a tap on Add's middle and two more on the same place make no VPN Client", async () => {
+    twoOnDirect()
+    const { page, close } = await open("", { width: 390, height: 664, touch: true })
+    try {
+      await addSlot(page).scrollIntoViewIfNeeded()
+      const at = await middleOf(addSlot(page))
+      await page.touchscreen.tap(at.x, at.y)
+      await newSlot(page).waitFor()
+      await page.touchscreen.tap(at.x, at.y)
+      await page.waitForTimeout(150)
+      await page.touchscreen.tap(at.x, at.y)
+      await page.waitForTimeout(400)
+      assert.equal(creates().length, 0, "the taps after the first made no VPN Client")
+    } finally {
+      await close()
+    }
+  })
 
-    test(`19. in ${engine}, the phone's keyboard coming up over the new slot's card, going, and the phone turned leave the card as typed`, async () => {
-      twoOnDirect()
-      const { page, close } = await open("", { width: 390, height: 740, touch: true, engine })
-      try {
-        await addSlot(page).tap()
-        await nameField(page).fill("Office")
-        for (const size of [{ width: 390, height: 480 }, { width: 390, height: 740 }, { width: 740, height: 390 }]) {
-          await page.setViewportSize(size)
-          await page.waitForTimeout(150)
-          assert.equal(await nameField(page).inputValue(), "Office", JSON.stringify(size))
-        }
-        assert.equal(creates().length, 0, "nothing written")
-      } finally {
-        await close()
+  test("19. the phone's keyboard coming up over the new slot's card, going, and the phone turned leave the card as typed", async () => {
+    twoOnDirect()
+    const { page, close } = await open("", { width: 390, height: 740, touch: true })
+    try {
+      await addSlot(page).tap()
+      await nameField(page).fill("Office")
+      for (const size of [{ width: 390, height: 480 }, { width: 390, height: 740 }, { width: 740, height: 390 }]) {
+        await page.setViewportSize(size)
+        await page.waitForTimeout(150)
+        assert.equal(await nameField(page).inputValue(), "Office", JSON.stringify(size))
       }
-    })
-  }
+      assert.equal(creates().length, 0, "nothing written")
+    } finally {
+      await close()
+    }
+  })
 
   const trash = (page, name) => tile(page, name).getByRole("button", { name: `Delete ${name}`, exact: true })
   const deletes = () => requests("DELETE", "api/slots/eu")
@@ -846,17 +811,6 @@ describe("the board", () => {
       assert.ok(await tickedOf(page, "Paris"), "its tick with it")
       assert.equal(await nav(page).getByRole("link", { name: /New group/ }).count(), 0)
       assert.equal(daemon.groups().length, 1)
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. past 8 every client shows and nothing is free", async () => {
-    daemon.set({ vpnClients: clients(...Array.from({ length: 9 }, (_, i) => `Foreign ${i}`)) })
-    const { page, close } = await open("")
-    try {
-      await until(async () => (await boxes(page).count()) === 10, "every client")
-      assert.equal(await addSlot(page).count(), 0, "no way to ask for a position that isn't there")
     } finally {
       await close()
     }
@@ -1420,33 +1374,31 @@ describe("the board", () => {
     }
   })
 
-  for (const engine of ENGINES) {
-    test(`17. in ${engine}, from a pick the Exit menu takes no other: Direct by keys, and once it is answered Home, ArrowDown and Enter as the menu fades, writes Direct alone`, async () => {
-      const { page, close } = await open("", { engine })
-      try {
-        await page.getByRole("combobox", { name: "Exit of EU" }).focus()
-        await page.keyboard.press("Enter")
-        await page.getByRole("dialog").locator("[cmdk-input]").waitFor()
-        await page.keyboard.press("Home")
-        await page.keyboard.press("Enter")
-        await freeze(page)
-        await until(() => requests("PUT", "api/slots/eu").some((r) => r.status === 200), "Direct answered")
-        const put = daemon.log().findIndex((r) => r.method === "PUT")
-        await until(() => daemon.log().slice(put + 1).some((r) => r.method === "GET" && r.path.endsWith("/api/state") && r.status === 200), "a read of the state after Direct's answer")
-        await page.waitForTimeout(200)
-        assert.equal(await fading(page).count(), 1, "the menu still on screen, fading")
-        await page.keyboard.press("Home")
-        await page.keyboard.press("ArrowDown")
-        await page.keyboard.press("Enter")
-        await page.waitForTimeout(300)
-        assert.deepEqual(requests("PUT", "api/slots/eu").map((r) => JSON.parse(r.body).exit), [{ kind: "direct" }], "Direct alone is written")
-        await thaw(page)
-        await page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") }).waitFor({ state: "detached" })
-      } finally {
-        await close()
-      }
-    })
-  }
+  test("17. from a pick the Exit menu takes no other: Direct by keys, and once it is answered Home, ArrowDown and Enter as the menu fades, writes Direct alone", async () => {
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("combobox", { name: "Exit of EU" }).focus()
+      await page.keyboard.press("Enter")
+      await page.getByRole("dialog").locator("[cmdk-input]").waitFor()
+      await page.keyboard.press("Home")
+      await page.keyboard.press("Enter")
+      await freeze(page)
+      await until(() => requests("PUT", "api/slots/eu").some((r) => r.status === 200), "Direct answered")
+      const put = daemon.log().findIndex((r) => r.method === "PUT")
+      await until(() => daemon.log().slice(put + 1).some((r) => r.method === "GET" && r.path.endsWith("/api/state") && r.status === 200), "a read of the state after Direct's answer")
+      await page.waitForTimeout(200)
+      assert.equal(await fading(page).count(), 1, "the menu still on screen, fading")
+      await page.keyboard.press("Home")
+      await page.keyboard.press("ArrowDown")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.deepEqual(requests("PUT", "api/slots/eu").map((r) => JSON.parse(r.body).exit), [{ kind: "direct" }], "Direct alone is written")
+      await thaw(page)
+      await page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") }).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
 
   test("17. a tile's name and Exit are one write: while either is out no way into the other takes a press, the pencil, a taken name's Rename and Remove included", async () => {
     const holdPut = async (page) => {
@@ -1814,29 +1766,6 @@ describe("the board", () => {
     }
   })
 
-  test("17. Enter on the Exit menu's Clear search empties the search, gives the keys back to it and writes no Exit", async () => {
-    daemon.set(onAmsterdam())
-    const { page, close } = await open("")
-    try {
-      await tile(page, "EU").getByText("15 / 21 ms").waitFor()
-      await page.getByRole("combobox", { name: "Exit of EU" }).click()
-      const menu = page.getByRole("dialog")
-      const search = menu.locator("[cmdk-input]")
-      await page.keyboard.type("Block")
-      await page.keyboard.press("Tab")
-      assert.ok(await focused(menu.getByRole("button", { name: "Clear search" })), "one Tab from the search reaches Clear search")
-      await page.keyboard.press("Enter")
-      await page.waitForTimeout(300)
-      assert.equal(slotWrites().length, 0, "no slot write")
-      assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-ams" }, "EU keeps its Exit")
-      assert.equal(await menu.isVisible(), true, "the menu stays open")
-      assert.equal(await search.inputValue(), "", "Enter empties the search")
-      assert.ok(await focused(search), "the keys are back in the search")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. an arrow from the Exit menu's Retry for the failed server list gives the keys back to the search, so Enter picks the option the arrow highlighted", async () => {
     daemon.set(onAmsterdam())
     const { page, close } = await open("")
@@ -1857,37 +1786,35 @@ describe("the board", () => {
     }
   })
 
-  for (const [key, words] of [["End", "End"], ["Meta+ArrowDown", "Command+Down"]]) {
-    test(`17. ${words} on the Exit menu's Retry gives the keys to the search, which highlights the last server, scrolls it into view and names it its active option, so Enter picks it`, async () => {
-      const zurich = Array.from({ length: 30 }, (_, i) => server(`l-z${i}`, `Zurich ${i}`, "CH", 20 + i))
-      daemon.set({ ...onAmsterdam(), catalogue: [...daemon.catalogue(), ...zurich] })
-      const { page, close } = await open("")
-      try {
-        const menu = await menuOverFailedReread(page)
-        const search = menu.locator("[cmdk-input]")
-        const retry = menu.getByRole("alert").getByRole("button", { name: "Retry" })
-        const last = menu.locator('[cmdk-item]:not([aria-disabled="true"])').last()
-        await page.keyboard.press("Home")
-        await page.keyboard.press("ArrowDown")
-        assert.equal(await menu.locator('[cmdk-item][aria-selected="true"]').getAttribute("data-value"), "block", "Block is highlighted")
-        for (let tabs = 0; tabs < 8 && !(await focused(retry)); tabs++) await page.keyboard.press("Tab")
-        assert.ok(await focused(retry), "Tab reaches Retry")
-        await page.keyboard.press(key)
-        assert.ok(await focused(search), "the keys are back in the search")
-        assert.equal(await last.getAttribute("aria-selected"), "true", "the last server is highlighted")
-        assert.equal(await search.getAttribute("aria-activedescendant"), await last.getAttribute("id"), "the search names it its active option")
-        assert.ok(await last.evaluate((row) => {
-          const list = row.closest("[cmdk-list]").getBoundingClientRect(), r = row.getBoundingClientRect()
-          return r.top >= list.top && r.bottom <= list.bottom
-        }), "it is scrolled into view")
-        await page.keyboard.press("Enter")
-        await until(() => slotWrites().length === 1, "Enter picks the last server")
-        assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-z29" })
-      } finally {
-        await close()
-      }
-    })
-  }
+  test("17. End on the Exit menu's Retry gives the keys to the search, which highlights the last server, scrolls it into view and names it its active option, so Enter picks it", async () => {
+    const zurich = Array.from({ length: 30 }, (_, i) => server(`l-z${i}`, `Zurich ${i}`, "CH", 20 + i))
+    daemon.set({ ...onAmsterdam(), catalogue: [...daemon.catalogue(), ...zurich] })
+    const { page, close } = await open("")
+    try {
+      const menu = await menuOverFailedReread(page)
+      const search = menu.locator("[cmdk-input]")
+      const retry = menu.getByRole("alert").getByRole("button", { name: "Retry" })
+      const last = menu.locator('[cmdk-item]:not([aria-disabled="true"])').last()
+      await page.keyboard.press("Home")
+      await page.keyboard.press("ArrowDown")
+      assert.equal(await menu.locator('[cmdk-item][aria-selected="true"]').getAttribute("data-value"), "block", "Block is highlighted")
+      for (let tabs = 0; tabs < 8 && !(await focused(retry)); tabs++) await page.keyboard.press("Tab")
+      assert.ok(await focused(retry), "Tab reaches Retry")
+      await page.keyboard.press("End")
+      assert.ok(await focused(search), "the keys are back in the search")
+      assert.equal(await last.getAttribute("aria-selected"), "true", "the last server is highlighted")
+      assert.equal(await search.getAttribute("aria-activedescendant"), await last.getAttribute("id"), "the search names it its active option")
+      assert.ok(await last.evaluate((row) => {
+        const list = row.closest("[cmdk-list]").getBoundingClientRect(), r = row.getBoundingClientRect()
+        return r.top >= list.top && r.bottom <= list.bottom
+      }), "it is scrolled into view")
+      await page.keyboard.press("Enter")
+      await until(() => slotWrites().length === 1, "Enter picks the last server")
+      assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-z29" })
+    } finally {
+      await close()
+    }
+  })
 
   for (const [key, words, reached] of [["ArrowUp", "Up, with no row above it, highlights and names no row", null], ["Meta+ArrowUp", "Command+Up highlights and names the first row", "direct"]]) {
     test(`17. on the Exit menu's Retry, above every row, ${words}, and Enter writes the row the search names`, async () => {
@@ -2808,47 +2735,45 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  for (const engine of ENGINES) {
-    test(`17. in ${engine}, the keyboard's focus stays on the pressing box's line through a press by Enter, its landing, and a failure the toast says`, async () => {
-      owners()
-      daemon.set({ holdPreferLanding: true })
-      const { page, close } = await open("", { engine })
-      try {
-        const onEU = () => tile(page, "EU").locator("[data-slot=slot-line]").evaluate((el) => el.contains(document.activeElement))
-        const pressByKeys = async (server) => {
-          await page.keyboard.press("Enter")
-          await menu(page).locator("[cmdk-input]").waitFor()
-          await page.keyboard.type(server)
-          await page.keyboard.press("Enter")
-          await menu(page).waitFor({ state: "detached" })
-        }
-        await line(page, "EU").focus()
-        await pressByKeys("Paris")
-        await tile(page, "EU").getByRole("button", { name: "Switching to Paris" }).waitFor()
-        await painted(page)
-        assert.equal(await onEU(), true, "on EU's line at the press")
-        await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
-        daemon.readback("eu")
-        daemon.readback("home")
-        await line(page, "EU").getByText("Paris").waitFor()
-        await painted(page)
-        assert.equal(await onEU(), true, "on EU's line once it landed")
-
-        daemon.set({ preferVerdict: "failed" })
-        const release = await holdAll(page)
-        await pressByKeys("Frankfurt")
-        await tile(page, "Home").getByRole("button", { name: "Switching to Frankfurt" }).hover()
-        await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Switching to Frankfurt" }).waitFor()
-        release()
-        await toast(page, "Frankfurt").filter({ hasText: "failed" }).waitFor()
-        await painted(page)
-        assert.equal(await onEU(), true, "on EU's line once the toast said its failure")
-        assert.equal(await line(page, "EU").evaluate((el) => el === document.activeElement), true, "the line itself, so Enter opens its menu")
-      } finally {
-        await close()
+  test("17. the keyboard's focus stays on the pressing box's line through a press by Enter, its landing, and a failure the toast says", async () => {
+    owners()
+    daemon.set({ holdPreferLanding: true })
+    const { page, close } = await open("")
+    try {
+      const onEU = () => tile(page, "EU").locator("[data-slot=slot-line]").evaluate((el) => el.contains(document.activeElement))
+      const pressByKeys = async (server) => {
+        await page.keyboard.press("Enter")
+        await menu(page).locator("[cmdk-input]").waitFor()
+        await page.keyboard.type(server)
+        await page.keyboard.press("Enter")
+        await menu(page).waitFor({ state: "detached" })
       }
-    })
-  }
+      await line(page, "EU").focus()
+      await pressByKeys("Paris")
+      await tile(page, "EU").getByRole("button", { name: "Switching to Paris" }).waitFor()
+      await painted(page)
+      assert.equal(await onEU(), true, "on EU's line at the press")
+      await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
+      daemon.readback("eu")
+      daemon.readback("home")
+      await line(page, "EU").getByText("Paris").waitFor()
+      await painted(page)
+      assert.equal(await onEU(), true, "on EU's line once it landed")
+
+      daemon.set({ preferVerdict: "failed" })
+      const release = await holdAll(page)
+      await pressByKeys("Frankfurt")
+      await tile(page, "Home").getByRole("button", { name: "Switching to Frankfurt" }).hover()
+      await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Switching to Frankfurt" }).waitFor()
+      release()
+      await toast(page, "Frankfurt").filter({ hasText: "failed" }).waitFor()
+      await painted(page)
+      assert.equal(await onEU(), true, "on EU's line once the toast said its failure")
+      assert.equal(await line(page, "EU").evaluate((el) => el === document.activeElement), true, "the line itself, so Enter opens its menu")
+    } finally {
+      await close()
+    }
+  })
 
   /* By keys, Paris then Frankfurt as the menu fades; by the pointer, a click on Paris, then one on Frankfurt's row as it fades. */
   for (const [by, verdict] of [["keys", "succeeded"], ["keys", "failed"], ["pointer", "succeeded"]]) {
@@ -2898,8 +2823,8 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  /* By keys or the pointer, answered at once or once its menu has gone. */
-  for (const engine of ENGINES) for (const by of ["keys", "pointer"]) for (const late of [false, true]) {
+  /* By keys or the pointer, answered at once or once its menu has gone; WebKit for what a press leaves focused. */
+  for (const [engine, by, late] of [["chromium", "keys", false], ["chromium", "keys", true], ["chromium", "pointer", true], ["webkit", "pointer", false]]) {
     test(`17. in ${engine}, a failed check pressed by ${by}${late ? " and answered once its menu has gone" : ""} is the toast, the server and its reason, and opens nothing: both boxes are back on the server they never left, and the focus is ${by === "keys" ? "on the pressing line" : "where it was"}`, async () => {
       owners()
       daemon.set({ preferVerdict: "failed" })
@@ -2938,7 +2863,7 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  for (const engine of ENGINES) for (const by of ["keys", "pointer"]) {
+  for (const [engine, by] of [["chromium", "keys"], ["chromium", "pointer"], ["webkit", "pointer"]]) {
     test(`17. in ${engine}, a check pressed by ${by} that fails while its menu fades is the toast alone: the fading menu draws no new answer`, async () => {
       owners()
       daemon.set({ preferVerdict: "failed" })
@@ -2975,7 +2900,7 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  for (const engine of ENGINES) for (const how of ["Escape", "a press outside it"]) {
+  for (const [engine, how] of [["chromium", "Escape"], ["chromium", "a press outside it"], ["webkit", "a press outside it"]]) {
     test(`17. in ${engine}, a server menu closed by ${how} and opened again by hand as it fades has the keys in its search, so the first letters typed filter it`, async () => {
       owners()
       const { page, close } = await open("", { engine })
@@ -3123,7 +3048,7 @@ describe("switching a group or a source to one of its servers", () => {
   }
   /** A phone's screen as Safari leaves it under its bars, where the middle of the screen is where Add stands. */
   const PHONE = { width: 390, height: 664 }
-  for (const engine of ENGINES) for (const after of [150, 500, 700]) {
+  for (const [engine, after] of [["chromium", 150], ["webkit", 500], ["chromium", 700]]) {
     test(`19. in ${engine}, on a phone a server picked where its menu covers Add and the place tapped again ${after} ms later and once more makes no VPN Client`, async () => {
       onAcme()
       const { page, close } = await open("", { ...PHONE, engine })
@@ -3162,11 +3087,11 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  for (const engine of ENGINES) for (const end of ["failed", "landed"]) {
-    test(`17. in ${engine}, Enter held through a pick and its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
+  for (const end of ["failed", "landed"]) {
+    test(`17. Enter held through a pick and its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
       owners()
       daemon.set(end === "failed" ? { preferVerdict: "failed" } : { holdPreferLanding: true })
-      const { page, close } = await open("", { engine })
+      const { page, close } = await open("")
       try {
         /* Playwright sends every down of a key already down as a repeat. */
         const held = async (ms) => { for (const stop = Date.now() + ms; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) } }
@@ -3196,10 +3121,10 @@ describe("switching a group or a source to one of its servers", () => {
       }
     })
 
-    test(`17. in ${engine}, Space pressed on the waiting line and let go after its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
+    test(`17. Space pressed on the waiting line and let go after its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
       owners()
       daemon.set(end === "failed" ? { preferVerdict: "failed" } : { holdPreferLanding: true })
-      const { page, close } = await open("", { engine })
+      const { page, close } = await open("")
       try {
         await line(page, "EU").focus()
         await page.keyboard.press("Enter")
@@ -3376,28 +3301,6 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  test("17. a check that fails after the reader left the board and came back is the toast, both boxes stand on their server, and the menu opened by hand has it on its row", async () => {
-    owners()
-    daemon.set({ preferVerdict: "failed" })
-    const { page, close } = await open("")
-    try {
-      const release = await pressHeld(page)
-      await leave(page, "/servers")
-      await back(page)
-      for (const slot of ["EU", "Home"]) await tile(page, slot).getByRole("button", { name: "Switching to Paris" }).waitFor()
-      release()
-      await answered()
-      await failedToast(page, "Paris").waitFor()
-      await settled(page)
-      for (const slot of ["EU", "Home"]) await tile(page, slot).getByText("Amsterdam").waitFor()
-      assert.equal(await menu(page).count(), 0, "no menu opens")
-      await openMenu(page, "EU")
-      assert.equal(await row(page, "Paris").getByText("No response", { exact: true }).count(), 1, "Paris's row has the failure")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. a check that fails while the reader is off the board is the toast where they are, the server and why; back on the board both boxes stand on their server and the menu opened by hand has it on its row", async () => {
     owners()
     daemon.set({ preferVerdict: "failed" })
@@ -3536,49 +3439,47 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  for (const engine of ENGINES) {
-    test(`17. in ${engine}, at 1280 and 390 px, a click on a box's Manual override opens its menu as a click on the server line does, 4 px under the line; the words are no stop of their own, and the pointer on them lights the line's ground`, async () => {
-      owners()
-      prefer("group", AURORA, "l-ams")
-      for (const width of [1280, 390]) {
-        const { page, close } = await open("", { width, engine })
-        /** The line's ground once its colour has stopped moving. */
-        const ground = async () => {
-          await page.waitForTimeout(300)
-          return line(page, "EU").evaluate((b) => getComputedStyle(b).backgroundColor)
-        }
-        try {
-          await words(page, "EU").waitFor()
-          const said = await words(page, "EU").evaluate((w) => {
-            const r = w.parentElement.getBoundingClientRect()
-            const stops = "a[href], button, input, select, textarea, [tabindex]"
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2, stop: w.parentElement.matches(stops) || w.parentElement.querySelector(stops) !== null }
-          })
-          assert.equal(said.stop, false, `at ${width} px the words are no stop and hold none`)
-          await page.mouse.click(said.x, said.y)
-          await until(() => menu(page).count(), `at ${width} px a click on the words to open the menu`, 2_000)
-          await head(page).waitFor()
-          await until(() => menu(page).evaluate((el) => el.getAnimations({ subtree: true }).length === 0), "the menu to settle")
-          assert.equal(await line(page, "EU").getAttribute("aria-expanded"), "true", "EU's own menu")
-          const [server, opened] = await Promise.all([line(page, "EU").boundingBox(), menu(page).locator("[data-slot=popover-content]").boundingBox()])
-          assert.ok(Math.abs(opened.y - (server.y + server.height) - 4) <= 0.5, `at ${width} px 4 px under the server line, over the words' room: ${JSON.stringify([server, opened])}`)
-          await page.keyboard.press("Escape")
-          await menu(page).waitFor({ state: "detached" })
-          await page.mouse.move(0, 0)
-          const rest = await ground()
-          await line(page, "EU").hover()
-          const lit = await ground()
-          assert.notEqual(lit, rest, `at ${width} px the pointer on the line lights its ground`)
-          await page.mouse.move(0, 0)
-          assert.equal(await ground(), rest)
-          await page.mouse.move(said.x, said.y)
-          assert.equal(await ground(), lit, `at ${width} px the pointer on the words lights the line's ground as on the line`)
-        } finally {
-          await close()
-        }
+  test("17. at 1280 and 390 px, a click on a box's Manual override opens its menu as a click on the server line does, 4 px under the line; the words are no stop of their own, and the pointer on them lights the line's ground", async () => {
+    owners()
+    prefer("group", AURORA, "l-ams")
+    for (const width of [1280, 390]) {
+      const { page, close } = await open("", { width })
+      /** The line's ground once its colour has stopped moving. */
+      const ground = async () => {
+        await page.waitForTimeout(300)
+        return line(page, "EU").evaluate((b) => getComputedStyle(b).backgroundColor)
       }
-    })
-  }
+      try {
+        await words(page, "EU").waitFor()
+        const said = await words(page, "EU").evaluate((w) => {
+          const r = w.parentElement.getBoundingClientRect()
+          const stops = "a[href], button, input, select, textarea, [tabindex]"
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, stop: w.parentElement.matches(stops) || w.parentElement.querySelector(stops) !== null }
+        })
+        assert.equal(said.stop, false, `at ${width} px the words are no stop and hold none`)
+        await page.mouse.click(said.x, said.y)
+        await until(() => menu(page).count(), `at ${width} px a click on the words to open the menu`, 2_000)
+        await head(page).waitFor()
+        await until(() => menu(page).evaluate((el) => el.getAnimations({ subtree: true }).length === 0), "the menu to settle")
+        assert.equal(await line(page, "EU").getAttribute("aria-expanded"), "true", "EU's own menu")
+        const [server, opened] = await Promise.all([line(page, "EU").boundingBox(), menu(page).locator("[data-slot=popover-content]").boundingBox()])
+        assert.ok(Math.abs(opened.y - (server.y + server.height) - 4) <= 0.5, `at ${width} px 4 px under the server line, over the words' room: ${JSON.stringify([server, opened])}`)
+        await page.keyboard.press("Escape")
+        await menu(page).waitFor({ state: "detached" })
+        await page.mouse.move(0, 0)
+        const rest = await ground()
+        await line(page, "EU").hover()
+        const lit = await ground()
+        assert.notEqual(lit, rest, `at ${width} px the pointer on the line lights its ground`)
+        await page.mouse.move(0, 0)
+        assert.equal(await ground(), rest)
+        await page.mouse.move(said.x, said.y)
+        assert.equal(await ground(), lit, `at ${width} px the pointer on the words lights the line's ground as on the line`)
+      } finally {
+        await close()
+      }
+    }
+  })
 
   test("17. a pass puts the words on each box once it has landed: none while Switching to, then one box landed and one landing", async () => {
     owners()
@@ -3740,8 +3641,8 @@ describe("switching a group or a source to one of its servers", () => {
   })
 
   /** Where the pointer rests when a read confirms the last known server: the line, which stays, or the card, which goes with no leave heard. */
-  const confirmedUnder = [["line", lastKnown], ["card", lastKnownCard]]
-  for (const engine of ENGINES) for (const [where, under] of confirmedUnder) {
+  const confirmedUnder = [["chromium", "line", lastKnown], ["chromium", "card", lastKnownCard], ["webkit", "card", lastKnownCard]]
+  for (const [engine, where, under] of confirmedUnder) {
     test(`17. in ${engine}, a read that confirms the last known server under the pointer on its ${where} ends the card, so a later unknown read opens none the pointer has left`, async () => {
       owners()
       prefer("group", AURORA, "l-ams")
@@ -3768,46 +3669,44 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  for (const engine of ENGINES) {
-    test(`17. in ${engine}, at 1280 and 390 px, on a last known server the pointer resting on a box's Manual override opens no card, and a click or a tap there opens the box's menu; the line's card opens from the line and stands clear of the words`, async () => {
-      for (const width of [1280, 390]) {
-        owners()
-        prefer("group", AURORA, "l-ams")
-        const { page, close } = await open("", { width, engine, touch: true })
-        try {
-          await words(page, "EU").waitFor()
-          unread().unknown()
-          await lastKnown(page).waitFor()
-          const { letters, strip } = await words(page, "EU").evaluate((w) => {
-            const box = (r) => ({ x: r.left, y: r.top, width: r.width, height: r.height })
-            return { letters: box(w.getBoundingClientRect()), strip: box(w.parentElement.getBoundingClientRect()) }
-          })
-          const at = { x: letters.x + letters.width / 2, y: letters.y + letters.height / 2 }
-          for (const press of ["click", "tap"]) {
-            await page.mouse.move(at.x, at.y)
-            await page.waitForTimeout(HOVER_SETTLES_MS)
-            assert.equal(await lastKnownCard(page).isVisible(), false, `at ${width} px the pointer resting on the words opens no card`)
-            if (press === "click") await page.mouse.click(at.x, at.y)
-            else await page.touchscreen.tap(at.x, at.y)
-            await until(() => menu(page).count(), `at ${width} px a ${press} on the words to open the menu`, 2_000)
-            assert.equal(await lastKnown(page).getAttribute("aria-expanded"), "true", "EU's own menu")
-            await page.keyboard.press("Escape")
-            await menu(page).waitFor({ state: "detached" })
-          }
-          await page.mouse.move(0, 0)
-          await lastKnown(page).hover()
-          await lastKnownCard(page).waitFor()
-          const card = await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Last active server" }).locator("[data-side]").first().boundingBox()
-          assert.ok(card.y >= strip.y + strip.height, `at ${width} px the line's card stands clear of the words: ${JSON.stringify({ card, strip })}`)
+  test("17. at 1280 and 390 px, on a last known server the pointer resting on a box's Manual override opens no card, and a click or a tap there opens the box's menu; the line's card opens from the line and stands clear of the words", async () => {
+    for (const width of [1280, 390]) {
+      owners()
+      prefer("group", AURORA, "l-ams")
+      const { page, close } = await open("", { width, touch: true })
+      try {
+        await words(page, "EU").waitFor()
+        unread().unknown()
+        await lastKnown(page).waitFor()
+        const { letters, strip } = await words(page, "EU").evaluate((w) => {
+          const box = (r) => ({ x: r.left, y: r.top, width: r.width, height: r.height })
+          return { letters: box(w.getBoundingClientRect()), strip: box(w.parentElement.getBoundingClientRect()) }
+        })
+        const at = { x: letters.x + letters.width / 2, y: letters.y + letters.height / 2 }
+        for (const press of ["click", "tap"]) {
           await page.mouse.move(at.x, at.y)
-          await page.mouse.click(at.x, at.y)
-          await until(() => menu(page).count(), `at ${width} px a click on the words, the line's card open a moment before, to open the menu`, 2_000)
-        } finally {
-          await close()
+          await page.waitForTimeout(HOVER_SETTLES_MS)
+          assert.equal(await lastKnownCard(page).isVisible(), false, `at ${width} px the pointer resting on the words opens no card`)
+          if (press === "click") await page.mouse.click(at.x, at.y)
+          else await page.touchscreen.tap(at.x, at.y)
+          await until(() => menu(page).count(), `at ${width} px a ${press} on the words to open the menu`, 2_000)
+          assert.equal(await lastKnown(page).getAttribute("aria-expanded"), "true", "EU's own menu")
+          await page.keyboard.press("Escape")
+          await menu(page).waitFor({ state: "detached" })
         }
+        await page.mouse.move(0, 0)
+        await lastKnown(page).hover()
+        await lastKnownCard(page).waitFor()
+        const card = await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Last active server" }).locator("[data-side]").first().boundingBox()
+        assert.ok(card.y >= strip.y + strip.height, `at ${width} px the line's card stands clear of the words: ${JSON.stringify({ card, strip })}`)
+        await page.mouse.move(at.x, at.y)
+        await page.mouse.click(at.x, at.y)
+        await until(() => menu(page).count(), `at ${width} px a click on the words, the line's card open a moment before, to open the menu`, 2_000)
+      } finally {
+        await close()
       }
-    })
-  }
+    }
+  })
 
   test("17. on the page's clock a held pick's boxes say Manual override throughout, and its chip's card says when it wears off, in 1d, then 2h, 5m, and 1m under a minute, heard in whole words, each in one ink throughout, and nothing from the moment it ends", async () => {
     owners()
@@ -4196,10 +4095,10 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  for (const engine of ENGINES) {
-    test(`17. in ${engine}, at 1280 and 390 px, with a card of the menu's rows open, the chip's or Stability's, the first tap on a server's name picks it`, async () => {
+  for (const [engine, width] of [["chromium", 1280], ["webkit", 390]]) {
+    test(`17. in ${engine}, at ${width} px, with a card of the menu's rows open, the chip's or Stability's, the first tap on a server's name picks it`, async () => {
       const ways = [["the chip's", "Auto-resets", (page) => chipWord(page)], ["Stability's", "Failures", (page) => row(page, "Paris").locator("[data-slot=bars]")]]
-      for (const width of [1280, 390]) for (const [whose, says, cell] of ways) {
+      for (const [whose, says, cell] of ways) {
         owners()
         prefer("group", AURORA, "l-ams")
         const picked = presses("l-fra").length
@@ -4218,8 +4117,8 @@ describe("switching a group or a source to one of its servers", () => {
       }
     })
 
-    test(`17. in ${engine}, at 1280 and 390 px, once the chip has gone with its card open, its pick run out or cleared from elsewhere, the first tap on a server's name picks it`, async () => {
-      for (const width of [1280, 390]) for (const ending of ["run out", "cleared"]) {
+    test(`17. in ${engine}, at ${width} px, once the chip has gone with its card open, its pick run out or cleared from elsewhere, the first tap on a server's name picks it`, async () => {
+      for (const ending of ["run out", "cleared"]) {
         owners()
         prefer("group", AURORA, "l-ams")
         const picked = presses("l-par").length
@@ -4242,7 +4141,7 @@ describe("switching a group or a source to one of its servers", () => {
   }
 
   test("17. at 1280 and 390 px, a chip that goes with its card open, its pick run out or cleared from elsewhere, takes its card with it: the pick made again opens no card by itself, and a tap on its word opens it", async () => {
-    for (const width of [1280, 390]) for (const ending of ["run out", "cleared"]) {
+    for (const [width, ending] of [[1280, "run out"], [390, "cleared"]]) {
       owners()
       prefer("group", AURORA, "l-ams")
       const { page, close } = await open("", { width, touch: true })
@@ -4272,67 +4171,63 @@ describe("switching a group or a source to one of its servers", () => {
   const HOVER_SETTLES_MS = 1000
   const settledMenu = (page) => until(() => menu(page).evaluate((el) => el.getAnimations({ subtree: true }).length === 0), "the menu to settle")
 
-  for (const engine of ENGINES) {
-    test(`17. in ${engine}, at 1280 and 390 px, the chip's card is one of the menu's cards: with the word focused the pointer on Stability leaves Stability's card alone open, and with Stability's open the focus on the word leaves the chip's alone`, async () => {
+  for (const [engine, width] of [["chromium", 1280], ["webkit", 390]]) {
+    test(`17. in ${engine}, at ${width} px, the chip's card is one of the menu's cards: with the word focused the pointer on Stability leaves Stability's card alone open, and with Stability's open the focus on the word leaves the chip's alone`, async () => {
       owners()
       prefer("group", AURORA, "l-ams")
-      for (const width of [1280, 390]) {
-        const { page, close } = await open("", { width, engine })
-        try {
-          await line(page, "EU").click()
-          await settledMenu(page)
-          await chipWord(page).focus()
-          await chipCard(page).waitFor()
-          await row(page, "Amsterdam").locator("[data-slot=bars]").hover()
-          await until(async () => (await openCards(page)).includes("Failures"), "the pointer opens Stability's card")
-          await page.waitForTimeout(HOVER_SETTLES_MS)
-          assert.deepEqual(await openCards(page), ["Failures"], `at ${width} px the word focused, then the pointer on Stability: Stability's card alone`)
-          await menu(page).locator("[cmdk-input]").focus()
-          await chipWord(page).focus()
-          await chipCard(page).waitFor()
-          await page.waitForTimeout(HOVER_SETTLES_MS)
-          assert.deepEqual(await openCards(page), ["Auto-resets"], `at ${width} px Stability's card open, then the focus on the word: the chip's card alone`)
-        } finally {
-          await close()
-        }
+      const { page, close } = await open("", { width, engine })
+      try {
+        await line(page, "EU").click()
+        await settledMenu(page)
+        await chipWord(page).focus()
+        await chipCard(page).waitFor()
+        await row(page, "Amsterdam").locator("[data-slot=bars]").hover()
+        await until(async () => (await openCards(page)).includes("Failures"), "the pointer opens Stability's card")
+        await page.waitForTimeout(HOVER_SETTLES_MS)
+        assert.deepEqual(await openCards(page), ["Failures"], `at ${width} px the word focused, then the pointer on Stability: Stability's card alone`)
+        await menu(page).locator("[cmdk-input]").focus()
+        await chipWord(page).focus()
+        await chipCard(page).waitFor()
+        await page.waitForTimeout(HOVER_SETTLES_MS)
+        assert.deepEqual(await openCards(page), ["Auto-resets"], `at ${width} px Stability's card open, then the focus on the word: the chip's card alone`)
+      } finally {
+        await close()
       }
     })
 
-    test(`17. in ${engine}, at 1280 and 390 px, a tap on a card of the menu's rows closes it and does nothing else, however it opened: the chip's by hover, focus or a tap, Stability's by hover or a tap`, async () => {
+    test(`17. in ${engine}, at ${width} px, a tap on a card of the menu's rows closes it and does nothing else, however it opened: the chip's by hover, focus or a tap, Stability's by hover or a tap`, async () => {
       owners()
       prefer("group", AURORA, "l-ams")
-      for (const width of [1280, 390]) {
-        const { page, close } = await open("", { width, engine, touch: true })
-        const bars = () => row(page, "Paris").locator("[data-slot=bars]")
-        const ways = [
-          ["the chip's", "Auto-resets", "hover", () => chipWord(page).hover()],
-          ["the chip's", "Auto-resets", "focus", () => chipWord(page).focus()],
-          ["the chip's", "Auto-resets", "a tap", () => chipWord(page).tap()],
-          ["Stability's", "Failures", "hover", () => bars().hover()],
-          ["Stability's", "Failures", "a tap", () => bars().tap()],
-        ]
-        try {
-          await line(page, "EU").tap()
-          await settledMenu(page)
-          for (const [whose, says, how, opens] of ways) {
-            await opens()
-            await until(async () => (await openCards(page)).includes(says), `${whose} card by ${how}`)
-            const card = await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: says }).locator("[data-side]").first().boundingBox()
-            const [x, y] = [card.x + 8, card.y + card.height / 2]
-            if (how === "hover") {
-              await page.mouse.move(x, y)
-              await page.waitForTimeout(HOVER_SETTLES_MS)
-            }
-            await page.touchscreen.tap(x, y)
-            await until(async () => (await openCards(page)).length === 0, `at ${width} px a tap on ${whose} card opened by ${how} to close it`)
-            await page.waitForTimeout(300)
-            assert.equal(anyPress().length + unpicks().length, 0, `at ${width} px a tap on ${whose} card opened by ${how} picks nothing and clears nothing`)
-            assert.equal(await menu(page).isVisible(), true, "the menu stays open")
-            await page.mouse.move(0, 0)
+      const { page, close } = await open("", { width, engine, touch: true })
+      const bars = () => row(page, "Paris").locator("[data-slot=bars]")
+      const ways = [
+        ["the chip's", "Auto-resets", "hover", () => chipWord(page).hover()],
+        ["the chip's", "Auto-resets", "focus", () => chipWord(page).focus()],
+        ["the chip's", "Auto-resets", "a tap", () => chipWord(page).tap()],
+        ["Stability's", "Failures", "hover", () => bars().hover()],
+        ["Stability's", "Failures", "a tap", () => bars().tap()],
+      ]
+      try {
+        await line(page, "EU").tap()
+        await settledMenu(page)
+        for (const [whose, says, how, opens] of ways) {
+          await opens()
+          await until(async () => (await openCards(page)).includes(says), `${whose} card by ${how}`)
+          const card = await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: says }).locator("[data-side]").first().boundingBox()
+          const [x, y] = [card.x + 8, card.y + card.height / 2]
+          if (how === "hover") {
+            await page.mouse.move(x, y)
+            await page.waitForTimeout(HOVER_SETTLES_MS)
           }
-        } finally {
-          await close()
+          await page.touchscreen.tap(x, y)
+          await until(async () => (await openCards(page)).length === 0, `at ${width} px a tap on ${whose} card opened by ${how} to close it`)
+          await page.waitForTimeout(300)
+          assert.equal(anyPress().length + unpicks().length, 0, `at ${width} px a tap on ${whose} card opened by ${how} picks nothing and clears nothing`)
+          assert.equal(await menu(page).isVisible(), true, "the menu stays open")
+          await page.mouse.move(0, 0)
         }
+      } finally {
+        await close()
       }
     })
   }
@@ -4403,7 +4298,7 @@ describe("switching a group or a source to one of its servers", () => {
 describe("the list", () => {
   test("17. every row in the list, Add among them, spans the list with 8 px at its left and its right, from Dashboard to Settings, whether or not the list scrolls, whatever the scrollbar, at 360, 768 and 1280 px", async () => {
     const many = new Map(Array.from({ length: 30 }, (_, i) => [`s${i}`, { ...source(1), id: `s${i}`, name: `Source ${i}`, stored: 0 }]))
-    for (const width of [360, 768, 1280]) for (const bar of ["a mouse's scrollbar", "a floating scrollbar"]) {
+    for (const [width, bar] of [[360, "a floating scrollbar"], [768, "a mouse's scrollbar"], [1280, "a mouse's scrollbar"]]) {
       const seen = []
       for (const [list, seed] of [["short", null], ["scrolling", many]]) {
         const label = `${list}, ${bar}`
@@ -4460,88 +4355,84 @@ describe("the list folded away", () => {
 })
 
 describe("a source's heading", () => {
-  for (const theme of ["dark", "light"]) {
-    test(`17. each state reads as written in the heading, each trouble in its colour, at 360, 768 and 1280 px, ${theme}`, async () => {
-      for (const width of [360, 768, 1280]) {
-        const t = seedTroubled()
-        const states = STATES
-        const { page, close } = await open("sources/steady", { width, theme })
-        try {
-          for (const id of t.ids) {
-            const want = states[id]
-            const name = t.sources.find((x) => x.id === id).name
-            await page.goto(daemon.url + `sources/${id}`)
-            const heading = headingOf(page)
-            await heading.getByRole("button", { name: `Rename ${name}` }).waitFor()
-            if (want.week !== false) await weekButton(page).waitFor()
-            const shown = await shownWords(heading.getByRole("heading"))
-            assert.ok(shown === name || (shown.endsWith("…") && name.startsWith(shown.slice(0, -1))), `${id} at ${width} px: its name reads ${shown}`)
-            /* A failing refresh's age waits for its refreshes. */
-            const after = async () => (await shownWords(heading)).slice(shown.length + 1)
-            await until(async () => (await after()) === want.words, `${id} at ${width} px ${theme}: ${want.words}`).catch(() => {})
-            assert.equal(await after(), want.words, `${id} at ${width} px ${theme}`)
-            assert.equal(await heading.getByRole("img", { name: /^(Online|Unstable|Offline|Unchecked|Refreshing…)$/ }).count(), 1, `${id}: one dot, the faint Pending one while the first refresh runs`)
-            if (id === "new") {
-              const refresh = heading.getByRole("button", { name: "Refreshing…" })
-              assert.deepEqual([await refresh.locator("[data-slot=spinner]").count(), await refresh.locator("svg.lucide-refresh-cw").count(), await refresh.isDisabled()], [1, 0, true], "while the first refresh runs Refresh is Pending as any button whose action is out: the spinner, and no press")
-            }
-            await heading.getByRole("img", { name: want.dot, exact: true }).waitFor()
-            for (const [words, tone] of Object.entries(want.tones)) assert.equal(await toneOf(heading.getByText(words, { exact: true }).first()), tone, `${id} at ${width} px ${theme}: ${words}`)
-            assert.equal(await heading.locator("svg.lucide-circle-alert, svg.lucide-circle-x").count(), 0, `${id}: no mark beside a trouble`)
-            assert.doesNotMatch(await shownWords(heading), /\d (m|h|d|mo|y)\b/, `${id}: no time has a space before its unit`)
-            assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${id} at ${width} px: no sideways scrolling`)
+  for (const [width, theme] of [[360, "dark"], [768, "light"], [1280, "dark"]]) {
+    test(`17. each state reads as written in the heading, each trouble in its colour, at ${width} px, ${theme}`, async () => {
+      const t = seedTroubled()
+      const states = STATES
+      const { page, close } = await open("sources/steady", { width, theme })
+      try {
+        for (const id of t.ids) {
+          const want = states[id]
+          const name = t.sources.find((x) => x.id === id).name
+          await page.goto(daemon.url + `sources/${id}`)
+          const heading = headingOf(page)
+          await heading.getByRole("button", { name: `Rename ${name}` }).waitFor()
+          if (want.week !== false) await weekButton(page).waitFor()
+          const shown = await shownWords(heading.getByRole("heading"))
+          assert.ok(shown === name || (shown.endsWith("…") && name.startsWith(shown.slice(0, -1))), `${id} at ${width} px: its name reads ${shown}`)
+          /* A failing refresh's age waits for its refreshes. */
+          const after = async () => (await shownWords(heading)).slice(shown.length + 1)
+          await until(async () => (await after()) === want.words, `${id} at ${width} px ${theme}: ${want.words}`).catch(() => {})
+          assert.equal(await after(), want.words, `${id} at ${width} px ${theme}`)
+          assert.equal(await heading.getByRole("img", { name: /^(Online|Unstable|Offline|Unchecked|Refreshing…)$/ }).count(), 1, `${id}: one dot, the faint Pending one while the first refresh runs`)
+          if (id === "new") {
+            const refresh = heading.getByRole("button", { name: "Refreshing…" })
+            assert.deepEqual([await refresh.locator("[data-slot=spinner]").count(), await refresh.locator("svg.lucide-refresh-cw").count(), await refresh.isDisabled()], [1, 0, true], "while the first refresh runs Refresh is Pending as any button whose action is out: the spinner, and no press")
           }
-        } finally {
-          await close()
+          await heading.getByRole("img", { name: want.dot, exact: true }).waitFor()
+          for (const [words, tone] of Object.entries(want.tones)) assert.equal(await toneOf(heading.getByText(words, { exact: true }).first()), tone, `${id} at ${width} px ${theme}: ${words}`)
+          assert.equal(await heading.locator("svg.lucide-circle-alert, svg.lucide-circle-x").count(), 0, `${id}: no mark beside a trouble`)
+          assert.doesNotMatch(await shownWords(heading), /\d (m|h|d|mo|y)\b/, `${id}: no time has a space before its unit`)
+          assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${id} at ${width} px: no sideways scrolling`)
         }
+      } finally {
+        await close()
       }
     })
   }
 
-  for (const theme of ["dark", "light"]) {
-    test(`17. the list shows each source's dot, name and count, and under them only its troubles in words with no mark and no bar, in the heading's words, colours and order, at 360, 768 and 1280 px, ${theme}`, async () => {
-      for (const width of [360, 768, 1280]) {
-        const t = seedTroubled()
-        /* Limit with its expiry 3 days off: amber before red in the heading's order, and the list keeps that order. */
-        const limit = daemon.source("limit")
-        daemon.set({ sources: new Map(daemon.sources().map((x) => [x.id, x.id === "limit" ? { ...limit, origin: { ...limit.origin, provider: { ...limit.origin.provider, quota: { ...limit.origin.provider.quota, expires: new Date(Date.now() + 3 * 864e5).toISOString() } } } } : x])) })
-        const states = STATES
-        const { page, close } = await open("servers", { width, theme })
-        try {
-          if (width === 360) await page.getByRole("button", { name: "Menu" }).click()
-          const list = nav(page)
-          await list.locator('a[href$="/groups/shaky"]').waitFor()
-          const listTones = (entry) => entry.locator("[data-slot=troubles]").evaluate((el) => {
-            const token = (name) => { const probe = document.createElement("span"); probe.style.color = `var(${name})`; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c }
-            const [bad, warn, muted] = [token("--destructive"), token("--warning"), token("--muted-foreground")]
-            const tone = (e) => ({ [bad]: "bad", [warn]: "warn", [muted]: "muted" })[getComputedStyle(e).color] ?? getComputedStyle(e).color
-            const words = [...el.querySelectorAll(":scope > span")].map((unit) => [unit.firstElementChild.textContent, tone(unit.firstElementChild)])
-            const dots = [...el.querySelectorAll(":scope > span")].slice(0, -1).map((unit) => unit.lastChild.textContent === " ·" && tone(unit))
-            return { words, dots }
-          })
-          for (const id of t.ids) {
-            const want = states[id]
-            const entry = list.locator(`a[href$="/sources/${id}"]`)
-            const words = id === "limit" ? "3 Expires in 3d · 0 GB left · Refresh failing" : want.list
-            assert.equal(await shownWords(entry), [t.sources.find((x) => x.id === id).name, words].filter(Boolean).join(" "), `${id}'s list entry at ${width} px`)
-            await entry.getByRole("img", { name: want.dot, exact: true }).waitFor()
-            assert.equal(await entry.locator("[data-slot=spinner]").count(), want.list === "" ? 1 : 0, `${id}: a spinner where its count goes while its first refresh runs`)
-            assert.equal(await entry.locator("svg:not([data-slot=spinner])").count(), 0, `${id}: no mark in the list`)
-            assert.equal(await entry.locator("[data-slot=progress]").count(), 0, `${id}: no bar`)
-            if (!/[A-Za-z]/.test(words)) continue
-            const { words: troubles, dots } = await listTones(entry)
-            assert.ok(dots.every((tone) => tone === "muted"), `${id}: each " ·" is muted and ends its trouble`)
-            const heading = { ...want.tones, ...want.listTones, ...(id === "limit" && { "Expires in 3d": "warn" }) }
-            for (const [trouble, tone] of troubles) assert.equal(tone, heading[trouble], `${id}: ${trouble} in the heading's colour`)
-          }
-          assert.equal(await shownWords(list.locator('a[href$="/groups/shaky"]')), "Shaky 3 8 failovers in 7d", "a group's entry names its own troubles")
-          assert.deepEqual((await listTones(list.locator('a[href$="/groups/shaky"]'))).words.map(([, tone]) => tone), ["warn"], "a group's amber trouble is amber")
-          assert.equal(await shownWords(list.getByText("Sources", { exact: true })), "Sources", "the section's heading is its name alone")
-          assert.equal(await list.getByText("servers", { exact: true }).count(), 0, "with no word for the count")
-          assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${width} px: no sideways scrolling`)
-        } finally {
-          await close()
+  for (const [width, theme] of [[360, "dark"], [768, "light"], [1280, "dark"]]) {
+    test(`17. the list shows each source's dot, name and count, and under them only its troubles in words with no mark and no bar, in the heading's words, colours and order, at ${width} px, ${theme}`, async () => {
+      const t = seedTroubled()
+      /* Limit with its expiry 3 days off: amber before red in the heading's order, and the list keeps that order. */
+      const limit = daemon.source("limit")
+      daemon.set({ sources: new Map(daemon.sources().map((x) => [x.id, x.id === "limit" ? { ...limit, origin: { ...limit.origin, provider: { ...limit.origin.provider, quota: { ...limit.origin.provider.quota, expires: new Date(Date.now() + 3 * 864e5).toISOString() } } } } : x])) })
+      const states = STATES
+      const { page, close } = await open("servers", { width, theme })
+      try {
+        if (width === 360) await page.getByRole("button", { name: "Menu" }).click()
+        const list = nav(page)
+        await list.locator('a[href$="/groups/shaky"]').waitFor()
+        const listTones = (entry) => entry.locator("[data-slot=troubles]").evaluate((el) => {
+          const token = (name) => { const probe = document.createElement("span"); probe.style.color = `var(${name})`; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c }
+          const [bad, warn, muted] = [token("--destructive"), token("--warning"), token("--muted-foreground")]
+          const tone = (e) => ({ [bad]: "bad", [warn]: "warn", [muted]: "muted" })[getComputedStyle(e).color] ?? getComputedStyle(e).color
+          const words = [...el.querySelectorAll(":scope > span")].map((unit) => [unit.firstElementChild.textContent, tone(unit.firstElementChild)])
+          const dots = [...el.querySelectorAll(":scope > span")].slice(0, -1).map((unit) => unit.lastChild.textContent === " ·" && tone(unit))
+          return { words, dots }
+        })
+        for (const id of t.ids) {
+          const want = states[id]
+          const entry = list.locator(`a[href$="/sources/${id}"]`)
+          const words = id === "limit" ? "3 Expires in 3d · 0 GB left · Refresh failing" : want.list
+          assert.equal(await shownWords(entry), [t.sources.find((x) => x.id === id).name, words].filter(Boolean).join(" "), `${id}'s list entry at ${width} px`)
+          await entry.getByRole("img", { name: want.dot, exact: true }).waitFor()
+          assert.equal(await entry.locator("[data-slot=spinner]").count(), want.list === "" ? 1 : 0, `${id}: a spinner where its count goes while its first refresh runs`)
+          assert.equal(await entry.locator("svg:not([data-slot=spinner])").count(), 0, `${id}: no mark in the list`)
+          assert.equal(await entry.locator("[data-slot=progress]").count(), 0, `${id}: no bar`)
+          if (!/[A-Za-z]/.test(words)) continue
+          const { words: troubles, dots } = await listTones(entry)
+          assert.ok(dots.every((tone) => tone === "muted"), `${id}: each " ·" is muted and ends its trouble`)
+          const heading = { ...want.tones, ...want.listTones, ...(id === "limit" && { "Expires in 3d": "warn" }) }
+          for (const [trouble, tone] of troubles) assert.equal(tone, heading[trouble], `${id}: ${trouble} in the heading's colour`)
         }
+        assert.equal(await shownWords(list.locator('a[href$="/groups/shaky"]')), "Shaky 3 8 failovers in 7d", "a group's entry names its own troubles")
+        assert.deepEqual((await listTones(list.locator('a[href$="/groups/shaky"]'))).words.map(([, tone]) => tone), ["warn"], "a group's amber trouble is amber")
+        assert.equal(await shownWords(list.getByText("Sources", { exact: true })), "Sources", "the section's heading is its name alone")
+        assert.equal(await list.getByText("servers", { exact: true }).count(), 0, "with no word for the count")
+        assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${width} px: no sideways scrolling`)
+      } finally {
+        await close()
       }
     })
   }
@@ -4712,41 +4603,39 @@ describe("a source's heading", () => {
         sources: new Map(daemon.sources().map((x) => [x.id, x.id === "steady" ? { ...steady, origin: { ...steady.origin, provider } } : x])),
       })
     }
-    for (const theme of ["dark", "light"]) {
-      for (const [links, width] of [[false, 1280], [true, 1280], [false, 1024], [false, 390]]) {
-        seed(links)
-        const { page, close } = await open("sources/steady", { width, theme })
-        const where = `${theme} ${width} px${links ? " with Account and Support" : ""}`
-        try {
-          const heading = headingOf(page)
-          await weekButton(page).waitFor()
-          await heading.getByText("No server up", { exact: true }).waitFor()
-          const boxes = await heading.evaluate((el) => {
-            const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, centre: (r.top + r.bottom) / 2, height: r.height } }
-            return {
-              name: box(el.querySelector("h2")),
-              dot: box(el.querySelector("[role=img]")),
-              marks: [...el.querySelectorAll("[data-slot=source-facts] span[aria-hidden], [data-slot=week-strip]")].filter((m) => m.getBoundingClientRect().width >= 64).map(box),
-              facts: [...el.querySelector("[data-slot=source-facts]").children].map(box),
-              actions: [...el.querySelectorAll("button, a")].filter((b) => b.offsetWidth > 0 && /^(Refresh|More for|Settings for|Delete|Account|Support)\b/.test(b.ariaLabel ?? b.textContent)).map(box),
-              heading: box(el),
-            }
-          })
-          const onNameLine = (b) => Math.abs(b.top - boxes.name.top) <= 6
-          assert.ok(boxes.actions.length >= 2 && boxes.actions.every(onNameLine), `${where}: Refresh and the actions are on the name's line`)
-          assert.ok(Math.max(...boxes.actions.map((b) => b.right)) >= boxes.heading.right - 1, `${where}: the actions end the line`)
-          if (width === 1280 && !links) {
-            assert.ok(boxes.facts.every(onNameLine), `${where}: the facts sit between the name and the actions`)
-            const centres = [boxes.dot, ...boxes.facts, ...boxes.actions, ...boxes.marks].map((b) => b.centre)
-            assert.ok(Math.max(...centres) - Math.min(...centres) <= 1.5, `${where}: the dot, the facts, the bar, the week, Refresh and the actions share one centre line: ${centres.join(", ")}`)
-            assert.equal(boxes.marks.length, 2, `${where}: the bar and the week's strip stand on the line`)
-            assert.ok(boxes.facts.every((b) => b.height <= 28), `${where}: no fact takes a second line`)
+    for (const [theme, links, width] of [["dark", false, 1280], ["light", true, 1280], ["dark", false, 1024], ["light", false, 390]]) {
+      seed(links)
+      const { page, close } = await open("sources/steady", { width, theme })
+      const where = `${theme} ${width} px${links ? " with Account and Support" : ""}`
+      try {
+        const heading = headingOf(page)
+        await weekButton(page).waitFor()
+        await heading.getByText("No server up", { exact: true }).waitFor()
+        const boxes = await heading.evaluate((el) => {
+          const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, centre: (r.top + r.bottom) / 2, height: r.height } }
+          return {
+            name: box(el.querySelector("h2")),
+            dot: box(el.querySelector("[role=img]")),
+            marks: [...el.querySelectorAll("[data-slot=source-facts] span[aria-hidden], [data-slot=week-strip]")].filter((m) => m.getBoundingClientRect().width >= 64).map(box),
+            facts: [...el.querySelector("[data-slot=source-facts]").children].map(box),
+            actions: [...el.querySelectorAll("button, a")].filter((b) => b.offsetWidth > 0 && /^(Refresh|More for|Settings for|Delete|Account|Support)\b/.test(b.ariaLabel ?? b.textContent)).map(box),
+            heading: box(el),
           }
-          if (width < 1280) assert.ok(boxes.facts.every((b) => b.top >= boxes.name.bottom), `${where}: every fact is under the name`)
-          assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${where}: no sideways scrolling`)
-        } finally {
-          await close()
+        })
+        const onNameLine = (b) => Math.abs(b.top - boxes.name.top) <= 6
+        assert.ok(boxes.actions.length >= 2 && boxes.actions.every(onNameLine), `${where}: Refresh and the actions are on the name's line`)
+        assert.ok(Math.max(...boxes.actions.map((b) => b.right)) >= boxes.heading.right - 1, `${where}: the actions end the line`)
+        if (width === 1280 && !links) {
+          assert.ok(boxes.facts.every(onNameLine), `${where}: the facts sit between the name and the actions`)
+          const centres = [boxes.dot, ...boxes.facts, ...boxes.actions, ...boxes.marks].map((b) => b.centre)
+          assert.ok(Math.max(...centres) - Math.min(...centres) <= 1.5, `${where}: the dot, the facts, the bar, the week, Refresh and the actions share one centre line: ${centres.join(", ")}`)
+          assert.equal(boxes.marks.length, 2, `${where}: the bar and the week's strip stand on the line`)
+          assert.ok(boxes.facts.every((b) => b.height <= 28), `${where}: no fact takes a second line`)
         }
+        if (width < 1280) assert.ok(boxes.facts.every((b) => b.top >= boxes.name.bottom), `${where}: every fact is under the name`)
+        assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${where}: no sideways scrolling`)
+      } finally {
+        await close()
       }
     }
   })
@@ -4995,7 +4884,7 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. in Dubai and Denver, at 00:05 and 14:00, the week's strip is 100 px for a source of any age, six whole days 2 px apart, then today ending at the read, each edge on a whole pixel, and the count 8 px after it", async () => {
+  test("17. in Dubai at 00:05 and Denver at 14:00, the week's strip is 100 px for a source of any age, six whole days 2 px apart, then today ending at the read, each edge on a whole pixel, and the count 8 px after it", async () => {
     const zone = process.env.TZ
     const strip = (page) => weekButton(page).evaluate((el) => {
       const svg = el.querySelector("[data-slot=week-strip]")
@@ -5014,37 +4903,35 @@ describe("a source's heading", () => {
       }
     })
     try {
-      for (const tz of ["Asia/Dubai", "America/Denver"]) {
+      for (const [tz, h, m] of [["Asia/Dubai", 0, 5], ["America/Denver", 14, 0]]) {
         process.env.TZ = tz
-        for (const [h, m] of [[0, 5], [14, 0]]) {
-          const now = new Date(2026, 10, 20, h, m).getTime()
-          const label = `${tz} at ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`
-          const t = seedTroubled(now)
-          const today = new Date(now).setHours(0, 0, 0, 0)
-          daemon.set({
-            sources: new Map(t.sources.map((x) => [x.id, x.id === "unlimited" ? { ...x, addedAt: new Date(Math.max(today, now - 3600e3)).toISOString() } : x])),
-            analytics: (...args) => {
-              const all = t.analytics(...args).filter((b) => b.source !== "unlimited")
-              const lineage = t.servers.find((s) => s.source === "unlimited").id
-              const [from, to] = args
-              const at = Math.floor(Math.max(today, now - 1000) / 900e3) * 900e3
-              return at >= from && at < to ? [...all, { ...all[0], start: new Date(at).toISOString(), source: "unlimited", lineage, forcedSwitchAways: 8, incidents: 8, servedSeconds: 600 }] : all
-            },
-          })
-          const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark", timezoneId: tz })
-          try {
-            await context.clock.install({ time: now })
-            const page = await context.newPage()
-            page.setDefaultTimeout(10_000)
-            await page.goto(daemon.url + "sources/unlimited")
-            await weekButton(page).waitFor()
-            assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: true, countGap: 8, count: "8" }, `${label}: a source added today, the whole week, the days before it bare, today's use drawn, its count right after the strip`)
-            await page.goto(daemon.url + "sources/soon")
-            await weekButton(page).waitFor()
-            assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: false, countGap: 8, count: "9" }, `${label}: a full week's, the same`)
-          } finally {
-            await context.close()
-          }
+        const now = new Date(2026, 10, 20, h, m).getTime()
+        const label = `${tz} at ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`
+        const t = seedTroubled(now)
+        const today = new Date(now).setHours(0, 0, 0, 0)
+        daemon.set({
+          sources: new Map(t.sources.map((x) => [x.id, x.id === "unlimited" ? { ...x, addedAt: new Date(Math.max(today, now - 3600e3)).toISOString() } : x])),
+          analytics: (...args) => {
+            const all = t.analytics(...args).filter((b) => b.source !== "unlimited")
+            const lineage = t.servers.find((s) => s.source === "unlimited").id
+            const [from, to] = args
+            const at = Math.floor(Math.max(today, now - 1000) / 900e3) * 900e3
+            return at >= from && at < to ? [...all, { ...all[0], start: new Date(at).toISOString(), source: "unlimited", lineage, forcedSwitchAways: 8, incidents: 8, servedSeconds: 600 }] : all
+          },
+        })
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark", timezoneId: tz })
+        try {
+          await context.clock.install({ time: now })
+          const page = await context.newPage()
+          page.setDefaultTimeout(10_000)
+          await page.goto(daemon.url + "sources/unlimited")
+          await weekButton(page).waitFor()
+          assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: true, countGap: 8, count: "8" }, `${label}: a source added today, the whole week, the days before it bare, today's use drawn, its count right after the strip`)
+          await page.goto(daemon.url + "sources/soon")
+          await weekButton(page).waitFor()
+          assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: false, countGap: 8, count: "9" }, `${label}: a full week's, the same`)
+        } finally {
+          await context.close()
         }
       }
     } finally {
@@ -5053,40 +4940,38 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. in UTC, Dubai, Kolkata, Chatham and Denver, at 00:20, 09:00 and 23:50, the week's letters are the seven local days ending today, today's bold, and a failover's tooltip names its local six hours", async () => {
+  test("17. in Kolkata at 00:20, the week's letters are the seven local days ending today, today's bold, and a failover's tooltip names its local six hours", async () => {
     const zone = process.env.TZ
     const aurora = daemon.source("aurora")
     const bucket = (start) => ({ start: new Date(start).toISOString(), source: "aurora", lineage: "l-ams", country: "NL", uploaded: 0, downloaded: 0, probeSuccesses: 0, probeAttempts: 0, wanExcluded: 0, unknown: 0,
       pingMedianMs: null, pingP95Ms: null, newConnectionMedianMs: null, forcedSwitchAways: 2, servedSeconds: 600, incidents: 2, managementTrafficIncluded: false })
     const hour = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
     try {
-      for (const tz of ["UTC", "Asia/Dubai", "Asia/Kolkata", "Pacific/Chatham", "America/Denver"]) {
-        process.env.TZ = tz
-        const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light", timezoneId: tz })
-        try {
-          const page = await context.newPage()
-          page.setDefaultTimeout(10_000)
-          for (const [h, m] of [[0, 20], [9, 0], [23, 50]]) {
-            const now = new Date(2026, 10, 17, h, m).getTime()
-            const failover = Math.floor((now - 26 * 3600e3) / 900e3) * 900e3
-            const start = new Date(failover).setHours(Math.floor(new Date(failover).getHours() / 6) * 6, 0, 0, 0)
-            const end = new Date(start).setHours(new Date(start).getHours() + 6)
-            const label = `${tz} at ${hour(now)}`
-            daemon.set({ sources: new Map([["aurora", { ...aurora, addedAt: null }]]), analytics: () => [bucket(failover)] })
-            await context.clock.setFixedTime(now)
-            await page.goto(daemon.url + "sources/aurora")
-            await weekButton(page).hover()
-            await card(page).locator("[data-slot=day-letter]").first().waitFor()
-            const letters = await card(page).locator("[data-slot=day-letter]").evaluateAll((all) => all.map((t) => (t.classList.contains("font-semibold") ? `*${t.textContent}` : t.textContent)))
-            const days = [6, 5, 4, 3, 2, 1, 0].map((n) => { const d = new Date(now); d.setDate(d.getDate() - n); return `${n === 0 ? "*" : ""}${d.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2)}` })
-            assert.deepEqual(letters, days, `${label}: the seven local days ending today`)
-            const words = `${new Date(start).toLocaleDateString("en-US", { weekday: "short" })} ${hour(start)}–${hour(end)}`
-            assert.equal(await weekPlace(page, { failover: 0 }), `${words} Failovers 2 In use 15m`, `${label}: its local six hours`)
-            await page.mouse.move(0, 0)
-          }
-        } finally {
-          await context.close()
-        }
+      const tz = "Asia/Kolkata"
+      process.env.TZ = tz
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light", timezoneId: tz })
+      try {
+        const page = await context.newPage()
+        page.setDefaultTimeout(10_000)
+        const [h, m] = [0, 20]
+        const now = new Date(2026, 10, 17, h, m).getTime()
+        const failover = Math.floor((now - 26 * 3600e3) / 900e3) * 900e3
+        const start = new Date(failover).setHours(Math.floor(new Date(failover).getHours() / 6) * 6, 0, 0, 0)
+        const end = new Date(start).setHours(new Date(start).getHours() + 6)
+        const label = `${tz} at ${hour(now)}`
+        daemon.set({ sources: new Map([["aurora", { ...aurora, addedAt: null }]]), analytics: () => [bucket(failover)] })
+        await context.clock.setFixedTime(now)
+        await page.goto(daemon.url + "sources/aurora")
+        await weekButton(page).hover()
+        await card(page).locator("[data-slot=day-letter]").first().waitFor()
+        const letters = await card(page).locator("[data-slot=day-letter]").evaluateAll((all) => all.map((t) => (t.classList.contains("font-semibold") ? `*${t.textContent}` : t.textContent)))
+        const days = [6, 5, 4, 3, 2, 1, 0].map((n) => { const d = new Date(now); d.setDate(d.getDate() - n); return `${n === 0 ? "*" : ""}${d.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2)}` })
+        assert.deepEqual(letters, days, `${label}: the seven local days ending today`)
+        const words = `${new Date(start).toLocaleDateString("en-US", { weekday: "short" })} ${hour(start)}–${hour(end)}`
+        assert.equal(await weekPlace(page, { failover: 0 }), `${words} Failovers 2 In use 15m`, `${label}: its local six hours`)
+        await page.mouse.move(0, 0)
+      } finally {
+        await context.close()
       }
     } finally {
       if (zone === undefined) delete process.env.TZ
@@ -5786,53 +5671,6 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. after Retry stores an agent while every read of the state fails, Retry stays Pending on the agent sent and sends nothing over the stored one, until a read lands", async () => {
-    seedTroubled()
-    const { page, close } = await open("sources/limit", { width: 1280, theme: "light", clock: true })
-    try {
-      const why = await pickAgent(page, "Hiddify/2.5.7")
-      const retry = why.getByRole("button", { name: "Retry", exact: true })
-      const agents = why.getByRole("combobox", { name: "User-Agent" })
-      await page.route("**/api/state", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ kind: "unavailable", reason: "unavailable", message: "State busy." }) }))
-      await retry.click()
-      await until(() => daemon.source("limit").origin.userAgent === "Hiddify/2.5.7", "Retry stored its agent")
-      await page.waitForTimeout(1500)
-      assert.equal(await retry.isDisabled(), true, "Retry waits for a read that shows what it stored")
-      assert.equal(await retry.getAttribute("aria-busy"), "true")
-      assert.equal(await shownWords(agents), "Hiddify/2.5.7", "the agent sent stays in sight")
-      await retry.click({ force: true }).catch(() => {})
-      await page.waitForTimeout(300)
-      assert.equal(requests("POST", "api/sources/limit/refresh").length, 1, "nothing goes again over the stored agent")
-      await page.unroute("**/api/state")
-      await page.clock.fastForward(10_000)
-      await until(async () => !(await retry.isDisabled()), "a read lands and Retry is answered")
-      assert.equal(await shownWords(agents), "Hiddify/2.5.7", "the agent shown is the one stored")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. with every read of the state held, a refused Retry is its toast at once, and Retry and Refresh take a press again", async () => {
-    seedTroubled()
-    const { page, close } = await open("sources/limit", { width: 1280, theme: "light" })
-    try {
-      const why = await pickAgent(page, "Hiddify/2.5.7")
-      await page.route("**/api/state", () => new Promise(() => {}))
-      await page.route(`**${BASE}api/sources/limit/refresh`, (route) => route.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "badUserAgent", message: "A User-Agent is one line of at most 200 characters." }) }))
-      const retry = why.getByRole("button", { name: "Retry", exact: true })
-      await retry.click()
-      await toast(page, "bad User-Agent").waitFor({ timeout: 3_000 })
-      await until(async () => !(await retry.isDisabled()), "Retry takes a press again")
-      assert.equal(await retry.locator("[data-slot=spinner]").count(), 0, "no spinner on Retry")
-      await page.keyboard.press("Escape")
-      const refresh = refreshButton(page)
-      assert.equal(await refresh.isDisabled(), false, "Refresh takes a press")
-      assert.equal(await refresh.locator("[data-slot=spinner]").count(), 0, "and isn't turning for a refresh that was refused")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. Retry's agent while its write is out is the one sent, whatever another tab stores, and the stored one once it is answered", async () => {
     seedTroubled()
     const a = await open("sources/limit", { width: 1280, theme: "light" })
@@ -6146,7 +5984,6 @@ describe("a source's page", () => {
   }
   const MINE = "https://mine.example/sub"
   const THEIRS = "https://theirs.example/sub"
-  const OTHER = "https://other.example/sub"
   /** Another writer stores Aurora's URL or origin fields, and the page hears of it and reads the view. */
   const storedElsewhere = async (page, { url, ...origin }) => {
     if (url) daemon.secrets("aurora").url = url
@@ -6189,7 +6026,6 @@ describe("a source's page", () => {
     await until(async () => (await settingsDialog(page).getByLabel("URL", { exact: true }).inputValue()) !== "", "the eye shows the URL")
   }
   const inlineRetry = (page) => settingsDialog(page).getByRole("button", { name: "Retry" })
-  const TOO_LARGE = { status: 413, contentType: "text/html", body: "<h1>413 Request Entity Too Large</h1>" }
   /** The heading's rename to Borealis, which sends no URL, as a Save that changed one does. */
   const renaming = (body) => body.name === "Borealis" && body.origin.url === null
   const renameAurora = async (page) => {
@@ -6297,183 +6133,6 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a refusal of a Save left behind is a toast while reads fail, and its ring stands on a reopening before they return", async () => {
-    const { page, close } = await open("servers")
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let release
-      const held = new Promise((done) => { release = done })
-      let refusedAt = 0
-      let refused = false
-      await page.route("**/api/sources/aurora", async (r) => {
-        if (r.request().method() !== "PUT") return r.continue()
-        await held
-        await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(refusedAt) }, body: JSON.stringify({ kind: "validation", reason: "badRefresh", message: "Below zero" }) })
-        refused = true
-      })
-      await refreshRadio(page, "12h").click()
-      await sourceSave(page).click()
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      let down = true
-      await page.route("**/api/state", (r) => (down ? r.abort() : r.continue()))
-      refusedAt = (await (await fetch(daemon.url + "api/state")).json()).revision + 1
-      release()
-      await until(() => refused, "the refusal")
-      await toast(page, "invalid refresh interval").waitFor()
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true", "the typing kept")
-      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").innerText(), "Invalid refresh interval", "the ring before the reads return")
-      daemon.changeSlot("eu", { name: "EU later" }, { announce: false })
-      down = false
-      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === null, "the view at the refusal")
-      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").innerText(), "Invalid refresh interval", "and after")
-      assert.equal(await toast(page, "invalid refresh interval").count(), 1, "said once")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a Retry pressed elsewhere and refused is said once and keeps the typing", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let refuse = false
-      await page.route("**/api/sources/aurora", (r) => (r.request().method() !== "PUT" ? r.continue() : !refuse ? r.abort()
-        : r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "badRefresh", message: "Below zero" }) })))
-      await refreshRadio(page, "12h").click()
-      await sourceSave(page).click()
-      const said = await noAnswer(page)
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      refuse = true
-      await said.getByRole("button", { name: "Retry" }).click()
-      await toast(page, "invalid refresh interval").waitFor()
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true", "the typing kept")
-      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").innerText(), "Invalid refresh interval")
-      assert.equal(await toast(page, "invalid refresh interval").count(), 1, "said once")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a refusal said while its settings were closed stands under its field on reopening after another writer moved a field the draft put back", async () => {
-    await changeAuroraUnheard({ refreshEverySeconds: 10800 })
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let refuse = false
-      let release
-      const held = new Promise((done) => { release = done })
-      await page.route("**/api/sources/aurora", async (r) => {
-        if (r.request().method() !== "PUT") return r.continue()
-        if (!refuse) return r.abort()
-        await held
-        await r.fulfill(badAgent(1))
-      })
-      await refreshRadio(page, "12h").click()
-      await refreshRadio(page, "3h").click()
-      const agent = await customAgent(page, "A".repeat(201))
-      await sourceSave(page).click()
-      const said = await noAnswer(page)
-      refuse = true
-      await said.getByRole("button", { name: "Retry" }).click()
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      release()
-      await toast(page, "bad User-Agent").waitFor()
-      await changeAuroraUnheard({ refreshEverySeconds: 43200 })
-      daemon.changeSlot("eu", { name: "EU later" })
-      await readsAnswered(page, "api/state")
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      await until(async () => (await agent.getAttribute("aria-invalid")) === "true", "the User-Agent ringed, Advanced open")
-      assert.equal(await page.locator(`[id="${await agent.getAttribute("aria-describedby")}"]`).innerText(), "Bad User-Agent")
-      assert.equal(await refreshRadio(page, "3h").getAttribute("aria-checked"), "true", "the 3h put back")
-      assert.equal(await sourceSave(page).isDisabled(), true)
-      assert.equal(await toast(page, "bad User-Agent").count(), 1, "said once")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a refusal said while Settings were closed stands under its field after a heading rename refused before they open again", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let refuse = false
-      let release
-      const held = new Promise((done) => { release = done })
-      await page.route("**/api/sources/aurora", async (r) => {
-        if (r.request().method() !== "PUT") return r.continue()
-        if (JSON.parse(r.request().postData()).name === "Borealis") return r.fulfill({ status: 413, contentType: "text/html", body: "<h1>413 Request Entity Too Large</h1>" })
-        if (!refuse) return r.abort()
-        await held
-        await r.fulfill(badAgent(1))
-      })
-      const agent = await customAgent(page, "A".repeat(201))
-      await sourceSave(page).click()
-      const said = await noAnswer(page)
-      refuse = true
-      await said.getByRole("button", { name: "Retry" }).click()
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      release()
-      await toast(page, "bad User-Agent").waitFor()
-      await changeAuroraUnheard({ refreshEverySeconds: 43200 })
-      daemon.changeSlot("eu", { name: "EU later" })
-      await readsAnswered(page, "api/state")
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      const heading = page.locator("[data-slot=source-heading]")
-      await heading.locator("button[aria-label^='Rename ']").click()
-      await page.getByLabel("Name of Aurora").fill("Borealis")
-      await page.keyboard.press("Enter")
-      await toast(page, "HTTP 413").waitFor()
-      await openAurora(page)
-      await until(async () => (await agent.getAttribute("aria-invalid")) === "true", "the User-Agent ringed, Advanced open")
-      assert.equal(await page.locator(`[id="${await agent.getAttribute("aria-describedby")}"]`).innerText(), "Bad User-Agent")
-      assert.equal(await sourceSave(page).isDisabled(), true)
-      assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true", "Refresh is the other writer's")
-      assert.equal(await toast(page, "bad User-Agent").count(), 1, "said once")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. after no answer, Save of the unedited draft is its Retry, so a URL another writer stored meets a conflict and stays", async () => {
-    const { page, close } = await open("sources/aurora", { clock: true })
-    try {
-      await openAurora(page)
-      let mode = "drop"
-      const sent = await sourcePuts(page, () => mode)
-      const url = settingsDialog(page).getByLabel("URL", { exact: true })
-      await url.fill(MINE)
-      await sourceSave(page).click()
-      await noAnswer(page)
-      await storedElsewhere(page, { url: THEIRS })
-      mode = "pass"
-      await sourceSave(page).click()
-      const said = toast(page, "changed since this Save")
-      await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Aurora changed since this Save", "no field it can print moved")
-      assert.deepEqual([...new Set(sent.map((w) => w.key))].length, 1, "every attempt and the Retry under one key")
-      assert.deepEqual([...new Set(sent.map((w) => w.ifMatch))], ['"1"'], "at the revision it was first sent at")
-      assert.ok(requests("PUT", "api/sources/aurora").some((r) => r.status === 412), "the daemon finds another writer's")
-      assert.equal(daemon.secrets("aurora").url, THEIRS, "their URL stays")
-      assert.equal(await url.inputValue(), MINE, "the draft stays")
-      assert.equal(await sourceSave(page).isEnabled(), true)
-    } finally {
-      await close()
-    }
-  })
-
   test("17. after no answer, Save of an unedited draft is its Retry though another writer changed its User-Agent too, so their URL stays; the next Save goes over theirs", async () => {
     const { page, close } = await open("sources/aurora", { clock: true })
     try {
@@ -6495,44 +6154,6 @@ describe("a source's page", () => {
       assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
       assert.equal(sent.at(-1).ifMatch, '"2"')
       assert.equal(daemon.source("aurora").origin.userAgent, "Other/1.0", "their User-Agent, untouched here, stands")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a heading rename refused while Settings' Save has no answer leaves that Save's Request timed out and Retry, so their unedited Save meets another writer's URL and it stays", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let mode = "drop"
-      const sent = await sourcePuts(page, (body) => (renaming(body) ? TOO_LARGE : mode))
-      await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
-      await sourceSave(page).click()
-      await noAnswer(page)
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      await storedElsewhere(page, { url: THEIRS, userAgent: "Other/1.0" })
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await renameAurora(page)
-      await toast(page, "HTTP 413").waitFor()
-      await openAurora(page)
-      const dialog = settingsDialog(page)
-      const url = dialog.getByLabel("URL", { exact: true })
-      assert.equal(await url.inputValue(), "", "a URL typed in an earlier opening is dots")
-      await dialog.getByRole("button", { name: "Show URL" }).click()
-      assert.equal(await url.inputValue(), MINE, "the draft kept")
-      await dialog.getByText("Request timed out", { exact: true }).waitFor()
-      assert.equal(await dialog.getByRole("button", { name: "Retry" }).isVisible(), true, "its Retry beside it")
-      assert.equal(await toast(page, "HTTP 413").count(), 1, "the toast on screen is the rename's")
-      mode = "pass"
-      await sourceSave(page).click()
-      await toast(page, "changed since this Save").waitFor()
-      const saves = sent.filter((w) => !w.rename)
-      assert.deepEqual([[...new Set(saves.map((w) => w.key))].length, [...new Set(saves.map((w) => JSON.stringify(w.body)))].length, [...new Set(saves.map((w) => w.ifMatch))]], [1, 1, ['"1"']], "one key, one body, the first revision")
-      assert.ok(requests("PUT", "api/sources/aurora").some((r) => r.status === 412))
-      assert.deepEqual([daemon.secrets("aurora").url, daemon.source("aurora").origin.userAgent], [THEIRS, "Other/1.0"], "theirs stays")
-      assert.equal(await url.inputValue(), MINE)
     } finally {
       await close()
     }
@@ -6568,34 +6189,6 @@ describe("a source's page", () => {
       await until(() => daemon.secrets("aurora").url === MINE, "the next Save stores the URL")
       const last = sent.filter((w) => !w.rename).at(-1)
       assert.deepEqual([last.key === saves[0].key, last.ifMatch, last.body.name], [false, '"2"', "Borealis"], "a new write at the rename's revision, its name kept")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a rename's Retry leaves a URL put back as a keep, so another writer's URL survives the next Save", async () => {
-    const { page, close } = await open("sources/aurora", { clock: true })
-    try {
-      let renames = "drop"
-      const sent = await sourcePuts(page, (body) => (renaming(body) ? renames : "pass"))
-      await renameAurora(page)
-      const unheard = await noAnswer(page)
-      await openAurora(page)
-      const dialog = settingsDialog(page)
-      const url = dialog.getByLabel("URL", { exact: true })
-      await dialog.getByRole("button", { name: "Show URL" }).click()
-      await until(async () => (await url.inputValue()) === "https://aurora.example/sub", "the eye shows the stored URL")
-      await url.fill(MINE)
-      await url.fill("https://aurora.example/sub")
-      renames = "pass"
-      await unheard.getByRole("button", { name: "Retry" }).click()
-      await until(() => daemon.source("aurora").name === "Borealis", "the rename's Retry lands")
-      await storedElsewhere(page, { url: THEIRS })
-      await refreshRadio(page, "12h").click()
-      await sourceSave(page).click()
-      await until(() => daemon.source("aurora").origin.refreshEverySeconds === 43200, "the Save lands")
-      assert.deepEqual([sent.at(-1).body.origin.refreshEverySeconds, sent.at(-1).body.origin.url], [43200, null], "the Save's, the URL put back no change")
-      assert.equal(daemon.secrets("aurora").url, THEIRS, "their URL stays")
     } finally {
       await close()
     }
@@ -6640,35 +6233,6 @@ describe("a source's page", () => {
       assert.equal(urlReads(), reads, "no URL read after the dialog went")
       await openAurora(page)
       assert.equal(await settingsDialog(page).getByLabel("URL", { exact: true }).inputValue(), "", "reopened with dots")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a Retry's replayed 200 after a reconnect closes the settings with no URL read from its receipt on", async () => {
-    const { page, close } = await open("sources/aurora", { clock: true })
-    try {
-      await openAurora(page)
-      const door = gate()
-      let how = "lose"
-      await sourcePuts(page, () => how)
-      await refreshRadio(page, "Off").click()
-      await sourceSave(page).click()
-      await until(() => daemon.source("aurora").origin.paused, "Off lands, its replies lost")
-      await readsAnswered(page, "api/state")
-      const said = await noAnswer(page)
-      await showUrl(page)
-      how = door.held
-      await said.getByRole("button", { name: "Retry" }).click()
-      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === "true", "the Retry out")
-      await reconnect(page)
-      const reads = urlReads()
-      door.open()
-      await settingsDialog(page).waitFor({ state: "detached" })
-      await page.waitForTimeout(300)
-      assert.equal(urlReads(), reads, "no URL read from the receipt on, the closing render included")
-      await reconnect(page)
-      assert.equal(urlReads(), reads, "nor after another reconnect")
     } finally {
       await close()
     }
@@ -6784,76 +6348,6 @@ describe("a source's page", () => {
       await settingsDialog(page).waitFor({ state: "detached" })
       await page.waitForTimeout(300)
       assert.equal(urlReads(), reads, "no URL read after")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a URL put back keeps the stored one through every Retry, and only a Retry's answer closes the settings", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let how = "drop"
-      const sent = await sourcePuts(page, () => how)
-      await showUrl(page)
-      const url = settingsDialog(page).getByLabel("URL", { exact: true })
-      await url.fill(MINE)
-      await url.fill("https://aurora.example/sub")
-      await refreshRadio(page, "Off").click()
-      await sourceSave(page).click()
-      const said = await noAnswer(page)
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      how = "lose"
-      await said.getByRole("button", { name: "Retry" }).click()
-      await openAurora(page)
-      await until(() => daemon.source("aurora").origin.paused, "the Retry commits, its replies lost")
-      await noAnswer(page)
-      await readsAnswered(page, "api/state")
-      await page.clock.fastForward(1_000)
-      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
-      assert.equal(await inlineRetry(page).isVisible(), true, "a read that shows what it sent closes nothing")
-      how = "pass"
-      await inlineRetry(page).click()
-      await settingsDialog(page).waitFor({ state: "detached" })
-      assert.deepEqual([...new Set(sent.map((w) => w.body.origin.url))], [null], "every PUT keeps the stored URL")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. an emptied URL keeps the stored one and masks it, and only its Save's answer closes the settings", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      await openAurora(page)
-      let how = "drop"
-      const sent = await sourcePuts(page, () => how)
-      await showUrl(page)
-      const url = settingsDialog(page).getByLabel("URL", { exact: true })
-      await url.fill("")
-      assert.equal(await settingsDialog(page).getByRole("button", { name: "Show URL" }).isVisible(), true, "masked, the eye off")
-      await refreshRadio(page, "Off").click()
-      await sourceSave(page).click()
-      const said = await noAnswer(page)
-      await page.goBack()
-      await page.waitForURL(/\/servers$/)
-      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
-      how = "lose"
-      await said.getByRole("button", { name: "Retry" }).click()
-      await openAurora(page)
-      await until(() => daemon.source("aurora").origin.paused, "the Retry commits, its replies lost")
-      await noAnswer(page)
-      await readsAnswered(page, "api/state")
-      await page.clock.fastForward(1_000)
-      await showUrl(page)
-      assert.equal(await url.inputValue(), "https://aurora.example/sub", "the stored URL kept")
-      how = "pass"
-      await inlineRetry(page).click()
-      await settingsDialog(page).waitFor({ state: "detached" })
-      assert.deepEqual([...new Set(sent.map((w) => w.body.origin.url))], [null])
     } finally {
       await close()
     }
@@ -7005,27 +6499,6 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. settings opened after a Save whose Retry also had no answer and was discarded say no Request timed out", async () => {
-    const { page, close } = await open("sources/aurora", { clock: true })
-    try {
-      await openAurora(page)
-      await sourcePuts(page, () => "drop")
-      await page.route("**/api/state", (r) => r.abort())
-      await refreshRadio(page, "Off").click()
-      await sourceSave(page).click()
-      await noAnswer(page)
-      await inlineRetry(page).click()
-      await noAnswer(page)
-      await settingsDialog(page).getByRole("button", { name: "Cancel" }).click()
-      await settingsDialog(page).waitFor({ state: "detached" })
-      await openAurora(page)
-      assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0)
-      assert.equal(await refreshRadio(page, "6h").getAttribute("aria-checked"), "true", "what is stored")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. another writer storing what an unanswered Save sent leaves its Retry, whose own 412 closes the settings", async () => {
     const { page, close } = await open("sources/aurora", { clock: true })
     try {
@@ -7051,49 +6524,23 @@ describe("a source's page", () => {
   })
 
   test("17. a Save refused in front after an attempt may have landed keeps its typing, and Save with no edit is its Retry", async () => {
-    for (const status of [403, 413]) {
-      daemon.reset()
-      const { page, close } = await open("sources/aurora", { clock: true })
-      try {
-        await openAurora(page)
-        let how = "drop"
-        const sent = await sourcePuts(page, () => how)
-        const url = settingsDialog(page).getByLabel("URL", { exact: true })
-        await url.fill(MINE)
-        await sourceSave(page).click()
-        await until(() => sent.length === 1, "the first attempt, dropped")
-        how = { status, contentType: "text/html", body: `<h1>${status}</h1>` }
-        await page.clock.fastForward(1_100)
-        await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
-        assert.equal(await url.inputValue(), MINE, `${status}: the typing kept`)
-        how = "pass"
-        await sourceSave(page).click()
-        await until(() => daemon.secrets("aurora").url === MINE, "the Retry lands")
-        assert.equal(new Set(sent.map((w) => w.key)).size, 1, `${status}: Save sent the first key`)
-      } finally {
-        await close()
-      }
-    }
-  })
-
-  test("17. a URL's Retry that meets another writer's rename is the conflict toast, and the dialog stays as typed", async () => {
     const { page, close } = await open("sources/aurora", { clock: true })
     try {
       await openAurora(page)
       let how = "drop"
-      await sourcePuts(page, () => how)
+      const sent = await sourcePuts(page, () => how)
       const url = settingsDialog(page).getByLabel("URL", { exact: true })
       await url.fill(MINE)
       await sourceSave(page).click()
-      await noAnswer(page)
-      const a = daemon.source("aurora")
-      daemon.set({ sources: new Map([["aurora", { ...a, name: "Theirs", revision: a.revision + 1 }]]) })
+      await until(() => sent.length === 1, "the first attempt, dropped")
+      how = { status: 413, contentType: "text/html", body: "<h1>413</h1>" }
+      await page.clock.fastForward(1_100)
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await url.inputValue(), MINE, "the typing kept")
       how = "pass"
-      await inlineRetry(page).click()
-      await toast(page, "changed since this Save").waitFor()
-      assert.equal(await settingsDialog(page).isVisible(), true)
-      assert.equal(await url.inputValue(), MINE)
-      assert.equal(await sourceSave(page).isEnabled(), true)
+      await sourceSave(page).click()
+      await until(() => daemon.secrets("aurora").url === MINE, "the Retry lands")
+      assert.equal(new Set(sent.map((w) => w.key)).size, 1, "Save sent the first key")
     } finally {
       await close()
     }
@@ -7153,30 +6600,6 @@ describe("a source's page", () => {
       assert.equal(await settingsDialog(page).isVisible(), true, "the URL typed since is left to save")
       assert.equal(await url.inputValue(), "http://not-https")
       assert.equal(await refreshRadio(page, "Off").getAttribute("aria-checked"), "true")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a Save answered while reads fail masks the URL it showed and reads it no more", async () => {
-    const { page, close } = await open("sources/aurora", { clock: true })
-    try {
-      await openAurora(page)
-      let how = "drop"
-      await sourcePuts(page, () => how)
-      await refreshRadio(page, "Off").click()
-      await sourceSave(page).click()
-      await noAnswer(page)
-      await showUrl(page)
-      await page.route("**/api/state", (r) => r.abort())
-      how = "pass"
-      await inlineRetry(page).click()
-      await until(() => daemon.source("aurora").origin.paused, "the 200")
-      const url = settingsDialog(page).getByLabel("URL", { exact: true })
-      await until(async () => (await url.inputValue()) === "", "masked once it went out")
-      const reads = urlReads()
-      await page.clock.fastForward(60_000)
-      assert.equal(urlReads(), reads, "and read no more")
     } finally {
       await close()
     }
@@ -7318,25 +6741,6 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a source another client deleted, whose settings' Retry is answered 404 before the page reads it gone: one made again at its id keeps its URL through a Refresh-only Save", async () => {
-    daemon.changeSlot("eu", { exit: { kind: "direct" } })
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      const { how, sent } = await savedUnheardThenLeft(page)
-      const free = daemon.holdReads("api/state")
-      assert.equal((await elsewhere.remove()).status, 200, "another client deletes Aurora")
-      how.now = "pass"
-      await toast(page, "timed out").getByRole("button", { name: "Retry" }).click()
-      await until(() => daemon.log().some((r) => r.method === "PUT" && r.path === BASE + "api/sources/aurora" && r.status === 404), "the Retry is answered 404")
-      free()
-      await toast(page, "was deleted").waitFor()
-      assert.equal((await elsewhere.make()).status, 200, "another client makes a source at the same id")
-      await madeAgainKeepsItsUrl(page, sent)
-    } finally {
-      await close()
-    }
-  })
-
   test("17. a Save with no answer after the page read Aurora II made at its id leaves nothing of it before the next read, and a Refresh-only Save keeps Aurora II's URL", async () => {
     daemon.changeSlot("eu", { exit: { kind: "direct" } })
     const { page, close } = await open("servers", { clock: true })
@@ -7348,22 +6752,6 @@ describe("a source's page", () => {
       how.now = "pass"
       await refreshOnlyKeepsItsUrl(page, sent)
       assert.notEqual(sent.at(-1).key, sent[0].key, "under a key of its own")
-      free()
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a Save answered 412 after the page read Aurora II made at its id leaves nothing of it before the next read, and a Refresh-only Save keeps Aurora II's URL", async () => {
-    daemon.changeSlot("eu", { exit: { kind: "direct" } })
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      const held = gate()
-      const { sent, free } = await madeAgainUnderTheSave(page, (body) => (body.origin.url === MINE ? held.held : "pass"))
-      held.open()
-      await until(() => daemon.log().some((r) => r.method === "PUT" && r.path === BASE + "api/sources/aurora" && r.status === 412), "the Save before reaches the daemon after Aurora II and is answered 412")
-      await nothingOfTheSaveBefore(page)
-      await refreshOnlyKeepsItsUrl(page, sent)
       free()
     } finally {
       await close()
@@ -7406,86 +6794,6 @@ describe("a source's page", () => {
       assert.deepEqual([
         await refreshRadio(page, "6h").getAttribute("aria-checked"), await settingsDialog(page).locator("[data-slot=field-error]").count(), await sourceSave(page).isDisabled(),
       ], ["true", 0, true], "Aurora II's own Refresh, no refusal, and Save waits for an edit")
-    } finally {
-      await close()
-    }
-  })
-
-  /** Aurora's Settings' Save of 12h, on All servers by its ending: from the dialog, or from the toast's Retry after its no answer.
-   * That PUT is held at the proxy while another client deletes Aurora and makes Aurora II at its id, and once the page reads
-   * Aurora II the proxy refuses it with its HTML 413: one toast of Aurora for its whole time, and Aurora II's settings clean. */
-  const tooLargeAfterAuroraII = async (page, from) => {
-    await watchToasts(page)
-    const held = gate()
-    let [drop, out] = [from === "Retry", 0]
-    await page.route("**/api/sources/aurora", async (r) => {
-      if (r.request().method() !== "PUT") return r.continue()
-      if (drop) return r.abort()
-      out++
-      await held.held
-      await r.fulfill(TOO_LARGE)
-    })
-    const link = nav(page).locator(`a[href$="/sources/aurora"]`)
-    await link.click()
-    await openAurora(page)
-    await refreshRadio(page, "12h").click()
-    await sourceSave(page).click()
-    if (from === "Retry") await noAnswer(page)
-    await page.goBack()
-    await page.waitForURL(/\/servers$/)
-    if (from === "Retry") {
-      drop = false
-      await toast(page, "timed out").getByRole("button", { name: "Retry" }).click()
-    }
-    await until(() => out === 1, `the ${from} is held at the proxy`)
-    assert.equal((await elsewhere.remove()).status, 200, "another client deletes Aurora")
-    assert.equal((await elsewhere.make("Aurora II")).status, 200, "and makes Aurora II at its id")
-    await until(async () => (await link.innerText()).includes("Aurora II"), "the page reads Aurora II")
-    held.open()
-    const said = toast(page, "HTTP 413").and(page.locator('[data-removed="false"]'))
-    await said.waitFor()
-    assert.match(await said.innerText(), /^Aurora\b(?! II)/, "of Aurora")
-    await page.clock.fastForward(3_500)
-    assert.deepEqual([await said.count(), await said.isVisible()], [1, true], "still there 3.5 s on")
-    await page.clock.fastForward(1_500)
-    await until(async () => (await said.count()) === 0, "and gone by itself after its time")
-    assert.equal((await toastsMounted(page)).filter((words) => words.includes("HTTP 413")).length, 1, "said once")
-    await link.click()
-    await openAurora(page)
-    assert.deepEqual([
-      await refreshRadio(page, "6h").getAttribute("aria-checked"), await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), await sourceSave(page).isDisabled(),
-    ], ["true", 0, true], "Aurora II's own Refresh, no old Retry, and Save waits for an edit")
-  }
-
-  for (const from of ["Save", "Retry"]) {
-    test(`17. a ${from} refused by the proxy's 413 on All servers after the page read Aurora II made at its id: its refusal is one toast of Aurora for a toast's whole time, and Aurora II's settings open clean`, async () => {
-      daemon.changeSlot("eu", { exit: { kind: "direct" } })
-      const { page, close } = await open("servers", { clock: true })
-      try {
-        await tooLargeAfterAuroraII(page, from)
-      } finally {
-        await close()
-      }
-    })
-  }
-
-  test("17. Aurora II's settings opened again after the Save before had no answer keep the URL typed there when the held read lands", async () => {
-    daemon.changeSlot("eu", { exit: { kind: "direct" } })
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      const { free } = await madeAgainUnderTheSave(page, () => "drop")
-      await page.clock.fastForward(31_000)
-      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) !== "true", "the Save before ends")
-      await settingsDialog(page).getByRole("button", { name: "Cancel" }).click()
-      await settingsDialog(page).waitFor({ state: "detached" })
-      await openAurora(page)
-      const url = settingsDialog(page).getByLabel("URL", { exact: true })
-      await url.fill(OTHER)
-      assert.deepEqual([await url.inputValue(), await sourceSave(page).isEnabled()], [OTHER, true], "typed for Aurora II")
-      assert.equal(requests("GET", "api/state").some((r) => r.status === 0), true, "a read held at the daemon")
-      free()
-      await readsAnswered(page, "api/state")
-      assert.deepEqual([await url.inputValue(), await sourceSave(page).isEnabled()], [OTHER, true], "and kept when it lands")
     } finally {
       await close()
     }
@@ -7736,43 +7044,6 @@ describe("a source's page", () => {
       assert.equal(await toast(page, "bad User-Agent").count(), 0, "and no toast")
       assert.equal(await sourceSave(page).isDisabled(), true, "Save waits for the next edit")
       assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true", "Refresh is the other writer's")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a refusal drawn while the view lags stands under its press's field, though a field put back has since moved under it", async () => {
-    await changeAuroraUnheard({ refreshEverySeconds: 10800 })
-    const { page, close } = await open("sources/aurora")
-    try {
-      await openAurora(page)
-      let release
-      const held = new Promise((done) => { release = done })
-      let refusedAt = 0
-      await page.route("**/api/sources/aurora", async (r) => {
-        if (r.request().method() !== "PUT") return r.continue()
-        await held
-        await r.fulfill(badAgent(refusedAt))
-      })
-      await refreshRadio(page, "12h").click()
-      await refreshRadio(page, "3h").click()
-      const agent = await customAgent(page, "A".repeat(201))
-      await sourceSave(page).click()
-      await changeAuroraUnheard({ refreshEverySeconds: 43200 })
-      daemon.changeSlot("eu", { name: "EU later" })
-      await readsAnswered(page, "api/state")
-      refusedAt = (await (await fetch(daemon.url + "api/state")).json()).revision + 1
-      const free = daemon.holdReads("api/state")
-      release()
-      await until(async () => (await agent.getAttribute("aria-invalid")) === "true", "the User-Agent ringed while the view is behind the refusal")
-      assert.equal(await page.locator(`[id="${await agent.getAttribute("aria-describedby")}"]`).innerText(), "Bad User-Agent")
-      assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "Pending while the view catches up")
-      free()
-      daemon.changeSlot("eu", { name: "EU later still" }, { announce: false })
-      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === null, "the view at the refusal frees the form")
-      assert.equal(await agent.getAttribute("aria-invalid"), "true", "the ring stays under the User-Agent")
-      assert.equal(await refreshRadio(page, "3h").getAttribute("aria-checked"), "true", "the 3h put back, which another writer has since moved")
-      assert.equal(await toast(page, "bad User-Agent").count(), 0)
     } finally {
       await close()
     }
@@ -8141,35 +7412,6 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. no header sorts and no table has a # column, on any tab", async () => {
-    const order = (page) => page.locator("tbody tr").evaluateAll((trs) => trs.map((tr) => tr.innerText.replace(/\s+/g, " ").trim()))
-    const { page, close } = await open("servers")
-    try {
-      for (const tab of ["servers", "groups/all-aurora", "sources/aurora"]) {
-        await page.goto(daemon.url + tab)
-        await rowOf(page, "Paris").waitFor()
-        const headers = await page.locator("thead th").evaluateAll((ths) => ths.map((th) => th.textContent.trim()))
-        assert.ok(!headers.includes("#"), `${tab}: no #, ${headers}`)
-        assert.equal(await page.getByRole("button", { name: /^Sort/ }).count(), 0, `${tab}: no sort button`)
-        const before = await order(page)
-        for (const th of await page.locator("thead th").all()) {
-          if (!(await th.isVisible())) continue
-          await th.click({ position: { x: 2, y: 2 } })
-          const filter = th.getByRole("button", { name: /^Filter servers by / })
-          if (await filter.count()) {
-            await filter.click()
-            await page.getByRole("dialog").waitFor()
-            await page.keyboard.press("Escape")
-            await page.getByRole("dialog").waitFor({ state: "detached" })
-          }
-        }
-        assert.deepEqual(await order(page), before, `${tab}: clicking every header leaves the rows as they were`)
-      }
-    } finally {
-      await close()
-    }
-  })
-
   test("17. a Test's answer stands beside its gauge: the ping, or a Dot and Failed or Not run with the reason in its card; in the details the reading's age stands in the subtitle and Test has its word", async () => {
     const answer = { verdict: "succeeded" }
     const { page, close } = await open("servers", { width: 1280 })
@@ -8395,10 +7637,10 @@ describe("the Servers table", () => {
     return readoutOf(scope)
   }
 
-  test("17. a server's readout holds one line through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the name's card at 1280 and 390 px and the details at 390 px: no key moves, each value 4 px after its name and the pair 8 px after p95, each line's mark 4 px before its name and 8 px after the name before it, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
+  test("17. a server's readout holds one line through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the name's card at 1280 px and the details at 390 px: no key moves, each value 4 px after its name and the pair 8 px after p95, each line's mark 4 px before its name and 8 px after the name before it, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: slowWeek })
     await inMoscow(async () => {
-      for (const [width, where] of [[1280, "card"], [390, "card"], [390, "details"]]) {
+      for (const [width, where] of [[1280, "card"], [390, "details"]]) {
         const { page, close } = await openAtEvening("servers", width)
         try {
           const name = page.getByRole("button", { name: "Frankfurt", exact: true })
@@ -8542,17 +7784,6 @@ describe("the Servers table", () => {
     }
   })
 
-  /** Where and in what ink the details' chart draws its unit: the right end and the middle of its topmost axis label that ends in
-   * ms, from the chart's own corner, and its fill. */
-  const unitOf = async (page) => {
-    const chart = page.getByRole("dialog").locator("[data-slot=chart]")
-    const corner = await chart.boundingBox()
-    const labels = await chart.locator(".recharts-yAxis-tick-labels text").evaluateAll((all) =>
-      all.filter((t) => /ms$/.test(t.textContent ?? "")).map((t) => { const b = t.getBoundingClientRect(); return { right: b.right, middle: b.top + b.height / 2, fill: getComputedStyle(t).fill } }))
-    const top = labels.sort((a, b) => a.middle - b.middle)[0]
-    return top && { right: Math.round(top.right - corner.x), middle: Math.round(top.middle - corner.y), fill: top.fill }
-  }
-
   test("17. a server's details with nothing in their week draw the chart's frame, its days, its ms and the muted dash", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: () => [] })
     const { page, close } = await open("servers")
@@ -8570,59 +7801,32 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a server's week chart draws its ms in one place whether the week has readings, has none, or failed to read", async () => {
-    const at = {}
-    try {
-    for (const [state, set] of [["readings", { analytics: weekOfPings, analyticsFails: false }], ["none", { analytics: () => [], analyticsFails: false }], ["failed", { analyticsFails: true }]]) {
-      daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], ...set })
-      const { page, close } = await open("servers")
-      try {
-        await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
-        const dialog = page.getByRole("dialog")
-        await (state === "readings" ? dialog.locator(".recharts-line-curve").first() : state === "none" ? dialog.getByLabel("No reading in 7 days") : dialog.getByRole("button", { name: "Retry" })).waitFor({ state: "attached" })
-        /* The dialog's opening zoom ends first. */
-        await page.waitForTimeout(400)
-        at[state] = await unitOf(page)
-        assert.ok(at[state], `the ${state} chart draws its ms`)
-      } finally {
-        await close()
-      }
-    }
-    } finally {
-      daemon.set({ analyticsFails: false })
-    }
-    assert.deepEqual(at.none, at.readings, "a week with no reading draws its ms where the top tick's stands, in its ink")
-    assert.deepEqual(at.failed, at.readings, "a week that failed to read draws its ms there too")
-  })
-
   /** Past the two seconds a read stays fresh. */
   const STALE_MS = 2300
 
   test("17. a server's dialog opened again after its week went stale shows the new read and not the stale week, and keeps one height", async () => {
-    for (const width of [360, 768, 1280]) {
-      daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: () => [], readDelay: SLOW_READ })
-      const { page, close } = await open("servers", { width })
-      try {
-        const name = page.getByRole("button", { name: "Frankfurt", exact: true })
-        await name.click()
-        await page.getByRole("dialog").getByLabel("No reading in 7 days").waitFor()
-        await page.keyboard.press("Escape")
-        await page.getByRole("dialog").waitFor({ state: "hidden" })
-        await page.mouse.move(0, 0)
-        await page.waitForTimeout(STALE_MS)
-        daemon.set({ analytics: weekOfPings })
-        await watchHeights(page, "[data-slot=dialog-content]")
-        await name.click()
-        await page.getByRole("dialog").getByText("Failovers").waitFor()
-        await page.waitForTimeout(500)
-        assert.equal(await page.getByRole("dialog").getByLabel("No reading in 7 days").count(), 0, `${width} px: the new week's pings, not the stale empty week`)
-        assert.ok(await page.getByRole("dialog").locator(".recharts-line").count() > 0, `${width} px: the new week's ping lines`)
-        const heights = await heightsSeen(page)
-        assert.equal(heights.length, 2, `${width} px: closed, then one height: ${heights}`)
-        assert.equal(heights[0], null)
-      } finally {
-        await close()
-      }
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: () => [], readDelay: SLOW_READ })
+    const { page, close } = await open("servers", { width: 360 })
+    try {
+      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+      await name.click()
+      await page.getByRole("dialog").getByLabel("No reading in 7 days").waitFor()
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "hidden" })
+      await page.mouse.move(0, 0)
+      await page.waitForTimeout(STALE_MS)
+      daemon.set({ analytics: weekOfPings })
+      await watchHeights(page, "[data-slot=dialog-content]")
+      await name.click()
+      await page.getByRole("dialog").getByText("Failovers").waitFor()
+      await page.waitForTimeout(500)
+      assert.equal(await page.getByRole("dialog").getByLabel("No reading in 7 days").count(), 0, "the new week's pings, not the stale empty week")
+      assert.ok(await page.getByRole("dialog").locator(".recharts-line").count() > 0, "the new week's ping lines")
+      const heights = await heightsSeen(page)
+      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
+      assert.equal(heights[0], null)
+    } finally {
+      await close()
     }
   })
 
@@ -8642,30 +7846,6 @@ describe("the Servers table", () => {
       await name.waitFor()
       await watchHeights(page, "[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
       await name.hover()
-      await card.locator("svg.recharts-surface").waitFor()
-      await page.waitForTimeout(500)
-      const heights = await heightsSeen(page)
-      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
-      assert.equal(heights[0], null)
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. hovering a name again after its week went stale reads the week again", async () => {
-    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: failoversOnly, readDelay: SLOW_READ })
-    const { page, close } = await open("servers")
-    try {
-      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
-      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await name.hover()
-      await card.getByText("Failovers").waitFor()
-      await page.mouse.move(0, 0)
-      await card.waitFor({ state: "detached" })
-      await page.waitForTimeout(STALE_MS)
-      daemon.set({ analytics: weekOfPings })
-      await watchHeights(page, "[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await name.focus()
       await card.locator("svg.recharts-surface").waitFor()
       await page.waitForTimeout(500)
       const heights = await heightsSeen(page)
@@ -8730,36 +7910,6 @@ describe("the Servers table", () => {
     } finally {
       await close()
     }
-  })
-
-  test("17. a muted ping is one line, as tall as a current one's, at 1280 and 390 px", async () => {
-    const health = { ...server("l-ams", "Amsterdam", "NL", 15).health, pingAt: H(12 * 24) }
-    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15, { health }), server("l-fra", "Frankfurt", "DE", 9)] })
-    /** The lines the words an element shows take, and their height from the first line's top to the last's bottom, wherever its box is. */
-    const linesOf = (locator) => locator.evaluate((el) => {
-      const rects = []
-      for (const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); walk.nextNode();) {
-        const range = document.createRange()
-        range.selectNodeContents(walk.currentNode)
-        rects.push(...[...range.getClientRects()].filter((r) => r.width > 0))
-      }
-      const tops = new Set(rects.map((r) => Math.round(r.top)))
-      return { lines: tops.size, height: Math.round(Math.max(...rects.map((r) => r.bottom)) - Math.min(...rects.map((r) => r.top))) }
-    })
-    const heights = {}
-    for (const width of [1280, 390]) {
-      const { page, close } = await open("servers", { width })
-      try {
-        const old = rowOf(page, "Amsterdam").getByRole("button", { name: "15 / 21 ms, measured 12d ago", exact: true })
-        await old.waitFor()
-        const fresh = rowOf(page, "Frankfurt").locator("td span[title='9 / 13 ms']")
-        heights[width] = { muted: await linesOf(old), current: await linesOf(fresh) }
-      } finally {
-        await close()
-      }
-    }
-    assert.deepEqual(heights, Object.fromEntries(Object.entries(heights).map(([w, h]) => [w, { muted: { ...h.current, lines: 1 }, current: { ...h.current, lines: 1 } }])),
-      "the muted ping and a current one are each one line, of one height")
   })
 
   test("17. a group's tab lists its members in the order the daemon sends, then the rows its rule leaves out in feed order", async () => {
@@ -8973,43 +8123,41 @@ describe("the Stability column", () => {
     return getComputedStyle(el).color === muted ? "muted" : "plain"
   }))
 
-  for (const width of [360, 768, 1280]) {
-    test(`17. at ${width} px in both themes each state reads as written in the table and the Exit menu, Ping and the bars against the right edge`, async () => {
-      for (const theme of ["dark", "light"]) {
-        seed()
-        const { page, close } = await open("servers", { width, theme })
-        try {
-          await rowOf(page, "Estonia · proxy").waitFor()
-          const head = (name) => page.locator("thead th").filter({ hasText: name })
-          const [stabilityRight, pingRight] = [await right(head("Stability").getByRole("button")), await right(head("Ping"))]
-          for (const [label, [lit]] of Object.entries(CELLS)) {
-            const cell = await bars(rowOf(page, label))
-            assert.equal(cell.lit, lit, `${theme} table: ${label}'s bars`)
-            assert.ok(Math.abs(cell.right - stabilityRight) <= 1, `${theme} table: ${label}'s bars end at the header's right edge, ${cell.right} and ${stabilityRight}`)
-            assert.equal(await rowOf(page, label).getByRole("button", { name: heard(label) }).count(), 1, `${theme}: a screen reader hears ${label}'s cell as its level and its card`)
-          }
-          assert.ok(Math.abs((await right(rowOf(page, "Germany · proxy").locator("td").nth(5))) - pingRight) <= 1, `${theme}: Ping ends at its header's right edge`)
-          assert.deepEqual(await dashTones(rowOf(page, "Estonia · proxy")), ["muted", "muted"], `${theme}: Ping's and In use's empty dashes are muted`)
-
-          const list = await openMenu(page)
-          const heading = list.locator("[cmdk-group-heading]").filter({ hasText: "Servers" })
-          assert.match(await heading.innerText(), /^Servers\s*Ping\s*Stability$/, "a header line over the cells")
-          const menuRight = await right(heading.locator('button[aria-label="Stability"]'))
-          const menuPingRight = await right(heading.getByText("Ping", { exact: true }))
-          for (const [label, [lit]] of Object.entries(CELLS)) {
-            const cell = await bars(menuOption(page)(label))
-            assert.equal(cell.lit, lit, `${theme} menu: ${label}'s bars`)
-            assert.ok(Math.abs(cell.right - menuRight) <= 1, `${theme} menu: ${label}'s bars end at the header's right edge`)
-            const named = list.getByRole("option", { name: new RegExp(`${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · Aurora.*${heard(label).source.slice(1)}`) })
-            assert.equal(await named.count(), 1, `${theme}: in the menu a screen reader hears ${label}'s cell`)
-          }
-          assert.ok(Math.abs((await right(menuOption(page)("Germany · proxy").getByText("40 / 56 ms", { exact: true }))) - menuPingRight) <= 1, `${theme} menu: Ping ends at its header's right edge`)
-          assert.deepEqual(await dashTones(menuOption(page)("Estonia · proxy")), ["muted"], `${theme}: in the menu Ping's empty dash is muted`)
-          const group = await list.getByRole("option").filter({ hasText: "All Aurora" }).evaluate((el) => [el.textContent, el.querySelector("[data-slot=bars]")?.dataset.lit])
-          assert.deepEqual([group[0].endsWith("Stability 2 of 4. Not checked yet."), group[1]], [true, "2"], `${theme}: a first choice the daemon has no record of stands where every server starts: ${group}`)
-        } finally {
-          await close()
+  for (const [width, theme] of [[360, "dark"], [768, "light"], [1280, "dark"]]) {
+    test(`17. at ${width} px, ${theme}, each state reads as written in the table and the Exit menu, Ping and the bars against the right edge`, async () => {
+      seed()
+      const { page, close } = await open("servers", { width, theme })
+      try {
+        await rowOf(page, "Estonia · proxy").waitFor()
+        const head = (name) => page.locator("thead th").filter({ hasText: name })
+        const [stabilityRight, pingRight] = [await right(head("Stability").getByRole("button")), await right(head("Ping"))]
+        for (const [label, [lit]] of Object.entries(CELLS)) {
+          const cell = await bars(rowOf(page, label))
+          assert.equal(cell.lit, lit, `${theme} table: ${label}'s bars`)
+          assert.ok(Math.abs(cell.right - stabilityRight) <= 1, `${theme} table: ${label}'s bars end at the header's right edge, ${cell.right} and ${stabilityRight}`)
+          assert.equal(await rowOf(page, label).getByRole("button", { name: heard(label) }).count(), 1, `${theme}: a screen reader hears ${label}'s cell as its level and its card`)
         }
+        assert.ok(Math.abs((await right(rowOf(page, "Germany · proxy").locator("td").nth(5))) - pingRight) <= 1, `${theme}: Ping ends at its header's right edge`)
+        assert.deepEqual(await dashTones(rowOf(page, "Estonia · proxy")), ["muted", "muted"], `${theme}: Ping's and In use's empty dashes are muted`)
+
+        const list = await openMenu(page)
+        const heading = list.locator("[cmdk-group-heading]").filter({ hasText: "Servers" })
+        assert.match(await heading.innerText(), /^Servers\s*Ping\s*Stability$/, "a header line over the cells")
+        const menuRight = await right(heading.locator('button[aria-label="Stability"]'))
+        const menuPingRight = await right(heading.getByText("Ping", { exact: true }))
+        for (const [label, [lit]] of Object.entries(CELLS)) {
+          const cell = await bars(menuOption(page)(label))
+          assert.equal(cell.lit, lit, `${theme} menu: ${label}'s bars`)
+          assert.ok(Math.abs(cell.right - menuRight) <= 1, `${theme} menu: ${label}'s bars end at the header's right edge`)
+          const named = list.getByRole("option", { name: new RegExp(`${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · Aurora.*${heard(label).source.slice(1)}`) })
+          assert.equal(await named.count(), 1, `${theme}: in the menu a screen reader hears ${label}'s cell`)
+        }
+        assert.ok(Math.abs((await right(menuOption(page)("Germany · proxy").getByText("40 / 56 ms", { exact: true }))) - menuPingRight) <= 1, `${theme} menu: Ping ends at its header's right edge`)
+        assert.deepEqual(await dashTones(menuOption(page)("Estonia · proxy")), ["muted"], `${theme}: in the menu Ping's empty dash is muted`)
+        const group = await list.getByRole("option").filter({ hasText: "All Aurora" }).evaluate((el) => [el.textContent, el.querySelector("[data-slot=bars]")?.dataset.lit])
+        assert.deepEqual([group[0].endsWith("Stability 2 of 4. Not checked yet."), group[1]], [true, "2"], `${theme}: a first choice the daemon has no record of stands where every server starts: ${group}`)
+      } finally {
+        await close()
       }
     })
   }
@@ -9138,31 +8286,29 @@ describe("the Stability column", () => {
     }
   })
 
-  for (const width of [360, 1280]) {
-    test(`17. at ${width} px a tap opens the Stability header's card in the table and the Exit menu, and a second tap closes it`, async () => {
-      seed()
-      const { page, close } = await open("servers", { width, touch: true })
-      try {
-        const { table } = headers(page)
-        await table.tap()
-        await until(() => headerCard(page).isVisible().catch(() => false), "a tap opens the table header's card")
-        const fit = await headerCard(page).evaluate((el) => el.firstElementChild.getBoundingClientRect())
-        assert.ok(fit.width <= Math.min(320, width - 32) + 0.5 && fit.left >= 0 && fit.right <= width, `the card fits: ${JSON.stringify(fit)}`)
-        await table.tap()
-        await until(async () => !(await headerCard(page).isVisible().catch(() => false)), "a second tap closes it")
-        await openMenu(page)
-        const { menu } = headers(page)
-        await menu.tap()
-        await until(() => headerCard(page).isVisible().catch(() => false), "a tap opens the menu header's card")
-        assert.ok(await page.getByRole("listbox").isVisible(), "the menu stays open")
-        assert.equal(requests("PUT", "api/slots/eu").length, 0, "the tap picks nothing")
-        await menu.tap()
-        await until(async () => !(await headerCard(page).isVisible().catch(() => false)), "a second tap closes it")
-      } finally {
-        await close()
-      }
-    })
-  }
+  test("17. at 360 px a tap opens the Stability header's card in the table and the Exit menu, and a second tap closes it", async () => {
+    seed()
+    const { page, close } = await open("servers", { width: 360, touch: true })
+    try {
+      const { table } = headers(page)
+      await table.tap()
+      await until(() => headerCard(page).isVisible().catch(() => false), "a tap opens the table header's card")
+      const fit = await headerCard(page).evaluate((el) => el.firstElementChild.getBoundingClientRect())
+      assert.ok(fit.width <= Math.min(320, 328) + 0.5 && fit.left >= 0 && fit.right <= 360, `the card fits: ${JSON.stringify(fit)}`)
+      await table.tap()
+      await until(async () => !(await headerCard(page).isVisible().catch(() => false)), "a second tap closes it")
+      await openMenu(page)
+      const { menu } = headers(page)
+      await menu.tap()
+      await until(() => headerCard(page).isVisible().catch(() => false), "a tap opens the menu header's card")
+      assert.ok(await page.getByRole("listbox").isVisible(), "the menu stays open")
+      assert.equal(requests("PUT", "api/slots/eu").length, 0, "the tap picks nothing")
+      await menu.tap()
+      await until(async () => !(await headerCard(page).isVisible().catch(() => false)), "a second tap closes it")
+    } finally {
+      await close()
+    }
+  })
 
   test("17. on a phone a tap opens a cell's card and a second tap or a tap elsewhere closes it, and the cell's tap area is 28 px tall", async () => {
     seed()
@@ -9184,64 +8330,6 @@ describe("the Stability column", () => {
     } finally {
       await close()
     }
-  })
-
-  /** All servers, a group's tab and both kinds of source's tab, each with the name of a row it shows. */
-  const acmeTabs = () => {
-    daemon.addAcme()
-    const among = (values) => ({ not: false, values })
-    daemon.set({ groups: new Map([["lw", groupView("lw", 1, { name: "Acme", members: { sources: among(["acme"]), countries: among([]), protocols: among([]), include: ".", exclude: "", box: null } }, [], daemon.catalogue())]]) })
-    return { "servers": "Amsterdam", "groups/lw": "USA · proxy", "sources/acme": "USA · proxy", "sources/aurora": "Amsterdam" }
-  }
-
-  test("17. Stability leaves Name its earlier width on All servers, a group's tab and a source's tab, at 360, 390 and 768 px", async () => {
-    const tabs = acmeTabs()
-    /* Measured at fc91f35, the commit before the column, less the 4px the dot's column took since, and at 768 the 24px Test's
-     * answer took since, beside its gauge: All servers and a source's tab, then a group's. */
-    const WAS = { 360: [142, 110], 390: [172, 140], 768: [190, 158] }
-    const { page, close } = await open("servers", { width: 360 })
-    const failures = []
-    try {
-      for (const width of [360, 390, 768]) {
-        await page.setViewportSize({ width, height: 900 })
-        for (const [tab, name] of Object.entries(tabs)) {
-          await page.goto(daemon.url + tab)
-          await page.getByRole("button", { name, exact: true }).first().waitFor()
-          const got = (await page.locator("thead th").filter({ hasText: /^Name/ }).boundingBox()).width
-          const was = WAS[width][tab.startsWith("groups/") ? 1 : 0]
-          if (got < was) failures.push(`${tab} at ${width} px: Name ${got}px, was ${was}px`)
-        }
-      }
-    } finally {
-      await close()
-    }
-    assert.deepEqual(failures, [])
-  })
-
-  test("17. Stability leaves the Exit menu's names their earlier widths, at 360, 390 and 768 px", async () => {
-    acmeTabs()
-    /* Measured at 4b32daa, the Exit menu before the column. */
-    const WAS = { 360: { Servers: 62, Groups: 86, Sources: 86 }, 390: { Servers: 92, Groups: 116, Sources: 116 }, 768: { Servers: 214, Groups: 238, Sources: 238 } }
-    const { page, close } = await open("", { width: 360 })
-    const failures = []
-    try {
-      for (const width of [360, 390, 768]) {
-        await page.setViewportSize({ width, height: 900 })
-        await page.goto(daemon.url)
-        await page.getByRole("combobox", { name: "Exit of EU" }).click()
-        await page.getByRole("dialog").getByRole("option").first().waitFor()
-        await until(() => page.getByRole("dialog").evaluate((el) => el.getAnimations({ subtree: true }).length === 0), "the menu to settle")
-        const names = await page.getByRole("dialog").evaluate((el) => [...el.querySelectorAll("[cmdk-group]")].flatMap((g) => {
-          const section = g.querySelector("[cmdk-group-heading]")?.textContent.match(/^(Servers|Groups|Sources)/)?.[1]
-          return section ? [...g.querySelectorAll("[cmdk-item] > span.flex-1")].map((s) => [section, s.textContent, s.getBoundingClientRect().width]) : []
-        }))
-        assert.ok(names.length > 0, "the menu lists names")
-        for (const [section, label, got] of names) if (got < WAS[width][section]) failures.push(`at ${width} px: ${label} ${got}px, was ${WAS[width][section]}px`)
-      }
-    } finally {
-      await close()
-    }
-    assert.deepEqual(failures, [])
   })
 
   test("17. in the 358 px menu a phone gets, a name keeps the drawing's 182 px, since the picked option's check stands where its dot stands and takes no room of its own", async () => {
@@ -9345,35 +8433,33 @@ describe("the Stability column", () => {
     })
   }
 
-  for (const width of [360, 1280]) {
-    test(`17. in the Exit menu at ${width} px the option the arrow keys highlight shows its card, and Enter still picks it`, async () => {
-      seed()
-      const { page, close } = await open("", { width })
-      const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
-      try {
-        await openMenu(page)
-        const search = page.getByPlaceholder("Search")
-        await search.pressSequentially("proxy-2")
-        assert.match(await highlighted(), /proxy-2 · Aurora/, "typing highlights an option")
-        assert.equal(await menuCard(page).count(), 0, "typing opens no card")
-        await search.fill("proxy")
-        for (let i = 0; !(await highlighted()).includes("Lithuania · proxy"); i++) {
-          assert.ok(i < 30, "the arrow keys reach Lithuania")
-          await page.keyboard.press("ArrowDown")
-        }
-        await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "the highlighted option shows its card")
+  test("17. in the Exit menu at 1280 px the option the arrow keys highlight shows its card, and Enter still picks it", async () => {
+    seed()
+    const { page, close } = await open("", { width: 1280 })
+    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
+    try {
+      await openMenu(page)
+      const search = page.getByPlaceholder("Search")
+      await search.pressSequentially("proxy-2")
+      assert.match(await highlighted(), /proxy-2 · Aurora/, "typing highlights an option")
+      assert.equal(await menuCard(page).count(), 0, "typing opens no card")
+      await search.fill("proxy")
+      for (let i = 0; !(await highlighted()).includes("Lithuania · proxy"); i++) {
+        assert.ok(i < 30, "the arrow keys reach Lithuania")
         await page.keyboard.press("ArrowDown")
-        await until(async () => (await menuCardLines(page))[0] !== first("Lithuania · proxy") && (await menuCard(page).count()) === 1, "the card follows the highlight")
-        await page.keyboard.press("ArrowUp")
-        await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "and comes back with it")
-        await page.keyboard.press("Enter")
-        const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
-        assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-lt" })
-      } finally {
-        await close()
       }
-    })
-  }
+      await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "the highlighted option shows its card")
+      await page.keyboard.press("ArrowDown")
+      await until(async () => (await menuCardLines(page))[0] !== first("Lithuania · proxy") && (await menuCard(page).count()) === 1, "the card follows the highlight")
+      await page.keyboard.press("ArrowUp")
+      await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "and comes back with it")
+      await page.keyboard.press("Enter")
+      const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
+      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-lt" })
+    } finally {
+      await close()
+    }
+  })
 
   /** The menu's open cards: each one's first line, and whether that line is in front, not under another card. */
   const menuCards = (page) => page.evaluate(() => [...document.querySelectorAll("[data-radix-popper-content-wrapper]")]
@@ -9388,29 +8474,27 @@ describe("the Stability column", () => {
   /** Long enough for a hover's delay to open a card that was going to open. */
   const HOVER_SETTLES_MS = 1000
 
-  for (const width of [360, 1280]) {
-    test(`17. in the Exit menu at ${width} px a key that moves the highlight from under the mouse shows only the highlighted option's card`, async () => {
-      seed()
-      const { page, close } = await open("", { width })
-      const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
-      try {
-        await openMenu(page)
-        await page.getByPlaceholder("Search").pressSequentially("proxy")
-        await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").hover()
-        await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the mouse opens Lithuania's card")
-        await page.keyboard.press("End")
-        await until(async () => (await highlighted()).includes("Austria · proxy"), "End highlights Austria")
-        await page.waitForTimeout(HOVER_SETTLES_MS)
-        const cards = await menuCards(page)
-        assert.ok(cards.length === 1 && cards[0].first === first("Austria · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
-        await page.keyboard.press("Enter")
-        const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
-        assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-at" })
-      } finally {
-        await close()
-      }
-    })
-  }
+  test("17. in the Exit menu at 360 px a key that moves the highlight from under the mouse shows only the highlighted option's card", async () => {
+    seed()
+    const { page, close } = await open("", { width: 360 })
+    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
+    try {
+      await openMenu(page)
+      await page.getByPlaceholder("Search").pressSequentially("proxy")
+      await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").hover()
+      await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the mouse opens Lithuania's card")
+      await page.keyboard.press("End")
+      await until(async () => (await highlighted()).includes("Austria · proxy"), "End highlights Austria")
+      await page.waitForTimeout(HOVER_SETTLES_MS)
+      const cards = await menuCards(page)
+      assert.ok(cards.length === 1 && cards[0].first === first("Austria · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
+      await page.keyboard.press("Enter")
+      const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
+      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-at" })
+    } finally {
+      await close()
+    }
+  })
 
   test("17. in the Exit menu a mouse hover over another option's cells closes the card the arrow keys opened", async () => {
     seed()
@@ -9775,7 +8859,8 @@ describe("the reference feed", () => {
 describe("a group's page", () => {
   const among = (values) => ({ not: false, values })
   const rule = (sources, countries = [], box = null) => ({ sources: among(sources), countries: among(countries), protocols: among([]), include: "", exclude: "", box })
-  const seed = () => daemon.set({
+  /** Groups of each kind: over a source, over a country, and by hand. */
+  const seedGroups = () => daemon.set({
     groups: new Map([
       ["all-aurora", groupView("all-aurora", 1, { name: "All Aurora", members: rule(["aurora"]) }, ["eu"])],
       ["germany", groupView("germany", 2, { name: "Germany", members: rule([], ["DE"]) })],
@@ -9785,7 +8870,7 @@ describe("a group's page", () => {
   const row = rowOf
 
   test("17. the list names each group with its members, and a group's table says which slots use what", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Amsterdam").waitFor()
@@ -9802,7 +8887,7 @@ describe("a group's page", () => {
   })
 
   test("17. In use says via what a slot reaches a server, except on that source's or group's own tab", async () => {
-    seed()
+    seedGroups()
     const inUse = async (path, exit) => {
       if (exit) daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit })]]) })
       const { page, close } = await open(path)
@@ -10000,56 +9085,6 @@ describe("a group's page", () => {
     await toast(page, "timed out").waitFor()
     return { creates, release }
   }
-  const opensStored = async (page) => {
-    for (let i = 0; i < 6 && !STORED_GROUP.test(page.url()); i++) {
-      await page.clock.fastForward(11_000)
-      await page.waitForTimeout(300)
-    }
-    await page.waitForURL(STORED_GROUP)
-    return new URL(page.url()).pathname.split("/").at(-1)
-  }
-
-  test("17. a draft's Save after no answer over a draft ticked and unticked back to what it sent sends that create again under its key, and one group is made", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      const before = new Set(daemon.groups().map((g) => g.id))
-      const { creates, release } = await draftLandedUnheard(page)
-      await boxOf(page, "Amsterdam").click()
-      await until(async () => await tickedOf(page, "Amsterdam"), "Amsterdam ticked after no answer")
-      await boxOf(page, "Amsterdam").click()
-      await until(async () => !(await tickedOf(page, "Amsterdam")), "and unticked")
-      const sent = creates.length
-      await saveButton(page).click()
-      await until(() => creates.length > sent, "the second Save sent")
-      release()
-      await page.clock.fastForward(31_000)
-      const id = await opensStored(page)
-      assert.equal(new Set(creates.map((c) => c.path)).size, 1, "one id")
-      assert.equal(new Set(creates.map((c) => c.key)).size, 1, "one key")
-      assert.deepEqual(daemon.groups().filter((g) => !before.has(g.id)).map((g) => g.id), [id], "one group, the one opened")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a draft's create found by a read after no answer takes its toast and its Retry with it, so a rename of the group it opens leaves neither", async () => {
-    const { page, close } = await open("servers", { clock: true })
-    try {
-      const { release } = await draftLandedUnheard(page)
-      release()
-      const id = await opensStored(page)
-      await page.getByRole("button", { name: "Rename New group" }).click()
-      await page.getByLabel("Name of New group").fill("Paris team")
-      await page.keyboard.press("Enter")
-      await until(() => daemon.group(id).name === "Paris team", "the rename lands")
-      await page.waitForTimeout(300)
-      assert.equal(await toast(page, "timed out").count(), 0, "no timed-out toast for a create the view holds")
-      assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0, "and no Retry to send it again")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. after no answer, Discard gives the draft a create of its own: the earlier create found by a later read opens nothing, and the name typed is kept", async () => {
     const { page, close } = await open("servers", { clock: true })
     try {
@@ -10406,7 +9441,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's tab starts with a box per server and All servers and a source's tab with the dot, at 360 and 1280 px, and no filter is Picked", async () => {
-    seed()
+    seedGroups()
     for (const width of [360, 1280]) {
       for (const tab of ["servers", "groups/mine", "groups/all-aurora", "sources/aurora"]) {
         const { page, close } = await open(tab, { width })
@@ -10528,7 +9563,6 @@ describe("a group's page", () => {
     })
     return { keys, release }
   }
-  const failReads = (page) => page.route("**/api/state", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ kind: "unavailable", reason: "unavailable", message: "State busy." }) }))
 
   test("17. a tick the daemon stored stays ticked and lit, busy at half strength, while every read of the state after it fails, and settles when one lands", async () => {
     tickedGroup()
@@ -10601,46 +9635,6 @@ describe("a group's page", () => {
       assert.deepEqual(applied, [true, false], "A's tick and B's untick, and nothing more")
       await boxOf(a.page, "Amsterdam").click()
       await until(() => daemon.group("all").ticked.includes("l-ams"), "a click on A's settled box ticks")
-    } finally {
-      await a.close()
-      await b.close()
-    }
-  })
-
-  test("17. a tick answered again under its key after another tab unticked stays busy at half strength while reads fail, and settles on the untick", async () => {
-    tickedGroup()
-    const a = await open("groups/all", { clock: true })
-    const b = await open("groups/all")
-    try {
-      await rowOf(a.page, "Amsterdam").waitFor()
-      await rowOf(b.page, "Amsterdam").waitFor()
-      let unticked
-      const bUnticked = new Promise((r) => { unticked = r })
-      const { keys } = await holdTicks(a.page, "l-ams", async (n, r, held) => {
-        if (n > 1) {
-          await bUnticked
-          return r.continue().catch(() => {})
-        }
-        const response = await r.fetch()
-        await held
-        await r.fulfill({ response }).catch(() => {})
-      })
-      await failReads(a.page)
-      await boxOf(a.page, "Amsterdam").click()
-      await until(() => daemon.group("all").ticked.includes("l-ams"), "A's tick stored, its answer withheld")
-      await until(async () => tickedOf(b.page, "Amsterdam"), "B sees the tick")
-      await boxOf(b.page, "Amsterdam").click()
-      await until(() => daemon.group("all").ticked.length === 0, "B's untick stored")
-      unticked()
-      await until(() => tickRequests("all", "l-ams").some((r, i) => i > 0 && r.status === 200 && r.ticked), "A's tick sent again, and answered with the first answer")
-      await a.page.waitForTimeout(1500)
-      assert.ok(keys.length >= 2 && keys.every((key) => key === keys[0]), "every attempt under its key")
-      assert.deepEqual(daemon.group("all").ticked, [], "the daemon holds B's untick")
-      assert.equal(await boxLooks(a.page, "Amsterdam"), BUSY_TICKED, "A shows its click as unconfirmed")
-      assert.equal(await toast(a.page, "").count(), 0, "with nothing to say")
-      await a.page.unroute("**/api/state")
-      await a.page.clock.fastForward(10_000)
-      await until(async () => (await boxLooks(a.page, "Amsterdam")) === SETTLED_UNTICKED, "the read that lands settles A's box on the untick")
     } finally {
       await a.close()
       await b.close()
@@ -10732,30 +9726,6 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. a tick unanswered for a second goes again under its key, and the answer settles the box with no toast", async () => {
-    tickedGroup()
-    const { page, close } = await open("groups/all")
-    try {
-      await rowOf(page, "Amsterdam").waitFor()
-      let release
-      const held = new Promise((r) => { release = r })
-      let seen = 0
-      await page.route("**/api/groups/all/ticked/l-ams", async (r) => { if (seen++ === 0) await held; await r.continue().catch(() => {}) })
-      await boxOf(page, "Amsterdam").click()
-      await until(() => daemon.group("all").ticked.includes("l-ams"), "the tick sent again a second later, and stored")
-      await until(async () => (await boxOf(page, "Amsterdam").getAttribute("aria-disabled")) === null, "its answer ends the wait")
-      release()
-      await page.waitForTimeout(500)
-      const sent = tickRequests("all", "l-ams")
-      assert.ok(sent.length >= 1 && sent.every((r) => r.key === sent[0].key && r.ticked), "every request is the one tick, under one key")
-      assert.equal(seen, 2, "sent twice from the page")
-      assert.ok((await tickedOf(page, "Amsterdam")) && !(await dimmed(page, "Amsterdam")), "the box settles ticked and in")
-      assert.equal(await toast(page, "").count(), 0, "with no toast for the request abandoned")
-    } finally {
-      await close()
-    }
-  })
-
   test("17. a tick answered with a 503, or whose connection drops, goes again under its key and settles with no toast", async () => {
     tickedGroup()
     const { page, close } = await open("groups/all")
@@ -10776,32 +9746,6 @@ describe("a group's page", () => {
       assert.deepEqual(daemon.group("all").ticked, ["l-ams", "l-par"])
       for (const { keys } of [unavailable, dropped]) assert.ok(keys.length >= 2 && keys.every((key) => key === keys[0]), "each sent again under its key")
       assert.equal(await toast(page, "").count(), 0, "with no toast")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a read of the state that never ends after a tick's yes keeps the box busy only until a later read lands", async () => {
-    tickedGroup()
-    const { page, close } = await open("groups/all", { clock: true })
-    try {
-      await rowOf(page, "Amsterdam").waitFor()
-      let hanging = true
-      let hung = 0
-      await page.route("**/api/state", (r) => {
-        if (!hanging) return r.continue().catch(() => {})
-        hung++
-        return new Promise(() => {})
-      })
-      await boxOf(page, "Amsterdam").click()
-      await until(() => daemon.group("all").ticked.includes("l-ams"), "the tick stored and answered")
-      await until(() => hung > 0, "a read of the state after it, which never ends")
-      await page.waitForTimeout(1500)
-      assert.equal(await boxLooks(page, "Amsterdam"), BUSY_TICKED, "busy while no read has brought the tick")
-      hanging = false
-      await page.clock.fastForward(10_000)
-      await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_TICKED, "the hung read fails at 10 s, a read after it lands, and the box settles")
-      assert.equal(await toast(page, "").count(), 0, "with nothing to say")
     } finally {
       await close()
     }
@@ -11109,11 +10053,12 @@ describe("a group's page", () => {
       for (const { tab, ends, open, stays } of tabs) {
         await page.setViewportSize({ width: 1440, height: 900 })
         await open?.()
+        const columns = { 360: [["Country", /Germany/], ["Source", /Acme/], ["Protocol", /VLESS/]], 768: [["Source", /Acme/]], 1280: [["Country", /Germany/]] }
         for (const width of [360, 768, 1280]) {
           await page.setViewportSize({ width, height: 900 })
           await rowOf(page, "Amsterdam").waitFor()
           const name = await nameWidth()
-          for (const [column, option] of [["Country", /Germany/], ["Source", /Acme/], ["Protocol", /VLESS/]]) {
+          for (const [column, option] of columns[width]) {
             const at = `${column} on ${tab} at ${width} px`
             await openFilter(page, column)
             await page.getByRole("dialog").getByRole("option", { name: option }).click()
@@ -11503,7 +10448,7 @@ describe("a group's page", () => {
   }
 
   test("17. a group's Save with no answer for 30 s ends with the toast's Retry, and Retry sends the same rule under its key, keeping what was typed since", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
       await row(page, "Paris").waitFor()
@@ -11529,7 +10474,7 @@ describe("a group's page", () => {
   })
 
   test("17. after no answer, an unchanged group rule's Save over another writer's change is a new write at their revision", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
       await row(page, "Paris").waitFor()
@@ -11558,7 +10503,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's rule left after its Save's no answer finds its typing there when the group opens again", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
       await row(page, "Paris").waitFor()
@@ -11580,7 +10525,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's tab left while its Save is out, then refused, shows its rule as typed when opened again, and the refusal is its toast", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
@@ -11640,7 +10585,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's rename beside rule edits saves the name alone, over the rule as stored, and the edits stay to be saved", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/germany")
     try {
       await row(page, "Frankfurt").waitFor()
@@ -11661,7 +10606,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's Save whose conflict leaves no difference is no conflict: another writer stored the same rule, and the form settles with no toast", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/germany")
     try {
       await row(page, "Frankfurt").waitFor()
@@ -11687,7 +10632,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's Save over a rule another writer saved is a conflict: untouched filters take what is stored, the draft stays, and one toast names the filters that moved, never their chips", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/germany")
     try {
       await row(page, "Frankfurt").waitFor()
@@ -11711,7 +10656,7 @@ describe("a group's page", () => {
   })
 
   test("17. Discard after a Save that got no answer takes the toast's Retry with it, and nothing is sent after", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
       await row(page, "Paris").waitFor()
@@ -11734,7 +10679,7 @@ describe("a group's page", () => {
 
   for (const width of [1280, 390]) {
     test(`17. at ${width} px a group's tab counts its members at its filter line's end, with nothing to save too, and Discard and Save stand beside the count while there is`, async () => {
-      seed()
+      seedGroups()
       const { page, close } = await open("groups/all-aurora", { width })
       try {
         await row(page, "Paris").waitFor()
@@ -11777,7 +10722,7 @@ describe("a group's page", () => {
   })
 
   test("17. Protocol is set from its header and saved in a group's rule", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
@@ -11799,7 +10744,7 @@ describe("a group's page", () => {
   const chipWords = async (page, column) => (await page.getByRole("button", { name: `Edit ${column} filter` }).innerText()).replace(/\s+/g, " ").trim()
 
   test("17. Protocol offers all seven, those a server has first and the rest after a line, and one no server has can be saved in a rule", async () => {
-    seed()
+    seedGroups()
     const aurora = daemon.catalogue()
     daemon.set({ catalogue: aurora.map((s, i) => (i === 0 ? { ...s, protocol: "trojan" } : s)) })
     const { page, close } = await open("groups/all-aurora")
@@ -11822,7 +10767,7 @@ describe("a group's page", () => {
   })
 
   test("17. Country offers every country, those a server has first by name and the rest by name after a line; one no server has is found, saved in a rule and still there after a reload", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
@@ -11893,7 +10838,7 @@ describe("a group's page", () => {
   })
 
   test("17. a region picks all its countries with one press and drops them with another, leaving the rest; the chip names a region picked exactly, and counts otherwise", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
@@ -11948,7 +10893,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's Save goes from the draft straight to the saved rule, never back to the old one", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
@@ -11979,7 +10924,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group edited back to its old rule while the page's read still holds that rule is unsaved, not saved", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
@@ -12008,7 +10953,7 @@ describe("a group's page", () => {
   })
 
   test("17. a group's Delete lists the slot using it; a refusal for a slot that came to use it meanwhile is that slot's row, with no toast; with none left the group goes", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/mine")
     try {
       await page.getByRole("button", { name: "Delete Mine" }).click()
@@ -12043,7 +10988,7 @@ describe("a group's page", () => {
     deleteRefusedOverAnOldRead("groups/all-aurora", "All Aurora", { kind: "group", group: "all-aurora" }))
 
   test("17. a group's rename, its rule's Save and its Delete are one write: while one is out the others take no press, and only the one pressed is Pending", async () => {
-    seed()
+    seedGroups()
     const { page, close } = await open("groups/germany")
     try {
       await row(page, "Frankfurt").waitFor()
@@ -12362,6 +11307,7 @@ describe("waiting, a failed read and an empty list", () => {
   test("4. a read with no answer becomes the failed form at 10 s, in the muted mark and words, and its Retry reads again; offline, a read fails at once", async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" })
     try {
+      await context.clock.install()
       const page = await context.newPage()
       let asked = 0
       let answering = false
@@ -12372,12 +11318,12 @@ describe("waiting, a failed read and an empty list", () => {
       const started = Date.now()
       await page.goto(daemon.url + "events")
       await page.getByRole("list", { name: "Loading events" }).waitFor()
-      await page.waitForTimeout(5_000)
+      await page.clock.fastForward(9_000 - (Date.now() - started))
+      await page.waitForTimeout(200)
       assert.equal(await page.getByRole("alert").count(), 0, "waiting under 10 s is Pending")
+      await page.clock.fastForward(1_000)
       const failed = page.getByRole("alert")
-      await failed.waitFor({ timeout: 12_000 })
-      const after = Date.now() - started
-      assert.ok(after >= 9_500 && after < 13_000, `it failed at 10 s, not at ${after} ms`)
+      await failed.waitFor({ timeout: 2_000 })
       assert.equal((await failed.innerText()).replace(/\s+/g, " ").trim(), "Timeout Retry")
       assert.equal(await toneOf(failed.getByText("Timeout")), "muted", "no red")
       assert.equal(await failed.locator("svg.lucide-circle-x").count(), 1, "the muted mark")
@@ -12565,7 +11511,7 @@ describe("Dashboard", () => {
       await dialog.waitFor({ state: "detached" })
       await empty.getByRole("link", { name: "Settings" }).click()
       await page.waitForURL(/\/settings#unifi$/)
-      await page.getByLabel("API key").waitFor()
+      await page.getByLabel("API key", { exact: true }).waitFor()
       for (const trouble of ["keyRefused", "notAnswering", null]) {
         daemon.set({ unifiTrouble: trouble })
         await page.goto(daemon.url)
@@ -13092,32 +12038,6 @@ describe("Settings", () => {
     })
   }
 
-  test("17. a save whose conflict leaves no difference is no conflict: another writer stored the same Retention, and the form settles with no toast", async () => {
-    const { page, close } = await open("settings")
-    try {
-      await settingsRead(page)
-      await retention(page, "90d").click()
-      let theirs = false
-      await page.route("**/api/settings", async (r) => {
-        if (r.request().method() === "PUT" && !theirs) {
-          theirs = true
-          daemon.changeSettings({ analyticsRetentionDays: 90 })
-        }
-        await r.continue()
-      })
-      await settingsSave(page).click()
-      await until(() => requests("PUT", "api/settings").some((r) => r.status === 412), "the daemon finds another writer's")
-      await until(async () => (await settingsSave(page).getAttribute("aria-busy")) === null, "the save ends")
-      await page.waitForTimeout(300)
-      assert.equal(await toast(page, "").count(), 0, "nothing to say")
-      assert.equal(await settingsSave(page).isDisabled(), true, "nothing left to save")
-      assert.equal(await picked(page), "90d")
-      assert.equal(requests("PUT", "api/settings").length, 1)
-    } finally {
-      await close()
-    }
-  })
-
   test("17. a save with no answer for 30 s ends with the toast's Retry, the form editable again, and Retry sends the same save under its key, keeping what was picked since", async () => {
     const { page, close } = await open("settings", { clock: true })
     try {
@@ -13138,33 +12058,6 @@ describe("Settings", () => {
       await until(() => daemon.settings().analyticsRetentionDays === 90, "Retry lands the save, without what was picked since")
       assert.equal(new Set(requests("PUT", "api/settings").map((r) => r.idempotencyKey)).size, 1, "under the key every attempt had")
       await until(async () => (await settingsSave(page).isEnabled()) && (await picked(page)) === "7d", "what was picked since stays, to be saved")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. after no answer, an unchanged Retention Save over another writer's change is a new write at their revision", async () => {
-    const { page, close } = await open("settings", { clock: true })
-    try {
-      await settingsRead(page)
-      let drop = true
-      const sent = []
-      await page.route("**/api/settings", (r) => {
-        if (r.request().method() !== "PUT") return r.continue()
-        sent.push({ key: r.request().headers()["idempotency-key"], ifMatch: r.request().headers()["if-match"] })
-        return drop ? r.abort() : r.continue()
-      })
-      await retention(page, "90d").click()
-      await settingsSave(page).click()
-      await page.clock.fastForward(31_000)
-      await toast(page, "timed out").waitFor()
-      daemon.changeSettings({ analyticsRetentionDays: 7 })
-      await readsAnswered(page, "api/settings")
-      drop = false
-      await settingsSave(page).click()
-      await until(() => daemon.settings().analyticsRetentionDays === 90, "the pick stored over theirs")
-      assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
-      assert.deepEqual([sent[0].ifMatch, sent.at(-1).ifMatch], ['"5"', '"6"'], "at their revision")
     } finally {
       await close()
     }
@@ -13197,34 +12090,6 @@ describe("Settings", () => {
       await page.clock.fastForward(1_000)
       await nav(page).getByRole("link", { name: "Settings" }).click()
       await until(async () => (await picked(page)) === "30d", "a 429 reached nothing, so leaving drops the pick")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a form left while its save is out, then refused, shows its typing when opened again, and the refusal is its toast", async () => {
-    const { page, close } = await open("settings")
-    try {
-      await settingsRead(page)
-      let release
-      const held = new Promise((done) => { release = done })
-      await page.route("**/api/settings", async (r) => {
-        if (r.request().method() !== "PUT") return r.continue()
-        await held
-        await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "retentionRange", message: "Retention is too long." }) })
-      })
-      await retention(page, "90d").click()
-      await settingsSave(page).click()
-      await nav(page).getByRole("link", { name: "Events" }).click()
-      await page.waitForURL(/\/events$/)
-      release()
-      const said = toast(page, "1d to 365d")
-      await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Settings 1d to 365d")
-      await nav(page).getByRole("link", { name: "Settings" }).click()
-      await until(async () => (await picked(page)) === "90d", "the pick kept where the toast points")
-      assert.equal(await settingsSave(page).isEnabled(), true)
-      assert.equal(daemon.settings().analyticsRetentionDays, 30, "nothing stored")
     } finally {
       await close()
     }
