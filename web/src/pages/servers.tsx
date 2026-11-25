@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
 import { ClipboardPasteIcon, CheckIcon, FlagIcon, ListFilterIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon, SquareCheckIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -145,20 +145,27 @@ const OUTSIDE = "text-muted-foreground"
  * ticks or unticks it. */
 type Box = { dimmed: (s: ServerView) => boolean; isTicked: (s: ServerView) => boolean; busy: (s: ServerView) => Busy | undefined; tick: (s: ServerView) => void; control: (s: ServerView) => string }
 
-/** What drawing a value reads: the names of the list's sources, and on a group's tab whether each server is ticked. */
-type Names = { view: View; box?: Box }
+/** What drawing a value reads: the list's sources by name, and on a group's tab the servers ticked in it. */
+type Names = { sources: readonly SourceView[]; ticked: ReadonlySet<string> | null }
 
-/** What each column reads from the table around it. */
-type Ctx = Names & {
+/** One row's box, as the group's `Box` has it for that server. */
+type RowBox = { ticked: boolean; waits: "quick" | "slow" | null; dimmed: boolean; control: string }
+
+/** What a row's columns read besides its server. It holds no function and no object that a draw of the page makes anew, so a row
+ * draws again only when something it shows moved. */
+type Row = {
+  sources: readonly SourceView[]
   /** When the page drew, which the Stability cells read. */
   now: number
-  /** Whether a row sits under its home config's heading, so its name is its tag alone. */
-  underHome: (s: ServerView) => boolean
-  /** The source or group whose tab this is. */
-  here?: Exitable
-  /** Servers that slots use right now through `here`. */
-  active?: Set<ServerView["id"]>
+  /** It sits under its home config's heading, so its name is its tag alone. */
+  underHome: boolean
+  /** The slots it carries, in words, or "" for none. */
+  uses: string
+  /** A slot uses it right now through the tab's own source or group. */
+  inUse: boolean
+  box: RowBox | null
   open: (s: ServerView) => void
+  tick: (s: ServerView) => void
 }
 
 /** One filter. `values` says which a server has and how each is drawn: its column's cells draw with `draw` too, so an option and a
@@ -188,9 +195,9 @@ const COUNTRY: Facet = { key: "country", label: "Country", values: {
 } }
 const SOURCE: Facet = { key: "source", label: "Source", values: {
   of: (s) => [s.source],
-  draw: (id, n) => ({ words: n.view.sources.find((x) => x.id === id)?.name ?? "Removed" }),
+  draw: (id, n) => ({ words: sourceName(n.sources, id) }),
   /* Every source, so a group's rule can name one that has no server now. */
-  offered: (_, n) => n.view.sources.map((x) => x.id as string),
+  offered: (_, n) => n.sources.map((x) => x.id as string),
 } }
 const PROTOCOL: Facet = { key: "protocol", label: "Protocol", values: {
   of: (s) => [s.protocol],
@@ -201,17 +208,27 @@ const BOX_WORDS = { ticked: "Selected", unticked: "Not selected" } as const sati
 const boxValue = (ticked: boolean): NonNullable<BoxCondition> => (ticked ? "ticked" : "unticked")
 
 const BOX: Facet = { key: "box", label: "Selection", values: {
-  of: (s, n) => (n.box ? [boxValue(n.box.isTicked(s))] : []),
+  of: (s, n) => (n.ticked ? [boxValue(n.ticked.has(s.id))] : []),
   draw: (value) => ({ words: BOX_WORDS[value as NonNullable<BoxCondition>], mark: <BoxMark ticked={value === "ticked"} /> }),
   offered: () => ["ticked", "unticked"],
 } }
 
-/** A filter's values to offer: what `offered` lists, then any value the filter holds that no server has now. Each counts the servers that have it. */
-function optionsOf({ values }: Facet, chosen: string[], servers: ServerView[], n: Names): FacetOption[] {
+/** A filter's values to offer, in order, and how many servers have each. */
+type Tally = { offered: string[]; counts: ReadonlyMap<string, number> }
+
+function tallied({ values }: Facet, servers: ServerView[], n: Names): Tally {
+  if (!values) return NO_TALLY
+  const counts = new Map<string, number>()
+  for (const s of servers) for (const value of new Set(values.of(s, n))) counts.set(value, (counts.get(value) ?? 0) + 1)
+  return { counts, offered: values.offered?.(servers, n) ?? [...counts.keys()].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words)) }
+}
+
+const NO_TALLY: Tally = { offered: [], counts: new Map() }
+
+/** A filter's options: the values to offer, then any the filter holds that no server has now. */
+function optionsOf({ values }: Facet, { offered, counts }: Tally, chosen: string[], n: Names): FacetOption[] {
   if (!values) return []
-  const offered = values.offered?.(servers, n)
-    ?? [...new Set(servers.flatMap((s) => values.of(s, n)))].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words))
-  return [...new Set([...offered, ...chosen])].map((value) => ({ value, drawing: values.draw(value, n), aside: servers.filter((s) => values.of(s, n).includes(value)).length }))
+  return [...new Set([...offered, ...chosen])].map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0 }))
 }
 
 /** Whether a server passes a filter that hides. A name pattern passes what the daemon matched, `named`, and everything while it
@@ -246,13 +263,13 @@ type Column = {
   width: string
   head?: string
   cell?: string
-  render: (s: ServerView, c: Ctx) => ReactNode
+  render: (s: ServerView, r: Row) => ReactNode
 }
 
-const sourceName = (view: View, s: ServerView) => view.sources.find((x) => x.id === s.source)?.name ?? "Removed"
+const sourceName = (sources: readonly SourceView[], id: string) => sources.find((x) => x.id === id)?.name ?? "Removed"
 /** Draws a value as `facet` does. Every cell of a filterable column goes through here. */
-const draw = (facet: Facet, value: string, n: Names, wordsClassName?: string) =>
-  facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, n)} wordsClassName={wordsClassName} />
+const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wordsClassName?: string) =>
+  facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, { sources, ticked: null })} wordsClassName={wordsClassName} />
 
 /** A server's box, ticked as the stock checkbox is while the server is ticked in the group. */
 function BoxMark({ ticked }: { ticked: boolean }) {
@@ -266,23 +283,21 @@ function BoxMark({ ticked }: { ticked: boolean }) {
 /** The box: a server's tick in the group, saved at once. It says nothing of membership, which the rows' dimming does. A busy box
  * takes no click, and after a second stands at half strength, so nothing unconfirmed looks stored. Its tap area is 28px, past the
  * box's own 16px. */
-function BoxCell({ server, box }: { server: ServerView; box: Box }) {
-  const ticked = box.isTicked(server)
-  const busy = box.busy(server)
+function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: ServerView; box: RowBox; tick: (s: ServerView) => void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={ticked} aria-disabled={busy !== undefined || undefined} aria-busy={busy?.slow || undefined} aria-label={`Select ${server.label}`} data-control={box.control(server)} onClick={() => box.tick(server)}
-      className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50", busy?.slow && "opacity-50")}>
+    <button type="button" role="checkbox" aria-checked={ticked} aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined} aria-label={`Select ${server.label}`} data-control={control} onClick={() => tick(server)}
+      className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50", waits === "slow" && "opacity-50")}>
       <BoxMark ticked={ticked} />
     </button>
   )
 }
 
 /** The dot: a server's rating now, its word for a screen reader and on hover. A dormant one is greyed, and says how old its last result is. */
-function StatusCell({ server, c }: { server: ServerView; c: Ctx }) {
+function StatusCell({ server, r }: { server: ServerView; r: Row }) {
   const { rating, why } = rate(server)
   return (
     <span role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")} className={cn("flex", !server.health.current && "opacity-50 grayscale")}>
-      {draw(STATUS, rating, c, "sr-only")}
+      {draw(STATUS, rating, r, "sr-only")}
     </span>
   )
 }
@@ -297,22 +312,26 @@ function NameWords({ server, underHome }: { server: ServerView; underHome: boole
   return label
 }
 
-function NameCell({ server, c }: { server: ServerView; c: Ctx }) {
-  const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
-  const underHome = c.underHome(server)
-  const [wanted, setWanted] = useState(false)
-  /* Reaching the name asks for the week anew, unless its card is open, so what an open card shows stays. */
-  const [opening, setOpening] = useState<number | null>(null)
+/** A name's card, its server's week. It waits for the week, so it opens at its size, and a week with nothing in it opens none. */
+function NameWeekCard({ server, opening, open, draw }: { server: ServerView; opening: number; open: boolean; draw: (content: ReactNode) => ReactNode }) {
   const week = useServerWeek(server, opening)
-  /* The card waits for the week, so it opens at its size, and a week with nothing in it opens none. */
-  const ready = week.state !== "loading" && week.state !== "empty"
-  const held: Held = { open: wanted && ready, onOpenChange: (on) => { if (on && !wanted) setOpening((n) => (n ?? 0) + 1); setWanted(on) } }
+  return open && week.state !== "loading" && week.state !== "empty" ? draw(<ServerStats server={server} week={week} card />) : null
+}
+
+function NameCell({ server, r }: { server: ServerView; r: Row }) {
+  const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
+  const { underHome } = r
+  const [wanted, setWanted] = useState(false)
+  /* Reaching the name asks for the week anew, unless its card is open, so what an open card shows stays. A name not reached yet
+   * reads no week. */
+  const [opening, setOpening] = useState<number | null>(null)
+  const held: Held = { open: wanted, onOpenChange: (on) => { if (on && !wanted) setOpening((n) => (n ?? 0) + 1); setWanted(on) } }
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {c.active?.has(server.id) && <CarryingMark label={`In use: ${carrying(server, c.view.slots, c.view, c.here).join(", ")}`} />}
-      <Tip lines={[]} held={held} content={ready && <ServerStats server={server} week={week} card />}>
+      {r.inUse && <CarryingMark label={`In use: ${r.uses}`} />}
+      <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
-        <button type="button" aria-label={underHome ? server.label : undefined} className="min-w-16 truncate text-left underline-offset-4 hover:underline" onClick={() => { setWanted(false); c.open(server) }}>
+        <button type="button" aria-label={underHome ? server.label : undefined} className="min-w-16 truncate text-left underline-offset-4 hover:underline" onClick={() => { setWanted(false); r.open(server) }}>
           <NameWords server={server} underHome={underHome} />
         </button>
       </Tip>
@@ -343,25 +362,25 @@ function PingCell({ health }: { health: ServerView["health"] }) {
 const COLUMNS: Column[] = [
   /* Like the dot's header, its button is pulled back over its own inset, so the icon's centre is the box's, 16px in. */
   { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-0.5",
-    cell: "overflow-visible pl-2 pr-1", render: (s, c) => c.box && <BoxCell server={s} box={c.box} /> },
+    cell: "overflow-visible pl-2 pr-1", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
   /* The header's button is pulled back over its own inset, so its icon's centre is the dot's, 12px in. */
   { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-1.5", cell: "pl-2 pr-1",
-    render: (s, c) => <StatusCell server={s} c={c} /> },
+    render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
   { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7", head: "px-1", cell: "px-1.5",
-    render: (s, c) => draw(COUNTRY, s.country.code ?? "", c, "sr-only") },
-  { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, c) => <NameCell server={s} c={c} /> },
+    render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
+  { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28",
-    render: (s, c) => draw(SOURCE, s.source, c) },
+    render: (s, r) => draw(SOURCE, s.source, r) },
   { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[60.5rem]/main:hidden", width: "w-36",
-    render: (s, c) => <>{draw(PROTOCOL, s.protocol, c)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
+    render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-28 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. */
   { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-24 @max-[51.5rem]/main:w-16", head: "text-right",
-    render: (s, c) => <StabilityCell stability={stabilityOf(s.health, c.now)} /> },
+    render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
   { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36",
-    render: (s, c) => { const uses = carrying(s, c.view.slots, c.view, c.here); return uses.length ? uses.join(", ") : <Quiet>—</Quiet> } },
+    render: (_, r) => r.uses || <Quiet>—</Quiet> },
   { key: "test", label: "Test", hide: "@max-[29.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]
 const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
@@ -391,8 +410,9 @@ function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
 }
 
 /** The table's frame: its border and its header, the same whether its rows are on their way, failed to read, or here. A `line` in
- * place of the rows runs across the whole frame under the header: the failed read, or "No match" with its Clear at the end. */
-function ServerTable({ columns, header, line, children }: { columns: Column[]; header: (col: Column) => ReactNode; line?: ReactNode; children?: ReactNode }) {
+ * place of the rows runs across the whole frame under the header: the failed read, or "No match" with its Clear at the end. A
+ * `foot` runs across it under the rows. */
+function ServerTable({ columns, header, line, foot, children }: { columns: Column[]; header: (col: Column) => ReactNode; line?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   return (
     <div className="overflow-hidden rounded-lg border">
       <Table aria-label="Servers" className="table-fixed">
@@ -404,6 +424,7 @@ function ServerTable({ columns, header, line, children }: { columns: Column[]; h
         {children}
       </Table>
       {line && <div data-slot="table-line" className="flex min-h-10 items-center border-t px-2 py-1.5">{line}</div>}
+      {foot && <div data-slot="table-foot" className="border-t px-2 py-1.5">{foot}</div>}
     </div>
   )
 }
@@ -430,6 +451,16 @@ function PendingRows({ columns, count = 3 }: { columns: Column[]; count?: number
     </TableBody>
   )
 }
+
+/** One server's row, which draws again when something it shows moves, and not when another row does. */
+const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", ...read }: { server: ServerView; columns: Column[] } & Omit<Row, "box"> & Partial<RowBox>) {
+  const r: Row = { ...read, box: ticked === undefined ? null : { ticked, waits, dimmed, control } }
+  return (
+    <TableRow className={cn(r.inUse && "bg-success/15 hover:bg-success/20")}>
+      {columns.map((col) => <TableCell key={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
+    </TableRow>
+  )
+})
 
 /** Each tab's one order. No header changes it, and nothing saves it. Rows that tie keep feed order. */
 type Order =
@@ -458,9 +489,26 @@ function arranged(rows: ServerView[], order: Order, view: View): ServerView[] {
   })
 }
 
+/** What a row says, as the search reads it, so anything in sight can find it. Only words: a flag is no text to match. */
+const searchText = (s: ServerView, sources: readonly SourceView[], uses: readonly string[]) => [
+  s.label, countryName(s.country.code), s.country.code, PROTOCOL_WORDS[s.protocol], s.protocol, TRANSPORT_WORDS[s.transport], RATING_WORDS[rate(s).rating],
+  STANDING_WORDS[serverStanding(s)],
+  sources.find((x) => x.id === s.source)?.name, ...s.seen.flatMap((seen) => [seen.config, seen.tag]), ...uses,
+].filter((x): x is string => typeof x === "string").join(" ").toLowerCase()
+
+/** The function `fn` last drew with, as one function for as long as the component stands, for a child that draws again only when
+ * what it is given moves. */
+function useLatest<A extends unknown[]>(fn: ((...args: A) => void) | undefined): (...args: A) => void {
+  const latest = useRef(fn)
+  useLayoutEffect(() => { latest.current = fn })
+  return useCallback((...args: A) => latest.current?.(...args), [])
+}
+
 /** Search and the table over some servers, in the tab's `order`, with the filters `filters` holds. The search is a view, never
- * saved. `box` gives a group's tab its box column: the servers not in the group show muted, all but their boxes. `source` is the source whose servers these are: when some config is home to more than
- * one, its rows group under their home configs. */
+ * saved. `box` gives a group's tab its box column: the servers not in the group show muted, all but their boxes. On a stored group's
+ * tab the servers its saved rule leaves out, and that are out of it now, stand behind one button at the table's end until it is
+ * pressed. They all show while a search or Not selected looks among them, and while no other row would. `source` is the source
+ * whose servers these are: when some config is home to more than one, its rows group under their home configs. */
 function ServerBrowser({ pool, list, box, view, order, source, here, filters, skipped }: {
   pool: ServerView[]
   /** The server list's read: until it lands the rows are Pending, and a read that failed stands in their place. */
@@ -481,48 +529,66 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const [search, setSearch] = useState("")
   const [searching, setSearching] = useState(false)
   const [serverOpen, setServerOpen] = useState<ServerView | null>(null)
-  const names: Names = { view, box }
-  const counted = pool
-  const ordered = arranged(pool, order, view)
+  const [showOthers, setShowOthers] = useState(false)
+  const { sources } = view
+  /* The ticks as one value, so a draw that moves none leaves what is built from them as it is. */
+  const tickedKey = box ? pool.filter(box.isTicked).map((s) => s.id).join("\n") : null
+  const names = useMemo<Names>(() => ({ sources, ticked: tickedKey === null ? null : new Set(tickedKey.split("\n")) }), [sources, tickedKey])
+  const ordered = useMemo(() => arranged(pool, order, view), [pool, order, view])
+  const ofSource = source !== undefined
+  const ofGroup = box !== undefined
+  const columns = useMemo(() => COLUMNS.filter((col) => col.has?.({ ofSource, ofGroup }) ?? true), [ofSource, ofGroup])
+  const filtered = filters !== undefined
+  const tallies = useMemo(() => new Map(filtered ? [...FACET_OF.values()].map((facet) => [facet.key, tallied(facet, pool, names)]) : []), [filtered, pool, names])
   const allFields: FilterField[] = (filters?.fields ?? []).map((field: FieldValue) => {
     const facet = FACET_OF.get(field.key) ?? { key: field.key, label: field.key }
-    if (field.kind === "set") return { ...field, label: facet.label, options: optionsOf(facet, field.value.values, counted, names) }
-    if (field.kind === "one") return { ...field, label: facet.label, options: optionsOf(facet, field.value === null ? [] : [field.value], counted, names) }
+    const tally = tallies.get(field.key) ?? NO_TALLY
+    if (field.kind === "set") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value.values, names) }
+    if (field.kind === "one") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value === null ? [] : [field.value], names) }
     return { ...field, label: facet.label }
   })
-  const shape: Shape = { ofSource: source !== undefined, ofGroup: box !== undefined }
-  const columns = COLUMNS.filter((col) => col.has?.(shape) ?? true)
   const fieldsOf = (col: Column) => allFields.filter((f) => col.filters?.some((facet) => facet.key === f.key))
   /* Every filter has its column on every tab. The chip line's Filter button holds them all, in the columns' order, so one a narrow
    * screen hides stays in reach. */
   const lineFields = columns.flatMap(fieldsOf)
 
-  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  /* Everything a row says, so anything in sight can find it. Each word narrows further. Only words: a flag is no text to match. */
-  const searchText = (s: ServerView) => [
-    s.label, countryName(s.country.code), s.country.code, PROTOCOL_WORDS[s.protocol], s.protocol, TRANSPORT_WORDS[s.transport], RATING_WORDS[rate(s).rating],
-    STANDING_WORDS[serverStanding(s)],
-    view.sources.find((x) => x.id === s.source)?.name, ...s.seen.flatMap((seen) => [seen.config, seen.tag]), ...carrying(s, view.slots, view, here),
-  ].filter((x): x is string => typeof x === "string").join(" ").toLowerCase()
+  const uses = useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, here)])), [pool, view, here])
+  const words = search.trim().toLowerCase()
+  const found = useMemo(() => {
+    /* Each word narrows further. */
+    const each = words.split(/\s+/).filter(Boolean)
+    return each.length === 0 ? ordered : ordered.filter((s) => { const text = searchText(s, sources, uses.get(s.id) ?? []); return each.every((word) => text.includes(word)) })
+  }, [ordered, words, sources, uses])
   /* A rule's filters only dim what they leave out, so its rows stay in sight to be picked. */
   const hiding = filters?.kind === "view" ? filters.fields : []
   const named = filters?.kind === "view" ? filters.named : null
-  const shown = ordered
-    .filter((s) => hiding.every((field) => passes(field, s, named, names)))
-    .filter((s) => { const text = searchText(s); return words.every((word) => text.includes(word)) })
+  const matched = hiding.length === 0 ? found : found.filter((s) => hiding.every((field) => passes(field, s, named, names)))
+  /* A member taken out on this tab keeps its row until the rule is saved, so no row goes from under the press that took it out. */
+  const isOther = (s: ServerView) => order.kind === "group" && !order.saved(s) && box?.dimmed(s) === true
+  const unticked = filters?.kind === "rule" && filters.fields.some((f) => f.kind === "one" && f.value === "unticked")
+  const folds = here?.kind === "group" && list.state === "read" && words === "" && !unticked
+  const members = folds ? matched.filter((s) => !isOther(s)) : matched
+  const others = members.length === 0 ? 0 : matched.length - members.length
+  const shown = others === 0 || showOthers ? matched : members
 
   const now = useNow()
-  const grouped = source !== undefined && groupsByHome(pool)
+  /* A tick in a group that held none shows the others still, so the rows it was one of stay where they are. */
+  const tick = useLatest(box && ((s: ServerView) => {
+    if (folds && members.length === 0) setShowOthers(true)
+    box.tick(s)
+  }))
   const active = here && inUseThrough(here, view.slots)
-  const c: Ctx = { ...names, here, active, now, underHome: (s) => grouped && s.home !== null, open: setServerOpen }
-  const sections: Section[] | null = grouped && shown.length > 0 ? sectionsOf(shown, source) : null
-  const headed = new Set(grouped ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [s.heading.key as string] : [])) : [])
+  const grouped = useMemo(() => ofSource && groupsByHome(pool), [ofSource, pool])
+  const sections = useMemo<Section[] | null>(() => (grouped && source && shown.length > 0 ? sectionsOf(shown, source) : null), [grouped, source, shown])
+  const headed = useMemo(() => new Set(grouped && source ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [s.heading.key as string] : [])) : []), [grouped, source, pool])
   const unheaded = skipped ? [...skipped.loose, ...[...skipped.byConfig].flatMap(([key, entries]) => (headed.has(key) ? [] : entries))] : []
-  const row = (server: ServerView) => (
-    <TableRow key={server.id} className={cn(active?.has(server.id) && "bg-success/15 hover:bg-success/20")}>
-      {columns.map((col) => <TableCell key={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && box?.dimmed(server) && OUTSIDE)}>{col.render(server, c)}</TableCell>)}
-    </TableRow>
-  )
+  const row = (server: ServerView) => {
+    const busy = box?.busy(server)
+    return (
+      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id)?.join(", ") ?? ""} inUse={active?.has(server.id) ?? false}
+        ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={setServerOpen} tick={tick} />
+    )
+  }
   return (
     <>
       <Toolbar>
@@ -543,7 +609,12 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
-          : list.state === "read" && shown.length === 0 ? <NoMatch onClear={search === "" ? undefined : () => setSearch("")} /> : undefined}>
+          : list.state === "read" && shown.length === 0 ? <NoMatch onClear={search === "" ? undefined : () => setSearch("")} /> : undefined}
+        foot={others > 0 && (
+          <Button type="button" variant="ghost" size="sm" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground h-7 w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
+            {showOthers ? "Hide" : "Show"} {others} other {others === 1 ? "server" : "servers"}
+          </Button>
+        )}>
           {list.state === "waiting" ? <PendingRows columns={columns} />
           : list.state === "failed" || shown.length === 0 ? null
           : sections ? sections.map((section) => (
@@ -563,7 +634,7 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && <ServerDetails key={serverOpen.id} server={serverOpen} source={sourceName(view, serverOpen)} onClose={() => setServerOpen(null)} />}
+      {serverOpen && <ServerDetails key={serverOpen.id} server={serverOpen} source={sourceName(sources, serverOpen.source)} onClose={() => setServerOpen(null)} />}
     </>
   )
 }
@@ -638,7 +709,8 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
   const [deleting, setDeleting] = useState(false)
   const r = useRefresh(here.source)
   const read = list.state === "read"
-  const servers = all.filter((s) => s.source === here.source.id)
+  const { id } = here.source
+  const servers = useMemo(() => all.filter((s) => s.source === id), [all, id])
   const { loose, byConfig } = skippedOf(here.source)
   const skipped = [...loose, ...[...byConfig.values()].flat()]
   return (
@@ -663,9 +735,11 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
 
 /** A group's servers under its heading, every one its sources list, each with its box, under the rule's filters. */
 function GroupServers({ shown, all, list, view, here }: { shown: GroupShown; all: ServerView[]; list: Read<unknown>; view: View; here?: Exitable }) {
+  const { placed } = shown
+  const order = useMemo<Order>(() => ({ kind: "group", order: placed.order, saved: (s) => placed.members.has(s.id) }), [placed])
   return (
     <div className="flex flex-col gap-3 border-t pt-4">
-      <ServerBrowser pool={all} list={list} view={view} order={{ kind: "group", order: shown.placed.order, saved: (s) => shown.placed.members.has(s.id) }} here={here}
+      <ServerBrowser pool={all} list={list} view={view} order={order} here={here}
         box={{ dimmed: (s) => shown.dimmed(s.id), isTicked: (s) => shown.isTicked(s.id), busy: (s) => shown.busy(s.id), tick: shown.tick, control: (s) => shown.control(s.id) }} filters={{ kind: "rule", fields: shown.fields, end: shown.end }} />
     </div>
   )

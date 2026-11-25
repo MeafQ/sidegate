@@ -70,7 +70,7 @@ export function slotDot(slot: SlotView, server: ServerView | undefined): { fill:
 
 /** A slot's tile's last line, the first of these that holds: an Exit pick out; the VPN Client disabled or deleted in UniFi, with
  * its fix; what else UniFi couldn't do for it; no VPN Client yet, being made while UniFi can make one; a press of its owner's out
- * or the daemon switching; checking servers; a failed slot whose Exit has no servers; the slot's own failure; not connected; then
+ * or the daemon switching; checking servers; a failed slot whose Exit has no servers; the slot's own failure; connecting, then not connected; then
  * the server it is on, Pending while the server list is read, the failed mark once that read failed, and the dash where nothing
  * names one. A write out comes before every settled state, so its Pending is never hidden. */
 export type SlotLine =
@@ -84,6 +84,7 @@ export type SlotLine =
   | { kind: "checking" }
   | { kind: "ownerEmpty"; exit: OwnerExit }
   | { kind: "failed"; reason: string }
+  | { kind: "connecting" }
   | { kind: "notConnected" }
   | { kind: "readingServer" }
   | { kind: "serverUnread"; server: LineageId }
@@ -92,7 +93,8 @@ export type SlotLine =
 
 /** What a slot's line reads beside the slot: whether an Exit pick of it is out, the server a press of its owner is out for from
  * any of its boxes, UniFi's own trouble, the view's groups and sources, the servers by id and their list's read (`failed` once a
- * read of it failed, the last over what it shows included), and the troubles of the source or group its Exit is. */
+ * read of it failed, the last over what it shows included), the troubles of the source or group its Exit is, and whether a tunnel
+ * with no handshake yet is new enough to still be connecting. */
 export type LineFacts = {
   picking: boolean
   pressed: LineageId | null
@@ -102,6 +104,7 @@ export type LineFacts = {
   servers: Map<ServerView["id"], ServerView>
   list: "waiting" | "failed" | "read"
   ownerTroubles: readonly Trouble[] | null
+  connecting?: boolean
 }
 
 export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
@@ -119,7 +122,7 @@ export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
     if ((exit.kind === "group" || exit.kind === "source") && f.ownerTroubles && noServers(f.ownerTroubles)) return { kind: "ownerEmpty", exit }
     return { kind: "failed", reason: failedReason(slot) }
   }
-  if (known && slot.status === "serving" && !slot.runtime.networkEstablished) return { kind: "notConnected" }
+  if (known && slot.status === "serving" && !slot.runtime.networkEstablished) return f.connecting ? { kind: "connecting" } : { kind: "notConnected" }
   const drawn = drawnServer(slot)
   if (!drawn) return { kind: "unplaced" }
   if (f.list === "waiting") return { kind: "readingServer" }
@@ -174,11 +177,19 @@ function toPressed(id: LineageId, servers: Map<ServerView["id"], ServerView>): S
   return { server, words: server ? `Switching to ${server.label}` : "Switching" }
 }
 
+/** The names of the board's VPN Clients, whatever the case of their letters. */
+const namesTaken = (slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnClients, "foreign">) =>
+  new Set([...slots, ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
+
 /** A new slot's name: the lowest "Slot N" no VPN Client on the board has. It reaches UniFi, so it stays plain. */
 export function nextSlotName(slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnClients, "foreign">): string {
-  const taken = new Set([...slots.map((s) => s.name), ...clients.foreign.map((c) => c.name)])
-  for (let n = 1; ; n++) if (!taken.has(`Slot ${n}`)) return `Slot ${n}`
+  const taken = namesTaken(slots, clients)
+  for (let n = 1; ; n++) if (!taken.has(`slot ${n}`)) return `Slot ${n}`
 }
+
+/** Whether a VPN Client on the board has `name`, other than the slot `except`, which keeps its own. */
+export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView, "id" | "name">[]; vpnClients: Pick<VpnClients, "foreign"> }, except?: SlotView["id"]): boolean =>
+  namesTaken(view.slots.filter((slot) => slot.id !== except), view.vpnClients).has(name.trim().toLowerCase())
 
 export const sameExit = (a: Exit, b: Exit): boolean => JSON.stringify(a) === JSON.stringify(b)
 

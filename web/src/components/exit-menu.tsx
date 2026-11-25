@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type SyntheticEvent } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type SyntheticEvent } from "react"
 import { Link, useNavigate } from "react-router"
 import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -183,23 +183,28 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   )
 }
 
+/** What a menu's search matches a server by. */
+const optionValue = (server: ServerView) => `server:${server.id}`
+const optionKeywords = (server: ServerView, source: string) => [server.label, source]
+
 /** A server as a menu lists it: its dot, or the check on the picked one, its flag, a mark before its name where the menu has one,
- * its name and source on up to two lines, the source giving way first, and what the menu puts at its end, level with the first
- * line. `under` stands on a line of its own under the name, as an Exit's Trouble words do, pushing the rows below down. `foot` is
- * the row's last line, from the name's column to the row's end, for a control of its own (`OptionFoot`). */
+ * its name and source on one line, or up to two in the menu a phone gets, the source giving way first and both whole on hover, and
+ * what the menu puts at its end, level with the first line. `under` stands on a line of its own under the name, as an Exit's
+ * Trouble words do, pushing the rows below down. `foot` is the row's last line, from the name's column to the row's end, for a
+ * control of its own (`OptionFoot`). */
 export function ServerOption({ server, source, chosen = false, mark, under, foot, className, children, ...item }: {
   server: ServerView; source: string; chosen?: boolean; mark?: ReactNode; under?: ReactNode; foot?: ReactNode; children: ReactNode
 } & Omit<ComponentProps<typeof CommandItem>, "value" | "keywords" | "children">) {
   const lead = <><Lead chosen={chosen}><RatingDot server={server} /></Lead><Flag code={server.country.code} />{mark}</>
-  const value = `server:${server.id}`
-  const keywords = [server.label, source]
+  const value = optionValue(server)
+  const keywords = optionKeywords(server, source)
   return (
     <>
       <CommandItem className={cn(NO_TRAILING_CHECK, "items-start", className)} value={value} keywords={keywords} {...item}>
         <span className="flex h-[1.625em] shrink-0 items-center gap-2">{lead}</span>
-        {/* The source comes last, so it is what two lines cut first. */}
+        {/* The source comes last, so it is what the line's end cuts first. */}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="line-clamp-2 [overflow-wrap:anywhere]">
+          <span title={`${server.label} · ${source}`} className="@min-[24rem]/menu:truncate @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]">
             <span data-slot="option-name">{server.label}</span>
             <Quiet> · {source}</Quiet>
           </span>
@@ -271,7 +276,7 @@ export function MenuFrame({ open, search, setSearch, cards, failed = null, child
   const content = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { if (open) content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true }) }, [open])
   return (
-    <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu w-[min(30rem,calc(100vw-2rem))] p-0" {...CLOSING_TAKES_NOTHING}>
+    <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu w-[min(38rem,calc(100vw-2rem))] p-0" {...CLOSING_TAKES_NOTHING}>
       <Menu highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
         onClickCapture={(e) => {
           if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
@@ -287,8 +292,87 @@ export function MenuFrame({ open, search, setSearch, cards, failed = null, child
   )
 }
 
-/** Assigns an Exit: a group, a server that passes its filter, Direct or Block. */
-export function ExitMenu({ value, onChange, groups, servers, sources, list, label, busy = false, className }: {
+/** The most servers the Exit menu draws before Show all: the first listed, or the best matches of a search. A list no longer than
+ * this is drawn whole and filtered by cmdk. */
+const MOST_SERVERS = 80
+
+/** What the Exit menu lists, for as long as it is on screen: a closed menu works out none of it, and one fading out keeps it. Its
+ * reads are the menu's, so opening it reads nothing again. */
+function ExitOptions({ value, pick, close, groups, servers, sources, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "groups" | "servers" | "sources" | "list"> & {
+  pick: (exit: Exit) => void; close: () => void; search: string; cards: OptionCards; exits: Pick<ReturnType<typeof useStandings>, "rows" | "standings">; now: number
+}) {
+  const { held, setHighlighted } = cards
+  const [showAll, setShowAll] = useState(false)
+  const listed = useMemo(() => exitServers(servers.values()), [servers])
+  const sourceRows = rows.flatMap((r) => (r.kind === "source" && sources.some((x) => x.id === r.source.id) ? [r] : []))
+  const groupRows = rows.flatMap((r) => (r.kind === "group" && groups.some((g) => g.id === r.group.id) ? [r] : []))
+  const standingOf = (row: Exitable): Standing => standings.get(row.id) ?? { dot: UNRATED, troubles: [] }
+  const sourceName = (s: ServerView) => sources.find((x) => x.id === s.source)?.name ?? "Removed"
+  const capped = listed.length > MOST_SERVERS && !showAll
+  /* cmdk ranks only what is drawn, so a capped search is ranked here first, by cmdk's own score. */
+  const matching = !capped || search === "" ? listed
+    : listed.map((s) => ({ s, score: defaultFilter(optionValue(s), search, optionKeywords(s, sourceName(s))) })).filter((x) => x.score > 0).toSorted((a, b) => b.score - a.score).map((x) => x.s)
+  const drawn = capped ? matching.slice(0, MOST_SERVERS) : matching
+  return (
+    <>
+      <CommandGroup>
+        <CommandItem value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })}>
+          <Lead chosen={value.kind === "direct"}><GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
+          <span className="flex-1">Direct</span>
+        </CommandItem>
+        <CommandItem value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })}>
+          <Lead chosen={value.kind === "block"}><BanIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
+          <span className="flex-1">Block</span>
+        </CommandItem>
+      </CommandGroup>
+      {sourceRows.length > 0 && (
+        <CommandGroup heading={<Head title="Sources" />}>
+          {sourceRows.map((row) => {
+            const counted = { ...row.source, resolved: listed.filter((s) => s.source === row.source.id).map((s) => s.id) }
+            return <ExitOption key={row.id} row={row} standing={standingOf(row)} chosen={value.kind === "source" && value.source === row.source.id} onOpen={close} list={list}
+              onPick={() => pick({ kind: "source", source: row.source.id })} stats={<GroupStats group={counted} servers={servers} now={now} hover={held(row.id)} />} />
+          })}
+        </CommandGroup>
+      )}
+      {groupRows.length > 0 && (
+        <CommandGroup heading={<Head title="Groups" />}>
+          {groupRows.map((row) => (
+            <ExitOption key={row.id} row={row} standing={standingOf(row)} chosen={value.kind === "group" && value.group === row.group.id} onOpen={close} list={list}
+              onPick={() => pick({ kind: "group", group: row.group.id })} stats={<GroupStats group={row.group} servers={servers} now={now} hover={held(row.id)} />} />
+          ))}
+        </CommandGroup>
+      )}
+      {list.state === "waiting" && <PendingOptions />}
+      {listed.length > 0 && (
+        <CommandGroup heading={<Head title="Servers" />}>
+          {drawn.map((s) => (
+            <ServerOption key={s.id} server={s} source={sourceName(s)} chosen={value.kind === "server" && value.server === s.id} disabled={serverStanding(s) === "unsupported"} onSelect={() => pick({ kind: "server", server: s.id })}>
+              {serverStanding(s) !== "usable" ? <Quiet>{STANDING_WORDS[serverStanding(s)]}</Quiet> : (
+                <>
+                  {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
+                  <ServerStats server={s} now={now} hover={held(optionValue(s))} />
+                </>
+              )}
+            </ServerOption>
+          ))}
+          {/* Past the search's filter and last whatever the search holds, since it stands for the matches not drawn. Pressed, the
+            * highlight goes to the first of them. */}
+          {drawn.length < matching.length && (
+            <CommandItem forceMount value="servers:all" className={cn(NO_TRAILING_CHECK, "text-muted-foreground")} onSelect={() => {
+              const next = matching.find((s, i) => i >= MOST_SERVERS && serverStanding(s) !== "unsupported")
+              setShowAll(true)
+              setHighlighted(next ? optionValue(next) : "")
+            }}>
+              Show all {matching.length} servers
+            </CommandItem>
+          )}
+        </CommandGroup>
+      )}
+    </>
+  )
+}
+
+type ExitMenuProps = {
   value: Exit
   onChange: (exit: Exit) => void
   groups: GroupView[]
@@ -300,19 +384,17 @@ export function ExitMenu({ value, onChange, groups, servers, sources, list, labe
   /** A pick is out: the menu takes no other, and the value stays at full strength, since the line under it is what waits. */
   busy?: boolean
   className?: string
-}) {
+}
+
+/** Assigns an Exit: a group, a server that passes its filter, Direct or Block. */
+export function ExitMenu({ value, onChange, groups, servers, sources, list, label, busy = false, className }: ExitMenuProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const failed = failureOf(list)
   const cards = useOptionCards()
-  const { held, setOpened } = cards
-  const listed = exitServers(servers.values())
+  const { setOpened } = cards
+  const exits = useStandings()
   const now = useNow()
-  const { rows, standings } = useStandings()
-  const sourceRows = rows.flatMap((r) => (r.kind === "source" && sources.some((x) => x.id === r.source.id) ? [r] : []))
-  const groupRows = rows.flatMap((r) => (r.kind === "group" && groups.some((g) => g.id === r.group.id) ? [r] : []))
-  const standingOf = (row: Exitable): Standing => standings.get(row.id) ?? { dot: UNRATED, troubles: [] }
-  const sourceName = (s: ServerView) => sources.find((x) => x.id === s.source)?.name ?? "Removed"
   const toggle = (on: boolean) => {
     if (on && busy) return
     setOpen(on)
@@ -340,48 +422,7 @@ export function ExitMenu({ value, onChange, groups, servers, sources, list, labe
       </PopoverTrigger>
       <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }}>
         {list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
-        <CommandGroup>
-          <CommandItem value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })}>
-            <Lead chosen={value.kind === "direct"}><GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
-            <span className="flex-1">Direct</span>
-          </CommandItem>
-          <CommandItem value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })}>
-            <Lead chosen={value.kind === "block"}><BanIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
-            <span className="flex-1">Block</span>
-          </CommandItem>
-        </CommandGroup>
-        {sourceRows.length > 0 && (
-          <CommandGroup heading={<Head title="Sources" />}>
-            {sourceRows.map((row) => {
-              const counted = { ...row.source, resolved: listed.filter((s) => s.source === row.source.id).map((s) => s.id) }
-              return <ExitOption key={row.id} row={row} standing={standingOf(row)} chosen={value.kind === "source" && value.source === row.source.id} onOpen={() => toggle(false)} list={list}
-                onPick={() => pick({ kind: "source", source: row.source.id })} stats={<GroupStats group={counted} servers={servers} now={now} hover={held(row.id)} />} />
-            })}
-          </CommandGroup>
-        )}
-        {groupRows.length > 0 && (
-          <CommandGroup heading={<Head title="Groups" />}>
-            {groupRows.map((row) => (
-              <ExitOption key={row.id} row={row} standing={standingOf(row)} chosen={value.kind === "group" && value.group === row.group.id} onOpen={() => toggle(false)} list={list}
-                onPick={() => pick({ kind: "group", group: row.group.id })} stats={<GroupStats group={row.group} servers={servers} now={now} hover={held(row.id)} />} />
-            ))}
-          </CommandGroup>
-        )}
-        {list.state === "waiting" && <PendingOptions />}
-        {listed.length > 0 && (
-          <CommandGroup heading={<Head title="Servers" />}>
-            {listed.map((s) => (
-              <ServerOption key={s.id} server={s} source={sourceName(s)} chosen={value.kind === "server" && value.server === s.id} disabled={serverStanding(s) === "unsupported"} onSelect={() => pick({ kind: "server", server: s.id })}>
-                {serverStanding(s) !== "usable" ? <Quiet>{STANDING_WORDS[serverStanding(s)]}</Quiet> : (
-                  <>
-                    {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
-                    <ServerStats server={s} now={now} hover={held(`server:${s.id}`)} />
-                  </>
-                )}
-              </ServerOption>
-            ))}
-          </CommandGroup>
-        )}
+        <ExitOptions value={value} pick={pick} close={() => toggle(false)} groups={groups} servers={servers} sources={sources} list={list} search={search} cards={cards} exits={exits} now={now} />
       </MenuFrame>
     </Popover>
   )

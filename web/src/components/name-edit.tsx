@@ -46,7 +46,8 @@ type Naming = { readonly kind: "showing" } | { readonly kind: "naming"; readonly
 const SHOWING: Naming = { kind: "showing" }
 
 /** A name edited in place. `finish` ends the naming as it moves, before React draws it, so the blur that follows Enter or Esc
- * finds it over; it gives the text to keep, null for none, or undefined when the naming was over already. */
+ * finds it over; it gives the text to keep, null for none, or undefined when the naming was over already. `start` opens on a text,
+ * over the name it is typed over where that is another. */
 export function useNaming(open: string | null) {
   const [naming, setNaming] = useState<Naming>(open === null ? SHOWING : { kind: "naming", text: open, from: open })
   /* The naming as last moved, for a handler that runs before React has drawn it. */
@@ -62,7 +63,7 @@ export function useNaming(open: string | null) {
     move(SHOWING)
     return keep ? was.text : null
   }
-  return { naming, start: (name: string) => move({ kind: "naming", text: name, from: name }), type: (text: string) => move({ kind: "naming", text, from: now.current.kind === "naming" ? now.current.from : text }), finish }
+  return { naming, start: (text: string, from = text) => move({ kind: "naming", text, from }), type: (text: string) => move({ kind: "naming", text, from: now.current.kind === "naming" ? now.current.from : text }), finish }
 }
 
 /** A heading renamed in place by its pencil, as a single control: the text is its own while the field is open, and Enter or

@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
+import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { Popover as P, Slot } from "radix-ui"
 import { cn } from "@/lib/utils"
 
@@ -52,19 +52,25 @@ const underOnPhone: Beside = (trigger) => {
   return new DOMRect(t.x + t.width / 2 < screen / 2 ? PHONE_INSET : screen - PHONE_INSET, t.y, 0, t.height)
 }
 
-/** The anchor a card is placed against: its trigger, on a wide screen what it stands beside, and on a phone the screen's width at
- * the trigger's line. */
 /** A card's popover parts share a scope of their own, so a card can stand on a control that is another popover's trigger, as a
  * slot's server line is, and the control still opens its own popover. */
 const useCardScope = P.createPopoverScope()
 type CardScope = ReturnType<typeof useCardScope>
 
-function Anchored({ scope, trigger, beside, level, children }: { scope: CardScope; trigger: { current: Element | null }; beside?: Beside; level?: boolean; children: ReactElement }) {
-  const wide = useWide()
-  const against = wide || level ? beside : underOnPhone
-  if (!against) return <P.Anchor {...scope} asChild>{children}</P.Anchor>
-  const measured = { current: { getBoundingClientRect: () => (trigger.current ? against(trigger.current) : new DOMRect()) } }
-  return <><P.Anchor {...scope} virtualRef={measured} />{children}</>
+/** A card, mounted only while it is open, beside its trigger and not around it: a trigger at rest costs no popover, and is the same
+ * element, its focus with it, whether its card is open or not. The anchor is its trigger, on a wide screen what it stands beside,
+ * and on a phone the screen's width at the trigger's line. */
+function OpenCard({ trigger, beside, onOpenChange, ...content }: { trigger: { current: Element | null }; beside?: Beside; onOpenChange: (open: boolean) => void } & Omit<ComponentProps<typeof CardContent>, "scope">) {
+  const scope = useCardScope(undefined)
+  const isWide = useWide()
+  const against = isWide || content.level ? beside : underOnPhone
+  const measured = against ? { current: { getBoundingClientRect: () => (trigger.current ? against(trigger.current) : new DOMRect()) } } : trigger as { current: Element }
+  return (
+    <P.Root {...scope} open onOpenChange={onOpenChange}>
+      <P.Anchor {...scope} virtualRef={measured} />
+      <CardContent scope={scope} {...content} />
+    </P.Root>
+  )
 }
 
 /** Beside the menu that holds the trigger, level with the trigger's row. */
@@ -74,13 +80,26 @@ export const besideMenu = (row: string): Beside => (trigger) => {
   return new DOMRect(menu.x, line.y, menu.width, line.height)
 }
 
+/** Whether the screen is wide: one query and one listener for the whole page, however many cards read it, made by the first. */
 const WIDE = "(min-width: 768px)"
-const subscribe = (change: () => void) => {
-  const query = window.matchMedia(WIDE)
-  query.addEventListener("change", change)
-  return () => query.removeEventListener("change", change)
+let wide: MediaQueryList | null = null
+let wideNow = false
+const wideReaders = new Set<() => void>()
+function watchWide() {
+  if (wide) return
+  wide = window.matchMedia(WIDE)
+  const read = () => { wideNow = wide?.matches === true }
+  read()
+  wide.addEventListener("change", () => {
+    read()
+    for (const reader of wideReaders) reader()
+  })
 }
-const useWide = () => useSyncExternalStore(subscribe, () => window.matchMedia(WIDE).matches)
+const subscribeWide = (reader: () => void) => {
+  wideReaders.add(reader)
+  return () => { wideReaders.delete(reader) }
+}
+const useWide = () => useSyncExternalStore(subscribeWide, () => { watchWide(); return wideNow })
 
 const HOVER_OPEN_MS = 300
 const HOVER_CLOSE_MS = 150
@@ -196,12 +215,12 @@ function useCard(opens: Opens, held?: Held) {
  * their names in one muted column and their values in the next. A card that holds a control is read by a screen reader; one that
  * holds only words is not, since its trigger says them. */
 function CardContent({ scope, lines, side = "bottom", level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side">) {
-  const wide = useWide() || level
+  const beside = useWide() || level
   const named = lines.some((l) => l.name !== undefined)
   const marked = lines.some((l) => l.mark !== undefined)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={wide ? side : "bottom"} align={wide && side === "bottom" ? "center" : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
+      <P.Content {...scope} side={beside ? side : "bottom"} align={beside && side === "bottom" ? "center" : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
         className={cn("bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
@@ -233,56 +252,48 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
   children: ReactNode
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard("fact", held)
-  const scope = useCardScope(undefined)
   const own = { "aria-label": label, "aria-disabled": disabled || undefined, onKeyDown, ...triggerProps }
   return (
-    <P.Root {...scope} open={open} onOpenChange={setOpen}>
-      <Anchored scope={scope} trigger={trigger} beside={beside} level={level}>
-        {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
-          <button type="button" {...own} className={cn("focus-visible:ring-ring/50 flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2", className)}>
-            {children}
-            {!label && <span className="sr-only">. {spoken(lines)}</span>}
-          </button>
-        )}
-      </Anchored>
-      <CardContent scope={scope} lines={lines} side={side} level={level} {...contentProps} />
-    </P.Root>
+    <>
+      {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
+        <button type="button" {...own} className={cn("focus-visible:ring-ring/50 flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2", className)}>
+          {children}
+          {!label && <span className="sr-only">. {spoken(lines)}</span>}
+        </button>
+      )}
+      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={lines} side={side} level={level} {...contentProps} />}
+    </>
   )
 }
 
 /** A card on a control that has its own action: a button's longer name, or what its action will do. Its owner can hold whether it
- * is open, and draw more than lines in it, as a server name's week does: that content sets its own width, and the card is as wide
- * as it and no wider than the screen less 32px. `beside` and `level` place its card as they place a fact's (`Fact`). */
-export function Tip({ lines, opens = "button", held, side, beside, level, content, children }: {
-  lines: readonly Line[]; opens?: "button" | "hover"; held?: Held; side?: Side; beside?: Beside; level?: boolean; content?: ReactNode
+ * is open, and draw more than lines in it, as a server name's week does: `card` is given what draws the card around its content, and
+ * says itself when it stands. That content sets its own width, and the card is as wide as it and no wider than the screen less
+ * 32px. `beside` and `level` place its card as they place a fact's (`Fact`). */
+export function Tip({ lines, opens = "button", held, side, beside, level, card, children }: {
+  lines: readonly Line[]; opens?: "button" | "hover"; held?: Held; side?: Side; beside?: Beside; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
   children: ReactElement<{ onClick?: (e: MouseEvent) => void }>
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard(opens, held)
-  const scope = useCardScope(undefined)
   const action = children.props.onClick
+  const at = { trigger, beside, onOpenChange: setOpen, lines, side, level, ...contentProps }
   return (
-    <P.Root {...scope} open={open} onOpenChange={setOpen}>
-      <Anchored scope={scope} trigger={trigger} beside={beside} level={level}>
-        <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>
-      </Anchored>
-      {content === undefined ? <CardContent scope={scope} lines={lines} side={side} level={level} {...contentProps} />
-        : <CardContent scope={scope} lines={lines} side={side} level={level} aria-hidden className="max-w-[calc(100vw-2rem)]" {...contentProps}>{content}</CardContent>}
-    </P.Root>
+    <>
+      <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>
+      {card ? card((content) => <OpenCard {...at} aria-hidden className="max-w-[calc(100vw-2rem)]">{content}</OpenCard>) : open && <OpenCard {...at} />}
+    </>
   )
 }
 
 /** A fact in a list's option, whose click picks the option. The list holds whether its card is open, since the keyboard's
  * highlight, not focus, opens it, and only one option's card is open at a time. */
 export function OptionFact({ lines, className, side, beside, children, ...held }: { lines: readonly Line[]; className?: string; side?: Side; beside?: Beside; children: ReactNode } & Held) {
-  const { trigger, triggerProps, contentProps } = useCard("option", held)
-  const scope = useCardScope(undefined)
+  const { open, setOpen, trigger, triggerProps, contentProps } = useCard("option", held)
   return (
-    <P.Root {...scope} {...held}>
-      <Anchored scope={scope} trigger={trigger} beside={beside}>
-        <span {...triggerProps} className={className}>{children}</span>
-      </Anchored>
-      <CardContent scope={scope} lines={lines} side={side} {...contentProps} />
-    </P.Root>
+    <>
+      <span {...triggerProps} className={className}>{children}</span>
+      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={lines} side={side} {...contentProps} />}
+    </>
   )
 }
 
@@ -297,20 +308,30 @@ export function ActionCard({ lines, label, className, side, action, disabled, ch
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
-  const scope = useCardScope(undefined)
+  const id = useId()
+  /* A press or a focus outside the card, which closes it and keeps its own focus. */
+  const left = useRef(false)
   const only = lines.length === 1 ? lines[0] : null
   return (
-    <P.Root {...scope} open={open} onOpenChange={setOpen}>
-      <Anchored scope={scope} trigger={trigger}>
-        <P.Trigger {...scope} asChild>
-          <button ref={trigger} type="button" aria-label={label} aria-disabled={disabled || undefined} className={cn("focus-visible:ring-ring/50 flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
-        </P.Trigger>
-      </Anchored>
+    <>
+      <button ref={trigger} type="button" aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
+        className={cn("focus-visible:ring-ring/50 flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page. */}
-      <CardContent scope={scope} lines={only ? [] : lines} side={side} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setOpen(false) }}
-        onCloseAutoFocus={(e) => { if (document.activeElement !== null && document.activeElement !== document.body) e.preventDefault() }}>
-        {only ? <span className="flex items-center gap-2">{only.name === undefined ? <span className="min-w-0 flex-1">{only.drawn ?? only.words}</span> : <Rows lines={lines} className="min-w-0 flex-1" />}{action}</span> : action}
-      </CardContent>
-    </P.Root>
+      {open && (
+        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setOpen(false) }}
+          onInteractOutside={(e) => {
+            left.current = true
+            /* A press on the trigger toggles the card, so it mustn't also count as a press elsewhere. */
+            if (e.target instanceof Node && trigger.current?.contains(e.target)) e.preventDefault()
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            if (!left.current && (document.activeElement === null || document.activeElement === document.body)) trigger.current?.focus()
+            left.current = false
+          }}>
+          {only ? <span className="flex items-center gap-2">{only.name === undefined ? <span className="min-w-0 flex-1">{only.drawn ?? only.words}</span> : <Rows lines={lines} className="min-w-0 flex-1" />}{action}</span> : action}
+        </OpenCard>
+      )}
+    </>
   )
 }

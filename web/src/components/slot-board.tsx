@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
@@ -22,29 +23,67 @@ import { pingPair } from "@/lib/health"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
 import type { ClientTrouble, Exit, ServerView, SlotInput, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
-import { CLIENT_TROUBLES, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, exitWords, nextSlotName, ownerOf, slotLine } from "@/lib/slots"
+import type { Refusal } from "@/lib/write"
+import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
+import { boardBoxes, exitWords, isNameTaken, nextSlotName, ownerOf, slotLine, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
-/** A slot's name being edited, or shown. The pencil starts it, and so does a taken name's Rename. */
-function useRename(name: string, save: (name: string) => void) {
+/** A name the page or the daemon refuses as another's. */
+const NAME_TAKEN = "Name taken"
+
+/** The reasons the daemon refuses a slot's name for, which its name field draws. */
+const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing"])
+
+/** A slot's name being edited, or shown. The pencil starts it, and so does a taken name's Rename. A name another VPN Client has is
+ * refused as it is typed, and one the daemon refuses opens the field again on what was sent, with its reason until the next edit.
+ * A refused name keeps the field open, and so does a write of the slot that is out: Enter and leaving the field don't take it. */
+function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotWrite>) {
   const { naming, type, start, finish } = useNaming(null)
+  const [sent, setSent] = useState("")
+  /* The last refusal the reader has answered, by an edit or Cancel. One from before the tile came was drawn or said then. */
+  const [answered, setAnswered] = useState(write.refusal)
+  const showing = naming.kind === "showing"
+  const refused = showing && !write.pending && write.refusal !== answered ? write.refusal : null
+  useUnsaved(refused !== null)
+  /* Whether a refusal can have the field: the tile is on the page and nothing is being typed there. */
+  const free = useRef(false)
+  useLayoutEffect(() => {
+    free.current = showing
+    return () => { free.current = false }
+  }, [showing])
+  const text = naming.kind === "naming" ? naming.text : refused !== null ? sent : null
+  const error = text === null ? null : isNameTaken(text, view, slot.id) ? NAME_TAKEN : refused && refusalWords(refused)
+  const answer = () => setAnswered(write.refusal)
   return {
-    naming, type, start: () => start(name),
+    text, error, refused,
+    type: (typed: string) => {
+      answer()
+      if (showing) start(typed, slot.name)
+      else type(typed)
+    },
+    start: () => { answer(); start(slot.name) },
     finish: (keep: boolean) => {
+      if (keep && (error !== null || write.out !== null)) return
+      answer()
       const typed = finish(keep)?.trim()
-      if (typed && typed !== name) save(typed)
+      if (!typed || typed === slot.name) return
+      setSent(typed)
+      write.rename(typed, () => free.current)
     },
   }
 }
 
 /** The pencil renames. Enter or leaving saves, Esc doesn't. While a rename is out the name shows what was sent, and the
  * pencil's place holds the spinner. While any write of the slot is out the pencil takes no press, so nothing is typed that its
- * one control would drop. */
-function SlotName({ slot, name, out, rename: { naming, type, start, finish } }: { slot: SlotView; name: string; out: SlotOut; rename: ReturnType<typeof useRename> }) {
+ * one control would drop. A refused name is ringed, its reason in the tile's `errorId`, and the × beside it, as Esc does, puts the
+ * old name back. */
+function SlotName({ slot, name, out, rename: { text, error, refused, type, start, finish }, errorId }: { slot: SlotView; name: string; out: SlotOut; rename: ReturnType<typeof useRename>; errorId: string }) {
   const renaming = out === "name"
-  if (naming.kind === "showing") {
+  const field = useRef<HTMLInputElement>(null)
+  /* A refusal comes when it comes, so its field takes the keys only from nothing. */
+  useLayoutEffect(() => { if (refused !== null && document.activeElement === document.body) field.current?.focus() }, [refused])
+  if (text === null) {
     return (
       <>
         <span className="min-w-0 truncate font-medium">{name}</span>
@@ -55,9 +94,39 @@ function SlotName({ slot, name, out, rename: { naming, type, start, finish } }: 
     )
   }
   return (
-    <Input autoFocus aria-label={`Name of ${slot.name}`} className="h-6 min-w-0 flex-1 px-1.5 font-medium" value={naming.text} onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)} onBlur={() => finish(true)}
-      onKeyDown={(e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false) }} />
+    <span className="flex min-w-0 flex-1 items-center gap-1">
+      <Input ref={field} autoFocus={refused === null} aria-label={`Name of ${slot.name}`} className="h-6 min-w-0 flex-1 px-1.5 font-medium" value={text} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined}
+        onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)} onBlur={() => finish(true)}
+        onKeyDown={(e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false) }} />
+      {error !== null && (
+        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
+          onPointerDown={(e) => e.preventDefault()} onClick={() => finish(false)}><XIcon /></Button>
+      )}
+    </span>
   )
+}
+
+/** How long a VPN Client with no handshake yet is still connecting. */
+const CONNECTING_GRACE_MS = 15_000
+
+/** Whether a slot whose tunnel has no handshake, `unestablished`, is still connecting: for the grace from when that began on screen,
+ * or on a slot that had none when the tile came, from when the slot was made. A tunnel found broken is not connected at once. */
+function useConnectingGrace(createdAt: string, unestablished: boolean): boolean {
+  const [was, setWas] = useState(unestablished)
+  const [grace, setGrace] = useState<number | null>(() => {
+    const left = CONNECTING_GRACE_MS - (Date.now() - Date.parse(createdAt))
+    return unestablished && left > 0 ? Math.min(CONNECTING_GRACE_MS, left) : null
+  })
+  if (was !== unestablished) {
+    setWas(unestablished)
+    setGrace(unestablished ? CONNECTING_GRACE_MS : null)
+  }
+  useEffect(() => {
+    if (grace === null) return
+    const timer = setTimeout(() => setGrace(null), grace)
+    return () => clearTimeout(timer)
+  }, [grace])
+  return grace !== null
 }
 
 /** The tile's last line, in the state `slotLine` names. The Exit menu above names where the slot is going, so the line names only
@@ -71,10 +140,13 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   const { standings } = useStandings()
   /* On a group or a source the line opens the owner's servers, a closed slot's included, and is Switching to while it moves. */
   const owner = ownerOf(slot.exit, view.groups, view.sources)
-  const state = slotLine(slot, {
+  const facts: LineFacts = {
     picking: out === "exit", pressed: owner && pressedServer(controls.shown(actions.switchTo(owner.exit))), unifiTrouble: view.unifiTrouble, groups: view.groups,
     sources: view.sources, servers, list: failureOf(list) ? "failed" : list.state, ownerTroubles: standings.get(exitableId(slot.exit) ?? "")?.troubles ?? null,
-  })
+  }
+  /* Every wait on the line, a pick or a move or a check, comes before the missing handshake, so the grace starts as the last one ends. */
+  const connecting = useConnectingGrace(slot.createdAt, slotLine(slot, facts).kind === "notConnected")
+  const state = slotLine(slot, { ...facts, connecting })
   const line = (shows: string, words: ReactNode, { lastKnown = false, moving = false } = {}) => (owner ? <SwitchLine slot={slot} owner={owner} slots={view.slots} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving}>{words}</SwitchLine> : words)
   switch (state.kind) {
     case "picking": return <Pending words="Switching…" />
@@ -112,6 +184,7 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
     case "checking": return <Pending words="Checking servers…" />
     case "ownerEmpty": return <><Toned tone="bad" className="min-w-0 flex-1 truncate">No servers</Toned><Button asChild size="sm" variant="outline"><Link to={routeOf(state.exit) ?? "/"}>Open</Link></Button></>
     case "failed": return line(state.reason, <span className="text-destructive truncate">{state.reason}</span>)
+    case "connecting": return <Pending words="Connecting…" />
     case "notConnected": return <span className="text-warning truncate">Not connected</span>
     case "readingServer": return <Pending words="Loading servers…" />
     case "serverUnread": return <ServerName id={state.server} servers={servers} sources={view.sources} list={list} />
@@ -174,8 +247,9 @@ type SlotOut = SlotEdit["edit"] | "remove" | null
 export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], ServerView>) {
   const write = useControl(actions.slot(slot.id))
   const view = useView().data
-  const press = (input: SlotInput, edit: SlotEdit["edit"]) => write.press({ input, edit }, {
+  const press = (input: SlotInput, edit: SlotEdit["edit"], shows?: (refusal: Refusal) => boolean) => write.press({ input, edit }, {
     what: slot.name,
+    shows,
     precondition: { kind: "replace", revision: slot.version },
     refused: (refusal) => (edit === "exit" ? refusedExit(refusal.reason, input.exit, view, servers) : undefined),
     conflict: (data) => {
@@ -197,8 +271,10 @@ export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], Serv
     shown,
     pending: isPending(write.phase),
     out,
+    refusal: write.refusal,
     pick: (exit: Exit) => press({ name: slot.name, exit }, "exit"),
-    rename: (name: string) => press({ name, exit: slot.exit }, "name"),
+    /* A refused name is its field's to draw while `draws` says the field can, and otherwise its toast's. */
+    rename: (name: string, draws: () => boolean) => press({ name, exit: slot.exit }, "name", (refusal) => NAME_REFUSALS.has(refusal.reason) && draws()),
   }
 }
 
@@ -242,18 +318,20 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
  * under the select, which keeps the pick at full strength and takes no other; a rename is the name, its pencil the spinner. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers)
-  const rename = useRename(slot.name, write.rename)
+  const rename = useRename(slot, view, write)
+  const errorId = useId()
   const client = useControl(actions.enableClient(slot.id))
   return (
     <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       <div className="flex h-6 items-center gap-2">
         <SlotDot slot={slot} servers={servers} />
-        <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} />
+        <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
           <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground" aria-label={`Open ${slot.name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon className="size-3.5" aria-hidden /></a>
         </span>
       </div>
+      {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
       <ExitMenu value={write.shown.exit} onChange={write.pick} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} list={list}
         label={`Exit of ${slot.name}`} className="w-full" />
       <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5"><SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} /></div>
@@ -317,6 +395,12 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
     if (was.current && !open && document.activeElement === document.body) box.current?.focus({ preventScroll: true })
     was.current = open
   }, [open])
+  /* A refused name is the card's to draw while it holds what Create sent. */
+  const held = useRef(false)
+  useLayoutEffect(() => {
+    held.current = adding !== null && adding.pressedAt !== null
+    return () => { held.current = false }
+  }, [adding])
   if (adding === null) {
     const offered = nextSlotName(view.slots, view.vpnClients)
     return (
@@ -327,23 +411,31 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       </Button>
     )
   }
+  /* The create that lands lists the slot under the name the card still holds, which then is its own. */
+  const taken = !creating && isNameTaken(adding.name, view)
+  const refused = creating || adding.pressedAt === null ? null : add.refusal
   const create = () => {
     const name = adding.name.trim()
     const { exit } = adding
-    if (creating || name === "") return
+    if (creating || taken || name === "") return
     setAdding({ ...adding, pressedAt: add.landings })
-    add.press({ name, exit }, { what: name, precondition: { kind: "create" }, refused: (refusal) => refusedExit(refusal.reason, exit, view, servers) })
+    add.press({ name, exit }, {
+      what: name, precondition: { kind: "create" }, refused: (refusal) => refusedExit(refusal.reason, exit, view, servers),
+      shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && held.current,
+    })
   }
-  return <NewSlotCard adding={adding} creating={creating} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
+  return <NewSlotCard adding={adding} creating={creating} taken={taken} error={taken ? NAME_TAKEN : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
 }
 
 /** The new slot's card, in a tile's shape: its name ready to type over where the tile has its name, the `+` in its dot's place, its
- * Exit, and Cancel and Create on its line. Enter in the name creates nothing: Add leaves the keys there, so its second Enter would
- * make a slot. While its create is out the card takes no edit and stays. */
-function NewSlotCard({ adding, creating, edit, cancel, create, view, servers, list }: {
-  adding: AddingSlot; creating: boolean; edit: (patch: Pick<AddingSlot, "name"> | Pick<AddingSlot, "exit">) => void; cancel: () => void; create: () => void
+ * Exit, and Cancel and Create on its line. A name another VPN Client has is ringed with the reason under it, and Create takes no
+ * press. One the daemon refused is too, until the next edit, but Create asks again. Enter in the name creates nothing: Add leaves the
+ * keys there, so its second Enter would make a slot. While its create is out the card takes no edit and stays. */
+function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, view, servers, list }: {
+  adding: AddingSlot; creating: boolean; taken: boolean; error: string | null; edit: (patch: Pick<AddingSlot, "name"> | Pick<AddingSlot, "exit">) => void; cancel: () => void; create: () => void
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>
 }) {
+  const errorId = useId()
   useUnsaved(adding.name !== adding.offered || adding.exit.kind !== "block")
   /* The Exit menu is the card's by React's tree alone, so its keys come here too: its Escape closes the menu. */
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -355,13 +447,14 @@ function NewSlotCard({ adding, creating, edit, cancel, create, view, servers, li
     <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label="New slot" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <div className="flex h-6 items-center gap-2">
         <PlusIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-        <Input autoFocus aria-label="New slot name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
+        <Input autoFocus aria-label="New slot name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
         <Button type="button" size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel new slot" title="Cancel" disabled={creating} onClick={cancel}><XIcon className="size-3.5" /></Button>
       </div>
+      {error !== null && <FieldError id={errorId}>{error}</FieldError>}
       <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} busy={creating} groups={view.groups} servers={servers} sources={view.sources} list={list} label="Exit of new slot" className="w-full" />
       <div className="flex min-h-6 items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="outline" disabled={creating} onClick={cancel}>Cancel</Button>
-        <Button type="button" size="sm" disabled={creating || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
+        <Button type="button" size="sm" disabled={creating || taken || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
           {creating && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create
         </Button>
       </div>

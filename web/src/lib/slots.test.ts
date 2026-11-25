@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { GroupView, Preferred, ServerView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appliedOn, boardBoxes, dotWords, downWords, drawnServer, exitServers, exitWords, followersOf, heldPick, listed, nextSlotName, onPick, ownerOf, slotDot, slotLine, switchRow, switchingTo, type LineFacts } from "./slots.ts"
+import { appliedOn, boardBoxes, dotWords, downWords, drawnServer, exitServers, exitWords, followersOf, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, slotDot, slotLine, switchRow, switchingTo, type LineFacts } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -119,6 +119,16 @@ describe("slotLine", () => {
     assert.equal(kind({ ...SLOT, status: "failed", exit: { kind: "server", server: id("a") } }, { ownerTroubles: EMPTY }), "failed", "a server Exit has no owner")
     assert.equal(kind({ ...SLOT, runtime: { ...SLOT.runtime, networkEstablished: false } }), "notConnected")
   })
+  test("a serving slot with no handshake is connecting while that is new and then not connected, and every other state is its own meanwhile", () => {
+    const unestablished = { ...SLOT, runtime: { ...SLOT.runtime, networkEstablished: false } }
+    assert.equal(kind(unestablished, { connecting: true }), "connecting")
+    assert.equal(kind(unestablished, { connecting: false }), "notConnected")
+    assert.equal(kind(unestablished), "notConnected")
+    assert.equal(kind(SLOT, { connecting: true }), "on", "a handshake ends it")
+    assert.equal(kind({ ...unestablished, pending: true }, { connecting: true }), "switching")
+    assert.equal(kind({ ...unestablished, status: "checking" }, { connecting: true }), "checking")
+    assert.equal(kind({ ...unestablished, unifi: { ...SLOT.unifi, client: "disabled" } }, { connecting: true }), "clientDisabled")
+  })
   test("then its server: Pending while the list is read, the failed mark once that read failed, the dash where none is named", () => {
     assert.deepEqual(slotLine(SLOT, facts), { kind: "on", server: servers.get(id("a")), lastKnown: false })
     assert.equal(kind(SLOT, { list: "waiting" }), "readingServer")
@@ -194,6 +204,23 @@ describe("nextSlotName", () => {
   test("takes the lowest number no VPN Client on the board has", () => {
     assert.equal(nextSlotName([], { foreign: [] }), "Slot 1")
     assert.equal(nextSlotName([{ name: "Slot 1" }, { name: "EU" }], { foreign: [{ id: "n", name: "Slot 2", enabled: true, trouble: null }] }), "Slot 3")
+  })
+  test("passes a name whatever the case of its letters", () => {
+    assert.equal(nextSlotName([{ name: "SLOT 1" }], { foreign: [{ id: "n", name: "slot 2", enabled: true, trouble: null }] }), "Slot 3")
+  })
+})
+
+describe("isNameTaken", () => {
+  const view = { slots: [{ id: "a" as SlotView["id"], name: "EU" }, { id: "b" as SlotView["id"], name: "Home" }], vpnClients: clients(true, "office") }
+  test("by another slot or a foreign VPN Client, trimmed and whatever the case of its letters", () => {
+    assert.equal(isNameTaken("home", view), true)
+    assert.equal(isNameTaken("  HOME ", view, view.slots[0].id), true)
+    assert.equal(isNameTaken("Client OFFICE", view), true)
+    assert.equal(isNameTaken("Lab", view), false)
+  })
+  test("a slot's own name is not taken from it", () => {
+    assert.equal(isNameTaken("eu", view, view.slots[0].id), false)
+    assert.equal(isNameTaken("eu", view), true)
   })
 })
 

@@ -145,6 +145,8 @@ const rowOf = (page, name) => page.locator("tbody tr").filter({ has: page.getByR
 const OUTSIDE = "text-muted-foreground"
 /** Whether a row is dimmed, as a group's tab dims a server it doesn't hold: its last cell is. */
 const dimmed = async (page, name) => (await rowOf(page, name).locator("td").last().getAttribute("class")).includes(OUTSIDE)
+/** Shows the servers a stored group's tab keeps out of sight, the ones outside the group. */
+const showOthers = (page) => page.getByRole("button", { name: /^Show \d+ other servers?$/ }).click()
 /** A server's box on a group's tab, and whether it is ticked. */
 const boxOf = (page, name) => page.getByRole("checkbox", { name: `Select ${name}`, exact: true })
 const tickedOf = async (page, name) => (await boxOf(page, name).getAttribute("aria-checked")) === "true"
@@ -468,6 +470,39 @@ describe("the board", () => {
       assert.equal(await nameField(page).inputValue(), "Office")
       assert.equal((await exitField(page).innerText()).trim(), "All Aurora")
       assert.equal(await createSlot(page).isEnabled(), true, "Create takes a press again")
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. a name another VPN Client has, whatever the case of its letters, is refused on the new slot's card as it is typed: ringed, Name taken under it, and Create takes no press; one the daemon refuses keeps the card, the same way, until the next edit", async () => {
+    daemon.set({ vpnClients: clients("Office") })
+    const { page, close } = await open("")
+    try {
+      const error = newSlot(page).getByRole("alert")
+      await addSlot(page).click()
+      assert.equal(await nameField(page).inputValue(), "Slot 1")
+      for (const name of ["eu", " OFFICE "]) {
+        await nameField(page).fill(name)
+        assert.equal(await error.innerText(), "Name taken", name)
+        assert.equal(await nameField(page).getAttribute("aria-invalid"), "true", `${name}: ringed`)
+        assert.equal(await nameField(page).getAttribute("aria-describedby"), await error.getAttribute("id"))
+        assert.equal(await createSlot(page).isDisabled(), true, `${name}: Create takes no press`)
+        await nameField(page).fill("Lab")
+        assert.deepEqual([await error.count(), await nameField(page).getAttribute("aria-invalid"), await createSlot(page).isEnabled()], [0, null, true], "a free name ends it")
+      }
+
+      await page.route("**/api/slots/*", (r) => r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }), { times: 1 })
+      await nameField(page).fill("Default")
+      await createSlot(page).click()
+      await error.waitFor()
+      assert.deepEqual([await error.innerText(), await nameField(page).inputValue(), await nameField(page).getAttribute("aria-invalid")], ["Name taken", "Default", "true"])
+      assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the card")
+      await nameField(page).fill("Default 2")
+      assert.deepEqual([await error.count(), await nameField(page).getAttribute("aria-invalid")], [0, null], "the next edit ends it")
+      await createSlot(page).click()
+      await tile(page, "Default 2").waitFor()
+      await newSlot(page).waitFor({ state: "detached" })
     } finally {
       await close()
     }
@@ -827,6 +862,92 @@ describe("the board", () => {
     }
   })
 
+  /** Aurora over `n` servers, worst ping last, their names two words so a search can name one. */
+  const manyServers = (n) => daemon.set({ catalogue: Array.from({ length: n }, (_, i) => server(`l-${i + 1}`, `Node ${i + 1}x`, "NL", 10 + i)) })
+
+  test("17. over 80 servers the Exit menu draws the first 80 and Show all, which draws the rest with the highlight on the first of them; a search finds any of them without it, and 80 are all drawn with none", async () => {
+    manyServers(358)
+    const { page, close } = await open("")
+    try {
+      const menu = page.getByRole("dialog")
+      const options = menu.locator('[data-value^="server:l-"]')
+      const all = menu.getByText(/^Show all \d+ servers$/)
+      const openMenu = async () => {
+        await page.getByRole("combobox", { name: "Exit of EU" }).click()
+        await options.first().waitFor()
+      }
+      await openMenu()
+      assert.equal(await options.count(), 80)
+      assert.equal(await all.innerText(), "Show all 358 servers")
+
+      const search = menu.getByPlaceholder("Search")
+      await search.fill("Node 350x")
+      await until(async () => (await options.first().getAttribute("data-value")) === "server:l-350", "the best match first")
+      assert.equal(await all.count(), 0, "nothing more to show")
+      await search.fill("Node 3")
+      await until(async () => (await options.count()) === 80, "a search of more than 80 matches")
+      const matching = Array.from({ length: 358 }, (_, i) => i + 1).filter((i) => String(i).includes("3")).length
+      assert.match(await all.innerText(), /^Show all \d+ servers$/)
+      assert.ok(Number(/\d+/.exec(await all.innerText())[0]) >= matching, "every match counted")
+      assert.equal(await menu.locator("[cmdk-item]").last().innerText(), await all.innerText(), "last, whatever the search ranks")
+      await search.fill("")
+      await until(async () => (await all.innerText()) === "Show all 358 servers", "the whole list again")
+      assert.deepEqual(await options.evaluateAll((os) => os.map((o) => o.dataset.value)), Array.from({ length: 80 }, (_, i) => `server:l-${i + 1}`), "in its own order")
+
+      await all.click()
+      await until(async () => (await options.count()) === 358, "every server")
+      assert.equal(await all.count(), 0)
+      await until(async () => JSON.stringify(await highlightOf(menu)) === JSON.stringify({ drawn: ["server:l-81"], named: "server:l-81" }), "the highlight on the first of the rest")
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "detached" })
+      await openMenu()
+      assert.equal(await options.count(), 80, "opened again, the first 80")
+      await search.fill("Node 358x")
+      await until(async () => (await highlightOf(menu)).drawn[0] === "server:l-358", "the last server, highlighted")
+      await page.keyboard.press("Enter")
+      await until(() => daemon.slot("eu").exit.server === "l-358", "picked")
+    } finally {
+      await close()
+    }
+
+    daemon.reset()
+    manyServers(80)
+    const few = await open("")
+    try {
+      await few.page.getByRole("combobox", { name: "Exit of EU" }).click()
+      await until(async () => (await few.page.getByRole("dialog").locator('[data-value^="server:l-"]').count()) === 80, "every server")
+      assert.equal(await few.page.getByText(/^Show all/).count(), 0)
+    } finally {
+      await few.close()
+    }
+  })
+
+  test("17. 358 servers on All servers cost one screen-width listener, no popover at rest and no week read until a name is reached", async () => {
+    manyServers(358)
+    const { page, context, close } = await open("")
+    try {
+      await context.addInitScript(() => {
+        window.wideListeners = 0
+        const add = MediaQueryList.prototype.addEventListener
+        MediaQueryList.prototype.addEventListener = function (...args) {
+          if (this.media.includes("768px")) window.wideListeners++
+          return add.apply(this, args)
+        }
+      })
+      await page.goto(daemon.url + "servers")
+      await until(async () => (await page.locator("tbody tr").count()) === 358, "every server")
+      assert.ok((await page.evaluate(() => window.wideListeners)) <= 1, "one at most, however many rows")
+      const weeks = () => requests("GET", "api/analytics").filter((r) => r.search.includes("lineage=l-")).length
+      assert.equal(weeks(), 0)
+      const name = page.getByRole("button", { name: "Node 7x", exact: true })
+      await name.focus()
+      await until(() => weeks() === 1, "the week of the name reached")
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "which keeps the keys")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. an Exit with no servers keeps its row, muted, with its Trouble words under its name and Open at its end, and a press anywhere on it or Enter closes the menu and opens its page once, picking nothing", async () => {
     const among = (values) => ({ not: false, values })
     daemon.set({ groups: new Map([["none", groupView("none", 1, { name: "Nothing", members: { sources: among([]), countries: among(["ZZ"]), protocols: among([]), include: "", exclude: "", box: null } })]]) })
@@ -995,6 +1116,159 @@ describe("the board", () => {
       assert.equal(put.ifMatch, '"3"')
       assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" } })
       await tile(page, "Europe").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a name another VPN Client has, whatever the case of its letters, is refused in the tile's name field: ringed, Name taken under it, Enter and leaving keep it open, and × or Esc puts the old name back", async () => {
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]), vpnClients: clients("Office") })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      const name = box.getByLabel("Name of EU")
+      const error = box.getByRole("alert")
+      const cancel = box.getByRole("button", { name: "Cancel", exact: true })
+      const pencil = box.getByRole("button", { name: "Rename EU" })
+      for (const [typed, out] of [["home", () => name.press("Escape")], [" OFFICE ", () => cancel.click()]]) {
+        await pencil.click()
+        assert.equal(await cancel.count(), 0, "no × on a name that can be saved")
+        await name.fill(typed)
+        assert.equal(await error.innerText(), "Name taken", typed)
+        assert.equal(await name.getAttribute("aria-invalid"), "true", `${typed}: ringed`)
+        assert.equal(await name.getAttribute("aria-describedby"), await error.getAttribute("id"))
+        await name.press("Enter")
+        await page.mouse.click(700, 800)
+        assert.equal(await name.inputValue(), typed, "Enter and leaving keep it open")
+        await name.focus()
+        await out()
+        await pencil.waitFor()
+        assert.equal(await error.count(), 0)
+      }
+      assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing sent")
+      await pencil.click()
+      await name.fill("eu")
+      assert.equal(await error.count(), 0, "a slot's own name isn't taken from it")
+      await name.press("Enter")
+      await tile(page, "eu").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a rename the daemon refuses as taken opens the name field again on what was sent, with Name taken under it and no toast, until the next edit, which saves; Esc puts the old name back; and what is typed elsewhere keeps the keys", async () => {
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]) })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      const name = box.getByLabel("Name of EU")
+      const error = box.getByRole("alert")
+      const refuse = async () => {
+        let release
+        const held = new Promise((done) => { release = done })
+        await page.route("**/api/slots/eu", async (r) => { await held; await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }) }, { times: 1 })
+        return release
+      }
+      const rename = async (to) => {
+        await box.getByRole("button", { name: "Rename EU" }).click()
+        await name.fill(to)
+        await name.press("Enter")
+        await box.getByRole("button", { name: "Rename EU", disabled: true }).waitFor()
+      }
+      const refused = async () => {
+        await error.waitFor()
+        assert.deepEqual([await error.innerText(), await name.inputValue(), await name.getAttribute("aria-invalid")], ["Name taken", "Default", "true"])
+        assert.equal(await box.getByRole("button", { name: "Cancel", exact: true }).count(), 1, "the × beside it")
+        assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the field")
+      }
+      let release = await refuse()
+      await rename("Default")
+      release()
+      await refused()
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "the keys are in it")
+      await name.press("Enter")
+      await refused()
+      await name.press("Escape")
+      await box.getByText("EU", { exact: true }).waitFor()
+      assert.equal(await error.count(), 0)
+
+      release = await refuse()
+      await rename("Default")
+      const other = tile(page, "Home")
+      await other.getByRole("button", { name: "Rename Home" }).click()
+      await other.getByLabel("Name of Home").pressSequentially("Ho")
+      release()
+      await refused()
+      await page.keyboard.type("use")
+      assert.equal(await other.getByLabel("Name of Home").inputValue(), "House", "a refusal takes no keys from a field in use")
+      await page.keyboard.press("Escape")
+
+      await name.fill("Default 2")
+      assert.deepEqual([await error.count(), await name.getAttribute("aria-invalid")], [0, null], "the next edit ends it")
+      await name.press("Enter")
+      await tile(page, "Default 2").waitFor()
+      assert.equal(daemon.slot("eu").name, "Default 2")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a rename refused as taken after the reader left the Dashboard is its toast, and coming back opens no field", async () => {
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { await held; await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }) }, { times: 1 })
+      await box.getByRole("button", { name: "Rename EU" }).click()
+      await box.getByLabel("Name of EU").fill("Default")
+      await box.getByLabel("Name of EU").press("Enter")
+      await box.getByRole("button", { name: "Rename EU", disabled: true }).waitFor()
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.waitForURL(/\/events$/)
+      release()
+      await toast(page, "EU name taken").waitFor()
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await box.getByRole("button", { name: "Rename EU" }).waitFor()
+      assert.equal(await box.getByLabel("Name of EU").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot whose tunnel has no handshake yet is Connecting… for 15 s from when it starts serving, then Not connected, and one found so is Not connected at once", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString()
+    const serving = { status: "serving", server: "l-ams", appliedServer: "l-ams", pending: false }
+    const unestablished = () => ({ ...daemon.slot("eu").runtime, networkEstablished: false })
+    daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), createdAt: old, runtime: unestablished() }]]) })
+    const { page, close } = await open("", { clock: true })
+    try {
+      const box = tile(page, "EU")
+      const amber = box.locator("[data-slot=slot-line]").getByText("Not connected", { exact: true })
+      const spins = () => box.locator("[data-slot=slot-line] [data-slot=spinner]").count()
+      await amber.waitFor()
+      assert.equal(await toneOf(amber), "warn")
+      assert.equal(await spins(), 0, "a tunnel found broken waits for nothing")
+
+      for (const from of [{ status: "block", server: null, appliedServer: null, exit: { kind: "block" } }, { status: "checking", server: null, appliedServer: null }]) {
+        daemon.changeSlot("eu", from)
+        await amber.waitFor({ state: "detached" })
+        daemon.changeSlot("eu", { ...serving, exit: { kind: "group", group: "all-aurora" }, runtime: unestablished() })
+        await lineIs(box, "(Connecting…)")
+        assert.equal(await spins(), 1, `${from.status}: waiting`)
+        await page.clock.fastForward(14_000)
+        assert.equal(await lineOf(box), "(Connecting…)", `${from.status}: for the whole grace`)
+        await page.clock.fastForward(1_500)
+        await amber.waitFor()
+        assert.equal(await spins(), 0)
+      }
+
+      daemon.changeSlot("eu", { runtime: { ...unestablished(), networkEstablished: true } })
+      await box.getByText("15 / 21 ms").waitFor()
+      daemon.changeSlot("eu", { runtime: unestablished() })
+      await lineIs(box, "(Connecting…)")
+      daemon.changeSlot("eu", { runtime: { ...unestablished(), networkEstablished: true } })
+      await box.getByText("15 / 21 ms").waitFor()
     } finally {
       await close()
     }
@@ -8503,6 +8777,7 @@ describe("the Servers table", () => {
     const label = (id) => daemon.catalogue().find((s) => s.id === id).label
     const { page, close } = await open("groups/lw")
     try {
+      await showOthers(page)
       await rowOf(page, "USA · proxy").waitFor()
       assert.equal(order.length, 6, `the rule holds six servers: ${order}`)
       const want = [...order.map((id) => `+:${label(id)}`), ...["Amsterdam", "Frankfurt", "Paris"].map((n) => `-:${n}`), ...left.map((s) => `-:${s.label}`)]
@@ -9631,6 +9906,7 @@ describe("a group's page", () => {
       await page.waitForURL(STORED_GROUP)
       const id = new URL(page.url()).pathname.split("/").at(-1)
       assert.deepEqual(daemon.group(id).ticked, ["l-par"])
+      await showOthers(page)
       assert.equal(await tickedOf(page, "Amsterdam"), false)
     } finally {
       await close()
@@ -10135,6 +10411,8 @@ describe("a group's page", () => {
       for (const tab of ["servers", "groups/mine", "groups/all-aurora", "sources/aurora"]) {
         const { page, close } = await open(tab, { width })
         try {
+          await page.locator("tbody tr").first().waitFor()
+          if (tab === "groups/mine") await showOthers(page)
           await rowOf(page, "Paris").waitFor()
           const group = tab.startsWith("groups/")
           assert.equal(await page.locator("tbody").getByRole("checkbox").count(), group ? 3 : 0, `${tab} at ${width} px: ${group ? "a box per server" : "no box"}`)
@@ -10162,6 +10440,7 @@ describe("a group's page", () => {
         return [box.ariaLabel.replace("Select ", ""), `${box.ariaChecked} ${boxCell}/${last}`]
       })), OUTSIDE)
       const order = async () => (await tableOf(page)).rows.map((r) => r.slice(2))
+      await showOthers(page)
       const before = await order()
       assert.deepEqual(await looks(), { Frankfurt: "false lit/lit", Amsterdam: "false lit/lit", Paris: "false lit/dim" })
       await boxOf(page, "Frankfurt").click()
@@ -10445,6 +10724,7 @@ describe("a group's page", () => {
       assert.deepEqual([g.revision, g.members.box, g.ticked, g.resolved], [2, "ticked", ["l-ams"], ["l-ams"]], "the daemon holds both")
       assert.equal(await saveBar(page).count(), 0, "the page still shows the rule saved")
       assert.equal((await tableOf(page)).chips[0], "Selection is ☑")
+      await showOthers(page)
       assert.ok((await tickedOf(page, "Amsterdam")) && !(await dimmed(page, "Amsterdam")) && (await dimmed(page, "Paris")), "and the tick under it")
       assert.equal(await page.getByRole("alert").count(), 0, "with no conflict")
     } finally {
@@ -10701,6 +10981,7 @@ describe("a group's page", () => {
       await page.route("**/api/groups/preview", async (route) => { await held; await route.continue() })
       await page.goto(daemon.url + "groups/one")
       await rowOf(page, "Paris").waitFor()
+      await showOthers(page)
       assert.deepEqual([await dimmed(page, "Paris"), await dimmed(page, "Frankfurt")], [false, true], "the saved members before the answer")
       await boxOf(page, "Frankfurt").click()
       await until(() => JSON.stringify(daemon.group("one").ticked) === '["l-fra","l-par"]', "the tick stored at once")
@@ -10713,6 +10994,7 @@ describe("a group's page", () => {
       await page.unroute("**/api/groups/preview")
       await page.route("**/api/groups/preview", async (route) => { await heldAgain; await route.continue() })
       await page.goto(daemon.url + "groups/de")
+      await showOthers(page)
       await rowOf(page, "Paris").waitFor()
       assert.deepEqual([await dimmed(page, "Frankfurt"), await dimmed(page, "Paris")], [false, true], "with no box condition too, only the saved members before the answer")
       again()
@@ -11119,6 +11401,7 @@ describe("a group's page", () => {
     daemon.set({ groups: new Map([["fr", groupView("fr", 1, { name: "Ticked", members: rule(["aurora"], [], "ticked"), ticked: ["l-fra"] })]]) })
     const { page, close } = await open("groups/fr")
     try {
+      await showOthers(page)
       await row(page, "Paris").waitFor()
       const cells = async (n) => (await page.locator(`tbody tr td:nth-child(${n})`).allInnerTexts()).map((x) => x.trim())
       assert.deepEqual((await cells(4)).map((x) => x.split(/\s/)[0]), ["Frankfurt", "Amsterdam", "Paris"])
@@ -11133,6 +11416,73 @@ describe("a group's page", () => {
       await boxOf(page, "Paris").click()
       await until(async () => dimmed(page, "Paris"), "an unticked server leaves")
       assert.deepEqual((await cells(4)).map((x) => x.split(/\s/)[0]), ["Frankfurt", "Amsterdam", "Paris"], "an untick never moves its row either")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a stored group's tab keeps the servers outside it behind Show N other servers, which a search, Not selected and a group with none of its own pass; a member taken out keeps its row; a new group shows every server", async () => {
+    daemon.set({ groups: new Map([
+      ["fr", groupView("fr", 1, { name: "Ticked", members: rule(["aurora"], [], "ticked"), ticked: ["l-fra"] })],
+      ["two", groupView("two", 1, { name: "Two", members: rule([], ["DE", "NL"]) })],
+      ["none", groupView("none", 1, { name: "Nothing", members: rule(["aurora"], [], "ticked") })],
+    ]) })
+    const { page, close } = await open("groups/fr")
+    try {
+      const names = async () => (await tableOf(page)).rows.map((r) => `${r[0]}${r.slice(2).split("\n")[0]}`)
+      const shows = (want, why) => until(async () => JSON.stringify(await names()) === JSON.stringify(want), why)
+      const others = page.locator("[data-slot=table-foot]").getByRole("button")
+      await shows(["+Frankfurt"], "the group's own")
+      assert.equal(await others.innerText(), "Show 2 other servers")
+      await others.click()
+      await shows(["+Frankfurt", "-Amsterdam", "-Paris"], "and the others, dimmed")
+      assert.equal(await others.innerText(), "Hide 2 other servers")
+      await others.click()
+      await shows(["+Frankfurt"], "hidden again")
+
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.getByPlaceholder("Search").fill("par")
+      await shows(["-Paris"], "a search finds one outside")
+      assert.equal(await others.count(), 0)
+      await page.getByPlaceholder("Search").fill("")
+      await shows(["+Frankfurt"], "the search over")
+
+      const selection = await openFilter(page, "Selection")
+      await selection.getByRole("option", { name: /^Selected/ }).click()
+      await selection.getByRole("option", { name: /^Not selected/ }).click()
+      await page.keyboard.press("Escape")
+      await shows(["-Frankfurt", "+Amsterdam", "+Paris"], "Not selected looks among them")
+      assert.equal(await others.count(), 0)
+      await discardOf(page).click()
+      await shows(["+Frankfurt"], "the rule as saved")
+
+      await others.click()
+      await boxOf(page, "Paris").click()
+      await until(() => daemon.group("fr").ticked.includes("l-par"), "ticked")
+      await until(async () => (await others.innerText()) === "Hide 1 other server", "one left outside")
+      await others.click()
+      await shows(["+Frankfurt", "+Paris"], "a server ticked in stays in sight")
+      assert.equal(await others.innerText(), "Show 1 other server")
+      await boxOf(page, "Frankfurt").click()
+      await until(() => !daemon.group("fr").ticked.includes("l-fra"), "unticked")
+      await shows(["-Frankfurt", "+Paris"], "a member taken out keeps its row, dimmed")
+
+      await nav(page).getByRole("link", { name: /Two/ }).click()
+      await shows(["+Frankfurt", "+Amsterdam"], "another group's own")
+      assert.equal(await others.innerText(), "Show 1 other server")
+      await pickIn(page, "Country", "Germany")
+      await shows(["-Frankfurt", "+Amsterdam"], "a member an edit leaves out keeps its row")
+      await discardOf(page).click()
+
+      await nav(page).getByRole("link", { name: /Nothing/ }).click()
+      await shows(["-Amsterdam", "-Frankfurt", "-Paris"], "a group with none of its own shows every one")
+      assert.equal(await others.count(), 0)
+      await boxOf(page, "Paris").click()
+      await shows(["-Amsterdam", "-Frankfurt", "+Paris"], "and after its first tick, so the next can be")
+      assert.equal(await others.innerText(), "Hide 2 other servers")
+      await draftGroup(page)
+      await shows(["+Amsterdam", "+Frankfurt", "+Paris"], "a new group shows every one")
+      assert.equal(await others.count(), 0)
     } finally {
       await close()
     }
@@ -12050,7 +12400,11 @@ describe("Dashboard", () => {
     try {
       const empty = page.locator("[data-slot=empty]")
       await empty.getByText("Get started", { exact: true }).waitFor()
-      assert.deepEqual((await empty.getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["1. Add your UniFi API key Settings", "2. Add a proxy source Add source"])
+      assert.deepEqual((await empty.getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), [
+        "1 Add your UniFi API key Lets sidegate manage VPN Clients in UniFi Settings", "2 Add a proxy source Paste a subscription URL or proxy links Add source",
+      ])
+      assert.deepEqual(await empty.getByRole("listitem").getByRole("link").allInnerTexts(), ["Settings"], "the first step's control")
+      assert.deepEqual(await empty.getByRole("listitem").getByRole("button").allInnerTexts(), ["Add source"], "the second's")
       await empty.getByRole("button", { name: "Add source" }).click()
       const dialog = page.getByRole("dialog", { name: "Add source" })
       await dialog.getByLabel("Source", { exact: true }).waitFor()

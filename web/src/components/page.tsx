@@ -158,7 +158,7 @@ export function Loaded<T, K extends QueryKey>({ query, skeleton, children }: { q
 }
 
 /** An empty list, one compact block at the top of where its rows go: a mark, one word, and the one action that fills it. */
-export function EmptyState({ icon, title, children }: { icon?: ReactNode; title?: string; children?: ReactNode }) {
+export function EmptyState({ icon, title, className, children }: { icon?: ReactNode; title?: string; className?: string; children?: ReactNode }) {
   return (
     <Empty className="flex-none gap-3 border border-dashed p-6">
       {(icon || title) && (
@@ -167,7 +167,7 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title?
           {title && <EmptyTitle className="text-xs/relaxed font-normal">{title}</EmptyTitle>}
         </EmptyHeader>
       )}
-      {children && <EmptyContent>{children}</EmptyContent>}
+      {children && <EmptyContent className={className}>{children}</EmptyContent>}
     </Empty>
   )
 }
