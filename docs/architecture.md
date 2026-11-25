@@ -1,6 +1,6 @@
 # Architecture
 
-`sidegated` is a single static Go binary for the UniFi Cloud Gateway Ultra. It turns proxy subscriptions and server lists into standard UniFi WireGuard VPN Clients, keeping routing inside UniFi's Policy Table while Xray carries traffic and the daemon handles health checks, failover, analytics, and the embedded web UI.
+`sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It turns proxy subscriptions and server lists into standard UniFi WireGuard VPN Clients, keeping routing inside UniFi's Policy Table while Xray carries traffic and the daemon handles health checks, failover, analytics, and the embedded web UI.
 
 A **slot** maps 1-to-1 to a UniFi VPN Client. Its **Exit** chooses where traffic goes: a server, a group, a source, **Direct** (WAN), or **Block**.
 

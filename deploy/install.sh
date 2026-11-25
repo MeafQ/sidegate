@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs sidegate @VERSION@ on a UniFi Cloud Gateway Ultra, as `curl ... | sh`. scripts/release-files.sh
+# Installs sidegate @VERSION@ on an ARM64 UniFi OS gateway, as `curl ... | sh`. scripts/release-files.sh
 # fills in the version and the releases address. Everything is inside main, called on the last line, so a
 # download cut short fails to parse or never calls it, and runs nothing. The braces around the definition
 # and the call make every cut of either line an unfinished group, which sh refuses: a cut just after

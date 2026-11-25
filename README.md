@@ -1,10 +1,18 @@
 # sidegate
 
-sidegate runs [Xray](https://github.com/XTLS/Xray-core) on a UniFi Cloud Gateway Ultra and exposes your proxy servers to UniFi as WireGuard VPN Clients, so traffic routing stays in UniFi's Policy Table. Point a VPN Client at a subscription or server group and sidegate automatically fails over when the active server goes down.
+[Xray](https://github.com/XTLS/Xray-core) for ARM64 UniFi OS gateways. sidegate turns your proxy servers into native UniFi WireGuard VPN Clients, keeping device, VLAN, and domain routing in UniFi's Policy Table.
 
-> **Beta (`0.x`):** sidegate is early beta software, tested on UniFi Cloud Gateway Ultra (UniFi OS 6.0.4, Network 11.0.99). Expect breaking changes before `1.0`.
+> **Beta (`0.x`):** Early beta, tested on UniFi Cloud Gateway Ultra (UniFi OS 6.0.4, Network 11.0.99). Other ARM64 UniFi OS gateways (Cloud Gateway Max/Fiber, Dream Machine, Dream Router) share the same stack but are untested. Expect breaking changes before `1.0`.
 
 ![sidegate Dashboard showing VPN Clients and their assigned exits](docs/img/dashboard.png)
+
+## How it works
+
+- **Native UniFi routing.** Exits appear as standard WireGuard VPN Clients — route devices, VLANs, apps, or domains in UniFi's Policy Table without a second routing stack.
+- **Up to 8 simultaneous exits.** Run independent tunnels side by side (for example: Europe auto-balanced for daily traffic, US for streaming, a pinned server, or a `Block` kill-switch).
+- **Unpacked configs, custom groups.** Parses share links, Xray JSON, sing-box, Clash, and SIP008 feeds into individual, deduplicated servers — stripping provider routing and DNS rules so you can build your own rule-based or hand-picked groups across multiple subscriptions.
+- **Daemon-driven failover.** Ranks servers by latency, jitter, and stability using active TCP/UDP checks, passive TCP stall detection, and WAN outage tracking — replacing Xray's built-in observatory with two-round failover confirmation, fast recovery from slow picks, and manual server overrides.
+- **Modern Xray protocols.** Supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, and HTTP — including Reality (with `mldsa65Verify`), XHTTP, ECH, VLESS encryption, TCP fragmentation, and Xray v26 `finalmask` / Salamander.
 
 ## Install
 
