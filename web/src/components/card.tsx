@@ -22,7 +22,7 @@ export const MarkSlot = ({ children }: { children?: ReactNode }) => <span aria-h
 function Row({ line, marked }: { line: Line; marked: boolean }) {
   return (
     <span data-slot="row" className="contents">
-      <span className={cn("flex items-center gap-1.5", line.nameDrawn === undefined && "text-muted-foreground")}>{marked && <MarkSlot>{line.mark}</MarkSlot>}{line.nameDrawn ?? line.name}</span>
+      <span className={cn("flex items-center gap-1.5 self-start", line.nameDrawn === undefined && "text-muted-foreground")}>{marked && <MarkSlot>{line.mark}</MarkSlot>}{line.nameDrawn ?? line.name}</span>
       <span>{line.drawn ?? line.words}</span>
     </span>
   )
@@ -37,7 +37,7 @@ export function Rows({ lines, className }: { lines: readonly Line[]; className?:
 }
 
 /** Where a card opens beside what it describes. On a phone there is no beside, so every card opens under it. */
-export type Side = "left" | "right" | "bottom"
+export type Side = "top" | "left" | "right" | "bottom"
 
 /** What a card stands beside on a wide screen, when that is more than its trigger: a menu's option's card stands beside the whole
  * menu, level with the option, so it covers no option. */
@@ -214,13 +214,13 @@ function useCard(opens: Opens, held?: Held) {
 /** A card's lines, each in its own row and in the text's colour, the widest fitting the screen and wrapping. Named lines are rows,
  * their names in one muted column and their values in the next. A card that holds a control is read by a screen reader; one that
  * holds only words is not, since its trigger says them. */
-function CardContent({ scope, lines, side = "bottom", level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side">) {
+function CardContent({ scope, lines, side = "bottom", align, level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: "start" | "center" | "end"; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
   const beside = useWide() || level
   const named = lines.some((l) => l.name !== undefined)
   const marked = lines.some((l) => l.mark !== undefined)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={beside ? side : "bottom"} align={beside && side === "bottom" ? "center" : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
+      <P.Content {...scope} side={beside ? side : "bottom"} align={align ?? (beside && (side === "bottom" || side === "top") ? "center" : "start")} sideOffset={beside && side === "top" ? 10 : 4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
         className={cn("bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
@@ -239,8 +239,8 @@ const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefine
  * in reading order. A screen reader hears its words and its card's lines. Its tap area is 28px tall. Each child is its own row, so a
  * run of words and elements goes in one element. `asChild` draws it as the one control it holds, as a chip's word is drawn, named
  * by `label`. */
-export function Fact({ lines, className, label, side, beside, level, held, onKeyDown, disabled, asChild = false, children }: {
-  lines: readonly Line[]; className?: string; label?: string; side?: Side; beside?: Beside
+export function Fact({ lines, className, contentClassName, label, side, align, beside, level, held, onKeyDown, disabled, asChild = false, children }: {
+  lines: readonly Line[]; className?: string; contentClassName?: string; label?: string; side?: Side; align?: "start" | "center" | "end"; beside?: Beside
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
   onKeyDown?: (e: KeyboardEvent) => void
@@ -261,7 +261,7 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
           {!label && <span className="sr-only">. {spoken(lines)}</span>}
         </button>
       )}
-      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={lines} side={side} level={level} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={lines} side={side} align={align} level={level} className={contentClassName} {...contentProps} />}
     </>
   )
 }

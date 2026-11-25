@@ -1,6 +1,7 @@
 import { DAY, counted, day, span, spanOf, spanSpoken, time } from "./format.ts"
 import type { ServerView } from "./schema.ts"
 
+const HOUR = DAY / 24
 const WEEK = 7 * DAY
 
 /** How far the daemon trusts a server, as four bars read like phone signal. */
@@ -16,12 +17,29 @@ export const barsOf = (factor: number): Bars => STEPS.find(([, most]) => factor 
 /** One line of the bars' card: a muted name and its value, and the sentence a screen reader hears for it. */
 type Line = { name: string; value: string; heard: string }
 
-/** A server's bars and what they are made from, in the card's order: the week's failures, the time seen working, the last failure.
- * `heard` is the sentence a screen reader hears for the cell. */
-export type Stability = { bars: Bars; lines: Line[]; heard: string }
+/** How much a server's record says of it: nothing, since it was never checked or not in the week; a little, since it stands where
+ * every server starts and was seen working under six hours; or enough to read its bars by. */
+export type Confidence = "none" | "low" | "measured"
 
-/** The header's card, in the table and over the same column in the Exit menu: the top, the start and the bottom, by their bars. */
-export const BARS_NAMED: readonly (readonly [Bars, string])[] = [[4, "Most trusted"], [2, "Starting level"], [0, "Least trusted"]]
+/** A server's bars, how much stands behind them, and what they are made from, in the card's order: the week's failures, the time seen
+ * working, the last failure. `heard` is the sentence a screen reader hears for the cell. */
+export type Stability = { confidence: Confidence; bars: Bars; lines: Line[]; heard: string }
+
+/** What the mark draws. */
+export type StabilityMarked = Pick<Stability, "confidence" | "bars">
+
+/** What a server with little on record is called, over its card and in the header's. */
+export const LIMITED_HISTORY = "Limited history"
+
+/** The header's card, in the table and over the same column in the Exit menu: the top, the start and the bottom, by their bars, then
+ * the two marks that are no level. */
+export const MARKS_NAMED: readonly { mark: StabilityMarked; name: string }[] = [
+  { mark: { confidence: "measured", bars: 4 }, name: "High" },
+  { mark: { confidence: "measured", bars: 2 }, name: "Moderate" },
+  { mark: { confidence: "measured", bars: 0 }, name: "Low" },
+  { mark: { confidence: "low", bars: 2 }, name: LIMITED_HISTORY },
+  { mark: { confidence: "none", bars: 2 }, name: "Not checked" },
+]
 
 /** "today 09:20", "Thu 14:10" within the week, "Nov 2, 21:15" before it, in local time. */
 export function failedAt(iso: string, now: number): string {
@@ -36,22 +54,35 @@ export function failedAt(iso: string, now: number): string {
 const line = (name: string, value: string, heard: string): Line => ({ name, value, heard })
 
 /** The factor the daemon gives a server it knows nothing of. */
-const STARTING_FACTOR = 1.25
+export const STARTING_FACTOR = 1.25
+
+/** Seen working this long, a server's bars are its own and not where every server starts. */
+const ENOUGH_SEEN = 6 * HOUR
+
+function confidenceOf(health: ServerView["health"] | null, now: number): Confidence {
+  if (!health || health.checkedAt === null || now - Date.parse(health.checkedAt) >= WEEK) return "none"
+  const starting = health.incidents7d === 0 && barsOf(health.factor) === barsOf(STARTING_FACTOR)
+  return starting && (health.seenWorking7dMs === null || health.seenWorking7dMs < ENOUGH_SEEN) ? "low" : "measured"
+}
 
 /** A server's stability, or where every server starts for one the daemon has no record of. */
 export function stabilityOf(health: ServerView["health"] | null, now: number): Stability {
+  const confidence = confidenceOf(health, now)
   const bars = barsOf(health?.factor ?? STARTING_FACTOR)
-  const lines = linesOf(health, now)
-  return { bars, lines, heard: [`Stability ${bars} of ${MOST_BARS}`, ...lines.map((l) => l.heard).filter(Boolean)].join(". ") + "." }
+  const lines = linesOf(health, confidence, now)
+  const level = confidence === "measured" ? [`Stability ${bars} of ${MOST_BARS}`] : confidence === "low" ? [LIMITED_HISTORY] : []
+  return { confidence, bars, lines, heard: [...level, ...lines.map((l) => l.heard).filter(Boolean)].join(". ") + "." }
 }
 
 /** A dash where there is no reading: a server never checked, or not in the week, has no failures or time to count. */
-function linesOf(health: ServerView["health"] | null, now: number): Line[] {
-  const unread = (heard: string) => [line("Failures", "—", heard), line("Seen working", "—", "")]
-  if (!health || health.checkedAt === null) return unread("Not checked yet")
-  const { checkedAt, seenWorking7dMs: worked, incidents7d: n, lastFailureAt } = health
-  const last = lastFailureAt === null ? [] : [line("Last failure", failedAt(lastFailureAt, now), `Last failure ${failedAt(lastFailureAt, now)}`)]
-  if (now - Date.parse(checkedAt) >= WEEK) return [...unread("Not checked in the last 7 days"), ...last]
+function linesOf(health: ServerView["health"] | null, confidence: Confidence, now: number): Line[] {
+  const at = health?.lastFailureAt ? failedAt(health.lastFailureAt, now) : null
+  const last = at === null ? [] : [line("Last failure", at, `Last failure ${at}`)]
+  if (!health || confidence === "none") {
+    const never = !health || health.checkedAt === null
+    return [line("Failures", "—", `Stability not checked ${never ? "yet" : "in the last 7 days"}`), line("Seen working", "—", ""), ...last]
+  }
+  const { seenWorking7dMs: worked, incidents7d: n } = health
   const failures = n === 0 ? "No failure" : counted(n, "failure").replace(/^\d+/, n.toLocaleString("en-US"))
   return [
     line("Failures", n.toLocaleString("en-US"), `${failures} in the last 7 days`),

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, PlusIcon, ServerIcon, SettingsIcon } from "lucide-react"
+import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, ServerIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -15,9 +15,9 @@ import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
-import { groupState, noServers, standingOf, UNRATED, weekOf, type Dot, type Trouble } from "@/lib/troubles"
+import { groupState, listsFailing, noServers, standingOf, UNRATED, weekOf, type Dot, type Trouble } from "@/lib/troubles"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
-import type { AnalyticsBucket, Exit, GroupView, ServerView, SourceView } from "@/lib/schema"
+import type { AnalyticsBucket, BuiltInExitView, Exit, GroupView, ServerView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a slot can point at and holds servers: a whole subscription, or a set picked across them. */
@@ -77,6 +77,13 @@ export function useStandings() {
   return { ...exitables, standings }
 }
 
+/** The troubles of what an Exit is, where it is a source, a group or All servers. All servers has no entry in the list. */
+export function exitTroubles(exit: Exit, standings: Map<string, Standing>, builtIns: readonly BuiltInExitView[], servers: Map<ServerView["id"], ServerView>): Trouble[] | null {
+  if (exit.kind !== "all") return standings.get(exitableId(exit) ?? "")?.troubles ?? null
+  const all = builtIns.find((b) => b.id === "all")
+  return all ? groupState(all, servers).troubles : null
+}
+
 /** The list's worst dot, red before amber, or null while nothing in it is in trouble. */
 export function worstOf(standings: Map<string, Standing>): Extract<Rating, "bad" | "unstable"> | null {
   const ratings = [...standings.values()].map((s) => s.dot.rating)
@@ -91,7 +98,7 @@ type Count = number | "pending" | "failed"
  * as a failed read's mark is. `offered` is the release a newer one's mark names there. */
 function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string }) {
   const item = (
-    <Item asChild size="xs" data-rating={rating} className={cn("hover:bg-muted/60 scroll-mt-6", at && "bg-muted")}>
+    <Item asChild size="xs" data-rating={rating} className={cn("hover:bg-sidebar-accent/70 scroll-mt-6", at && "bg-sidebar-accent font-medium")}>
       <Link to={to} aria-current={at ? "page" : undefined}>
         {media && <ItemMedia className="h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5">{media}</ItemMedia>}
         <ItemContent className="min-w-0 gap-1">
@@ -247,6 +254,8 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
         </div>
       </ScrollArea>
       <div className="flex flex-col gap-0.5">
+        {/* Its trouble keeps no slot from serving, so the Menu button's dot leaves it out. */}
+        <ListItem to="/rule-lists" at={pathname === "/rule-lists"} label="Rule lists" count={view.data?.ruleLists.length || undefined} media={<ListTreeIcon />} troubles={listsFailing(view.data?.ruleLists ?? [])} />
         <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
         <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
       </div>

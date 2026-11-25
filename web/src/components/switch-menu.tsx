@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react"
-import { ChevronDownIcon, XIcon } from "lucide-react"
+import { Link } from "react-router"
+import { ArrowRightIcon, ChevronDownIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
@@ -13,34 +14,33 @@ import { Fact, Tip, type Beside, type Held } from "@/components/card"
 import { LAST_KNOWN, Quiet } from "@/components/status"
 import { actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { drawnServer, followersOf, heldPick, listed, onPick, switchRow, type Owner } from "@/lib/slots"
+import { drawnServer, heldPick, listed, onPick, ownerUsages, slotNames, switchRow, usageName, usageRoute, type Owner, type OwnerUsage, type Route } from "@/lib/slots"
 import { REASON_WORDS, wearsOff } from "@/lib/format"
 import { testWords } from "@/lib/health"
 import { useControls } from "@/lib/use-write"
 import type { Phase } from "@/lib/write"
-import type { LineageId, Preferred, ProbeResult, ServerView, SlotId, SlotView, SourceView } from "@/lib/schema"
+import type { LineageId, Preferred, ProbeResult, RuleListView, ServerView, SlotView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** The refusals about the owner, not the server picked: their toast names the group or source. */
 const OWNER_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "sourceGone", "ownerIdle"])
 
-/** The row the slots are on takes no press and stands at full strength with no hover ground, its card still opening, since cmdk
- * would draw it at half. */
-const KEPT = "data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100 data-[disabled=true]:data-selected:bg-transparent"
+/** The row the slots are on takes no press and stands at full strength with violet active fill (matching ExitMenu's chosen row). */
+const KEPT = "bg-brand/10 font-medium data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100 data-[disabled=true]:data-selected:bg-brand/10"
 
-/** Which box's menu of its owner's servers is open on the board, so every line of that owner lights with it and keeps its words'
- * room unseen. */
-type OpenMenu = [SlotId | null, Dispatch<SetStateAction<SlotId | null>>]
+/** Which line's menu of its owner's servers is open on the board, or in a slot's routing sheet, so every line of that owner there
+ * lights with it and keeps its words' room unseen. A line is named by its slot, and a rule's by its slot and itself. */
+type OpenMenu = [string | null, Dispatch<SetStateAction<string | null>>]
 const OpenMenuContext = createContext<OpenMenu | null>(null)
 
 export function OpenMenus({ children }: { children: ReactNode }) {
-  const open = useState<SlotId | null>(null)
+  const open = useState<string | null>(null)
   return <OpenMenuContext.Provider value={open}>{children}</OpenMenuContext.Provider>
 }
 
 function useOpenMenu(): OpenMenu {
   const open = useContext(OpenMenuContext)
-  if (!open) throw new Error("A server line stands on the board, inside OpenMenus")
+  if (!open) throw new Error("A server line stands inside OpenMenus")
   return open
 }
 
@@ -64,13 +64,16 @@ const PICK_WORDS = "Manual override"
  * them would land. Always given, so a change of what it stands under keeps the line's button, and its focus, where they are. */
 const under = (words: boolean): Beside => (line) => (words ? (line.parentElement ?? line) : line).getBoundingClientRect()
 
-/** The server a press of the owner is out for, whichever of its boxes sent it: its way names the box, then the server or `unpick`. */
+/** A route's line by name, unless its holder names its lines another way. */
+const usageKey = ({ slot, rule }: OwnerUsage): string => (rule ? `${slot.id}:${rule.id}` : slot.id)
+
+/** The server a press of the owner is out for, whichever of its lines sent it: its way names the line, then the server or `unpick`. */
 export function pressedServer({ phase, way }: { phase: Phase; way: string | null }): LineageId | null {
   const out = phase === "out" && way !== null ? way.slice(way.indexOf(" ") + 1) : null
   return out === null || out === "unpick" ? null : (out as LineageId)
 }
 
-/** A box's server line on a group or a source: one button the line's width that opens the owner's servers, ending in the chevron.
+/** A route's server line on a group, a source or All servers: one button the line's width that opens the owner's servers, ending in the chevron.
  * `children` is the line's words and `shows` what they say, for its name. One write per owner is out at a time, a press or Clear,
  * whichever box it came from. From a press until its slot lands the line is the box's Switching to line: Pending's look in this
  * same button, which takes no press and whose card says it. It stays this one element, so the reader's focus stays on it through
@@ -84,13 +87,18 @@ export function pressedServer({ phase, way }: { phase: Phase; way: string | null
  * owner's pick, the box says so on a line of its own under the server, which keeps its room unseen while the owner's menu is
  * open, and from a press on the pick until the box lands. While the words show, a press on them is a press on the line, and the
  * line's card stands under them. */
-export function SwitchLine({ slot, owner, slots, servers, sources, shows, lastKnown = false, moving = false, children }: {
-  slot: SlotView; owner: Owner; slots: readonly SlotView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; shows: string
+export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, ruleLists, servers, sources, shows, lastKnown = false, moving = false, align, factSide, children }: {
+  route: Route; menuKey: string
+  /** How this line's neighbours are named, so one's open menu lights this line. */
+  keyOf?: (usage: OwnerUsage) => string
+  owner: Owner; slots: readonly SlotView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; shows: string
   /** The line shows the server the box draws from the daemon's word alone, which its name and its card say. */
   lastKnown?: boolean
   /** The slot is switching, by the daemon's view or a press of its owner's: `children` is the server it is going to, or its
    * skeleton, and `shows` the sentence that says it. */
   moving?: boolean
+  align?: "start" | "end"
+  factSide?: "left" | "right"
   children: ReactNode
 }) {
   const now = useNow()
@@ -98,11 +106,11 @@ export function SwitchLine({ slot, owner, slots, servers, sources, shows, lastKn
   const action = actions.switchTo(owner.exit)
   const press = controls.shown(action)
   const [openMenu, setOpenMenu] = useOpenMenu()
-  const open = openMenu === slot.id
-  const setOpen = (on: boolean) => setOpenMenu((at) => (on ? slot.id : at === slot.id ? null : at))
-  const ownerOpen = openMenu !== null && followersOf(owner.exit, slots).some((s) => s.id === openMenu)
+  const open = openMenu === menuKey
+  const setOpen = (on: boolean) => setOpenMenu((at) => (on ? menuKey : at === menuKey ? null : at))
+  const ownerOpen = openMenu !== null && ownerUsages(owner.exit, slots).some((usage) => keyOf(usage) === openMenu)
   const pick = useHeldPick(owner.view.preferred, now)
-  const onThePick = pick !== null && onPick(slot, pick)
+  const onThePick = pick !== null && onPick(route, pick)
   /* From a press on the pick until the box lands, the words keep their room unseen, so no box moves at the press or at a failure;
    * landed, the box gives the room up only where the server it landed on holds no pick. */
   const [kept, setKept] = useState(false)
@@ -124,7 +132,7 @@ export function SwitchLine({ slot, owner, slots, servers, sources, shows, lastKn
    * new answer. */
   const [drawn, setDrawn] = useState(result)
   if (open && drawn !== result) setDrawn(result)
-  const mine = `${slot.id} `
+  const mine = `${menuKey} `
   const busy = press.phase === "out"
   const clearing = busy && press.way === `${mine}unpick`
   const waits = busy && !clearing
@@ -148,7 +156,7 @@ export function SwitchLine({ slot, owner, slots, servers, sources, shows, lastKn
   /* A failed Test keeps the chevron: its dot here would stand beside the ping of the server the slot is still on. */
   const end = moving ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5 motion-reduce:animate-none" />
     : clearing && !open ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3" />
-    : <ChevronDownIcon aria-hidden className="text-muted-foreground -mr-[3px] -ml-1 size-3" />
+    : <ChevronDownIcon aria-hidden className="text-foreground/70 -mr-[2px] -ml-1 size-3.5" />
   const noPress = moving || waits
   const worded = onThePick || keeps
   const unseen = moving || ownerOpen
@@ -166,19 +174,23 @@ export function SwitchLine({ slot, owner, slots, servers, sources, shows, lastKn
           <PopoverTrigger asChild>
             <Button id={lineId} type="button" variant="ghost" data-slot="switch-line" aria-label={named} aria-disabled={noPress || undefined} aria-busy={(clearing && !open) || undefined}
               onKeyDown={(e) => { if (e.key === " " ? e.repeat || noPress : e.key === "Enter" && e.repeat) e.preventDefault() }}
-              className={cn("-mx-1.5 h-6 w-[calc(100%+0.75rem)] min-w-0 justify-start gap-1.5 px-1.5 text-left font-normal", ownerOpen && "bg-muted", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
+              className={cn("h-6 max-sm:h-10 w-full min-w-0 justify-start gap-1.5 px-2 text-left font-normal", !noPress && "border-border/60 border", !noPress && !ownerOpen && "bg-muted/40 hover:bg-muted/75 dark:bg-muted/30 dark:hover:bg-muted/65", ownerOpen && "bg-muted dark:bg-muted", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
               {children}
               <span className="ml-auto flex shrink-0 items-center gap-1.5">{end}</span>
             </Button>
           </PopoverTrigger>
         </Tip>
-        <SwitchMenu key={opened} open={open} owner={owner} slots={slots} servers={servers} sources={sources} pick={pick} clearing={clearing} result={drawn} now={now} onPick={choose} onClear={clear} />
+        <SwitchMenu key={opened} open={open} owner={owner} slots={slots} ruleLists={ruleLists} servers={servers} sources={sources} pick={pick} clearing={clearing} result={drawn} now={now} align={align} factSide={factSide} onPick={choose} onClear={clear} onClose={() => setOpen(false)} />
       </Popover>
       {/* The line's label, as wide as the line: a press on it is the line's and the pointer on it lights the line's ground, but
-        * only the line opens its card. The words under the name's first letter: past the line's 1px border, the flag and its gap. */}
+        * only the line opens its card. The words align under the server name's first letter via an invisible via + flag spacer. */}
       {worded && (
-        <label htmlFor={lineId} className={cn("-mx-1.5 block px-1.5", unseen && "invisible")}>
-          <Quiet className="block h-4 truncate pl-[23px] leading-4">{PICK_WORDS}</Quiet>
+        <label htmlFor={lineId} className={cn("flex h-4 items-center border-x border-transparent px-2", unseen && "invisible")}>
+          <span aria-hidden className="invisible inline-flex h-4 shrink-0 items-center gap-1 leading-4">
+            <span>via</span>
+            <span className="mr-1.5 size-4 shrink-0" />
+          </span>
+          <Quiet className="block h-4 min-w-0 truncate leading-4">{PICK_WORDS}</Quiet>
         </label>
       )}
     </span>
@@ -186,39 +198,54 @@ export function SwitchLine({ slot, owner, slots, servers, sources, shows, lastKn
 }
 
 /** The menu of an owner's servers, in the Exit menu's frame and rows: its pool in the daemon's order, headed on the line of Ping
- * and Stability by the owner's name and, when two or more follow it, every slot a pick moves. The row the slots are on has the
+ * and Stability by the owner's name and, when two or more slots follow it, every slot a pick moves. All servers has no page of its own,
+ * so its menu ends in the way to every server. The row the slots are on has the
  * violet dot and takes no press. After a failed Test that row's Ping cell is the Test's for its minute, with its reason under the
  * server's name. The pick, while it holds, is a chip on its row's foot, whose × is Clear. */
-function SwitchMenu({ open, owner, slots, servers, sources, pick, clearing, result, now, onPick, onClear }: {
-  open: boolean; owner: Owner; slots: readonly SlotView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]
-  pick: Preferred | null; clearing: boolean; result: ProbeResult | null; now: number; onPick: (server: LineageId) => void; onClear: (pick: Preferred) => void
+function SwitchMenu({ open, owner, slots, ruleLists, servers, sources, pick, clearing, result, now, align, factSide, onPick, onClear, onClose }: {
+  open: boolean; owner: Owner; slots: readonly SlotView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]
+  pick: Preferred | null; clearing: boolean; result: ProbeResult | null; now: number; align?: "start" | "end"; factSide?: "left" | "right"; onPick: (server: LineageId) => void; onClear: (pick: Preferred) => void; onClose: () => void
 }) {
   const [search, setSearch] = useState("")
   const cards = useOptionCards()
-  const followers = followersOf(owner.exit, slots)
+  const usages = ownerUsages(owner.exit, slots).map((usage) => ({ usage, route: usageRoute(usage) }))
+  const followers = slotNames(usages.map((u) => u.usage))
   /* The violet mark says what the runtime reports in use. A row is kept, and the pick's chip stands on it, on what the boxes draw,
    * a last known server included. */
-  const inUse = new Set(followers.flatMap((s) => (s.appliedServer ? [s.appliedServer] : [])))
-  const drawn = new Set(followers.flatMap((s) => drawnServer(s) ?? []))
+  const inUse = new Set(usages.flatMap(({ route }) => route.appliedServer ?? []))
+  const drawn = new Set(usages.flatMap(({ route }) => drawnServer(route) ?? []))
   const pool = owner.view.order.flatMap((id) => servers.get(id) ?? [])
   const sourceName = (s: ServerView) => sources.find((x) => x.id === s.source)?.name ?? "Removed"
-  const on = (id: LineageId) => followers.filter((s) => s.appliedServer === id).map((s) => s.name).join(", ")
+  const on = (id: LineageId) => usages.filter(({ route }) => route.appliedServer === id).map(({ usage }) => usageName(usage, ruleLists)).join(", ")
   /* The chip goes with its pick, run out or cleared from anywhere, and its card with it, so the pick made again opens none. */
   const chipped = pool.some((s) => drawn.has(s.id) && pick?.server === s.id) ? pick : null
   const chipCard = cards.held("pick")
   if (chipCard.open && !chipped) chipCard.onOpenChange(false)
   return (
-    <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards}>
+    <MenuFrame open={open} search={search} setSearch={setSearch} searchPlaceholder="Search servers"
+      header={<div className="text-muted-foreground border-border/50 flex items-center justify-between border-b px-3.5 py-2 text-xs font-medium"><span>Switch active server</span></div>}
+      cards={cards} align={align} factSide={factSide}
+      footer={owner.exit.kind === "all" && (
+        <Button asChild variant="ghost" size="sm" className="text-foreground/80 hover:text-foreground w-full justify-between font-normal">
+          <Link to="/servers" aria-label="View servers" onClick={onClose}><span>View all {pool.length} servers</span><ArrowRightIcon className="text-muted-foreground size-3.5" aria-hidden /></Link>
+        </Button>
+      )}>
       <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>
-      <CommandGroup heading={<Head title={<><span className="text-foreground">{owner.view.name}</span>{followers.length > 1 && ` · ${listed(followers.map((s) => s.name))}`}</>} />}>
+      <CommandGroup heading={<Head title={<><span className="text-foreground">{owner.view.name}</span>{followers.length > 1 ? ` · ${listed(followers)}` : ` · ${pool.length}`}</>} />}>
         {pool.map((s) => {
           const row = switchRow(s.id, { inUse: drawn, clearing })
           const held = chipped?.server === s.id ? chipped : null
           const failure = result?.lineage === s.id ? testWords(result) : null
           const answer = failure && result && <span className="flex justify-end"><TestAnswer result={result} carded={false} /></span>
-          const mark = inUse.has(s.id) ? <CarryingMark label={`In use: ${on(s.id)}`} /> : null
+          const carrying = inUse.has(s.id)
+          const badge = carrying ? (
+            <span className="bg-brand/15 text-brand ml-1.5 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium">
+              <CarryingMark label={`In use: ${on(s.id)}`} />
+              <span>Current</span>
+            </span>
+          ) : null
           return (
-            <ServerOption key={s.id} server={s} source={sourceName(s)} mark={mark} under={failure && <Quiet>{failure.reason}</Quiet>} disabled={row !== "open"} className={cn(row === "kept" && KEPT)} onSelect={() => onPick(s.id)}
+            <ServerOption key={s.id} server={s} source={sourceName(s)} badge={badge} under={failure && <Quiet>{failure.reason}</Quiet>} disabled={row !== "open"} className={cn(row === "kept" ? KEPT : "data-selected:bg-muted/55")} onSelect={() => onPick(s.id)}
               foot={held && <PickChip pick={held} server={s} now={now} clearing={clearing} onClear={() => onClear(held)} card={chipCard} highlight={cards.setHighlighted} />}>
               {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
               <ServerStats server={s} now={now} hover={cards.held(`server:${s.id}`)} answer={answer} />

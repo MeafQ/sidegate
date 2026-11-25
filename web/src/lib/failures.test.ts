@@ -2,7 +2,7 @@ process.env.TZ = "Asia/Tokyo"
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { barsOf, failedAt, stabilityOf } from "./failures.ts"
+import { barsOf, failedAt, MARKS_NAMED, STARTING_FACTOR, stabilityOf } from "./failures.ts"
 import type { ServerView } from "./schema.ts"
 
 const [MIN, HOUR, DAY] = [60_000, 3_600_000, 86_400_000]
@@ -26,7 +26,7 @@ describe("a server's stability", () => {
   test("starts where every server starts, two of four, for one the daemon knows nothing of or has no record of", () => {
     assert.equal(of({ factor: 1.25, checkedAt: null }).bars, 2)
     assert.deepEqual(stabilityOf(null, NOW), {
-      bars: 2, lines: [{ name: "Failures", value: "—", heard: "Not checked yet" }, { name: "Seen working", value: "—", heard: "" }], heard: "Stability 2 of 4. Not checked yet.",
+      confidence: "none", bars: 2, lines: [{ name: "Failures", value: "—", heard: "Stability not checked yet" }, { name: "Seen working", value: "—", heard: "" }], heard: "Stability not checked yet.",
     })
   })
   test("its card is the week's failures, the time seen working and the last failure, as names and values, before the week too", () => {
@@ -47,7 +47,7 @@ describe("a server's stability", () => {
   })
   test("a screen reader hears its level and its card, with no unit against a number", () => {
     assert.equal(of({ factor: 1.1, seenWorking7dMs: 2 * DAY }).heard, "Stability 3 of 4. No failure in the last 7 days. Seen working 2 days.")
-    assert.equal(of({ factor: 3, checkedAt: ago(8 * DAY) }).heard, "Stability 0 of 4. Not checked in the last 7 days.")
+    assert.equal(of({ factor: 3, checkedAt: ago(8 * DAY) }).heard, "Stability not checked in the last 7 days.")
     assert.equal(of({ seenWorking7dMs: 0 }).heard, "Stability 4 of 4. No failure in the last 7 days. Not seen working in the last 7 days.")
     assert.equal(of({ incidents7d: 2, seenWorking7dMs: null, lastFailureAt: THURSDAY }).heard, "Stability 4 of 4. 2 failures in the last 7 days. Time seen working not known. Last failure Thu 14:10.")
   })
@@ -59,5 +59,41 @@ describe("a server's stability", () => {
     assert.equal(failedAt("2026-11-02T12:15:00Z", NOW), "Nov 2, 21:15")
     assert.equal(failedAt("2025-11-13T03:00:00Z", NOW), "Nov 13, 12:00", "12 months back to the minute keeps no year")
     assert.equal(failedAt("2025-11-12T03:00:00Z", NOW), "Nov 12, 2025, 12:00")
+  })
+})
+
+describe("how much stands behind a server's bars", () => {
+  const START = { factor: STARTING_FACTOR, incidents7d: 0 } as const
+  test("nothing, never checked or not in the week, whatever its factor, with its last failure kept", () => {
+    assert.equal(stabilityOf(null, NOW).confidence, "none")
+    for (const factor of [1, STARTING_FACTOR, 3]) {
+      assert.equal(of({ factor, checkedAt: null }).confidence, "none")
+      assert.equal(of({ factor, checkedAt: ago(7 * DAY) }).confidence, "none", "a week to the minute")
+      assert.notEqual(of({ factor, checkedAt: ago(7 * DAY - MIN) }).confidence, "none")
+    }
+    assert.equal(of({ checkedAt: null }).heard, "Stability not checked yet.")
+    assert.equal(of({ checkedAt: null, lastFailureAt: THURSDAY }).heard, "Stability not checked yet. Last failure Thu 14:10.")
+    assert.equal(of({ checkedAt: ago(7 * DAY), lastFailureAt: "2026-11-02T12:15:00Z" }).heard, "Stability not checked in the last 7 days. Last failure Nov 2, 21:15.")
+  })
+  test("a little, at the bars every server starts with, no failure in the week and seen working under six hours or for no time known", () => {
+    for (const seenWorking7dMs of [null, 0, MIN, 6 * HOUR - 1]) assert.equal(of({ ...START, seenWorking7dMs }).confidence, "low", String(seenWorking7dMs))
+    assert.equal(of({ ...START, seenWorking7dMs: 6 * HOUR }).confidence, "measured", "six hours is enough")
+    assert.equal(of({ ...START, incidents7d: 1, seenWorking7dMs: 0 }).confidence, "measured", "a failure is something to go by")
+    assert.equal(of({ ...START, factor: 1.1, seenWorking7dMs: 0 }).confidence, "measured", "past where it started")
+    assert.equal(of({ ...START, factor: 1.3, seenWorking7dMs: 0 }).confidence, "measured")
+  })
+  test("is pinned to the factor the daemon starts every server at, two bars of four", () => {
+    assert.equal(STARTING_FACTOR, 1.25)
+    assert.equal(barsOf(STARTING_FACTOR), 2)
+  })
+  test("limited history is heard once, with its last failure from before the week, and isn't a line of its card's rows", () => {
+    assert.equal(of({ ...START, seenWorking7dMs: 2 * HOUR }).heard, "Limited history. No failure in the last 7 days. Seen working 2 hours.")
+    assert.equal(of({ ...START, seenWorking7dMs: 0 }).heard, "Limited history. No failure in the last 7 days. Not seen working in the last 7 days.")
+    assert.equal(of({ ...START, seenWorking7dMs: null, lastFailureAt: "2026-11-02T12:15:00Z" }).heard, "Limited history. No failure in the last 7 days. Time seen working not known. Last failure Nov 2, 21:15.")
+    assert.deepEqual(words({ ...START, seenWorking7dMs: 2 * HOUR }), ["Failures 0", "Seen working 2h"])
+    assert.deepEqual(words({ ...START, seenWorking7dMs: null, lastFailureAt: "2026-11-02T12:15:00Z" }), ["Failures 0", "Seen working —", "Last failure Nov 2, 21:15"])
+  })
+  test("the header names each mark", () => {
+    assert.deepEqual(MARKS_NAMED.map(({ mark, name }) => `${mark.confidence} ${mark.bars} ${name}`), ["measured 4 High", "measured 2 Moderate", "measured 0 Low", "low 2 Limited history", "none 2 Not checked"])
   })
 })

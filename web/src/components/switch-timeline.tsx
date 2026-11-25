@@ -10,9 +10,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
 import { REASON_WORDS, REPLACED_WORDS, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
-import type { LineageId, ReplacedEvent, ServerView, Selection, SlotView, SourceView, SwitchEvent, SwitchReason, Verdict } from "@/lib/schema"
+import type { LineageId, ReplacedEvent, RuleListView, ServerView, Selection, SlotView, SourceView, SwitchEvent, SwitchReason, Verdict } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
-import { downWords, listed } from "@/lib/slots"
+import { downWords, listed, usageName } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 const REASON_MARK: Record<SwitchReason, Mark> = {
@@ -201,10 +201,19 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
   )
 }
 
+/** What a switch moved, by name: a rule, as its slot and its list, or every slot that has a route on what moved. */
+function movedWords({ owner, slots: moved }: SwitchEvent, slots: readonly Pick<SlotView, "id" | "name" | "rules">[], ruleLists: readonly RuleListView[]): string {
+  if (owner.kind !== "rule") return listed(slots.filter((s) => moved.includes(s.id)).map((s) => s.name))
+  const slot = slots.find((s) => s.id === owner.slot)
+  if (!slot) return ""
+  const rule = slot.rules.find((r) => r.id === owner.rule)
+  return rule ? usageName({ slot, rule }, ruleLists) : `${slot.name} (Removed rule)`
+}
+
 type Entry = { at: number; key: string } & ({ event: SwitchEvent } | { replaced: ReplacedEvent })
 
 /** Switches and replaced servers newest first. A switch has its reason, from and to, and the evidence behind it on demand. */
-export function SwitchTimeline({ events, replaced = [], names, slots, limit }: { events: SwitchEvent[]; replaced?: ReplacedEvent[]; names: Names; slots?: Pick<SlotView, "id" | "name">[]; limit?: number }) {
+export function SwitchTimeline({ events, replaced = [], names, slots, ruleLists, limit }: { events: SwitchEvent[]; replaced?: ReplacedEvent[]; names: Names; slots: readonly SlotView[]; ruleLists: readonly RuleListView[]; limit?: number }) {
   const entries: Entry[] = [
     ...events.map((event) => ({ at: Date.parse(event.requestedAt), key: event.id, event })),
     ...replaced.map((r) => ({ at: Date.parse(r.at), key: `${r.server}/${r.at}`, replaced: r })),
@@ -215,7 +224,7 @@ export function SwitchTimeline({ events, replaced = [], names, slots, limit }: {
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col">
         {visible.map((e, i) => "event" in e
-          ? <Row key={e.key} event={e.event} names={names} moved={listed((slots ?? []).filter((s) => e.event.slots.includes(s.id)).map((s) => s.name))} last={i === visible.length - 1} />
+          ? <Row key={e.key} event={e.event} names={names} moved={movedWords(e.event, slots, ruleLists)} last={i === visible.length - 1} />
           : <ReplacedRow key={e.key} event={e.replaced} names={names} last={i === visible.length - 1} />)}
       </ol>
       {shown < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setShown(entries.length)}>Show all {entries.length}</Button>}

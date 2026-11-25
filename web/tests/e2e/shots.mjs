@@ -526,7 +526,7 @@ try {
       await page.locator("[data-radix-popper-content-wrapper]").getByText("12h", { exact: true }).waitFor()
       await shoot(page, "stability-table-card", `${width}-${theme}`, viewport)
       await page.locator("thead").getByRole("button", { name: "Stability", exact: true }).focus()
-      await page.locator("[data-radix-popper-content-wrapper]").getByText("Starting level", { exact: true }).waitFor()
+      await page.locator("[data-radix-popper-content-wrapper]").getByText("Moderate", { exact: true }).waitFor()
       await shoot(page, "stability-header-card", `${width}-${theme}`, viewport)
       await page.goto(daemon.url)
       await page.getByRole("combobox", { name: "Exit of EU" }).click()

@@ -106,7 +106,7 @@ function settledTop(list: Element, toast: HTMLElement): number {
 }
 
 /** The page's toaster. While any toast is shown the page's scrolling content has room under it as tall as the toasts, so all of
- * it can be scrolled clear of them, and when a toast appears the control any shown toast reports on is scrolled clear if it would
+ * it can be scrolled clear of them, and a sheet's last line has it too (`--toast-cover`), and when a toast appears the control any shown toast reports on is scrolled clear if it would
  * stand under them. A control names itself for this with `data-control`, its ControlKeys parted by spaces. */
 export function Toasts() {
   const host = useRef<HTMLDivElement>(null)
@@ -125,6 +125,7 @@ export function Toasts() {
       if (!scroller) return
       const top = list && toasts.length > 0 ? Math.min(...toasts.map((t) => settledTop(list, t))) : null
       const bottom = scroller.getBoundingClientRect().bottom
+      document.documentElement.style.setProperty("--toast-cover", `${top === null ? 0 : Math.max(0, window.innerHeight - top) + CLEAR}px`)
       scroller.style.setProperty("--toast-room", `${top === null ? 0 : Math.max(0, bottom - top) + CLEAR}px`)
       for (const gone of [...checked]) if (!gone.isConnected) checked.delete(gone)
       const appeared = toasts.filter((t) => t.dataset.mounted === "true" && !checked.has(t))
@@ -151,6 +152,7 @@ export function Toasts() {
       cancelAnimationFrame(asked.frame)
       observer.disconnect()
       window.removeEventListener("resize", measure)
+      document.documentElement.style.removeProperty("--toast-cover")
       document.querySelector<HTMLElement>("[data-scroller]")?.style.removeProperty("--toast-room")
     }
   }, [])

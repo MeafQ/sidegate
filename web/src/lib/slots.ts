@@ -1,6 +1,7 @@
-import { rate, RATING_WORDS, type Rating } from "./health.ts"
-import type { ClientTrouble, DownReason, Exit, GroupView, LineageId, Preferred, ServerView, SlotView, SourceView, UnifiTrouble, VpnClients } from "./schema.ts"
-import { noServers, type Trouble } from "./troubles.ts"
+import { counted } from "./format.ts"
+import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
+import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, Preferred, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, UnifiTrouble, VpnClients } from "./schema.ts"
+import { noServers, WORSE, type Trouble } from "./troubles.ts"
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =
@@ -35,7 +36,7 @@ const DOWN_WORDS = {
   noUsableServer: "No available server",
   serverMissing: "Server missing",
   serverRefused: "Server unsupported",
-  confirmedDead: "All servers offline",
+  confirmedDead: "No server up",
   plumbingUnavailable: "Tunnel down",
   /* A switch off Direct or Block names it: the slot is back on the VPN and a server isn't ready yet. */
   noExit: "Connecting…",
@@ -47,87 +48,144 @@ export function downWords(reason: keyof typeof DOWN_WORDS): string {
 
 const STATUS_WORDS = { serving: "Serving", checking: "Checking", failed: "Failed", direct: "Direct", block: "Block" } as const satisfies Record<SlotView["status"], string>
 
-export function failedReason(slot: SlotView): string {
-  if (slot.downReason === "confirmedDead" && slot.exit.kind === "server") return "Server offline"
-  return slot.downReason ? DOWN_WORDS[slot.downReason] : "No available server"
+/** One route of a slot, its default or one of its rules: what decides where its traffic goes, and how far that has come. */
+export type Route = Pick<SlotView, "exit" | "status" | "downReason" | "server" | "appliedServer" | "leavingBy" | "pending"> & { readonly runtime: Pick<SlotView["runtime"], "phase"> }
+
+/** One of a slot's rules as a route. The slot itself is its default's. */
+export const ruleRoute = (slot: Pick<SlotView, "runtime">, rule: SlotRuleView): Route => ({ ...rule, runtime: slot.runtime })
+
+/** Every route of a slot, its default first. */
+export const routesOf = (slot: SlotView): Route[] => [slot, ...slot.rules.map((rule) => ruleRoute(slot, rule))]
+
+/** A rule as its slot's PUT sends it. */
+export const toRuleInput = ({ id, list, exit }: Pick<SlotRuleView, "list" | "exit"> & { id?: SlotRuleView["id"] | null }): SlotRuleInput => ({ ...(id && { id }), list, exit })
+
+export function failedReason(route: Pick<Route, "downReason" | "exit">): string {
+  if (route.downReason === "confirmedDead" && route.exit.kind === "server") return "Server offline"
+  return route.downReason ? DOWN_WORDS[route.downReason] : "No available server"
 }
 
-/** A slot's status dot for a screen reader: colour can't say it. */
-export const dotWords = (slot: SlotView): string => STATUS_WORDS[slot.status]
+/** A slot's default route's status, as its dot begins. */
+export const dotWords = (slot: Pick<SlotView, "status">): string => STATUS_WORDS[slot.status]
 
-/** What a slot's dot is drawn from: faint while UniFi has no client of it present; serving on a server the page has read, that
- * server's rating, so the box and the server's row never disagree; else its status's colour. */
-export type SlotDotFill = { kind: "noClient" } | { kind: "server"; rating: Rating } | { kind: "status"; status: SlotView["status"] }
+/** What a slot's dot is drawn from: faint while UniFi has no client of it present; the worst server its routes serve on, so the box
+ * and the server's row never disagree, or amber where a rule is down while the rest carries; else a status's colour. */
+export type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { kind: "status"; status: SlotView["status"] }
 
-/** A slot's dot: its fill, its words, the server's reasons with them while it serves on one not rated good, and whether it
- * pulses, while its move is pending or it is checking. */
-export function slotDot(slot: SlotView, server: ServerView | undefined): { fill: SlotDotFill; words: string; pulse: boolean } {
-  const rated = slot.status === "serving" && server ? rate(server) : null
-  const words = !rated || rated.rating === "good" ? dotWords(slot) : [dotWords(slot), RATING_WORDS[rated.rating], ...rated.why].join(" · ")
-  const fill: SlotDotFill = slot.unifi.client !== "present" ? { kind: "noClient" } : rated ? { kind: "server", rating: rated.rating } : { kind: "status", status: slot.status }
-  return { fill, words, pulse: slot.pending || slot.status === "checking" }
+/** A slot's dot: its fill, its words, and whether it pulses. Every state of a slot's routes is one row below, the first that holds, so a
+ * slot with rules is never drawn as its default alone. While it serves on a server not rated good, the server's reasons are in its
+ * words. It pulses while any route moves or is checked, whatever its row, so a move never hides what still carries. */
+export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>): { fill: SlotDotFill; words: string; pulse: boolean } {
+  if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: dotWords(slot), pulse: false }
+  const routes = routesOf(slot)
+  const rules = routes.slice(1)
+  const having = (list: readonly Route[], ...statuses: Route["status"][]) => list.filter((r) => statuses.includes(r.status)).length
+  const serving = having(routes, "serving") > 0
+  const active = having(routes, "serving", "direct", "block") > 0
+  const checking = having(routes, "checking") > 0
+  const failedRules = having(rules, "failed")
+  const pulse = checking || routes.some((r) => r.pending)
+
+  const drawn = routes.flatMap((r) => { const id = r.status === "serving" ? drawnServer(r) : null; const server = id && servers.get(id); return server ? [rate(server)] : [] })
+  const worst = drawn.reduce<{ rating: ServerRating; why: string[] } | null>((a, b) => (a === null || WORSE[b.rating] > WORSE[a.rating] ? b : a), null)
+  const status = (is: SlotView["status"]): SlotDotFill => ({ kind: "status", status: is })
+  const onServer: SlotDotFill = worst ? { kind: "rated", rating: worst.rating } : status("serving")
+  const reasons = worst === null || worst.rating === "good" ? [] : [RATING_WORDS[worst.rating], ...worst.why]
+  const said = (fill: SlotDotFill, ...words: string[]) => ({ fill, words: words.join(" · "), pulse })
+
+  if (slot.status === "failed") {
+    if (active) return said(status("failed"), "Default offline", `${counted(having(rules, "serving", "direct", "block"), "rule")} active`)
+    return checking ? said(status("failed"), "Default offline", "Checking rules") : said(status("failed"), "Failed")
+  }
+  if (failedRules > 0) return said({ kind: "rated", rating: worst?.rating === "bad" ? "bad" : "unstable" }, dotWords(slot), `${counted(failedRules, "rule")} offline`)
+  if (!serving && checking) return slot.status === "checking" ? said(status("checking"), "Checking") : said(status("checking"), dotWords(slot), "Checking rules")
+  if (slot.status === "checking") return said(onServer, "Checking default", `${counted(having(rules, "serving"), "rule")} active`, ...reasons)
+  if (serving) return said(onServer, slot.status === "serving" ? "Serving" : `Serving (${counted(having(rules, "serving"), "rule")})`, ...reasons, ...(checking ? ["Checking rules"] : []))
+  return said(status(slot.status), dotWords(slot))
 }
 
-/** A slot's tile's last line, the first of these that holds: an Exit pick out; the VPN Client disabled or deleted in UniFi, with
- * its fix; what else UniFi couldn't do for it; no VPN Client yet, being made while UniFi can make one; a press of its owner's out
- * or the daemon switching; checking servers; a failed slot whose Exit has no servers; the slot's own failure; connecting, then not connected; then
- * the server it is on, Pending while the server list is read, the failed mark once that read failed, and the dash where nothing
- * names one. A write out comes before every settled state, so its Pending is never hidden. */
-export type SlotLine =
+/** One route's line, the first of these that holds: an Exit pick out; a press of its owner's out or the daemon switching; checking
+ * servers; a failed route whose Exit has no servers; the route's own failure; then the server it is on, Pending while the server
+ * list is read, the failed mark once that read failed, and the dash where nothing names one. A write out comes before every
+ * settled state, so its Pending is never hidden. */
+export type RouteLine =
   | { kind: "picking" }
-  | { kind: "clientDisabled" }
-  | { kind: "clientDeleted" }
-  | { kind: "clientTrouble"; trouble: ClientTrouble }
-  | { kind: "creatingClient" }
-  | { kind: "noClient" }
   | { kind: "switching"; switching: Switching }
   | { kind: "checking" }
   | { kind: "ownerEmpty"; exit: OwnerExit }
   | { kind: "failed"; reason: string }
-  | { kind: "connecting" }
-  | { kind: "notConnected" }
   | { kind: "readingServer" }
   | { kind: "serverUnread"; server: LineageId }
   | { kind: "unplaced" }
   | { kind: "on"; server: ServerView; lastKnown: boolean }
 
-/** What a slot's line reads beside the slot: whether an Exit pick of it is out, the server a press of its owner is out for from
- * any of its boxes, UniFi's own trouble, the view's groups and sources, the servers by id and their list's read (`failed` once a
- * read of it failed, the last over what it shows included), the troubles of the source or group its Exit is, and whether a tunnel
- * with no handshake yet is new enough to still be connecting. */
-export type LineFacts = {
+/** What a slot's line says of its VPN Client: disabled or deleted in UniFi, with its fix; what else UniFi couldn't do for it; or none
+ * yet, being made while UniFi can make one. */
+export type ClientLine =
+  | { kind: "clientDisabled" }
+  | { kind: "clientDeleted" }
+  | { kind: "clientTrouble"; trouble: ClientTrouble }
+  | { kind: "creatingClient" }
+  | { kind: "noClient" }
+
+/** A slot's tile's last line: its default route's, but its VPN Client's after a pick out, and a tunnel that carries a route with no
+ * handshake, connecting and then not connected, in place of where its default settled. */
+export type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind: "notConnected" }
+
+/** What a route's line reads beside the route: whether an Exit pick of it is out, the server a press of its owner is out for from
+ * any of its lines, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
+ * last over what it shows included), and the troubles of the source, group or All servers its Exit is. A slot's line reads UniFi's
+ * own trouble too, and whether a tunnel with no handshake yet is new enough to still be connecting. */
+export type RouteFacts = {
   picking: boolean
   pressed: LineageId | null
-  unifiTrouble: UnifiTrouble | null
   groups: Pick<GroupView, "id" | "name" | "resolved">[]
   sources: Pick<SourceView, "id" | "name">[]
   servers: Map<ServerView["id"], ServerView>
   list: "waiting" | "failed" | "read"
   ownerTroubles: readonly Trouble[] | null
-  connecting?: boolean
 }
+export type LineFacts = RouteFacts & { unifiTrouble: UnifiTrouble | null; connecting?: boolean }
 
-export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
-  if (f.picking) return { kind: "picking" }
-  const { client, known, trouble } = slot.unifi
+/** The VPN Client's line, or null while UniFi has it present and in no trouble. */
+export function clientLine({ unifi: { client, known, trouble } }: Pick<SlotView, "unifi">, unifiTrouble: UnifiTrouble | null): ClientLine | null {
   if (client === "disabled") return { kind: "clientDisabled" }
   if (client === "deleted") return { kind: "clientDeleted" }
   if (trouble) return { kind: "clientTrouble", trouble }
-  if (client === "none") return known && !f.unifiTrouble ? { kind: "creatingClient" } : { kind: "noClient" }
-  const switching = f.pressed !== null && appliedOn(slot) !== f.pressed ? toPressed(f.pressed, f.servers) : switchingTo(slot, f.groups, f.sources, f.servers)
-  if (switching) return { kind: "switching", switching }
-  if (slot.status === "checking") return { kind: "checking" }
-  if (slot.status === "failed") {
-    const { exit } = slot
-    if ((exit.kind === "group" || exit.kind === "source") && f.ownerTroubles && noServers(f.ownerTroubles)) return { kind: "ownerEmpty", exit }
-    return { kind: "failed", reason: failedReason(slot) }
+  if (client === "none") return known && !unifiTrouble ? { kind: "creatingClient" } : { kind: "noClient" }
+  return null
+}
+
+/** Whether a slot that carries a route through a server has no handshake on its tunnel. A slot on Direct or Block alone says nothing of
+ * its own. */
+export const unestablished = (slot: SlotView): boolean => slot.unifi.known && !slot.runtime.networkEstablished && routesOf(slot).some((r) => r.status === "serving")
+
+export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
+  const line = routeLine(slot, f)
+  if (line.kind === "picking") return line
+  const client = clientLine(slot, f.unifiTrouble)
+  if (client) return client
+  switch (line.kind) {
+    case "switching": case "checking": case "ownerEmpty": case "failed": return line
+    case "readingServer": case "serverUnread": case "unplaced": case "on": return unestablished(slot) ? { kind: f.connecting ? "connecting" : "notConnected" } : line
   }
-  if (known && slot.status === "serving" && !slot.runtime.networkEstablished) return f.connecting ? { kind: "connecting" } : { kind: "notConnected" }
-  const drawn = drawnServer(slot)
+}
+
+export function routeLine(route: Route, f: RouteFacts): RouteLine {
+  if (f.picking) return { kind: "picking" }
+  const switching = f.pressed !== null && appliedOn(route) !== f.pressed ? toPressed(f.pressed, f.servers) : switchingTo(route, f.groups, f.sources, f.servers)
+  if (switching) return { kind: "switching", switching }
+  if (route.status === "checking") return { kind: "checking" }
+  if (route.status === "failed") {
+    const { exit } = route
+    if (isOwner(exit) && f.ownerTroubles && noServers(f.ownerTroubles)) return { kind: "ownerEmpty", exit }
+    return { kind: "failed", reason: failedReason(route) }
+  }
+  const drawn = drawnServer(route)
   if (!drawn) return { kind: "unplaced" }
   if (f.list === "waiting") return { kind: "readingServer" }
   const server = f.servers.get(drawn)
-  if (server) return { kind: "on", server, lastKnown: lastKnown(slot) }
+  if (server) return { kind: "on", server, lastKnown: lastKnown(route) }
   return f.list === "failed" ? { kind: "serverUnread", server: drawn } : { kind: "unplaced" }
 }
 
@@ -136,31 +194,42 @@ export function exitServers(servers: Iterable<ServerView>): ServerView[] {
   return [...servers].filter((s) => s.presence !== "tombstone")
 }
 
+/** The built-in Exit's name, the same whatever the view holds. */
+export const ALL_SERVERS = "All servers"
+
 /** An Exit in words: the group's name or the server's label. While the servers are unread a server has no words: its place is
  * Pending. */
 export function exitWords(exit: Exit, groups: Pick<GroupView, "id" | "name">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>): string {
-  if (exit.kind === "direct") return "Direct"
-  if (exit.kind === "block") return "Block"
-  if (exit.kind === "group") return groups.find((g) => g.id === exit.group)?.name ?? "Removed group"
-  if (exit.kind === "source") return sources.find((x) => x.id === exit.source)?.name ?? "Removed source"
-  return servers.get(exit.server)?.label ?? "Unknown server"
+  switch (exit.kind) {
+    case "direct": return "Direct"
+    case "block": return "Block"
+    case "all": return ALL_SERVERS
+    case "group": return groups.find((g) => g.id === exit.group)?.name ?? "Removed group"
+    case "source": return sources.find((x) => x.id === exit.source)?.name ?? "Removed source"
+    case "server": return servers.get(exit.server)?.label ?? "Unknown server"
+  }
 }
 
-/** Whether `exit` lets a slot use the server `id`. A source's server the page hasn't read can't be told apart, so it counts. */
-const allows = (exit: Exit, id: ServerView["id"], groups: Pick<GroupView, "id" | "resolved">[], servers: Map<ServerView["id"], ServerView>): boolean =>
-  exit.kind === "server" ? exit.server === id
-  : exit.kind === "group" ? (groups.find((g) => g.id === exit.group)?.resolved.includes(id) ?? false)
-  : exit.kind === "source" ? (servers.get(id)?.source ?? exit.source) === exit.source
-  : false
+/** Whether `exit` lets a route use the server `id`. A source's server the page hasn't read can't be told apart, so it counts, and every
+ * server is All servers'. */
+function allows(exit: Exit, id: ServerView["id"], groups: Pick<GroupView, "id" | "resolved">[], servers: Map<ServerView["id"], ServerView>): boolean {
+  switch (exit.kind) {
+    case "server": return exit.server === id
+    case "group": return groups.find((g) => g.id === exit.group)?.resolved.includes(id) ?? false
+    case "source": return (servers.get(id)?.source ?? exit.source) === exit.source
+    case "all": return true
+    case "direct": case "block": return false
+  }
+}
 
 /** A move the daemon's view shows: the server it chose, once it chose one the Exit allows, and the sentence that says it. */
 export type Switching = { server: ServerView | null; words: string }
 
-/** What the daemon's view says a slot is switching to, or null when nothing is moving. The slot is moving while its
+/** What the daemon's view says a route is switching to, or null when nothing is moving. The route is moving while its
  * readback is pending, or while the server its box draws isn't the server its Exit has the daemon on. It names that
  * server once the daemon chose one the Exit allows, the Exit until then, and says "Switching" alone while the server that
- * names is one the page hasn't read. A checking or failed slot says its own state. */
-export function switchingTo(slot: SlotView, groups: Pick<GroupView, "id" | "name" | "resolved">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>): Switching | null {
+ * names is one the page hasn't read. A checking or failed route says its own state. */
+export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" | "resolved">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>): Switching | null {
   if (slot.status === "checking" || slot.status === "failed") return null
   const chosen = slot.server !== null && allows(slot.exit, slot.server, groups, servers) ? slot.server : null
   if (!slot.pending && drawnServer(slot) === chosen) return null
@@ -193,23 +262,47 @@ export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView,
 
 export const sameExit = (a: Exit, b: Exit): boolean => JSON.stringify(a) === JSON.stringify(b)
 
+/** An Exit that is a group, a source or All servers: an owner whose routes a press can put on one of its servers. */
+export type OwnerExit = Extract<Exit, { kind: "group" | "source" | "all" }>
 
-/** An Exit that is a group or a source: an owner whose slots a press can put on one of its servers. */
-export type OwnerExit = Extract<Exit, { kind: "group" | "source" }>
+export const isOwner = (exit: Exit): exit is OwnerExit => exit.kind === "group" || exit.kind === "source" || exit.kind === "all"
 
-/** A group or source as a press reads it: its servers in the daemon's order, and the server picked by hand and its end while the
- * pick holds on a slot of it. */
-export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView, "name" | "order" | "preferred"> }
+/** An owner as a press reads it: its servers in the daemon's order, and the server picked by hand and its end while the pick holds on
+ * a route of it. */
+export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "order" | "preferred"> }
 
-/** The owner a slot's Exit names, or null for a server, Direct, Block, or an owner gone from the view. */
-export function ownerOf(exit: Exit, groups: readonly GroupView[], sources: readonly SourceView[]): Owner | null {
-  if (exit.kind === "group") { const view = groups.find((g) => g.id === exit.group); return view ? { exit, view } : null }
-  if (exit.kind === "source") { const view = sources.find((x) => x.id === exit.source); return view ? { exit, view } : null }
-  return null
+/** The owner a route's Exit names, or null for a server, Direct, Block, or an owner gone from the view. */
+export function ownerOf(exit: Exit, { groups, sources, builtIns }: { groups: readonly GroupView[]; sources: readonly SourceView[]; builtIns: readonly BuiltInExitView[] }): Owner | null {
+  switch (exit.kind) {
+    case "group": { const view = groups.find((g) => g.id === exit.group); return view ? { exit, view } : null }
+    case "source": { const view = sources.find((x) => x.id === exit.source); return view ? { exit, view } : null }
+    case "all": { const view = builtIns.find((b) => b.id === "all"); return view ? { exit, view } : null }
+    case "server": case "direct": case "block": return null
+  }
 }
 
-/** The slots whose Exit is `owner`, in the board's order, whether serving, landing or closed: every slot a press moves. */
-export const followersOf = (owner: OwnerExit, slots: readonly SlotView[]): SlotView[] => onBoard(slots).filter((s) => sameExit(s.exit, owner))
+/** One route that takes an owner: a slot's default, or the rule it names. */
+export type OwnerUsage = { slot: SlotView; rule?: SlotRuleView }
+
+/** The routes whose Exit is `owner`, in the board's order, a slot's default before its rules, whether serving, landing or closed:
+ * every route a press moves. */
+export const ownerUsages = (owner: OwnerExit, slots: readonly SlotView[]): OwnerUsage[] => onBoard(slots).flatMap((slot) => [
+  ...(sameExit(slot.exit, owner) ? [{ slot }] : []),
+  ...slot.rules.flatMap((rule) => (sameExit(rule.exit, owner) ? [{ slot, rule }] : [])),
+])
+
+/** A usage as a route. */
+export const usageRoute = ({ slot, rule }: OwnerUsage): Route => (rule ? ruleRoute(slot, rule) : slot)
+
+/** A rule list's name, or what stands for one the view no longer has. */
+export const listName = (id: RuleListId, lists: readonly { readonly id: RuleListId; readonly name: string }[]): string => lists.find((l) => l.id === id)?.name ?? "Removed list"
+
+/** A usage by name: its slot's, and a rule's list after it, "Apple TV (US streaming)". */
+export const usageName = ({ slot, rule }: { slot: Pick<SlotView, "name">; rule?: Pick<SlotRuleView, "list"> }, lists: readonly { readonly id: RuleListId; readonly name: string }[]): string =>
+  (rule ? `${slot.name} (${listName(rule.list, lists)})` : slot.name)
+
+/** The slots some routes are of, each once, by name in the routes' order. */
+export const slotNames = (usages: readonly { slot: Pick<SlotView, "name"> }[]): string[] => [...new Set(usages.map((u) => u.slot.name))]
 
 /** "EU", "EU and Home", "EU, Home and Lab". */
 export const listed = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
@@ -219,23 +312,22 @@ export const listed = (names: readonly string[]): string => (names.length < 2 ? 
 export const heldPick = (preferred: Preferred | null, now: number): Preferred | null =>
   preferred !== null && Date.parse(preferred.endsAt) > now ? preferred : null
 
-/** Whether a slot's box draws its server from the daemon's word alone: the runtime's last pass could vouch for no server, and
- * no move is pending, so the slot is where its last landing showed it. */
-export const lastKnown = (slot: SlotView): boolean => slot.appliedServer === null && slot.runtime.phase === "unknown" && !slot.pending
+/** Whether a route's line draws its server from the daemon's word alone: the runtime's last pass could vouch for no server, and
+ * no move is pending, so the route is where its last landing showed it. */
+export const lastKnown = (slot: Route): boolean => slot.appliedServer === null && slot.runtime.phase === "unknown" && !slot.pending
 
-/** The server a slot's box draws it on: the one the runtime reports, or its last known one. Go's `SlotView.drawnServer` is the
- * same. */
-export const drawnServer = (slot: SlotView): LineageId | null => slot.appliedServer ?? (lastKnown(slot) ? slot.server : null)
+/** The server a route's line draws it on: the one the runtime reports, or its last known one. Go's `drawnRoute.on` is the same. */
+export const drawnServer = (slot: Route): LineageId | null => slot.appliedServer ?? (lastKnown(slot) ? slot.server : null)
 
-/** The server a slot's box draws as applied: the one it draws while the slot serves, its move no longer pending, and that
- * server is the one the daemon has it on. Go's `SlotView.appliedOn` is the same. */
-export const appliedOn = (slot: SlotView): LineageId | null => {
+/** The server a route's line draws as applied: the one it draws while the route serves, its move no longer pending, and that
+ * server is the one the daemon has it on. Go's `drawnRoute.appliedOn` is the same. */
+export const appliedOn = (slot: Route): LineageId | null => {
   const drawn = drawnServer(slot)
   return slot.status === "serving" && !slot.pending && drawn !== null && drawn === slot.server ? drawn : null
 }
 
-/** Whether a slot is on its owner's pick: applied on the picked server, as its box draws it, and not still landing there. */
-export const onPick = (slot: SlotView, pick: Preferred | null): boolean => pick !== null && appliedOn(slot) === pick.server
+/** Whether a route is on its owner's pick: applied on the picked server, as its line draws it, and not still landing there. */
+export const onPick = (slot: Route, pick: Preferred | null): boolean => pick !== null && appliedOn(slot) === pick.server
 
 /** What a server's row in the menu of an owner's servers does with a press. `open` takes it. `kept`, a server the slots are on,
  * takes none at full strength, and holds Clear when it is the pick. While Clear is out the kept row stays, and every other

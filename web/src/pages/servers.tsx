@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { ClipboardPasteIcon, CheckIcon, FlagIcon, ListFilterIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon, SquareCheckIcon, XIcon, type LucideIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ClipboardPasteIcon, CheckIcon, FlagIcon, InfoIcon, ListChecksIcon, ListFilterIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -15,7 +15,7 @@ import { countryDrawing } from "@/components/flag"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type Busy, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, Loaded, NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
-import { CarryingMark, GroupDot, STABILITY_HEADER, StabilityBars, StabilityCell } from "@/components/server"
+import { CarryingMark, GroupDot, STABILITY_TABLE_HEADER, StabilityCell } from "@/components/server"
 import { ServerDetails, ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
 import { NotFound } from "@/components/slot-board"
@@ -33,6 +33,7 @@ import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import { useNow } from "@/lib/clock"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { Protocol, type Box as BoxCondition, type Exit, type GroupView, type Members, type ServerView, type SlotView, type SourceId, type SourceView, type View } from "@/lib/schema"
+import { exitWords, routesOf, usageName } from "@/lib/slots"
 import { groupState } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -53,23 +54,22 @@ function GroupHeader({ group, name, servers, onDelete, deleteWaits }: { group: G
   )
 }
 
-/** Whether a slot's Exit is this source or group. */
+/** Whether an Exit is this source or group. */
 const isExit = (row: Exitable, exit: Exit) =>
   row.kind === "source" ? exit.kind === "source" && exit.source === row.source.id : exit.kind === "group" && exit.group === row.group.id
 
-/** The servers slots are on right now through this source or group. */
-const inUseThrough = (row: Exitable, slots: SlotView[]) => new Set(slots.flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
+/** The servers routes are on right now through this source or group. */
+const inUseThrough = (row: Exitable, slots: SlotView[]) => new Set(slots.flatMap(routesOf).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
-/** Which slots a server carries, and through what. Group or source membership alone isn't use. On `here`'s own tab, a slot whose
- * Exit is `here` needs no "via". */
+/** Which routes a server carries, and through what: a slot by its name, and a rule by its slot's and its list's. Group or source
+ * membership alone isn't use. On `here`'s own tab, a route whose Exit is `here` needs no "via". */
 function carrying(server: ServerView, slots: SlotView[], view: View, here?: Exitable): string[] {
-  return slots.flatMap((slot) => {
-    if (slot.exit.kind === "server") return slot.exit.server === server.id ? [slot.name] : []
-    if (slot.appliedServer !== server.id) return []
-    const { exit } = slot
-    if (here && isExit(here, exit)) return [slot.name]
-    const via = exit.kind === "group" ? view.groups.find((g) => g.id === exit.group)?.name : exit.kind === "source" ? view.sources.find((s) => s.id === exit.source)?.name : undefined
-    return via ? [`${slot.name} via ${via}`] : [slot.name]
+  return slots.flatMap((slot) => [slot, ...slot.rules.map((rule) => ({ ...rule, name: usageName({ slot, rule }, view.ruleLists) }))]).flatMap(({ exit, appliedServer, name }) => {
+    if (exit.kind === "server") return exit.server === server.id ? [name] : []
+    if (appliedServer !== server.id) return []
+    const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
+    if (gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit))) return [name]
+    return [`${name} via ${exitWords(exit, view.groups, view.sources, new Map())}`]
   })
 }
 
@@ -140,8 +140,9 @@ type Filters =
  * and only a group's has boxes. */
 type Shape = { ofSource: boolean; ofGroup: boolean }
 
-/** A row outside the group, but for its box: its words muted, as readable as any muted word, its flag and dot as they are. */
-const OUTSIDE = "text-muted-foreground"
+/** Text cells (and Stability bars via currentColor) muted on rows outside a group; status/country glyphs step back gently. */
+const OUTSIDE_TEXT_CELLS: ReadonlySet<ColumnKey> = new Set(["name", "source", "protocol", "ping", "stability", "inUse"])
+const OUTSIDE_GLYPH_CELLS: ReadonlySet<ColumnKey> = new Set(["status", "country"])
 /** A group's boxes: whether each server's row stands dimmed, whether it is ticked, whether its box is busy, and the click that
  * ticks or unticks it. */
 type Box = { dimmed: (s: ServerView) => boolean; isTicked: (s: ServerView) => boolean; busy: (s: ServerView) => Busy | undefined; tick: (s: ServerView) => void; control: (s: ServerView) => string }
@@ -266,7 +267,7 @@ type Column = {
   filters?: Facet[]
   /** The class that hides it below its width. */
   hide?: string
-  compact?: { icon?: LucideIcon }
+  compact?: { icon?: LucideIcon; showFilterGlyph?: boolean }
   /** Set on the header. Name's is auto: it takes what the others leave, and truncates, so Ping and Stability stay in sight on a phone. */
   width: string
   head?: string
@@ -282,7 +283,7 @@ const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wo
 /** A server's box, ticked as the stock checkbox is while the server is ticked in the group. */
 function BoxMark({ ticked }: { ticked: boolean }) {
   return (
-    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", ticked ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
+    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", ticked ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/55 hover:border-muted-foreground dark:bg-input/30")}>
       {ticked && <CheckIcon className="size-3.5" />}
     </span>
   )
@@ -293,7 +294,7 @@ function BoxMark({ ticked }: { ticked: boolean }) {
  * box's own 16px. */
 function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: ServerView; box: RowBox; tick: (s: ServerView) => void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={ticked} aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined} aria-label={`Select ${server.label}`} data-control={control} onClick={() => tick(server)}
+    <button type="button" role="checkbox" aria-checked={ticked} aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined} aria-label={`Select ${server.label}`} title="Select for Selection filter" data-control={control} onClick={() => tick(server)}
       className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50", waits === "slow" && "opacity-50")}>
       <BoxMark ticked={ticked} />
     </button>
@@ -304,7 +305,7 @@ function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: Se
 function StatusCell({ server, r }: { server: ServerView; r: Row }) {
   const { rating, why } = rate(server)
   return (
-    <span role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")} className={cn("flex", !server.health.current && "opacity-50 grayscale")}>
+    <span role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")} className={cn("flex", !server.health.current && server.health.checkedAt !== null && "opacity-50 grayscale")}>
       {draw(STATUS, rating, r, "sr-only")}
     </span>
   )
@@ -336,13 +337,18 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const held: Held = { open: wanted, onOpenChange: (on) => { if (on && !wanted) setOpening((n) => (n ?? 0) + 1); setWanted(on) } }
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {r.inUse && <CarryingMark label={`In use: ${r.uses}`} />}
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" aria-label={underHome ? server.label : undefined} className="min-w-16 truncate text-left underline-offset-4 hover:underline" onClick={() => { setWanted(false); r.open(server) }}>
           <NameWords server={server} underHome={underHome} />
         </button>
       </Tip>
+      {r.inUse && (
+        <span className="bg-brand/15 text-brand inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium">
+          <CarryingMark label={`In use: ${r.uses.split("\n").join(", ")}`} />
+          <span>Current</span>
+        </span>
+      )}
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
       {words.length > 0 && (
         <Quiet className="min-w-0 shrink-[100] truncate [&>*+*]:ml-2">
@@ -354,7 +360,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
 }
 
 /** Ping's p95, and its header's "p50 / p95", show from where its column widens. */
-const PING_WIDE = "@max-[49.5rem]/main:hidden"
+const PING_WIDE = "@max-[50rem]/main:hidden"
 
 /** "25 / 35 ms", and the typical ping alone on a phone, against the column's right edge. A ping over a day old is muted, and its
  * card says how old. */
@@ -367,29 +373,42 @@ function PingCell({ health }: { health: ServerView["health"] }) {
 }
 
 
+/** Summarizes multiple consumers as "First consumer +N" with the full list in a Fact card (and sr-only text for screen readers). */
+function InUseCell({ uses }: { uses: string }) {
+  if (!uses) return <Quiet>—</Quiet>
+  const items = uses.split("\n")
+  if (items.length === 1) return <span className="block truncate" title={items[0]}>{items[0]}</span>
+  return (
+    <Fact lines={items.map((u) => ({ words: u }))} label={items.join(", ")} side="left" className="-my-1.5 min-w-0 max-w-full flex-row items-center gap-1.5">
+      <span className="truncate">{items[0]}<span className="sr-only">, {items.slice(1).join(", ")}</span></span>
+      <span aria-hidden className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums">+{items.length - 1}</span>
+    </Fact>
+  )
+}
+
 const COLUMNS: Column[] = [
   /* Like the dot's header, its button is pulled back over its own inset, so the icon's centre is the box's, 16px in. */
-  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-0.5",
+  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: ListChecksIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-0.5",
     cell: "overflow-visible pl-2 pr-1", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
   /* The header's button is pulled back over its own inset, so its icon's centre is the dot's, 12px in. */
   { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-1.5", cell: "pl-2 pr-1",
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7", head: "px-1", cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon, showFilterGlyph: true }, width: "w-9", head: "px-0 [&_button]:px-0.5", cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28",
+  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[48rem]/main:hidden", width: "w-20",
     render: (s, r) => draw(SOURCE, s.source, r) },
-  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[60.5rem]/main:hidden", width: "w-36",
+  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[60.5rem]/main:hidden", width: "w-28",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
-  { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-28 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
+  { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-28 @max-[50rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. */
-  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-24 @max-[51.5rem]/main:w-16", head: "text-right",
+  { key: "stability", label: "Stability", about: STABILITY_TABLE_HEADER, width: "w-[5.5rem] @max-[51.5rem]/main:w-16", head: "text-right",
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
-  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36",
-    render: (_, r) => r.uses || <Quiet>—</Quiet> },
-  { key: "test", label: "Test", hide: "@max-[29.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "inUse", label: "In use", hide: "@max-[43rem]/main:hidden", width: "w-44", head: "pl-4", cell: "pl-4",
+    render: (_, r) => <InUseCell uses={r.uses} /> },
+  { key: "test", label: "Test", hide: "@max-[30.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]
 const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
 
@@ -411,9 +430,14 @@ function HeadingRow({ columns, children }: { columns: Column[]; children: ReactN
  * which keeps its place and takes no click. */
 function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   const filtered = fields === null ? (col.filters?.length ?? 0) > 0 : fields.length > 0
-  if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} />}</>
+  if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} showFilterGlyph={col.compact.showFilterGlyph} />}</>
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
-  if (col.about) return <Fact lines={col.about} label={col.label} side="left" className="ml-auto w-fit justify-center">{col.label}</Fact>
+  if (col.about) return (
+    <Fact lines={col.about} label={col.label} side="top" align="end" contentClassName="gap-0.5 px-2.5 py-1.5 md:max-w-[38rem]" className="ml-auto w-fit flex-row items-center justify-end gap-1">
+      <InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[51.5rem]/main:hidden" />
+      <span>{col.label}</span>
+    </Fact>
+  )
   return <>{col.label}{col.detail && <span className={PING_WIDE}> {col.detail}</span>}</>
 }
 
@@ -438,7 +462,7 @@ function ServerTable({ columns, header, line, foot, children }: { columns: Colum
 }
 
 /** Rows on their way: each keeps the places of the row it becomes, a faint dot, the flag, the name, a spinner where Ping's number
- * will stand and unlit bars. */
+ * will stand and a skeleton for the bars. */
 function PendingRows({ columns, count = 3 }: { columns: Column[]; count?: number }) {
   const place: Partial<Record<ColumnKey, ReactNode>> = {
     status: <span className="flex"><RatingMark rating="none" /></span>,
@@ -447,7 +471,7 @@ function PendingRows({ columns, count = 3 }: { columns: Column[]; count?: number
     source: <Skeleton className="h-2 w-12 rounded-full" />,
     protocol: <Skeleton className="h-2 w-16 rounded-full" />,
     ping: <span className="flex justify-end"><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>,
-    stability: <span className="flex justify-end"><StabilityBars bars={0} /></span>,
+    stability: <span className="flex justify-end"><Skeleton className="h-2.5 w-[18px] rounded-[2px]" /></span>,
   }
   return (
     <TableBody role="rowgroup" aria-label="Loading servers…" aria-busy>
@@ -464,8 +488,8 @@ function PendingRows({ columns, count = 3 }: { columns: Column[]; count?: number
 const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", ...read }: { server: ServerView; columns: Column[] } & Omit<Row, "box"> & Partial<RowBox>) {
   const r: Row = { ...read, box: ticked === undefined ? null : { ticked, waits, dimmed, control } }
   return (
-    <TableRow className={cn(r.inUse && "bg-success/15 hover:bg-success/20")}>
-      {columns.map((col) => <TableCell key={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
+    <TableRow className={cn(r.inUse ? "bg-brand/[0.08] hover:bg-brand/[0.12]" : dimmed && "bg-muted/25 dark:bg-muted/15")}>
+      {columns.map((col) => <TableCell key={col.key} className={cn("truncate", col.cell, col.hide, dimmed && OUTSIDE_TEXT_CELLS.has(col.key) && "text-muted-foreground", dimmed && OUTSIDE_GLYPH_CELLS.has(col.key) && "opacity-70")}>{col.render(server, r)}</TableCell>)}
     </TableRow>
   )
 })
@@ -576,8 +600,11 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const unticked = filters?.kind === "rule" && filters.fields.some((f) => f.kind === "one" && f.value === "unticked")
   const folds = here?.kind === "group" && list.state === "read" && words === "" && !unticked
   const members = folds ? matched.filter((s) => !isOther(s)) : matched
-  const others = members.length === 0 ? 0 : matched.length - members.length
+  const outsideRows = folds ? matched.filter((s) => isOther(s)) : []
+  const others = members.length === 0 ? 0 : outsideRows.length
   const shown = others === 0 || showOthers ? matched : members
+  const savedMembers = folds && order.kind === "group" ? matched.filter((s) => order.saved(s)) : []
+  const unsavedRows = folds && order.kind === "group" ? matched.filter((s) => !order.saved(s)) : []
 
   const now = useNow()
   /* A tick in a group that held none shows the others still, so the rows it was one of stay where they are. */
@@ -593,7 +620,7 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const row = (server: ServerView) => {
     const busy = box?.busy(server)
     return (
-      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id)?.join(", ") ?? ""} inUse={active?.has(server.id) ?? false}
+      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id)?.join("\n") ?? ""} inUse={active?.has(server.id) ?? false}
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={setServerOpen} tick={tick} />
     )
   }
@@ -613,16 +640,20 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
           </InputGroup>
         )}
         {unheaded.length > 0 && <SkippedMark entries={unheaded} withConfig fix={skipped?.fix} />}
-        {filters && <FilterLine fields={lineFields} end={filters.end} />}
+        {filters && <FilterLine fields={lineFields} prefix={filters.kind === "rule" ? "Members match" : undefined} end={filters.end} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch onClear={search === "" ? undefined : () => setSearch("")} /> : undefined}
-        foot={others > 0 && (
-          <Button type="button" variant="ghost" size="sm" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground h-7 w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
-            {showOthers ? "Hide" : "Show"} {others} other {others === 1 ? "server" : "servers"}
-          </Button>
-        )}>
+        foot={folds && savedMembers.length === 0 && others > 0 ? (
+          <button type="button" aria-expanded={showOthers} aria-label={`${showOthers ? "Hide" : "Show"} ${others} other ${others === 1 ? "server" : "servers"}`}
+            className="text-muted-foreground hover:text-foreground flex h-7 items-center gap-1.5 text-left text-xs font-normal whitespace-nowrap"
+            onClick={() => setShowOthers((s) => !s)}>
+            {showOthers ? <ChevronDownIcon className="size-3.5 shrink-0" aria-hidden /> : <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />}
+            <span>{others} other {others === 1 ? "server" : "servers"} · outside group filters</span>
+            <span className="text-foreground/75 ml-1 text-[11px] font-medium">{showOthers ? "Hide" : "Show"}</span>
+          </button>
+        ) : undefined}>
           {list.state === "waiting" ? <PendingRows columns={columns} />
           : list.state === "failed" || shown.length === 0 ? null
           : sections ? sections.map((section) => (
@@ -637,7 +668,32 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
               </HeadingRow>
               {section.rows.map(row)}
             </TableBody>
-          )) : (
+          )) : folds && savedMembers.length > 0 ? (
+            <>
+              <TableBody>
+                <HeadingRow columns={columns}>
+                  <span className="text-foreground/85 font-medium">In group ({members.length})</span>
+                </HeadingRow>
+                {(showOthers ? savedMembers : members).map(row)}
+              </TableBody>
+              {(others > 0 || (showOthers && unsavedRows.length > 0)) && (
+                <TableBody className="border-t">
+                  {others > 0 && (
+                    <HeadingRow columns={columns}>
+                      <button type="button" aria-expanded={showOthers} aria-label={`${showOthers ? "Hide" : "Show"} ${others} other ${others === 1 ? "server" : "servers"}`}
+                        className="text-muted-foreground hover:text-foreground -mx-2 flex h-8 items-center gap-1.5 px-2 text-left font-normal whitespace-nowrap"
+                        onClick={() => setShowOthers((s) => !s)}>
+                        {showOthers ? <ChevronDownIcon className="size-3.5 shrink-0" aria-hidden /> : <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />}
+                        <span>{others} other {others === 1 ? "server" : "servers"} · outside group filters</span>
+                        <span className="text-foreground/75 ml-1 text-[11px] font-medium">{showOthers ? "Hide" : "Show"}</span>
+                      </button>
+                    </HeadingRow>
+                  )}
+                  {showOthers && unsavedRows.map(row)}
+                </TableBody>
+              )}
+            </>
+          ) : (
             <TableBody>{shown.map(row)}</TableBody>
           )}
       </ServerTable>

@@ -20,7 +20,7 @@ import { useNow } from "@/lib/clock"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
 import { useSourceUrl, useView } from "@/lib/queries"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
-import { readSourceText, type SourceText } from "@/lib/source-text"
+import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
 import { expiryOf, refusalWords, trafficOf, type REFUSAL_WORDS } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
@@ -35,14 +35,12 @@ type Remote = Extract<SourceView["origin"], { kind: "remote" }>
 /** Marks the refresh interval a subscription gets by default. */
 const DefaultMark = () => <span className="size-1.5 rounded-full bg-current" aria-hidden />
 
-/** The one field's mark, in its corner: a link for a URL, a list with the count of share links for pasted servers. Its label and
- * title say what it read. */
-function TextMark({ typed }: { typed: SourceText }) {
-  if (typed.kind !== "url" && typed.kind !== "pasted") return null
-  const label = typed.kind === "url" ? "URL" : typed.links === null ? "Pasted text" : counted(typed.links, "link")
+/** The one field's mark, in its corner: a link for a URL, a list with its count for what is pasted. Its label and title say what it
+ * read. */
+export function TextMark({ kind, label, count = null }: { kind: "url" | "pasted"; label: string; count?: number | null }) {
   return (
     <span role="img" aria-label={label} title={label} className="text-muted-foreground absolute right-2.5 bottom-2 flex items-center gap-1 text-[0.625rem] tabular-nums [&_svg]:size-3.5">
-      {typed.kind === "url" ? <LinkIcon aria-hidden /> : <><ListIcon aria-hidden />{typed.links}</>}
+      {kind === "url" ? <LinkIcon aria-hidden /> : <><ListIcon aria-hidden />{count}</>}
     </span>
   )
 }
@@ -61,10 +59,10 @@ function Fold({ label, open, disabled = false, onOpenChange, children }: { label
   )
 }
 
-type UrlCheck = { kind: "empty" } | { kind: "ok"; url: string } | { kind: "invalid"; reason: string }
+export type UrlCheck = { kind: "empty" } | { kind: "ok"; url: string } | { kind: "invalid"; reason: string }
 
 /** A source URL as typed: surrounding spaces dropped, then an https address with a host, or why not. */
-function checkUrl(text: string): UrlCheck {
+export function checkUrl(text: string): UrlCheck {
   const trimmed = text.trim()
   if (!trimmed) return { kind: "empty" }
   if (!/^https:\/\//i.test(trimmed)) return { kind: "invalid", reason: "Must start with https://" }
@@ -73,7 +71,7 @@ function checkUrl(text: string): UrlCheck {
 }
 
 /** How often a subscription is fetched, one field: zero follows the default, and paused is Off. */
-type Refresh = { seconds: number; paused: boolean }
+export type Refresh = { seconds: number; paused: boolean }
 /** What a subscription's fetching takes, in the Add dialog and in a stored source's settings alike. */
 type Fetching = { userAgent: string; refresh: Refresh }
 
@@ -82,7 +80,7 @@ const nameInUse = (view: View | undefined, name: string, self: SourceId | null) 
 
 /** The refresh interval: the provider's default marked, or else the daemon's fixed 6 h, Off for paused. Zero takes the default, so
  * its button is the one on, and choosing its button takes the default again. */
-function RefreshField({ id, value, provider, disabled, refused = null, onChange }: { id: string; value: Refresh; provider: number | null; disabled: boolean; refused?: string | null; onChange: (refresh: Refresh) => void }) {
+export function RefreshField({ id, value, provider, disabled, refused = null, onChange }: { id: string; value: Refresh; provider: number | null; disabled: boolean; refused?: string | null; onChange: (refresh: Refresh) => void }) {
   const fallback = provider ?? DEFAULT_REFRESH
   const shown = value.seconds === 0 ? fallback : value.seconds
   return (
@@ -122,14 +120,14 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
   )
 }
 
-/** The dialog a source's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
+/** The dialog a source's or a rule list's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
  * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. Its description is for a
  * screen reader. */
-function SourceDialog({ title, description, held, onClose, children }: { title: string; description: string; held: boolean; onClose: () => void; children: ReactNode }) {
+export function SettingsDialog({ title, description, held, onClose, className, children }: { title: string; description: string; held: boolean; onClose: () => void; className?: string; children: ReactNode }) {
   const stay = (e: Event) => { if (held) e.preventDefault() }
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent showCloseButton={!held} onEscapeKeyDown={stay} onInteractOutside={stay} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent showCloseButton={!held} onEscapeKeyDown={stay} onInteractOutside={stay} className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl", className)}>
         {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">Close</span></Button>}
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -211,7 +209,7 @@ type Tab = {
 }
 
 /** The stored URL carries a token, so it is a read of its own, asked only when the reader asks to see it. */
-function UrlReveal({ shown, reveal, read, disabled, onReveal }: { shown: boolean; reveal: boolean; read: ReturnType<typeof useSourceUrl>; disabled: boolean; onReveal: (on: boolean) => void }) {
+export function UrlReveal({ shown, reveal, read, disabled, onReveal }: { shown: boolean; reveal: boolean; read: Pick<ReturnType<typeof useSourceUrl>, "isError" | "isFetching" | "error" | "refetch">; disabled: boolean; onReveal: (on: boolean) => void }) {
   if (reveal && read.isError && !read.isFetching) {
     const words = failedWords(read.error)
     return (
@@ -284,7 +282,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
   }
   const f = `source-${source.id}`
   return (
-    <SourceDialog title="Settings" description={source.name} held={state === "sending"} onClose={close}>
+    <SettingsDialog title="Settings" description={source.name} held={state === "sending"} onClose={close}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           {remote && (
@@ -335,7 +333,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
           <Button disabled={!canSave} aria-busy={form.way === "save" || undefined} onClick={save}>{form.way === "save" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
         </div>
       </div>
-    </SourceDialog>
+    </SettingsDialog>
   )
 }
 
@@ -441,7 +439,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
   const f = `add-${opening}`
   return (
-    <SourceDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} onClose={() => { form.discard(); onClose() }}>
+    <SettingsDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           <Field>
@@ -450,7 +448,8 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
                 readOnly={out} aria-invalid={problem !== null || undefined}
                 aria-describedby={problem !== null ? `${f}-source-error` : unanswered ? `${f}-no-answer` : undefined}
                 onChange={(e) => form.edit({ text: e.target.value })} />
-              <TextMark typed={typed} />
+              {typed.kind === "url" ? <TextMark kind="url" label="URL" />
+                : typed.kind === "pasted" ? <TextMark kind="pasted" label={typed.links === null ? "Pasted text" : counted(typed.links, "link")} count={typed.links} /> : null}
             </InputGroup>
             {problem !== null && <FieldError id={`${f}-source-error`}>{problem}</FieldError>}
             {problem === null && unanswered && <NoAnswer id={`${f}-no-answer`} />}
@@ -477,7 +476,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
           <Button disabled={!canAdd} aria-busy={out || undefined} onClick={add}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Add</Button>
         </div>
       </div>
-    </SourceDialog>
+    </SettingsDialog>
   )
 }
 

@@ -7,7 +7,7 @@ import type { Rating } from "@/lib/health"
 import type { Tone } from "@/lib/troubles"
 import type { ServerView, SlotView } from "@/lib/schema"
 import { msFigure } from "@/lib/format"
-import { drawnServer, slotDot } from "@/lib/slots"
+import { slotDot } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /* One vocabulary for every status: muted words, a mark carrying the colour. Nothing is tinted. */
@@ -28,7 +28,7 @@ export function MarkIcon({ mark }: { mark: Mark }) {
   return <span className="inline-flex [&_svg]:size-3.5">{MARKS[mark]}</span>
 }
 
-const RATING_COLOUR = { good: "bg-success", unstable: "bg-warning", bad: "bg-destructive", none: "bg-muted-foreground/40" } as const satisfies Record<Rating, string>
+const RATING_COLOUR = { good: "bg-success", unstable: "bg-warning", bad: "bg-destructive", none: "border border-muted-foreground bg-transparent" } as const satisfies Record<Rating, string>
 
 /** One rating's dot. With a label it speaks for itself, and without one it is decoration. */
 export function RatingMark({ rating, label, className }: { rating: Rating; label?: string; className?: string }) {
@@ -38,13 +38,12 @@ export function RatingMark({ rating, label, className }: { rating: Rating; label
 
 const DOT: Record<SlotView["status"], string> = { serving: "bg-success", checking: "bg-muted-foreground/40", failed: "bg-destructive", block: "bg-muted-foreground", direct: "bg-muted-foreground" }
 
-/** A slot's state as one dot. Colour alone can't say it, so its words are its label. Serving, it is the dot of the server its box
- * draws. */
+/** A slot's state as one dot. Colour alone can't say it, so its words are its label. Serving, it is the dot of the worst server its
+ * routes are drawn on. */
 export function SlotDot({ slot, servers }: { slot: SlotView; servers: Map<ServerView["id"], ServerView> }) {
-  const drawn = drawnServer(slot)
-  const { fill, words, pulse } = slotDot(slot, drawn ? servers.get(drawn) : undefined)
+  const { fill, words, pulse } = slotDot(slot, servers)
   const pulsing = pulse ? "motion-safe:animate-pulse" : undefined
-  if (fill.kind === "server") return <RatingMark rating={fill.rating} label={words} className={pulsing} />
+  if (fill.kind === "rated") return <RatingMark rating={fill.rating} label={words} className={pulsing} />
   const colour = fill.kind === "noClient" ? "bg-muted-foreground/40" : DOT[fill.status]
   return <span role="img" aria-label={words} title={words} className={cn("size-2 shrink-0 rounded-full", colour, pulsing)} />
 }
@@ -57,12 +56,12 @@ export function Quiet({ children, className, title, "aria-label": label }: { chi
   return <span className={cn("text-muted-foreground", className)} title={title} aria-label={label}>{children}</span>
 }
 
-/** A trouble's colour, in the heading and the list alike. */
 /** "25 / 35 ms" as a column draws it, with the p95 in `p95ClassName` so a narrow column can hide it. */
 export function PingFigures({ p50, p95, p95ClassName }: { p50: number; p95: number; p95ClassName?: string }) {
   return <>{msFigure(p50)}<span className={p95ClassName}> / {msFigure(p95)}</span> ms</>
 }
 
+/** A trouble's colour, in the heading and the list alike. */
 export const TONE_TEXT = { warn: "text-warning", bad: "text-destructive" } as const satisfies Record<Tone, string>
 
 /** A trouble's words in its colour, with no mark beside them. */

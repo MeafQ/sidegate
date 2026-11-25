@@ -34,8 +34,9 @@ export const busy = async (locator) => (await locator.getAttribute("aria-disable
 
 export const anyPress = () => daemon.log().filter((r) => r.method === "POST" && r.path.includes("/preferred/"))
 
-/** The toast that says `server`'s check `words`, "failed" or "not run", over its muted `reason`. */
-export const failedToast = (page, server, words = "failed", reason = "No response") => toast(page, server).filter({ hasText: words }).getByText(reason, { exact: true })
+/** The toast that says `server`'s check `words`, "failed" or "not run", over its muted `reason`, and not one that is leaving, which a
+ * press of the same server puts beside the new one for a moment. */
+export const failedToast = (page, server, words = "failed", reason = "No response") => toast(page, server).and(page.locator(":not([data-removed=true])")).filter({ hasText: words }).getByText(reason, { exact: true })
 
 /** Two frames, so an answer that came has been drawn and met. */
 export const painted = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))

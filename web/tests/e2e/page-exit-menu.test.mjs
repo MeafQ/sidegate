@@ -176,7 +176,7 @@ describe("the Exit menu", () => {
       await list.getByText("Frankfurt").click()
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "the assignment")
       assert.equal(put.ifMatch, '"3"')
-      assert.deepEqual(JSON.parse(put.body), { name: "EU", exit: { kind: "server", server: "l-fra" } })
+      assert.deepEqual(JSON.parse(put.body), { name: "EU", exit: { kind: "server", server: "l-fra" }, rules: [] })
       await until(async () => /Frankfurt/.test(await menu.innerText()), "the box's new Exit")
     } finally {
       await close()
@@ -305,9 +305,9 @@ describe("the Exit menu", () => {
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-ams"]').waitFor()
       await page.keyboard.press("Tab")
-      const stability = menu.locator('[cmdk-group-heading] button[aria-label="Stability"]').first()
+      const stability = menu.locator('[data-slot=menu-columns] button[aria-label="Stability"]').first()
       assert.ok(await focused(stability), "one Tab from the search reaches a header's Stability")
-      const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Starting level" })
+      const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
       await card.waitFor()
       await page.keyboard.press("Enter")
       await page.waitForTimeout(300)
@@ -411,7 +411,7 @@ describe("the Exit menu", () => {
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-ams"]').waitFor()
-      assert.deepEqual(await highlightOf(menu), { drawn: ["direct"], named: "direct" }, "the menu opens on Direct and names it")
+      assert.deepEqual(await highlightOf(menu), { drawn: ["server:l-ams"], named: "server:l-ams" }, "the menu opens on the selected Exit and names it")
       await page.keyboard.type("Block")
       await until(async () => (await highlightOf(menu)).drawn[0] === "block", "the search highlights Block")
       assert.deepEqual(await highlightOf(menu), { drawn: ["block"], named: "block" }, "the search names Block")
@@ -447,8 +447,8 @@ describe("the Exit menu", () => {
     }
   })
 
-  const stability = (menu) => menu.locator('[cmdk-group-heading] button[aria-label="Stability"]').first()
-  const stabilityCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Starting level" })
+  const stability = (menu) => menu.locator('[data-slot=menu-columns] button[aria-label="Stability"]').first()
+  const stabilityCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
   /** Where the keys are: the rows the menu draws highlighted, the row the focused element names its active option, and what it is. */
   const keysOf = (page) => page.evaluate(() => {
     const el = document.activeElement
@@ -479,12 +479,14 @@ describe("the Exit menu", () => {
       await page.mouse.up()
     }],
     ["the Sources heading let go over the search", async (page, menu) => {
+      await page.keyboard.press("Home")
       await menu.locator("[cmdk-group-heading]").getByText("Sources", { exact: true }).hover()
       await page.mouse.down()
       await menu.locator("[cmdk-input]").hover()
       await page.mouse.up()
     }],
     ["the search's frame", async (page, menu) => {
+      await page.keyboard.press("Home")
       await menu.locator("[data-slot=command-input-wrapper]").click({ position: { x: 2, y: 1 } })
     }],
   ]
@@ -744,7 +746,7 @@ describe("the Exit menu", () => {
     const { page, close } = await open("")
     try {
       const menu = await menuOverFailedReread(page)
-      const servers = menu.getByRole("group", { name: "Servers Ping Stability", exact: true })
+      const servers = menu.getByRole("group", { name: "Single servers · No failover", exact: true })
       assert.equal(await servers.locator('[data-value="server:l-ams"]').count(), 1, "Amsterdam is in the Servers group")
       assert.equal(await servers.getByRole("option").count(), await menu.locator('[data-value^="server:"]').count(), "every server is")
       await page.keyboard.type("Amsterdam")

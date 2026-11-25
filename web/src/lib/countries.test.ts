@@ -12,7 +12,7 @@ function region(label: string): CountryRegion {
   assert.ok(found, `${label} is offered`)
   return found
 }
-const [EUROPE, EU, NORTH_AMERICA, ASIA] = ["Europe", "EU", "North America", "Asia"].map(region)
+const [EUROPE, EU, ASIA, MIDDLE_EAST] = ["Europe", "EU", "Asia", "Middle East"].map(region)
 const sorted = (codes: readonly string[]) => codes.toSorted()
 
 describe("the countries", () => {
@@ -34,8 +34,8 @@ describe("the countries", () => {
 })
 
 describe("the regions", () => {
-  test("are Europe, EU, North America and Asia, in that order, every one of their countries offered", () => {
-    assert.deepEqual(COUNTRY_REGIONS.map((r) => [r.label, r.codes.length]), [["Europe", 45], ["EU", 27], ["North America", 23], ["Asia", 50]])
+  test("are EU, then the world's parts from Europe on, every one of their countries offered", () => {
+    assert.deepEqual(COUNTRY_REGIONS.map((r) => [r.label, r.codes.length]), [["EU", 27], ["Europe", 46], ["North America", 23], ["South America", 12], ["Asia", 27], ["Middle East", 15], ["Oceania", 14], ["Africa", 54]])
     for (const { codes } of COUNTRY_REGIONS) assert.deepEqual(codes.filter((code) => !ALL_COUNTRIES.includes(code)), [])
   })
   test("EU is 27 countries of Europe's, and Europe has more", () => {
@@ -44,8 +44,13 @@ describe("the regions", () => {
     assert.ok(EUROPE.codes.length > EU.codes.length)
   })
   test("but for EU in Europe, no country is in two", () => {
-    const codes = [EUROPE, NORTH_AMERICA, ASIA].flatMap((r) => r.codes)
+    const codes = COUNTRY_REGIONS.filter((r) => r !== EU).flatMap((r) => r.codes)
     assert.equal(new Set(codes).size, codes.length)
+  })
+  test("Europe has Kosovo, and Asia is its east and south, the Middle East a region of its own", () => {
+    assert.ok(EUROPE.codes.includes("XK"))
+    for (const code of ["JP", "IN", "SG", "TW"]) assert.ok(ASIA.codes.includes(code), code)
+    for (const code of ["AE", "IL", "TR", "SA"]) assert.deepEqual([MIDDLE_EAST.codes.includes(code), ASIA.codes.includes(code)], [true, false], code)
   })
 })
 
@@ -69,7 +74,7 @@ describe("toggleRegion", () => {
     assert.deepEqual(sorted(toggleRegion(EUROPE.codes, EU)), sorted(EUROPE.codes.filter((code) => !EU.codes.includes(code))))
   })
   test("twice over gives back a selection that held none of it", () => {
-    for (const r of COUNTRY_REGIONS) assert.deepEqual(toggleRegion(toggleRegion(["BR", "XK"], r), r), ["BR", "XK"], r.label)
+    for (const r of COUNTRY_REGIONS) assert.deepEqual(toggleRegion(toggleRegion(["KZ", "GE"], r), r), ["KZ", "GE"], r.label)
   })
   test("changes nothing it is given", () => {
     const selected = ["JP", "DE"]
@@ -89,9 +94,9 @@ describe("matchedRegion", () => {
   })
   test("is null with a country more, a country less, one swapped for another, or none", () => {
     for (const { codes } of COUNTRY_REGIONS) {
-      assert.equal(matchedRegion([...codes, "BR"]), null)
+      assert.equal(matchedRegion([...codes, "KZ"]), null)
       assert.equal(matchedRegion(codes.slice(1)), null)
-      assert.equal(matchedRegion([...codes.slice(1), "BR"]), null)
+      assert.equal(matchedRegion([...codes.slice(1), "KZ"]), null)
       assert.equal(matchedRegion([...codes.slice(1), codes[1]]), null, "one listed twice fills no gap")
     }
     assert.equal(matchedRegion([]), null)

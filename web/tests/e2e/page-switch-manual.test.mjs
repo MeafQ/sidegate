@@ -425,7 +425,7 @@ describe("a held pick of a group's or a source's server", () => {
       const laid = await head(page).evaluate((h) => {
         const title = h.firstElementChild.firstElementChild
         const name = title.firstElementChild
-        const [ping] = [...h.querySelectorAll("span")].filter((e) => e.textContent === "Ping")
+        const ping = h.querySelector(".tabular-nums > span")
         const [t, p] = [title.getBoundingClientRect(), ping.getBoundingClientRect()]
         const lines = Math.round(t.height / parseFloat(getComputedStyle(title).lineHeight))
         return { text: title.textContent, rows: h.children.length, lines, level: Math.abs(t.bottom - p.bottom) <= 2, plain: getComputedStyle(name).color !== getComputedStyle(title).color }
@@ -436,9 +436,9 @@ describe("a held pick of a group's or a source's server", () => {
     }
     try {
       assert.deepEqual(await heads("EU"), { text: "All Aurora · EU and Home", rows: 1, lines: 1, level: true, plain: true }, "two slots: their names follow the owner's, muted, on Ping's line")
-      assert.deepEqual(await heads("Lab"), { text: "Aurora", rows: 1, lines: 1, level: true, plain: true }, "a source with one slot: its name alone")
+      assert.deepEqual(await heads("Lab"), { text: "Aurora · 3", rows: 1, lines: 1, level: true, plain: true }, "a source with one slot: its name and server count")
       daemon.changeSlot("home", { exit: { kind: "source", source: "aurora" } })
-      await until(async () => (await heads("EU")).text === "All Aurora", "one slot on the group: its name alone")
+      await until(async () => (await heads("EU")).text === "All Aurora · 3", "one slot on the group: its name and server count")
       await line(page, "EU").click()
       await head(page).waitFor()
       assert.doesNotMatch(await menu(page).innerText(), /Pick|for now|Manual/, "nothing in the menu speaks of picking before a pick")
@@ -460,7 +460,7 @@ describe("a held pick of a group's or a source's server", () => {
         await head(page).waitFor()
         const laid = await head(page).evaluate((h) => {
           const who = h.firstElementChild.firstElementChild
-          const [ping] = [...h.querySelectorAll("span")].filter((e) => e.textContent === "Ping")
+          const ping = h.querySelector(".tabular-nums > span")
           const [w, p] = [who.getBoundingClientRect(), ping.getBoundingClientRect()]
           const lines = Math.round(w.height / parseFloat(getComputedStyle(who).lineHeight))
           return { whole: who.scrollWidth <= who.clientWidth && h.scrollWidth <= h.clientWidth, clear: p.left >= w.right - 0.5, inside: w.right <= h.getBoundingClientRect().right + 0.5, lines }

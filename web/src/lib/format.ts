@@ -54,9 +54,12 @@ export const FAILURE_WORDS = {
   unknown_format: "Unknown format",
   too_many_entries: "Too many entries",
   no_usable_entries: "No usable servers",
+  rules_too_large: "Routing rules exceed core limit",
 } as const satisfies Record<FailureCode, string>
 
 const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")
+/** Why a rule list's refresh failed: its entries are no servers. */
+export const listFailureWords = (code: Failure) => (code === "no_usable_entries" ? "No usable entries" : failureWords(code))
 export const failureWords = (code: Failure) => (isHttp(code) ? `HTTP ${code.slice("http_".length)}` : FAILURE_WORDS[code])
 
 /** "18:04" today, "Nov 1, 18:04" another day. */
@@ -192,6 +195,9 @@ export const sizeOf = (part: number, whole: number, between: "of" | "/" = "of") 
 
 /** Nothing, in a whole's unit: "0 GB". */
 export const noSize = (whole: number) => `0 ${unitOf(whole)}`
+
+/** A count in a table's cell: "14", "1.5k", "25k". */
+export const compact = (n: number) => (n < 1000 ? String(n) : `${tenths(n / 1000)}k`)
 
 /** "1 failover", "3 failovers". */
 export const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`

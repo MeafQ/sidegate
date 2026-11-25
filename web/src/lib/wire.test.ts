@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
   SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
@@ -16,7 +16,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "enums.json").map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, ServerPage, Session, SettingsView,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, ServerPage, Session, SettingsView,
   SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
@@ -53,17 +53,27 @@ const within = (prefix: string) => {
   return seen
 }
 
+test("a slot's write says its rules, and a rule's id is its own to leave out", () => {
+  assert.equal(SlotInput.safeParse({ name: "S", exit: { kind: "direct" } }).success, false, "rules are required")
+  const rules = (read("SlotInput.rules.json") as { rules: { id?: string }[] }).rules
+  assert.deepEqual(rules.map((r) => "id" in r), [true, false])
+  const { exit } = read("SlotView.split.json") as { exit: unknown }
+  assert.deepEqual(exit, { kind: "all" })
+})
+
 test("every union arm has a sample", () => {
   const arms = (seen: Map<string, Set<string>>, key: string, want: string[]) => {
     for (const arm of want) assert.ok(seen.get(key)?.has(arm), `no sample has ${key} ${arm}`)
   }
   const slots = within("SlotView.")
-  arms(slots, "kind", ["server", "group", "source", "direct", "block", "up", "down"])
-  arms(slots, "status", ["serving", "failed", "direct", "block"])
+  arms(slots, "kind", ["server", "group", "source", "all", "direct", "block", "up", "down"])
+  arms(slots, "status", ["serving", "checking", "failed", "direct", "block"])
   arms(slots, "client", ["present", "disabled", "deleted"])
-  arms(within("SlotInput."), "kind", ["server", "group", "source", "direct", "block"])
+  arms(within("SlotInput."), "kind", ["server", "group", "source", "all", "direct", "block"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
-  arms(within("SwitchEvent."), "kind", ["up", "down", "slot", "group", "source"])
+  arms(within("RuleListView."), "kind", ["remote", "manual"])
+  arms(within("RuleListInput."), "kind", ["remote", "manual"])
+  arms(within("SwitchEvent."), "kind", ["up", "down", "slot", "group", "source", "builtin", "rule"])
   const unread = read("SourceView.unread.json") as { feed: unknown }
   assert.equal(unread.feed, null, "a source before its first parse has no feed")
   const unknown = read("SlotUnifi.unknown.json") as { known: boolean; client: unknown }
@@ -97,5 +107,7 @@ test("every reason the daemon refuses for has the page's words, and the page has
   for (const [reason, words] of Object.entries(REFUSAL_WORDS)) assert.ok(words.split(" ").length <= 6 || reason === "notHttps", `${reason}: "${words}" is more than a few words`)
   assert.equal(REFUSAL_WORDS.sourceEmpty, "No servers", "a source with no servers reads as its trouble does")
   assert.equal(refusalWords({ reason: "badPattern", detail: "missing closing ]", message: "Include pattern: …" }), "Missing closing ]", "a refused pattern says Go's cause")
+  assert.equal(refusalWords({ reason: "badRuleEntry", detail: "Private IP range on line 2", message: "…" }), "Private IP range on line 2", "a refused entry says its line, as Go gives it")
+  assert.equal(refusalWords({ reason: "badRuleEntry", detail: null, message: "…" }), "Invalid entry")
   assert.equal(refusalWords({ reason: "fromTomorrow", detail: null, message: "A sentence." }), "A sentence.", "a reason the page doesn't know is the daemon's message")
 })

@@ -1142,7 +1142,7 @@ describe("a source's page", () => {
       daemon.changeSlot("eu", { exit: { kind: "source", source: "aurora" } }, { announce: false })
       await confirm.click()
       await dialog.getByRole("region", { name: "Used by" }).getByText("EU", { exact: true }).waitFor()
-      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await dialog.getByRole("button", { name: "Close" }).click()
       await dialog.waitFor({ state: "detached" })
       await openAurora(page)
       assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").count(), 0, "no refusal under the settings")

@@ -28,15 +28,17 @@ describe("a server's dot", () => {
   })
 })
 
+const only = (s: ServerView) => new Map([[s.id, s]])
+
 describe("a serving slot's dot", () => {
   const SERVING = JSON.parse(readFileSync(new URL("../../tests/wire/SlotView.serving.json", import.meta.url), "utf8")) as SlotView
   test("is its server's dot, with the server's reasons", () => {
     for (const patch of [{}, { incidents7d: 9 }, { verdict: "failed" as const }, { current: false }, { current: false, checkedAt: null }]) {
       const s = server("a", patch)
-      assert.deepEqual(slotDot(SERVING, s).fill, { kind: "server", rating: rate(s).rating }, JSON.stringify(patch))
+      assert.deepEqual(slotDot(SERVING, only(s)).fill, { kind: "rated", rating: rate(s).rating }, JSON.stringify(patch))
     }
-    assert.deepEqual(slotDot(SERVING, server("a", { current: false, checkedAt: H(2) })), { fill: { kind: "server", rating: "none" }, words: "Serving · Unchecked · Last checked 2h ago", pulse: false })
-    assert.deepEqual(slotDot(SERVING, server("a")), { fill: { kind: "server", rating: "good" }, words: "Serving", pulse: false })
+    assert.deepEqual(slotDot(SERVING, only(server("a", { current: false, checkedAt: H(2) }))), { fill: { kind: "rated", rating: "none" }, words: "Serving · Unchecked · Last checked 2h ago", pulse: false })
+    assert.deepEqual(slotDot(SERVING, only(server("a"))), { fill: { kind: "rated", rating: "good" }, words: "Serving", pulse: false })
   })
 })
 
@@ -56,7 +58,7 @@ describe("a server's dot, its Health filter value and a slot serving on it", () 
   test("are one value, read from the last 10 minutes' probes whatever the presence or support", () => {
     for (const [name, s, want] of cases) {
       assert.equal(rate(s).rating, want, name)
-      assert.deepEqual(slotDot(SERVING, s).fill, { kind: "server", rating: want }, name)
+      assert.deepEqual(slotDot(SERVING, only(s)).fill, { kind: "rated", rating: want }, name)
     }
   })
 })

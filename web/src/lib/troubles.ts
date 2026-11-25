@@ -1,6 +1,6 @@
 import { counted, DAY, noSize, REASON_WORDS, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, serverStanding, type Rating } from "./health.ts"
-import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
+import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
 
 /** Amber or red. */
 export type Tone = "warn" | "bad"
@@ -59,6 +59,7 @@ export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null 
 export type Trouble = { kind: (typeof TROUBLES)[number]["kind"]; tone: Tone; words: string }
 
 const NO_SERVERS = "No servers"
+export const REFRESH_FAILING = "Refresh failing"
 
 /** Every trouble there is, in the one order the list and the heading both give them. A server not rated lately is neither up nor
  * down, since the daemon probes only when it needs the answer, so only every server down is "No server up". */
@@ -76,7 +77,7 @@ const TROUBLES = [
     const tone = failoverTone(failovers)
     return tone && [tone, `${counted(failovers, "failover")} in 7d`]
   } },
-  { kind: "refresh", of: ({ refresh }: Readings): [Tone, string] | null => (refresh?.failing ? ["warn", "Refresh failing"] : null) },
+  { kind: "refresh", of: ({ refresh }: Readings): [Tone, string] | null => (refresh?.failing ? ["warn", REFRESH_FAILING] : null) },
 ] as const
 
 /** Whether a source or group lists no server at all, as its list entry and a slot's box on it both say. */
@@ -142,6 +143,15 @@ export const REFUSAL_WORDS = {
   notTestable: "Can't test",
   groupEmpty: NO_SERVERS,
   sourceEmpty: NO_SERVERS,
+  builtInEmpty: NO_SERVERS,
+  ruleListGone: "Rule list gone",
+  ruleListEmpty: "Rule list not loaded yet",
+  duplicateRuleList: "List already used in this slot",
+  tooManyRules: "At most 32 rules per slot",
+  rulesTooLarge: "Routing rules exceed core limit",
+  tooManyEntries: "At most 25,000 entries",
+  noUsableEntries: "No domains or IPs",
+  badRuleEntry: "Invalid entry",
   inUse: "In use",
   routed: CLIENT_TROUBLES.routed.words,
   sourcesGone: "Sources gone",
@@ -172,15 +182,20 @@ export const REFUSAL_WORDS = {
   notAnswering: UNIFI_TROUBLES.notAnswering.words,
 } as const
 
-/** What a refusal says: its reason's words, a refused pattern's cause as Go gives it, or the daemon's own message for a reason
- * the page doesn't know. */
+/** What a refusal says: its reason's words, a refused pattern's cause or a refused rule entry's line as Go gives it, or the daemon's
+ * own message for a reason the page doesn't know. */
 export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string }): string {
   if (refusal.reason === "badPattern" && refusal.detail) return refusal.detail.charAt(0).toUpperCase() + refusal.detail.slice(1)
+  if (refusal.reason === "badRuleEntry" && refusal.detail) return refusal.detail
   return Object.hasOwn(REFUSAL_WORDS, refusal.reason) ? REFUSAL_WORDS[refusal.reason as keyof typeof REFUSAL_WORDS] : refusal.message
 }
 
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */
 export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
+
+/** A rule list's one trouble, as the lists' entry says it: a fetched one's last refresh failed. */
+export const listFailing = ({ origin }: Pick<RuleListView, "origin">) => origin.kind === "remote" && origin.fetch.failures > 0
+export const listsFailing = (lists: readonly RuleListView[]): Trouble[] => (lists.some(listFailing) ? [{ kind: "refresh", tone: "warn", words: REFRESH_FAILING }] : [])
 
 /** The trouble of a kind, for the heading to draw where that fact stands. */
 export const troubleOf = (troubles: readonly Trouble[], kind: Trouble["kind"]) => troubles.find((t) => t.kind === kind) ?? null
@@ -203,11 +218,11 @@ function dotOf(troubles: readonly Trouble[], up: boolean): Dot {
 const isUp = (s: ServerView) => serverStanding(s) === "usable" && rate(s).rating === "good"
 const isDown = (s: ServerView) => rate(s).rating === "bad"
 
-/** How far a source's refreshes have come: its first still running, none worked yet and the last failed, or one worked; a pasted
- * source has worked. Of a source's three states with no servers, `first` is the only one that is waiting. */
+/** How far a source's or a rule list's refreshes have come: its first still running, none worked yet and the last failed, or one
+ * worked; a pasted one has worked. Of a source's three states with no servers, `first` is the only one that is waiting. */
 export type Fetched = "first" | "never" | "worked"
 
-export const fetchedOf = (origin: SourceView["origin"]): Fetched =>
+export const fetchedOf = (origin: SourceView["origin"] | RuleListView["origin"]): Fetched =>
   origin.kind !== "remote" || origin.fetch.updatedAt !== null ? "worked" : origin.fetch.failures === 0 ? "first" : "never"
 
 /** Everything a source's heading says, and the troubles its list entry repeats. `facts` is null for a subscription no refresh has
@@ -270,7 +285,8 @@ export function standingOf(source: SourceView, servers: readonly ServerView[] | 
   return { fetched, facts, refresh, troubles, dot: fetched === "first" ? { kind: "first", rating: "none", why: [] } : dotOf(troubles, present.some(isUp)) }
 }
 
-const WORSE: Record<Rating, number> = { none: 0, good: 1, unstable: 2, bad: 3 }
+/** How a set of ratings adds up: the highest of them. */
+export const WORSE: Record<Rating, number> = { none: 0, good: 1, unstable: 2, bad: 3 }
 
 export type GroupState = { first: ServerView | undefined; up: number; total: number; troubles: Trouble[] } & Extract<Dot, { kind: "rated" }>
 

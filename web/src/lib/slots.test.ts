@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { GroupView, Preferred, ServerView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appliedOn, boardBoxes, dotWords, downWords, drawnServer, exitServers, exitWords, followersOf, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, slotDot, slotLine, switchRow, switchingTo, type LineFacts } from "./slots.ts"
+import type { BuiltInExitView, Exit, GroupView, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { appliedOn, boardBoxes, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -83,8 +83,8 @@ describe("slotLine", () => {
 
   test("a failed slot says why", () => {
     const dead = (exit: SlotView["exit"]) => slotLine({ ...SLOT, exit, status: "failed", downReason: "confirmedDead" }, facts)
-    assert.deepEqual(dead({ kind: "group", group: groups[0].id }), { kind: "failed", reason: "All servers offline" })
-    assert.deepEqual(dead({ kind: "source", source: base.source }), { kind: "failed", reason: "All servers offline" })
+    assert.deepEqual(dead({ kind: "group", group: groups[0].id }), { kind: "failed", reason: "No server up" })
+    assert.deepEqual(dead({ kind: "source", source: base.source }), { kind: "failed", reason: "No server up" })
     assert.deepEqual(dead({ kind: "server", server: id("a") }), { kind: "failed", reason: "Server offline" })
     assert.deepEqual(slotLine({ ...SLOT, status: "failed", downReason: null }, facts), { kind: "failed", reason: "No available server" })
   })
@@ -168,13 +168,161 @@ describe("a settled slot no pass vouches for", () => {
   })
 })
 
+/** A rule of SLOT in one state, its server `on` where it has one. */
+const ruleOf = (status: SlotRuleView["status"], on: string | null = status === "serving" ? "a" : null, patch: Partial<SlotRuleView> = {}): SlotRuleView => ({
+  id: `r-${status}` as SlotRuleView["id"], list: `l-${status}` as RuleListId, exit: { kind: "group", group: "mine" as GroupView["id"] }, status, downReason: status === "failed" ? "noUsableServer" : null,
+  server: on as ServerView["id"], appliedServer: on as ServerView["id"], applied: on === null ? { kind: "down", reason: "unselected" } : { kind: "up", server: on as ServerView["id"] }, leavingBy: null, pending: false, listPending: false, ...patch,
+})
+const inState = (status: SlotView["status"], rules: SlotRuleView[] = [], patch: Partial<SlotView> = {}): SlotView => ({
+  ...SLOT, status, downReason: status === "failed" ? "noUsableServer" : null, server: status === "serving" ? SLOT.server : null, appliedServer: status === "serving" ? SLOT.appliedServer : null, rules, ...patch,
+})
+
 describe("slotDot", () => {
-  test("is faint while UniFi has no client of the slot present, whatever it serves on, and pulses while it moves or checks", () => {
-    const disabled = { ...SLOT, unifi: { ...SLOT.unifi, client: "disabled" as const } }
-    assert.deepEqual(slotDot(disabled, undefined).fill, { kind: "noClient" })
-    assert.equal(slotDot({ ...SLOT, pending: true }, undefined).pulse, true)
-    assert.equal(slotDot({ ...SLOT, status: "checking" }, undefined).pulse, true)
-    assert.deepEqual(slotDot({ ...SLOT, status: "failed" }, undefined), { fill: { kind: "status", status: "failed" }, words: "Failed", pulse: false })
+  const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
+  const rated = (id: string, verdict: "succeeded" | "failed", current: boolean): [ServerView["id"], ServerView] => [id as ServerView["id"], { ...base, id: id as ServerView["id"], health: { ...base.health, verdict, current, checkedAt: new Date().toISOString() } }]
+  const servers = new Map([rated("a", "succeeded", true), rated("good", "succeeded", true), rated("bad", "failed", true), rated("dormant", "succeeded", false)])
+  const dot = (slot: SlotView) => slotDot(slot, servers)
+  const on = (server: string) => ({ server: server as SlotView["server"], appliedServer: server as SlotView["server"] })
+
+  test("is faint while UniFi has no client of the slot present, whatever it serves on", () => {
+    for (const client of ["disabled", "deleted", "none"] as const) assert.deepEqual(slotDot({ ...SLOT, pending: true, unifi: { ...SLOT.unifi, client } }, servers), { fill: { kind: "noClient" }, words: "Serving", pulse: false }, client)
+  })
+
+  test("with no rules it is its one route's", () => {
+    assert.deepEqual(dot(inState("serving")), { fill: { kind: "rated", rating: "good" }, words: "Serving", pulse: false })
+    assert.deepEqual(dot(inState("serving", [], on("bad"))), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline · Not responding", pulse: false })
+    assert.deepEqual(slotDot(inState("serving"), new Map()), { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false }, "the server isn't read")
+    assert.deepEqual(dot(inState("checking")), { fill: { kind: "status", status: "checking" }, words: "Checking", pulse: true })
+    assert.deepEqual(dot(inState("failed")), { fill: { kind: "status", status: "failed" }, words: "Failed", pulse: false })
+    assert.deepEqual(dot(inState("direct")), { fill: { kind: "status", status: "direct" }, words: "Direct", pulse: false })
+    assert.deepEqual(dot(inState("block")), { fill: { kind: "status", status: "block" }, words: "Block", pulse: false })
+    assert.equal(dot(inState("serving", [], { pending: true })).pulse, true)
+  })
+
+  test("row 2: every route offline is Failed, whether or not the gate has closed", () => {
+    for (const phase of ["closed", "ready", "unknown"] as const) {
+      assert.deepEqual(dot(inState("failed", [ruleOf("failed")], { runtime: { ...SLOT.runtime, phase } })), { fill: { kind: "status", status: "failed" }, words: "Failed", pulse: false }, phase)
+    }
+  })
+
+  test("row 3: a default offline beside rules that carry, or that are still checked", () => {
+    assert.deepEqual(dot(inState("failed", [ruleOf("serving"), ruleOf("block"), ruleOf("failed")])), { fill: { kind: "status", status: "failed" }, words: "Default offline · 2 rules active", pulse: false })
+    assert.equal(dot(inState("failed", [ruleOf("direct"), ruleOf("checking")])).words, "Default offline · 1 rule active")
+    assert.deepEqual(dot(inState("failed", [ruleOf("checking"), ruleOf("failed")])), { fill: { kind: "status", status: "failed" }, words: "Default offline · Checking rules", pulse: true })
+  })
+
+  test("row 4: a rule offline under a default that isn't is amber, and red with a server that fails", () => {
+    for (const [status, words] of [["serving", "Serving"], ["checking", "Checking"], ["direct", "Direct"], ["block", "Block"]] as const) {
+      assert.deepEqual(dot(inState(status, [ruleOf("failed")])), { fill: { kind: "rated", rating: "unstable" }, words: `${words} · 1 rule offline`, pulse: status === "checking" }, status)
+    }
+    assert.deepEqual(dot(inState("serving", [ruleOf("failed"), ruleOf("failed")], on("bad"))).fill, { kind: "rated", rating: "bad" })
+    assert.equal(dot(inState("serving", [ruleOf("failed"), ruleOf("failed")])).words, "Serving · 2 rules offline")
+  })
+
+  test("row 5: nothing carried through a server yet while something is checked", () => {
+    assert.deepEqual(dot(inState("checking", [ruleOf("checking")])), { fill: { kind: "status", status: "checking" }, words: "Checking", pulse: true })
+    assert.equal(dot(inState("checking", [ruleOf("direct")])).words, "Checking")
+    assert.deepEqual(dot(inState("direct", [ruleOf("checking")])), { fill: { kind: "status", status: "checking" }, words: "Direct · Checking rules", pulse: true })
+    assert.equal(dot(inState("block", [ruleOf("checking"), ruleOf("block")])).words, "Block · Checking rules")
+  })
+
+  test("row 6: a default checked beside rules that serve", () => {
+    assert.deepEqual(dot(inState("checking", [ruleOf("serving"), ruleOf("block")])), { fill: { kind: "rated", rating: "good" }, words: "Checking default · 1 rule active", pulse: true })
+    assert.equal(dot(inState("checking", [ruleOf("serving", "bad")])).words, "Checking default · 1 rule active · Offline · Not responding")
+  })
+
+  test("row 7: served, by the default or by rules alone, with the worst server's reasons and what is still checked", () => {
+    assert.deepEqual(dot(inState("serving", [ruleOf("serving", "good")])), { fill: { kind: "rated", rating: "good" }, words: "Serving", pulse: false })
+    assert.deepEqual(dot(inState("direct", [ruleOf("serving"), ruleOf("serving", "good")])), { fill: { kind: "rated", rating: "good" }, words: "Serving (2 rules)", pulse: false })
+    assert.equal(dot(inState("block", [ruleOf("serving")])).words, "Serving (1 rule)")
+    assert.deepEqual(dot(inState("serving", [ruleOf("serving", "bad")])), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline · Not responding", pulse: false }, "bad over good")
+    assert.equal(dot(inState("serving", [ruleOf("serving", "dormant")])).fill.kind === "rated" && dot(inState("serving", [ruleOf("serving", "dormant")])).words, "Serving", "good over unrated")
+    assert.equal(dot(inState("serving", [ruleOf("serving", "dormant")], on("dormant"))).words, "Serving · Unchecked · Last checked just now")
+    assert.deepEqual(dot(inState("serving", [ruleOf("checking")])), { fill: { kind: "rated", rating: "good" }, words: "Serving · Checking rules", pulse: true })
+    assert.equal(dot(inState("direct", [ruleOf("serving", "unread")])).fill.kind, "status", "a server the page hasn't read")
+  })
+
+  test("row 8: Direct or Block with no rule that needs a server", () => {
+    assert.deepEqual(dot(inState("direct", [ruleOf("block")])), { fill: { kind: "status", status: "direct" }, words: "Direct", pulse: false })
+    assert.deepEqual(dot(inState("block", [ruleOf("direct")])), { fill: { kind: "status", status: "block" }, words: "Block", pulse: false })
+  })
+
+  test("after a restart, on servers the last landing named, it is what it serves on and not checking", () => {
+    const unvouched = { appliedServer: null, runtime: { ...SLOT.runtime, phase: "unknown" as const, applied: { kind: "down" as const, reason: "unselected" as const } } }
+    assert.deepEqual(dot(inState("serving", [ruleOf("serving", "bad", { appliedServer: null })], unvouched)).fill, { kind: "rated", rating: "bad" })
+    assert.deepEqual(dot(inState("serving", [], unvouched)).fill, { kind: "rated", rating: "good" })
+  })
+
+  test("every combination of routes has the first row that holds, and pulses exactly while one moves or is checked", () => {
+    const STATUSES = ["serving", "checking", "failed", "direct", "block"] as const
+    const sets = STATUSES.flatMap((a) => [[a], ...STATUSES.map((b) => [a, b])])
+    for (const own of STATUSES) for (const rules of [[], ...sets]) for (const pending of [false, true]) for (const rulePending of [false, true]) for (const phase of ["closed", "ready", "unknown"] as const) {
+      const slot = inState(own, rules.map((r) => ruleOf(r, undefined, { pending: rulePending })), { pending, runtime: { ...SLOT.runtime, phase } })
+      const all = [own, ...rules]
+      const has = (...s: string[]) => all.some((x) => s.includes(x))
+      const n = (...s: string[]) => rules.filter((x) => s.includes(x)).length
+      const name = `${own} / ${rules.join(", ")}`
+      const { fill, words, pulse } = dot(slot)
+      const want = has("failed") && !has("serving", "direct", "block") && !has("checking") ? ["failed", "Failed"]
+        : own === "failed" ? ["failed", "Default offline"]
+        : n("failed") > 0 ? ["unstable", "offline"]
+        : !has("serving") && has("checking") ? ["checking", "Checking"]
+        : own === "checking" ? ["good", "Checking default"]
+        : has("serving") ? ["good", "Serving"]
+        : [own, own === "direct" ? "Direct" : "Block"]
+      const drawn = fill.kind === "rated" ? fill.rating : fill.kind === "status" ? fill.status : "none"
+      assert.equal(drawn, want[0] === "unstable" ? "unstable" : want[0], name)
+      assert.ok(words.includes(want[1]), `${name}: ${words}`)
+      assert.equal(pulse, has("checking") || pending || (rules.length > 0 && rulePending), name)
+    }
+  })
+})
+
+describe("a slot's routes", () => {
+  const id = (s: string) => s as ServerView["id"]
+  const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
+  const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
+  const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
+  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [] }
+  const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
+  const line = (route: Route, patch: Partial<LineFacts> = {}) => routeLine(route, { ...facts, ...patch })
+
+  test("are its default and its rules in order", () => {
+    const slot = inState("direct", [ruleOf("serving"), ruleOf("block")])
+    assert.deepEqual(routesOf(slot).map((r) => r.status), ["direct", "serving", "block"])
+  })
+  test("a rule's line is its own: on its server, moving, checked, offline, whatever its slot's tunnel", () => {
+    const slot = inState("direct", [], { runtime: { ...SLOT.runtime, networkEstablished: false } })
+    const of = (rule: SlotRuleView) => ruleRoute(slot, rule)
+    assert.deepEqual(line(of(ruleOf("serving"))), { kind: "on", server: servers.get(id("a")), lastKnown: false })
+    assert.deepEqual(line(of(ruleOf("checking"))), { kind: "checking" })
+    assert.deepEqual(line(of(ruleOf("failed"))), { kind: "failed", reason: "No available server" })
+    assert.deepEqual(line(of(ruleOf("failed", null, { downReason: "confirmedDead", exit: { kind: "server", server: id("a") } }))), { kind: "failed", reason: "Server offline" })
+    assert.equal(line(of(ruleOf("serving", "a", { pending: true }))).kind, "switching")
+    assert.equal(line(of(ruleOf("serving")), { pressed: id("b") }).kind, "switching")
+    assert.deepEqual(line(of(ruleOf("block", null, { exit: { kind: "block" } }))), { kind: "unplaced" })
+  })
+  test("All servers is an owner as a group is, empty or not", () => {
+    const all = (status: SlotRuleView["status"], on: string | null) => ruleRoute(inState("direct"), ruleOf(status, on, { exit: { kind: "all" } }))
+    assert.deepEqual(line(all("failed", null), { ownerTroubles: EMPTY }), { kind: "ownerEmpty", exit: { kind: "all" } })
+    assert.equal(line(all("failed", null)).kind, "failed")
+    assert.equal(line(all("serving", "b")).kind, "on")
+    const slot = inState("failed", [], { exit: { kind: "all" } })
+    assert.deepEqual(slotLine(slot, { ...facts, ownerTroubles: EMPTY }), { kind: "ownerEmpty", exit: { kind: "all" } })
+  })
+  test("a tunnel with no handshake is a trouble while any route needs it, and none for Direct and Block alone", () => {
+    const without = (slot: SlotView) => ({ ...slot, runtime: { ...slot.runtime, networkEstablished: false } })
+    assert.equal(unestablished(without(inState("serving"))), true)
+    assert.equal(unestablished(without(inState("direct"))), false)
+    assert.equal(unestablished(without(inState("direct", [ruleOf("block")]))), false)
+    assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" } })), facts).kind, "notConnected")
+    assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" } })), { ...facts, connecting: true }).kind, "connecting")
+    assert.equal(slotLine(without(inState("failed", [ruleOf("serving")])), facts).kind, "failed", "the default's own trouble comes first")
+    assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" }, unifi: { ...SLOT.unifi, client: "disabled" } })), facts).kind, "clientDisabled")
+  })
+  test("a rule as sent is its id, its list and its Exit alone, and a new one leaves its id out", () => {
+    assert.deepEqual(toRuleInput(ruleOf("serving")), { id: "r-serving", list: "l-serving", exit: { kind: "group", group: "mine" } })
+    assert.deepEqual(Object.keys(toRuleInput({ ...ruleOf("serving"), id: null })), ["list", "exit"])
   })
 })
 
@@ -182,7 +330,7 @@ describe("dotWords", () => {
   test("a slot's dot says its state", () => {
     assert.equal(dotWords({ ...SLOT, status: "serving" }), "Serving")
     assert.equal(dotWords({ ...SLOT, status: "checking" }), "Checking")
-    assert.equal(dotWords({ ...SLOT, status: "failed", downReason: "confirmedDead" }), "Failed")
+    assert.equal(dotWords({ ...SLOT, status: "failed" }), "Failed")
     assert.equal(dotWords({ ...SLOT, status: "direct" }), "Direct")
     assert.equal(dotWords({ ...SLOT, status: "block" }), "Block")
   })
@@ -234,6 +382,7 @@ describe("exitWords", () => {
   test("names what it finds", () => {
     assert.equal(exitWords({ kind: "direct" }, [], [], new Map()), "Direct")
     assert.equal(exitWords({ kind: "block" }, [], [], new Map()), "Block")
+    assert.equal(exitWords({ kind: "all" }, [], [], new Map()), "All servers")
     assert.equal(exitWords({ kind: "source", source: "s" as SourceView["id"] }, [], [{ id: "s" as SourceView["id"], name: "Aurora" }], new Map()), "Aurora")
   })
 })
@@ -269,6 +418,14 @@ describe("switchingTo", () => {
     assert.equal(line({ ...on, exit: toAurora, server: id("fra"), pending: true }), "Frankfurt Switching to Frankfurt")
     assert.equal(line({ ...on, server: id("fra"), appliedServer: id("fra"), pending: true }), "Frankfurt Switching to Frankfurt", "a move the readback hasn't shown")
     assert.equal(line({ ...on, exit: toAurora, server: id("fra"), appliedServer: id("fra") }), null)
+  })
+  test("All servers allows every server, so only a new choice of it moves, and names itself while it has none", () => {
+    const all = { ...on, exit: { kind: "all" as const } }
+    for (const server of ["ams", "osl"]) assert.equal(line({ ...all, server: id(server), appliedServer: id(server) }), null, server)
+    assert.equal(line({ ...all, server: id("gone"), appliedServer: id("gone") }), null, "one the page hasn't read")
+    assert.equal(line({ ...all, server: id("osl") }), "Oslo Switching to Oslo")
+    assert.equal(line({ ...all, server: null, pending: true }), "- Switching to All servers")
+    assert.equal(line({ ...all, server: null, pending: true }, new Map()), "- Switching to All servers")
   })
   test("says Switching alone while the server it names can't be read", () => {
     const toAms = { kind: "server" as const, server: id("ams") }
@@ -332,18 +489,32 @@ describe("a press on an owner's servers", () => {
 
   test("a press names and moves every slot whose Exit is the owner, in the board's order, whether serving, landing or closed", () => {
     const slots = [on("Home", 5, FAST, "fra"), on("Lab", 1, { kind: "source", source: "steady" } as SlotView["exit"], "fra"), on("EU", 2, FAST, "ams"), on("Travel", 9, FAST, null)]
-    assert.deepEqual(followersOf(FAST as never, slots).map((s) => s.name), ["EU", "Home", "Travel"])
+    assert.deepEqual(ownerUsages(FAST as never, slots).map((u) => u.slot.name), ["EU", "Home", "Travel"])
     assert.equal(listed(["EU"]), "EU")
     assert.equal(listed(["EU", "Home"]), "EU and Home")
     assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
   })
 
-  test("only a group or a source in the view owns a slot: a server, Direct, Block and a gone owner have none", () => {
+  test("and every rule on it, a slot's default before its rules, each by its slot and its list, and each slot once by name", () => {
+    const lists = [{ id: "us" as RuleListId, name: "US streaming" }]
+    const rule = (id: string, list: string, exit: Exit): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], list: list as RuleListId, exit })
+    const tv = { ...on("Apple TV", 1, FAST, "fra"), rules: [rule("r1", "us", FAST), rule("r2", "gone", FAST), rule("r3", "us", { kind: "all" })] }
+    const home = { ...on("Home", 2, { kind: "direct" }, null), rules: [rule("r4", "us", FAST)] }
+    const usages = ownerUsages(FAST as never, [home, tv])
+    assert.deepEqual(usages.map((u) => usageName(u, lists)), ["Apple TV", "Apple TV (US streaming)", "Apple TV (Removed list)", "Home (US streaming)"])
+    assert.deepEqual(slotNames(usages), ["Apple TV", "Home"])
+    assert.deepEqual(ownerUsages({ kind: "all" }, [home, tv]).map((u) => u.rule?.id), ["r3"])
+  })
+
+  test("only a group, a source or All servers in the view owns a route: a server, Direct, Block and a gone owner have none", () => {
     const group = { id: "fast", name: "Fast EU", order: [] } as unknown as GroupView
     const source = { id: "steady", name: "Steady", order: [] } as unknown as SourceView
-    assert.equal(ownerOf(FAST as never, [group], [source])?.view.name, "Fast EU")
-    assert.equal(ownerOf({ kind: "source", source: "steady" } as never, [group], [source])?.view.name, "Steady")
-    for (const exit of [{ kind: "server", server: "fra" }, { kind: "direct" }, { kind: "block" }, { kind: "group", group: "gone" }]) assert.equal(ownerOf(exit as never, [group], [source]), null, exit.kind)
+    const view = { groups: [group], sources: [source], builtIns: [{ id: "all", name: "All servers", order: [] } as unknown as BuiltInExitView] }
+    assert.equal(ownerOf(FAST as never, view)?.view.name, "Fast EU")
+    assert.equal(ownerOf({ kind: "source", source: "steady" } as never, view)?.view.name, "Steady")
+    assert.equal(ownerOf({ kind: "all" }, view)?.view.name, "All servers")
+    assert.equal(ownerOf({ kind: "all" }, { ...view, builtIns: [] }), null)
+    for (const exit of [{ kind: "server", server: "fra" }, { kind: "direct" }, { kind: "block" }, { kind: "group", group: "gone" }]) assert.equal(ownerOf(exit as never, view), null, exit.kind)
   })
 
   const ids = (...xs: string[]) => xs as never[]

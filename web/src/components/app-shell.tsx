@@ -4,6 +4,7 @@ import { useTheme } from "next-themes"
 import { GlobeIcon, GlobeOffIcon, MenuIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { ActionCard, Fact, type Line } from "@/components/card"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
@@ -74,12 +75,12 @@ export function UnifiCard({ trouble, answered, label, className, disabled, child
 }
 
 /** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's. */
-export function UnifiMark({ trouble, answered, stale = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean }) {
+export function UnifiMark({ trouble, answered, stale = false, onboarding = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean; onboarding?: boolean }) {
   if (trouble === null) return null
   const { tone, words } = UNIFI_TROUBLES[trouble]
   return (
     <UnifiCard trouble={trouble} answered={answered} label={`UniFi: ${words}`} className={cn(TOP_MARK, "transition-opacity", stale && STALE)}>
-      <RouterIcon aria-hidden className={TONE_TEXT[tone]} />
+      <RouterIcon aria-hidden className={onboarding && trouble === "noKey" ? "text-muted-foreground" : TONE_TEXT[tone]} />
     </UnifiCard>
   )
 }
@@ -111,7 +112,7 @@ export const useAdd = () => useOutletContext<Shell>().add
 /** Makes a group through the shell's one maker, for Save as group. */
 export const useNewGroup = () => useOutletContext<Shell>().newGroup
 
-const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
+const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/rule-lists$/, "Rule lists"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
 export function AppShell() {
@@ -165,8 +166,9 @@ export function AppShell() {
           <h1 className="truncate text-base font-semibold">{title}</h1>
           <span className="ml-auto flex items-center gap-3">
             <ConnectionMark connection={connection} />
-            {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
+            {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} onboarding={view.data.sources.length === 0 && view.data.slots.length === 0} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
+            {(connection.kind !== "connected" || view.data) && <Separator orientation="vertical" className="h-4 data-vertical:self-center" />}
             <ModeToggle />
           </span>
         </header>

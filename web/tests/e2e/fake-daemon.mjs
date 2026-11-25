@@ -33,7 +33,7 @@ export const source = (revision) => ({
     },
     fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null }, dueAt: H(-2),
   },
-  feed: null, stored: 3, missing: 0, usedBy: [], removes: [], diagnostics: [], addedAt: H(24 * 30),
+  feed: null, stored: 3, missing: 0, resolved: ["l-ams", "l-fra", "l-par"], usedBy: [], removes: [], diagnostics: [], addedAt: H(24 * 30),
 })
 
 const ACME_FEED = JSON.parse(fs.readFileSync(new URL("../../../internal/catalogue/testdata/acme-shape.json", import.meta.url), "utf8"))
@@ -129,7 +129,7 @@ export function acme(revision = 1) {
       skipped: c.outbounds.flatMap((o, at) => (o.settings?.vnext ? [] : [{ reason: "helper", index: at + 1, tag: o.tag, protocol: o.protocol }])),
     })),
   }
-  const sub = { ...source(revision), id: "acme", name: "Acme", firstChoice: null, order: [], feed, stored: servers.length }
+  const sub = { ...source(revision), id: "acme", name: "Acme", firstChoice: null, order: [], resolved: servers.map((l) => l.id), feed, stored: servers.length }
   return { servers, source: sub }
 }
 
@@ -177,7 +177,9 @@ const goDecode = (shape, value) => {
 const AMONG = { not: "bool", values: ["string"] }
 const UNFORMED = { status: 400, kind: "validation", reason: "malformed", message: "That request isn't in the expected form." }
 const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", message: "This build takes no updates." }
-const SLOT = { name: "string", exit: { kind: "string", server: "string", group: "string", source: "string" } }
+const EXIT = { kind: "string", server: "string", group: "string", source: "string" }
+const SLOT = { name: "string", exit: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
+const RULE_LIST = { name: "string", origin: { kind: "string", url: "*string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const SOURCE = { name: "string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const MEMBERS = { sources: AMONG, countries: AMONG, protocols: AMONG, include: "string", exclude: "string", box: "*string" }
 /** A rule as Go's decoder leaves it, a nil list as an empty one, or undefined. */
@@ -207,8 +209,63 @@ const resolvedBy = (m, ticked, catalogue, reads) => matchedBy(m, catalogue, read
 /** The fake reads a pasted list as Go does for what the contract sends: a line with a scheme is a server. */
 const pasted = (text) => /:\/\//.test(text ?? "")
 
+/** Go's caps on rules and rule lists. */
+const MAX_RULES = 32
+const MAX_ENTRIES = 25_000
+const MAX_TEXT = 512 << 10
+const MIN_REFRESH = 15 * 60
+const MAX_REFRESH = 7 * 86_400
+/** Go's unroutable ranges, as first octets and prefixes a check reaches. */
+const PRIVATE = [[0, 8], [10, 8], [127, 8], [100 * 256 + 64, 10, 2], [169 * 256 + 254, 16, 2], [172 * 256 + 16, 12, 2], [192 * 256 + 168, 16, 2], [224, 4], [240, 4]]
+const isPrivate = ([a, b]) => PRIVATE.some(([net, bits, octets = 1]) => {
+  const value = octets === 2 ? a * 256 + b : a
+  const shift = octets * 8 - bits
+  return value >> shift === net >> shift
+})
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+/** Go's rulelist.Parse of pasted text, for what the checks type: the domains and ranges it accepts, or its refusal. */
+function parseEntries(text) {
+  if (Buffer.byteLength(text) > MAX_TEXT) return { refusal: { status: 422, kind: "validation", reason: "tooLarge", message: "Too large." } }
+  const [domains, ips] = [new Set(), new Set()]
+  for (const [i, raw] of text.split("\n").entries()) {
+    const line = raw.trim()
+    if (line.startsWith("#") || line.startsWith("//")) continue
+    const entry = line.replace(/[ \t]#.*$/, "").trim().toLowerCase()
+    if (entry === "") continue
+    const bad = (why) => ({ refusal: { status: 422, kind: "validation", reason: "badRuleEntry", message: `${why} on line ${i + 1}.`, detail: `${why} on line ${i + 1}` } })
+    const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(entry)
+    if (ip) {
+      const octets = ip.slice(1, 5).map(Number)
+      const bits = Number(ip[5] ?? 32)
+      if (octets.some((o) => o > 255) || bits > 32) return bad("Invalid entry")
+      if (isPrivate(octets)) return bad("Private IP range")
+      ips.add(`${octets.join(".")}/${bits}`)
+      continue
+    }
+    if (/^[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:]*(\/\d+)?$/.test(entry)) return bad("IPv6 is not supported")
+    const [, scheme, name] = /^(domain:|full:|\*\.|\.)?(.*)$/.exec(entry)
+    if (!HOSTNAME.test(name) || (scheme !== "domain:" && !name.includes("."))) return bad("Invalid entry")
+    domains.add(`${scheme === "full:" ? "full:" : "domain:"}${name}`)
+  }
+  if (domains.size + ips.size === 0) return { refusal: { status: 422, kind: "validation", reason: "noUsableEntries", message: "No domains or IPs." } }
+  if (domains.size + ips.size > MAX_ENTRIES) return { refusal: { status: 422, kind: "validation", reason: "tooManyEntries", message: "Too many entries." } }
+  return { domainCount: domains.size, ipCount: ips.size }
+}
+
+/** A pasted rule list as Go sends it, and what it stores of it beside. `rest` changes either. */
+export const ruleList = (id, name, text = "video.example\n", rest = {}) => {
+  const { domainCount = 0, ipCount = 0 } = parseEntries(text)
+  return { id, revision: 1, name, origin: { kind: "manual" }, domainCount, ipCount, skipped: 0, text, ...rest }
+}
+
+/** A fetched rule list as Go sends it, `entries` domains of it accepted, and its URL beside. */
+export const remoteRuleList = (id, name, { entries = 14, ipCount = 0, skipped = 0, fetch = {}, refreshEverySeconds = 21_600, paused = false, ...rest } = {}) => ({
+  id, revision: 1, name, domainCount: entries, ipCount, skipped, url: `https://lists.example/${id}`,
+  origin: { kind: "remote", refreshEverySeconds, paused, fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, ...fetch }, dueAt: H(-5) }, ...rest,
+})
+
 /** Stands in for Go's Exit admission: one arm, and only that arm's field. */
-const EXIT_FIELDS = { server: ["server"], group: ["group"], source: ["source"], direct: [], block: [] }
+const EXIT_FIELDS = { server: ["server"], group: ["group"], source: ["source"], all: [], direct: [], block: [] }
 const badExit = (exit) => !exit || !EXIT_FIELDS[exit.kind] || Object.keys(exit).some((k) => k !== "kind" && !EXIT_FIELDS[exit.kind].includes(k)) || EXIT_FIELDS[exit.kind].some((k) => !exit[k])
 
 const running = ({ exit }) => (exit.kind === "direct"
@@ -216,14 +273,22 @@ const running = ({ exit }) => (exit.kind === "direct"
   : exit.kind === "block" ? { status: "block", downReason: null, server: null, appliedServer: null, applied: { kind: "block" } }
   : { status: "serving", downReason: null, server: exit.server ?? "l-ams", appliedServer: exit.server ?? "l-ams", applied: { kind: "up", server: exit.server ?? "l-ams" } })
 
+/** One rule of a slot as Go sends it, running on its Exit: `rest` changes any of it. */
+export const ruleView = (id, list, exit, rest = {}) => ({ id, list, exit, ...running({ exit }), leavingBy: null, pending: false, listPending: false, ...rest })
+
+/** A slot running on what was asked of it, its rules as the input has them or, given `status`, as they stand. */
 export const slotView = (id, version, input) => {
   const { applied, ...now } = running(input)
+  const rules = (input.rules ?? []).map((r) => (r.status ? r : ruleView(r.id, r.list, r.exit)))
   return {
-    id, version, createdAt: new Date().toISOString(), ...input, ...now, leavingBy: null, pending: false,
+    id, version, createdAt: new Date().toISOString(), ...input, ...now, rules, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
     unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"],
   }
 }
+
+/** A slot's routes: its default, and each rule with the runtime it runs in. */
+const routesOf = (slot) => [{ ...slot, rule: null }, ...slot.rules.map((r) => ({ ...r, rule: r.id, runtime: slot.runtime }))]
 
 /** A slot after a change: what UniFi holds for it stays, as it does on the gateway. */
 const revised = (existing, id, version, input) => {
@@ -243,12 +308,16 @@ export const ranked = (ids, catalogue) => ids.toSorted((a, b) => (catalogue.find
  * `firstChoice` rank 1. */
 const ordered = (sub, catalogue) => {
   const present = catalogue.filter((l) => l.source === sub.id && l.presence === "present")
-  const order = ranked(present.filter((l) => l.supported).map((l) => l.id), catalogue)
-  return { ...sub, order, firstChoice: order[0] ?? null }
+  const usable = present.filter((l) => l.supported).map((l) => l.id)
+  const order = ranked(usable, catalogue)
+  return { ...sub, resolved: usable, order, firstChoice: order[0] ?? null }
 }
 
 /** The default catalogue: by score Frankfurt, Amsterdam, Paris, so a group's order is neither config nor name order. */
 const auroraServers = () => [server("l-ams", "Amsterdam", "NL", 15), server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)]
+
+/** A route that uses something, or a slot's default by the slot's id. */
+const asUsage = (use) => (typeof use === "string" ? { slot: use, rule: null } : use)
 
 /** A group as Go sends it, over `catalogue`: `resolved` what its rule holds there with its `ticked`, `order` those by rank,
  * `firstChoice` rank 1. */
@@ -257,7 +326,7 @@ export const groupView = (id, revision, input, usedBy = [], catalogue = auroraSe
   const members = { ...input.members, box: input.members.box ?? null }
   const resolved = resolvedBy(members, ticked, catalogue, reads)
   const order = ranked(resolved, catalogue)
-  return { id, revision, name: input.name, members, ticked, resolved, usedBy, moves7d: 0, firstChoice: order[0] ?? null, order, preferred: null }
+  return { id, revision, name: input.name, members, ticked, resolved, usedBy: usedBy.map(asUsage), moves7d: 0, firstChoice: order[0] ?? null, order, preferred: null }
 }
 
 const auroraGroup = (usedBy) => groupView(AURORA_GROUP, 1, { name: "All Aurora", members: { sources: { not: false, values: ["aurora"] }, countries: NOT_SET, protocols: NOT_SET, include: "", exclude: "", box: null } }, usedBy)
@@ -455,6 +524,12 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       deletedAt: new Map(),
       sources: new Map([["aurora", ordered(source(1), catalogue)]]),
       secrets: new Map([["aurora", { url: "https://aurora.example/sub" }]]),
+      /** Rule lists as their views, each with its text or its URL beside, which the view leaves out. */
+      ruleLists: new Map(),
+      /** All servers' own: the server picked by hand, and its forced moves. */
+      builtIn: { preferred: null, moves7d: 0 },
+      /** Whether the slots' rules are more than the core takes, so a slot's write with rules is refused. */
+      rulesTooLarge: false,
       settings: { ...SETTINGS, revision: 5 },
       referenced: new Set(),
       switches: [],
@@ -502,22 +577,36 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   }
   reset()
 
-  /** Which slots use each group, as the daemon's view derives it. A source's are its deletion's, read with the view. */
+  /** The routes that hold, each slot's default before its rules, as Go's usedWhere lists them. */
+  const usedWhere = (holds) => [...s.slots.values()].flatMap((slot) => routesOf(slot).filter(holds).map(({ rule }) => ({ slot: slot.id, rule })))
+  /** What All servers resolves to, as Go's world has it. */
+  const allServers = () => s.catalogue.filter((l) => l.presence === "present" && l.supported && s.sources.has(l.source)).map((l) => l.id)
+
+  /** Which routes use each group, as the daemon's view derives it. A source's are its deletion's, read with the view. */
   const refreshUsedBy = () => {
-    const using = (id) => [...s.slots.values()].filter((slot) => slot.exit.kind === "group" && slot.exit.group === id).map((slot) => slot.id)
-    for (const [id, g] of s.groups) s.groups.set(id, { ...g, usedBy: using(id) })
+    for (const [id, g] of s.groups) s.groups.set(id, { ...g, usedBy: usedWhere(({ exit }) => exit.kind === "group" && exit.group === id) })
   }
 
   /** What deleting a source does, as Go's sourceDeletion: its servers go, the groups it would leave with no source or no tick
-   * go with it, and every slot whose Exit is the source, one of its servers or one of those groups refuses it. */
+   * go with it, and every route whose Exit is the source, one of its servers, one of those groups, or All servers when it would take
+   * the last of them, refuses it. */
   const deletionOf = (id) => {
     const serversGo = s.catalogue.filter((l) => l.source === id).map((l) => l.id)
     const ticksAlone = (m) => m.box === "ticked" && !conditioned({ ...m, box: null })
     const goes = [...s.groups.values()].filter((g) => (!g.members.sources.not && g.members.sources.values.length === 1 && g.members.sources.values[0] === id)
       || (ticksAlone(g.members) && g.ticked.length > 0 && g.ticked.every((l) => serversGo.includes(l))))
-    const using = [...s.slots.values()].filter((slot) => (slot.exit?.kind === "group" && goes.some((g) => g.id === slot.exit.group)) || (slot.exit?.kind === "source" && slot.exit.source === id) || (slot.exit?.kind === "server" && serversGo.includes(slot.exit.server)))
+    const all = allServers()
+    const emptiesAll = all.length > 0 && all.every((l) => serversGo.includes(l))
+    const using = usedWhere(({ exit }) => (exit?.kind === "group" && goes.some((g) => g.id === exit.group)) || (exit?.kind === "source" && exit.source === id)
+      || (exit?.kind === "server" && serversGo.includes(exit.server)) || (exit?.kind === "all" && emptiesAll))
     return { serversGo, goes, using }
   }
+  /** Go's routeName: a slot's name, with its rule's list. */
+  const routeNames = (routes) => routes.map(({ slot: id, rule }) => {
+    const slot = s.slots.get(id)
+    const list = rule && slot?.rules.find((r) => r.id === rule)?.list
+    return list ? `${slot.name} (${s.ruleLists.get(list)?.name ?? ""})` : slot?.name ?? id
+  }).join(", ")
   /* As Go's: a preference is named only while a box of its owner draws that server applied: a serving slot whose move isn't
    * pending, on the server it reports. */
   /** As Go's DeleteSource, for the route and for another writer: refused while a slot uses what it removes, and else the
@@ -526,7 +615,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const existing = s.sources.get(id)
     if (!existing) return { status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." }
     const { serversGo, goes, using } = deletionOf(id)
-    if (using.length) return { status: 409, kind: "referenced", reason: "inUse", message: `Used by ${using.map((slot) => slot.name).join(", ")}.` }
+    if (using.length) return { status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(using)}.` }
     for (const g of goes) {
       s.deletedAt.set(`group/${g.id}`, g.revision)
       s.groups.delete(g.id)
@@ -552,12 +641,19 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   /* The server a box draws, as slots.ts's drawnServer reads it: the runtime's, or after a pass that vouched for none, the slot's. */
   const drawn = (slot) => slot.appliedServer ?? (slot.runtime.phase === "unknown" && !slot.pending ? slot.server : null)
   const shownPreferred = (follows, preferred) =>
-    preferred && [...s.slots.values()].some((slot) => follows(slot.exit) && slot.status === "serving" && !slot.pending && drawn(slot) === slot.server && drawn(slot) === preferred.server) ? preferred : null
+    preferred && [...s.slots.values()].flatMap(routesOf).some((slot) => follows(slot.exit) && slot.status === "serving" && !slot.pending && drawn(slot) === slot.server && drawn(slot) === preferred.server) ? preferred : null
   const sourceView = (sub) => {
     const { goes, using } = deletionOf(sub.id)
-    return { ...sub, usedBy: using.map((slot) => slot.id), removes: goes.map((g) => g.id), preferred: shownPreferred((e) => e.kind === "source" && e.source === sub.id, sub.preferred ?? null) }
+    return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id), preferred: shownPreferred((e) => e.kind === "source" && e.source === sub.id, sub.preferred ?? null) }
   }
-  const groupOut = (g) => ({ ...g, preferred: shownPreferred((e) => e.kind === "group" && e.group === g.id, g.preferred ?? null) })
+  const listOut = ({ text: _text, url: _url, ...list }) => ({ ...list, usedBy: usedWhere((r) => r.list === list.id) })
+  const builtInOut = () => {
+    const resolved = allServers()
+    const order = ranked(resolved, s.catalogue)
+    return { id: "all", name: "All servers", resolved, firstChoice: order[0] ?? null, order, preferred: shownPreferred((e) => e.kind === "all", s.builtIn.preferred), moves7d: s.builtIn.moves7d }
+  }
+  /* A group a test writes may name the slots alone that use it. */
+  const groupOut = (g) => ({ ...g, usedBy: g.usedBy.map(asUsage), preferred: shownPreferred((e) => e.kind === "group" && e.group === g.id, g.preferred ?? null) })
 
   const emit = (kind, ids = {}) => {
     s.revision++
@@ -571,6 +667,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
 
   const view = () => ({
     revision: s.revision, generatedAt: now(), slots: [...s.slots.values()], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
+    ruleLists: [...s.ruleLists.values()].map(listOut).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
     /* A row a test writes without a trouble has none. */
     vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, ...f })) },
@@ -780,6 +877,21 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       req.on("close", () => sse.delete(res))
       return
     }
+    /** As Go's admitExit: why a route can't be pointed at an Exit, or null. */
+    const exitRefusal = (exit) => {
+      const refused = (reason, message) => ({ status: 422, kind: "validation", reason, message })
+      switch (exit.kind) {
+        case "group": {
+          const group = s.groups.get(exit.group)
+          return !group ? refused("groupGone", "That group is gone.") : group.resolved.length === 0 ? refused("groupEmpty", "That group has no servers. Change its filter first.") : null
+        }
+        case "source": return !s.sources.has(exit.source) ? refused("sourceGone", "That source is gone.")
+          : s.catalogue.some((l) => l.source === exit.source && l.presence === "present") ? null : refused("sourceEmpty", "That source has no servers now.")
+        case "all": return allServers().length === 0 ? refused("builtInEmpty", "No source has a server now.") : null
+        case "server": return s.catalogue.some((l) => l.id === exit.server) ? null : refused("serverGone", "That server is gone.")
+        default: return null
+      }
+    }
     const slotRoute = rel.match(/^api\/slots\/([^/]+)$/)
     if (slotRoute && req.method === "PUT") {
       const id = decodeURIComponent(slotRoute[1])
@@ -789,15 +901,33 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const { value: input, problem: unread } = parse()
       if (unread) return fail(unread)
       if (!goDecode(SLOT, input)) return fail(UNFORMED)
-      if (badExit(input?.exit)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, Direct or Block." })
+      if (!input?.rules) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A slot's rules is a list, [] for none." })
+      if ([input, ...input.rules].some((r) => badExit(r?.exit)) || input.rules.some((r) => !r.list)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, all servers, Direct or Block." })
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
+      if (input.rules.some((r) => r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id))) return fail({ status: 422, kind: "validation", reason: "badId", message: "A rule ID is 1 to 32 letters, digits, dashes and underscores." })
+      if (input.rules.length > MAX_RULES) return fail({ status: 422, kind: "validation", reason: "tooManyRules", message: "A slot takes at most 32 rules." })
+      if (new Set(input.rules.map((r) => r.list)).size < input.rules.length) return fail({ status: 422, kind: "validation", reason: "duplicateRuleList", message: "Two rules are on one list." })
       const exitChanged = JSON.stringify(existing?.exit) !== JSON.stringify(input.exit)
-      if (exitChanged && input.exit.kind === "group" && !s.groups.has(input.exit.group)) return fail({ status: 422, kind: "validation", reason: "groupGone", message: "That group is gone." })
-      if (exitChanged && input.exit.kind === "group" && s.groups.get(input.exit.group).resolved.length === 0) return fail({ status: 422, kind: "validation", reason: "groupEmpty", message: "That group has no servers. Change its filter first." })
-      if (exitChanged && input.exit.kind === "source" && !s.sources.has(input.exit.source)) return fail({ status: 422, kind: "validation", reason: "sourceGone", message: "That source is gone." })
-      if (exitChanged && input.exit.kind === "source" && !s.catalogue.some((l) => l.source === input.exit.source && l.presence === "present")) return fail({ status: 422, kind: "validation", reason: "sourceEmpty", message: "That source has no servers now." })
-      if (exitChanged && input.exit.kind === "server" && !s.catalogue.some((l) => l.id === input.exit.server)) return fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is gone." })
-      const made = revised(existing, id, (existing?.version ?? s.deletedAt.get(id) ?? 0) + 1, { ...input, name: stored(input.name) })
+      const refusedExit = exitChanged ? exitRefusal(input.exit) : null
+      if (refusedExit) return fail(refusedExit)
+      const was = new Map((existing?.rules ?? []).map((r) => [r.id, r]))
+      for (const rule of input.rules) {
+        const on = s.ruleLists.get(rule.list)
+        if (!on) return fail({ status: 422, kind: "validation", reason: "ruleListGone", message: "That rule list is gone." })
+        if (on.domainCount + on.ipCount === 0) return fail({ status: 422, kind: "validation", reason: "ruleListEmpty", message: "Rule list has no entries loaded yet." })
+        const refused = JSON.stringify(was.get(rule.id)?.exit) !== JSON.stringify(rule.exit) ? exitRefusal(rule.exit) : null
+        if (refused) return fail(refused)
+      }
+      if (s.rulesTooLarge && input.rules.length > 0) return fail({ status: 422, kind: "validation", reason: "rulesTooLarge", message: "Routing rules exceed core limit." })
+      /* A rule whose Exit stays runs on as it did; another runs at once on its new one, or while held waits for its readback. */
+      const rules = input.rules.map((r) => {
+        const id = r.id || `rule-${++s.cursor}`
+        const old = was.get(id)
+        if (old && JSON.stringify(old.exit) === JSON.stringify(r.exit)) return { ...old, list: r.list }
+        const next = ruleView(id, r.list, r.exit)
+        return s.holdReadback ? { ...next, appliedServer: old?.appliedServer ?? null, applied: old?.applied ?? { kind: "down", reason: "unselected" }, pending: true } : next
+      })
+      const made = revised(existing, id, (existing?.version ?? s.deletedAt.get(id) ?? 0) + 1, { ...input, rules, name: stored(input.name) })
       /* Held, the runtime hasn't shown the move yet: it still reports what it had, and the move is pending. */
       const next = s.holdReadback && existing && exitChanged
         ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
@@ -824,7 +954,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       emit("slot", { slot: id })
       return json(200, {})
     }
-    const slotNames = (ids) => ids.map((id) => s.slots.get(id)?.name ?? id).join(", ")
     const groupRoute = rel.match(/^api\/groups\/([^/]+)$/)
     if (rel === "api/groups/preview" && req.method === "POST") {
       const { value, problem: unread } = parse()
@@ -888,7 +1017,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const id = decodeURIComponent(groupRoute[1])
       const existing = s.groups.get(id)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "groupGone", message: "That group is gone." })
-      if (existing.usedBy.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `Used by ${slotNames(existing.usedBy)}.` })
+      if (existing.usedBy.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(existing.usedBy.map(asUsage))}.` })
       s.deletedAt.set(`group/${id}`, existing.revision)
       s.groups.delete(id)
       emit("group")
@@ -985,11 +1114,14 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     }
     /* As Go's: a press tests the server first, and only a pass reaches the owner, which moves its slots there by hand. It
      * prefers the server unless it was first already, until a day from now. Clear drops only the preference it names. */
-    const preferRoute = rel.match(/^api\/(groups|sources)\/([^/]+)\/preferred\/([^/]+)$/)
+    const preferRoute = rel.match(/^api\/(groups|sources|built-ins)\/([^/]+)\/preferred\/([^/]+)$/)
     if (preferRoute && (req.method === "POST" || req.method === "DELETE")) {
       const [kind, id, server] = [preferRoute[1], decodeURIComponent(preferRoute[2]), decodeURIComponent(preferRoute[3])]
-      const store = kind === "groups" ? s.groups : s.sources
-      const follows = (slot) => (kind === "groups" ? slot.exit.kind === "group" && slot.exit.group === id : slot.exit.kind === "source" && slot.exit.source === id)
+      if (kind === "built-ins" && id !== "all") return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
+      const store = kind === "groups" ? s.groups : kind === "sources" ? s.sources
+        : { get: () => ({ ...s.builtIn, order: ranked(allServers(), s.catalogue) }), set: (_, { preferred, moves7d }) => { s.builtIn = { preferred, moves7d } } }
+      const follows = ({ exit }) => (kind === "groups" ? exit.kind === "group" && exit.group === id : kind === "sources" ? exit.kind === "source" && exit.source === id : exit.kind === "all")
+      const changed = kind === "groups" ? "group" : kind === "sources" ? "source" : "builtIn"
       const gone = () => fail({ status: 404, kind: "validation", reason: kind === "groups" ? "groupGone" : "sourceGone", message: "That owner is gone." })
       if (req.method === "DELETE") {
         const endsAt = Date.parse(url.searchParams.get("endsAt") ?? "")
@@ -997,7 +1129,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         const owner = store.get(id)
         if (!owner) return gone()
         if (owner.preferred?.server === server && Date.parse(owner.preferred.endsAt) === endsAt) store.set(id, { ...owner, preferred: null })
-        emit(kind === "groups" ? "group" : "source", kind === "groups" ? {} : { source: id })
+        emit(changed, kind === "sources" ? { source: id } : {})
         return json(200, {})
       }
       if (body) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A press has no body." })
@@ -1005,9 +1137,9 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!known) return fail({ status: 404, kind: "validation", reason: "notTestable", message: "The core can't run that server, or it left its source." })
       const owner = store.get(id)
       if (!owner) return gone()
-      const slots = [...s.slots.values()].filter(follows)
+      const slots = [...s.slots.values()].filter((slot) => routesOf(slot).some(follows))
       if (slots.length === 0) return fail({ status: 422, kind: "validation", reason: "ownerIdle", message: "No slot uses it." })
-      const members = kind === "groups" ? owner.resolved : s.catalogue.filter((l) => l.source === id && l.presence === "present").map((l) => l.id)
+      const members = kind === "groups" ? owner.resolved : kind === "built-ins" ? allServers() : s.catalogue.filter((l) => l.source === id && l.presence === "present").map((l) => l.id)
       if (!members.includes(server)) {
         return known.presence === "present"
           ? fail({ status: 422, kind: "validation", reason: "notMember", message: "That server isn't one it uses." })
@@ -1025,12 +1157,80 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         if (current.preferred?.server !== server) store.set(id, { ...current, preferred: first ? null : { server, endsAt: new Date(Date.now() + 86_400_000).toISOString() } })
         for (const slot of slots) {
           const now = s.slots.get(slot.id)
-          s.slots.set(slot.id, landed ? { ...now, status: "serving", downReason: null, server, appliedServer: server, runtime: { ...now.runtime, applied: { kind: "up", server } } } : { ...now, server, pending: true })
+          const applied = { kind: "up", server }
+          const moved = landed ? { status: "serving", downReason: null, server, appliedServer: server } : { server, pending: true }
+          const rules = now.rules.map((r) => (follows(r) ? { ...r, ...moved, ...(landed && { applied }) } : r))
+          s.slots.set(slot.id, follows(now) ? { ...now, ...moved, rules, ...(landed && { runtime: { ...now.runtime, applied } }) } : { ...now, rules })
         }
         emit("slot")
       }
       move(!s.holdPreferLanding)
       return json(200, { lineage: server, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
+    }
+    /* As Go's: a create at an id the daemon makes, or at the client's; a replace that keeps what a null leaves out; and a list
+     * that stays what it is, fetched or pasted. */
+    const listRoute = rel.match(/^api\/rule-lists(?:\/([^/]+))?$/)
+    if (listRoute && req.method === "PUT") {
+      const given = listRoute[1] === undefined ? null : decodeURIComponent(listRoute[1])
+      if (given === null && req.headers["if-none-match"] !== "*") return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-None-Match: * to create." })
+      const id = given ?? `list-${++s.cursor}`
+      const existing = s.ruleLists.get(id)
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const input = goDecode(RULE_LIST, value)
+      if (!input) return fail(UNFORMED)
+      const { origin } = input
+      const refuse = (reason, message) => fail({ status: 422, kind: "validation", reason, message })
+      if (!["remote", "manual"].includes(origin.kind)) return refuse("malformed", "A rule list is either a URL or pasted text.")
+      const remote = origin.kind === "remote"
+      const every = origin.refreshEverySeconds || 21_600
+      if (remote && (every < MIN_REFRESH || every > MAX_REFRESH)) return refuse("badRefresh", "A rule list refreshes every 15 minutes to 7 days.")
+      if (remote && origin.url !== null && !/^https:\/\/[^/]/i.test(origin.url)) return refuse("notHttps", "The rule list URL must be an https address.")
+      const parsed = !remote && origin.text !== null ? parseEntries(origin.text) : null
+      if (parsed?.refusal) return fail(parsed.refusal)
+      const problem = precondition(req, existing, "ruleListGone")
+      if (problem) return fail(problem)
+      if (!input.name.trim()) return refuse("nameMissing", "A rule list needs a name.")
+      if (existing && existing.origin.kind !== origin.kind) return refuse("originFixed", "A rule list can't change between a URL and pasted text.")
+      const name = input.name.trim()
+      if ([...s.ruleLists.values()].some((l) => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) return refuse("nameTaken", "That name is already in use.")
+      if (!existing && remote && origin.url === null) return refuse("urlMissing", "A new rule list needs a URL.")
+      if (!existing && !remote && origin.text === null) return refuse("textMissing", "A new rule list needs text.")
+      const revision = (existing?.revision ?? s.deletedAt.get(`list/${id}`) ?? 0) + 1
+      const unread_ = { checkedAt: null, updatedAt: existing?.origin.fetch?.updatedAt ?? null, failures: 0, failureCode: null }
+      const next = remote
+        ? { ...(existing ?? { domainCount: 0, ipCount: 0, skipped: 0 }), id, revision, name, url: origin.url ?? existing.url,
+          origin: { kind: "remote", refreshEverySeconds: every, paused: origin.paused, fetch: origin.url === null || origin.url === existing?.url ? existing.origin.fetch : unread_, dueAt: now() } }
+        : { ...(existing ?? { skipped: 0 }), ...parsed, id, revision, name, origin: { kind: "manual" }, text: origin.text ?? existing.text }
+      s.ruleLists.set(id, next)
+      emit("ruleList")
+      return json(200, listOut(next))
+    }
+    if (listRoute?.[1] && req.method === "DELETE") {
+      const id = decodeURIComponent(listRoute[1])
+      const existing = s.ruleLists.get(id)
+      if (!existing) return fail({ status: 404, kind: "validation", reason: "ruleListGone", message: "That rule list is gone." })
+      const { usedBy } = listOut(existing)
+      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule list is used by ${routeNames(usedBy)}. Remove its rules first.` })
+      s.deletedAt.set(`list/${id}`, existing.revision)
+      s.ruleLists.delete(id)
+      emit("ruleList")
+      return json(200, {})
+    }
+    const listPart = rel.match(/^api\/rule-lists\/([^/]+)\/(text|url|refresh)$/)
+    if (listPart) {
+      const [id, part] = [decodeURIComponent(listPart[1]), listPart[2]]
+      const list = s.ruleLists.get(id)
+      if (GET && part === "text") return list?.origin.kind === "manual" ? json(200, { revision: list.revision, text: list.text }) : fail({ status: 404, kind: "validation", reason: "ruleListGone", message: "That rule list has no pasted text." })
+      if (GET && part === "url") return list?.origin.kind === "remote" ? json(200, { url: list.url }) : fail({ status: 404, kind: "validation", reason: "notRemote", message: "That rule list has no URL." })
+      if (req.method === "POST" && part === "refresh") {
+        if (!list) return fail({ status: 404, kind: "validation", reason: "ruleListGone", message: "That rule list is gone." })
+        if (list.origin.kind !== "remote") return fail({ status: 422, kind: "validation", reason: "notRemote", message: "Only a rule list with a URL refreshes." })
+        emit("ruleList")
+        return json(202, {})
+      }
     }
     if (rel.startsWith("api/")) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
 
@@ -1070,13 +1270,14 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       readback(id) {
         const current = s.slots.get(id)
         const { applied } = running(current)
-        s.slots.set(id, { ...current, appliedServer: current.server, pending: false, runtime: { ...current.runtime, applied } })
+        const rules = current.rules.map((r) => (r.pending ? { ...r, appliedServer: r.server, pending: false, applied: running(r).applied } : r))
+        s.slots.set(id, { ...current, rules, appliedServer: current.server, pending: false, runtime: { ...current.runtime, applied } })
         emit("slot", { slot: id })
       },
       /** Another writer renames a slot. */
       renameSlot(id, name) {
         const current = s.slots.get(id)
-        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit }))
+        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, rules: current.rules }))
         emit("slot", { slot: id })
       },
       /** Another writer deletes a slot. Its id's revisions carry on if it is ever created again. */
@@ -1097,6 +1298,30 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         s.deletedAt.set(`group/${id}`, s.groups.get(id).revision)
         s.groups.delete(id)
         emit("group")
+      },
+      ruleList: (id) => s.ruleLists.get(id),
+      /** Another writer changes a rule list, or deletes it with `null`. */
+      changeRuleList(id, patch) {
+        const current = s.ruleLists.get(id)
+        if (patch === null) {
+          s.deletedAt.set(`list/${id}`, current.revision)
+          s.ruleLists.delete(id)
+        } else s.ruleLists.set(id, { ...current, ...patch, revision: current.revision + 1 })
+        emit("ruleList")
+      },
+      /** A fetch of a list ends: it worked and brought `counts`, or failed for `failureCode`. No revision of it moves. */
+      fetchedList(id, { failureCode = null, ...counts } = {}) {
+        const current = s.ruleLists.get(id)
+        const { fetch } = current.origin
+        const next = failureCode ? { ...fetch, checkedAt: now(), failures: fetch.failures + 1, failureCode } : { checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null }
+        s.ruleLists.set(id, { ...current, ...counts, origin: { ...current.origin, fetch: next } })
+        announce("ruleList")
+      },
+      /** The daemon's word of one rule of a slot changes: `patch` over it as it stands. */
+      changeRule(slotId, ruleId, patch) {
+        const current = s.slots.get(slotId)
+        s.slots.set(slotId, { ...current, rules: current.rules.map((r) => (r.id === ruleId ? { ...r, ...patch } : r)) })
+        emit("slot", { slot: slotId })
       },
       /** Another writer deletes a source. */
       deleteSource(id) {

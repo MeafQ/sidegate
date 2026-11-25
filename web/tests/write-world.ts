@@ -5,9 +5,12 @@ import type { GroupId, LineageId, Preferred, SettingsView, SlotEdit, SlotId, Sou
 import type { OwnerExit } from "../src/lib/slots.ts"
 import type { Action, Answer, ControlKey, PressHow, ReadData, ReadEvent, ReadName, Toast, Write, Writes, WritesIo } from "../src/lib/write.ts"
 
+/** api.ts's, which node's own TypeScript can't read. */
+type SlotWay = "tile" | "sheet" | "repoint" | "delete"
+
 type Actions = {
-  slot: (id: SlotId) => Action<SlotEdit, unknown>
-  deleteSlot: (id: SlotId) => Action<void, unknown>
+  slot: (id: SlotId) => Action<SlotEdit, unknown, SlotWay>
+  deleteSlot: (id: SlotId) => Action<void, unknown, SlotWay>
   tick: (group: GroupId, server: LineageId) => Action<{ ticked: boolean }, unknown>
   refresh: (id: SourceId) => Action<{ userAgent?: string }, unknown>
   settings: Action<Record<string, unknown>, unknown>

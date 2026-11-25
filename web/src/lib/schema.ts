@@ -8,12 +8,19 @@ export const SourceId = z.string().min(1).brand<"SourceId">()
 export const LineageId = z.string().min(1).brand<"LineageId">()
 export const SlotId = z.string().min(1).brand<"SlotId">()
 export const GroupId = z.string().min(1).brand<"GroupId">()
+export const RuleListId = z.string().min(1).brand<"RuleListId">()
+export const RuleId = z.string().min(1).brand<"RuleId">()
+/** An Exit the product defines. */
+export const BuiltInId = z.literal("all")
 export const EventId = z.string().min(1).brand<"EventId">()
 export const Cursor = z.string().brand<"Cursor">()
 export type SourceId = z.infer<typeof SourceId>
 export type LineageId = z.infer<typeof LineageId>
 export type SlotId = z.infer<typeof SlotId>
 export type GroupId = z.infer<typeof GroupId>
+export type RuleListId = z.infer<typeof RuleListId>
+export type RuleId = z.infer<typeof RuleId>
+export type BuiltInId = z.infer<typeof BuiltInId>
 export type EventId = z.infer<typeof EventId>
 export type Cursor = z.infer<typeof Cursor>
 
@@ -26,16 +33,27 @@ export const Exit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("group"), group: GroupId }),
   /** A whole subscription: the servers that pass its filter, failing over with its priority. */
   z.strictObject({ kind: z.literal("source"), source: SourceId }),
+  /** All servers: every present server any source lists, failing over as a group's do. */
+  z.strictObject({ kind: z.literal("all") }),
   z.strictObject({ kind: z.literal("direct") }),
   z.strictObject({ kind: z.literal("block") }),
 ])
 export type Exit = z.infer<typeof Exit>
 
-/** PUT /api/slots/{id}. */
-export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit })
+/** One rule of a slot as sent. The daemon names a rule sent with no id, and an id outlives its rule's edits and moves. */
+export const SlotRuleInput = z.strictObject({ id: RuleId.optional(), list: RuleListId, exit: Exit })
+export type SlotRuleInput = z.infer<typeof SlotRuleInput>
+
+/** PUT /api/slots/{id}. Its rules come before its Exit, first match first. */
+export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit, rules: z.array(SlotRuleInput) })
 export type SlotInput = z.infer<typeof SlotInput>
-/** A slot's write as the page presses it: what it sends, and which part of it the reader changed. */
-export type SlotEdit = { readonly input: SlotInput; readonly edit: "exit" | "name" }
+/** A slot's write as the page presses it: what it sends, and which part of it the reader changed. A `rule` is one rule's Exit, or
+ * the rule itself where the input no longer has it. */
+export type SlotEdit = { readonly input: SlotInput; readonly edit: "exit" | "name" | "rules" | { readonly kind: "rule"; readonly rule: RuleId } }
+
+/** One route that uses something: a slot's rule, or with a null rule its default Exit. */
+export const UsageRef = z.strictObject({ slot: SlotId, rule: RuleId.nullable() })
+export type UsageRef = z.infer<typeof UsageRef>
 
 export const Verdict = z.enum(["unknown", "succeeded", "failed"])
 export type Verdict = z.infer<typeof Verdict>
@@ -88,6 +106,29 @@ export const VpnClients = z.strictObject({
 })
 export type VpnClients = z.infer<typeof VpnClients>
 
+/** checking: none of its servers is ready yet, while one hasn't answered a check or one is ready and not yet taken. */
+const RouteStatus = z.enum(["serving", "checking", "failed", "direct", "block"])
+/** Why a failed route carries nothing. Waiting for a first server is checking, never a reason. */
+const RouteDown = DownReason.exclude(["unselected", "deleting", "noExit"]).nullable()
+
+/** One rule of a slot: a route of its own, as the slot's default is. */
+export const SlotRuleView = z.strictObject({
+  id: RuleId,
+  list: RuleListId,
+  exit: Exit,
+  status: RouteStatus,
+  downReason: RouteDown,
+  server: LineageId.nullable(),
+  appliedServer: LineageId.nullable(),
+  /** What the core's readback shows it on. */
+  applied: Selection,
+  leavingBy: Time.nullable(),
+  pending: z.boolean(),
+  /** The core still holds its list as it was before its last change. */
+  listPending: z.boolean(),
+})
+export type SlotRuleView = z.infer<typeof SlotRuleView>
+
 export const SlotView = z.strictObject({
   /** When it was added: what the page orders by, so nothing moves when another is added. */
   createdAt: Time,
@@ -95,10 +136,8 @@ export const SlotView = z.strictObject({
   version: Count,
   name: z.string(),
   exit: Exit,
-  /** checking: none of its servers is ready yet, while one hasn't answered a check or one is ready and not yet taken. */
-  status: z.enum(["serving", "checking", "failed", "direct", "block"]),
-  /** Why a failed slot carries nothing. Waiting for a first server is checking, never a reason. */
-  downReason: DownReason.exclude(["unselected", "deleting", "noExit"]).nullable(),
+  status: RouteStatus,
+  downReason: RouteDown,
   /** Asked for, what readback shows, and when a running handover closes. */
   server: LineageId.nullable(),
   appliedServer: LineageId.nullable(),
@@ -108,6 +147,8 @@ export const SlotView = z.strictObject({
   unifi: SlotUnifi,
   /** What the slot would fall back to, best first. */
   backups: z.array(LineageId),
+  /** In the order they match. */
+  rules: z.array(SlotRuleView),
 })
 export type SlotView = z.infer<typeof SlotView>
 
@@ -149,7 +190,8 @@ export const GroupView = z.strictObject({
   /** The servers ticked in this group. A tick is a fact about the server here, and changes no member while the box is unset. */
   ticked: z.array(LineageId),
   resolved: z.array(LineageId),
-  usedBy: z.array(SlotId),
+  /** Every route whose Exit is the group. */
+  usedBy: z.array(UsageRef),
   /** Forced moves of the slots on this group over 7 days: failure, slowness or UDP. A move for lower ping keeps connections open. */
   moves7d: Count,
   /** The server a slot would use first: rank 1 of order. */
@@ -186,7 +228,7 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 /** Why a refresh failed: a code, or an answer's HTTP status other than 200 or 304. */
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
-  "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
+  "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries", "rules_too_large",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
@@ -216,6 +258,8 @@ export type FeedConfig = z.infer<typeof FeedConfig>
 export const Feed = z.strictObject({ configs: z.array(FeedConfig) })
 export type Feed = z.infer<typeof Feed>
 
+const Fetch = z.strictObject({ checkedAt: Time.nullable(), updatedAt: Time.nullable(), failures: Count, failureCode: Failure.nullable() })
+
 const RemoteOrigin = z.strictObject({
   kind: z.literal("remote"),
   userAgent: z.string(),
@@ -229,7 +273,7 @@ const RemoteOrigin = z.strictObject({
     suggestedRefreshSeconds: Seconds.nullable(),
     quota: Quota,
   }),
-  fetch: z.strictObject({ checkedAt: Time.nullable(), updatedAt: Time.nullable(), failures: Count, failureCode: Failure.nullable() }),
+  fetch: Fetch,
   dueAt: Time,
 })
 export type RemoteOrigin = z.infer<typeof RemoteOrigin>
@@ -263,9 +307,11 @@ export const SourceView = z.strictObject({
   feed: Feed.nullable(),
   stored: Count,
   missing: Count,
-  /** Every slot a delete of this source is refused for: its Exit is the source, one of its servers, or a group the delete
-   * removes. */
-  usedBy: z.array(SlotId),
+  /** Its present servers the core can run. */
+  resolved: z.array(LineageId),
+  /** Every route a delete of this source is refused for: its Exit is the source, one of its servers, a group the delete removes,
+   * or All servers when the delete would take the last of them. */
+  usedBy: z.array(UsageRef),
   /** The groups a delete of this source removes with it. */
   removes: z.array(GroupId),
   diagnostics: z.array(Diagnostic),
@@ -273,6 +319,50 @@ export const SourceView = z.strictObject({
   addedAt: Time.nullable(),
 })
 export type SourceView = z.infer<typeof SourceView>
+
+/** A rule list's counts. Its text and its URL, which can hold a token, have routes of their own. */
+export const RuleListView = z.strictObject({
+  id: RuleListId,
+  revision: Count,
+  name: z.string(),
+  origin: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("remote"), refreshEverySeconds: Seconds, paused: z.boolean(), fetch: Fetch, dueAt: Time }),
+    z.strictObject({ kind: z.literal("manual") }),
+  ]),
+  domainCount: Count,
+  ipCount: Count,
+  /** Lines of a fetched list that are no entry. */
+  skipped: Count,
+  /** Its rules. */
+  usedBy: z.array(UsageRef),
+})
+export type RuleListView = z.infer<typeof RuleListView>
+
+/** PUT /api/rule-lists/{id}. A null URL or text keeps what is stored, and a list can't change between the two. */
+export const RuleListInput = z.strictObject({
+  name: z.string().min(1),
+  origin: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("remote"), url: z.url().nullable(), refreshEverySeconds: Seconds, paused: z.boolean() }),
+    z.strictObject({ kind: z.literal("manual"), text: z.string().nullable() }),
+  ]),
+})
+export type RuleListInput = z.infer<typeof RuleListInput>
+
+/** GET /api/rule-lists/{id}/text: a pasted list's text and the revision it is of, so an editor saves against what it shows. */
+export const RuleListText = z.strictObject({ revision: Count, text: z.string() })
+export type RuleListText = z.infer<typeof RuleListText>
+
+/** An Exit the product defines, as a group is given. */
+export const BuiltInExitView = z.strictObject({
+  id: BuiltInId,
+  name: z.string(),
+  resolved: z.array(LineageId),
+  firstChoice: LineageId.nullable(),
+  order: z.array(LineageId),
+  preferred: Preferred.nullable(),
+  moves7d: Count,
+})
+export type BuiltInExitView = z.infer<typeof BuiltInExitView>
 
 export const WanState = z.enum(["unknown", "up", "down"])
 export type WanState = z.infer<typeof WanState>
@@ -297,6 +387,8 @@ export const View = z.strictObject({
   slots: z.array(SlotView),
   sources: z.array(SourceView),
   groups: z.array(GroupView),
+  ruleLists: z.array(RuleListView),
+  builtIns: z.array(BuiltInExitView),
   wan: WanState,
   vpnClients: VpnClients,
   core: CoreView,
@@ -446,11 +538,14 @@ export const EvidenceSummary = z.strictObject({
 })
 export type EvidenceSummary = z.infer<typeof EvidenceSummary>
 
-/** Who moved: a slot on its own, or a group or source with every slot on it. */
+/** Who moved: a slot's default route or one of its rules on its own, or a group, a source or a built-in Exit with every slot that
+ * has a route on it. */
 export const SwitchOwner = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("slot"), slot: SlotId }),
   z.strictObject({ kind: z.literal("group"), group: GroupId }),
   z.strictObject({ kind: z.literal("source"), source: SourceId }),
+  z.strictObject({ kind: z.literal("builtin"), builtin: BuiltInId }),
+  z.strictObject({ kind: z.literal("rule"), slot: SlotId, rule: RuleId }),
 ])
 export type SwitchOwner = z.infer<typeof SwitchOwner>
 

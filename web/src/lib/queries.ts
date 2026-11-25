@@ -3,12 +3,14 @@ import { hashKey, queryOptions, useQuery, useQueryClient, type QueryKey } from "
 import { z } from "zod"
 import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
 import { keys } from "@/lib/keys"
-import { AnalyticsReport, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type Members, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, RefreshEvent, ReplacedEvent, RuleListText, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type Members, type RuleListId, type SourceId } from "@/lib/schema"
 
 /** Which reads a change makes stale. An unknown kind, or a resync, refreshes everything. */
 const STALE_BY_KIND: Record<string, QueryKey[]> = {
   slot: [keys.state],
   group: [keys.state],
+  ruleList: [keys.state],
+  builtIn: [keys.state],
   switch: [keys.switches, keys.state],
   source: [keys.state, keys.servers, keys.anyRefreshes],
   catalogue: [keys.servers, keys.replaced],
@@ -107,10 +109,17 @@ export const useRefreshes = (id: SourceId, enabled = true) =>
 export const useSettings = () => useQuery(settingsRead)
 /** The release offered over the one that runs, for the marks that lead to it. */
 export const useOffered = () => useQuery(updateRead).data?.offered ?? null
-/** A source's whole URL, read only while the reader asks to see it, and forgotten once no one shows it. */
-/** A source's stored URL, read for the source as the page last saw it, at `revision`. */
+const StoredUrl = z.strictObject({ url: z.string() })
+/** A source's stored URL, read for the source as the page last saw it, at `revision`, only while the reader asks to see it, and
+ * forgotten once no one shows it. */
 export const useSourceUrl = (id: SourceId, revision: number, enabled: boolean) =>
-  useQuery({ ...READ, queryKey: keys.sourceUrl(id, revision), queryFn: async ({ signal }) => (await read(z.strictObject({ url: z.string() }), `api/sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
+  useQuery({ ...READ, queryKey: keys.sourceUrl(id, revision), queryFn: async ({ signal }) => (await read(StoredUrl, `api/sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
+/** A rule list's stored URL, as a source's. */
+export const useRuleListUrl = (id: RuleListId, revision: number, enabled: boolean) =>
+  useQuery({ ...READ, queryKey: keys.ruleListUrl(id, revision), queryFn: async ({ signal }) => (await read(StoredUrl, `api/rule-lists/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
+/** A pasted rule list's text and the revision it is of, read while its editor is open and forgotten after. */
+export const useRuleListText = (id: RuleListId, revision: number, enabled: boolean) =>
+  useQuery({ ...READ, queryKey: keys.ruleListText(id, revision), queryFn: ({ signal }) => read(RuleListText, `api/rule-lists/${id}/text`, signal), enabled, gcTime: 0, staleTime: Infinity })
 export const useAnalytics = (q: AnalyticsQuery, enabled = true) => useQuery(analyticsRead(q, enabled))
 
 /** A preview of a rule as the page has it: no answer yet; refused or failed, with what the last answer matched if one stands; or

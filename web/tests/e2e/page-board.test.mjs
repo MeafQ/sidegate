@@ -92,7 +92,7 @@ describe("the board", () => {
       const box = tile(page, "EU")
       await box.getByText("Amsterdam").waitFor()
       const colour = await dot(box, "Serving · Unchecked · Last checked 2h ago").getAttribute("class")
-      assert.match(colour, /bg-muted-foreground\/40/)
+      assert.match(colour, /border-muted-foreground/)
       assert.doesNotMatch(colour, /bg-success/)
       assert.equal(await box.getByRole("img", { name: "Unchecked", exact: true }).count(), 0, "the server line has no dot of its own")
       await page.goto(daemon.url + "servers")
@@ -111,7 +111,7 @@ describe("the board", () => {
       await addCreated(page)
       const put = await until(() => daemon.log().find((r) => r.method === "PUT" && r.path.includes("api/slots/")), "the create")
       assert.equal(put.ifNoneMatch, "*")
-      assert.deepEqual(JSON.parse(put.body), { name: "Slot 1", exit: { kind: "block" } }, "a new slot has no Exit yet")
+      assert.deepEqual(JSON.parse(put.body), { name: "Slot 1", exit: { kind: "block" }, rules: [] }, "a new slot has no Exit yet")
       await tile(page, "Slot 1").waitFor()
     } finally {
       await close()
@@ -175,7 +175,7 @@ describe("the board", () => {
       await tile(page, "Slot 1").waitFor()
       await newSlot(page).waitFor({ state: "detached" })
       assert.equal(creates().length, 1, "one slot made")
-      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Slot 1", exit: { kind: "block" } })
+      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Slot 1", exit: { kind: "block" }, rules: [] })
       await addSlot(page).click()
       assert.equal(await nameField(page).inputValue(), "Slot 2", "the next press names the next slot")
     } finally {
@@ -202,7 +202,7 @@ describe("the board", () => {
       await createSlot(page).press("Enter")
       await tile(page, "Office").waitFor()
       await newSlot(page).waitFor({ state: "detached" })
-      assert.deepEqual(creates().map((r) => JSON.parse(r.body)), [{ name: "Office", exit: { kind: "group", group: "all-aurora" } }])
+      assert.deepEqual(creates().map((r) => JSON.parse(r.body)), [{ name: "Office", exit: { kind: "group", group: "all-aurora" }, rules: [] }])
     } finally {
       await close()
     }
@@ -558,7 +558,7 @@ describe("the board", () => {
     }
     let { page, close, line } = await shows(eu)
     try {
-      assert.equal((await line.innerText()).trim(), "15 / 21 ms")
+      assert.equal((await line.innerText()).trim(), "No failover\n15 / 21 ms")
       assert.equal(await line.locator("img, svg").count(), 0, "no second flag")
       assert.match(await page.getByRole("combobox", { name: "Exit of EU" }).innerText(), /Amsterdam/)
       const [ping, row] = [await line.getByText("15 / 21 ms").boundingBox(), await line.boundingBox()]
@@ -568,7 +568,7 @@ describe("the board", () => {
     }
     ({ close, line } = await shows({ ...eu, leavingBy: new Date(Date.now() + 600e3).toISOString() }))
     try {
-      assert.match((await line.innerText()).trim(), /^Switching by \S+/)
+      assert.match((await line.innerText()).trim(), /^No failover\nSwitching by \S+/)
     } finally {
       await close()
     }
@@ -622,7 +622,7 @@ describe("the board", () => {
       await until(() => daemon.slot("eu").exit.server === "l-fra", "Keep mine stores the pick")
       const [first, again] = requests("PUT", "api/slots/eu")
       assert.notEqual(again.idempotencyKey, first.idempotencyKey, "a new write under a new key")
-      assert.deepEqual(JSON.parse(again.body), { name: "Theirs", exit: { kind: "server", server: "l-fra" } }, "the pick over what is stored now, the other writer's name kept")
+      assert.deepEqual(JSON.parse(again.body), { name: "Theirs", exit: { kind: "server", server: "l-fra" }, rules: [] }, "the pick over what is stored now, the other writer's name kept")
       assert.equal(daemon.slot("eu").name, "Theirs")
       await said.waitFor({ state: "detached" })
     } finally {
@@ -652,7 +652,7 @@ describe("the board", () => {
       await name.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "the rename")
       assert.equal(put.ifMatch, '"3"')
-      assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" } })
+      assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" }, rules: [] })
       await tile(page, "Europe").waitFor()
     } finally {
       await close()
@@ -820,7 +820,7 @@ describe("the board", () => {
       withUnifi("eu")
       daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), leavingBy: null, status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
       await page.reload()
-      const reason = tile(page, "EU").getByText("All servers offline", { exact: true })
+      const reason = tile(page, "EU").getByText("No server up", { exact: true })
       await reason.waitFor()
       assert.match(await reason.getAttribute("class"), /text-destructive/, "the reason is a status line, not muted words")
       assert.doesNotMatch(await dot(tile(page, "EU"), "Failed").getAttribute("class"), /bg-success/, "a failed slot never looks like it serves")
@@ -845,7 +845,7 @@ describe("the board", () => {
   const lineOf = async (box) => {
     const pending = box.locator("[data-slot=slot-line] [role=status] button")
     if ((await pending.count()) === 0) return (await box.innerText()).split("\n").at(-1)
-    const shown = (await pending.innerText()).trim()
+    const shown = (await pending.innerText()).replace(/\s+/g, " ").trim()
     return `${shown ? `${shown} ` : ""}(${await pending.getAttribute("aria-label")})`
   }
   const lineIs = (box, want) => until(async () => (await lineOf(box)) === want, want)
@@ -883,7 +883,7 @@ describe("the board", () => {
       await pickExit(page, "source:aurora")
       await lineIs(box, "(Switching…)")
       release()
-      await lineIs(box, "Amsterdam (Switching to Amsterdam)")
+      await lineIs(box, "via Amsterdam (Switching to Amsterdam)")
       daemon.readback("eu")
       await box.getByText("15 / 21 ms").waitFor()
       assert.equal(await box.locator("[role=status]").count(), 0, "settled, nothing waits")
@@ -1143,7 +1143,7 @@ describe("the board", () => {
       assert.ok(await clear("Delta") && await clear("Charlie"), "each box a toast reports on stands clear of the toasts")
       await page.locator("[data-scroller]").evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
       await page.waitForTimeout(300)
-      const add = await page.getByRole("button", { name: "Add", exact: true }).last().boundingBox()
+      const add = await page.getByRole("button", { name: "Add VPN Client", exact: true }).last().boundingBox()
       assert.ok(add.y + add.height <= await top(), "the board's Add scrolls clear of the toasts")
       for (const name of ["Bravo", "Alpha"]) {
         await page.getByRole("combobox", { name: `Exit of ${name}` }).click()
@@ -1234,7 +1234,7 @@ describe("the board", () => {
     const { page, close } = await open("")
     try {
       const box = tile(page, "EU")
-      await lineIs(box, `Amsterdam (Switching to Amsterdam)`)
+      await lineIs(box, `via Amsterdam (Switching to Amsterdam)`)
       const line = box.locator("[data-slot=slot-line]")
       assert.equal(await line.locator("[data-slot=spinner]").count(), 1, "the spinner where the ping goes")
       assert.doesNotMatch(await line.innerText(), /Applying|Switching/, "the sentence is the line's name and card, not words on the page")
@@ -1331,16 +1331,18 @@ describe("Dashboard", () => {
       const empty = page.locator("[data-slot=empty]")
       await empty.getByText("Get started", { exact: true }).waitFor()
       assert.deepEqual((await empty.getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), [
-        "1 Add your UniFi API key Lets sidegate manage VPN Clients in UniFi Settings", "2 Add a proxy source Paste a subscription URL or proxy links Add source",
+        "1 Add your UniFi API key UniFi → Settings → Control Plane → Integrations Add API key",
+        "2 Add a proxy source Paste a subscription URL or proxy links Add source",
+        "3 Create a VPN Client Then route devices in UniFi's Policy Table Requires API key & source",
       ])
-      assert.deepEqual(await empty.getByRole("listitem").getByRole("link").allInnerTexts(), ["Settings"], "the first step's control")
+      assert.deepEqual(await empty.getByRole("listitem").getByRole("link").allInnerTexts(), ["Add API key"], "the first step's control")
       assert.deepEqual(await empty.getByRole("listitem").getByRole("button").allInnerTexts(), ["Add source"], "the second's")
       await empty.getByRole("button", { name: "Add source" }).click()
       const dialog = page.getByRole("dialog", { name: "Add source" })
       await dialog.getByLabel("Source", { exact: true }).waitFor()
       await page.keyboard.press("Escape")
       await dialog.waitFor({ state: "detached" })
-      await empty.getByRole("link", { name: "Settings" }).click()
+      await empty.getByRole("link", { name: "Add API key" }).click()
       await page.waitForURL(/\/settings#unifi$/)
       await page.getByLabel("API key", { exact: true }).waitFor()
       for (const trouble of ["keyRefused", "notAnswering", null]) {
@@ -1368,7 +1370,7 @@ describe("Dashboard", () => {
       withUnifi("eu")
       daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
       await page.reload()
-      const reason = eu.getByText("All servers offline", { exact: true })
+      const reason = eu.getByText("No server up", { exact: true })
       await reason.waitFor()
       assert.match(await reason.getAttribute("class"), /text-destructive/)
       assert.match(await dot(eu, "Failed").getAttribute("class"), /bg-destructive/, "the dot is as red as its words")
@@ -1557,7 +1559,7 @@ describe("Dashboard", () => {
       await page.keyboard.press("Escape")
       await card(page).waitFor({ state: "detached" })
       await page.waitForTimeout(100)
-      assert.equal(await focused(), "Add: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
+      assert.equal(await focused(), "Add VPN Client: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
       await page.keyboard.press("Enter")
       await until(async () => (await cardWords(page).catch(() => "")) === "UniFi Key refused Settings", "Enter opens the Add box's card")
       assert.equal(slotCreates().length, 0, "and creates no slot")

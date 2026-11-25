@@ -664,16 +664,16 @@ describe("the Servers table", () => {
     const { page, close } = await open("groups/all-aurora", { width: 360 })
     try {
       await rowOf(page, "Paris").waitFor()
-      assert.deepEqual((await page.locator("tbody tr td:nth-child(4)").allInnerTexts()).map((x) => x.trim()), ["Frankfurt", "Amsterdam", "Paris"], "the daemon's order puts the server in use second")
+      assert.deepEqual((await page.locator("tbody tr:not(:has(> th)) td:nth-child(4) button").allInnerTexts()).map((x) => x.trim()), ["Frankfurt", "Amsterdam", "Paris"], "the daemon's order puts the server in use second")
       assert.equal(await page.locator("thead th", { hasText: "In use" }).isVisible(), false, "In use is hidden")
       const marks = page.locator("tbody").getByRole("img", { name: /^In use: / })
       assert.equal(await marks.count(), 1)
       assert.equal(await marks.getAttribute("aria-label"), "In use: EU")
       assert.ok(await rowOf(page, "Amsterdam").getByRole("img", { name: "In use: EU" }).isVisible(), "the mark is on the row in use, in sight")
-      const looks = await page.locator("tbody tr").evaluateAll((trs) => trs.map((tr) => getComputedStyle(tr).backgroundColor))
+      const looks = await page.locator("tbody tr:not(:has(> th))").evaluateAll((trs) => trs.map((tr) => getComputedStyle(tr).backgroundColor))
       assert.ok(looks[1] !== looks[0] && looks[0] === looks[2], `only the row in use is tinted: ${looks}`)
       const [mark, name] = await rowOf(page, "Amsterdam").evaluate((tr) => [tr.querySelector("[role=img][aria-label^='In use']"), tr.querySelector("td:nth-child(4) button")].map((el) => el.getBoundingClientRect().toJSON()))
-      assert.ok(mark.width > 0 && mark.right <= name.left, "the mark sits before the name")
+      assert.ok(mark.width > 0 && mark.left >= name.right, "the mark sits beside the name")
     } finally {
       await close()
     }

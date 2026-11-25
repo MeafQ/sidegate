@@ -272,13 +272,13 @@ export type RefreshRun = { readonly kind: "first" } | { readonly kind: "idle" } 
 
 /** This page's press of a refresh. `out` from the press while its write is pending, with the control's landings then; `ran` once
  * it has landed, until the daemon's check moves off `at`. A write that ends without a landing, refused or with no answer, ends it. */
-type Asked =
+export type Asked =
   | { readonly kind: "out"; readonly way: RefreshWay | null; readonly at: string | null; readonly landings: number }
   | { readonly kind: "ran"; readonly way: RefreshWay | null; readonly at: string | null }
 
 /** The one place a press's note moves. The note takes its way from the store while the write is out, so the way pressed goes on
  * spinning once the store has let the write go. */
-function asked(note: Asked | null, write: Pick<Shown<unknown, unknown, RefreshWay>, "phase" | "way" | "landings">, checkedAt: string | null): Asked | null {
+export function asked(note: Asked | null, write: Pick<Shown<unknown, unknown, RefreshWay>, "phase" | "way" | "landings">, checkedAt: string | null): Asked | null {
   if (isPending(write.phase)) {
     if (write.phase === "unanswered") return note
     const way = write.way

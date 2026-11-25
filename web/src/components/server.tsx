@@ -4,7 +4,7 @@ import { FailedMark, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Quiet, RatingMark } from "@/components/status"
 import { RATING_WORDS, rate } from "@/lib/health"
-import { BARS_NAMED, MOST_BARS, type Bars, type Stability } from "@/lib/failures"
+import { LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, type Stability, type StabilityMarked } from "@/lib/failures"
 import type { Dot } from "@/lib/troubles"
 import type { LineageId, ServerView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -49,7 +49,7 @@ export function ServerNameWaiting({ width = "w-28" }: { width?: string }) {
 export function RatingDot({ server }: { server: ServerView }) {
   const { rating, why } = rate(server)
   return (
-    <span className={cn("flex shrink-0", !server.health.current && "opacity-50 grayscale")} role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")}>
+    <span className={cn("flex shrink-0", !server.health.current && server.health.checkedAt !== null && "opacity-50 grayscale")} role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")}>
       <RatingMark rating={rating} />
     </span>
   )
@@ -65,32 +65,78 @@ export function GroupDot({ state }: { state: Dot }) {
   )
 }
 
-const BAR_HEIGHT = ["h-[3px]", "h-1.5", "h-[9px]", "h-3"] as const
+const BAR_HEIGHT = ["h-[4px]", "h-[7px]", "h-[10px]", "h-[14px]"] as const
 
-/** Four bars read like phone signal, in the text's colour, lit from the left: never red or amber, since the dot says whether a
- * server works now. */
-export function StabilityBars({ bars }: { bars: Bars }) {
+/** A server's 7-day stability mark: 4 ascending bars for measured stability (High/Moderate/Low), a distinct "Limited" pill when
+ * under 6 hours of checks exist (never reusing the 4-bar silhouette), and a muted em-dash when not checked. */
+export function StabilityMark({ stability: { confidence, bars } }: { stability: StabilityMarked }) {
+  if (confidence === "none") {
+    return <span aria-hidden data-slot="bars" data-confidence="none" className="text-muted-foreground inline-flex h-3.5 w-[22px] shrink-0 items-center justify-center leading-none">—</span>
+  }
+  if (confidence === "low") {
+    return (
+      <span aria-hidden data-slot="bars" data-confidence="low" data-lit={bars}
+        className="border-border/80 bg-muted/50 inline-flex h-[18px] shrink-0 items-center justify-center rounded border px-1 text-[10px] leading-none font-medium tabular-nums opacity-85">
+        &lt;6h
+      </span>
+    )
+  }
+  const warnZero = bars === 0
   return (
-    <span aria-hidden data-slot="bars" data-lit={bars} className="inline-flex h-3 w-[18px] shrink-0 items-end gap-0.5">
-      {BAR_HEIGHT.map((height, i) => <span key={height} className={cn("w-[3px] rounded-[1px] bg-current", height, i >= bars && "opacity-20")} />)}
+    <span aria-hidden data-slot="bars" data-confidence={confidence} data-lit={bars} className="inline-flex h-3.5 w-[22px] shrink-0 items-end gap-[2px]">
+      {BAR_HEIGHT.map((height, i) => {
+        const lit = i < bars
+        if (warnZero) {
+          return <span key={height} className={cn("w-1 rounded-[1px]", i === 0 ? "bg-warning h-[6px]" : cn("bg-warning/40", height))} />
+        }
+        return <span key={height} className={cn("w-1 rounded-[1px] bg-current", height, !lit && "opacity-40")} />
+      })}
     </span>
   )
 }
 
-/** The one Stability card, wherever it opens: the table's header and the Exit menu's. Three marks and their names. */
-export const STABILITY_HEADER: Line[] = BARS_NAMED.map(([bars, name]) => ({
-  words: `${bars} of ${MOST_BARS}: ${name}`,
-  drawn: <span className="flex items-center gap-1.5 whitespace-nowrap"><StabilityBars bars={bars} />{name}</span>,
-}))
+const legendLabel = (_mark: StabilityMarked, name: string) => name
 
-export const cardLines = (stability: Stability): Line[] => stability.lines.map(({ name, value }) => ({ name, words: value }))
+/** The one Stability card, wherever it opens beside a menu. Each mark and its name, plus how aggregate rows resolve. */
+export const STABILITY_HEADER: Line[] = [
+  { words: "7-day stability · based on health checks", drawn: <Quiet className="pb-0.5 text-[11px]">7-day stability · based on health checks</Quiet> },
+  ...MARKS_NAMED.map(({ mark, name }) => ({
+    words: mark.confidence === "measured" ? `${mark.bars} of ${MOST_BARS}: ${name}` : name,
+    drawn: <span className="flex items-center gap-2 whitespace-nowrap"><StabilityMark stability={mark} /><span>{legendLabel(mark, name)}</span></span>,
+  })),
+  { words: "Groups and sources show their active server.", drawn: <Quiet className="border-border/60 mt-0.5 border-t pt-1 text-[11px]">Groups and sources show their active server.</Quiet> },
+]
 
-/** A server's bars, against the column's right edge. A tap or keyboard focus opens its card beside it, and a screen reader hears
- * its level and its card. Its tap area is 28px tall and takes no more of the row than the bars. */
+/** Compact horizontal Stability legend for the Servers table header, fitting cleanly in the toolbar lane without covering rows. */
+export const STABILITY_TABLE_HEADER: Line[] = [
+  { words: "7-day stability · based on health checks", drawn: <Quiet className="text-[11px] leading-tight">7-day stability · based on health checks</Quiet> },
+  {
+    words: MARKS_NAMED.map(({ mark, name }) => (mark.confidence === "measured" ? `${mark.bars} of ${MOST_BARS}: ${name}` : name)).join(", "),
+    drawn: (
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 leading-tight">
+        {MARKS_NAMED.map(({ mark, name }) => (
+          <span key={name} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <StabilityMark stability={mark} />
+            <span>{legendLabel(mark, name)}</span>
+          </span>
+        ))}
+      </span>
+    ),
+  },
+]
+
+/** The card's rows, under what a server with little on record is called. */
+export const cardLines = (stability: Stability): Line[] => [
+  ...(stability.confidence === "low" ? [{ words: LIMITED_HISTORY, drawn: <Quiet>{LIMITED_HISTORY}</Quiet> }] : []),
+  ...stability.lines.map(({ name, value }) => ({ name, words: value })),
+]
+
+/** A server's mark, against the column's right edge. A tap or keyboard focus opens its card beside it, and a screen reader hears
+ * its level and its card. Its tap area is 28px tall and takes no more of the row than the mark. */
 export function StabilityCell({ stability, className }: { stability: Stability; className?: string }) {
   return (
     <Fact lines={cardLines(stability)} label={stability.heard} side="left" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
-      <StabilityBars bars={stability.bars} />
+      <StabilityMark stability={stability} />
     </Fact>
   )
 }

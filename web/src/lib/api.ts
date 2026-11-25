@@ -4,8 +4,8 @@ import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import type { OwnerExit } from "@/lib/slots"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, Session, SettingsView, SlotView, SourceView, UpdateView,
-  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListView, Session, SettingsView, SlotView, SourceView, UpdateView,
+  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type RuleListId, type RuleListInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -289,13 +289,26 @@ const control = (key: string) => key as ControlKey
 const accepted = z.unknown()
 const whole = <B>(pressed: B) => pressed
 const none = () => undefined
-const ownerPath = (owner: OwnerExit) => (owner.kind === "group" ? `api/groups/${owner.group}` : `api/sources/${owner.source}`)
-const ownerControl = (owner: OwnerExit) => control(`switch:${owner.kind}:${owner.kind === "group" ? owner.group : owner.source}`)
+function ownerPath(owner: OwnerExit): string {
+  switch (owner.kind) {
+    case "group": return `api/groups/${owner.group}`
+    case "source": return `api/sources/${owner.source}`
+    case "all": return "api/built-ins/all"
+  }
+}
+function ownerControl(owner: OwnerExit): ControlKey {
+  switch (owner.kind) {
+    case "group": return control(`switch:group:${owner.group}`)
+    case "source": return control(`switch:source:${owner.source}`)
+    case "all": return control("switch:builtin:all")
+  }
+}
 
 /** Where a create of each kind is found landed: the view's list of them. */
 const SLOTS = { listed: (data: ReadData) => (data as View).slots }
 const SOURCES = { listed: (data: ReadData) => (data as View).sources }
 const GROUPS = { listed: (data: ReadData) => (data as View).groups }
+const RULE_LISTS = { listed: (data: ReadData) => (data as View).ruleLists }
 /** Which making of source `id` the view lists: two at one id were made at different times. One stored before the daemon kept the
  * time is the one made before any it keeps. */
 const sourceMade = (id: SourceId) => (data: ReadData) => {
@@ -303,7 +316,11 @@ const sourceMade = (id: SourceId) => (data: ReadData) => {
   return source === undefined ? null : (source.addedAt ?? "")
 }
 
-/** The ways into a source's or a group's one write: the heading's rename, the settings' or the rule's Save, and Delete. */
+/** The ways into a slot's one write: its tile, its routing sheet's Save, a delete dialog's blocker row, and Delete. */
+const SLOT_WAYS = ["tile", "sheet", "repoint", "delete"] as const
+export type SlotWay = (typeof SLOT_WAYS)[number]
+/** The ways into a source's, a group's or a rule list's one write: the heading's rename, the settings' or the rule's Save, and
+ * Delete. A rule list has no rename of its own. */
 const ITEM_WAYS = ["rename", "save", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
 /** The ways into a source's one refresh: the heading's Refresh, the Retry in its card, or the Refresh or Retry in the table's place. */
@@ -313,9 +330,10 @@ export type RefreshWay = (typeof REFRESH_WAYS)[number]
 /** Every write the page makes, by control. Two actions on one control share its key, so a source's save and its delete
  * can't both be out. Components press these through use-write.ts and never send them themselves. */
 export const actions = {
-  /** A slot's PUT carries its name and its Exit; `edit` says which the reader changed, so its Pending stands where that shows. */
-  slot: (id: SlotId): Action<SlotEdit, SlotView> => ({ control: control(`slot:${id}`), method: "PUT", path: `api/slots/${id}`, body: ({ input }) => input, settles: "state", answer: SlotView }),
-  deleteSlot: (id: SlotId): Action<void, unknown> => ({ control: control(`slot:${id}`), method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
+  /** A slot's PUT carries its name, its Exit and its rules; `edit` says which the reader changed, so its Pending stands where that
+   * shows. */
+  slot: (id: SlotId): Action<SlotEdit, SlotView, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "PUT", path: `api/slots/${id}`, body: ({ input }) => input, settles: "state", answer: SlotView }),
+  deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
   /** The board's one Add: a new slot at an id of its own, on one control so a second Add waits for the first. */
   newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,
   enableClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/enable`, body: none, settles: "state", answer: accepted }),
@@ -335,6 +353,12 @@ export const actions = {
   createGroup: (opening: string): Action<GroupCreate, GroupView> => ({ control: control(`new-group:${opening}`), method: "PUT", path: "api/groups", creates: GROUPS, body: whole, settles: "state", answer: GroupView }),
   /** Save as group: a new group at once, on one control so a second waits for the first. */
   newGroup: { control: control("group:new"), method: "PUT", path: "api/groups", creates: GROUPS, body: whole<GroupCreate>, settles: "state", answer: GroupView } satisfies Action<GroupCreate, GroupView>,
+  /** A stored rule list's settings. */
+  ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView }),
+  /** One opening of Add rule list, on a control of its own as Add source's is. */
+  addRuleList: (opening: string): Action<RuleListInput, RuleListView> => ({ control: control(`add-rule-list:${opening}`), method: "PUT", path: "api/rule-lists", creates: RULE_LISTS, body: whole, settles: "state", answer: RuleListView }),
+  deleteRuleList: (id: RuleListId): Action<void, unknown, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-lists/${id}`, body: none, settles: "state", answer: accepted }),
+  refreshRuleList: (id: RuleListId): Action<void, unknown> => ({ control: control(`refresh-rule-list:${id}`), method: "POST", path: `api/rule-lists/${id}/refresh`, body: none, settles: "state", answer: accepted }),
   tick: (group: GroupId, server: LineageId): Action<{ ticked: boolean }, GroupView> => ({
     control: control(`tick:${group}:${server}`), method: "PUT", path: `api/groups/${group}/ticked/${server}`, body: ({ ticked }) => ({ ticked }), settles: "state", answer: GroupView,
   }),
@@ -343,7 +367,7 @@ export const actions = {
   checkForUpdates: { control: control("check-for-updates"), method: "PUT", path: "api/settings/check-for-updates", body: whole<CheckForUpdates>, settles: "settings", answer: SettingsView } satisfies Action<CheckForUpdates, SettingsView>,
   /** A key for UniFi, tried on UniFi before it is stored. The key is the body alone and never comes back. */
   unifiKey: { control: control("unifi:key"), method: "PUT", path: "api/unifi/key", body: (key) => ({ key }), settles: "state", answer: accepted } satisfies Action<string, unknown>,
-  /** A press on one of a group's or source's servers: the daemon tests it, and on a pass moves the owner's slots there and
+  /** A press on one of a group's, source's or All servers' servers: the daemon tests it, and on a pass moves the owner's slots there and
    * boosts it, a boost that fades. Its answer is the Test's, and a Test that failed or couldn't run moved nothing. One control
    * per owner, so while one press is out every other way in waits. */
   switchTo: (owner: OwnerExit): Action<LineageId, ProbeResult> => ({

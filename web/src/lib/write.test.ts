@@ -285,12 +285,12 @@ describe("the table of orderings", () => {
     const w = world((d) => d.items.set("api/slots/eu", { revision: 4, value: { name: "EU", exit: { kind: "group", group: "fast-eu" } } }))
     const slot = actions.slot("eu" as SlotId)
     const mine = { kind: "group", group: "steady" as GroupId } as const
-    w.press(slot, { input: { name: "EU", exit: mine }, edit: "exit" }, {
+    w.press(slot, { input: { name: "EU", exit: mine, rules: [] }, edit: "exit" }, {
       what: "EU", precondition: { kind: "replace", revision: 4 },
       conflict: (data): Conflicted<SlotEdit> | null => {
         const stored = viewOf(data)?.items["api/slots/eu"]
         if (!stored) return null
-        return { kind: "control", theirs: String((stored.value.exit as { group: string }).group), mine: "steady", again: { pressed: { input: { name: String(stored.value.name), exit: mine }, edit: "exit" }, precondition: { kind: "replace", revision: stored.revision } } }
+        return { kind: "control", theirs: String((stored.value.exit as { group: string }).group), mine: "steady", again: { pressed: { input: { name: String(stored.value.name), exit: mine, rules: [] }, edit: "exit" }, precondition: { kind: "replace", revision: stored.revision } } }
       },
     })
     w.daemon.other("api/slots/eu", { name: "Europe", exit: { kind: "group", group: "acme" } })
@@ -304,7 +304,7 @@ describe("the table of orderings", () => {
     assert.deepEqual(w.sent[1].write.precondition, { kind: "replace", revision: 5 })
     await w.land(1)
     await w.read()
-    assert.deepEqual(viewOf(w.cached())?.items["api/slots/eu"]?.value, { name: "Europe", exit: mine })
+    assert.deepEqual(viewOf(w.cached())?.items["api/slots/eu"]?.value, { name: "Europe", exit: mine, rules: [] })
   })
 
   test("a form's conflict: an untouched field shows the stored value, the toast names the touched field that moved with no button, and Save sends the edits over the new revision", async () => {
@@ -342,6 +342,118 @@ describe("the table of orderings", () => {
     assert.deepEqual(w.writes.form(form).shown, { secondField: 3600, analyticsRetentionDays: 60 })
   })
 
+  describe("a form that pins what its draft is of", () => {
+    type D = { name: string; exit: string }
+    const slot = actions.slot("eu" as SlotId)
+    const PATH = "api/slots/eu"
+    const form = (w: ReturnType<typeof world>): Form<D, SlotEdit, unknown, "sheet"> => {
+      const stored: Form<D, SlotEdit, unknown>["stored"] = (data) => {
+        const item = viewOf(data)?.items[PATH]
+        return item ? { value: { name: String(item.value.name), exit: String(item.value.exit) }, revision: item.revision } : null
+      }
+      return {
+        action: slot as Form<D, SlotEdit, unknown, "sheet">["action"], way: "sheet", what: "EU", blank: { name: "", exit: "" }, stored, pinRevision: stored(w.cached(), null)?.revision,
+        body: (shown) => ({ input: shown as never, edit: "rules" }), print: (field, value) => `${field} ${value}`, shows: () => false,
+      }
+    }
+    /** The page draws the form, then edits or saves it. */
+    const on = (w: ReturnType<typeof world>) => ({
+      view: () => w.writes.form(form(w)),
+      edit: (patch: Partial<D>) => { w.writes.form(form(w)); w.writes.edit(slot, "sheet", patch, form(w).pinRevision) },
+      save: () => { w.writes.form(form(w)); w.writes.pressForm(form(w)) },
+    })
+    const seeded = () => world((d) => d.items.set(PATH, { revision: 4, value: { name: "EU", exit: "fast" } }))
+    const sentAt = (w: ReturnType<typeof world>) => w.sent.map((s) => (s.write.precondition?.kind === "replace" ? s.write.precondition.revision : null))
+
+    test("is refused when another writer saved after the reader began, though the page has seen it since, and says what they changed; the next Save is over what they were told of", async () => {
+      const w = seeded()
+      const sheet = on(w)
+      sheet.edit({ exit: "direct" })
+      w.daemon.other(PATH, { exit: "theirs", name: "Europe" })
+      await w.read()
+      assert.deepEqual(sheet.view().shown, { name: "Europe", exit: "direct" }, "an untouched field is the latest, a touched one the reader's")
+      sheet.save()
+      await w.land(0)
+      await w.read()
+      assert.deepEqual(viewOf(w.cached())?.items[PATH]?.value.exit, "theirs", "nothing of theirs was overwritten unseen")
+      assert.deepEqual(w.toasts(), ["EU · changed in another tab · exit theirs"])
+      assert.equal(sheet.view().dirty, true)
+      sheet.save()
+      await w.land(1)
+      await w.read()
+      assert.deepEqual(sentAt(w), [4, 5], "no second 412 of the same change")
+      assert.deepEqual([w.daemon.items.get(PATH)?.value.name, w.daemon.items.get(PATH)?.value.exit], ["Europe", "direct"])
+      assert.equal(sheet.view().dirty, false)
+    })
+
+    test("is refused again by a second writer after the first conflict, and once more lands", async () => {
+      const w = seeded()
+      const sheet = on(w)
+      sheet.edit({ exit: "direct" })
+      w.daemon.other(PATH, { exit: "theirs" })
+      sheet.save()
+      await w.land(0)
+      await w.read()
+      w.daemon.other(PATH, { exit: "another's" })
+      await w.read()
+      sheet.save()
+      await w.land(1)
+      await w.read()
+      sheet.save()
+      await w.land(2)
+      await w.read()
+      assert.deepEqual(sentAt(w), [4, 5, 6])
+      assert.equal(w.toasts().length, 2)
+      assert.equal(sheet.view().dirty, false)
+    })
+
+    test("a landing moves it on: the next Save names the revision the last one made, and a draft begun after another's change is over that", async () => {
+      const w = seeded()
+      const sheet = on(w)
+      for (const exit of ["direct", "block"]) {
+        sheet.edit({ exit })
+        sheet.save()
+        await w.land(w.sent.length - 1)
+        await w.read()
+      }
+      w.daemon.other(PATH, { exit: "theirs" })
+      await w.read()
+      sheet.edit({ exit: "fast" })
+      sheet.save()
+      await w.land(2)
+      await w.read()
+      assert.deepEqual(sentAt(w), [4, 5, 7])
+      assert.deepEqual(w.toasts(), [])
+    })
+
+    test("a Discard lets it go: the next edit is of what is stored then", async () => {
+      const w = seeded()
+      const sheet = on(w)
+      sheet.edit({ exit: "direct" })
+      w.daemon.other(PATH, { exit: "theirs" })
+      await w.read()
+      w.writes.discard(slot.control, "sheet")
+      assert.equal(sheet.view().dirty, false)
+      sheet.edit({ exit: "block" })
+      sheet.save()
+      await w.land(0)
+      await w.read()
+      assert.deepEqual(sentAt(w), [5])
+    })
+
+    test("another way's conflict on the control leaves it where it was", async () => {
+      const w = seeded()
+      const sheet = on(w)
+      sheet.edit({ exit: "direct" })
+      w.writes.press(slot, { input: { name: "EU", exit: "mine", rules: [] } as never, edit: "exit" }, { what: "EU", way: "tile", precondition: { kind: "replace", revision: 4 } })
+      w.daemon.other(PATH, { exit: "theirs" })
+      await w.land(0)
+      await w.read()
+      sheet.save()
+      assert.deepEqual(sentAt(w), [4, 4], "the sheet still owes its own conflict")
+    })
+  })
+
   test("a form's conflict that leaves no difference: another tab stored the reader's own value, so the write ends as a yes on the landmark, with no toast and the draft gone", async () => {
     const w = world()
     type D = { secondField: number; analyticsRetentionDays: number }
@@ -372,7 +484,7 @@ describe("the table of orderings", () => {
 
   test("a field's value written with its keys in another order is the same value: the draft isn't dirty, and a conflict over it agrees", () => {
     const stored = { value: { refresh: { seconds: 43200, paused: false } }, revision: 2 }
-    const draft = { touched: new Map([["refresh", { value: { paused: false, seconds: 43200 }, at: 1 as Seq }]]), since: 1 as Seq, way: null, creation: null }
+    const draft = { touched: new Map([["refresh", { value: { paused: false, seconds: 43200 }, at: 1 as Seq }]]), since: 1 as Seq, way: null, creation: null, base: null }
     assert.equal(formDirty({ refresh: { seconds: 0, paused: false } }, stored, draft), false)
     assert.deepEqual(formConflict({ ...stored, value: { refresh: { seconds: 0, paused: false } } }, stored, { refresh: { paused: false, seconds: 43200 } }, ["refresh"], () => null), { kind: "agreed" })
   })
@@ -1217,8 +1329,8 @@ describe("the cases from the reviews of rows 1 and 2", () => {
     const eu = actions.slot("eu" as SlotId)
     const lab = actions.slot("lab" as SlotId)
     const exit = { kind: "group", group: "empty" as GroupId } as const
-    w.press(eu, { input: { name: "EU", exit }, edit: "exit" }, { what: "EU", precondition: { kind: "replace", revision: 1 } })
-    w.press(lab, { input: { name: "Lab", exit }, edit: "exit" }, { what: "Lab", precondition: { kind: "replace", revision: 1 } })
+    w.press(eu, { input: { name: "EU", exit, rules: [] }, edit: "exit" }, { what: "EU", precondition: { kind: "replace", revision: 1 } })
+    w.press(lab, { input: { name: "Lab", exit, rules: [] }, edit: "exit" }, { what: "Lab", precondition: { kind: "replace", revision: 1 } })
     await w.land(0)
     assert.equal(isPending(w.writes.shown(eu.control).phase), false)
     assert.equal(isPending(w.writes.shown(lab.control).phase), true)
@@ -1867,12 +1979,12 @@ describe("random runs", () => {
           if (box === null) {
             const stored = viewOf(w.cached())?.items[slot.path]
             const exit = { kind: "group", group: r.pick(exits) as GroupId } as const
-            w.press(slot, { input: { name: "EU", exit }, edit: "exit" }, {
+            w.press(slot, { input: { name: "EU", exit, rules: [] }, edit: "exit" }, {
               what: "EU", precondition: stored ? { kind: "replace", revision: stored.revision } : { kind: "create" },
               conflict: (data) => {
                 const now = viewOf(data)?.items[slot.path]
                 if (!now) return null
-                return { kind: "control", theirs: String((now.value.exit as { group: string }).group), mine: exit.group, again: { pressed: { input: { name: String(now.value.name), exit }, edit: "exit" as const }, precondition: { kind: "replace", revision: now.revision } } }
+                return { kind: "control", theirs: String((now.value.exit as { group: string }).group), mine: exit.group, again: { pressed: { input: { name: String(now.value.name), exit, rules: [] }, edit: "exit" as const }, precondition: { kind: "replace", revision: now.revision } } }
               },
             })
           } else {

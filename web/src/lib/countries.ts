@@ -20,25 +20,39 @@ export const ALL_COUNTRIES = codes(`
 /** Countries picked together, under one name. */
 export type CountryRegion = { readonly label: string; readonly codes: readonly string[] }
 
-/** In the order a filter offers them. */
+/** In the order a filter offers them. But for EU in Europe, no country is in two. Central Asia and the Caucasus are in none, so Asia is the
+ * East, South and Southeast alone. */
 export const COUNTRY_REGIONS: readonly CountryRegion[] = [
-  { label: "Europe", codes: codes(`
-    AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FR GB GR HR HU
-    IE IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE
-    SI SK SM UA VA
-  `) },
   { label: "EU", codes: codes(`
     AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT
     NL PL PT RO SE SI SK
+  `) },
+  { label: "Europe", codes: codes(`
+    AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FR GB GR HR HU
+    IE IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE
+    SI SK SM UA VA XK
   `) },
   { label: "North America", codes: codes(`
     AG BB BS BZ CA CR CU DM DO GD GT HN HT JM KN LC MX NI PA SV
     TT US VC
   `) },
+  { label: "South America", codes: codes(`
+    AR BO BR CL CO EC GY PE PY SR UY VE
+  `) },
   { label: "Asia", codes: codes(`
-    AE AF AM AZ BD BH BN BT CN GE HK ID IL IN IQ IR JO JP KG KH
-    KP KR KW KZ LA LB LK MM MN MO MV MY NP OM PH PK PS QA SA SG
-    SY TH TJ TL TM TR TW UZ VN YE
+    AF BD BN BT CN HK ID IN JP KH KP KR LA LK MM MN MO MV MY NP
+    PH PK SG TH TL TW VN
+  `) },
+  { label: "Middle East", codes: codes(`
+    AE BH IL IQ IR JO KW LB OM PS QA SA SY TR YE
+  `) },
+  { label: "Oceania", codes: codes(`
+    AU FJ FM KI MH NR NZ PG PW SB TO TV VU WS
+  `) },
+  { label: "Africa", codes: codes(`
+    AO BF BI BJ BW CD CF CG CI CM CV DJ DZ EG ER ET GA GH GM GN
+    GQ GW KE KM LR LS LY MA MG ML MR MU MW MZ NA NE NG RW SC SD
+    SL SN SO SS ST SZ TD TG TN TZ UG ZA ZM ZW
   `) },
 ]
 

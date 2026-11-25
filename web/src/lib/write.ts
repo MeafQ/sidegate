@@ -513,8 +513,9 @@ export type Stored<D> = { readonly value: D; readonly revision: number }
 
 /** A form's draft: the fields the reader touched, each with the Seq of its last edit, over the stored value. `since` is the Seq of
  * the edit that began it: a write pressed from it holds an edit no older, one pressed from a draft dropped before holds none.
- * `way` is its form's, whose refusal its edits and its end clear. `creation` is the making of the item it was begun over. */
-export type Draft = { readonly touched: ReadonlyMap<string, { readonly value: unknown; readonly at: Seq }>; readonly since: Seq; readonly way: string | null; readonly creation: Made }
+ * `way` is its form's, whose refusal its edits and its end clear. `creation` is the making of the item it was begun over. `base` is
+ * what was stored when it was begun, where its form pins that: what a press of it names, until a landing or a conflict moves it on. */
+export type Draft = { readonly touched: ReadonlyMap<string, { readonly value: unknown; readonly at: Seq }>; readonly since: Seq; readonly way: string | null; readonly creation: Made; readonly base: Stored<object> | null }
 
 /** Where a form's draft is, which names who may end it. A draft no form has opened has no place, and nothing here
  * ends it. Each fact is fixed when it happens, so no later look at the store decides a draft. */
@@ -677,6 +678,11 @@ export type Form<D extends object, B, R, W extends string = string> = {
   /** What is stored now, from the action's read, and for a create at `made`, the id its last press went to. Null: nothing is, so
    * a press creates. */
   readonly stored: (data: ReadData | undefined, made: string | null) => Stored<D> | null
+  /** The revision of what the form shows. A draft keeps the one its first edit was made over, and its press names that one and not the
+   * one stored by then, so what another writer saved meanwhile is a conflict and never overwritten unseen. A landing, and a conflict
+   * once it is said, move the draft on to what is stored then, so the next press meets no 412 of the same change. Absent: a press is
+   * over what is stored when it is made. */
+  readonly pinRevision?: number
   /** The body a shown draft sends, made at the press. */
   readonly body: (shown: D, stored: Stored<D> | null) => B
   /** A field's words for the conflict toast, or null for a masked field. */
@@ -725,8 +731,8 @@ export type Writes = {
   readonly press: <B, W extends string>(action: Action<B, unknown, W>, pressed: B, how: PressHow<B, NoInfer<W>>) => string | null
   readonly form: <D extends object, B, R, W extends string>(form: Form<D, B, R, W>) => FormView<D, W>
   readonly pressForm: <D extends object, B, R, W extends string>(form: Form<D, B, R, W>) => void
-  /** An edit of the form that is `way` into the action's control. */
-  readonly edit: <B, W extends string>(action: Action<B, unknown, W>, way: NoInfer<W> | null, patch: Record<string, unknown>) => void
+  /** An edit of the form that is `way` into the action's control, over what it shows at revision `pin`, where the form pins one. */
+  readonly edit: <B, W extends string>(action: Action<B, unknown, W>, way: NoInfer<W> | null, patch: Record<string, unknown>, pin?: number) => void
   /** Whether a reload of the page would lose something of the reader's: a draft that differs from what is stored, a write out or
    * kept for its Retry, or typing a component holds. */
   readonly unsaved: () => boolean

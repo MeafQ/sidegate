@@ -81,7 +81,7 @@ export const toast = (page, text) => page.locator("[data-sonner-toast]").filter(
 export const requests = (method, path) => daemon.log().filter((r) => r.method === method && r.path === BASE + path)
 export const board = (page) => page.getByRole("list", { name: "VPN Clients" })
 export const tile = (page, name) => board(page).getByRole("group", { name, exact: true })
-export const addSlot = (page) => board(page).getByRole("button", { name: "Add", exact: true })
+export const addSlot = (page) => board(page).getByRole("button", { name: "Add VPN Client", exact: true })
 
 /** The card the board's Add becomes, and its Create, which makes the slot. */
 export const newSlot = (page) => board(page).getByRole("group", { name: "New slot", exact: true })
@@ -127,8 +127,8 @@ export const rowOf = (page, name) => page.locator("tbody tr").filter({ has: page
 /** The class a group's tab dims a server it doesn't hold by. */
 export const OUTSIDE = "text-muted-foreground"
 
-/** Whether a row is dimmed, as a group's tab dims a server it doesn't hold: its last cell is. */
-export const dimmed = async (page, name) => (await rowOf(page, name).locator("td").last().getAttribute("class")).includes(OUTSIDE)
+/** Whether a row is dimmed, as a group's tab dims a server it doesn't hold: its Name cell is. */
+export const dimmed = async (page, name) => (await rowOf(page, name).locator("td").nth(3).getAttribute("class")).includes(OUTSIDE)
 
 /** Shows the servers a stored group's tab keeps out of sight, the ones outside the group. */
 export const showOthers = (page) => page.getByRole("button", { name: /^Show \d+ other servers?$/ }).click()
@@ -151,7 +151,7 @@ export const tableNow = () => {
   }
   const chips = [...document.querySelectorAll('[aria-label="Filters"] > [aria-label$=" filter"]')].map(seen)
   const at = [...document.querySelectorAll("thead th")].findIndex((th) => th.innerText.trim().startsWith("Name"))
-  const rows = [...document.querySelectorAll("tbody tr")].map((tr) => `${tr.cells[at].className.includes("text-muted-foreground") ? "-" : "+"}:${tr.cells[at].innerText.trim()}`)
+  const rows = [...document.querySelectorAll("tbody tr:not(:has(> th))")].map((tr) => `${tr.cells[at].className.includes("text-muted-foreground") ? "-" : "+"}:${tr.cells[at].innerText.trim()}`)
   return JSON.stringify({ count, chips, rows })
 }
 
@@ -203,7 +203,7 @@ export async function deleteRefusedOverAnOldRead(path, name, exit) {
     await until(() => reads >= 1, "the read after the refusal")
     await usedBy.locator("[data-slot=skeleton]").first().waitFor()
     assert.equal(await remove.getAttribute("aria-busy"), "true", "the old view lands and Delete is Pending while the blockers are read")
-    assert.equal(await dialog.getByRole("button", { name: "Cancel" }).isEnabled(), true, "the delete was answered, so Cancel closes the dialog")
+    assert.equal(await dialog.getByRole("button", { name: "Close" }).isEnabled(), true, "the delete was answered, so Close closes the dialog")
     await usedBy.getByRole("combobox", { name: "Exit of EU" }).waitFor({ timeout: 5_000 })
     assert.ok(reads >= 2, "the store reads the view again past the refusal")
     assert.equal(await usedBy.locator("[data-slot=skeleton]").count(), 0, "read, the blocker is EU's row")

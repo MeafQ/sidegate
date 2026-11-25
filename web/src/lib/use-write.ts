@@ -146,6 +146,7 @@ export function startWrites(io: WritesIo): Writes {
         const retired = creation !== undefined && earlier(control, creation)
         const told = toastOf(control, subject.how, effect.ending, subject.write)
         const toast = retired ? retiredToast(told, effect.ending) : told
+        if (effect.ending.kind === "conflict") repin(control, way)
         if (toast === null) return
         const button = toast.button
         if (toast.stays && !retired) staying.add(control)
@@ -174,7 +175,10 @@ export function startWrites(io: WritesIo): Writes {
         if (!draft) return
         const unsent = [...draft.touched].filter(([field, edit]) => edit.at !== effect.edits.get(field))
         if (unsent.length === 0) drafts.delete(control)
-        else drafts.set(control, { ...draft, touched: new Map(unsent) })
+        else {
+          drafts.set(control, { ...draft, touched: new Map(unsent) })
+          repin(control, draft.way)
+        }
         /* Pressed from this draft, it ends the draft's work once nothing it holds differs from what is stored. */
         const fromIt = [...effect.edits.values()].some((at) => at >= draft.since)
         if (fromIt && (unsent.length === 0 || subject.how.clean?.() === true)) saved.set(control, (saved.get(control) ?? 0) + 1)
@@ -193,6 +197,21 @@ export function startWrites(io: WritesIo): Writes {
       case "open":
         return io.navigate(effect.route, effect.state)
     }
+  }
+
+  /** What a draft begun now is over, for a form that pins it: its stored value at `pin`, the revision of what it shows. */
+  function pinned(control: ControlKey, pin: number | undefined): Draft["base"] {
+    const form = forms.get(control)
+    const stored = pin === undefined || !form ? null : storedOf(form)
+    return stored && pin !== undefined ? { value: stored.value, revision: pin } : null
+  }
+
+  /** Moves the pinned draft of the form that is `way` on to what is stored now, which the reader has been told of. */
+  function repin(control: ControlKey, way: WayName) {
+    const draft = drafts.get(control)
+    const form = forms.get(control)
+    if (!draft || draft.base === null || draft.way !== way || !form) return
+    drafts.set(control, { ...draft, base: storedOf(form) })
   }
 
   /** A lost create the read lists has landed: only this page knew its id. One with a write out waits for that write's ending. */
@@ -455,23 +474,23 @@ export function startWrites(io: WritesIo): Writes {
       }
       press(form.action as Action<unknown, unknown>, form.body(sent, stored), {
         what: form.what,
-        precondition: stored === null || form.action.creates ? { kind: "create" } : { kind: "replace", revision: stored.revision },
+        precondition: stored === null || form.action.creates ? { kind: "create" } : { kind: "replace", revision: (draft?.base ?? stored).revision },
         about: (reason) => (form.fieldOf?.(reason, changed) as string | undefined) ?? null,
         clean: () => !formDirty(form.blank, storedOf(form), drafts.get(control)),
         away: () => places.get(control)?.kind !== "open",
         resentWhy: form.resentWhy,
         shows: (refusal) => form.shows(refusal, changed) && holds(refusal),
         way: form.way,
-        conflict: (data) => formConflict(stored, storedOf(form, data), sent, edits.keys(), form.print),
+        conflict: (data) => formConflict(draft?.base as typeof stored ?? stored, storedOf(form, data), sent, edits.keys(), form.print),
       }, edits)
     },
-    edit: (action, way, patch) => {
+    edit: (action, way, patch, pin) => {
       const control = action.control
       const at = stamp()
       const draft = drafts.get(control)
       const touched = new Map(draft?.touched)
       for (const [field, value] of Object.entries(patch)) touched.set(field, { value, at })
-      drafts.set(control, { touched, since: draft?.since ?? at, way: draft?.way ?? way, creation: draft?.creation ?? makingFor(action as Action<unknown, unknown>) })
+      drafts.set(control, { touched, since: draft?.since ?? at, way: draft?.way ?? way, creation: draft?.creation ?? makingFor(action as Action<unknown, unknown>), base: draft ? draft.base : pinned(control, pin) })
       keepOn(control, way, (last) => ({ ...last, refusal: null }))
       changed(control)
     },
@@ -606,7 +625,7 @@ export function useForm<D extends object, B, R, W extends string = string>(form:
   useEffect(() => writes.mount(control, way), [writes, control, way])
   return {
     ...writes.form(form),
-    edit: (patch) => writes.edit(form.action, way, patch as Record<string, unknown>),
+    edit: (patch) => writes.edit(form.action, way, patch as Record<string, unknown>, form.pinRevision),
     discard: () => writes.discard(control, way),
     press: () => writes.pressForm(form),
     retry: () => writes.retry(control, way),

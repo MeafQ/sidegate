@@ -10,6 +10,7 @@ import { BASE } from "@/lib/api"
 import { startPage } from "@/lib/use-write"
 import { EventsPage } from "@/pages/events"
 import { NotFound } from "@/components/slot-board"
+import { RuleListsPage } from "@/pages/rule-lists"
 import { ServersPage } from "@/pages/servers"
 import { SlotsPage } from "@/pages/slots"
 import { SettingsPage } from "@/pages/settings"
@@ -29,6 +30,7 @@ const router = createBrowserRouter([{
     { path: "/servers", element: <ServersPage /> },
     { path: "/sources/:id", element: <ServersPage /> },
     { path: "/groups/:id", element: <ServersPage /> },
+    { path: "/rule-lists", element: <RuleListsPage /> },
     { path: "/events", element: <EventsPage /> },
     { path: "/settings", element: <SettingsPage /> },
     { path: "*", element: <NotFound /> },

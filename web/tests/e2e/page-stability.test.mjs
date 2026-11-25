@@ -10,7 +10,7 @@ servePage()
 
 describe("the Stability column", () => {
   const LAST = /^Last failure (today|Mon|Tue|Wed|Thu|Fri|Sat|Sun|[A-Z][a-z]{2} \d{1,2},) \d\d:\d\d$/
-  /** Each state's lit bars and what a screen reader hears of its card, in the card's order. */
+  /** Each state's lit bars, none for the dash of one not checked, and what a screen reader hears of its card, in the card's order. */
   const CELLS = {
     "Germany · proxy": [4, ["No failure in 7d", "Seen working 7d"]],
     "Netherlands · proxy": [3, ["1 failure in 7d", "Seen working 7d", LAST]],
@@ -23,8 +23,8 @@ describe("the Stability column", () => {
     "Latvia · proxy": [1, ["3 failures in 7d", "Seen working 3d", LAST]],
     "Iceland · proxy": [1, ["1 failure in 7d", "Seen working 2d", LAST]],
     "Norway · proxy": [0, ["No failure in 7d", "Not seen working in 7d", LAST]],
-    "Estonia · proxy": [2, ["Not checked yet"]],
-    "Ireland · proxy": [2, ["Not checked in 7d", LAST]],
+    "Estonia · proxy": [null, ["Not checked yet"]],
+    "Ireland · proxy": [null, ["Not checked in 7d", LAST]],
     "Denmark · proxy": [0, ["1,200 failures in 7d", "Seen working 7d", LAST]],
     "Czechia · proxy": [2, ["No failure in 7d", "Seen working 20h"]],
     "Austria · proxy": [1, ["2 failures in 7d", "Time seen working not known", LAST]],
@@ -33,7 +33,11 @@ describe("the Stability column", () => {
   const spoken = (line) => (line instanceof RegExp ? line.source.slice(1, -1)
     : line.replace(/ in 7d$/, " in the last 7 days").replace(/(\d+)(m|h|d)$/, (_, n, u) => `${n} ${UNITS[u]}${n === "1" ? "" : "s"}`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   /** The sentence a screen reader hears for a state's cell. */
-  const heard = (label) => new RegExp(`^Stability ${CELLS[label][0]} of 4\\. ${CELLS[label][1].map(spoken).join("\\. ")}\\.$`)
+  const heard = (label) => {
+    const [lit, lines] = CELLS[label]
+    const said = lines.map(spoken).join("\\. ")
+    return new RegExp(lit === null ? `^Stability ${said.charAt(0).toLowerCase()}${said.slice(1)}\\.$` : `^Stability ${lit} of 4\\. ${said}\\.$`)
+  }
   /** What a state's card shows for each sentence heard: a name and its value. */
   const shownOf = (line) => line instanceof RegExp ? [line]
     : line === "Not checked yet" || line === "Not checked in 7d" ? ["Failures —", "Seen working —"]
@@ -52,7 +56,7 @@ describe("the Stability column", () => {
   const right = (locator) => locator.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().right })
   const menuOption = (page) => (label) => page.getByRole("dialog").getByRole("option").filter({ hasText: `${label} · Aurora` })
   /** The lit bars of a row's or an option's cell, and their right edge. */
-  const bars = (within) => within.locator("[data-slot=bars]").evaluate((el) => ({ lit: Number(el.dataset.lit), right: el.getBoundingClientRect().right }))
+  const bars = (within) => within.locator("[data-slot=bars]").evaluate((el) => ({ lit: el.dataset.lit === undefined ? null : Number(el.dataset.lit), right: el.getBoundingClientRect().right }))
   /** Opens the Exit menu and waits for it to finish zooming in, so what it measures is where it rests. */
   const openMenu = async (page) => {
     await page.goto(daemon.url)
@@ -86,13 +90,14 @@ describe("the Stability column", () => {
           assert.equal(await rowOf(page, label).getByRole("button", { name: heard(label) }).count(), 1, `${theme}: a screen reader hears ${label}'s cell as its level and its card`)
         }
         assert.ok(Math.abs((await right(rowOf(page, "Germany · proxy").locator("td").nth(5))) - pingRight) <= 1, `${theme}: Ping ends at its header's right edge`)
-        assert.deepEqual(await dashTones(rowOf(page, "Estonia · proxy")), ["muted", "muted"], `${theme}: Ping's and In use's empty dashes are muted`)
+        assert.deepEqual(await dashTones(rowOf(page, "Estonia · proxy")), ["muted", "muted", "muted"], `${theme}: Ping's and In use's empty dashes are muted, and Stability's`)
 
         const list = await openMenu(page)
-        const heading = list.locator("[cmdk-group-heading]").filter({ hasText: "Servers" })
-        assert.match(await heading.innerText(), /^Servers\s*Ping\s*Stability$/, "a header line over the cells")
-        const menuRight = await right(heading.locator('button[aria-label="Stability"]'))
-        const menuPingRight = await right(heading.getByText("Ping", { exact: true }))
+        const heading = list.locator("[cmdk-group-heading]").filter({ hasText: "Single servers" })
+        assert.equal((await heading.innerText()).trim(), "Single servers · No failover", "section header without repeated column labels")
+        const columns = list.locator("[data-slot=menu-columns]")
+        const menuRight = await right(columns.locator('button[aria-label="Stability"]'))
+        const menuPingRight = await right(columns.getByText(/^Ping/))
         for (const [label, [lit]] of Object.entries(CELLS)) {
           const cell = await bars(menuOption(page)(label))
           assert.equal(cell.lit, lit, `${theme} menu: ${label}'s bars`)
@@ -101,9 +106,9 @@ describe("the Stability column", () => {
           assert.equal(await named.count(), 1, `${theme}: in the menu a screen reader hears ${label}'s cell`)
         }
         assert.ok(Math.abs((await right(menuOption(page)("Germany · proxy").getByText("40 / 56 ms", { exact: true }))) - menuPingRight) <= 1, `${theme} menu: Ping ends at its header's right edge`)
-        assert.deepEqual(await dashTones(menuOption(page)("Estonia · proxy")), ["muted"], `${theme}: in the menu Ping's empty dash is muted`)
-        const group = await list.getByRole("option").filter({ hasText: "All Aurora" }).evaluate((el) => [el.textContent, el.querySelector("[data-slot=bars]")?.dataset.lit])
-        assert.deepEqual([group[0].endsWith("Stability 2 of 4. Not checked yet."), group[1]], [true, "2"], `${theme}: a first choice the daemon has no record of stands where every server starts: ${group}`)
+        assert.deepEqual(await dashTones(menuOption(page)("Estonia · proxy")), ["muted", "muted"], `${theme}: in the menu Ping's empty dash is muted, and Stability's`)
+        const group = await list.getByRole("option").filter({ hasText: "All Aurora" }).evaluate((el) => [el.textContent, el.querySelector("[data-slot=bars]") === null])
+        assert.deepEqual([group[0].endsWith("——No server"), group[1]], [true, true], `${theme}: a pool whose first choice the page hasn't read has no stability to say: ${group}`)
       } finally {
         await close()
       }
@@ -199,12 +204,12 @@ describe("the Stability column", () => {
    * a screen reader, so it is found by its label. */
   const headers = (page) => ({
     table: page.locator("thead").getByRole("button", { name: "Stability", exact: true }),
-    menu: page.getByRole("dialog").locator("[cmdk-group-heading]").filter({ hasText: "Servers" }).locator('button[aria-label="Stability"]'),
+    menu: page.getByRole("dialog").locator("[data-slot=menu-columns]").locator('button[aria-label="Stability"]'),
   })
-  const HEADER_CARD = /^Most trusted\nStarting level\nLeast trusted$/
-  const headerCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Starting level" })
+  const HEADER_CARD = /^7-day stability · based on health checks\s+High\s+Moderate\s+Low\s+<6h\s+Limited history\s+—\s*Not checked(?:\s+Groups and sources show their active server\.)?$/
+  const headerCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "7-day stability · based on health checks" })
 
-  test("17. the Stability header's card names the top, the start and the bottom by their bars, and nothing else, opened by the mouse and the keyboard, in the table and the Exit menu", async () => {
+  test("17. the Stability header's card names the top, the start and the bottom by their bars, then the two marks that are no level, and nothing else, opened by the mouse and the keyboard, in the table and the Exit menu", async () => {
     seed()
     const { page, close } = await open("servers", { width: 1280 })
     try {
@@ -212,7 +217,7 @@ describe("the Stability column", () => {
       await table.hover()
       await until(() => headerCard(page).isVisible().catch(() => false), "the mouse opens the table header's card")
       assert.match(await headerCard(page).innerText(), HEADER_CARD)
-      assert.deepEqual(await headerCard(page).locator("[data-slot=bars]").evaluateAll((els) => els.map((el) => Number(el.dataset.lit))), [4, 2, 0], "the top, the start and the bottom with their bars")
+      assert.deepEqual(await headerCard(page).locator("[data-slot=bars]").evaluateAll((els) => els.map((el) => Number(el.dataset.lit))), [4, 2, 0, 2, NaN], "the top, the start and the bottom with their bars, then little on record and none")
       await page.mouse.move(0, 0)
       await until(async () => !(await headerCard(page).isVisible().catch(() => false)), "it closes")
       await table.focus()
@@ -292,13 +297,11 @@ describe("the Stability column", () => {
       await until(() => menu.evaluate((el) => el.getAnimations({ subtree: true }).length === 0), "the menu to settle")
       assert.equal(Math.round((await menu.boundingBox()).width), 358, "the menu a phone gets")
       const name = option.getByText(LONG, { exact: true })
-      const kept = (await name.boundingBox()).width
-      assert.ok(kept >= 182, `the name keeps ${kept}px`)
+      const kept = (await name.locator("xpath=..").boundingBox()).width
+      assert.ok(kept >= 182, `the name, with its count, keeps ${kept}px`)
       const picked = menu.getByRole("option", { name: "All Aurora" })
-      assert.equal(await picked.getByRole("img").count(), 0, "the picked option's check stands in its dot's place")
-      const dot = await option.getByRole("img").first().boundingBox()
-      const check = await picked.locator("svg.lucide-check").first().boundingBox()
-      assert.ok(Math.abs(dot.x + dot.width / 2 - (check.x + check.width / 2)) < 1, "the check's centre is a dot's")
+      assert.equal(await picked.getByRole("img").count(), 1, "the picked option keeps its status dot visible")
+      assert.equal(await picked.locator("svg.lucide-check:visible").count(), 1, "and marks selection with a check")
       const servers = await menu.locator("[data-slot=option-name]").all()
       assert.ok(servers.length > 0, "the menu lists servers")
       for (const words of servers) assert.ok(await words.evaluate((el) => el.scrollWidth <= el.clientWidth), `a server's name is cut by the source after it: ${await words.innerText()}`)
@@ -384,7 +387,7 @@ describe("the Stability column", () => {
   test("17. in the Exit menu at 1280 px the option the arrow keys highlight shows its card, and Enter still picks it", async () => {
     seed()
     const { page, close } = await open("", { width: 1280 })
-    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
+    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText().then((s) => s.replace(/\s+/g, " "))
     try {
       await openMenu(page)
       const search = page.getByPlaceholder("Search")
@@ -425,20 +428,20 @@ describe("the Stability column", () => {
   test("17. in the Exit menu at 360 px a key that moves the highlight from under the mouse shows only the highlighted option's card", async () => {
     seed()
     const { page, close } = await open("", { width: 360 })
-    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
+    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText().then((s) => s.replace(/\s+/g, " "))
     try {
       await openMenu(page)
       await page.getByPlaceholder("Search").pressSequentially("proxy")
       await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").hover()
       await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the mouse opens Lithuania's card")
       await page.keyboard.press("End")
-      await until(async () => (await highlighted()).includes("Austria · proxy"), "End highlights Austria")
+      await until(async () => (await highlighted()).includes("Ireland · proxy"), "End highlights Ireland")
       await page.waitForTimeout(HOVER_SETTLES_MS)
       const cards = await menuCards(page)
-      assert.ok(cards.length === 1 && cards[0].first === first("Austria · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
+      assert.ok(cards.length === 1 && cards[0].first === first("Ireland · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
       await page.keyboard.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
-      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-at" })
+      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-ie" })
     } finally {
       await close()
     }
@@ -447,7 +450,7 @@ describe("the Stability column", () => {
   test("17. in the Exit menu a mouse hover over another option's cells closes the card the arrow keys opened", async () => {
     seed()
     const { page, close } = await open("", { width: 1280 })
-    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText()
+    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText().then((s) => s.replace(/\s+/g, " "))
     try {
       await openMenu(page)
       await page.getByPlaceholder("Search").pressSequentially("proxy")
@@ -754,7 +757,7 @@ describe("the reference feed", () => {
         await all.page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
         await all.page.keyboard.press("Escape")
         await all.page.getByRole("button", { name: "Search" }).click()
-        await all.page.getByPlaceholder("Search").fill("zzzz")
+        await all.page.getByPlaceholder("Search", { exact: true }).fill("zzzz")
         await all.page.getByText("No match", { exact: true }).waitFor()
         await inReach(all.page, `Country beside an open search at ${width} px`)
       } finally {
