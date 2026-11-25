@@ -23,6 +23,7 @@ import { SourceDetails } from "@/components/source-details"
 import { DeleteButton, RefreshFailure, SkippedMark, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ApiError, errorWords } from "@/lib/api"
+import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName } from "@/lib/format"
 import { stabilityOf } from "@/lib/failures"
 import { skippedOf } from "@/lib/feed"
@@ -31,7 +32,7 @@ import { feedOrder } from "@/lib/outbound"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import { useNow } from "@/lib/clock"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
-import type { Box as BoxCondition, Exit, GroupView, Members, Protocol, ServerView, SlotView, SourceId, SourceView, View } from "@/lib/schema"
+import { Protocol, type Box as BoxCondition, type Exit, type GroupView, type Members, type ServerView, type SlotView, type SourceId, type SourceView, type View } from "@/lib/schema"
 import { groupState } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -170,7 +171,7 @@ type Row = {
 
 /** One filter. `values` says which a server has and how each is drawn: its column's cells draw with `draw` too, so an option and a
  * chip look like the cell they filter. `offered` lists the values to offer, in order, from the servers an option counts; by default,
- * those they have, by their words. A filter without `values` is a pattern alone. */
+ * those they have, by their words, then the rest of `all`. A filter without `values` is a pattern alone. */
 type Facet = {
   key: FieldKey
   label: string
@@ -178,6 +179,9 @@ type Facet = {
     of: (s: ServerView, n: Names) => string[]
     draw: (value: string, n: Names) => Drawing
     offered?: (servers: ServerView[], n: Names) => string[]
+    /** Every value there is, in order, so a rule can name one that no server has now. */
+    all?: readonly string[]
+    presets?: readonly CountryRegion[]
   }
 }
 
@@ -192,6 +196,8 @@ const STATUS: Facet = { key: "status", label: "Status", values: {
 const COUNTRY: Facet = { key: "country", label: "Country", values: {
   of: (s) => (s.country.code ? [s.country.code] : []),
   draw: (code) => countryDrawing(code || null),
+  all: ALL_COUNTRIES.toSorted((a, b) => countryName(a).localeCompare(countryName(b))),
+  presets: COUNTRY_REGIONS,
 } }
 const SOURCE: Facet = { key: "source", label: "Source", values: {
   of: (s) => [s.source],
@@ -202,6 +208,7 @@ const SOURCE: Facet = { key: "source", label: "Source", values: {
 const PROTOCOL: Facet = { key: "protocol", label: "Protocol", values: {
   of: (s) => [s.protocol],
   draw: (protocol) => ({ words: PROTOCOL_WORDS[protocol as Protocol] }),
+  all: Protocol.options.toSorted((a, b) => PROTOCOL_WORDS[a].localeCompare(PROTOCOL_WORDS[b])),
 } }
 /** A box's two values, as the box column's filter offers them, each drawn as its box: ticked, or empty. */
 const BOX_WORDS = { ticked: "Selected", unticked: "Not selected" } as const satisfies Record<NonNullable<BoxCondition>, string>
@@ -213,22 +220,23 @@ const BOX: Facet = { key: "box", label: "Selection", values: {
   offered: () => ["ticked", "unticked"],
 } }
 
-/** A filter's values to offer, in order, and how many servers have each. */
-type Tally = { offered: string[]; counts: ReadonlyMap<string, number> }
-
-function tallied({ values }: Facet, servers: ServerView[], n: Names): Tally {
-  if (!values) return NO_TALLY
+/** A filter's values to offer, in order, each with how many servers have it. */
+function tallied({ values }: Facet, servers: ServerView[], n: Names): FacetOption[] {
+  if (!values) return NO_OPTIONS
   const counts = new Map<string, number>()
   for (const s of servers) for (const value of new Set(values.of(s, n))) counts.set(value, (counts.get(value) ?? 0) + 1)
-  return { counts, offered: values.offered?.(servers, n) ?? [...counts.keys()].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words)) }
+  const offered = values.offered?.(servers, n)
+    ?? [...new Set([...[...counts.keys()].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words)), ...values.all ?? []])]
+  return offered.map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0, other: values.all !== undefined && !counts.has(value) }))
 }
 
-const NO_TALLY: Tally = { offered: [], counts: new Map() }
+const NO_OPTIONS: FacetOption[] = []
 
-/** A filter's options: the values to offer, then any the filter holds that no server has now. */
-function optionsOf({ values }: Facet, { offered, counts }: Tally, chosen: string[], n: Names): FacetOption[] {
-  if (!values) return []
-  return [...new Set([...offered, ...chosen])].map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0 }))
+/** A filter's options: the values to offer, then any the filter holds that isn't one of them. */
+function optionsOf({ values }: Facet, offered: FacetOption[], chosen: string[], n: Names): FacetOption[] {
+  if (!values) return NO_OPTIONS
+  const kept = chosen.filter((value) => !offered.some((o) => o.value === value))
+  return kept.length === 0 ? offered : [...offered, ...kept.map((value) => ({ value, drawing: values.draw(value, n), aside: 0, other: values.all !== undefined }))]
 }
 
 /** Whether a server passes a filter that hides. A name pattern passes what the daemon matched, `named`, and everything while it
@@ -542,8 +550,8 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const tallies = useMemo(() => new Map(filtered ? [...FACET_OF.values()].map((facet) => [facet.key, tallied(facet, pool, names)]) : []), [filtered, pool, names])
   const allFields: FilterField[] = (filters?.fields ?? []).map((field: FieldValue) => {
     const facet = FACET_OF.get(field.key) ?? { key: field.key, label: field.key }
-    const tally = tallies.get(field.key) ?? NO_TALLY
-    if (field.kind === "set") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value.values, names) }
+    const tally = tallies.get(field.key) ?? NO_OPTIONS
+    if (field.kind === "set") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value.values, names), presets: facet.values?.presets }
     if (field.kind === "one") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value === null ? [] : [field.value], names) }
     return { ...field, label: facet.label }
   })

@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Checklist, Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { CHOSEN } from "@/components/pickers"
+import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
 import { cn } from "@/lib/utils"
 
 /** One saved condition. Is any of nothing isn't set. Is none of nothing is, and passes everything. */
@@ -36,9 +37,10 @@ type PatternValue<K> = { kind: "pattern"; key: K; value: Pattern; refusal?: stri
  * `held`: it takes no edit now, as a new group's while its create is out, so its header, its chips and their × are disabled. */
 export type FieldValue<K extends FieldKey = FieldKey> = SetValue<K> | OneValue<K> | PatternValue<K>
 
-/** A filter as the table offers it: its label, and a set's or a one's values drawn as its column's cells draw them. */
+/** A filter as the table offers it: its label, a set's or a one's values drawn as its column's cells draw them, and the sets of
+ * values a set's one press picks, `presets`. */
 export type FilterField =
-  | SetValue<FieldKey> & { label: string; options: FacetOption[] }
+  | SetValue<FieldKey> & { label: string; options: FacetOption[]; presets?: readonly CountryRegion[] }
   | OneValue<FieldKey> & { label: string; options: FacetOption[] }
   | PatternValue<FieldKey> & { label: string }
 
@@ -57,7 +59,7 @@ function isSet(field: FieldValue): boolean {
 }
 export const anySet = (fields: FieldValue[]) => fields.some(isSet)
 
-/** A set's tick list under "is any of / is none of". */
+/** A set's tick list under "is any of / is none of", and its presets where it has them. */
 function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) {
   const { label } = field
   return (
@@ -67,6 +69,17 @@ function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) 
         <ToggleGroupItem className={CHOSEN} value="any">is any of</ToggleGroupItem>
         <ToggleGroupItem className={CHOSEN} value="none">is none of</ToggleGroupItem>
       </ToggleGroup>
+      {field.presets && field.presets.length > 0 && (
+        <div role="group" aria-label="Regions" className="flex flex-wrap gap-1">
+          {field.presets.map((preset) => {
+            const active = hasRegion(field.value.values, preset)
+            return (
+              <Button key={preset.label} type="button" size="xs" variant={active ? "secondary" : "outline"} aria-pressed={active} className={cn("h-6 px-2 text-xs font-normal", active && "border-foreground/20 font-medium")}
+                onClick={() => field.onChange({ ...field.value, values: toggleRegion(field.value.values, preset) })}>{preset.label}</Button>
+            )
+          })}
+        </div>
+      )}
       <div className="-mx-2.5 -mb-2.5">
         <Checklist facet={field.key} label={label} options={field.options} value={field.value.values} onChange={(values) => field.onChange({ ...field.value, values })} onClear={() => field.onChange(NOT_SET)} />
       </div>
@@ -172,6 +185,8 @@ function readout(field: FilterField, side?: Side): ReactNode {
     const drawing = oneDrawing(field)
     return <><span className="text-muted-foreground">{field.label} is</span> <Drawn facet={field.key} drawing={drawing} wordsClassName={drawing.mark ? "sr-only" : undefined} /></>
   }
+  const preset = field.presets && matchedRegion(field.value.values)
+  if (preset) return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {preset.label}</>
   const chosen = field.value.values.map((v) => <Drawn key={v} facet={field.key} drawing={field.options.find((x) => x.value === v)?.drawing ?? { words: "Removed" }} />)
   return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {chosen.length > 2 ? `${chosen.length} selected` : chosen}</>
 }

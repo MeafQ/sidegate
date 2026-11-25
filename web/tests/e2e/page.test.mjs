@@ -10250,7 +10250,7 @@ describe("a group's page", () => {
       await until(async () => await saveButton(page).isEnabled(), "Save on for a rule")
       assert.equal(await page.getByText("0 in group", { exact: true }).count(), 1, "a rule that holds none today says so, and can still be saved")
       await page.getByRole("button", { name: /^Remove Name/ }).click()
-      await (await openFilter(page, "Country")).getByRole("option", { name: /Netherlands/ }).click()
+      await (await openFilter(page, "Country")).getByRole("option", { name: /^Netherlands/ }).click()
       await page.keyboard.press("Escape")
       await page.getByText("1 in group", { exact: true }).waitFor()
       await saveButton(page).click()
@@ -10269,7 +10269,7 @@ describe("a group's page", () => {
       await page.keyboard.type("Fast EU")
       await page.keyboard.press("Enter")
       assert.equal(await discardOf(page).count(), 0, "a draft with only its name has nothing for Discard to put back")
-      await (await openFilter(page, "Country")).getByRole("option", { name: /Netherlands/ }).click()
+      await (await openFilter(page, "Country")).getByRole("option", { name: /^Netherlands/ }).click()
       await page.keyboard.press("Escape")
       await boxOf(page, "Paris").click()
       await boxOf(page, "Amsterdam").click()
@@ -11794,6 +11794,159 @@ describe("a group's page", () => {
     }
   })
 
+  /** A filter's options as they read, "France 1", in order. */
+  const optionWords = async (dialog) => (await dialog.getByRole("option").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim())
+  const chipWords = async (page, column) => (await page.getByRole("button", { name: `Edit ${column} filter` }).innerText()).replace(/\s+/g, " ").trim()
+
+  test("17. Protocol offers all seven, those a server has first and the rest after a line, and one no server has can be saved in a rule", async () => {
+    seed()
+    const aurora = daemon.catalogue()
+    daemon.set({ catalogue: aurora.map((s, i) => (i === 0 ? { ...s, protocol: "trojan" } : s)) })
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Protocol")
+      assert.deepEqual(await optionWords(dialog), ["Trojan 1", `VLESS ${aurora.length - 1}`, "HTTP 0", "Hysteria2 0", "Shadowsocks 0", "SOCKS 0", "VMess 0"])
+      assert.deepEqual(await dialog.locator("[data-slot=command-group]").evaluateAll((groups) => groups.map((g) => g.querySelectorAll("[role=option]").length)), [2, 5])
+      assert.equal(await dialog.locator("[data-slot=command-separator]").count(), 1)
+      assert.equal(await dialog.getByRole("group", { name: "Regions" }).count(), 0, "only Country has regions")
+      await dialog.getByRole("option", { name: /^Hysteria2/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await chipWords(page, "Protocol")) === "Protocol is Hysteria2", "the chip")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.protocols.values.length === 1, "the saved rule")
+      assert.deepEqual(daemon.group("all-aurora").members.protocols, { not: false, values: ["hysteria2"] })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Country offers every country, those a server has first by name and the rest by name after a line; one no server has is found, saved in a rule and still there after a reload", async () => {
+    seed()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Country")
+      const words = await optionWords(dialog)
+      assert.deepEqual(words.slice(0, 5), ["France 1", "Germany 1", "Netherlands 1", "Afghanistan 0", "Åland Islands 0"])
+      assert.equal(words.length, 250)
+      assert.equal(new Set(words).size, 250, "each once")
+      assert.ok(words.slice(3).every((w) => w.endsWith(" 0")))
+      assert.deepEqual(words.slice(3), words.slice(3).toSorted((a, b) => a.localeCompare(b, "en")))
+      assert.equal(await dialog.locator("[data-slot=command-separator]").count(), 1)
+      const muted = await dialog.evaluate((el) => {
+        const colour = (w) => getComputedStyle([...el.querySelectorAll("[role=option]")].find((o) => o.textContent.startsWith(w))).color
+        return colour("Afghanistan") !== colour("Netherlands")
+      })
+      assert.ok(muted, "one no server has is muted")
+      const search = dialog.getByPlaceholder("Country")
+      await search.fill("Japan")
+      await until(async () => (await optionWords(dialog)).join() === "Japan 0", "Japan alone")
+      await page.keyboard.press("Enter")
+      await until(async () => (await dialog.getByRole("option", { name: /^Japan/ }).getAttribute("aria-checked")) === "true", "Enter ticks Japan")
+      await page.keyboard.press("Escape")
+      await until(async () => (await chipWords(page, "Country")) === "Country is Japan", "the chip")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 1, "the saved rule")
+      assert.deepEqual(daemon.group("all-aurora").members.countries, { not: false, values: ["JP"] })
+      await page.reload()
+      await until(async () => (await chipWords(page, "Country")) === "Country is Japan", "the chip after a reload")
+      assert.deepEqual((await optionWords(await openFilter(page, "Country"))).slice(0, 4), words.slice(0, 4), "a pick moves no option")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Country search's matches of both parts are one list, and emptying it puts every option back where it was, from the top", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const dialog = await openFilter(page, "Country")
+      await dialog.getByRole("option").first().waitFor()
+      const words = await optionWords(dialog)
+      const search = dialog.getByPlaceholder("Country")
+      for (const [typed, best] of [["ger", "Germany 1"], ["us", "United States 0"], ["Switzerland", "Switzerland 0"]]) {
+        await search.fill(typed)
+        await until(async () => (await optionWords(dialog))[0] === best, `${best} first for ${typed}`)
+        assert.equal(await dialog.locator("[data-slot=command-separator]").count(), 0, "no line among the matches")
+        await search.fill("")
+        await until(async () => (await optionWords(dialog)).length === words.length, "every option")
+        assert.deepEqual(await optionWords(dialog), words, `after ${typed}`)
+        await page.waitForTimeout(100)
+        assert.equal(await dialog.locator("[data-slot=command-list]").evaluate((l) => l.scrollTop), 0, `at the top after ${typed}`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server's country code that is no country's is still offered, with those servers have", async () => {
+    daemon.set({ catalogue: [server("l-eu", "Anywhere", "EU", 12), server("l-par", "Paris", "FR", 19)] })
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Paris").waitFor()
+      const words = await optionWords(await openFilter(page, "Country"))
+      assert.deepEqual(words.slice(0, 3), ["European Union 1", "France 1", "Afghanistan 0"])
+      assert.equal(words.length, 251)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a region picks all its countries with one press and drops them with another, leaving the rest; the chip names a region picked exactly, and counts otherwise", async () => {
+    seed()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Country")
+      const regions = dialog.getByRole("group", { name: "Regions" })
+      const region = (name) => regions.getByRole("button", { name, exact: true })
+      const pressed = () => regions.getByRole("button").evaluateAll((bs) => bs.filter((b) => b.ariaPressed === "true").map((b) => b.textContent))
+      const chip = async (words) => until(async () => (await page.getByRole("button", { name: "Edit Country filter" }).count()) === 1 && (await chipWords(page, "Country")) === words, words)
+      const ticked = (name) => dialog.getByRole("option", { name }).getAttribute("aria-checked")
+      const all = await optionWords(dialog)
+      assert.deepEqual(await regions.getByRole("button").allInnerTexts(), ["Europe", "EU", "North America", "Asia"])
+      assert.equal(new Set(await regions.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().top))).size, 1, "on one line")
+      assert.deepEqual(await pressed(), [])
+
+      await region("EU").click()
+      await chip("Country is any of EU")
+      assert.equal(await dialog.locator('[role=option][aria-checked="true"]').count(), 27)
+      assert.deepEqual(await pressed(), ["EU"])
+      assert.deepEqual(await optionWords(dialog), all, "a pick moves no option")
+      await dialog.getByRole("option", { name: /^Germany/ }).click()
+      await chip("Country is any of 26 selected")
+      assert.deepEqual(await pressed(), [])
+      await region("EU").click()
+      await chip("Country is any of EU")
+      assert.equal(await ticked(/^Germany/), "true", "the press completes it")
+      await dialog.getByRole("option", { name: /^Japan/ }).click()
+      await chip("Country is any of 28 selected")
+      assert.deepEqual(await pressed(), ["EU"], "all of it is still picked")
+      await region("EU").click()
+      await chip("Country is Japan")
+      assert.deepEqual([await ticked(/^Japan/), await ticked(/^Germany/)], ["true", "false"], "what is outside it stays")
+      await dialog.getByRole("option", { name: /^Japan/ }).click()
+      await page.getByRole("button", { name: "Edit Country filter" }).waitFor({ state: "detached" })
+
+      await dialog.getByRole("radio", { name: "is none of" }).click()
+      await region("Europe").click()
+      await chip("Country is none of Europe")
+      assert.deepEqual(await pressed(), ["Europe", "EU"])
+      await dialog.getByRole("option", { name: /^Russia/ }).click()
+      await chip("Country is none of 44 selected")
+      await dialog.getByRole("option", { name: /^Russia/ }).click()
+      await chip("Country is none of Europe")
+      await page.keyboard.press("Escape")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 45, "the saved rule")
+      assert.equal(daemon.group("all-aurora").members.countries.not, true)
+      await page.reload()
+      await chip("Country is none of Europe")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a group's Save goes from the draft straight to the saved rule, never back to the old one", async () => {
     seed()
     const { page, close } = await open("groups/all-aurora")
@@ -12258,7 +12411,7 @@ describe("waiting, a failed read and an empty list", () => {
       await page.locator("tbody tr").first().waitFor()
       await page.getByRole("button", { name: "Edit Country filter" }).waitFor()
       const popover = await openFilter(page, "Country")
-      await popover.getByPlaceholder("Country").fill("zzzz")
+      await popover.getByPlaceholder("Country").fill("0000")
       await popover.getByText("No match", { exact: true }).waitFor()
       assert.equal(await popover.getByRole("button", { name: "Clear", exact: true }).count(), 0, "no Clear under No match")
       await popover.getByRole("button", { name: "Clear search" }).click()

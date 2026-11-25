@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react"
+import { Fragment, useRef, useState, type ReactNode } from "react"
+import { defaultFilter } from "cmdk"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
+import { CommandEmpty, CommandGroup, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command"
 import { Separator } from "@/components/ui/separator"
 import { NoMatch } from "@/components/page"
 import { ListSearch, Menu } from "@/components/pickers"
@@ -22,8 +23,14 @@ export function Drawn({ facet, drawing, wordsClassName }: { facet: string; drawi
 }
 
 /** One value a filter offers, drawn as its column draws it, and what it says at its right: how many of the list's rows have it, or a
- * server's ping. */
-export type FacetOption = { value: string; drawing: Drawing; aside: ReactNode }
+ * server's ping. `other`: nothing in the list has it, so it stands after those something has. */
+export type FacetOption = { value: string; drawing: Drawing; aside: ReactNode; other?: boolean }
+
+const rowOf = (o: FacetOption) => `${o.drawing.words} ${o.value}`
+
+/** What a search finds, best first. cmdk's own filter moves the rows as it ranks them and never puts them back. */
+const found = (options: FacetOption[], search: string) =>
+  options.map((o) => ({ o, score: defaultFilter(rowOf(o), search) })).filter((x) => x.score > 0).toSorted((a, b) => b.score - a.score).map((x) => x.o)
 
 /** A set's tick list, a stock checkbox per value, with its search where `searched`. A search nothing matches is a muted "No match"
  * with no button, since the search's × empties it; and while the search holds text the footer's Clear, which unpicks the values, is
@@ -33,25 +40,38 @@ export function Checklist({ facet, label, options, value, onChange, onClear, sea
 }) {
   const [search, setSearch] = useState("")
   const [highlighted, setHighlighted] = useState("")
+  const list = useRef<HTMLDivElement>(null)
+  /* From the top each time, with no row highlighted until cmdk takes the first, or it scrolls to the last search's. */
+  const searchFor = (text: string) => {
+    setSearch(text)
+    setHighlighted("")
+    if (list.current) list.current.scrollTop = 0
+  }
+  const sections = (search === "" ? [options.filter((o) => !o.other), options.filter((o) => o.other)] : [found(options, search)]).filter((s) => s.length > 0)
   return (
-    <Menu highlighted={highlighted} onHighlight={setHighlighted}>
-      {searched && <ListSearch placeholder={label} value={search} onValueChange={setSearch} />}
+    <Menu shouldFilter={false} highlighted={highlighted} onHighlight={setHighlighted}>
+      {searched && <ListSearch placeholder={label} value={search} onValueChange={searchFor} />}
       {/* What's left of the screen after the search and Clear. */}
-      <CommandList className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">
+      <CommandList ref={list} className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">
         <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>
-        <CommandGroup>
-          {options.map((o) => {
-            const on = value.includes(o.value)
-            return (
-              <CommandItem key={o.value} value={`${o.drawing.words} ${o.value}`} aria-checked={on} className="[&>svg:last-child]:hidden"
-                onSelect={() => onChange(on ? value.filter((v) => v !== o.value) : [...value, o.value])}>
-                <Checkbox checked={on} tabIndex={-1} aria-hidden className="pointer-events-none" />
-                <Drawn facet={facet} drawing={o.drawing} />
-                <span className="text-muted-foreground ml-auto pl-3 tabular-nums">{o.aside}</span>
-              </CommandItem>
-            )
-          })}
-        </CommandGroup>
+        {sections.map((section, i) => (
+          <Fragment key={i}>
+            {i > 0 && <CommandSeparator />}
+            <CommandGroup>
+              {section.map((o) => {
+                const on = value.includes(o.value)
+                return (
+                  <CommandItem key={o.value} value={rowOf(o)} aria-checked={on} className={cn("[&>svg:last-child]:hidden", o.other && !on && "text-muted-foreground")}
+                    onSelect={() => onChange(on ? value.filter((v) => v !== o.value) : [...value, o.value])}>
+                    <Checkbox checked={on} tabIndex={-1} aria-hidden className="pointer-events-none" />
+                    <Drawn facet={facet} drawing={o.drawing} />
+                    <span className="text-muted-foreground ml-auto pl-3 tabular-nums">{o.aside}</span>
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </Fragment>
+        ))}
       </CommandList>
       {value.length > 0 && search === "" && (
         <>
