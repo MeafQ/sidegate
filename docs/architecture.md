@@ -57,12 +57,12 @@ A UniFi VPN Client's `_id` is preserved for the lifetime of its slot so Policy T
 
 The daemon makes all routing decisions (Xray's built-in observatory is disabled). A group or source maintains one shared selection for every slot assigned to it.
 
-- **Active checks:** Serving servers get a heartbeat every 60 s (10 s when suspect) and a UDP check every 5 min. New servers run 11 checks over 2 days; failed servers back off from 1 min up to 6 h. All probes run through a dedicated loopback Xray inbound.
+- **Active checks & probe window:** Serving servers get a heartbeat every 60 s (10 s when suspect) and a UDP check every 5 min. Unprobed servers use a higher discovery budget (120/min) before settling into steady-state checks (24/min) and failure backoff from 1 min up to 6 h. All probes run through a dedicated loopback Xray inbound, and large pools rotate through a bounded working window of 48 probe routes (plus serving, handover, campaign, and manual-test pins) so Xray never mounts hundreds of idle outbounds at once.
 - **Passive signals:** Stalled TCP sockets, retransmits, uplink-without-downlink, and Xray dial warnings trigger confirmation probes — they never switch traffic unilaterally.
 - **Two-round confirmation:** Failover requires two probe rounds (1 s apart) where the active server fails and the same candidate passes.
 - **WAN outage protection:** Probes failing while WAN is down are never charged against servers.
 - **Recovery probing:** Closed slots probe their top 4 candidates every 5 s and the rest every 20 s+.
-- **Ranking & optimization:** Passing servers rank ahead of recovering and failed ones, ordered by ping + jitter weighted by recent incidents (with a 5 min cooldown after a failure). Every 30 min, serving groups compare against the top 2 rivals and switch after 3 consecutive wins.
+- **Ranking & optimization:** Passing servers rank ahead of recovering and failed ones, ordered by ping + jitter weighted by recent incidents (with a 5 min cooldown after a failure). Every 30 min, serving groups compare against the top 2 rivals — plus 1 stalest exploration rival in pools of 8 or more — and switch after 3 consecutive wins. If a ready rival is at least 2× faster and 80 ms lower than the current server (and no manual override boost is active), comparisons accelerate to every 1 min and switch after 2 wins.
 - **Manual server override:** Picking a server inside a group or source probes it first and, if it passes, applies a score boost that decays over 24 hours (cleared immediately on any switch or manual reset). Automatic failover stays active.
 - **Single-server exits:** Never fail over; the gate closes if the server dies.
 
