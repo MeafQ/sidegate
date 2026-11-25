@@ -167,7 +167,7 @@ func TestTheCheckFailsWhenTheSlotsRuleLacksEitherInbound(t *testing.T) {
 				}
 				return nil, "2"
 			})}
-			_, live, err := passOn(x).routed(context.Background(), "slot1", []string{blockTag, directTag, served})
+			_, live, err := passOn(x).routed(context.Background(), "slot1", setOf([]string{blockTag, directTag, served}))
 			if err != nil {
 				t.Fatal(err)
 			}

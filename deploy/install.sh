@@ -35,7 +35,7 @@
 	if ./sidegated install --bundle "$bundle" --yes >install.log 2>&1; then
 		cd /
 		rm -rf "$work"
-		echo "Installed. Open https://<this gateway>/sidegate/ and paste a UniFi API key in Settings."
+		echo "Installed. Open https://<this gateway>/sidegate/"
 	else
 		rm -f "$bundle" SHA256SUMS sidegated
 		tail -n 5 install.log >&2

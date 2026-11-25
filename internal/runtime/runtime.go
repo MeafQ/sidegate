@@ -331,8 +331,10 @@ func (t Topology) servers() []domain.ServerRef {
 	for _, u := range t.Upstreams {
 		refs = append(refs, u.Server)
 	}
+	listed := setOf(refs)
 	for _, p := range t.Probes {
-		if !slices.Contains(refs, p.Server) {
+		if !listed[p.Server] {
+			listed[p.Server] = true
 			refs = append(refs, p.Server)
 		}
 	}
@@ -624,7 +626,7 @@ func (w *Worker) judging(ctx context.Context) {
 
 // job is the servers awaiting a verdict. The ones a slot would serve on are judged and published
 // first, so no slot waits on the rest. After an upgrade onto another core the rest is every other
-// server, and one refusal among them costs a config test of each.
+// server, and each refusal among them costs config tests of its own.
 type job struct {
 	serving, rest map[domain.ServerRef]domain.Server
 }
@@ -657,8 +659,9 @@ func loadedBy(obs coreObservation, plan Plan) map[domain.ServerRef]domain.Server
 	if !obs.Running || obs.Outdated {
 		return loaded
 	}
+	outbounds := setOf(obs.outbounds)
 	for ref, server := range plan.servers {
-		if slices.Contains(obs.outbounds, outboundTag(ref)) {
+		if outbounds[outboundTag(ref)] {
 			loaded[ref] = server
 		}
 	}

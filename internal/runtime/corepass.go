@@ -25,6 +25,15 @@ type corePass struct {
 
 func (w *Worker) corePass() *corePass { return &corePass{x: w.core, view: &view{}, gates: w.gates} }
 
+// setOf is items as a set, for a lookup made once per server.
+func setOf[T comparable](items []T) map[T]bool {
+	set := make(map[T]bool, len(items))
+	for _, item := range items {
+		set[item] = true
+	}
+	return set
+}
+
 // hear is the one place the pass hears the core: the view, then the gates.
 func (c *corePass) hear(e event) {
 	c.view.hear(e)
@@ -106,11 +115,12 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 	// A slot is applied when every call about it answered and none rules it out, and the slot rules
 	// are the plan's whole, since a pass whose rules differ owes a rewrite that resets every override.
 	routing := slices.Equal(slotRules(obs.rules), slotRules(want.rules()))
+	outbounds := setOf(obs.outbounds)
 	for _, s := range want.Slots {
 		if !obs.listening(s.ID) {
 			continue
 		}
-		routes, live, err := c.routed(ctx, s.ID, obs.outbounds)
+		routes, live, err := c.routed(ctx, s.ID, outbounds)
 		if err != nil {
 			return obs, fmt.Errorf("core API: %w", err)
 		}
@@ -130,10 +140,10 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 			obs.Applied[s.ID] = s.Selection
 		}
 	}
+	users, rules := setOf(obs.users), setOf(obs.rules)
 	for _, ref := range want.Probes {
-		e := probeEmail(ref)
-		if slices.Contains(obs.users, e) && slices.Contains(obs.rules, routeRule{RuleTag: e, Outbound: outboundTag(ref)}) &&
-			slices.Contains(obs.outbounds, outboundTag(ref)) {
+		e, tag := probeEmail(ref), outboundTag(ref)
+		if users[e] && rules[routeRule{RuleTag: e, Outbound: tag}] && outbounds[tag] {
 			obs.Probes = append(obs.Probes, ref)
 		}
 	}
@@ -164,7 +174,7 @@ var routeSamples = []uint32{443, 49152}
 // ListRule shows no matchers, and a rule can match only the destinations nobody
 // asked about, so readback never proves the core routes as planned. That is why
 // reconcile rewrites routing from the plan before a gate opens.
-func (c *corePass) routed(ctx context.Context, slot domain.SlotID, outbounds []string) (routes []answer, live []string, err error) {
+func (c *corePass) routed(ctx context.Context, slot domain.SlotID, outbounds map[string]bool) (routes []answer, live []string, err error) {
 	for _, network := range slotNetworks {
 		for _, port := range routeSamples {
 			tag, ok, err := c.x.api.routeOf(ctx, inboundTag(slot, network.name), network.code, port)
@@ -174,7 +184,7 @@ func (c *corePass) routed(ctx context.Context, slot domain.SlotID, outbounds []s
 			route := routeAnswer{slot: slot, tag: tag, matched: ok}
 			c.hear(route)
 			routes = append(routes, route)
-			if !ok || !slices.Contains(outbounds, tag) {
+			if !ok || !outbounds[tag] {
 				return routes, nil, nil
 			}
 			if !slices.Contains(live, tag) {
@@ -267,8 +277,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	installed := want.installed()
 
 	var missing []domain.ServerRef
+	held := setOf(obs.outbounds)
 	for _, ref := range installed {
-		if !slices.Contains(obs.outbounds, outboundTag(ref)) {
+		if !held[outboundTag(ref)] {
 			missing = append(missing, ref)
 		}
 	}
@@ -287,8 +298,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	}
 
 	var inbounds []obj
+	listed := setOf(obs.inbounds)
 	for _, in := range renderInbounds(want) {
-		if !slices.Contains(obs.inbounds, in["tag"].(string)) {
+		if !listed[in["tag"].(string)] {
 			inbounds = append(inbounds, in)
 		}
 	}
@@ -305,8 +317,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			obs.users = users
 		}
 	}
+	users := setOf(obs.users)
 	for _, ref := range want.probeUsers() {
-		if e := probeEmail(ref); !slices.Contains(obs.users, e) {
+		if e := probeEmail(ref); !users[e] {
 			if err := c.addUser(ctx, e, uuidString(probeUser(ref))); err != nil {
 				errs = append(errs, err)
 				continue
@@ -410,16 +423,17 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObservation) ([]string, error) {
 	var steps, stale []string
 	var missing []obj
-	wanted := want.rules()
+	wanted, held, leaving := setOf(want.rules()), setOf(obs.rules), map[string]bool{}
 	for _, r := range obs.rules {
-		if isProbeRule(r.RuleTag) && !slices.Contains(wanted, r) {
+		if isProbeRule(r.RuleTag) && !wanted[r] {
 			stale = append(stale, r.RuleTag)
+			leaving[r.RuleTag] = true
 		}
 	}
 	for _, r := range renderRouting(want)["rules"].([]obj) {
 		tag, _ := r["ruleTag"].(string)
 		outbound, _ := r["outboundTag"].(string)
-		if isProbeRule(tag) && (slices.Contains(stale, tag) || !slices.Contains(obs.rules, routeRule{RuleTag: tag, Outbound: outbound})) {
+		if isProbeRule(tag) && (leaving[tag] || !held[routeRule{RuleTag: tag, Outbound: outbound}]) {
 			missing = append(missing, r)
 		}
 	}
@@ -474,12 +488,12 @@ const (
 // fails, the add is made anyway, and its cleanup has nothing from that read.
 func (c *corePass) addInbounds(ctx context.Context, inbounds []obj) ([]string, error) {
 	var steps []string
-	var failed []domain.SlotID
+	failed := map[domain.SlotID]bool{}
 	var errs []error
 	for _, in := range inbounds {
 		tag := in["tag"].(string)
 		id, slot := inboundSlot(tag)
-		if slot && slices.Contains(failed, id) {
+		if slot && failed[id] {
 			continue
 		}
 		before, startErr := c.start(ctx)
@@ -500,7 +514,7 @@ func (c *corePass) addInbounds(ctx context.Context, inbounds []obj) ([]string, e
 			steps = append(steps, "core inbound "+tag+" already listed")
 		case addUnbound:
 			if slot {
-				failed = append(failed, id)
+				failed[id] = true
 			}
 		}
 		errs = append(errs, err)

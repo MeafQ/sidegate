@@ -751,20 +751,20 @@ func (x *xray) judge(ctx context.Context, servers map[domain.ServerRef]domain.Se
 		}
 		fresh = append(fresh, ref)
 	}
-	_, _, err := x.judgeBatch(ctx, want, fresh, of)
+	err := x.judgeBatch(ctx, want, fresh, of)
 	x.judged.Store(&verdicts{binary: book.binary, of: of, err: err})
 	return len(of) > len(book.of), err
 }
 
-// judgeBatch tests refs together, since nearly every plan loads whole, and one at a
-// time only when that fails.
-func (x *xray) judgeBatch(ctx context.Context, want corePlan, refs []domain.ServerRef, of map[domain.ServerRef]verdict) (bool, string, error) {
+// judgeBatch tests refs together, since nearly every plan loads whole, and splits in half a batch
+// the core refuses. k refused servers of n cost about 2k log2(n/k) config tests, and never over 2n.
+func (x *xray) judgeBatch(ctx context.Context, want corePlan, refs []domain.ServerRef, of map[domain.ServerRef]verdict) error {
 	if len(refs) == 0 {
-		return true, "", nil
+		return nil
 	}
 	loads, reason, err := x.coreLoads(ctx, want, refs)
 	if err != nil {
-		return false, "", err
+		return err
 	}
 	switch {
 	case loads:
@@ -774,13 +774,13 @@ func (x *xray) judgeBatch(ctx context.Context, want corePlan, refs []domain.Serv
 	case len(refs) == 1:
 		of[refs[0]] = verdict{state: verdictRefused, reason: redactCredentials(reason, want.Servers[refs[0]])}
 	default:
-		for _, ref := range refs {
-			if _, _, err := x.judgeBatch(ctx, want, []domain.ServerRef{ref}, of); err != nil {
-				return false, "", err
-			}
+		half := len(refs) / 2
+		if err := x.judgeBatch(ctx, want, refs[:half], of); err != nil {
+			return err
 		}
+		return x.judgeBatch(ctx, want, refs[half:], of)
 	}
-	return loads, reason, nil
+	return nil
 }
 
 // coreLoads runs the pinned binary's config test on refs' outbounds. They go over
