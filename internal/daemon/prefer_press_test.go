@@ -125,6 +125,9 @@ func (o preferOwner) route() string {
 	if id, ok := o.owner.Group(); ok {
 		return "api/groups/" + string(id)
 	}
+	if o.owner.All() {
+		return "api/built-ins/all"
+	}
 	id, _ := o.owner.Source()
 	return "api/sources/" + string(id)
 }
@@ -236,7 +239,14 @@ func TestAPressOnAServerTheOwnerDoesntHoldIsRefused(t *testing.T) {
 		r := newPreferRig(t, o)
 		r.seed(lineage(t, "x", "other", "DE", "198.51.100.99"))
 		r.c.publish(r.clock)
-		if a := r.press("x", "other", r.test(domain.Succeeded, 30)); a.status != http.StatusUnprocessableEntity || a.refusal(t) != RefusedNotMember {
+		a := r.press("x", "other", r.test(domain.Succeeded, 30))
+		if o.owner.All() {
+			if got := r.server("eu"); a.status != http.StatusOK || got != "x" {
+				t.Errorf("a press on any source's server answered %d %s and left eu on %s", a.status, a.body, got)
+			}
+			return
+		}
+		if a.status != http.StatusUnprocessableEntity || a.refusal(t) != RefusedNotMember {
 			t.Errorf("a press on another source's server answered %d %s", a.status, a.body)
 		}
 	})
@@ -1037,6 +1047,8 @@ func (r *preferRig) preferredInView() string {
 	var owner any
 	if id, ok := r.o.owner.Group(); ok {
 		owner, _ = v.groupByID(id)
+	} else if r.o.owner.All() {
+		owner = v.BuiltIns[0]
 	} else {
 		id, _ := r.o.owner.Source()
 		for _, s := range v.Sources {

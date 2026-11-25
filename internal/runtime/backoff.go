@@ -20,7 +20,8 @@ const (
 // else: no gate reads it. A slot owes a rewrite once a check fails, its gate closes,
 // or what a rewrite would write changes. A rewrite is charged once it has landed and
 // a check then fails on the same core: an outage in which none can land spends
-// nothing, and neither does a new core, whose routing and overrides a restart reset.
+// nothing, and neither does a new core, whose routing and overrides a restart reset. The exception is
+// a slot whose check passes meanwhile, on the lists it last verified, which is charged for each try.
 // A check reads only the core, so a gate closed for any other reason spends nothing.
 // Each charge doubles the wait before the next rewrite, from a second up to a
 // minute. The count belongs to what a rewrite would write, so a plan change is never
@@ -48,6 +49,9 @@ const (
 	// checkUnmade is a slot with an inbound unlisted, as an add on a held port leaves it. Nothing
 	// listens to be routed, and a rewrite can't bind a port, so it owes and spends nothing.
 	checkUnmade
+	// checkOverrideOnly is a slot whose rules read back as planned, with nothing but an override to move,
+	// as every switch leaves it. A rewrite would reset every slot's overrides to move one, so it owes none.
+	checkOverrideOnly
 )
 
 // observe records one pass's check of a slot on the core epoch. A Worker that just
@@ -59,15 +63,12 @@ func (b backoffs) observe(slot domain.SlotID, routing string, epoch domain.CoreE
 		b[slot] = s
 	}
 	switch {
-	case c == checkUnmade:
+	case c == checkUnmade || c == checkOverrideOnly:
 		s.healthy = time.Time{}
 	case c == checkFailed:
 		s.owed, s.healthy = true, time.Time{}
 		if s.landed != "" && s.landed == epoch {
-			s.landed = ""
-			s.fails++
-			s.wait = min(max(2*s.wait, firstBackoff), maxBackoff)
-			s.next = now.Add(s.wait)
+			s.charge(now)
 		}
 	case s.healthy.IsZero():
 		s.healthy = now
@@ -75,6 +76,17 @@ func (b backoffs) observe(slot domain.SlotID, routing string, epoch domain.CoreE
 		s.landed, s.fails, s.wait, s.next = "", 0, 0, time.Time{}
 	}
 }
+
+func (s *backoff) charge(now time.Time) {
+	s.landed = ""
+	s.fails++
+	s.wait = min(max(2*s.wait, firstBackoff), maxBackoff)
+	s.next = now.Add(s.wait)
+}
+
+// missed records that a rewrite slot asked for didn't land while the slot's check passes. No gate waits
+// for it, so only the backoff bounds the tries.
+func (b backoffs) missed(slot domain.SlotID, now time.Time) { b[slot].charge(now) }
 
 // gated records slot's gate as a read of the kernel shows it, or as an up just set it. A gate
 // read closed after it was last read or set open owes a rewrite, though it may open again
@@ -95,7 +107,7 @@ func (b backoffs) due(slot domain.SlotID, now time.Time) (owed, due bool) {
 	return true, !now.Before(s.next)
 }
 
-// rewritten records that a rewrite slot asked for landed on epoch.
+// rewritten records that a rewrite slot owed landed on epoch.
 func (b backoffs) rewritten(slot domain.SlotID, epoch domain.CoreEpoch) {
 	b[slot].landed, b[slot].owed = epoch, false
 }

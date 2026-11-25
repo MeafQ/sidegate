@@ -26,6 +26,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/metrics"
+	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
@@ -79,6 +80,7 @@ type App struct {
 	writer    *metrics.Writer
 	worker    *gateway.Worker
 	fetcher   *catalogue.Fetcher
+	lists     *rulelist.Fetcher
 	manual    chan manualProbe
 	feed      eventFeed
 	page      fs.FS
@@ -165,7 +167,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	}
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
-		worker: worker, fetcher: fetcher, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
+		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(), manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
 		loop: newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 	}
 	a.SetBuild(Build{})
@@ -203,7 +205,9 @@ func (a *App) Run(ctx context.Context) error {
 	frames := make(chan signalFrame, 64)
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
-	c.goals, c.plans, c.fetchJobs = goals, plans, jobs
+	listJobs := make(chan rulelist.Request, fetchCapacity)
+	listResults := make(chan rulelist.Refresh, fetchCapacity)
+	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, plans, jobs, listJobs
 
 	errs := make(chan error, 8)
 	actors := 0
@@ -225,21 +229,8 @@ func (a *App) Run(ctx context.Context) error {
 	go func() { wrote <- a.writer.Run(writing) }()
 	start("signals", func() error { return a.loop.run(ctx, plans, a.manual, telemetry, frames) })
 	start("runtime", func() error { return a.worker.Run(ctx, goals, reports, telemetry) })
-	start("fetch", func() error {
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case req := <-jobs:
-				refresh := a.fetcher.Fetch(ctx, req)
-				select {
-				case results <- refresh:
-				case <-ctx.Done():
-					return nil
-				}
-			}
-		}
-	})
+	start("fetch", func() error { return fetching(ctx, jobs, results, a.fetcher.Fetch) })
+	start("rule lists", func() error { return fetching(ctx, listJobs, listResults, a.lists.Fetch) })
 	start("http", func() error { return a.serveHTTP(ctx) })
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
@@ -247,7 +238,7 @@ func (a *App) Run(ctx context.Context) error {
 	c.clientReports = make(chan clientReport, 1)
 	syncer := c.key.syncer
 	start("unifi", func() error { return runClients(ctx, syncer, c.syncers, c.wants, c.clientReports, time.After) })
-	start("controller", func() error { return c.run(ctx, a.commands, results, frames, reports) })
+	start("controller", func() error { return c.run(ctx, a.commands, results, listResults, frames, reports) })
 	first := <-errs
 	cancel()
 	for range actors - 1 {
@@ -260,6 +251,23 @@ func (a *App) Run(ctx context.Context) error {
 		first = err
 	}
 	return first
+}
+
+// fetching answers each job in turn until ctx ends.
+func fetching[Job, Result any](ctx context.Context, jobs <-chan Job, results chan<- Result, fetch func(context.Context, Job) Result) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case job := <-jobs:
+			result := fetch(ctx, job)
+			select {
+			case results <- result:
+			case <-ctx.Done():
+				return nil
+			}
+		}
+	}
 }
 
 func (a *App) Close() error {
@@ -439,9 +447,10 @@ type durableState struct {
 	sources           map[domain.SourceID]domain.Source
 	fetches           map[domain.SourceID]catalogue.FetchState
 	slots             map[domain.SlotID]slotRow
-	owners            map[domain.Owner]policyMemory   // Exactly the owners some slot follows.
-	enabling          map[domain.SlotID]bool          // Clients the owner asked to turn back on, until a pass shows them on or gone.
-	pending           map[domain.SlotID]domain.Switch // The move each slot's readback hasn't shown yet.
+	owners            map[domain.Owner]policyMemory     // Exactly the owners some route follows.
+	enabling          map[domain.SlotID]bool            // Clients the owner asked to turn back on, until a pass shows them on or gone.
+	pending           map[domain.RouteKey]domain.Switch // The move each route's readback hasn't shown yet.
+	lists             map[domain.RuleListID]ruleListState
 	secrets           map[domain.SecretRef]domain.Secret
 	retired           map[string]uint64 // The last revision of each deleted id, so its next one is higher.
 	records           map[domain.LineageID]record
@@ -452,6 +461,7 @@ type durableState struct {
 func retiredSlot(id domain.SlotID) string     { return "slot/" + string(id) }
 func retiredSource(id domain.SourceID) string { return "source/" + string(id) }
 func retiredGroup(id domain.GroupID) string   { return "group/" + string(id) }
+func retiredList(id domain.RuleListID) string { return "list/" + string(id) }
 
 type controller struct {
 	store     *store
@@ -466,10 +476,12 @@ type controller struct {
 	app       *App
 	targets   []probeTarget
 	timings   timings
-	queue     *catalogue.Queue
+	queue     *catalogue.Queue[domain.SourceID]
+	listQueue *catalogue.Queue[domain.RuleListID]
 	goals     chan gateway.Plan
 	plans     chan observationPlan
 	fetchJobs chan catalogue.Request
+	listJobs  chan rulelist.Request
 	now       func() time.Time
 	newKeys   func() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
 
@@ -504,6 +516,8 @@ type controller struct {
 	seenSlots    map[domain.SlotID]string
 	seenSubs     map[domain.SourceID]string
 	seenGroups   map[domain.GroupID]string
+	seenLists    map[domain.RuleListID]string
+	seenBuiltIns string
 	seenServers  string
 	seenClients  string
 	seenSettings uint64
@@ -516,7 +530,7 @@ type controller struct {
 
 func newController(st *store, state durableState, recovered world, app *App, targets []probeTarget) *controller {
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue(), now: time.Now,
+		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue[domain.SourceID](), listQueue: catalogue.NewQueue[domain.RuleListID](), now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -534,6 +548,11 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 	for id, source := range state.sources {
 		if _, remote := source.Origin.Remote(); remote {
 			c.queue.Set(id, c.due(source, state.fetches[id]))
+		}
+	}
+	for id, list := range state.lists {
+		if _, remote := list.Origin.Remote(); remote {
+			c.listQueue.Set(id, list.due())
 		}
 	}
 	return c
@@ -577,7 +596,7 @@ func (c *controller) due(source domain.Source, fs catalogue.FetchState) time.Tim
 	return fs.Due(source.ID, remote)
 }
 
-func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh,
+func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh, lists <-chan rulelist.Refresh,
 	frames <-chan signalFrame, reports <-chan gateway.Report) error {
 	tick := time.NewTicker(evaluateEvery)
 	defer tick.Stop()
@@ -596,6 +615,8 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 			continue
 		case r := <-refreshes:
 			err = c.applyRefresh(ctx, r)
+		case r := <-lists:
+			err = c.applyListRefresh(ctx, r)
 		case f := <-frames:
 			c.ingest(f)
 		case r := <-reports:
@@ -737,14 +758,20 @@ func (c *controller) ingest(f signalFrame) {
 	c.evidence.ingest(f)
 }
 
-// evaluate asks each owner's policy what it holds and moves the slots that follow it, and commits
+// routedSwitch is a switch with every route it moves.
+type routedSwitch struct {
+	domain.Switch
+	routes []domain.RouteKey
+}
+
+// evaluate asks each owner's policy what it holds and moves the routes that follow it, and commits
 // both before any effect, whether that is a switch or only durable memory, since leave can set LeaveBy
-// with no switch. The records a crash mustn't lose go in the same commit, so a move keeps its incident. One switch moves every slot that was on the owner's selection. A slot that came to
+// with no switch. The records a crash mustn't lose go in the same commit, so a move keeps its incident. One switch moves every route that was on the owner's selection. A route that came to
 // the owner on another selection takes the owner's in a switch of its own. Only a move off its server
 // ends a preference, so a new revision of that server keeps it.
 func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	var tx transaction
-	var events []domain.Switch
+	var events []routedSwitch
 	for _, f := range followings(c.state.slots) {
 		before := c.state.owners[f.owner]
 		d := decide(now, f.owner, c.world.Pool(f.exit), before, c.evidence, c.timings)
@@ -764,14 +791,14 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 			m.KeepOut = maps.Clone(m.KeepOut)
 			delete(m.KeepOut, pick.Lineage)
 		}
-		var moved []domain.SlotID
-		for _, id := range f.slots {
-			switch from := c.state.slots[id].Selection; {
+		var moved []domain.RouteKey
+		for _, route := range f.routes {
+			switch from := c.state.routeOf(route).Selection; {
 			case from == m.Selection:
 			case d.Switch != nil && from == before.Selection:
-				moved = append(moved, id)
+				moved = append(moved, route)
 			default:
-				events = append(events, c.newSwitch(now, f.owner, []domain.SlotID{id}, from, m.Selection, joinReason(from), nil, time.Time{}))
+				events = append(events, c.newSwitch(now, f.owner, []domain.RouteKey{route}, from, m.Selection, joinReason(from), nil, time.Time{}))
 			}
 		}
 		if len(moved) > 0 {
@@ -785,18 +812,23 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 		}
 		c.state.owners[f.owner] = m
 	}
+	moved := map[domain.SlotID]bool{}
 	for _, e := range events {
-		tx.Switches = append(tx.Switches, e)
-		for _, id := range e.Slots {
-			row := c.state.slots[id].switched(c.state.pendingOf(id), e)
-			row.Selection = e.To
-			c.state.slots[id] = row
-			tx.Slots = append(tx.Slots, row)
+		tx.Switches = append(tx.Switches, e.Switch)
+		for _, route := range e.routes {
+			row := c.state.slots[route.Slot]
+			next := row.route(route.Rule).switched(c.state.pendingOf(route), e.Switch)
+			next.Selection = e.To
+			c.state.slots[route.Slot] = row.withRoute(route.Rule, next)
+			moved[route.Slot] = true
 			if tx.Pending == nil {
-				tx.Pending = map[domain.SlotID]domain.EventID{}
+				tx.Pending = map[domain.RouteKey]domain.EventID{}
 			}
-			tx.Pending[id] = e.ID
+			tx.Pending[route] = e.ID
 		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(moved)) {
+		tx.Slots = append(tx.Slots, c.state.slots[id])
 	}
 	if len(tx.Owners) == 0 && len(tx.Slots) == 0 {
 		return nil
@@ -807,8 +839,10 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	}
 	c.evidence.book.written(tx.Records)
 	for _, e := range events {
+		for _, route := range e.routes {
+			c.state.pending[route] = e.Switch
+		}
 		for _, id := range e.Slots {
-			c.state.pending[id] = e
 			c.change("switch", id, "")
 		}
 		log.Printf("switch %s owner=%s slots=%v reason=%s from=%s to=%s evidence=%s", e.ID, e.Owner, e.Slots, reasonNames[e.Reason], describe(e.From), describe(e.To), describeEvidence(e.Evidence))
@@ -859,14 +893,14 @@ func (c *controller) writeRecords(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-func (c *controller) newSwitch(now time.Time, o domain.Owner, slots []domain.SlotID, from, to domain.Selection, reason domain.Reason, evidence []domain.EvidenceSummary, leaveBy time.Time) domain.Switch {
-	return domain.Switch{ID: c.eventID(o, now), Owner: o, Slots: slots, Intent: c.revisionOf(o), From: from, To: to, Reason: reason, Evidence: evidence,
-		RequestedAt: now, AllowUntil: c.allowUntil(now, slots, from, leaveBy, to)}
+func (c *controller) newSwitch(now time.Time, o domain.Owner, routes []domain.RouteKey, from, to domain.Selection, reason domain.Reason, evidence []domain.EvidenceSummary, leaveBy time.Time) routedSwitch {
+	return routedSwitch{routes: routes, Switch: domain.Switch{ID: c.eventID(o.String(), now), Owner: o, Slots: slotsOf(routes), Intent: c.revisionOf(o), From: from, To: to, Reason: reason, Evidence: evidence,
+		RequestedAt: now, AllowUntil: c.allowUntil(now, routes, from, leaveBy, to)}}
 }
 
-func (c *controller) eventID(o domain.Owner, now time.Time) domain.EventID {
+func (c *controller) eventID(of string, now time.Time) domain.EventID {
 	c.eventSeq++
-	return domain.EventID(fmt.Sprintf("%s-%d-%x-%d", o, now.UnixMilli(), c.life, c.eventSeq))
+	return domain.EventID(fmt.Sprintf("%s-%d-%x-%d", of, now.UnixMilli(), c.life, c.eventSeq))
 }
 
 func (c *controller) revisionOf(o domain.Owner) domain.IntentRevision {
@@ -876,8 +910,19 @@ func (c *controller) revisionOf(o domain.Owner) domain.IntentRevision {
 	if id, ok := o.Source(); ok {
 		return domain.IntentRevision(c.state.sources[id].Revision)
 	}
+	if o.All() {
+		return domain.IntentRevision(c.world.catalogue.Revision())
+	}
+	if route, ok := o.Rule(); ok {
+		return c.state.slots[route.Slot].Slot.Version
+	}
 	id, _ := o.Slot()
 	return c.state.slots[id].Slot.Version
+}
+
+// routingOp is a new change of what slot's rules match.
+func (c *controller) routingOp(slot domain.SlotID, now time.Time) domain.EventID {
+	return c.eventID("routing/"+string(slot), now)
 }
 
 // sameDurable compares what state.db holds of an owner's memory, so evaluate commits only a change.
@@ -887,21 +932,24 @@ func sameDurable(a, b policyMemory) bool {
 		a.Hand.sameStored(b.Hand)
 }
 
-// allowUntil fixes how long a move from a server may take, as the earliest of the handover limit,
-// any running LeaveBy, and the deadline of a pending move this one supersedes on any of its slots. So
-// neither a landing move nor a chain of moves that never lands can extend what the core may stay on.
-func (c *controller) allowUntil(now time.Time, slots []domain.SlotID, from domain.Selection, leaveBy time.Time, to domain.Selection) time.Time {
+// allowUntil fixes how long a move from a server may take, or one that takes a route of a slot with
+// rules down, as the earliest of the handover limit, any running LeaveBy, and the deadline of a pending
+// move this one supersedes on any of its routes. So neither a landing move nor a chain of moves that
+// never lands can extend what the core may stay on.
+func (c *controller) allowUntil(now time.Time, routes []domain.RouteKey, from domain.Selection, leaveBy time.Time, to domain.Selection) time.Time {
 	_, fromServer := from.Server()
 	_, toServer := to.Server()
-	if !fromServer || !toServer {
+	_, down := to.Down()
+	blocks := down && (fromServer || from.OffVPN()) && slices.ContainsFunc(routes, func(r domain.RouteKey) bool { return c.state.slots[r.Slot].ruled() })
+	if !blocks && !(fromServer && toServer) {
 		return time.Time{}
 	}
 	until := now.Add(c.timings.Handover)
 	if !leaveBy.IsZero() && leaveBy.Before(until) {
 		until = leaveBy
 	}
-	for _, id := range slots {
-		if p, ok := c.state.pending[id]; ok && !p.AllowUntil.IsZero() && p.AllowUntil.Before(until) {
+	for _, route := range routes {
+		if p, ok := c.state.pending[route]; ok && !p.AllowUntil.IsZero() && p.AllowUntil.Before(until) {
 			until = p.AllowUntil
 		}
 	}
@@ -971,7 +1019,7 @@ func replace[T any](ch chan T, value T) {
 	ch <- value
 }
 
-// desired turns the window's probe routes and each slot's selection into the runtime plan. Each slot's
+// desired turns the window's probe routes and each route's selection into the runtime plan. Each route's
 // current server, its exact prior and each server a Test holds join the routes, so a serving server is
 // never dropped and a Test has a route for its length.
 func (c *controller) desired() (gateway.Plan, string, error) {
@@ -1004,36 +1052,45 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 			fmt.Fprintf(&key, "remove %s\n", id)
 			continue
 		}
-		selection := row.Selection
-		if server, ok := selection.Server(); ok && !include(server) {
-			selection = domain.Closed(domain.NoUsableServer)
-		}
-		// A gate opens only for a slot whose client's _id is durable.
-		if c.key.syncer != nil && row.Slot.Allocation.NetworkID == "" {
-			selection = domain.Closed(domain.PlumbingUnavailable)
-		}
-		operation := domain.EventID("")
-		pending := c.state.pendingOf(id)
-		if pending != nil {
-			operation = pending.ID
-		}
-		passage := passageOf(selection, pending, row.LastServed, c.memoryOf(row).LeaveBy)
-		prior, until, allowed := passage.Allows(selection)
-		if allowed {
-			include(prior)
-		}
-		targets = append(targets, gateway.SlotTarget{
-			Slot: row.Slot, Selection: selection, Passage: passage, Operation: operation, CloseFlows: closeOwed(row, pending),
+		operation := c.state.operationOf(row)
+		fmt.Fprintf(&key, "slot %s v%d op=%s routing=%s\n", id, row.Slot.Version, operation, row.RoutingOp)
+		target := gateway.SlotTarget{
+			Slot: row.Slot, Operation: operation, CloseOps: row.routingOwed(),
 			Keys: gateway.KeyMaterial{
 				Host:   c.state.secrets[row.Slot.Allocation.Keys.HostPrivate],
 				Client: c.state.secrets[row.Slot.Allocation.Keys.ClientPrivate],
 			},
-		})
-		fmt.Fprintf(&key, "slot %s v%d %s op=%s", id, row.Slot.Version, describe(selection), operation)
-		if allowed {
-			fmt.Fprintf(&key, " prior=%s.%x until=%d", prior.Lineage, prior.Digest[:6], until.UnixMilli())
 		}
-		key.WriteByte('\n')
+		for _, use := range row.uses() {
+			route, pending := row.route(use.Rule), c.state.pendingOf(use.route())
+			selection := route.Selection
+			if server, ok := selection.Server(); ok && !include(server) {
+				selection = domain.Closed(domain.NoUsableServer)
+			}
+			if use.Rule == "" && c.unplumbed(row) {
+				selection = domain.Closed(domain.PlumbingUnavailable)
+			}
+			passage := passageOf(selection, pending, route.LastServed, c.state.owners[use.owner()].LeaveBy, row.ruled())
+			prior, until, allowed := passage.Allows(selection)
+			if allowed {
+				include(prior)
+			}
+			fmt.Fprintf(&key, "route %s %s", use.Rule, describe(selection))
+			if !until.IsZero() {
+				fmt.Fprintf(&key, " prior=%s.%x until=%d", prior.Lineage, prior.Digest[:6], until.UnixMilli())
+			}
+			closes := closeOwed(route, pending)
+			if use.Rule == "" {
+				target.Selection, target.Passage, target.CloseFlows = selection, passage, closes
+			} else {
+				list := c.state.lists[use.List].Snapshot
+				fmt.Fprintf(&key, " list=%s", list.Digest)
+				target.Rules = append(target.Rules, gateway.RuleTarget{ID: use.Rule, ListDigest: list.Digest, Domains: list.Domains, IPs: list.IPs,
+					Selection: selection, Passage: passage, CloseFlows: closes})
+			}
+			key.WriteByte('\n')
+		}
+		targets = append(targets, target)
 	}
 	for _, ref := range slices.SortedFunc(mapKeys(servers), compareRefs) {
 		fmt.Fprintf(&key, "server %s.%x\n", ref.Lineage, ref.Digest[:6])
@@ -1042,16 +1099,48 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	return plan, key.String(), err
 }
 
+// unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.
+func (c *controller) unplumbed(row slotRow) bool {
+	return c.key.syncer != nil && row.Slot.Allocation.NetworkID == ""
+}
+
+// closes says the plan closes the slot whole: it is unplumbed, or every one of its routes is down.
+func (c *controller) closes(row slotRow) bool {
+	return c.unplumbed(row) || !slices.ContainsFunc(row.keys(), func(key domain.RouteKey) bool {
+		_, down := row.route(key.Rule).Selection.Down()
+		return !down
+	})
+}
+
+// operationOf names every move the slot's routes owe, which a report of the plan names back. A report
+// that names another is of a plan one of those moves has superseded.
+func (s *durableState) operationOf(row slotRow) domain.EventID {
+	var owed []string
+	for _, key := range row.keys() {
+		if p, ok := s.pending[key]; ok {
+			owed = append(owed, string(p.ID))
+		}
+	}
+	return domain.EventID(strings.Join(owed, ","))
+}
+
 // passageOf is how the plan lets the core reach selection: from the server readback last showed
 // while a move onto another server is pending, or on a server the Exit no longer allows until leaveBy.
 // It is the server readback last showed, not the pending move's From, because a second move can
-// supersede one that hasn't landed.
-func passageOf(selection domain.Selection, pending *domain.Switch, lastServed domain.ServerRef, leaveBy time.Time) gateway.Passage {
+// supersede one that hasn't landed. A route of a slot with rules goes down the same way, so its slot
+// stays up for the others until the core drops it, and from no server when it left Direct or Block.
+func passageOf(selection domain.Selection, pending *domain.Switch, lastServed domain.ServerRef, leaveBy time.Time, ruled bool) gateway.Passage {
 	to, serving := selection.Server()
+	_, down := selection.Down()
+	moving := pending != nil && !pending.AllowUntil.IsZero()
 	switch {
+	case down && ruled && moving && pending.From.OffVPN():
+		return gateway.MoveFrom(domain.ServerRef{}, pending.AllowUntil)
+	case down && ruled && moving:
+		return gateway.MoveFrom(lastServed, pending.AllowUntil)
 	case !serving:
 		return gateway.Passage{}
-	case pending != nil && !pending.AllowUntil.IsZero() && lastServed != (domain.ServerRef{}) && lastServed != to:
+	case moving && lastServed != (domain.ServerRef{}) && lastServed != to:
 		return gateway.MoveFrom(lastServed, pending.AllowUntil)
 	case !leaveBy.IsZero():
 		return gateway.BridgeUntil(leaveBy)
@@ -1060,7 +1149,7 @@ func passageOf(selection domain.Selection, pending *domain.Switch, lastServed do
 }
 
 // observation is what signals may measure now: what the runtime verified, attributed to
-// providers by the catalogue. Every probe route of the window is on it, and so is each slot's current
+// providers by the catalogue. Every probe route of the window is on it, and so is each route's current
 // server. A probe of a server with no route waits for the window to come to it.
 func (c *controller) observation() (observationPlan, string) {
 	now := c.now()
@@ -1091,7 +1180,11 @@ func (c *controller) observation() (observationPlan, string) {
 		}
 	}
 	for _, row := range c.state.slots {
-		if server, serving := row.Selection.Server(); serving {
+		for _, route := range row.keys() {
+			server, serving := row.route(route.Rule).Selection.Server()
+			if !serving {
+				continue
+			}
 			p.Serving[server] = true
 			if l, ok := c.world.catalogue.Lookup(server.Lineage); ok {
 				attribute(server, l)
@@ -1148,10 +1241,10 @@ func (c *controller) observation() (observationPlan, string) {
 	return p, key.String()
 }
 
-// applyReport takes the runtime's readback: what is applied, which close each slot's Worker last
-// attempted, what the core refused, which core is running. A slot shows the move it owes only in a report for that move's own operation, so a
+// applyReport takes the runtime's readback: what is applied, which closes each slot's Worker has
+// attempted, what the core refused, which core is running. A route shows the move it owes only in a report for that move's own operation, so a
 // report about a superseded move updates what is observed and nothing else. The clocks start on the
-// owner the slot follows now, which need not be the one that proposed the move. Every slot of one
+// owner the route follows now, which need not be the one that proposed the move. Every route of one
 // report reads the memory from before it, so however many show the move, its clocks start once.
 func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	if r.Error != "" {
@@ -1177,44 +1270,52 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		if !ok {
 			continue
 		}
-		dirty := false
-		if server, serving := s.Applied.Server(); serving && row.LastServed != server {
-			row.LastServed = server
-			dirty = true
+		next := row.routingAcknowledged(s.FlowsClosed)
+		dirty := next.RoutingClosed != row.RoutingClosed
+		answers, closed := s.Operation == c.state.operationOf(row), c.closes(row)
+		owners := map[domain.RouteKey]domain.Owner{}
+		for _, use := range row.uses() {
+			owners[use.route()] = use.owner()
 		}
-		if next := row.acknowledged(c.state.pendingOf(s.Slot), s.FlowsClosed); next.Closed != row.Closed {
-			row, dirty = next, true
-		}
-		if p, ok := c.state.pending[s.Slot]; ok && s.Operation == p.ID && reportsApplied(p, s) {
-			if next := row.landed(p); next.Owes != row.Owes {
-				row, dirty = next, true
+		for _, key := range row.keys() {
+			was, applied := row.route(key.Rule), appliedOf(s, key.Rule)
+			route := was
+			if server, serving := applied.Server(); serving {
+				route.LastServed = server
 			}
-			tx.Landings = append(tx.Landings, landing{Slot: s.Slot, Move: &p, At: now})
-			if p.AppliedAt == nil {
-				at := now
-				p.AppliedAt = &at
-				tx.Switches = append(tx.Switches, p)
-				for id, other := range c.state.pending {
-					if other.ID == p.ID {
-						c.state.pending[id] = p
+			route = route.acknowledged(c.state.pendingOf(key), s.FlowsClosed)
+			if p, ok := c.state.pending[key]; ok && answers && reportsApplied(p, s.Phase, applied, closed) {
+				route = route.landed(p)
+				tx.Landings = append(tx.Landings, landing{Slot: key.Slot, Rule: key.Rule, Move: &p, At: now})
+				if p.AppliedAt == nil {
+					at := now
+					p.AppliedAt = &at
+					tx.Switches = append(tx.Switches, p)
+					for id, other := range c.state.pending {
+						if other.ID == p.ID {
+							c.state.pending[id] = p
+						}
 					}
+					log.Printf("applied %s owner=%s after %s", p.ID, p.Owner, now.Sub(p.RequestedAt).Round(time.Millisecond))
 				}
-				log.Printf("applied %s owner=%s after %s", p.ID, p.Owner, now.Sub(p.RequestedAt).Round(time.Millisecond))
-			}
-			o, _ := ownerOf(row)
-			if m, held := c.state.owners[o]; held && m.Unshown != nil && m.Selection == p.To {
-				m = appliedMemory(now, m, domain.Switch{From: m.Unshown.From, To: m.Selection, Reason: m.Unshown.Reason}, c.timings)
-				m.Unshown, m.ReadThrough, m.UDPReadThrough = nil, c.evidence.heard, c.evidence.heard
-				if tx.Owners == nil {
-					tx.Owners = map[domain.Owner]policyMemory{}
+				o := owners[key]
+				if m, held := c.state.owners[o]; held && m.Unshown != nil && m.Selection == p.To {
+					m = appliedMemory(now, m, domain.Switch{From: m.Unshown.From, To: m.Selection, Reason: m.Unshown.Reason}, c.timings)
+					m.Unshown, m.ReadThrough, m.UDPReadThrough = nil, c.evidence.heard, c.evidence.heard
+					if tx.Owners == nil {
+						tx.Owners = map[domain.Owner]policyMemory{}
+					}
+					tx.Owners[o] = m
 				}
-				tx.Owners[o] = m
+				c.change("switch", s.Slot, "")
 			}
-			c.change("switch", s.Slot, "")
+			if route != was {
+				next, dirty = next.withRoute(key.Rule, route), true
+			}
 		}
 		if dirty {
-			c.state.slots[s.Slot] = row
-			tx.Slots = append(tx.Slots, row)
+			c.state.slots[s.Slot] = next
+			tx.Slots = append(tx.Slots, next)
 		}
 	}
 	for _, id := range r.Deleted {
@@ -1225,7 +1326,9 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		if !row.Deleting {
 			// Made again before its removal was reported: the old one's traffic stopped before anything
 			// the new one has landed in this report.
-			tx.Landings = append([]landing{{Slot: id, At: now}}, tx.Landings...)
+			for _, key := range row.keys() {
+				tx.Landings = append([]landing{endOf(key, now)}, tx.Landings...)
+			}
 			continue
 		}
 		tx.DeletedSlots = append(tx.DeletedSlots, id)
@@ -1233,7 +1336,9 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 			tx.Retired = map[string]uint64{}
 		}
 		tx.Retired[retiredSlot(id)] = uint64(row.Slot.Version)
-		tx.Landings = append(tx.Landings, landing{Slot: id, At: now})
+		for _, key := range row.keys() {
+			tx.Landings = append(tx.Landings, endOf(key, now))
+		}
 		tx.DeletedSecrets = append(tx.DeletedSecrets, row.Slot.Allocation.Keys.HostPrivate, row.Slot.Allocation.Keys.ClientPrivate)
 	}
 	if len(tx.Slots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
@@ -1248,13 +1353,15 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	maps.Copy(c.state.owners, tx.Owners)
 	for _, l := range tx.Landings {
 		if l.Move != nil {
-			delete(c.state.pending, l.Slot)
+			delete(c.state.pending, l.route())
 		}
 	}
 	for _, id := range tx.DeletedSlots {
 		c.state.retired[retiredSlot(id)] = tx.Retired[retiredSlot(id)]
+		for _, key := range c.state.slots[id].keys() {
+			delete(c.state.pending, key)
+		}
 		delete(c.state.slots, id)
-		delete(c.state.pending, id)
 	}
 	c.publish(now)
 	return nil
@@ -1272,13 +1379,22 @@ func equalSets[K comparable](a, b map[K]bool) bool {
 	return true
 }
 
-// reportsApplied says readback shows p's target: a closed gate for a closure, or an open
-// gate on exactly its server, the WAN or the drop.
-func reportsApplied(p domain.Switch, s gateway.SlotReport) bool {
-	if _, down := p.To.Down(); down {
-		return s.Phase == gateway.Closed
+// appliedOf is what a report shows one of a slot's routes on.
+func appliedOf(s gateway.SlotReport, rule domain.RuleID) domain.Selection {
+	if rule == "" {
+		return s.Applied
 	}
-	return s.Phase == gateway.Ready && s.Applied == p.To
+	return s.Rules[rule]
+}
+
+// reportsApplied says readback shows p's target. A closure's is a closed gate where the plan closes the
+// slot whole, or else an open one whose core drops the route. Any other's is an open gate on exactly its
+// server, the WAN or the drop.
+func reportsApplied(p domain.Switch, phase gateway.Phase, applied domain.Selection, closed bool) bool {
+	if _, down := p.To.Down(); down {
+		return closed && phase == gateway.Closed || phase == gateway.Ready && applied.IsDownBlocked()
+	}
+	return phase == gateway.Ready && applied == p.To
 }
 
 // startFetches hands out what is due. Nothing is fetched until the WAN is known up, since a
@@ -1288,6 +1404,7 @@ func (c *controller) startFetches(now time.Time) {
 	if !c.evidence.wan.up() && len(c.world.routes) > 0 {
 		return
 	}
+	c.startListFetches(now)
 	free := cap(c.fetchJobs) - len(c.fetchJobs)
 	if free <= 0 {
 		return
@@ -1476,7 +1593,7 @@ func (c *controller) erase(ctx context.Context, now time.Time) {
 // here from current observations, never stored.
 func (c *controller) publish(now time.Time) {
 	c.lastPub, c.behind = now, false
-	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{},
+	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{}, RuleLists: []RuleListView{},
 		WAN: wanNames[c.evidence.wan.State], VPNClients: c.vpnClients(), Core: coreView(c.last.Core)}
 	if !c.key.answered.IsZero() {
 		at := c.key.answered
@@ -1502,8 +1619,14 @@ func (c *controller) publish(now time.Time) {
 	for _, id := range slices.Sorted(mapKeys(c.world.groups)) {
 		view.Groups = append(view.Groups, groupView(c.world.groups[id], c.world, c.facts(domain.GroupOwner(id), domain.GroupExit(id), c.world, now, view.Slots)))
 	}
+	lists := make(map[domain.RuleListID]domain.RuleList, len(c.state.lists))
+	for _, id := range slices.Sorted(mapKeys(c.state.lists)) {
+		lists[id] = c.state.lists[id].RuleList
+		view.RuleLists = append(view.RuleLists, ruleListView(c.state.lists[id], c.world))
+	}
+	view.BuiltIns = []BuiltInExitView{allView(c.world, c.facts(domain.AllOwner(), domain.AllExit(), c.world, now, view.Slots))}
 	c.app.view.Store(&view)
-	c.app.published.Store(&published{world: c.world, sources: maps.Clone(c.state.sources), slots: maps.Clone(c.state.slots), udp: c.evidence.udpStates(),
+	c.app.published.Store(&published{world: c.world, sources: maps.Clone(c.state.sources), lists: lists, slots: maps.Clone(c.state.slots), udp: c.evidence.udpStates(),
 		records: c.evidence.book.snapshot(), site: c.evidence.book.sites[c.evidence.ranking]})
 	settings := SettingsView{Settings: c.state.settings, Revision: c.state.settingsRevision}
 	c.settingsView.Store(&settings)
@@ -1520,29 +1643,40 @@ func (c *controller) slotViews(now time.Time, w world) []SlotView {
 	views := []SlotView{}
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		if row := c.state.slots[id]; !row.Deleting {
-			views = append(views, c.slotView(row, c.memoryOf(row), reports[id], now, w))
+			views = append(views, c.slotView(row, c.state.owners, reports[id], now, w))
 		}
 	}
 	return views
 }
 
-// slotView reads through w and the owner's memory, so a command can render from what it is about to
-// commit.
-func (c *controller) slotView(row slotRow, memory policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
-	selection := row.Selection
-	intent := row.Slot.Intent
-	allowed := w.Pool(intent.Exit())
+// routeView is what one of a slot's routes shows, as its part of the view is drawn.
+type routeView struct {
+	status  string
+	down    *string
+	leaving *time.Time
+	ranked  []domain.Lineage // Its Exit's servers in its owner's order.
+}
+
+func (c *controller) routeView(use exitUse, selection domain.Selection, memory policyMemory, now time.Time, w world) routeView {
+	allowed := w.Pool(use.Exit)
 	e := evaluation{now: now, pool: allowed, memory: memory, ev: c.evidence, t: c.timings}
-	status, down := e.slotState(intent, selection)
+	v := routeView{ranked: e.ranked(allowed.members)}
+	v.status, v.down = e.routeState(use.Exit, selection)
+	if !memory.LeaveBy.IsZero() {
+		v.leaving = ptrTo(memory.LeaveBy)
+	}
+	return v
+}
+
+// slotView reads through w and the owners' memories, so a command can render from what it is about to
+// commit.
+func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
+	intent := row.Slot.Intent
 	view := SlotView{
 		CreatedAt: row.CreatedAt, ID: row.Slot.ID, Version: row.Slot.Version, Name: intent.Name(), Exit: exitDTO(intent.Exit()),
-		Status: status, DownReason: down, Server: lineageOf(selection), AppliedServer: lineageOf(report.Applied), Backups: []domain.LineageID{},
+		Server: lineageOf(row.Selection), AppliedServer: lineageOf(report.Applied), Backups: []domain.LineageID{}, Rules: []SlotRuleView{},
 		Runtime: SlotReportDTO{Phase: phaseNames[report.Phase], Applied: selectionDTO(report.Applied), NetworkEstablished: report.NetworkEstablished},
 		Unifi:   c.slotUnifi(row),
-	}
-	if !memory.LeaveBy.IsZero() {
-		at := memory.LeaveBy
-		view.LeavingBy = &at
 	}
 	if id := row.Slot.Allocation.NetworkID; id != "" {
 		s := string(id)
@@ -1552,11 +1686,23 @@ func (c *controller) slotView(row slotRow, memory policyMemory, report gateway.S
 		code := report.ErrorCode
 		view.Runtime.ErrorCode = &code
 	}
-	_, view.Pending = c.state.pending[row.Slot.ID]
-	current, _ := selection.Server()
-	for _, l := range e.ranked(allowed.members) {
-		if l.ID != current.Lineage {
-			view.Backups = append(view.Backups, l.ID)
+	for _, use := range row.uses() {
+		selection := row.route(use.Rule).Selection
+		route := c.routeView(use, selection, owners[use.owner()], now, w)
+		_, pending := c.state.pending[use.route()]
+		if use.Rule != "" {
+			applied, digest := appliedOf(report, use.Rule), report.AppliedDigests[use.Rule]
+			view.Rules = append(view.Rules, SlotRuleView{ID: use.Rule, List: use.List, Exit: exitDTO(use.Exit), Status: route.status, DownReason: route.down,
+				Server: lineageOf(selection), AppliedServer: lineageOf(applied), Applied: selectionDTO(applied), LeavingBy: route.leaving, Pending: pending,
+				ListPending: digest != "" && digest != c.state.lists[use.List].Snapshot.Digest})
+			continue
+		}
+		view.Status, view.DownReason, view.LeavingBy, view.Pending = route.status, route.down, route.leaving, pending
+		current, _ := selection.Server()
+		for _, l := range route.ranked {
+			if l.ID != current.Lineage {
+				view.Backups = append(view.Backups, l.ID)
+			}
 		}
 	}
 	return view

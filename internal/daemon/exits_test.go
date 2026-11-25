@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -225,15 +226,52 @@ func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	}
 }
 
-// runtimeReport is what the runtime reads back for a slot on its target: a closed gate when the
-// target is down, and otherwise an open one carrying it.
+// appliedReport is what the runtime reads back for a slot on its target, with every close it owes
+// attempted: a closed gate when every route is down, and otherwise an open one whose core carries each
+// route, and drops a down one.
+func appliedReport(target gateway.SlotTarget) gateway.SlotReport {
+	report := gateway.SlotReport{Slot: target.Slot.ID, Intent: target.Slot.Version, Operation: target.Operation, Phase: gateway.Closed, FlowsClosed: slices.Clone(target.CloseOps)}
+	type route struct {
+		rule      domain.RuleID
+		selection domain.Selection
+		closes    domain.EventID
+	}
+	routes := []route{{"", target.Selection, target.CloseFlows}}
+	for _, rule := range target.Rules {
+		routes = append(routes, route{rule.ID, rule.Selection, rule.CloseFlows})
+	}
+	for _, r := range routes {
+		if _, down := r.selection.Down(); !down {
+			report.Phase = gateway.Ready
+		}
+		if r.closes != "" {
+			report.FlowsClosed = append(report.FlowsClosed, r.closes)
+		}
+	}
+	if report.Phase == gateway.Closed {
+		return report
+	}
+	report.Rules, report.AppliedDigests = map[domain.RuleID]domain.Selection{}, map[domain.RuleID]string{}
+	for _, r := range routes {
+		if reason, down := r.selection.Down(); down {
+			r.selection = domain.DownBlocked(reason)
+		}
+		if r.rule == "" {
+			report.Applied = r.selection
+		} else {
+			report.Rules[r.rule] = r.selection
+		}
+	}
+	for _, rule := range target.Rules {
+		report.AppliedDigests[rule.ID] = rule.ListDigest
+	}
+	return report
+}
+
+// runtimeReport is appliedReport of a slot's target, handed to the controller.
 func (r *rig) runtimeReport(slot domain.SlotID) {
 	r.t.Helper()
-	target := r.targetOf(slot)
-	report := gateway.SlotReport{Slot: slot, Phase: gateway.Ready, Applied: target.Selection, Operation: r.operation(slot)}
-	if _, down := target.Selection.Down(); down {
-		report.Phase = gateway.Closed
-	}
+	report := appliedReport(r.targetOf(slot))
 	if err := r.c.applyReport(context.Background(), gateway.Report{Generation: r.c.state.runtimeGeneration, Slots: []gateway.SlotReport{report}}); err != nil {
 		r.t.Fatal(err)
 	}

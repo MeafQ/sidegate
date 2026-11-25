@@ -168,7 +168,7 @@ func TestASlotReHomedOwingItsGroupsMoveStillOwesIt(t *testing.T) {
 					r = newRigAt(t, dir, at)
 					r.settle()
 				}
-				if p := r.c.state.pending["eu"]; p.ID != move || !slices.Contains(p.Slots, "eu") {
+				if p := r.c.state.pending[defaultOf("eu")]; p.ID != move || !slices.Contains(p.Slots, "eu") {
 					t.Fatalf("re-homed eu owes %+v, want %s", p, move)
 				}
 				r.runtimeReport("eu")
@@ -195,7 +195,7 @@ func TestTheLastSlotReHomedOwingItsGroupsMoveStillOwesIt(t *testing.T) {
 			r.close()
 			r = newRigAt(t, dir, at)
 			r.settle()
-			if p := r.c.state.pending["eu"]; p.ID != move || !slices.Contains(p.Slots, "eu") {
+			if p := r.c.state.pending[defaultOf("eu")]; p.ID != move || !slices.Contains(p.Slots, "eu") {
 				t.Fatalf("eu owes %+v, want %s", p, move)
 			}
 			r.runtimeReport("eu")

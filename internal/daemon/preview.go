@@ -12,6 +12,7 @@ import (
 type published struct {
 	world   world
 	sources map[domain.SourceID]domain.Source
+	lists   map[domain.RuleListID]domain.RuleList
 	slots   map[domain.SlotID]slotRow
 	udp     map[domain.LineageID]udpState
 	records map[domain.LineageID]record
@@ -19,7 +20,7 @@ type published struct {
 }
 
 // testRef is the revision of a lineage a Test probes: a present one the core hasn't refused, or one a
-// slot still serves.
+// route still serves.
 func (p *published) testRef(id domain.LineageID) (domain.ServerRef, bool) {
 	l, ok := p.world.catalogue.Lookup(id)
 	if !ok || p.world.refused[l.Ref] {
@@ -29,8 +30,10 @@ func (p *published) testRef(id domain.LineageID) (domain.ServerRef, bool) {
 		return l.Ref, true
 	}
 	for _, row := range p.slots {
-		if server, serving := row.Selection.Server(); serving && server == l.Ref {
-			return l.Ref, true
+		for _, key := range row.keys() {
+			if server, serving := row.route(key.Rule).Selection.Server(); serving && server == l.Ref {
+				return l.Ref, true
+			}
 		}
 	}
 	return domain.ServerRef{}, false

@@ -472,8 +472,8 @@ func coreRequired(ctx context.Context, dataDir string, live liveCore) bool {
 }
 
 // coreNeeded says whether the stored slots and sources give the core anything to run, as
-// controller.desired plans it: a probe route of an Exit in use, a server a slot still serves on, or a
-// slot off the VPN whose VPN Client is there when UniFi makes them.
+// controller.desired plans it: a probe route of an Exit in use, a server a route still serves on, or a
+// route off the VPN whose slot's VPN Client is there when UniFi makes them.
 func coreNeeded(ctx context.Context, dataDir string) (bool, error) {
 	b, err := LoadBootstrap(dataDir)
 	if err != nil {
@@ -485,14 +485,16 @@ func coreNeeded(ctx context.Context, dataDir string) (bool, error) {
 	}
 	syncer, _ := openSyncer(b)
 	for _, row := range state.slots {
-		ref, serving := row.Selection.Server()
-		l, known := world.catalogue.Lookup(ref.Lineage)
-		switch {
-		case row.Deleting:
-		case serving && known && l.Ref == ref && l.Presence != domain.Tombstone:
-			return true, nil
-		case row.Selection.OffVPN() && (syncer == nil || row.Slot.Allocation.NetworkID != ""):
-			return true, nil
+		for _, use := range row.uses() {
+			selection := row.route(use.Rule).Selection
+			ref, serving := selection.Server()
+			l, known := world.catalogue.Lookup(ref.Lineage)
+			switch {
+			case serving && known && l.Ref == ref && l.Presence != domain.Tombstone:
+				return true, nil
+			case selection.OffVPN() && (syncer == nil || row.Slot.Allocation.NetworkID != ""):
+				return true, nil
+			}
 		}
 	}
 	return false, nil

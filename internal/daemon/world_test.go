@@ -225,8 +225,8 @@ func TestAGroupMovesEverySlotOnItTogether(t *testing.T) {
 		t.Fatalf("the move: %+v", events)
 	}
 	r.reportApplied("one")
-	if r.c.state.pending["two"].AppliedAt == nil || !r.memory("two").KeepOut["a"].After(r.clock) {
-		t.Fatalf("the first slot to apply didn't apply the group's move: %+v, keep out %v", r.c.state.pending["two"], r.memory("two").KeepOut)
+	if r.c.state.pending[defaultOf("two")].AppliedAt == nil || !r.memory("two").KeepOut["a"].After(r.clock) {
+		t.Fatalf("the first slot to apply didn't apply the group's move: %+v, keep out %v", r.c.state.pending[defaultOf("two")], r.memory("two").KeepOut)
 	}
 	r.reportApplied("two")
 	if len(r.c.state.pending) != 0 {
@@ -372,7 +372,7 @@ func TestTheRoutesAreEveryPresentMemberOfAnExitInUse(t *testing.T) {
 	if got := len(w.Pool(domain.GroupExit("second")).members); got != 70 {
 		t.Errorf("the group allows %d, want 70", got)
 	}
-	if got := w.slotsReferencing(map[domain.GroupID]bool{"second": true}, nil, nil); !slices.Equal(got, []domain.SlotID{"b"}) {
+	if got := w.usedBy("second"); !slices.Equal(got, []domain.RouteKey{defaultOf("b")}) {
 		t.Errorf("a slot on the group doesn't block its delete: %v", got)
 	}
 	if got := w.Pool(domain.GroupExit("missing")); got.fixed || len(got.members) != 0 || got.empty != domain.NoUsableServer {
@@ -666,7 +666,7 @@ func TestReferencedSourcesAndGroupsRefuseDeletionNamingTheSlot(t *testing.T) {
 	}
 	group := sourceGroup("aurora")
 	for _, s := range app.Snapshot().Sources {
-		if s.ID == "aurora" && (!slices.Equal(s.UsedBy, []domain.SlotID{"eu"}) || !slices.Equal(s.Removes, []domain.GroupID{group})) {
+		if s.ID == "aurora" && (!slices.Equal(s.UsedBy, []UsageRef{{Slot: "eu"}}) || !slices.Equal(s.Removes, []domain.GroupID{group})) {
 			t.Errorf("the view names what refuses the delete and what goes with it: usedBy %v, removes %v", s.UsedBy, s.Removes)
 		}
 	}
@@ -678,13 +678,13 @@ func TestReferencedSourcesAndGroupsRefuseDeletionNamingTheSlot(t *testing.T) {
 	if created := mutate(t, server.URL, http.MethodPut, "api/groups/mine", "d4", map[string]string{"If-None-Match": "*"}, owner); created.status != http.StatusOK {
 		t.Fatalf("create: %+v", created)
 	}
-	exit := `{"name":"EU","exit":{"kind":"group","group":"mine"}}`
+	exit := `{"name":"EU","exit":{"kind":"group","group":"mine"},"rules":[]}`
 	if moved := mutate(t, server.URL, http.MethodPut, "api/slots/eu", "d5", map[string]string{"If-Match": fmt.Sprintf(`"%d"`, version)}, exit); moved.status != http.StatusOK {
 		t.Fatalf("moving the Exit: %+v", moved)
 	}
 	wantReferenced("deleting an owner's group a slot uses", mutate(t, server.URL, http.MethodDelete, "api/groups/mine", "d6", nil, ""))
 
-	assigned := `{"name":"EU","exit":{"kind":"server","server":"l-ams"}}`
+	assigned := `{"name":"EU","exit":{"kind":"server","server":"l-ams"},"rules":[]}`
 	if moved := mutate(t, server.URL, http.MethodPut, "api/slots/eu", "d7", map[string]string{"If-Match": fmt.Sprintf(`"%d"`, version+1)}, assigned); moved.status != http.StatusOK {
 		t.Fatalf("assigning a server: %+v", moved)
 	}

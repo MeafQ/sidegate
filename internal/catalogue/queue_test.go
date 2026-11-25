@@ -9,7 +9,7 @@ import (
 )
 
 func TestQueueOrdersByDeadline(t *testing.T) {
-	q := NewQueue()
+	q := NewQueue[domain.SourceID]()
 	q.Set("c", t0.Add(3*time.Minute))
 	q.Set("a", t0.Add(1*time.Minute))
 	q.Set("b", t0.Add(2*time.Minute))
@@ -30,7 +30,7 @@ func TestQueueOrdersByDeadline(t *testing.T) {
 }
 
 func TestQueueNeverOverlapsAFetch(t *testing.T) {
-	q := NewQueue()
+	q := NewQueue[domain.SourceID]()
 	q.Set("a", t0)
 	if due, _ := q.Next(t0, 1); !slices.Equal(due, []domain.SourceID{"a"}) {
 		t.Fatalf("due = %v", due)
@@ -47,7 +47,7 @@ func TestQueueNeverOverlapsAFetch(t *testing.T) {
 }
 
 func TestQueueRemove(t *testing.T) {
-	q := NewQueue()
+	q := NewQueue[domain.SourceID]()
 	q.Set("a", t0)
 	q.Set("b", t0.Add(time.Minute))
 	q.Remove("a")
@@ -67,7 +67,7 @@ func TestQueueRemove(t *testing.T) {
 }
 
 func TestQueueKeepsADueNowSetDuringAFetch(t *testing.T) {
-	q := NewQueue()
+	q := NewQueue[domain.SourceID]()
 	const source = domain.SourceID("a")
 	q.Set(source, FetchState{}.Due(source, domain.Remote{})) // Never fetched: due at the zero time.
 	if due, _ := q.Next(t0, 1); !slices.Equal(due, []domain.SourceID{"a"}) {

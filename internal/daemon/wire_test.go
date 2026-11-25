@@ -42,12 +42,19 @@ func wireRig(t *testing.T) *rig {
 	r.putSlot("direct", exitIntent(t, "Direct", domain.DirectExit()))
 	r.putSlot("block", exitIntent(t, "Block", domain.BlockExit()))
 	r.putSlot("dead", exitIntent(t, "Dead", domain.ServerExit("d")))
+	r.paste("streaming", "video.example\nfull:cdn.example.net\n203.0.113.0/24")
+	r.paste("community", "news.example")
+	r.paste("ads", "ads.example")
+	r.putSplit("split", domain.AllExit(), on("streaming", domain.GroupExit("mine")), on("community", domain.ServerExit("d")), on("ads", domain.BlockExit()))
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20), r.probe("d", domain.Failed, 0))
 	r.reportApplied("block")
 	r.reportApplied("direct")
+	applied := appliedReport(r.targetOf("split"))
+	applied.NetworkID, applied.NetworkEstablished, applied.CoreEpoch = "n3", true, "e1"
+	r.paste("community", "news.example\nmore.example")
 	report := gateway.Report{Generation: r.c.state.runtimeGeneration, Topology: gateway.Topology{Epoch: "e1"}, Slots: []gateway.SlotReport{{Slot: "serving", Phase: gateway.Ready,
 		Applied: r.c.state.slots["serving"].Selection, Operation: r.operation("serving"), NetworkID: "n1", NetworkEstablished: true, CoreEpoch: "e1"},
-		{Slot: "direct", Phase: gateway.Ready, Applied: domain.Direct(), NetworkID: "n2", NetworkEstablished: true, CoreEpoch: "e1"}},
+		{Slot: "direct", Phase: gateway.Ready, Applied: domain.Direct(), NetworkID: "n2", NetworkEstablished: true, CoreEpoch: "e1"}, applied},
 		Core: gateway.CoreVersions{Release: "26.10.31", Running: "25.12.8"}}
 	if err := r.c.applyReport(t.Context(), report); err != nil {
 		t.Fatal(err)
@@ -58,7 +65,7 @@ func wireRig(t *testing.T) *rig {
 	no := false
 	r.c.owned["serving"] = unifi.Owned{NetworkID: "n1", Slot: "serving", Name: "Serving", Enabled: &yes, Routes: []unifi.Route{{ID: "r1", Name: "To serving", Kind: unifi.TrafficRoute, Target: "n1", Enabled: true, KillSwitch: &yes}}}
 	r.c.owned["direct"] = unifi.Owned{NetworkID: "n2", Slot: "direct", Name: "Direct", Enabled: &no}
-	for _, id := range []domain.SlotID{"assigned", "source", "dead"} {
+	for _, id := range []domain.SlotID{"assigned", "source", "dead", "split"} {
 		r.c.owned[id] = unifi.Owned{Slot: id, Name: string(id)}
 	}
 	r.c.owned["gone"] = unifi.Owned{NetworkID: "n-kept", Slot: "gone", Name: "Kept", Enabled: &yes}
@@ -80,6 +87,12 @@ func wireSamples(t *testing.T) map[string]any {
 	}
 	for _, g := range view.Groups {
 		samples["GroupView."+string(g.ID)] = g
+	}
+	for _, l := range view.RuleLists {
+		samples["RuleListView."+string(l.ID)] = l
+	}
+	for _, b := range view.BuiltIns {
+		samples["BuiltInExitView."+string(b.ID)] = b
 	}
 
 	ms := func(n int) *time.Duration {
@@ -107,6 +120,15 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SourceView.manual"] = sourceView(domain.Source{ID: "s", Revision: 1, Name: "Manual",
 		Origin: domain.ManualOrigin(domain.Manual{Text: "ref"})}, "Manual", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 	samples["SourceView.unread"] = sourceView(domain.Source{ID: "new", Revision: 1, Name: "New", Origin: domain.ManualOrigin(domain.Manual{})}, "New", catalogue.FetchState{}, world, at, nil, ownerFacts{})
+
+	samples["BuiltInExitView.preferred"] = allView(world, facts)
+	fetched := ruleListState{RuleList: domain.RuleList{ID: "remote", Revision: 2, Name: "Remote", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: 6 * time.Hour})},
+		Snapshot: domain.RuleListSnapshot{Digest: "d", Domains: []string{"domain:a.example"}, IPs: []string{"203.0.113.0/24"}, Skipped: 3},
+		Fetch:    domain.RuleListFetchState{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(catalogue.FailRulesTooLarge)}}
+	samples["RuleListView.remote"] = ruleListView(fetched, world)
+	unfetched := ruleListState{RuleList: domain.RuleList{ID: "new", Revision: 1, Name: "New", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: time.Hour, Paused: true})}}
+	samples["RuleListView.unread"] = ruleListView(unfetched, world)
+	samples["RuleListText.manual"] = RuleListText{Revision: 2, Text: "video.example\n"}
 
 	present, _ := world.catalogue.Lookup("a")
 	missing := present
@@ -149,6 +171,8 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SwitchEvent.down"] = switchEvent(domain.Switch{ID: "e1", Owner: domain.SlotOwner("serving"), Slots: []domain.SlotID{"serving"}, Intent: 1, From: domain.Closed(domain.Unselected), To: up, Reason: domain.InitialSelection, RequestedAt: at})
 	samples["SwitchEvent.group"] = switchEvent(domain.Switch{ID: "e3", Owner: domain.GroupOwner("mine"), Slots: []domain.SlotID{"serving", "other"}, Intent: 2, From: up, To: domain.Serving(ref("b")), Reason: domain.ImprovementMove, RequestedAt: at, AppliedAt: &at})
 	samples["SwitchEvent.preferred"] = switchEvent(domain.Switch{ID: "e5", Owner: domain.GroupOwner("mine"), Slots: []domain.SlotID{"serving", "other"}, Intent: 2, From: domain.Serving(ref("b")), To: up, Reason: domain.PreferredMove, RequestedAt: at, AppliedAt: &at, AllowUntil: at.Add(30 * time.Second)})
+	samples["SwitchEvent.builtin"] = switchEvent(domain.Switch{ID: "e6", Owner: domain.AllOwner(), Slots: []domain.SlotID{"split"}, Intent: 3, From: domain.Serving(ref("b")), To: up, Reason: domain.FailureMove, RequestedAt: at, AppliedAt: &at, AllowUntil: at.Add(30 * time.Second)})
+	samples["SwitchEvent.rule"] = switchEvent(domain.Switch{ID: "e7", Owner: domain.RuleOwner("split", "r-ads"), Slots: []domain.SlotID{"split"}, Intent: 2, From: up, To: domain.Blocked(), Reason: domain.ExitChanged, RequestedAt: at})
 	samples["SwitchEvent.source"] = switchEvent(domain.Switch{ID: "e4", Owner: domain.SourceOwner("s"), Slots: []domain.SlotID{"source"}, Intent: 1, From: domain.Direct(), To: up, Reason: domain.ExitChanged, RequestedAt: at})
 	samples["SwitchEvent.up"] = switchEvent(domain.Switch{ID: "e2", Owner: domain.SlotOwner("serving"), Slots: []domain.SlotID{"serving"}, Intent: 2, From: up, To: domain.Closed(domain.ConfirmedDead), Reason: domain.FailureMove, RequestedAt: at, AppliedAt: &at, AllowUntil: at,
 		Evidence: []domain.EvidenceSummary{{Server: present.Ref, Kind: domain.ActiveProbe, Verdict: domain.Failed, Target: "t1", Round: 1, At: at, NewConn: ms(10), Ping: ms(5)}}})
@@ -172,6 +196,8 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ChangeEvent.slot"] = ChangeEvent{ID: "1", At: at, Revision: 1, Kind: "slot", Slot: &slot}
 	samples["ChangeEvent.source"] = ChangeEvent{ID: "2", At: at, Revision: 1, Kind: "source", Source: &source}
 	samples["ChangeEvent.group"] = ChangeEvent{ID: "3", At: at, Revision: 1, Kind: "group"}
+	samples["ChangeEvent.ruleList"] = ChangeEvent{ID: "4", At: at, Revision: 1, Kind: "ruleList"}
+	samples["ChangeEvent.builtIn"] = ChangeEvent{ID: "5", At: at, Revision: 1, Kind: "builtIn"}
 
 	dims := map[domain.LineageID]dimension{"a": {Source: "s", Country: "DE"}}
 	series := metrics.Series{Buckets: []metrics.Bucket{{Start: at, Lineage: "a", Target: "t1", Purpose: domain.Heartbeat, Attempts: 4, Successes: 4, PingMedian: ms(100), PingP95: ms(140), PingSamples: 4}}, CoveredUntil: at}
@@ -183,11 +209,18 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["VpnClients.unknown"] = vpnClientsDTO()
 	samples["VpnClients.known"] = VpnClients{Known: true, Limit: 8, Foreign: []ForeignClientDTO{{ID: "n", Name: "Theirs", Enabled: true}}}
 
-	samples["SlotInput.group"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}}
-	samples["SlotInput.server"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}}
-	samples["SlotInput.source"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}}
-	samples["SlotInput.direct"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}}
-	samples["SlotInput.block"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "block"}}
+	samples["SlotInput.group"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}, Rules: []SlotRuleInputDTO{}}
+	samples["SlotInput.server"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}, Rules: []SlotRuleInputDTO{}}
+	samples["SlotInput.source"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}, Rules: []SlotRuleInputDTO{}}
+	samples["SlotInput.direct"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}, Rules: []SlotRuleInputDTO{}}
+	samples["SlotInput.block"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "block"}, Rules: []SlotRuleInputDTO{}}
+	samples["SlotInput.all"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "all"}, Rules: []SlotRuleInputDTO{}}
+	samples["SlotInput.rules"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}, Rules: []SlotRuleInputDTO{
+		{ID: "r1", List: "streaming", Exit: ExitDTO{Kind: "group", Group: "mine"}}, {List: "community", Exit: ExitDTO{Kind: "all"}}}}
+	samples["RuleListInput.remote"] = json.RawMessage(`{"name":"L","origin":{"kind":"remote","url":"https://lists.example/a","refreshEverySeconds":21600,"paused":false}}`)
+	samples["RuleListInput.keep"] = json.RawMessage(`{"name":"L","origin":{"kind":"remote","url":null,"refreshEverySeconds":3600,"paused":true}}`)
+	samples["RuleListInput.manual"] = json.RawMessage(`{"name":"L","origin":{"kind":"manual","text":"video.example\n"}}`)
+	samples["RuleListInput.keepText"] = json.RawMessage(`{"name":"L","origin":{"kind":"manual","text":null}}`)
 	samples["GroupInput.rule"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{"s"}}, Countries: AmongDTO[string]{Not: true, Values: []string{"DE"}},
 		Protocols: AmongDTO[string]{Values: []string{"vless"}}, Include: "a", Exclude: "b", Box: boxDTO(domain.BoxUnticked)}}
 	samples["GroupInput.list"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{}}, Countries: AmongDTO[string]{Values: []string{}},
@@ -320,8 +353,21 @@ func TestWireInputsAdmit(t *testing.T) {
 				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			if got := encodedSample(t, SlotInputDTO{Name: intent.Name(), Exit: exitDTO(intent.Exit())}); !bytes.Equal(got, body) {
+			back := SlotInputDTO{Name: intent.Name(), Exit: exitDTO(intent.Exit()), Rules: []SlotRuleInputDTO{}}
+			for i, rule := range intent.Rules() {
+				if dto.Rules[i].ID == "" {
+					rule.ID = ""
+				}
+				back.Rules = append(back.Rules, SlotRuleInputDTO{ID: rule.ID, List: rule.List, Exit: exitDTO(rule.Exit)})
+			}
+			if got := encodedSample(t, back); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
+			}
+		case json.RawMessage:
+			if cmd, refused := parseRuleList(body, PutRuleList{}); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
+			} else if in := cmd.(PutRuleList).Input; in.Name != "L" || (in.Remote == nil) == (in.Manual == nil) {
+				t.Errorf("%s admits as %+v", name, in)
 			}
 		case GroupInputDTO:
 			var dto GroupInputDTO
@@ -366,7 +412,7 @@ func TestStateCodecRoundTrips(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := decodeIntent(body)
-		if err != nil || got != intent {
+		if err != nil || got.Name() != intent.Name() || got.Exit() != intent.Exit() {
 			t.Errorf("intent %+v came back %+v, %v", intent, got, err)
 		}
 	}

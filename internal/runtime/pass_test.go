@@ -49,7 +49,7 @@ func newPassRig(t *testing.T, up bool) *passRig {
 		var resp []byte
 		switch strings.TrimPrefix(strings.TrimPrefix(method, handlerService), routingService) {
 		case "ListInbounds":
-			for _, tag := range append(inboundTags("slot1"), probeTag) {
+			for _, tag := range append(listeners("slot1", false), probeTag) {
 				resp = pbBytes(resp, 1, pbString(nil, 1, tag))
 			}
 		case "ListOutbounds":
@@ -91,7 +91,7 @@ func newPassRig(t *testing.T, up bool) *passRig {
 			switch {
 			case r.exists("routeunavailable"):
 				return nil, "14"
-			case !slices.Contains(inboundTags("slot1"), inbound):
+			case !slices.Contains(listeners("slot1", false), inbound):
 				return nil, "2"
 			case r.exists("narrowed") && !slices.Contains(routeSamples, uint32(port)):
 				return pbString(nil, 12, blockTag), "0"

@@ -8,6 +8,8 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -27,23 +30,31 @@ type KeyMaterial struct {
 	Host, Client domain.Secret
 }
 
-// SlotTarget is where a slot takes new connections, one server or the WAN, or why it is closed.
+// SlotTarget is where a slot takes new connections: each rule's in order, and then the default's, which
+// is one server or the WAN, or why it is closed.
 type SlotTarget struct {
 	Slot      domain.Slot
 	Keys      KeyMaterial
 	Selection domain.Selection
 	Passage   Passage
 	Operation domain.EventID
-	// CloseFlows names the operation whose open connections must end, once readback shows Selection. The
-	// controller names it until a report's FlowsClosed shows it attempted, whichever move the slot is on
-	// by then, so a move that supersedes one owing a close inherits it.
+	// CloseFlows names the default route's operation whose open connections must end, once readback shows
+	// Selection. The controller names it until a report's FlowsClosed shows it attempted, whichever move
+	// the slot is on by then, so a move that supersedes one owing a close inherits it.
 	CloseFlows domain.EventID
+	Rules      []RuleTarget
+	// CloseOps names the operations that changed the slot's rules, whose open connections must end once
+	// readback shows the whole slot: every rule's list, the listener and every route.
+	CloseOps []domain.EventID
 }
 
-// Passage is how a slot reaches its Selection. The zero Passage moves at once. A move lets the core
-// stay on from until the deadline while the Selection loads. A bridge lets it stay on the Selection's
-// own server, which the Exit no longer allows, until the deadline. NewPlan rejects either without a
-// deadline or on a Selection that serves no server, and a move from no server or the Selection's own.
+// Passage is how a route reaches its Selection. The zero Passage moves at once. A move lets the core
+// stay on from until the deadline while the Selection loads. A move of a down route, one of a slot
+// whose other routes carry on, lets its slot stay up until the deadline while the core comes to drop
+// it, and its from is zero when it leaves no server. A bridge lets the core stay on the Selection's own
+// server, which the Exit no longer allows, until the deadline. NewPlan rejects either without a
+// deadline or on Direct or Block, a bridge of a down route, a move of one that is all its slot has, and
+// a move to a server from no server or from that one.
 type Passage struct {
 	kind  passageKind
 	from  domain.ServerRef
@@ -64,13 +75,13 @@ func MoveFrom(from domain.ServerRef, until time.Time) Passage {
 }
 func BridgeUntil(until time.Time) Passage { return Passage{kind: bridgePassage, until: until} }
 
-// Allows is the server a slot on selection may still be served from, and until when. A passage with
+// Allows is the server a route on selection may still be served from, and until when. A passage with
 // no deadline allows none.
 func (p Passage) Allows(selection domain.Selection) (domain.ServerRef, time.Time, bool) {
 	switch {
 	case p.until.IsZero():
 	case p.kind == movePassage:
-		return p.from, p.until, true
+		return p.from, p.until, p.from != domain.ServerRef{}
 	case p.kind == bridgePassage:
 		server, ok := selection.Server()
 		return server, p.until, ok
@@ -78,55 +89,7 @@ func (p Passage) Allows(selection domain.Selection) (domain.ServerRef, time.Time
 	return domain.ServerRef{}, time.Time{}, false
 }
 
-// stage is where a slot's passage stands at now, given what the last claim showed it applied on.
-type stage uint8
-
-const (
-	settled  stage = iota // No passage, or a move a claim showed on its Selection past the deadline.
-	moving                // Before the deadline: the core may serve the prior or the Selection.
-	overdue               // Past the deadline, not shown on the Selection: closed until it is.
-	bridging              // Before the deadline: the core stays on the Selection's server.
-	lapsed                // A bridge past the deadline: out of the core plan and closed.
-)
-
-// unclaimed is what a slot shows when no claim is read: a move past its deadline is then overdue.
-var unclaimed domain.Selection
-
-func (t SlotTarget) stage(now time.Time, shown domain.Selection) stage {
-	p := t.Passage
-	switch before := now.Before(p.until); {
-	case p.kind == noPassage:
-		return settled
-	case p.kind == bridgePassage && before:
-		return bridging
-	case p.kind == bridgePassage:
-		return lapsed
-	case before:
-		return moving
-	case shown == t.Selection:
-		return settled
-	}
-	return overdue
-}
-
-// mayBeUp is the one test of whether this slot's link may be up at now, given what a claim showed.
-func (t SlotTarget) mayBeUp(now time.Time, shown domain.Selection) bool {
-	_, down := t.Selection.Down()
-	st := t.stage(now, shown)
-	return !down && st != overdue && st != lapsed
-}
-
-// held is the server the passage still lets the core serve at now, a move's prior or a bridge's own.
-func (t SlotTarget) held(now time.Time) (domain.ServerRef, bool) {
-	switch t.stage(now, unclaimed) {
-	case moving, bridging:
-		server, _, _ := t.Passage.Allows(t.Selection)
-		return server, true
-	}
-	return domain.ServerRef{}, false
-}
-
-// Plan owns copied values. Every root in servers gets a probe route. Its generation is
+// Plan owns copied values, but for a rule's list, which nothing changes. Every root in servers gets a probe route. Its generation is
 // persisted before delivery. No worker can mutate it in place.
 type Plan struct {
 	generation uint64
@@ -135,11 +98,11 @@ type Plan struct {
 	removals   []domain.Slot
 }
 
-// NewPlan checks that every selection has a server, that every passage has a deadline and a server
-// to stay on other than the selection's own, and that no two slots share an ID, ordinal, or port. A
-// move's server needs no server in the plan: a rotated prior's closure is no longer in the catalogue,
-// and the Worker's drain map holds it for the same 30 s. An empty plan with removals is uninstall's
-// teardown.
+// NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
+// stay other than the selection's own server, that every rule holds a list, and that no two slots share
+// an ID, ordinal, or port. A move's server needs no server in the plan: a rotated prior's closure is no
+// longer in the catalogue, and the Worker's drain map holds it for the same 30 s. An empty plan with
+// removals is uninstall's teardown.
 func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef]domain.Server,
 	removals []domain.Slot) (Plan, error) {
 	ids, ordinals, ports := map[domain.SlotID]bool{}, map[uint8]bool{}, map[uint16]bool{}
@@ -147,7 +110,7 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 	for _, t := range slots {
 		a := t.Slot.Allocation
 		switch {
-		case !validSlotID(t.Slot.ID) || ids[t.Slot.ID]:
+		case !domain.ValidID(string(t.Slot.ID)) || ids[t.Slot.ID]:
 			return Plan{}, fmt.Errorf("slot %q is malformed or repeated", t.Slot.ID)
 		case ordinals[a.Ordinal]:
 			return Plan{}, fmt.Errorf("slot %s: ordinal %d is taken", t.Slot.ID, a.Ordinal)
@@ -161,20 +124,22 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 		}
 		ids[t.Slot.ID], ordinals[a.Ordinal] = true, true
 		ports[a.PeerListenPort], ports[a.TPROXYPort] = true, true
-		server, serving := t.Selection.Server()
-		if _, have := servers[server]; serving && !have {
-			return Plan{}, fmt.Errorf("slot %s: selected %s has no server", t.Slot.ID, refTag(server))
-		}
-		if p := t.Passage; p.kind != noPassage {
+		rules := map[domain.RuleID]bool{}
+		for _, r := range t.Rules {
 			switch {
-			case !serving:
-				return Plan{}, fmt.Errorf("slot %s: a passage on a selection that serves no server", t.Slot.ID)
-			case p.until.IsZero():
-				return Plan{}, fmt.Errorf("slot %s: a passage with no deadline", t.Slot.ID)
-			case p.kind == movePassage && (p.from == domain.ServerRef{} || p.from == server):
-				return Plan{}, fmt.Errorf("slot %s: a move from no server or from its own selection", t.Slot.ID)
+			case !domain.ValidID(string(r.ID)) || rules[r.ID]:
+				return Plan{}, fmt.Errorf("slot %s: rule %q is malformed or repeated", t.Slot.ID, r.ID)
+			case !validDigest(r.ListDigest) || len(r.Domains)+len(r.IPs) == 0:
+				return Plan{}, fmt.Errorf("slot %s: rule %s holds no list", t.Slot.ID, r.ID)
+			}
+			rules[r.ID] = true
+		}
+		for _, r := range t.routes() {
+			if err := r.admit(servers, len(t.Rules) > 0); err != nil {
+				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
 			}
 		}
+		t.Rules, t.CloseOps = slices.Clone(t.Rules), slices.Clone(t.CloseOps)
 		copied = append(copied, t)
 	}
 	for _, r := range removals {
@@ -185,18 +150,30 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 	return Plan{generation: generation, slots: copied, servers: maps.Clone(servers), removals: slices.Clone(removals)}, nil
 }
 
-// validSlotID keeps slot IDs inside the characters core tags and rule tags are
-// built from.
-func validSlotID(id domain.SlotID) bool {
-	if len(id) == 0 || len(id) > 32 {
-		return false
+// admit refuses a route a plan of servers can't hold. ruled says its slot has rules.
+func (r route) admit(servers map[domain.ServerRef]domain.Server, ruled bool) error {
+	server, serving := r.selection.Server()
+	if _, have := servers[server]; serving && !have {
+		return fmt.Errorf("selected %s has no server", refTag(server))
 	}
-	for _, r := range id {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
-			return false
-		}
+	p := r.passage
+	blocks := r.down() && ruled && p.kind == movePassage
+	switch {
+	case p.kind == noPassage:
+	case !serving && !blocks:
+		return errors.New("a passage on a selection that serves no server")
+	case p.until.IsZero():
+		return errors.New("a passage with no deadline")
+	case serving && p.kind == movePassage && (p.from == domain.ServerRef{} || p.from == server):
+		return errors.New("a move from no server or from its own selection")
 	}
-	return true
+	return nil
+}
+
+// validDigest is a SHA-256 in hex, whose first half names a list in a rule tag.
+func validDigest(digest string) bool {
+	sum, err := hex.DecodeString(digest)
+	return err == nil && len(sum) == sha256.Size
 }
 
 // tunnelAlive says the slot's VPN Client is connected. Only a client holding its key can
@@ -215,7 +192,7 @@ func (p Plan) Servers() []domain.ServerRef { return p.probes() }
 // closing names the links this plan closes as of now: every slot's that may not be up, given what
 // readback last showed, and every removal's. A later pass opens only what the move asked for, since
 // a prior past its deadline no longer counts as passing.
-func (p Plan) closing(now time.Time, landed map[domain.SlotID]domain.Selection) []string {
+func (p Plan) closing(now time.Time, landed map[domain.SlotID]slotShown) []string {
 	var links []string
 	for _, t := range p.slots {
 		if !t.mayBeUp(now, landed[t.Slot.ID]) {
@@ -233,8 +210,10 @@ func (p Plan) closing(now time.Time, landed map[domain.SlotID]domain.Selection) 
 func (p Plan) nextDeadline(now time.Time) (time.Time, bool) {
 	var next time.Time
 	for _, t := range p.slots {
-		if _, held := t.held(now); held && (next.IsZero() || t.Passage.until.Before(next)) {
-			next = t.Passage.until
+		for _, r := range t.routes() {
+			if r.moving(now) && (next.IsZero() || r.passage.until.Before(next)) {
+				next = r.passage.until
+			}
 		}
 	}
 	return next, !next.IsZero()
@@ -269,12 +248,14 @@ type SlotReport struct {
 	Intent             domain.IntentRevision
 	Operation          domain.EventID
 	Phase              Phase
-	Applied            domain.Selection
+	Applied            domain.Selection                   // The default route's.
+	Rules              map[domain.RuleID]domain.Selection // Each rule's. A down one the core drops is DownBlocked.
+	AppliedDigests     map[domain.RuleID]string           // The list each rule holds in the core.
 	NetworkID          domain.NetworkID
 	NetworkEstablished bool
 	CoreEpoch          domain.CoreEpoch
 	ErrorCode          string
-	FlowsClosed        domain.EventID // The last close this Worker attempted for the slot, or "" before its first.
+	FlowsClosed        []domain.EventID // The closes this Worker has attempted, of those the plan names for the slot.
 }
 
 // RefusedServer is a plan server the core cannot be given. It costs the plan only
@@ -440,13 +421,16 @@ type Worker struct {
 	drain                drains
 	kernelRead, coreRead readClock
 	backoff              backoffs
-	routing              string // What the last pass's plan would write; see routingKey.
+	routing              string // What the last pass's plan would route; see fullKey.
 	epoch                domain.CoreEpoch
 	// drifted holds when a check last failed with the plan and the core unchanged,
 	// which only another writer explains. The repair that follows passes the next
 	// check whether or not that writer has stopped, so a closed gate waits a poll
 	// for a check that proves more: a writer faster than the poll keeps it closed.
-	drifted  map[domain.SlotID]time.Time
+	drifted map[domain.SlotID]time.Time
+	// verified is the lists each slot's rules last read back with. A slot whose core still holds them
+	// passes while a rewrite onto newer ones hasn't landed.
+	verified map[domain.SlotID][]shownList
 	topology atomic.Pointer[Topology]
 	gates    *gates
 
@@ -455,7 +439,9 @@ type Worker struct {
 	adopted bool          // The first read of the core has happened.
 
 	destroyFlows func(pid int, mark uint32) (int, error)
-	flowsClosed  map[domain.SlotID]domain.EventID // The last operation closed per slot, so a repeated plan or pass can't close twice.
+	// flowsClosed is the operations closed per slot, of those the plan names, so a repeated plan or pass
+	// can't close twice.
+	flowsClosed map[domain.SlotID]map[domain.EventID]bool
 }
 
 type Options struct {
@@ -482,12 +468,13 @@ func Open(options Options) (*Worker, error) {
 		poll:     cmp.Or(options.Poll, defaultPoll),
 		backoff:  backoffs{},
 		drifted:  map[domain.SlotID]time.Time{},
+		verified: map[domain.SlotID][]shownList{},
 		gates:    g,
 		wake:     make(chan struct{}, 1),
 		jobs:     make(chan job, 1),
 
 		destroyFlows: options.CloseFlows,
-		flowsClosed:  map[domain.SlotID]domain.EventID{},
+		flowsClosed:  map[domain.SlotID]map[domain.EventID]bool{},
 	}
 	w.core.learned = w.nudge
 	return w, nil
@@ -631,22 +618,17 @@ type job struct {
 	serving, rest map[domain.ServerRef]domain.Server
 }
 
-// job splits waiting into the servers a slot would serve on, its selection or its live prior, and
+// job splits waiting into the servers a route would serve on, its selection or its live prior, and
 // the rest.
 func (p Plan) job(waiting map[domain.ServerRef]domain.Server, now time.Time) job {
 	j := job{serving: map[domain.ServerRef]domain.Server{}, rest: maps.Clone(waiting)}
 	for _, t := range p.slots {
-		var on []domain.ServerRef
-		if server, serving := t.Selection.Server(); serving {
-			on = append(on, server)
-		}
-		if prior, held := t.held(now); held {
-			on = append(on, prior)
-		}
-		for _, ref := range on {
-			if server, waits := j.rest[ref]; waits {
-				j.serving[ref] = server
-				delete(j.rest, ref)
+		for _, r := range t.routes() {
+			for _, ref := range r.servers(now) {
+				if server, waits := j.rest[ref]; waits {
+					j.serving[ref] = server
+					delete(j.rest, ref)
+				}
 			}
 		}
 	}
@@ -712,10 +694,10 @@ type gate struct {
 	coreRead    bool // The core was read, so the core's fields below mean something. A refuted slot reads as read.
 	kernelRead  bool // The kernel was read, so ingress and plumbed mean something.
 	ingress     bool // Its iif unreachable rule holds, so a foreign iptables flush drops traffic and the repair needs no reconnect.
-	passed      bool // Readback shows the core serving exactly the planned selection, and no add of it failed.
+	passed      bool // Readback shows the core serving every route as planned, and no add of the slot failed.
 	routine     bool // This pass is the first to see what a rewrite would write, so nothing has had a chance to apply it.
-	onInstalled bool // Readback shows the core routing only to the selection or a live prior, by exact tag.
-	moving      bool // Its passage is before its deadline.
+	onInstalled bool // Readback shows the core routing each route only to its selection or a live prior, by exact tag.
+	moving      bool // A route's passage is before its deadline.
 	stays       bool // Unread, it may stay up: on what the gates vouch for, at the gate's own clock.
 	plumbed     bool // Its kernel plumbing reads back complete.
 	settled     bool // No check has failed by drift within a poll; see Worker.drifted.
@@ -759,9 +741,10 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	c := w.corePass()
 	book, adoptErr := w.adopt(ctx, c, plan)
 	cp := w.corePlan(plan, now, book)
-	routing := routingKey(cp)
-	routine := routing != w.routing
-	w.routing = routing
+	full := fullKey(cp)
+	routine := full != w.routing
+	w.routing = full
+	w.forgetClosed(plan)
 	report := Report{Generation: plan.generation, At: now}
 	var judgeErr error
 	refused := map[domain.ServerRef]bool{}
@@ -801,16 +784,15 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		coreRead := core.readErr == nil && !refuted
 		// A pass can outlast a deadline, so the deadline is read when the gate is.
 		at := time.Now()
-		_, moving := t.held(at)
 		return gate{
 			up: have.links[link].up, wanted: wanted(t), blind: kernelBlind || coreBlind, coreRead: coreRead || refuted, kernelRead: kernelRead,
 			ingress: kernelRead && slices.Contains(have.rules, ingressRule(link)), passed: coreRead && passedNow(t, core, at), routine: routine,
-			onInstalled: coreRead && onInstalled(t, core, at), moving: moving, stays: t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
+			onInstalled: coreRead && onInstalled(t, core, at, routine), moving: t.moving(at), stays: t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
 			plumbed: kernelRead && ready(spec, have, t.Slot.ID), settled: now.Sub(w.drifted[t.Slot.ID]) >= w.poll,
 		}
 	}
 	if core.readErr == nil {
-		w.observeChecks(plan, wanted, routing, routine, core, now)
+		w.observeChecks(plan, wanted, rulesKey(cp), routine, core, now)
 	}
 	w.gated(plan, have)
 
@@ -853,6 +835,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	links, err := w.kernel.sample()
 	w.sampled(plan, links)
+	w.verify(plan, c.view)
 	problems = append(problems, err)
 	return w.finish(report, plan, cp, refused, core, have, c.view, links, coreBlind), joinOnce(problems)
 }
@@ -860,43 +843,82 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 // removedFlows is the operation a removal closes under. A removal has no event of its own.
 const removedFlows domain.EventID = "removed"
 
+// forgetClosed drops the closes the plan no longer names. A controller names one until a report shows it
+// attempted, so one that is gone comes back under another operation.
+func (w *Worker) forgetClosed(plan Plan) {
+	named := map[domain.SlotID][]domain.EventID{}
+	for _, t := range plan.slots {
+		named[t.Slot.ID] = t.operations()
+	}
+	for _, r := range plan.removals {
+		named[r.ID] = []domain.EventID{removedFlows}
+	}
+	for id, closed := range w.flowsClosed {
+		maps.DeleteFunc(closed, func(op domain.EventID, _ bool) bool { return !slices.Contains(named[id], op) })
+		if len(closed) == 0 {
+			delete(w.flowsClosed, id)
+		}
+	}
+}
+
+// verify keeps the lists each slot's rules hold, as the pass can still claim them.
+func (w *Worker) verify(plan Plan, v *view) {
+	planned := map[domain.SlotID]bool{}
+	for _, t := range plan.slots {
+		planned[t.Slot.ID] = true
+		if v.claim(t.Slot.ID) == claimShown {
+			w.verified[t.Slot.ID] = v.read.Applied[t.Slot.ID].lists
+		}
+	}
+	maps.DeleteFunc(w.verified, func(id domain.SlotID, _ []shownList) bool { return !planned[id] })
+}
+
 // closeFlows ends the open connections of each slot its plan asks about, once per operation and only
-// once readback shows the plan's target, so a client reconnecting at once takes the new path. Each slot
-// is judged at its own turn against the view as it stands then: a slot the core serves lands while the
-// view claims it on its Selection and the kernel read shows its link up, a Down slot and a removal
-// while the link reads down and no other start was named. A served slot that lands reads the core's
-// start first, and is judged again on what that read leaves, so a close is spent only on the start its
-// claim stands on. Its UDP sessions end with their inbound, and its TCP connections by their mark, on
-// the process the view read. A crash before this leaves flows draining or, while the move is still
-// pending, closes them on restart. A failure isn't retried: a second try would reset what already
-// reconnected.
+// once readback shows what the operation owes, so a client reconnecting at once takes the new path. The
+// operations of one slot that land together are one close. Each slot is judged at its own turn against
+// the view as it stands then. A slot the core serves lands while the view claims it and the kernel read
+// shows its link up: a route's operation on its Selection, or on the core's drop when it is down, and
+// the rules' own once the core holds every list. A closed slot and a removal land while the link reads
+// down and no other start was named. A served slot that lands reads the core's start first, and is
+// judged again on what that read leaves, so a close is spent only on the start its claim stands on. Its
+// UDP sessions end with their inbound, and its TCP connections by their mark, on the process the view
+// read. A crash before this leaves flows draining or, while the move is still pending, closes them on
+// restart. A failure isn't retried: a second try would reset what already reconnected.
 func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp corePlan, have kernelObs) ([]string, []error) {
 	v := c.view
 	var steps []string
 	var errs []error
-	lands := func(id domain.SlotID, a domain.Allocation, sel domain.Selection, removed bool) bool {
-		up := have.links[linkName(a)].up
-		if _, down := sel.Down(); down || removed {
-			return !up && v.since == nil && v.read != nil
+	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
+		due := func() []domain.EventID {
+			up := have.links[linkName(a)].up
+			ops := landed(up && v.claim(id) == claimShown, !up && v.since == nil && v.read != nil)
+			return slices.DeleteFunc(ops, func(op domain.EventID) bool { return w.flowsClosed[id][op] })
 		}
-		return up && v.claim(id) == claimShown && v.read.Applied[id] == sel
-	}
-	closeOne := func(id domain.SlotID, a domain.Allocation, sel domain.Selection, op domain.EventID, removed bool) {
-		if w.flowsClosed[id] == op || !lands(id, a, sel, removed) {
+		ops := due()
+		if len(ops) == 0 {
 			return
 		}
 		i := slices.IndexFunc(cp.Slots, func(s coreSlot) bool { return s.ID == id })
 		var before *domain.CoreEpoch
 		if i >= 0 {
 			epoch, err := c.start(ctx)
-			if before = known(epoch, err); !lands(id, a, sel, removed) {
+			before = known(epoch, err)
+			if ops = due(); len(ops) == 0 {
 				return
 			}
 		}
-		w.flowsClosed[id] = op
+		if w.flowsClosed[id] == nil {
+			w.flowsClosed[id] = map[domain.EventID]bool{}
+		}
+		var names []string
+		for _, op := range ops {
+			w.flowsClosed[id][op] = true
+			names = append(names, string(op))
+		}
+		named := strings.Join(names, ",")
 		if i >= 0 {
 			if err := c.relisten(ctx, cp.Slots[i], before); err != nil {
-				errs = append(errs, fmt.Errorf("relisten %s for %s: %w", id, op, err))
+				errs = append(errs, fmt.Errorf("relisten %s for %s: %w", id, named, err))
 			}
 		}
 		if !v.read.Running || w.destroyFlows == nil {
@@ -904,19 +926,44 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 		}
 		n, err := w.destroyFlows(v.read.PID, flowMark(a))
 		if err != nil {
-			errs = append(errs, fmt.Errorf("close flows of %s for %s: %w", id, op, err))
+			errs = append(errs, fmt.Errorf("close flows of %s for %s: %w", id, named, err))
 		}
-		steps = append(steps, fmt.Sprintf("closed flows slot=%s op=%s tcp=%d udp=%t", id, op, n, i >= 0))
+		steps = append(steps, fmt.Sprintf("closed flows slot=%s op=%s tcp=%d udp=%t", id, named, n, i >= 0))
 	}
 	for _, t := range plan.slots {
-		if t.CloseFlows != "" {
-			closeOne(t.Slot.ID, t.Slot.Allocation, t.Selection, t.CloseFlows, false)
-		}
+		closeOne(t.Slot.ID, t.Slot.Allocation, func(shown, ended bool) []domain.EventID {
+			var applied slotShown
+			if shown {
+				applied = v.read.Applied[t.Slot.ID]
+			}
+			return t.landed(shown, applied, ended)
+		})
 	}
 	for _, r := range plan.removals {
-		closeOne(r.ID, r.Allocation, domain.Selection{}, removedFlows, true)
+		closeOne(r.ID, r.Allocation, func(_, ended bool) []domain.EventID {
+			if !ended {
+				return nil
+			}
+			return []domain.EventID{removedFlows}
+		})
 	}
 	return steps, errs
+}
+
+// landed is the operations of t that land: on applied while shown says a claim stands on it, and where
+// the slot is closed once its link has ended.
+func (t SlotTarget) landed(shown bool, applied slotShown, ended bool) []domain.EventID {
+	var ops []domain.EventID
+	ended = ended && t.closed()
+	for _, r := range t.routes() {
+		if r.closes != "" && (shown && r.landed(applied.routes[r.rule]) || ended && r.down()) {
+			ops = append(ops, r.closes)
+		}
+	}
+	if shown && applied.holds(t) || ended {
+		ops = append(ops, t.CloseOps...)
+	}
+	return ops
 }
 
 // opening opens a slot's gate for planned. The core can die or change between the pass's readback,
@@ -950,21 +997,30 @@ func (w *Worker) opening(c *corePass, planned *Plan, cp corePlan, verified coreO
 }
 
 // repairCore asks the core for the rewrites each slot's backoff allows and converges
-// it on cp, leaving the core as last read in core.
+// it on cp, leaving the core as last read in core. A rewrite is of every slot's rules,
+// so one that lands answers each slot that owes one, whichever asked.
 func (w *Worker) repairCore(ctx context.Context, c *corePass, plan Plan, cp corePlan, core *coreObservation, report *Report, wanted func(SlotTarget) bool, now time.Time) []error {
-	var asked []domain.SlotID
-	var problems []error
+	var owing, passing []domain.SlotID
+	var held []error
+	asked := false
 	for _, t := range plan.slots {
-		switch owed, due := w.backoff.due(t.Slot.ID, now); {
-		case !wanted(t) || !owed:
-		case due:
-			asked = append(asked, t.Slot.ID)
-		default:
-			problems = append(problems, w.backoff.held(t.Slot.ID))
+		id := t.Slot.ID
+		owed, due := w.backoff.due(id, now)
+		if !wanted(t) || !owed {
+			continue
+		}
+		owing = append(owing, id)
+		if !due {
+			held = append(held, w.backoff.held(id))
+			continue
+		}
+		asked = true
+		if _, passes := core.Applied[id]; passes {
+			passing = append(passing, id)
 		}
 	}
 	epoch := core.Epoch
-	after, steps, err := c.reconcile(ctx, cp, *core, len(asked) > 0)
+	after, steps, err := c.reconcile(ctx, cp, *core, asked)
 	*core = after
 	report.Steps = append(report.Steps, steps...)
 	// A core that just started read its routing from the plan, which answers a rewrite.
@@ -973,11 +1029,15 @@ func (w *Worker) repairCore(ctx context.Context, c *corePass, plan Plan, cp core
 		epoch = after.Epoch
 	}
 	if started || slices.Contains(steps, routingStep) {
-		for _, id := range asked {
+		for _, id := range owing {
 			w.backoff.rewritten(id, epoch)
 		}
+		return []error{err}
 	}
-	return append(problems, err)
+	for _, id := range passing {
+		w.backoff.missed(id, now)
+	}
+	return append(held, err)
 }
 
 // joinOnce joins errs, each distinct message once: one failed read shows in every
@@ -1002,24 +1062,40 @@ func passedNow(t SlotTarget, core coreObservation, now time.Time) bool {
 	return ok && t.mayBeUp(now, applied)
 }
 
-// onInstalled reports whether readback shows slot t routing only to live outbounds of its
+// onInstalled reports whether readback shows slot t routing each route only to live outbounds of its
 // selection or, until its deadline, its prior. It compares exact tags, because every server with a
-// probe route is in the plan, so a check against the plan would permit anything. A flip between a server and
-// the WAN changes the routing, so this counts only for the pass that first sees it. Either end of a
-// flip is somewhere the owner just asked for, so the flip never drops the tunnel.
-func onInstalled(t SlotTarget, core coreObservation, now time.Time) bool {
-	if t.Selection.IsDirect() || t.Selection.IsBlocked() {
-		return len(core.Serving[t.Slot.ID]) > 0
+// probe route is in the plan, so a check against the plan would permit anything. A flip between a server
+// and the WAN changes the routing, so this counts only for the pass that first sees it. Either end of a
+// flip is somewhere the owner just asked for, so the flip never drops the tunnel. A slot with rules
+// drops a route that is down, and leaves the drop the same way. A rule the core doesn't have yet routes
+// nothing, which only the pass that first plans it takes for installed.
+func onInstalled(t SlotTarget, core coreObservation, now time.Time, routine bool) bool {
+	for _, r := range t.routes() {
+		serving, read := core.Serving[domain.RouteKey{Slot: t.Slot.ID, Rule: r.rule}]
+		if r.rule != "" && !read && routine {
+			continue
+		}
+		if len(serving) == 0 {
+			return false
+		}
+		if r.selection.OffVPN() {
+			continue
+		}
+		want := []string{directTag}
+		if len(t.Rules) > 0 {
+			want = append(want, blockTag)
+		}
+		if server, ok := r.selection.Server(); ok {
+			want = append(want, outboundTag(server))
+		}
+		if prior, held := r.held(now); held {
+			want = append(want, outboundTag(prior))
+		}
+		if slices.ContainsFunc(serving, func(tag string) bool { return !slices.Contains(want, tag) }) {
+			return false
+		}
 	}
-	want := []string{directTag}
-	if server, ok := t.Selection.Server(); ok {
-		want = append(want, outboundTag(server))
-	}
-	if prior, held := t.held(now); held {
-		want = append(want, outboundTag(prior))
-	}
-	serving := core.Serving[t.Slot.ID]
-	return len(serving) > 0 && !slices.ContainsFunc(serving, func(tag string) bool { return !slices.Contains(want, tag) })
+	return true
 }
 
 // observeChecks records each planned slot's check in its backoff, and any drift.
@@ -1031,11 +1107,9 @@ func (w *Worker) observeChecks(plan Plan, wanted func(SlotTarget) bool, routing 
 		}
 		_, passed := core.Applied[t.Slot.ID]
 		planned[t.Slot.ID] = true
-		c := checkFailed
-		if passed {
-			c = checkPassed
-		} else if !core.listening(t.Slot.ID) {
-			c = checkUnmade
+		c, made := core.checks[t.Slot.ID]
+		if !made {
+			c = checkUnmade // No core runs.
 		}
 		w.backoff.observe(t.Slot.ID, routing, core.Epoch, c, now)
 		if !passed && !routine && core.Running && core.Epoch == w.epoch {
@@ -1079,9 +1153,10 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 }
 
 // corePlan derives the core's target, with the probe roots still draining. A server with no verdict
-// or a refusal gets no route, and a slot that selects one serves its live prior if the plan still
-// holds that server, so a move onto it stays pending with its gate up. Any other such slot stays out,
-// so it stays closed. A nil book means nothing could be read, and then the plan stands as it is.
+// or a refusal gets no route, and a route that selects one serves its live prior if the plan still
+// holds that server, so a move onto it stays pending with its gate up. Any other such route is dropped
+// in the core while its slot has one that isn't. A slot with none stays out, so it stays closed. A nil
+// book means nothing could be read, and then the plan stands as it is.
 func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 	cp := corePlan{Servers: maps.Clone(plan.servers), Probes: plan.probes()}
 	for ref, server := range w.drain.step(plan.servers, now) {
@@ -1089,6 +1164,8 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 		cp.Servers[ref] = server
 	}
 	slices.SortFunc(cp.Draining, func(a, b domain.ServerRef) int { return cmp.Compare(outboundTag(a), outboundTag(b)) })
+	kept := func(ref domain.ServerRef) bool { _, held := cp.Servers[ref]; return held }
+	refused := func(ref domain.ServerRef) bool { return book != nil && book.of[ref].state == verdictRefused }
 	if book != nil {
 		cp.Waiting = map[domain.ServerRef]domain.Server{}
 		for ref, server := range cp.Servers {
@@ -1100,27 +1177,28 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 				delete(cp.Servers, ref)
 			}
 		}
-		gone := func(ref domain.ServerRef) bool { _, held := cp.Servers[ref]; return !held }
+		gone := func(ref domain.ServerRef) bool { return !kept(ref) }
 		cp.Probes = slices.DeleteFunc(cp.Probes, gone)
 		cp.Draining = slices.DeleteFunc(cp.Draining, gone)
 	}
 	for _, t := range plan.slots {
-		if t.Selection.IsDirect() || t.Selection.IsBlocked() {
-			cp.Slots = append(cp.Slots, coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: t.Selection})
+		if t.closed() {
 			continue
 		}
-		server, serving := t.Selection.Server()
-		if !serving || t.stage(now, unclaimed) == lapsed {
+		resolved := map[domain.RuleID]domain.Selection{}
+		carries := false
+		for _, r := range t.routes() {
+			resolved[r.rule] = r.resolve(now, kept, refused)
+			carries = carries || !resolved[r.rule].IsDownBlocked()
+		}
+		if !carries {
 			continue
 		}
-		if _, kept := cp.Servers[server]; !kept {
-			prior, held := t.held(now)
-			if _, priorKept := cp.Servers[prior]; !held || !priorKept {
-				continue
-			}
-			server = prior
+		s := coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: resolved[""]}
+		for _, r := range t.Rules {
+			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: resolved[r.ID]})
 		}
-		cp.Slots = append(cp.Slots, coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: domain.Serving(server)})
+		cp.Slots = append(cp.Slots, s)
 	}
 	return cp
 }
@@ -1139,7 +1217,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 	}
 	for _, t := range plan.slots {
 		shown := v.claim(t.Slot.ID) == claimShown
-		var applied domain.Selection
+		var applied slotShown
 		if shown {
 			applied = v.read.Applied[t.Slot.ID]
 		}
@@ -1155,8 +1233,10 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		}
 		report.Slots = append(report.Slots, SlotReport{
 			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase,
-			Applied: applied, NetworkID: t.Slot.Allocation.NetworkID, CoreEpoch: epoch, ErrorCode: code,
-			NetworkEstablished: tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At), FlowsClosed: w.flowsClosed[t.Slot.ID],
+			Applied: applied.routes[""], Rules: applied.rulesOn(), AppliedDigests: applied.digests(),
+			NetworkID: t.Slot.Allocation.NetworkID, CoreEpoch: epoch, ErrorCode: code,
+			NetworkEstablished: tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At),
+			FlowsClosed:        slices.Sorted(maps.Keys(w.flowsClosed[t.Slot.ID])),
 		})
 	}
 	for _, r := range plan.removals {

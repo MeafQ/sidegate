@@ -1,12 +1,10 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -18,12 +16,15 @@ import (
 // the order it happens, and every call that answers is heard here, whichever caller made it. coreAPI
 // keeps the reads; the writes exist only here.
 type corePass struct {
-	x     *xray
-	view  *view
-	gates *gates
+	x        *xray
+	view     *view
+	gates    *gates
+	verified map[domain.SlotID][]shownList // See Worker.verified.
 }
 
-func (w *Worker) corePass() *corePass { return &corePass{x: w.core, view: &view{}, gates: w.gates} }
+func (w *Worker) corePass() *corePass {
+	return &corePass{x: w.core, view: &view{}, gates: w.gates, verified: w.verified}
+}
 
 // setOf is items as a set, for a lookup made once per server.
 func setOf[T comparable](items []T) map[T]bool {
@@ -112,32 +113,11 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 	obs.Capabilities = Capabilities{Protocols: renderedProtocols, HotOutbounds: true, HotInbounds: true,
 		ProbeUserRouting: slices.Contains(obs.inbounds, probeTag)}
 
-	// A slot is applied when every call about it answered and none rules it out, and the slot rules
-	// are the plan's whole, since a pass whose rules differ owes a rewrite that resets every override.
-	routing := slices.Equal(slotRules(obs.rules), slotRules(want.rules()))
 	outbounds := setOf(obs.outbounds)
+	others := want.others(obs.rules)
 	for _, s := range want.Slots {
-		if !obs.listening(s.ID) {
-			continue
-		}
-		routes, live, err := c.routed(ctx, s.ID, outbounds)
-		if err != nil {
+		if err := c.slot(ctx, s, &obs, outbounds, others); err != nil {
 			return obs, fmt.Errorf("core API: %w", err)
-		}
-		obs.Serving[s.ID] = live
-		info, err := c.balancer(ctx, s)
-		if isNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return obs, fmt.Errorf("core API: %w", err)
-		}
-		obs.Capabilities.OverrideReadback = true
-		answers := append([]answer{inboundList(obs.inbounds), outboundList(obs.outbounds), ruleList(obs.rules),
-			balancerAnswer{slot: s.ID, override: info.Override, found: true}}, routes...)
-		if routing && len(routes) == len(slotNetworks)*len(routeSamples) &&
-			!slices.ContainsFunc(answers, func(a answer) bool { return a.rulesOut(s.ID, s.Selection) }) {
-			obs.Applied[s.ID] = s.Selection
 		}
 	}
 	users, rules := setOf(obs.users), setOf(obs.rules)
@@ -151,14 +131,99 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 	return obs, nil
 }
 
-// balancer reads s's balancer and hears it, NotFound included.
-func (c *corePass) balancer(ctx context.Context, s coreSlot) (balancerInfo, error) {
-	info, err := c.x.api.balancer(ctx, balancerTag(s))
+// others is the core's rules that are no planned slot's and no probe's.
+type others struct {
+	foreign bool // Another writer's, which can match anything.
+	stale   bool // Of a slot the plan doesn't serve, which match only its inbounds.
+}
+
+func (p corePlan) others(rules []routeRule) others {
+	var o others
+	planned := map[domain.SlotID]bool{}
+	for _, s := range p.Slots {
+		planned[s.ID] = true
+	}
+	for _, r := range slotRules(rules) {
+		id, ours := ruleSlot(r.RuleTag)
+		o.foreign = o.foreign || !ours
+		o.stale = o.stale || ours && !planned[id]
+	}
+	return o
+}
+
+// slot reads s's routes into obs and checks them. A slot is applied when every call about it answered
+// and none rules it out. Only its own rules count, with any of another writer's: a sibling whose rules
+// differ owes a rewrite of its own, after which every slot is read again. A slot applied on lists older
+// than planned, or beside stale rules, serves on and owes a rewrite. What a slot's TCP listens as before
+// a cutover says where its connections go meanwhile, and applies nothing.
+func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, outbounds map[string]bool, others others) error {
+	lists, held := s.held(ownRules(s.ID, obs.rules), c.verified[s.ID])
+	held = held && !others.foreign
+	as, listens := obs.listens(s.ID, s.sniffs())
+	if !listens {
+		obs.checks[s.ID] = checkUnmade
+		return nil
+	}
+	routes, live, err := c.routed(ctx, s.ID, as, outbounds)
+	if err != nil {
+		return err
+	}
+	obs.Serving[domain.RouteKey{Slot: s.ID}] = live
+	shown, whole := s.shown(lists), held && len(routes) == len(slotNetworks)*len(routeSamples)
+	answers := append([]answer{inboundList(obs.inbounds), outboundList(obs.outbounds), ruleList(obs.rules)}, routes...)
+	var overrides []string // The default's first.
+	for _, r := range s.routes() {
+		info, err := c.balancer(ctx, r.key)
+		if isNotFound(err) {
+			whole = false
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		obs.Capabilities.OverrideReadback = true
+		answers = append(answers, balancerAnswer{route: r.key, override: info.Override, found: true})
+		overrides = append(overrides, info.Override)
+		if r.key.Rule != "" {
+			obs.Serving[r.key] = []string{}
+			if outbounds[info.Override] {
+				obs.Serving[r.key] = []string{info.Override}
+			}
+		}
+	}
+	current := !others.stale && slices.EqualFunc(lists, s.lists(), shownList.equal)
+	switch {
+	case !whole:
+		obs.checks[s.ID] = checkFailed
+	case !slices.ContainsFunc(answers, func(a answer) bool { return a.rulesOut(s.ID, shown) }):
+		obs.Applied[s.ID] = shown
+		obs.checks[s.ID] = checkFailed
+		if current {
+			obs.checks[s.ID] = checkPassed
+		}
+	case as != s.sniffs() && current:
+		obs.checks[s.ID] = checkUnmade // The cutover waits for no rewrite.
+	case current && slices.Equal(live, overrides[:1]) && s.moves(overrides):
+		obs.checks[s.ID] = checkOverrideOnly
+	default:
+		obs.checks[s.ID] = checkFailed
+	}
+	return nil
+}
+
+// moves says one of the overrides the slot's routes read back with isn't the route's own.
+func (s coreSlot) moves(overrides []string) bool {
+	return !slices.EqualFunc(s.routes(), overrides, func(r coreRoute, override string) bool { return servedTag(r.selection) == override })
+}
+
+// balancer reads a route's balancer and hears it, NotFound included.
+func (c *corePass) balancer(ctx context.Context, route domain.RouteKey) (balancerInfo, error) {
+	info, err := c.x.api.balancer(ctx, balancerTag(route))
 	switch {
 	case err == nil:
-		c.hear(balancerAnswer{slot: s.ID, override: info.Override, found: true})
+		c.hear(balancerAnswer{route: route, override: info.Override, found: true})
 	case isNotFound(err):
-		c.hear(balancerAnswer{slot: s.ID})
+		c.hear(balancerAnswer{route: route})
 	}
 	return info, err
 }
@@ -167,21 +232,23 @@ func (c *corePass) balancer(ctx context.Context, s coreSlot) (balancerInfo, erro
 // and one from the dynamic range.
 var routeSamples = []uint32{443, 49152}
 
-// routed asks the router where slot's next TCP and UDP connections to each
-// sample port go, and returns every answer it got. live is nothing unless every
+// routed asks the router where the default route's next TCP and UDP connections to each
+// sample port go, and returns every answer it got. They go in by the TCP inbound that sniffs or by the
+// one that doesn't, and to no destination, so no rule's list matches. live is nothing unless every
 // answer is a live outbound: an override naming a missing tag, or no matching
 // rule, sends traffic to the default outbound, block. It is a check, not a proof.
 // ListRule shows no matchers, and a rule can match only the destinations nobody
 // asked about, so readback never proves the core routes as planned. That is why
 // reconcile rewrites routing from the plan before a gate opens.
-func (c *corePass) routed(ctx context.Context, slot domain.SlotID, outbounds map[string]bool) (routes []answer, live []string, err error) {
-	for _, network := range slotNetworks {
+func (c *corePass) routed(ctx context.Context, slot domain.SlotID, sniffs bool, outbounds map[string]bool) (routes []answer, live []string, err error) {
+	inbounds := listeners(slot, sniffs)
+	for i, network := range slotNetworks {
 		for _, port := range routeSamples {
-			tag, ok, err := c.x.api.routeOf(ctx, inboundTag(slot, network.name), network.code, port)
+			tag, ok, err := c.x.api.routeOf(ctx, inbounds[i], network.code, port)
 			if err != nil {
 				return routes, nil, err
 			}
-			route := routeAnswer{slot: slot, tag: tag, matched: ok}
+			route := routeAnswer{route: domain.RouteKey{Slot: slot}, tag: tag, matched: ok}
 			c.hear(route)
 			routes = append(routes, route)
 			if !ok || !outbounds[tag] {
@@ -200,8 +267,9 @@ func (c *corePass) routed(ctx context.Context, slot domain.SlotID, outbounds map
 // called again with the same plan it changes nothing unless rewrite. Routing is
 // rewritten from the plan when rewrite says so, even where readback agrees with
 // the plan, and when a core with no serving slot reads back other rules.
-// Hot order follows the design: add outbounds, inbounds, and users; replace
-// routing; override and read back; then retire what nothing references. One step
+// Hot order follows the design: add outbounds, inbounds, and users; drop what
+// went down; replace routing; override and read back; cut over the TCP listeners
+// that must sniff or stop; then retire what nothing references. One step
 // failing stops only what depends on it, so an override lands whether or not the
 // routing rewrite did. It always returns the core as last read, its read failure
 // inside, so its caller judges the gates from what did land.
@@ -216,7 +284,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		}
 		return c.read(ctx, want), []string{"core stop"}, nil
 	}
-	config, err := render(want)
+	config, err := c.x.config(want)
 	if err != nil {
 		return obs, nil, err
 	}
@@ -224,7 +292,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		if obs.state.changing() {
 			return obs, nil, fmt.Errorf("core unit is %s", obs.state)
 		}
-		if err := writeAtomic(c.x.configPath, config); err != nil {
+		if err := writeAtomic(c.x.configPath, config.config); err != nil {
 			return obs, nil, err
 		}
 		if err := c.systemctl(ctx, "start"); err != nil {
@@ -245,8 +313,8 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 	if applyErr != nil || obs.readErr != nil {
 		return obs, steps, applyErr
 	}
-	if current, _ := os.ReadFile(c.x.configPath); !bytes.Equal(current, config) {
-		if err := writeAtomic(c.x.configPath, config); err != nil {
+	if !config.in(c.x.configPath) {
+		if err := writeAtomic(c.x.configPath, config.config); err != nil {
 			return obs, steps, err
 		}
 	}
@@ -298,9 +366,14 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	}
 
 	var inbounds []obj
-	listed := setOf(obs.inbounds)
+	listed, leaving := setOf(obs.inbounds), map[string]bool{}
+	for _, s := range want.Slots {
+		if other := tcpListener(s.ID, !s.sniffs()); listed[other] {
+			leaving[tcpListener(s.ID, s.sniffs())], leaving[other] = true, true // cutOver's.
+		}
+	}
 	for _, in := range renderInbounds(want) {
-		if !listed[in["tag"].(string)] {
+		if tag := in["tag"].(string); !listed[tag] && !leaving[tag] {
 			inbounds = append(inbounds, in)
 		}
 	}
@@ -328,8 +401,18 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		}
 	}
 
+	every := func(domain.Selection) bool { return true }
+	rewriting := rewrite || len(want.Slots) == 0 && !slices.Equal(slotRules(obs.rules), slotRules(want.rules()))
 	rewritten := true
-	if rewrite || len(want.Slots) == 0 && !slices.Equal(slotRules(obs.rules), slotRules(want.rules())) {
+	if rewriting {
+		// A rewrite can take as long as its call may. What went down is dropped before it, and not after.
+		for _, s := range want.Slots {
+			if _, ok := obs.Applied[s.ID]; ok {
+				continue
+			}
+			did, _ := c.point(ctx, s, domain.Selection.IsDownBlocked) // Tried again below, once every balancer is there.
+			steps = append(steps, did...)
+		}
 		if err := c.addConfig(ctx, everySlot, "adrules", obj{"routing": renderRouting(want)}); err != nil {
 			errs, rewritten = append(errs, err), false
 		} else {
@@ -344,19 +427,13 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	}
 
 	for _, s := range want.Slots {
-		if _, ok := obs.Applied[s.ID]; ok && len(steps) == 0 {
+		// A rewrite that failed may have landed, so it resets every override as one that answered does.
+		if _, ok := obs.Applied[s.ID]; ok && len(steps) == 0 && !rewriting {
 			continue
 		}
-		target := servedTag(s.Selection)
-		info, err := c.balancer(ctx, s)
-		if err == nil && info.Override != target {
-			if err = c.override(ctx, s, target); err == nil {
-				steps = append(steps, "core override "+balancerTag(s)+" -> "+target)
-			}
-		}
-		if err != nil {
-			errs = append(errs, err)
-		}
+		did, err := c.point(ctx, s, every)
+		steps = append(steps, did...)
+		errs = append(errs, err)
 	}
 	if !rewritten {
 		// Routing the core still holds can reference what this plan left behind.
@@ -376,14 +453,17 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			steps = append(steps, "core remove probe user "+e)
 		}
 	}
+	did, err = c.cutOver(ctx, want, obs, rewriting)
+	steps = append(steps, did...)
+	errs = append(errs, err)
 	keepIn := map[string]bool{probeTag: true}
 	for _, s := range want.Slots {
-		for _, t := range inboundTags(s.ID) {
+		for _, t := range listeners(s.ID, s.sniffs()) {
 			keepIn[t] = true
 		}
 	}
 	for _, t := range obs.inbounds {
-		if strings.HasPrefix(t, "s.") && !keepIn[t] {
+		if strings.HasPrefix(t, "s.") && !keepIn[t] && !leaving[t] {
 			if err := c.removeInbound(ctx, t); err != nil {
 				errs = append(errs, err)
 				continue
@@ -417,6 +497,54 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	return steps, errors.Join(errs...)
 }
 
+// point overrides each of s's routes that only says to what it serves, where its balancer names
+// anything else.
+func (c *corePass) point(ctx context.Context, s coreSlot, only func(domain.Selection) bool) ([]string, error) {
+	var steps []string
+	var errs []error
+	for _, r := range s.routes() {
+		if !only(r.selection) {
+			continue
+		}
+		target := servedTag(r.selection)
+		info, err := c.balancer(ctx, r.key)
+		if err == nil && info.Override != target {
+			if err = c.override(ctx, r.key, target); err == nil {
+				steps = append(steps, "core override "+balancerTag(r.key)+" -> "+target)
+			}
+		}
+		errs = append(errs, err)
+	}
+	return steps, errors.Join(errs...)
+}
+
+// cutOver replaces the TCP inbound of each slot that must begin to sniff or stop. The slot's rules come
+// first, and the old inbound goes before the new one comes: the two share the port, and a connection the
+// old one took would be matched by its address alone. landed says this pass's rewrite put every slot's
+// rules in place. Otherwise a slot waits until they read back as planned.
+func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservation, landed bool) ([]string, error) {
+	var steps []string
+	var errs []error
+	for _, s := range want.Slots {
+		old := tcpListener(s.ID, !s.sniffs())
+		if !slices.Contains(obs.inbounds, old) {
+			continue
+		}
+		if _, held := s.held(ownRules(s.ID, obs.rules), nil); !landed && !held {
+			continue
+		}
+		if err := c.removeInbound(ctx, old); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		steps = append(steps, "core remove inbound "+old)
+		did, err := c.addInbounds(ctx, []obj{slotInbound(s, "tcp")})
+		steps = append(steps, did...)
+		errs = append(errs, err)
+	}
+	return steps, errors.Join(errs...)
+}
+
 // probeRules adds the probe rules want has and the core lacks, and removes the ones it holds that want
 // doesn't, each by its tag, so nothing else in the routing moves. A plan's changes go in one call each
 // way. A stale rule goes first, since one of the same tag may be what replaces it.
@@ -430,10 +558,9 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 			leaving[r.RuleTag] = true
 		}
 	}
-	for _, r := range renderRouting(want)["rules"].([]obj) {
-		tag, _ := r["ruleTag"].(string)
-		outbound, _ := r["outboundTag"].(string)
-		if isProbeRule(tag) && (leaving[tag] || !held[routeRule{RuleTag: tag, Outbound: outbound}]) {
+	for _, r := range renderProbeRules(want) {
+		tag, outbound := r["ruleTag"].(string), r["outboundTag"].(string)
+		if leaving[tag] || !held[routeRule{RuleTag: tag, Outbound: outbound}] {
 			missing = append(missing, r)
 		}
 	}
@@ -590,6 +717,10 @@ func (c *corePass) systemctl(ctx context.Context, verb string) error {
 	return err
 }
 
+// rulesTimeout is what `xray api adrules` gives its call, in whole seconds: its own 3 s is too short for
+// a routing with large lists, and commandTimeout ends the process.
+const rulesTimeout = "-timeout=8"
+
 // addConfig runs the pinned binary's `xray api` for the calls that need Xray's
 // JSON-to-protobuf conversion. These run only when the plan changes.
 func (c *corePass) addConfig(ctx context.Context, scope wrote, command string, payload obj, flags ...string) error {
@@ -598,14 +729,18 @@ func (c *corePass) addConfig(ctx context.Context, scope wrote, command string, p
 		return err
 	}
 	c.hearWrite(scope)
-	args := slices.Concat([]string{"api", command}, flags, []string{"--server=" + apiAddr.String(), "stdin:"})
+	args := slices.Concat([]string{"api", command}, flags, []string{"--server=" + apiAddr.String()})
+	if command == "adrules" {
+		args = append(args, rulesTimeout)
+	}
+	args = append(args, "stdin:")
 	_, err = c.x.run(ctx, body, c.x.binary, args...)
 	return err
 }
 
-// override points s's balancer at target.
-func (c *corePass) override(ctx context.Context, s coreSlot, target string) error {
-	return c.send(ctx, slotScope(s.ID), routingService+"OverrideBalancerTarget", pbString(pbString(nil, 1, balancerTag(s)), 2, target))
+// override points a route's balancer at target.
+func (c *corePass) override(ctx context.Context, route domain.RouteKey, target string) error {
+	return c.send(ctx, slotScope(route.Slot), routingService+"OverrideBalancerTarget", pbString(pbString(nil, 1, balancerTag(route)), 2, target))
 }
 
 func (c *corePass) removeInbound(ctx context.Context, tag string) error {

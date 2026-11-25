@@ -1,0 +1,17 @@
+{
+  "id": "community",
+  "revision": 2,
+  "name": "community",
+  "origin": {
+    "kind": "manual"
+  },
+  "domainCount": 2,
+  "ipCount": 0,
+  "skipped": 0,
+  "usedBy": [
+    {
+      "slot": "split",
+      "rule": "r-community"
+    }
+  ]
+}

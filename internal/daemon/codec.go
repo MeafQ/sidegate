@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"sidegate/internal/domain"
@@ -354,27 +355,59 @@ func decodeSource(id domain.SourceID, data []byte) (domain.Source, error) {
 	return s, nil
 }
 
-// exitWire holds exactly one of a server, a group, a source, Direct or Block, as Exit does.
+// exitWire holds exactly one of a server, a group, a source, all servers, Direct or Block, as Exit does.
 type exitWire struct {
 	Server domain.LineageID `json:"server,omitempty"`
 	Group  domain.GroupID   `json:"group,omitempty"`
 	Source domain.SourceID  `json:"source,omitempty"`
+	All    bool             `json:"all,omitempty"`
 	Direct bool             `json:"direct,omitempty"`
 	Block  bool             `json:"block,omitempty"`
 }
 
+func exitToWire(e domain.Exit) exitWire {
+	w := exitWire{All: e.All(), Direct: e.Direct(), Block: e.Block()}
+	w.Server, _ = e.Server()
+	w.Group, _ = e.Group()
+	w.Source, _ = e.Source()
+	return w
+}
+
+// exit is the zero Exit, which no intent holds, when w holds none.
+func (w exitWire) exit() domain.Exit {
+	switch {
+	case w.Server != "":
+		return domain.ServerExit(w.Server)
+	case w.Group != "":
+		return domain.GroupExit(w.Group)
+	case w.Source != "":
+		return domain.SourceExit(w.Source)
+	case w.All:
+		return domain.AllExit()
+	case w.Direct:
+		return domain.DirectExit()
+	case w.Block:
+		return domain.BlockExit()
+	}
+	return domain.Exit{}
+}
+
+func encodeExit(e domain.Exit) ([]byte, error) { return json.Marshal(exitToWire(e)) }
+
+func decodeExit(data []byte) (domain.Exit, error) {
+	var w exitWire
+	err := json.Unmarshal(data, &w)
+	return w.exit(), err
+}
+
+// intentWire is a slot's name and default Exit. Its rules are rows of their own.
 type intentWire struct {
 	Name string   `json:"name"`
 	Exit exitWire `json:"exit"`
 }
 
 func encodeIntent(i domain.SlotIntent) ([]byte, error) {
-	e := i.Exit()
-	w := intentWire{Name: i.Name(), Exit: exitWire{Direct: e.Direct(), Block: e.Block()}}
-	w.Exit.Server, _ = e.Server()
-	w.Exit.Group, _ = e.Group()
-	w.Exit.Source, _ = e.Source()
-	return json.Marshal(w)
+	return json.Marshal(intentWire{Name: i.Name(), Exit: exitToWire(i.Exit())})
 }
 
 func decodeIntent(data []byte) (domain.SlotIntent, error) {
@@ -382,20 +415,75 @@ func decodeIntent(data []byte) (domain.SlotIntent, error) {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return domain.SlotIntent{}, err
 	}
-	var exit domain.Exit
-	switch e := w.Exit; {
-	case e.Server != "":
-		exit = domain.ServerExit(e.Server)
-	case e.Group != "":
-		exit = domain.GroupExit(e.Group)
-	case e.Source != "":
-		exit = domain.SourceExit(e.Source)
-	case e.Direct:
-		exit = domain.DirectExit()
-	case e.Block:
-		exit = domain.BlockExit()
+	return domain.NewIntent(w.Name, w.Exit.exit())
+}
+
+// ruleListWire holds exactly one of Remote or Manual, as RuleListOrigin does. A remote one's URL is a
+// secret, so only its ref is here.
+type ruleListWire struct {
+	Name   string                 `json:"name"`
+	Remote *domain.RuleListRemote `json:"remote,omitempty"`
+	Manual *domain.RuleListManual `json:"manual,omitempty"`
+}
+
+func encodeRuleList(l domain.RuleList) ([]byte, error) {
+	w := ruleListWire{Name: l.Name}
+	if r, ok := l.Origin.Remote(); ok {
+		w.Remote = &r
 	}
-	return domain.NewIntent(w.Name, exit)
+	if m, ok := l.Origin.Manual(); ok {
+		w.Manual = &m
+	}
+	return json.Marshal(w)
+}
+
+func decodeRuleList(id domain.RuleListID, revision domain.RuleListRevision, data []byte) (domain.RuleList, error) {
+	var w ruleListWire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return domain.RuleList{}, err
+	}
+	l := domain.RuleList{ID: id, Revision: revision, Name: w.Name}
+	switch {
+	case w.Remote != nil && w.Manual == nil:
+		l.Origin = domain.RemoteRuleList(*w.Remote)
+	case w.Manual != nil && w.Remote == nil:
+		l.Origin = domain.ManualRuleList(*w.Manual)
+	default:
+		return domain.RuleList{}, errors.New("a rule list is exactly one of remote or manual")
+	}
+	return l, nil
+}
+
+type listFetchWire struct {
+	ETag         string    `json:"etag,omitempty"`
+	LastModified string    `json:"lastModified,omitempty"`
+	CheckedAt    time.Time `json:"checkedAt,omitzero"`
+	UpdatedAt    time.Time `json:"updatedAt,omitzero"`
+	Failures     uint32    `json:"failures,omitempty"`
+	Failure      string    `json:"failure,omitempty"`
+	RetryAfter   time.Time `json:"retryAfter,omitzero"`
+	Skipped      int       `json:"skipped,omitempty"`
+}
+
+func encodeListFetch(f ruleListFetch) ([]byte, error) {
+	return json.Marshal(listFetchWire{f.ETag, f.LastModified, f.CheckedAt, f.UpdatedAt, f.Failures, f.Failure, f.RetryAfter, f.Skipped})
+}
+
+func decodeListFetch(data []byte) (ruleListFetch, error) {
+	var w listFetchWire
+	err := json.Unmarshal(data, &w)
+	return ruleListFetch{RuleListFetchState: domain.RuleListFetchState{ETag: w.ETag, LastModified: w.LastModified, CheckedAt: w.CheckedAt, UpdatedAt: w.UpdatedAt,
+		Failures: w.Failures, Failure: w.Failure, RetryAfter: w.RetryAfter}, Skipped: w.Skipped}, err
+}
+
+// lines stores a list's entries one a line, since no entry holds a line break.
+func lines(entries []string) []byte { return []byte(strings.Join(entries, "\n")) }
+
+func linesOf(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	return strings.Split(string(data), "\n")
 }
 
 type membersWire struct {
@@ -597,15 +685,44 @@ func handFromWire(boosted *preferenceWire, move *refWire) (handPick, error) {
 	return handPick{at: q}, nil
 }
 
+// carriesWire is what one route carries. The routing fields are a slot's, beside its default route's.
 type carriesWire struct {
-	Selection  selectionWire  `json:"selection"`
-	LastServed refWire        `json:"lastServed"`
-	Owes       domain.EventID `json:"owes,omitempty"`
-	Closed     domain.EventID `json:"closed,omitempty"`
+	Selection     selectionWire  `json:"selection"`
+	LastServed    refWire        `json:"lastServed"`
+	Owes          domain.EventID `json:"owes,omitempty"`
+	Closed        domain.EventID `json:"closed,omitempty"`
+	RoutingOp     domain.EventID `json:"routingOp,omitempty"`
+	RoutingClosed domain.EventID `json:"routingClosed,omitempty"`
+}
+
+func routeToWire(r routeState) carriesWire {
+	return carriesWire{Selection: selectionToWire(r.Selection), LastServed: refToWire(r.LastServed), Owes: r.Owes, Closed: r.Closed}
+}
+
+func (w carriesWire) route() (routeState, error) {
+	r := routeState{Owes: w.Owes, Closed: w.Closed}
+	var err error
+	if r.Selection, err = selectionFromWire(w.Selection); err != nil {
+		return r, err
+	}
+	r.LastServed, err = refFromWire(w.LastServed)
+	return r, err
+}
+
+func encodeRoute(r routeState) ([]byte, error) { return json.Marshal(routeToWire(r)) }
+
+func decodeRoute(data []byte) (routeState, error) {
+	var w carriesWire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return routeState{}, err
+	}
+	return w.route()
 }
 
 func encodeCarries(row slotRow) ([]byte, error) {
-	return json.Marshal(carriesWire{selectionToWire(row.Selection), refToWire(row.LastServed), row.Owes, row.Closed})
+	w := routeToWire(row.routeState)
+	w.RoutingOp, w.RoutingClosed = row.RoutingOp, row.RoutingClosed
+	return json.Marshal(w)
 }
 
 func decodeCarries(data []byte, row *slotRow) error {
@@ -613,12 +730,9 @@ func decodeCarries(data []byte, row *slotRow) error {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
-	row.Owes, row.Closed = w.Owes, w.Closed
+	row.RoutingOp, row.RoutingClosed = w.RoutingOp, w.RoutingClosed
 	var err error
-	if row.Selection, err = selectionFromWire(w.Selection); err != nil {
-		return err
-	}
-	row.LastServed, err = refFromWire(w.LastServed)
+	row.routeState, err = w.route()
 	return err
 }
 

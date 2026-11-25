@@ -88,7 +88,7 @@ func TestARefusedPatternSaysWhyInGosFewestWords(t *testing.T) {
 
 func TestASlotWithNoNameIsRefusedForThat(t *testing.T) {
 	_, server := newPageDaemon(t)
-	got := mutate(t, server.URL, http.MethodPut, "api/slots/s", "k1", map[string]string{"If-None-Match": "*"}, `{"name":" ","exit":{"kind":"direct"}}`)
+	got := mutate(t, server.URL, http.MethodPut, "api/slots/s", "k1", map[string]string{"If-None-Match": "*"}, `{"name":" ","exit":{"kind":"direct"},"rules":[]}`)
 	var refusal errorBody
 	json.Unmarshal([]byte(got.body), &refusal)
 	if got.status != http.StatusUnprocessableEntity || refusal.Reason != RefusedNoName {

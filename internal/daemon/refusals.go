@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 )
 
 // Reason names why the daemon refused, one name per cause, beside the message the CLI and the log
@@ -47,6 +48,18 @@ const (
 	RefusedRouted      Reason = "routed"
 	RefusedSourcesGone Reason = "sourcesGone"
 
+	// A slot's rules and the lists they match.
+	RefusedBuiltInEmpty   Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
+	RefusedRuleListGone   Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
+	RefusedRuleListEmpty  Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
+	RefusedDuplicateList  Reason = "duplicateRuleList" // Two rules of one slot on one list.
+	RefusedTooManyRules   Reason = "tooManyRules"
+	RefusedRulesTooLarge  Reason = "rulesTooLarge" // Every slot's rules together are more than the core takes.
+	RefusedTooManyEntries Reason = "tooManyEntries"
+	RefusedNoEntries      Reason = "noUsableEntries"
+	// A pasted line that is no entry. Its detail says which line and why.
+	RefusedBadEntry Reason = "badRuleEntry"
+
 	// A press of a server in a group or source, refused after its check passed.
 	RefusedOwnerIdle     Reason = "ownerIdle"     // No slot follows the group or source.
 	RefusedNotMember     Reason = "notMember"     // The server isn't one the group or source would use.
@@ -69,7 +82,7 @@ const (
 
 	// A field.
 	RefusedNoName         Reason = "nameMissing"
-	RefusedNameTaken      Reason = "nameTaken" // Another slot, or another UniFi network, has the slot's name.
+	RefusedNameTaken      Reason = "nameTaken" // Another slot, or another UniFi network, has the slot's name, or another rule list the list's.
 	RefusedNoURL          Reason = "urlMissing"
 	RefusedNoText         Reason = "textMissing"
 	RefusedNoRule         Reason = "ruleMissing" // A new group whose rule can hold no server.
@@ -112,7 +125,7 @@ func refuse(kind CommandKind, reason Reason, message string) error {
 }
 
 // errorBody is every error's JSON, with revision only on a stale write, detail only on a pattern
-// Go can't read, and diagnostics only on pasted text with no usable servers.
+// Go can't read and a pasted rule list's line, and diagnostics only on pasted text with no usable servers.
 type errorBody struct {
 	Kind        string          `json:"kind"`
 	Reason      Reason          `json:"reason"`
@@ -123,16 +136,37 @@ type errorBody struct {
 }
 
 // admission refuses what a domain constructor wouldn't admit from the page: a pattern Go can't read
-// names its cause, a slot with no name says so, and anything else is a request the page never makes.
+// names its cause, a slot with no name or with rules it can't take says so, and anything else is a request the page never makes.
 func admission(err error) *Answer {
 	var parse *syntax.Error
+	var refusal *CommandError
 	switch {
+	case errors.As(err, &refusal):
+		return refusal.answer()
 	case errors.As(err, &parse):
 		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedPattern, Message: sentence(err), Detail: patternCause(parse)})
 	case errors.Is(err, domain.ErrNoName):
 		return invalid(RefusedNoName, sentence(err))
+	case errors.Is(err, domain.ErrTooManyRules):
+		return invalid(RefusedTooManyRules, sentence(err))
+	case errors.Is(err, domain.ErrDuplicateRuleList):
+		return invalid(RefusedDuplicateList, sentence(err))
 	}
 	return invalid(RefusedMalformed, sentence(err))
+}
+
+// entriesRefused refuses pasted entries, naming the line that isn't one.
+func entriesRefused(err error) *Answer {
+	var line rulelist.LineError
+	switch {
+	case errors.As(err, &line):
+		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedBadEntry, Message: sentence(err), Detail: line.Error()})
+	case errors.Is(err, rulelist.ErrTooLarge):
+		return invalid(RefusedTooLarge, sentence(err))
+	case errors.Is(err, rulelist.ErrTooManyEntries):
+		return invalid(RefusedTooManyEntries, sentence(err))
+	}
+	return invalid(RefusedNoEntries, sentence(err))
 }
 
 // patternCause is Go's parse error in the fewest words that say it. A code with no shorter words

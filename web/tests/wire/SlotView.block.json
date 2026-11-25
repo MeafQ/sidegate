@@ -29,5 +29,6 @@
     "client": "deleted",
     "trouble": null
   },
-  "backups": []
+  "backups": [],
+  "rules": []
 }

@@ -8,44 +8,43 @@ import (
 	"sidegate/internal/domain"
 )
 
-// ownerOf names who decides for a slot: the group or source its Exit names, or else the slot itself.
-// A slot being deleted follows nobody.
-func ownerOf(row slotRow) (domain.Owner, bool) {
-	if row.Deleting {
-		return domain.Owner{}, false
+// owner names who decides for a route: the group, the source or All servers its Exit names, or else the
+// route itself.
+func (u exitUse) owner() domain.Owner {
+	if id, ok := u.Exit.Group(); ok {
+		return domain.GroupOwner(id)
 	}
-	exit := row.Slot.Intent.Exit()
-	if id, ok := exit.Group(); ok {
-		return domain.GroupOwner(id), true
+	if id, ok := u.Exit.Source(); ok {
+		return domain.SourceOwner(id)
 	}
-	if id, ok := exit.Source(); ok {
-		return domain.SourceOwner(id), true
+	if u.Exit.All() {
+		return domain.AllOwner()
 	}
-	return domain.SlotOwner(row.Slot.ID), true
+	if u.Rule != "" {
+		return domain.RuleOwner(u.Slot, u.Rule)
+	}
+	return domain.SlotOwner(u.Slot)
 }
 
+// following is one owner and every route that follows it, which all take its Exit.
 type following struct {
-	owner domain.Owner
-	slots []domain.SlotID
-	exit  domain.Exit
+	owner  domain.Owner
+	routes []domain.RouteKey
+	exit   domain.Exit
 }
 
-// followings lists every owner a slot follows, in key order. An owner nothing follows isn't here, so
+// followings lists every owner a route follows, in key order. An owner nothing follows isn't here, so
 // it neither decides nor campaigns.
 func followings(rows map[domain.SlotID]slotRow) []following {
 	byOwner := map[domain.Owner]*following{}
-	for _, id := range slices.Sorted(maps.Keys(rows)) {
-		row := rows[id]
-		o, live := ownerOf(row)
-		if !live {
-			continue
-		}
+	for _, use := range usesOf(rows) {
+		o := use.owner()
 		f, ok := byOwner[o]
 		if !ok {
-			f = &following{owner: o, exit: row.Slot.Intent.Exit()}
+			f = &following{owner: o, exit: use.Exit}
 			byOwner[o] = f
 		}
-		f.slots = append(f.slots, id)
+		f.routes = append(f.routes, use.route())
 	}
 	out := make([]following, 0, len(byOwner))
 	for _, f := range byOwner {
@@ -55,56 +54,84 @@ func followings(rows map[domain.SlotID]slotRow) []following {
 	return out
 }
 
-func (c *controller) memoryOf(row slotRow) policyMemory {
-	o, _ := ownerOf(row)
-	return c.state.owners[o]
+// slotsOf is the slots of routes, sorted and each once.
+func slotsOf(routes []domain.RouteKey) []domain.SlotID {
+	var slots []domain.SlotID
+	for _, r := range routes {
+		slots = append(slots, r.Slot)
+	}
+	slices.Sort(slots)
+	return slices.Compact(slots)
 }
 
-// rehome keeps owners in step with one slot's next row. The owner the slot now follows starts from it
-// when nothing else follows that owner yet: with the whole memory of the owner it left, when it was
-// that owner's last slot, or else with its selection and any deadline it was leaving by or move it
-// hasn't shown, so an edit never renews the one or drops the other. The owner it left goes with its last slot.
-func (c *controller) rehome(s *stage, before slotRow, existed bool, after slotRow) {
-	from, wasOwned := ownerOf(before)
-	wasOwned = wasOwned && existed
-	to, owned := ownerOf(after)
-	left := c.state.owners[from]
-	exitChanged := before.Slot.Intent.Exit() != after.Slot.Intent.Exit()
-	if wasOwned && owned && from == to {
-		if exitChanged {
-			c.stageOwner(s, to, left.choiceChanged(s.now))
+// routeOf is a stored route's state.
+func (s *durableState) routeOf(route domain.RouteKey) routeState {
+	return s.slots[route.Slot].route(route.Rule)
+}
+
+// rehome keeps owners in step with one slot's next row, all of its routes at once. An owner a route now
+// follows starts from the route when nothing follows that owner yet: with the whole memory of the owner
+// it left, when nothing follows that one any more, or else with its selection and any deadline it was
+// leaving by or move it hasn't shown, so an edit never renews the one or drops the other. An owner the
+// slot leaves goes with its last route.
+func (c *controller) rehome(s *stage, before, after slotRow, existed bool) {
+	was := map[domain.RouteKey]exitUse{}
+	if existed {
+		for _, use := range before.uses() {
+			was[use.route()] = use
 		}
-		return
 	}
 	rows := maps.Clone(c.state.slots)
 	rows[after.Slot.ID] = after
-	last := wasOwned && !slices.ContainsFunc(followings(rows), func(f following) bool { return f.owner == from })
-	if _, used := c.state.owners[to]; owned && !used && last {
-		c.stageOwner(s, to, left.choiceChanged(s.now))
-	} else if owned && !used {
-		c.stageOwner(s, to, c.newOwner(after, left))
+	followed := map[domain.Owner]bool{}
+	for _, f := range followings(rows) {
+		followed[f.owner] = true
 	}
-	if last {
-		if s.tx.Owners != nil {
-			delete(s.tx.Owners, from)
+	inherited := map[domain.Owner]bool{}
+	for _, use := range after.uses() {
+		old, had := was[use.route()]
+		from, to := old.owner(), use.owner()
+		left := policyMemory{}
+		if had {
+			left = c.state.owners[from]
+		}
+		_, stands := c.state.owners[to]
+		_, begun := s.tx.Owners[to]
+		switch {
+		case had && from == to:
+			if old.Exit != use.Exit {
+				c.stageOwner(s, to, left.choiceChanged(s.now))
+			}
+		case stands || begun:
+		case had && !followed[from] && !inherited[from]:
+			inherited[from] = true
+			c.stageOwner(s, to, left.choiceChanged(s.now))
+		default:
+			c.stageOwner(s, to, c.newOwner(after.route(use.Rule), left))
+		}
+	}
+	for _, use := range was {
+		from := use.owner()
+		if followed[from] || slices.Contains(s.tx.DeletedOwners, from) {
+			continue
 		}
 		s.tx.DeletedOwners = append(s.tx.DeletedOwners, from)
 		s.then(func() { delete(c.state.owners, from) })
 	}
 }
 
-// newOwner is an owner's memory as its first slot finds it, but for a deletion's closure, which is no
-// choice of any owner's. A slot on the selection of the owner it left takes that owner's LastServed
-// too, since a slot that lags behind a move another slot showed still reads the server before it.
+// newOwner is an owner's memory as its first route finds it, but for a deletion's closure, which is no
+// choice of any owner's. A route on the selection of the owner it left takes that owner's LastServed
+// too, since a route that lags behind a move another one showed still reads the server before it.
 // Each life of an owner gets its own range of campaign IDs, because a round's results outlive the
 // memory that asked for them.
-func (c *controller) newOwner(row slotRow, left policyMemory) policyMemory {
+func (c *controller) newOwner(route routeState, left policyMemory) policyMemory {
 	c.lives++
-	m := policyMemory{LastServed: row.LastServed, Campaigns: c.lives << 16}
-	if reason, down := row.Selection.Down(); !down || reason != domain.Deleting {
-		m.Selection = row.Selection
+	m := policyMemory{LastServed: route.LastServed, Campaigns: c.lives << 16}
+	if reason, down := route.Selection.Down(); !down || reason != domain.Deleting {
+		m.Selection = route.Selection
 	}
-	if left.Selection == row.Selection {
+	if left.Selection == route.Selection {
 		m.LeaveBy, m.Unshown, m.LastServed = left.LeaveBy, left.Unshown, left.LastServed
 	}
 	return m

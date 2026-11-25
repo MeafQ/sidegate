@@ -102,6 +102,23 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			r.c.state.slots["eu"] = row
 			delete(r.c.owned, "eu")
 		}, command: func() Command { return RecreateClient{ID: "eu"} }},
+		{name: "a new rule list", command: func() Command { return PutRuleList{ID: "pasted", Input: pastedList(t, "Pasted", "a.example")} }},
+		{name: "a new remote rule list", command: func() Command {
+			return PutRuleList{ID: "fetched", Input: RuleListInput{Name: "Fetched", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/a"), RefreshEvery: time.Hour}}}
+		}},
+		{name: "a rule list refreshed", command: func() Command { return RefreshRuleList{ID: "fetched"} }},
+		{name: "a slot split", command: func() Command {
+			intent, err := domain.NewIntentWithRules("Lab", domain.DirectExit(), []domain.SlotRule{on("pasted", domain.AllExit())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return PutSlot{ID: "lab", Expected: slot("lab").Slot.Version, Intent: intent}
+		}},
+		{name: "a press on All servers", command: func() Command { return PreferServer{Owner: domain.AllOwner(), Signal: pass("b")} }},
+		{name: "a rule list edited", command: func() Command {
+			return PutRuleList{ID: "pasted", Expected: 1, Input: pastedList(t, "Pasted", "b.example")}
+		}},
+		{name: "a rule list deleted", command: func() Command { return DeleteRuleList{ID: "fetched"} }},
 		{name: "a slot deleted", command: func() Command { return DeleteSlot{ID: "lab", Expected: slot("lab").Slot.Version} }},
 		{name: "a key UniFi accepted", command: func() Command {
 			return PutUniFiKey{Key: domain.NewSecret("the-key"), Syncer: &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}}

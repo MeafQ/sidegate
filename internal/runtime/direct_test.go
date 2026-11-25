@@ -41,12 +41,15 @@ func TestTheCoreSendsADirectSlotToTheWAN(t *testing.T) {
 	}
 }
 
-func TestDirectIsPartOfWhatARewriteWrites(t *testing.T) {
+func TestAFlipIsANewPlanAndNoNewRules(t *testing.T) {
 	server := testRef("srvA")
 	on := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Serving(server)}}}
 	off := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Direct()}}}
-	if routingKey(on) == routingKey(off) {
+	if fullKey(on) == fullKey(off) {
 		t.Fatal("a flip must read as a new plan, or the pass that sees it closes the gate")
+	}
+	if rulesKey(on) != rulesKey(off) {
+		t.Fatal("a flip owes a rewrite, though an override alone moves it")
 	}
 }
 
@@ -75,9 +78,9 @@ func TestAFlipKeepsTheGateUntilThePassHasRepairedIt(t *testing.T) {
 	selected := testRef("srvA")
 	slot := domain.Slot{ID: "slot1", Allocation: domain.Allocation{Ordinal: 1, TPROXYPort: 12341}}
 	onTag := func(target SlotTarget, tag string, routine, passed bool) gate {
-		core := coreObservation{Serving: map[domain.SlotID][]string{"slot1": {tag}}}
+		core := coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {tag}}}
 		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, plumbed: true, settled: true, routine: routine, passed: passed,
-			onInstalled: onInstalled(target, core, backoffStart)}
+			onInstalled: onInstalled(target, core, backoffStart, false)}
 	}
 	direct := SlotTarget{Slot: slot, Selection: domain.Direct()}
 	vpn := SlotTarget{Slot: slot, Selection: domain.Serving(selected)}

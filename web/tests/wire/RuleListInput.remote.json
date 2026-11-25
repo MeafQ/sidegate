@@ -1,0 +1,9 @@
+{
+  "name": "L",
+  "origin": {
+    "kind": "remote",
+    "url": "https://lists.example/a",
+    "refreshEverySeconds": 21600,
+    "paused": false
+  }
+}

@@ -82,17 +82,25 @@ func exitDTO(e domain.Exit) ExitDTO {
 // admit takes the arm Kind names, and refuses one carrying another arm's field.
 func (dto ExitDTO) admit() (domain.Exit, error) {
 	exit := map[string]domain.Exit{"server": domain.ServerExit(dto.Server), "group": domain.GroupExit(dto.Group), "source": domain.SourceExit(dto.Source),
-		"direct": domain.DirectExit(), "block": domain.BlockExit()}[dto.Kind]
+		"all": domain.AllExit(), "direct": domain.DirectExit(), "block": domain.BlockExit()}[dto.Kind]
 	if exitDTO(exit) != dto {
-		return domain.Exit{}, errors.New("an Exit is one server, group or source, Direct or Block")
+		return domain.Exit{}, errors.New("an Exit is one server, group or source, all servers, Direct or Block")
 	}
 	return exit, nil
 }
 
-// SlotInputDTO is schema.ts's SlotInput.
+// SlotInputDTO is schema.ts's SlotInput. Rules is required: [] is none.
 type SlotInputDTO struct {
-	Name string  `json:"name"`
-	Exit ExitDTO `json:"exit"`
+	Name  string             `json:"name"`
+	Exit  ExitDTO            `json:"exit"`
+	Rules []SlotRuleInputDTO `json:"rules"`
+}
+
+// SlotRuleInputDTO is schema.ts's SlotRuleInput. A new rule leaves its id to the daemon.
+type SlotRuleInputDTO struct {
+	ID   domain.RuleID     `json:"id,omitempty"`
+	List domain.RuleListID `json:"list"`
+	Exit ExitDTO           `json:"exit"`
 }
 
 func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
@@ -100,19 +108,32 @@ func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
 	if err != nil {
 		return domain.SlotIntent{}, err
 	}
-	return domain.NewIntent(dto.Name, exit)
+	var rules []domain.SlotRule
+	for _, r := range dto.Rules {
+		rule := domain.SlotRule{ID: r.ID, List: r.List}
+		if rule.ID == "" {
+			rule.ID = newRuleID()
+		} else if err := validateID(string(rule.ID), "rule"); err != nil {
+			return domain.SlotIntent{}, err
+		}
+		if rule.Exit, err = r.Exit.admit(); err != nil {
+			return domain.SlotIntent{}, err
+		}
+		rules = append(rules, rule)
+	}
+	return domain.NewIntentWithRules(dto.Name, exit, rules)
 }
 
-// slotState is the one place a slot's status word and down reason are computed. A slot on a server,
-// group or source that nothing serves yet, because none of its servers is ready, is checking while
+// routeState is the one place a route's status word and down reason are computed. A route on a server,
+// group, source or All servers that nothing serves yet, because none of its servers is ready, is checking while
 // one of them hasn't answered a check or one is ready and the election hasn't taken it. It fails with
 // no usable server once every one has answered and none is ready, and an empty pool says why it is
-// empty. The write that takes a slot off Direct or Block answers before policy closes it, so that
+// empty. The write that takes a route off Direct or Block answers before policy closes it, so that
 // selection reads as the closure it is about to be. A slot made over a deletion carries the deletion's
 // closure until policy decides for it, so that closure is no decision either.
-func (e *evaluation) slotState(intent domain.SlotIntent, s domain.Selection) (string, *string) {
+func (e *evaluation) routeState(exit domain.Exit, s domain.Selection) (string, *string) {
 	reason, down := s.Down()
-	switch exit := intent.Exit(); {
+	switch {
 	case exit.Direct():
 		return "direct", nil
 	case exit.Block():
@@ -255,27 +276,115 @@ type SlotView struct {
 	Runtime       SlotReportDTO         `json:"runtime"`
 	Unifi         SlotUnifi             `json:"unifi"`
 	Backups       []domain.LineageID    `json:"backups"`
+	Rules         []SlotRuleView        `json:"rules"`
 }
 
-// appliedOn is the server the slot's box draws as applied, at any revision of it: the server it draws
-// while the slot serves, its move no longer pending, and that server is the one it is on. Every other
+// SlotRuleView is schema.ts's SlotRuleView: one rule as its slot's default route is in SlotView.
+// ListPending says the core still holds the list as it was before its last change.
+type SlotRuleView struct {
+	ID            domain.RuleID     `json:"id"`
+	List          domain.RuleListID `json:"list"`
+	Exit          ExitDTO           `json:"exit"`
+	Status        string            `json:"status"`
+	DownReason    *string           `json:"downReason"`
+	Server        *domain.LineageID `json:"server"`
+	AppliedServer *domain.LineageID `json:"appliedServer"`
+	Applied       SelectionDTO      `json:"applied"`
+	LeavingBy     *time.Time        `json:"leavingBy"`
+	Pending       bool              `json:"pending"`
+	ListPending   bool              `json:"listPending"`
+}
+
+// drawnRoute is what the page reads of one route to draw where it is.
+type drawnRoute struct {
+	status          string
+	pending         bool
+	server, applied *domain.LineageID
+	phase           string
+}
+
+func (v SlotView) drawn() drawnRoute {
+	return drawnRoute{v.Status, v.Pending, v.Server, v.AppliedServer, v.Runtime.Phase}
+}
+
+// routeApplied is appliedOn of one of the slot's routes, its default under "".
+func (v SlotView) routeApplied(rule domain.RuleID) (domain.LineageID, bool) {
+	if rule == "" {
+		return v.appliedOn()
+	}
+	for _, r := range v.Rules {
+		if r.ID == rule {
+			return drawnRoute{r.Status, r.Pending, r.Server, r.AppliedServer, v.Runtime.Phase}.appliedOn()
+		}
+	}
+	return "", false
+}
+
+func (v SlotView) appliedOn() (domain.LineageID, bool) { return v.drawn().appliedOn() }
+
+func (v SlotView) drawnServer() *domain.LineageID { return v.drawn().on() }
+
+// appliedOn is the server the route's box draws as applied, at any revision of it: the server it draws
+// while the route serves, its move no longer pending, and that server is the one it is on. Every other
 // state the box draws as Switching to, Checking or its trouble. slots.ts's appliedOn is the same.
-func (v SlotView) appliedOn() (domain.LineageID, bool) {
-	drawn := v.drawnServer()
-	if v.Status != "serving" || v.Pending || drawn == nil || v.Server == nil || *drawn != *v.Server {
+func (r drawnRoute) appliedOn() (domain.LineageID, bool) {
+	drawn := r.on()
+	if r.status != "serving" || r.pending || drawn == nil || r.server == nil || *drawn != *r.server {
 		return "", false
 	}
 	return *drawn, true
 }
 
-// drawnServer is the server the slot's box draws it on: the one the runtime reports, or, after a pass
+// on is the server the route's box draws it on: the one the runtime reports, or, after a pass
 // that could vouch for no server and with no move pending, the one the daemon has it on, which its last
 // landing showed. slots.ts's drawnServer is the same.
-func (v SlotView) drawnServer() *domain.LineageID {
-	if v.AppliedServer == nil && v.Runtime.Phase == phaseNames[gateway.Unknown] && !v.Pending {
-		return v.Server
+func (r drawnRoute) on() *domain.LineageID {
+	if r.applied == nil && r.phase == phaseNames[gateway.Unknown] && !r.pending {
+		return r.server
 	}
-	return v.AppliedServer
+	return r.applied
+}
+
+// UsageRef is schema.ts's UsageRef: one route that uses something, with a null rule its slot's default.
+type UsageRef struct {
+	Slot domain.SlotID  `json:"slot"`
+	Rule *domain.RuleID `json:"rule"`
+}
+
+func usageRefs(routes []domain.RouteKey) []UsageRef {
+	refs := make([]UsageRef, 0, len(routes))
+	for _, route := range routes {
+		ref := UsageRef{Slot: route.Slot}
+		if route.Rule != "" {
+			ref.Rule = ptrTo(route.Rule)
+		}
+		refs = append(refs, ref)
+	}
+	return refs
+}
+
+// BuiltInExitView is schema.ts's BuiltInExitView: an Exit the product defines.
+type BuiltInExitView struct {
+	ID          domain.BuiltInID   `json:"id"`
+	Name        string             `json:"name"`
+	Resolved    []domain.LineageID `json:"resolved"`
+	FirstChoice *domain.LineageID  `json:"firstChoice"`
+	Order       []domain.LineageID `json:"order"`
+	Preferred   *PreferredDTO      `json:"preferred"`
+	Moves7d     int                `json:"moves7d"`
+}
+
+func allView(w world, f ownerFacts) BuiltInExitView {
+	return BuiltInExitView{ID: domain.BuiltInAll, Name: "All servers", Resolved: lineageIDs(w.all.members), FirstChoice: f.FirstChoice,
+		Order: append([]domain.LineageID{}, f.Order...), Preferred: f.Preferred, Moves7d: f.Moves7d}
+}
+
+func lineageIDs(lineages []domain.Lineage) []domain.LineageID {
+	ids := make([]domain.LineageID, 0, len(lineages))
+	for _, l := range lineages {
+		ids = append(ids, l.ID)
+	}
+	return ids
 }
 
 // AmongDTO is schema.ts's among: is any of these, or with not none of them.
@@ -385,7 +494,7 @@ type GroupView struct {
 	Members     MembersDTO           `json:"members"`
 	Ticked      []domain.LineageID   `json:"ticked"`
 	Resolved    []domain.LineageID   `json:"resolved"`
-	UsedBy      []domain.SlotID      `json:"usedBy"`
+	UsedBy      []UsageRef           `json:"usedBy"`
 	Moves7d     int                  `json:"moves7d"`
 	FirstChoice *domain.LineageID    `json:"firstChoice"`
 	Order       []domain.LineageID   `json:"order"`
@@ -409,12 +518,8 @@ type ownerFacts struct {
 
 func groupView(g domain.Group, w world, f ownerFacts) GroupView {
 	view := GroupView{ID: g.ID, Revision: g.Revision, Name: g.Name, Members: membersDTO(g.Members), Ticked: append([]domain.LineageID{}, g.Ticked...),
-		Resolved: []domain.LineageID{}, UsedBy: []domain.SlotID{}, Moves7d: f.Moves7d, FirstChoice: f.FirstChoice,
+		Resolved: lineageIDs(w.members[g.ID]), UsedBy: usageRefs(w.usedBy(g.ID)), Moves7d: f.Moves7d, FirstChoice: f.FirstChoice,
 		Order: append([]domain.LineageID{}, f.Order...), Preferred: f.Preferred}
-	for _, l := range w.members[g.ID] {
-		view.Resolved = append(view.Resolved, l.ID)
-	}
-	view.UsedBy = append(view.UsedBy, w.usedBy(g.ID)...)
 	return view
 }
 
@@ -438,7 +543,7 @@ type ProviderDTO struct {
 	Quota                   QuotaDTO `json:"quota"`
 }
 
-// FetchDTO is the display-safe part of a source's fetch state.
+// FetchDTO is the display-safe part of a source's or rule list's fetch state.
 type FetchDTO struct {
 	CheckedAt   *time.Time             `json:"checkedAt"`
 	UpdatedAt   *time.Time             `json:"updatedAt"`
@@ -538,7 +643,8 @@ type SourceView struct {
 	Feed        *FeedDTO              `json:"feed"` // Null until a document is read.
 	Stored      int                   `json:"stored"`
 	Missing     int                   `json:"missing"`
-	UsedBy      []domain.SlotID       `json:"usedBy"`  // Every slot a delete of the source is refused for.
+	Resolved    []domain.LineageID    `json:"resolved"`
+	UsedBy      []UsageRef            `json:"usedBy"`  // Every route a delete of the source is refused for.
 	Removes     []domain.GroupID      `json:"removes"` // The groups a delete of the source removes with it.
 	Diagnostics []DiagnosticDTO       `json:"diagnostics"`
 	AddedAt     *time.Time            `json:"addedAt"` // Null for a source stored before state.db kept it.
@@ -551,6 +657,8 @@ type View struct {
 	Slots        []SlotView            `json:"slots"`
 	Sources      []SourceView          `json:"sources"`
 	Groups       []GroupView           `json:"groups"`
+	RuleLists    []RuleListView        `json:"ruleLists"`
+	BuiltIns     []BuiltInExitView     `json:"builtIns"`
 	WAN          string                `json:"wan"`
 	VPNClients   VpnClients            `json:"vpnClients"`
 	Core         CoreView              `json:"core"`
@@ -637,12 +745,15 @@ var reasonNames = map[domain.Reason]string{
 	domain.Recovery: "recovery", domain.UDPMove: "udpMove", domain.PreferredMove: "preferred",
 }
 
-// OwnerDTO is who moved: a slot on its own, or a group or source with every slot on it.
+// OwnerDTO is who moved: a slot's default route or one of its rules on its own, or a group, a source or
+// a built-in Exit with every route on it.
 type OwnerDTO struct {
-	Kind   string          `json:"kind"`
-	Slot   domain.SlotID   `json:"slot,omitempty"`
-	Group  domain.GroupID  `json:"group,omitempty"`
-	Source domain.SourceID `json:"source,omitempty"`
+	Kind    string           `json:"kind"`
+	Slot    domain.SlotID    `json:"slot,omitempty"`
+	Rule    domain.RuleID    `json:"rule,omitempty"`
+	Group   domain.GroupID   `json:"group,omitempty"`
+	Source  domain.SourceID  `json:"source,omitempty"`
+	BuiltIn domain.BuiltInID `json:"builtin,omitempty"`
 }
 
 func ownerDTO(o domain.Owner) OwnerDTO {
@@ -651,6 +762,12 @@ func ownerDTO(o domain.Owner) OwnerDTO {
 	}
 	if id, ok := o.Source(); ok {
 		return OwnerDTO{Kind: "source", Source: id}
+	}
+	if o.All() {
+		return OwnerDTO{Kind: "builtin", BuiltIn: domain.BuiltInAll}
+	}
+	if route, ok := o.Rule(); ok {
+		return OwnerDTO{Kind: "rule", Slot: route.Slot, Rule: route.Rule}
 	}
 	id, _ := o.Slot()
 	return OwnerDTO{Kind: "slot", Slot: id}
@@ -1161,9 +1278,10 @@ func sourceView(source domain.Source, name string, fs catalogue.FetchState, w wo
 	c := w.catalogue
 	view := SourceView{ID: source.ID, Revision: source.Revision, Name: name, NameSet: source.Name != "",
 		FirstChoice: f.FirstChoice, Order: append([]domain.LineageID{}, f.Order...), Preferred: f.Preferred, Moves7d: f.Moves7d,
-		Origin: OriginDTO{Kind: "manual"}, Feed: feedDTO(source.Feed), Diagnostics: []DiagnosticDTO{}, UsedBy: []domain.SlotID{}, Removes: []domain.GroupID{}}
+		Origin: OriginDTO{Kind: "manual"}, Feed: feedDTO(source.Feed), Diagnostics: []DiagnosticDTO{}, Removes: []domain.GroupID{},
+		Resolved: lineageIDs(w.Pool(domain.SourceExit(source.ID)).members)}
 	deletion := w.sourceDeletion(source.ID)
-	view.UsedBy = append(view.UsedBy, deletion.usedBy...)
+	view.UsedBy = usageRefs(deletion.usedBy)
 	view.Removes = append(view.Removes, slices.Sorted(maps.Keys(deletion.removed))...)
 	if remote, ok := source.Origin.Remote(); ok {
 		view.Origin = OriginDTO{Kind: "remote", RemoteOriginDTO: remoteOriginDTO(remote, fs, due)}
@@ -1199,7 +1317,7 @@ func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Tim
 		UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
 		Provider: ProviderDTO{Title: meta.Title, Announcement: meta.Announcement, SupportURL: meta.SupportURL, ProfileURL: meta.ProfileURL,
 			Quota: QuotaDTO{Upload: meta.Quota.Upload, Download: meta.Quota.Download, Limit: meta.Quota.Limit, Expires: meta.Quota.Expires, Refills: meta.Quota.Refills}},
-		Fetch: FetchDTO{Failures: status.Failures},
+		Fetch: fetchDTO(status.CheckedAt, status.UpdatedAt, status.Failures, status.FailureCode),
 	}
 	if meta.SuggestedRefresh > 0 {
 		s := meta.SuggestedRefresh.Seconds()
@@ -1209,19 +1327,21 @@ func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Tim
 		at := meta.Quota.ObservedAt
 		view.Provider.Quota.ObservedAt = &at
 	}
-	if !status.CheckedAt.IsZero() {
-		at := status.CheckedAt
-		view.Fetch.CheckedAt = &at
-	}
-	if !status.UpdatedAt.IsZero() {
-		at := status.UpdatedAt
-		view.Fetch.UpdatedAt = &at
-	}
-	if status.FailureCode != "" {
-		code := status.FailureCode
-		view.Fetch.FailureCode = &code
-	}
 	return view
+}
+
+func fetchDTO(checked, updated time.Time, failures uint32, failure catalogue.FailureCode) FetchDTO {
+	out := FetchDTO{Failures: failures}
+	if !checked.IsZero() {
+		out.CheckedAt = &checked
+	}
+	if !updated.IsZero() {
+		out.UpdatedAt = &updated
+	}
+	if failure != "" {
+		out.FailureCode = &failure
+	}
+	return out
 }
 
 func (e *CommandError) Error() string { return fmt.Sprintf("%s: %s", e.Kind, e.Message) }

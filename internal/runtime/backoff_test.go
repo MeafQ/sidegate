@@ -11,14 +11,17 @@ import (
 
 var backoffStart = time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
 
-// routingOf names the routing of slot1 on server, beside a slot2 on each of others.
-func routingOf(t *testing.T, server string, others ...string) string {
+// routingOf names the rules of slot1 with list, beside a slot2 with each of others.
+func routingOf(t *testing.T, list string, others ...string) string {
 	t.Helper()
-	cp := corePlan{Slots: []coreSlot{{ID: "slot1", Selection: domain.Serving(testRef(server))}}}
-	for _, o := range others {
-		cp.Slots = append(cp.Slots, coreSlot{ID: "slot2", Selection: domain.Serving(testRef(o))})
+	slot := func(id domain.SlotID, list string) coreSlot {
+		return coreSlot{ID: id, Rules: []coreRule{{ID: "r1", Digest: list, Domains: []string{"domain:example.com"}}}}
 	}
-	return routingKey(cp)
+	cp := corePlan{Slots: []coreSlot{slot("slot1", list)}}
+	for _, o := range others {
+		cp.Slots = append(cp.Slots, slot("slot2", o))
+	}
+	return rulesKey(cp)
 }
 
 func dueNow(b backoffs, now time.Time) bool {
@@ -27,7 +30,7 @@ func dueNow(b backoffs, now time.Time) bool {
 }
 
 func TestAFlappingCheckIsRewrittenAboutOnceAMinute(t *testing.T) {
-	routing := routingOf(t, "srvA")
+	routing := routingOf(t, "listA")
 	b := backoffs{}
 	rewrites := 0
 	for now := backoffStart; now.Before(backoffStart.Add(time.Hour)); now = now.Add(10 * time.Second) {
@@ -53,8 +56,8 @@ func failRepeatedly(b backoffs, routing string, now time.Time) {
 	}
 }
 
-func TestBackoffStartsOverOnASwitchOrAfterACalmMinute(t *testing.T) {
-	a, c := routingOf(t, "srvA"), routingOf(t, "srvB")
+func TestBackoffStartsOverOnNewRulesOrAfterACalmMinute(t *testing.T) {
+	a, c := routingOf(t, "listA"), routingOf(t, "listB")
 	now := backoffStart
 	b := backoffs{}
 	failRepeatedly(b, a, now)
@@ -62,7 +65,7 @@ func TestBackoffStartsOverOnASwitchOrAfterACalmMinute(t *testing.T) {
 		t.Fatal("a fifth failed check in a row was rewritten a second later")
 	}
 	if b.observe("slot1", c, "core", checkFailed, now.Add(time.Second)); !dueNow(b, now.Add(time.Second)) {
-		t.Error("a switch waited out the old selection's backoff")
+		t.Error("new rules waited out the old ones' backoff")
 	}
 
 	b = backoffs{}
@@ -85,30 +88,30 @@ func TestAPlanThatChangesOnlyTheRulesIsNeverHeld(t *testing.T) {
 	now := backoffStart
 	b := backoffs{}
 	for i := range 20 {
-		b.observe("slot1", routingOf(t, "srvA", fmt.Sprintf("srv%d", i)), "core", checkFailed, now)
+		b.observe("slot1", routingOf(t, "listA", fmt.Sprintf("list%d", i)), "core", checkFailed, now)
 		if !dueNow(b, now) {
 			t.Fatalf("plan %d, 3 s after the last, had its rewrite held", i)
 		}
 		b.rewritten("slot1", "core")
-		b.observe("slot1", routingOf(t, "srvA", fmt.Sprintf("srv%d", i)), "core", checkPassed, now.Add(10*time.Millisecond))
+		b.observe("slot1", routingOf(t, "listA", fmt.Sprintf("list%d", i)), "core", checkPassed, now.Add(10*time.Millisecond))
 		now = now.Add(3 * time.Second)
 	}
 }
 
 func TestAPlanChangeOwesARewriteEvenWhenTheCheckPasses(t *testing.T) {
 	b := backoffs{}
-	b.observe("slot1", routingOf(t, "srvA"), "core", checkPassed, backoffStart)
+	b.observe("slot1", routingOf(t, "listA"), "core", checkPassed, backoffStart)
 	if owed, _ := b.due("slot1", backoffStart); owed {
 		t.Fatal("a slot adopted passing its check owes a rewrite")
 	}
-	b.observe("slot1", routingOf(t, "srvA", "srvB"), "core", checkPassed, backoffStart)
+	b.observe("slot1", routingOf(t, "listA", "listB"), "core", checkPassed, backoffStart)
 	if !dueNow(b, backoffStart) {
 		t.Error("what a rewrite would write changed, and none is owed")
 	}
 }
 
 func TestOnlyARewriteThatLandedAndThenFailedSpendsTheBackoff(t *testing.T) {
-	routing := routingOf(t, "srvA")
+	routing := routingOf(t, "listA")
 	b := backoffs{}
 	for at := backoffStart; at.Before(backoffStart.Add(time.Hour)); at = at.Add(10 * time.Second) {
 		if b.observe("slot1", routing, "", checkFailed, at); !dueNow(b, at) {
@@ -137,7 +140,7 @@ func TestOnlyARewriteThatLandedAndThenFailedSpendsTheBackoff(t *testing.T) {
 
 func TestReorderingDisjointSlotsKeepsAnActiveHold(t *testing.T) {
 	cp := labCorePlan(t)
-	routing := routingKey(cp)
+	routing := rulesKey(cp)
 	b := backoffs{}
 	now := backoffStart
 	for range 7 {
@@ -146,7 +149,7 @@ func TestReorderingDisjointSlotsKeepsAnActiveHold(t *testing.T) {
 	}
 	at := now.Add(-59 * time.Second)
 	slices.Reverse(cp.Slots)
-	if b.observe("slot1", routingKey(cp), "core", checkFailed, at); dueNow(b, at) {
+	if b.observe("slot1", rulesKey(cp), "core", checkFailed, at); dueNow(b, at) {
 		t.Errorf("slot order alone released a hold with 59 s left, after %d failed checks", b["slot1"].fails)
 	}
 }
@@ -159,7 +162,7 @@ func landAndFail(b backoffs, routing string, now time.Time) {
 }
 
 func TestAClosedGateOwesOneRewriteAndSpendsNothing(t *testing.T) {
-	routing := routingOf(t, "srvA")
+	routing := routingOf(t, "listA")
 	b := backoffs{}
 	b.observe("slot1", routing, "core", checkPassed, backoffStart)
 	b.gated("slot1", true)

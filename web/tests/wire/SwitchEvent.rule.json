@@ -1,0 +1,23 @@
+{
+  "id": "e7",
+  "owner": {
+    "kind": "rule",
+    "slot": "split",
+    "rule": "r-ads"
+  },
+  "slots": [
+    "split"
+  ],
+  "intent": 2,
+  "from": {
+    "kind": "up",
+    "server": "a"
+  },
+  "to": {
+    "kind": "block"
+  },
+  "reason": "exitChanged",
+  "evidence": [],
+  "requestedAt": "2026-11-04T12:00:00Z",
+  "appliedAt": null
+}

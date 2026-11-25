@@ -521,7 +521,7 @@ func TestAStoppedCoreClaimsNothing(t *testing.T) {
 			r.healthy(p)
 			r.write("unit", unit)
 			report, _ := r.pass(p)
-			if one := r.slot(report, "slot1"); one.Applied != (domain.Selection{}) || r.up("pxa1") || r.w.gates.vouches("slot1") != unclaimed {
+			if one := r.slot(report, "slot1"); one.Applied != (domain.Selection{}) || r.up("pxa1") || len(r.w.gates.vouches("slot1").routes) > 0 {
 				t.Errorf("slot1 reports %v on %v, up %t", one.Phase, one.Applied, r.up("pxa1"))
 			}
 		})
@@ -569,7 +569,7 @@ func TestARoutineRuleChangeKeepsAnOverdueMoveUp(t *testing.T) {
 	third := testRef("third")
 	r.servers[third] = testServer(t, vlessHop(t, "root", "198.51.100.3", ""))
 	r.write("rules", "b.slot1\n")
-	r.setInbounds(slices.Concat(inboundTags("slot1"), []string{probeTag})...)
+	r.setInbounds(slices.Concat(listeners("slot1", false), []string{probeTag})...)
 	r.write("sys/pxa2/flags", "0x1002\n")
 	move := until(800 * time.Millisecond)
 	p := r.plan(1, move, Passage{}, onSrv, domain.Serving(third))
@@ -584,7 +584,7 @@ func TestARoutineRuleChangeKeepsAnOverdueMoveUp(t *testing.T) {
 	r.writes = nil
 	r.mu.Unlock()
 	report, _ := r.pass(p)
-	if one := r.slot(report, "slot1"); one.Phase != Ready || slices.Contains(r.flagWrites(), "pxa1 down") || r.w.gates.vouches("slot1") != onSrv {
+	if one := r.slot(report, "slot1"); one.Phase != Ready || slices.Contains(r.flagWrites(), "pxa1 down") || r.w.gates.vouches("slot1").routes[""] != onSrv {
 		t.Errorf("slot1 reports %v, writes %v, vouched %v", one.Phase, r.flagWrites(), r.w.gates.vouches("slot1"))
 	}
 }
@@ -606,7 +606,7 @@ func TestAnAnswerAgainstTheVouchedSelectionEndsTheRide(t *testing.T) {
 			if listed {
 				r.setOutbounds(testRef("srv"), testRef("next"))
 			}
-			r.w.gates.publish(claims{of: map[domain.SlotID]domain.Selection{"slot1": next, "slot2": onSrv},
+			r.w.gates.publish(claims{of: map[domain.SlotID]slotShown{"slot1": shownOn(next), "slot2": shownOn(onSrv)},
 				vouched: map[domain.SlotID]bool{"slot1": true, "slot2": true}, epoch: "e1"})
 			r.mu.Lock()
 			r.writes = nil

@@ -21,12 +21,12 @@ type gates struct {
 }
 
 // claims is what the gates trust across passes. of is what the last good read after repair showed
-// each slot applied on, which intake trusts. vouched is the part of of the unread gate may ride past a
-// deadline: a slot leaves it at any write to it and at any answer that rules out its Selection in of,
-// and comes back on a good full read that shows it on that Selection. epoch is the start the
-// publishing read named.
+// each slot applied on, every route of it and the rules that lead to them, which intake trusts. vouched
+// is the part of of the unread gate may ride past a deadline: a slot leaves it at any write to it and at
+// any answer that rules out what of holds for it, and comes back on a good full read that shows just
+// that. epoch is the start the publishing read named.
 type claims struct {
-	of      map[domain.SlotID]domain.Selection
+	of      map[domain.SlotID]slotShown
 	vouched map[domain.SlotID]bool
 	epoch   domain.CoreEpoch
 }
@@ -80,8 +80,8 @@ func (g *gates) publish(c claims) {
 // hear is the cross-pass half of the one transition. A failed add drops its slot, and a start other
 // than the claims', or no running core, drops every claim: each closes at once what the plan then
 // forbids, since a deadline may already have been spent while the claim stood. A write or an answer
-// against a slot's Selection ends its unread ride, and a good read on the claims' start that shows it
-// there brings the ride back.
+// against any route of a slot ends its unread ride, and a good read on the claims' start that shows it
+// as claimed brings the ride back.
 func (g *gates) hear(e event) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -98,8 +98,8 @@ func (g *gates) hear(e event) {
 		if g.restart(e.obs.Epoch) {
 			return
 		}
-		for id, sel := range g.claims.of {
-			if e.obs.Applied[id] == sel {
+		for id, held := range g.claims.of {
+			if shown, ok := e.obs.Applied[id]; ok && shown.equal(held) {
 				g.claims.vouched[id] = true
 			}
 		}
@@ -117,16 +117,16 @@ func (g *gates) restart(epoch domain.CoreEpoch) bool {
 		return false
 	}
 	held := len(g.claims.of) > 0
-	g.claims = claims{of: map[domain.SlotID]domain.Selection{}, vouched: map[domain.SlotID]bool{}, epoch: epoch}
+	g.claims = claims{of: map[domain.SlotID]slotShown{}, vouched: map[domain.SlotID]bool{}, epoch: epoch}
 	if held {
 		g.closeForbidden(time.Now())
 	}
 	return true
 }
 
-// vouches is the Selection the unread gate may ride past a deadline for slot: its claim while
+// vouches is what the unread gate may ride past a deadline on for slot, route by route: its claim while
 // vouched, else unclaimed.
-func (g *gates) vouches(slot domain.SlotID) domain.Selection {
+func (g *gates) vouches(slot domain.SlotID) slotShown {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.claims.vouched[slot] {
@@ -141,14 +141,14 @@ func (g *gates) stale(planned *Plan, slot domain.SlotID) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	t, _ := planned.target(slot)
-	return g.refuses(planned, slot, t.Selection)
+	return g.refuses(planned, slot, t.reached())
 }
 
 // open is an opening's last step, taken under the gate lock once its confirmation has read fresh. It
 // sets slot's link up only while planned is the newest plan and lets slot be up on fresh. A move past
 // its deadline may still open on its Selection, because only an open gate on its server can report that
 // move applied.
-func (g *gates) open(planned *Plan, slot domain.SlotID, fresh domain.Selection) error {
+func (g *gates) open(planned *Plan, slot domain.SlotID, fresh slotShown) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err := g.refuses(planned, slot, fresh); err != nil {
@@ -159,7 +159,7 @@ func (g *gates) open(planned *Plan, slot domain.SlotID, fresh domain.Selection) 
 }
 
 // refuses says why slot's link may not come up for planned now, on a read that showed shown. mu is held.
-func (g *gates) refuses(planned *Plan, slot domain.SlotID, shown domain.Selection) error {
+func (g *gates) refuses(planned *Plan, slot domain.SlotID, shown slotShown) error {
 	t, ok := planned.target(slot)
 	switch {
 	case g.plan != planned:

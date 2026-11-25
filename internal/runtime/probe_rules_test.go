@@ -84,7 +84,7 @@ func probeRulePlan(t *testing.T, probes ...string) corePlan {
 // readbackOf is what readback shows once cp is in the core: its outbounds, users and rules, and the slot
 // on its override.
 func readbackOf(cp corePlan) coreObservation {
-	obs := coreObservation{Running: true, Applied: map[domain.SlotID]domain.Selection{}, inbounds: append(inboundTags("slot1"), probeTag),
+	obs := coreObservation{Running: true, Applied: map[domain.SlotID]slotShown{}, inbounds: append(listeners("slot1", false), probeTag),
 		outbounds: []string{blockTag, directTag}, rules: cp.rules()}
 	for _, ref := range cp.installed() {
 		obs.outbounds = append(obs.outbounds, outboundTag(ref))
@@ -93,7 +93,7 @@ func readbackOf(cp corePlan) coreObservation {
 		obs.users = append(obs.users, probeEmail(ref))
 	}
 	for _, s := range cp.Slots {
-		obs.Applied[s.ID] = s.Selection
+		obs.Applied[s.ID] = s.shown(s.lists())
 	}
 	return obs
 }
@@ -112,7 +112,7 @@ func TestAProbeRouteChangeLeavesASlotsOverrideAlone(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before, after := probeRulePlan(t, c.before...), probeRulePlan(t, c.after...)
-			if routingKey(before) != routingKey(after) {
+			if fullKey(before) != fullKey(after) {
 				t.Fatal("a probe route change made every slot owe a rewrite of its routing")
 			}
 			core := newProbeRuleCore(t)

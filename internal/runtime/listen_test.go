@@ -192,11 +192,11 @@ func newInboundCore(t *testing.T, cp corePlan, tags ...string) *inboundCore {
 			}
 		case "ListRule":
 			for _, s := range c.cp.Slots {
-				resp = pbBytes(resp, 1, pbString(nil, 2, balancerTag(s)))
+				resp = pbBytes(resp, 1, pbString(nil, 2, balancerTag(domain.RouteKey{Slot: s.ID})))
 			}
 		case "TestRoute":
 			for _, s := range c.cp.Slots {
-				for _, tag := range inboundTags(s.ID) {
+				for _, tag := range listeners(s.ID, false) {
 					if !strings.Contains(string(req), tag) {
 						continue
 					}
@@ -350,7 +350,7 @@ func isApplied(obs coreObservation, id domain.SlotID) bool {
 
 // inUse says readback shows the slot applied or served, either of which can keep a gate open.
 func inUse(obs coreObservation, id domain.SlotID) bool {
-	return isApplied(obs, id) || len(obs.Serving[id]) > 0
+	return isApplied(obs, id) || len(obs.Serving[domain.RouteKey{Slot: id}]) > 0
 }
 
 // twoSlotPlan is probeRulePlan with a second slot on the next port.
@@ -372,7 +372,7 @@ func TestASlotWhosePortIsHeldIsNotAppliedUntilItBinds(t *testing.T) {
 		listed []string
 		fail   func(core *inboundCore, w *Worker) (coreObservation, error)
 	}{
-		{"a relisten", append(inboundTags("slot1"), probeTag), func(core *inboundCore, w *Worker) (coreObservation, error) {
+		{"a relisten", append(listeners("slot1", false), probeTag), func(core *inboundCore, w *Worker) (coreObservation, error) {
 			p := passOn(w.core)
 			before, err := p.start(context.Background())
 			if err := p.relisten(context.Background(), core.cp.Slots[0], known(before, err)); err == nil {
@@ -445,12 +445,12 @@ func TestOneSlotsHeldPortLeavesTheOtherApplied(t *testing.T) {
 			untouched := func(when string) {
 				t.Helper()
 				st := core.state()
-				touched := func(tag string) bool { return slices.Contains(inboundTags(healthy), tag) }
+				touched := func(tag string) bool { return slices.Contains(listeners(healthy, false), tag) }
 				if slices.ContainsFunc(st.Removed, touched) || slices.ContainsFunc(st.Requested[len(first.Requested):], touched) {
 					t.Fatalf("%s: %s's inbounds were touched after the first pass: removed %v, requested %v then %v",
 						when, healthy, st.Removed, first.Requested, st.Requested)
 				}
-				for _, tag := range inboundTags(healthy) {
+				for _, tag := range listeners(healthy, false) {
 					if st.Own[tag] != first.Own[tag] {
 						t.Fatalf("%s: %s's %s socket changed: %v then %v", when, healthy, tag, first.Own[tag], st.Own[tag])
 					}
@@ -491,7 +491,7 @@ func TestACoreStartedSinceTheReadKeepsItsInbounds(t *testing.T) {
 			if obs.readErr != nil || obs.PID != 4242 {
 				t.Fatalf("read pid %d, error %v", obs.PID, obs.readErr)
 			}
-			replace(core, append(inboundTags("slot1"), probeTag)...)
+			replace(core, append(listeners("slot1", false), probeTag)...)
 			core.change(func(st *coreState) {
 				if st.Next != nil {
 					st.Next.Removed, st.Next.Added = nil, nil
@@ -516,11 +516,11 @@ func TestACoreStartedSinceTheReadKeepsItsInbounds(t *testing.T) {
 func TestACoreStartedBetweenTwoAddsKeepsNoTagOfTheFailedOne(t *testing.T) {
 	cp := twoSlotPlan(t)
 	udp := inboundTag("slot2", "udp")
-	core := newInboundCore(t, cp, append(inboundTags("slot1"), probeTag)...)
+	core := newInboundCore(t, cp, append(listeners("slot1", false), probeTag)...)
 	core.hold("udp", 12342)
 	w := core.daemon()
 	obs := passOn(w.core).read(context.Background(), cp)
-	core.replaceOnAdd(4243, append(inboundTags("slot1"), probeTag)...)
+	core.replaceOnAdd(4243, append(listeners("slot1", false), probeTag)...)
 	obs, _, err := passOn(w.core).reconcile(context.Background(), cp, obs, false)
 	st := core.state()
 	if err == nil || st.PID != 4243 || inUse(obs, "slot2") || slices.Contains(st.Listed, udp) || !slices.Equal(st.Removed, []string{udp}) {
@@ -542,7 +542,7 @@ func TestADuplicateAddOnABoundSlotLeavesItApplied(t *testing.T) {
 	core.hold("udp", 12342)
 	w := core.daemon()
 	obs := passOn(w.core).read(context.Background(), cp)
-	core.replaceOnAdd(4243, append(inboundTags("slot1"), probeTag)...)
+	core.replaceOnAdd(4243, append(listeners("slot1", false), probeTag)...)
 	obs, _, err := passOn(w.core).reconcile(context.Background(), cp, obs, false)
 	st := core.state()
 	if err == nil || st.PID != 4243 || !isApplied(obs, "slot1") || inUse(obs, "slot2") {
@@ -633,7 +633,7 @@ func TestAFailedAddWhoseRemovalFailsIsRepairedOnTheNextPass(t *testing.T) {
 
 // A healthy slot is left alone, pass after pass.
 func TestAHealthySlotIsLeftAlone(t *testing.T) {
-	core := newInboundCore(t, probeRulePlan(t), append(inboundTags("slot1"), probeTag)...)
+	core := newInboundCore(t, probeRulePlan(t), append(listeners("slot1", false), probeTag)...)
 	w := core.daemon()
 	before := core.state()
 	for range 20 {
@@ -650,7 +650,7 @@ func TestAHealthySlotIsLeftAlone(t *testing.T) {
 // That inbound shares the port through SO_REUSEPORT, and a connection it accepts carries a tag no rule
 // matches, so it goes to block.
 func TestTheOldCombinedInboundHoldsItsSlotUnappliedUntilItsRemoved(t *testing.T) {
-	core := newInboundCore(t, probeRulePlan(t), append(inboundTags("slot1"), "s.slot1", probeTag)...)
+	core := newInboundCore(t, probeRulePlan(t), append(listeners("slot1", false), "s.slot1", probeTag)...)
 	core.failRemove["s.slot1"] = 1
 	w := core.daemon()
 

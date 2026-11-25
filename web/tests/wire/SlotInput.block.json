@@ -2,5 +2,6 @@
   "name": "S",
   "exit": {
     "kind": "block"
-  }
+  },
+  "rules": []
 }

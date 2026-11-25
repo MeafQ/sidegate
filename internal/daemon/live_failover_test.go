@@ -13,6 +13,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -106,7 +107,9 @@ func TestLiveAnOutageBlamesNobody(t *testing.T) {
 			var wg sync.WaitGroup
 			wg.Go(func() { _ = s.run(ctx, c.plans, make(chan manualProbe), make(chan gateway.Telemetry), frames) })
 			wg.Go(func() { l.worker(ctx, c.goals) })
-			wg.Go(func() { _ = c.run(ctx, make(chan envelope), make(chan catalogue.Refresh), frames, l.reports) })
+			wg.Go(func() {
+				_ = c.run(ctx, make(chan envelope), make(chan catalogue.Refresh), make(chan rulelist.Refresh), frames, l.reports)
+			})
 			t.Cleanup(func() {
 				cancel()
 				wg.Wait()

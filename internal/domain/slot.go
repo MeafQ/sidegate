@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -59,14 +60,22 @@ type Slot struct {
 	Allocation Allocation
 }
 
-// Exit is where a slot's traffic goes: one server, one group, every server a source keeps, the WAN,
-// or nowhere. Exactly one is set, by constructor. The zero Exit is none of them, and no intent holds it.
+// Exit is where a route's traffic goes: one server, one group, every server a source keeps, every
+// server any source keeps, the WAN, or nowhere. Exactly one is set, by constructor. The zero Exit is
+// none of them, and no intent holds it.
 type Exit struct {
-	server LineageID
-	group  GroupID
-	source SourceID
-	off    offVPN
+	server  LineageID
+	group   GroupID
+	source  SourceID
+	builtIn BuiltInID
+	off     offVPN
 }
+
+// BuiltInID names an Exit the product defines, which the owner neither makes nor deletes.
+type BuiltInID string
+
+// BuiltInAll is every server any source keeps.
+const BuiltInAll BuiltInID = "all"
 
 type offVPN uint8
 
@@ -79,12 +88,14 @@ const (
 func ServerExit(id LineageID) Exit { return Exit{server: id} }
 func GroupExit(id GroupID) Exit    { return Exit{group: id} }
 func SourceExit(id SourceID) Exit  { return Exit{source: id} }
+func AllExit() Exit                { return Exit{builtIn: BuiltInAll} }
 func DirectExit() Exit             { return Exit{off: toWAN} }
 func BlockExit() Exit              { return Exit{off: dropped} }
 
 func (e Exit) Server() (LineageID, bool) { return e.server, e.server != "" }
 func (e Exit) Group() (GroupID, bool)    { return e.group, e.group != "" }
 func (e Exit) Source() (SourceID, bool)  { return e.source, e.source != "" }
+func (e Exit) All() bool                 { return e.builtIn == BuiltInAll }
 func (e Exit) Direct() bool              { return e.off == toWAN }
 func (e Exit) Block() bool               { return e.off == dropped }
 
@@ -97,6 +108,8 @@ func (e Exit) Kind() string {
 		return "group"
 	case e.source != "":
 		return "source"
+	case e.builtIn != "":
+		return string(e.builtIn)
 	case e.off == toWAN:
 		return "direct"
 	}
@@ -109,7 +122,7 @@ func (e Exit) OffVPN() (Selection, bool) { return Selection{off: e.off}, e.off !
 
 func (e Exit) valid() bool {
 	set := 0
-	for _, on := range []bool{e.server != "", e.group != "", e.source != "", e.off != onVPN} {
+	for _, on := range []bool{e.server != "", e.group != "", e.source != "", e.builtIn != "", e.off != onVPN} {
 		if on {
 			set++
 		}
@@ -117,21 +130,43 @@ func (e Exit) valid() bool {
 	return set == 1
 }
 
-// Owner holds a selection and the policy memory behind it: a group or a source, which every slot on it
-// follows, or one slot on its own. Exactly one field is set, by constructor.
+// Owner holds a selection and the policy memory behind it: a group, a source or a built-in Exit, which
+// every route on it follows, or one slot's default route or one of its rules on its own. Exactly one is
+// set, by constructor. A rule's owner names its slot too.
 type Owner struct {
-	group  GroupID
-	source SourceID
-	slot   SlotID
+	group   GroupID
+	source  SourceID
+	builtIn BuiltInID
+	slot    SlotID
+	rule    RuleID
 }
 
 func GroupOwner(id GroupID) Owner   { return Owner{group: id} }
 func SourceOwner(id SourceID) Owner { return Owner{source: id} }
-func SlotOwner(id SlotID) Owner     { return Owner{slot: id} }
+func AllOwner() Owner               { return Owner{builtIn: BuiltInAll} }
+
+// SlotOwner is a slot's default route, and RuleOwner one of its rules.
+func SlotOwner(id SlotID) Owner                { return Owner{slot: id} }
+func RuleOwner(slot SlotID, rule RuleID) Owner { return Owner{slot: slot, rule: rule} }
 
 func (o Owner) Group() (GroupID, bool)   { return o.group, o.group != "" }
 func (o Owner) Source() (SourceID, bool) { return o.source, o.source != "" }
-func (o Owner) Slot() (SlotID, bool)     { return o.slot, o.slot != "" }
+func (o Owner) All() bool                { return o.builtIn == BuiltInAll }
+
+// Slot is the slot whose default route this is. A rule's owner answers Rule instead.
+func (o Owner) Slot() (SlotID, bool) {
+	if o.rule != "" {
+		return "", false
+	}
+	return o.slot, o.slot != ""
+}
+
+func (o Owner) Rule() (RouteKey, bool) {
+	if o.rule == "" {
+		return RouteKey{}, false
+	}
+	return RouteKey{Slot: o.slot, Rule: o.rule}, true
+}
 
 // String is the owner's key in state.db. IDs hold no slash, so the kind prefix can't be ambiguous.
 func (o Owner) String() string {
@@ -140,6 +175,10 @@ func (o Owner) String() string {
 		return "group/" + string(o.group)
 	case o.source != "":
 		return "source/" + string(o.source)
+	case o.builtIn != "":
+		return "builtin/" + string(o.builtIn)
+	case o.rule != "":
+		return "rule/" + string(o.slot) + "/" + string(o.rule)
 	}
 	return "slot/" + string(o.slot)
 }
@@ -152,33 +191,103 @@ func ParseOwner(key string) (Owner, error) {
 		return GroupOwner(GroupID(id)), nil
 	case kind == "source":
 		return SourceOwner(SourceID(id)), nil
+	case kind == "builtin" && BuiltInID(id) == BuiltInAll:
+		return AllOwner(), nil
 	case kind == "slot":
 		return SlotOwner(SlotID(id)), nil
+	case kind == "rule":
+		slot, rule, _ := strings.Cut(id, "/")
+		if slot != "" && rule != "" && !strings.Contains(rule, "/") {
+			return RuleOwner(SlotID(slot), RuleID(rule)), nil
+		}
 	}
-	return Owner{}, errors.New("an owner is group/<id>, source/<id> or slot/<id>")
+	return Owner{}, errors.New("an owner is group/<id>, source/<id>, builtin/all, slot/<id> or rule/<slot>/<rule>")
 }
 
 // ErrNoName refuses a slot named only by blanks.
 var ErrNoName = errors.New("a slot needs a name")
 
-// SlotIntent is what the owner chose. Only NewIntent builds one, and the codec calls it.
+// RuleID is unique in its slot alone.
+type RuleID string
+
+// RouteKey names one route of a slot: one of its rules, or with no rule its default.
+type RouteKey struct {
+	Slot SlotID
+	Rule RuleID
+}
+
+// ValidID says id can be a part of a core tag or an owner key: 1 to 32 letters, digits, dashes and
+// underscores.
+func ValidID(id string) bool {
+	if len(id) == 0 || len(id) > 32 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// SlotRule sends what a rule list matches to an Exit of its own. Its ID outlives its edits and moves.
+type SlotRule struct {
+	ID   RuleID
+	List RuleListID
+	Exit Exit
+}
+
+// MaxRules is the most rules one slot takes.
+const MaxRules = 32
+
+var (
+	ErrTooManyRules      = fmt.Errorf("a slot takes at most %d rules", MaxRules)
+	ErrDuplicateRuleList = errors.New("two rules of one slot name the same rule list")
+)
+
+// SlotIntent is what the owner chose: the default Exit, and the rules that come before it, first match
+// first. Only NewIntent and NewIntentWithRules build one, and the codec calls them.
 type SlotIntent struct {
-	name string
-	exit Exit
+	name  string
+	exit  Exit
+	rules []SlotRule
 }
 
 func NewIntent(name string, exit Exit) (SlotIntent, error) {
+	return NewIntentWithRules(name, exit, nil)
+}
+
+func NewIntentWithRules(name string, exit Exit, rules []SlotRule) (SlotIntent, error) {
 	switch {
 	case strings.TrimSpace(name) == "":
 		return SlotIntent{}, ErrNoName
 	case !exit.valid():
-		return SlotIntent{}, errors.New("an Exit is one server, group or source, Direct or Block")
+		return SlotIntent{}, errExit
+	case len(rules) > MaxRules:
+		return SlotIntent{}, ErrTooManyRules
 	}
-	return SlotIntent{name: name, exit: exit}, nil
+	ids, lists := map[RuleID]bool{}, map[RuleListID]bool{}
+	for _, r := range rules {
+		switch {
+		case !ValidID(string(r.ID)) || ids[r.ID]:
+			return SlotIntent{}, fmt.Errorf("rule %q is malformed or repeated", r.ID)
+		case r.List == "":
+			return SlotIntent{}, fmt.Errorf("rule %s names no rule list", r.ID)
+		case lists[r.List]:
+			return SlotIntent{}, ErrDuplicateRuleList
+		case !r.Exit.valid():
+			return SlotIntent{}, errExit
+		}
+		ids[r.ID], lists[r.List] = true, true
+	}
+	return SlotIntent{name: name, exit: exit, rules: slices.Clone(rules)}, nil
 }
 
-func (i SlotIntent) Name() string { return i.name }
-func (i SlotIntent) Exit() Exit   { return i.exit }
+var errExit = errors.New("an Exit is one server, group or source, all servers, Direct or Block")
+
+func (i SlotIntent) Name() string      { return i.name }
+func (i SlotIntent) Exit() Exit        { return i.exit }
+func (i SlotIntent) Rules() []SlotRule { return slices.Clone(i.rules) }
 
 type DownReason uint8
 
@@ -200,6 +309,7 @@ type Selection struct {
 	server ServerRef
 	down   DownReason
 	off    offVPN
+	held   bool // Down, with the core dropping the route's traffic.
 }
 
 func Serving(ref ServerRef) Selection    { return Selection{server: ref} }
@@ -207,16 +317,22 @@ func Closed(reason DownReason) Selection { return Selection{down: reason} }
 func Direct() Selection                  { return Selection{off: toWAN} }
 func Blocked() Selection                 { return Selection{off: dropped} }
 
+// DownBlocked is a down route of a slot that stays open for its other routes: the core drops the
+// route's traffic, so it never falls through to one of them. It is Down, and it is not Blocked, which
+// the owner chose.
+func DownBlocked(reason DownReason) Selection { return Selection{down: reason, held: true} }
+
 func (s Selection) Server() (ServerRef, bool) { return s.server, s.server != ServerRef{} }
 
-// Down reports why the slot carries no traffic, or false when it is serving.
+// Down reports why the route carries no traffic, or false when it is serving.
 func (s Selection) Down() (DownReason, bool) {
 	return s.down, s.server == ServerRef{} && s.off == onVPN
 }
 
-func (s Selection) IsDirect() bool  { return s.off == toWAN }
-func (s Selection) IsBlocked() bool { return s.off == dropped }
-func (s Selection) OffVPN() bool    { return s.off != onVPN }
+func (s Selection) IsDirect() bool      { return s.off == toWAN }
+func (s Selection) IsBlocked() bool     { return s.off == dropped }
+func (s Selection) IsDownBlocked() bool { return s.held }
+func (s Selection) OffVPN() bool        { return s.off != onVPN }
 
 type Reason uint8
 
@@ -234,8 +350,8 @@ const (
 	PreferredMove // The owner picked the server from its group or source by hand, and its check passed.
 )
 
-// Switch is one selection change of one owner, moving Slots together: every slot on a group at
-// once, or a single slot that joined or left one. Intent and outcome share an ID, so retrying an
+// Switch is one selection change of one owner, moving Slots together: every slot with a route on a
+// group at once, or a single slot that joined or left one. Intent and outcome share an ID, so retrying an
 // apply never duplicates the event. Proposed is not displayed as applied before
 // runtime readback. Evidence is copied in, so the event stays explainable after
 // metrics.db retention drops the raw samples it cites. AllowUntil is how long the core

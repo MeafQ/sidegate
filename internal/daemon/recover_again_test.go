@@ -308,7 +308,7 @@ func (r *installRig) storeSlot(exit domain.Exit, selection domain.Selection) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	row := slotRow{Slot: domain.Slot{ID: "eu", Version: 1, Intent: intent, Allocation: allocation}, Selection: selection}
+	row := slotRow{Slot: domain.Slot{ID: "eu", Version: 1, Intent: intent, Allocation: allocation}, routeState: routeState{Selection: selection}}
 	tx := transaction{Slots: []slotRow{row}}
 	if id, ok := exit.Server(); ok {
 		tx.Lineages = []domain.Lineage{lineage(r.t, string(id), "aurora", "NL", "a.example")}

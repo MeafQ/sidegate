@@ -96,7 +96,22 @@ func newRigWith(t *testing.T, dir string, now time.Time, targets []probeTarget) 
 	return r
 }
 
-func (r *rig) memory(slot domain.SlotID) policyMemory { return r.c.memoryOf(r.c.state.slots[slot]) }
+// defaultOf is a slot's default route.
+func defaultOf(slot domain.SlotID) domain.RouteKey { return domain.RouteKey{Slot: slot} }
+
+// ownerOf names who decides for a slot's default route.
+func ownerOf(row slotRow) (domain.Owner, bool) {
+	uses := row.uses()
+	if len(uses) == 0 {
+		return domain.Owner{}, false
+	}
+	return uses[0].owner(), true
+}
+
+func (r *rig) memory(slot domain.SlotID) policyMemory {
+	o, _ := ownerOf(r.c.state.slots[slot])
+	return r.c.state.owners[o]
+}
 
 func (r *rig) setMemory(slot domain.SlotID, m policyMemory) {
 	o, _ := ownerOf(r.c.state.slots[slot])
@@ -234,9 +249,9 @@ func (r *rig) reportApplied(slots ...domain.SlotID) {
 	}
 }
 
-// operation is the pending switch a slot's report would name.
+// operation is what a slot's report would name: the pending switch, or each route's.
 func (r *rig) operation(slot domain.SlotID) domain.EventID {
-	return r.c.state.pending[slot].ID
+	return r.c.state.operationOf(r.c.state.slots[slot])
 }
 
 func exitIntent(t *testing.T, name string, exit domain.Exit) domain.SlotIntent {
@@ -370,7 +385,7 @@ func TestRecoveryKeepsTheMoveEachSlotOwes(t *testing.T) {
 	defer st.close()
 	defer q.close()
 	move := domain.Switch{ID: "move", Owner: domain.GroupOwner("g"), Slots: []domain.SlotID{"s", "t"}, To: domain.Closed(domain.ConfirmedDead), RequestedAt: t0}
-	if err := st.commit(ctx, transaction{Switches: []domain.Switch{move}, Pending: map[domain.SlotID]domain.EventID{"s": move.ID, "t": move.ID}}); err != nil {
+	if err := st.commit(ctx, transaction{Switches: []domain.Switch{move}, Pending: map[domain.RouteKey]domain.EventID{defaultOf("s"): move.ID, defaultOf("t"): move.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.commit(ctx, transaction{Landings: []landing{{Slot: "t", Move: &move, At: t0}}}); err != nil {
@@ -383,7 +398,7 @@ func TestRecoveryKeepsTheMoveEachSlotOwes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, ok := state.pending["s"]; !ok || p.ID != move.ID || !slices.Equal(p.Slots, move.Slots) || len(state.pending) != 1 {
+	if p, ok := state.pending[defaultOf("s")]; !ok || p.ID != move.ID || !slices.Equal(p.Slots, move.Slots) || len(state.pending) != 1 {
 		t.Fatalf("pending: %v", state.pending)
 	}
 	if err := st.commit(ctx, transaction{Landings: []landing{{Slot: "s", Move: &move, At: t0}}}); err != nil {

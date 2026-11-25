@@ -1,6 +1,10 @@
 package daemon
 
-import "sidegate/internal/domain"
+import (
+	"slices"
+
+	"sidegate/internal/domain"
+)
 
 // closesFlows says what each reason does to a slot's open connections. A move forced on the slot or
 // asked for by the owner ends them, so apps reconnect on the path it left for. An optional move or a
@@ -27,24 +31,24 @@ func switchCloses(s domain.Switch) bool {
 	return down || closesFlows[s.Reason]
 }
 
-// closeOwed is the operation whose flows the slot must still end, or "": its pending switch's when that
-// switch ends flows, or else the one the row owes, until the runtime reports it attempted. The plan names
+// closeOwed is the operation whose flows the route must still end, or "": its pending switch's when that
+// switch ends flows, or else the one the route owes, until the runtime reports it attempted. The plan names
 // it, and the Worker attempts each once in its life.
-func closeOwed(row slotRow, pending *domain.Switch) domain.EventID {
-	owed := row.Owes
+func closeOwed(r routeState, pending *domain.Switch) domain.EventID {
+	owed := r.Owes
 	if pending != nil && switchCloses(*pending) {
 		owed = pending.ID
 	}
-	if owed == row.Closed {
+	if owed == r.Closed {
 		return ""
 	}
 	return owed
 }
 
-// switched is the row as switch e replaces pending. A switch that ends flows covers any close owed before
+// switched is the route as switch e replaces pending. A switch that ends flows covers any close owed before
 // it, and one that ends none keeps what is still owed, so a move that supersedes one owing a close still
 // pays it.
-func (r slotRow) switched(pending *domain.Switch, e domain.Switch) slotRow {
+func (r routeState) switched(pending *domain.Switch, e domain.Switch) routeState {
 	owed := closeOwed(r, pending)
 	r.Owes = ""
 	if !switchCloses(e) {
@@ -53,25 +57,42 @@ func (r slotRow) switched(pending *domain.Switch, e domain.Switch) slotRow {
 	return r
 }
 
-// acknowledged is the row once a report names flowsClosed as the last close its Worker attempted. Only
+// acknowledged is the route once a report names flowsClosed as the closes its Worker attempted. Only
 // the close owed is news: a fresh Worker names none, and its first report must not undo an attempt the
-// row already holds.
-func (r slotRow) acknowledged(pending *domain.Switch, flowsClosed domain.EventID) slotRow {
-	if owed := closeOwed(r, pending); owed != "" && owed == flowsClosed {
+// route already holds.
+func (r routeState) acknowledged(pending *domain.Switch, flowsClosed []domain.EventID) routeState {
+	if owed := closeOwed(r, pending); owed != "" && slices.Contains(flowsClosed, owed) {
 		r.Closed = owed
 	}
 	return r
 }
 
-// landed is the row as pending lands: a close not yet reported attempted stays owed.
-func (r slotRow) landed(pending domain.Switch) slotRow {
+// landed is the route as pending lands: a close not yet reported attempted stays owed.
+func (r routeState) landed(pending domain.Switch) routeState {
 	r.Owes = closeOwed(r, &pending)
 	return r
 }
 
-// pendingOf is the switch the slot's readback hasn't shown yet, or nil.
-func (s *durableState) pendingOf(slot domain.SlotID) *domain.Switch {
-	if p, ok := s.pending[slot]; ok {
+// routingOwed is the closes of the slot's rules the plan names: its last change of them, until the runtime
+// reports it attempted. A change covers one owed before it, since each ends every flow of the slot.
+func (r slotRow) routingOwed() []domain.EventID {
+	if r.RoutingOp == r.RoutingClosed {
+		return nil
+	}
+	return []domain.EventID{r.RoutingOp}
+}
+
+// routingAcknowledged is the row once a report names flowsClosed, as acknowledged is of a route.
+func (r slotRow) routingAcknowledged(flowsClosed []domain.EventID) slotRow {
+	if r.RoutingOp != "" && slices.Contains(flowsClosed, r.RoutingOp) {
+		r.RoutingClosed = r.RoutingOp
+	}
+	return r
+}
+
+// pendingOf is the switch the route's readback hasn't shown yet, or nil.
+func (s *durableState) pendingOf(route domain.RouteKey) *domain.Switch {
+	if p, ok := s.pending[route]; ok {
 		return &p
 	}
 	return nil

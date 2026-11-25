@@ -98,7 +98,7 @@ func TestAReportOnAPriorKeepsTheMovePending(t *testing.T) {
 	w := &Worker{}
 	slot := workerSlot("slot1", 1)
 	plan := Plan{slots: []SlotTarget{workerTarget(slot, domain.Serving(next), MoveFrom(prior, backoffStart.Add(time.Minute)))}}
-	core := coreObservation{Applied: map[domain.SlotID]domain.Selection{"slot1": domain.Serving(prior)}}
+	core := coreObservation{Applied: map[domain.SlotID]slotShown{"slot1": shownOn(domain.Serving(prior))}}
 	report := w.finish(Report{At: backoffStart}, plan, corePlan{}, map[domain.ServerRef]bool{next: true}, core, kernelObs{links: map[string]link{"pxa1": {up: true}}}, &view{read: &core}, map[string]linkSample{"pxa1": {up: true, ours: true}}, false)
 	got := report.Slots[0]
 	if got.Applied != domain.Serving(prior) || got.Phase != Ready {
@@ -184,7 +184,7 @@ func upgradedCore(t *testing.T, plan Plan, pinned string, restartAt int) *Worker
 	if err := os.Symlink(old, filepath.Join(w.core.proc, "4242", "exe")); err != nil {
 		t.Fatal(err)
 	}
-	outbounds, inbounds := []string{blockTag, directTag}, inboundTags("slot1")
+	outbounds, inbounds := []string{blockTag, directTag}, listeners("slot1", false)
 	for ref := range plan.servers {
 		outbounds = append(outbounds, outboundTag(ref))
 	}
@@ -245,7 +245,7 @@ fi`, 0)
 	goals <- plan
 	for limit := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		config, _ := os.ReadFile(w.core.configPath)
-		if strings.Contains(string(config), inboundTags("slot1")[0]) {
+		if strings.Contains(string(config), listeners("slot1", false)[0]) {
 			break
 		}
 		if time.Now().After(limit) {
@@ -334,7 +334,7 @@ fi`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), inboundTags("slot1")[0]) || !strings.Contains(string(config), outboundTag(prior)) {
+	if !strings.Contains(string(config), listeners("slot1", false)[0]) || !strings.Contains(string(config), outboundTag(prior)) {
 		t.Fatalf("the config a restart loads doesn't serve slot1 on its accepted Prior:\n%s", config)
 	}
 	if strings.Contains(string(config), "next-key") {
@@ -388,7 +388,7 @@ func TestAnOpeningLandsOnlyWhileItsSlotMayBeUp(t *testing.T) {
 			}
 			return nil
 		}}
-		err := g.open(planned, "slot1", fresh)
+		err := g.open(planned, "slot1", shownOn(fresh))
 		if (err == nil) != slices.Equal(ups, []string{"pxa1"}) {
 			t.Errorf("open said %v and wrote %v", err, ups)
 		}
@@ -428,7 +428,7 @@ func TestAPlanNamesWhatItClosesAndWhen(t *testing.T) {
 		},
 		removals: []domain.Slot{workerSlot("gone", 5)},
 	}
-	landed := map[domain.SlotID]domain.Selection{"move": domain.Serving(next), "bridge": domain.Serving(server)}
+	landed := map[domain.SlotID]slotShown{"move": shownOn(domain.Serving(next)), "bridge": shownOn(domain.Serving(server))}
 	if got := plan.closing(until.Add(-2*time.Minute), nil); !slices.Equal(got, []string{"pxa1", "pxa5"}) {
 		t.Errorf("before any deadline: %q", got)
 	}
@@ -441,7 +441,7 @@ func TestAPlanNamesWhatItClosesAndWhen(t *testing.T) {
 	if got := plan.closing(until, landed); !slices.Equal(got, []string{"pxa1", "pxa2", "pxa5"}) {
 		t.Errorf("past the bridge's deadline, whatever it shows: %q", got)
 	}
-	still := map[domain.SlotID]domain.Selection{"move": domain.Serving(server)}
+	still := map[domain.SlotID]slotShown{"move": shownOn(domain.Serving(server))}
 	if got := plan.closing(until.Add(-time.Second), still); !slices.Equal(got, []string{"pxa1", "pxa3", "pxa5"}) {
 		t.Errorf("a move read back on its Prior isn't landed: %q", got)
 	}
@@ -687,7 +687,7 @@ func TestAPendingMovesDeadlineHoldsWhileAPassIsBlocked(t *testing.T) {
 			prior, next := testRef("forbidden"), testRef("allowed")
 			w.core.judged.Store(book(map[domain.ServerRef]verdict{prior: {state: verdictAccepted}}))
 			if c.landed {
-				w.gates.publish(claims{of: map[domain.SlotID]domain.Selection{"slot1": domain.Serving(next)}, vouched: map[domain.SlotID]bool{"slot1": true}, epoch: "e1"})
+				w.gates.publish(claims{of: map[domain.SlotID]slotShown{"slot1": shownOn(domain.Serving(next))}, vouched: map[domain.SlotID]bool{"slot1": true}, epoch: "e1"})
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
@@ -776,10 +776,9 @@ func TestAnExpiredPriorNeitherStaysOpenNorReopens(t *testing.T) {
 		t.Fatalf("the core plan didn't fall back on the prior: %+v", made.Slots)
 	}
 	gateAt := func(on domain.ServerRef, at time.Time, routine bool) gate {
-		core := coreObservation{Applied: map[domain.SlotID]domain.Selection{"slot1": domain.Serving(on)}, Serving: map[domain.SlotID][]string{"slot1": {outboundTag(on)}}}
-		_, moving := target.held(at)
+		core := coreObservation{Applied: map[domain.SlotID]slotShown{"slot1": shownOn(domain.Serving(on))}, Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {outboundTag(on)}}}
 		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, passed: passedNow(target, core, at), routine: routine,
-			onInstalled: onInstalled(target, core, at), moving: moving, stays: target.mayBeUp(at, unclaimed), plumbed: true, settled: true}
+			onInstalled: onInstalled(target, core, at, false), moving: target.moving(at), stays: target.mayBeUp(at, unclaimed), plumbed: true, settled: true}
 	}
 	cases := []struct {
 		name       string
@@ -956,7 +955,7 @@ type openingRig struct {
 
 func newOpeningRig(t *testing.T) *openingRig {
 	t.Helper()
-	core := newInboundCore(t, probeRulePlan(t), append(inboundTags("slot1"), probeTag)...)
+	core := newInboundCore(t, probeRulePlan(t), append(listeners("slot1", false), probeTag)...)
 	r := &openingRig{t: t, worker: core.daemon(), core: core, goals: make(chan Plan, 1),
 		servers: map[domain.ServerRef]domain.Server{testRef("srv"): testServer(t, vlessHop(t, "root", "198.51.100.1", ""))}}
 	t.Cleanup(r.worker.core.reads.Wait)

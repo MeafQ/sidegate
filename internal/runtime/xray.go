@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
 	"os"
@@ -37,11 +38,88 @@ type Capabilities struct {
 	OverrideReadback bool
 }
 
+// coreSlot is a slot the core serves, each route of it on what the route resolves to: Selection is the
+// default's.
 type coreSlot struct {
 	ID        domain.SlotID
 	Port      uint16
 	Mark      uint32
 	Selection domain.Selection
+	Rules     []coreRule
+}
+
+// coreRule is one of a slot's rules, as RuleTarget has it.
+type coreRule struct {
+	ID           domain.RuleID
+	Digest       string
+	Domains, IPs []string
+	Selection    domain.Selection
+}
+
+// coreRoute is one route of a coreSlot and the Selection it resolves to.
+type coreRoute struct {
+	key       domain.RouteKey
+	selection domain.Selection
+}
+
+// routes is the slot's default and then its rules in order.
+func (s coreSlot) routes() []coreRoute {
+	routes := []coreRoute{{domain.RouteKey{Slot: s.ID}, s.Selection}}
+	for _, r := range s.Rules {
+		routes = append(routes, coreRoute{domain.RouteKey{Slot: s.ID, Rule: r.ID}, r.Selection})
+	}
+	return routes
+}
+
+// sniffs says the slot's TCP inbound reads a connection's hostname, which only a rule can match. It can
+// hold a connection whose server speaks first, so a slot with no rule doesn't.
+func (s coreSlot) sniffs() bool { return len(s.Rules) > 0 }
+
+// shown is the slot as planned, with the lists its rules hold.
+func (s coreSlot) shown(lists []shownList) slotShown {
+	shown := slotShown{routes: map[domain.RuleID]domain.Selection{}, lists: lists, sniffs: s.sniffs()}
+	for _, r := range s.routes() {
+		shown.routes[r.key.Rule] = r.selection
+	}
+	return shown
+}
+
+// lists is what the slot's rules hold once renderRouting is applied.
+func (s coreSlot) lists() []shownList {
+	var lists []shownList
+	for _, r := range s.Rules {
+		var tags []string
+		if len(r.Domains) > 0 {
+			tags = append(tags, ruleTag(s.ID, r, "d"))
+		}
+		if len(r.IPs) > 0 {
+			tags = append(tags, ruleTag(s.ID, r, "i"))
+		}
+		lists = append(lists, shownList{rule: r.ID, digest: r.Digest, tags: tags})
+	}
+	return lists
+}
+
+// held reads which lists own, the slot's rules in the core, hold: each rule's planned one, or the one of
+// verified. It is false for any other rule, order or count.
+func (s coreSlot) held(own []routeRule, verified []shownList) ([]shownList, bool) {
+	var lists []shownList
+	for _, l := range s.lists() {
+		if !leads(own, l.tags) {
+			i := slices.IndexFunc(verified, func(v shownList) bool { return v.rule == l.rule })
+			if i < 0 || !leads(own, verified[i].tags) {
+				return nil, false
+			}
+			l = verified[i]
+		}
+		lists, own = append(lists, l), own[len(l.tags):]
+	}
+	return lists, slices.Equal(own, unclaimed.rules(s.ID))
+}
+
+// leads says rules begin with tags, each feeding a balancer.
+func leads(rules []routeRule, tags []string) bool {
+	return len(rules) >= len(tags) && slices.EqualFunc(rules[:len(tags)], tags, func(r routeRule, tag string) bool { return r == routeRule{RuleTag: tag} })
 }
 
 type corePlan struct {
@@ -64,13 +142,14 @@ type coreObservation struct {
 	Epoch        domain.CoreEpoch
 	PID          int
 	Capabilities Capabilities
-	Applied      map[domain.SlotID]domain.Selection // Slots whose readback serves exactly the planned selection.
-	Serving      map[domain.SlotID][]string         // Live outbounds the router picks now for a slot's new TCP and UDP connections.
-	Probes       []domain.ServerRef                 // Probe routes whose user, rule, and outbound all exist.
+	Applied      map[domain.SlotID]slotShown  // Slots whose readback serves every route exactly as planned.
+	Serving      map[domain.RouteKey][]string // Live outbounds the router picks now for a route's new TCP and UDP connections. A rule the core lacks has no entry.
+	Probes       []domain.ServerRef           // Probe routes whose user, rule, and outbound all exist.
 	Outdated     bool
 	Versions     CoreVersions
 
 	state     unitState
+	checks    map[domain.SlotID]check
 	inbounds  []string
 	outbounds []string
 	rules     []routeRule
@@ -123,6 +202,7 @@ type xray struct {
 	api        coreAPI
 	judged     atomic.Pointer[verdicts]
 	learned    func() // Wakes a pass once a version read lands.
+	rendered   rendered
 
 	mu       sync.Mutex
 	versions map[string]string // The one read of `xray version`, by pinned path or by core epoch; empty while it runs.
@@ -233,34 +313,77 @@ func inboundTag(slot domain.SlotID, network string) string {
 	return "s." + string(slot) + "." + network
 }
 
-// inboundSlot is the slot an inbound tag s.<slot> or s.<slot>.<network> belongs to. A slot ID has no dot.
+// sniffed marks the tag of a TCP inbound that sniffs, so the tag alone says which one listens.
+const sniffed = ".s"
+
+// listeners is the tags of a slot's inbounds, in the order of slotNetworks.
+func listeners(slot domain.SlotID, sniffs bool) []string {
+	tcp := inboundTag(slot, "tcp")
+	if sniffs {
+		tcp += sniffed
+	}
+	return []string{tcp, inboundTag(slot, "udp")}
+}
+
+// tcpListener is the slot's TCP inbound that sniffs, or the one that doesn't.
+func tcpListener(slot domain.SlotID, sniffs bool) string { return listeners(slot, sniffs)[0] }
+
+// matchedInbounds is what every rule of a slot matches: its inbounds whichever way its TCP listens, so
+// the listener can be replaced with no rule moved.
+func matchedInbounds(slot domain.SlotID) []string {
+	return []string{tcpListener(slot, false), tcpListener(slot, true), inboundTag(slot, "udp")}
+}
+
+// inboundSlot is the slot an inbound tag s.<slot> or s.<slot>.<network> belongs to, sniffed or not. A
+// slot ID has no dot.
 func inboundSlot(tag string) (domain.SlotID, bool) {
 	rest, ok := strings.CutPrefix(tag, "s.")
 	id, _, _ := strings.Cut(rest, ".")
 	return domain.SlotID(id), ok
 }
 
-func inboundTags(slot domain.SlotID) []string {
-	var tags []string
-	for _, n := range slotNetworks {
-		tags = append(tags, inboundTag(slot, n.name))
+// balancerTag names a route's balancer, and the rule that feeds a slot's default one. The tag lasts the
+// route's life, and the route moves by override.
+func balancerTag(route domain.RouteKey) string {
+	if route.Rule == "" {
+		return "b." + string(route.Slot)
 	}
-	return tags
+	return "b." + string(route.Slot) + "." + string(route.Rule)
 }
 
-// balancerTag names a slot's balancer and the rule that feeds it. The tag lasts the
-// slot's life, and the slot moves by override.
-func balancerTag(s coreSlot) string { return "b." + string(s.ID) }
+// ruleTag names the core's rule for one kind of entry of r's list. The core ANDs the kinds in one rule,
+// so each has its own. ListRule shows no matchers, so the tag holds the list's digest.
+func ruleTag(slot domain.SlotID, r coreRule, kind string) string {
+	return "r." + string(slot) + "." + string(r.ID) + "." + kind + "." + r.Digest[:8]
+}
 
-func servedTag(sel domain.Selection) string {
-	switch {
-	case sel.IsDirect():
-		return directTag
-	case sel.IsBlocked():
-		return blockTag
+// ruleSlot is the slot a rule tag b.<slot> or r.<slot>.<rule>.<kind>.<digest> belongs to.
+func ruleSlot(tag string) (domain.SlotID, bool) {
+	if id, ok := strings.CutPrefix(tag, "b."); ok {
+		return domain.SlotID(id), true
 	}
-	server, _ := sel.Server()
-	return outboundTag(server)
+	rest, ok := strings.CutPrefix(tag, "r.")
+	id, _, _ := strings.Cut(rest, ".")
+	return domain.SlotID(id), ok
+}
+
+// ownRules is slot's own rules of rules, in order.
+func ownRules(slot domain.SlotID, rules []routeRule) []routeRule {
+	return slices.DeleteFunc(slices.Clone(rules), func(r routeRule) bool {
+		id, ours := ruleSlot(r.RuleTag)
+		return !ours || id != slot
+	})
+}
+
+// servedTag is the outbound a Selection's traffic leaves by. Down is dropped as Block is.
+func servedTag(sel domain.Selection) string {
+	if server, serving := sel.Server(); serving {
+		return outboundTag(server)
+	}
+	if sel.IsDirect() {
+		return directTag
+	}
+	return blockTag
 }
 
 // probeUser derives the VLESS user ID of ref's probe route (RFC 4122 variant,
@@ -283,8 +406,10 @@ func uuidString(id [16]byte) string {
 func (p corePlan) installed() []domain.ServerRef {
 	set := map[domain.ServerRef]bool{}
 	for _, s := range p.Slots {
-		if server, ok := s.Selection.Server(); ok {
-			set[server] = true
+		for _, r := range s.routes() {
+			if server, ok := r.selection.Server(); ok {
+				set[server] = true
+			}
 		}
 	}
 	for _, r := range slices.Concat(p.Probes, p.Draining) {
@@ -308,13 +433,14 @@ type obj = map[string]any
 //	api:        HandlerService, RoutingService, StatsService on apiAddr
 //	stats:      per-outbound uplink/downlink; no observatory
 //	inbounds:   per slot, two tunnel (dokodemo) inbounds on 127.0.0.1:Port, one tcp and one udp, each
-//	            with tproxy sockopt and the slot's mark, followRedirect, sniffing off (UniFi already routed);
+//	            with tproxy sockopt and the slot's mark, followRedirect, and sniffing only on the TCP of a
+//	            slot with rules, for routing alone, so a connection still goes where it was addressed;
 //	            one VLESS probe inbound on probeAddr, one user per probe root
 //	outbounds:  "block" first, so it is the default for any routing miss and an
 //	            override naming a missing tag fails closed; "direct", the WAN; then
 //	            "o.<ref>" per root and "h.<ref>.<hop>" per dependency hop
-//	routing:    inbound slot -> balancer slot; probe user -> its root
-//	balancers:  random over exactly the selected root or direct, also pinned by override.
+//	routing:    inbound slot -> its rules' balancers in order, then its own; probe user -> its root
+//	balancers:  random over exactly the selected root, direct or block, also pinned by override.
 //	            No fallbackTag: with random it needs an observatory.
 func render(want corePlan) ([]byte, error) {
 	outbounds, err := renderOutbounds(want, want.installed())
@@ -348,11 +474,16 @@ func directOutbound() obj {
 // slotInbound is s's inbound for one network. Both carry the mark: accepted TCP sockets inherit it,
 // which is how a close finds them, and UDP replies are sent with it.
 func slotInbound(s coreSlot, network string) obj {
-	return obj{
+	in := obj{
 		"tag": inboundTag(s.ID, network), "listen": "127.0.0.1", "port": s.Port, "protocol": "tunnel",
 		"settings":       obj{"network": network, "followRedirect": true},
 		"streamSettings": obj{"sockopt": obj{"tproxy": "tproxy", "mark": s.Mark}},
 	}
+	if network == "tcp" && s.sniffs() {
+		in["tag"] = tcpListener(s.ID, true)
+		in["sniffing"] = obj{"enabled": true, "destOverride": []string{"http", "tls"}, "routeOnly": true}
+	}
+	return in
 }
 
 func renderInbounds(want corePlan) []obj {
@@ -372,40 +503,152 @@ func renderInbounds(want corePlan) []obj {
 	})
 }
 
+// MaxRoutingBytes bounds what one routing rewrite carries, by RoutingWireEstimate. The core's API takes
+// 4 MiB, and the rest is for the probe rules.
+const MaxRoutingBytes = 2_883_584
+
+// RoutingWireEstimate bounds from above the bytes a rewrite of the slots' routing carries to the core.
+// The JSON of a domain is longer than its message, and that of an IPv4 prefix at most 8 bytes shorter.
+func RoutingWireEstimate(slots []SlotTarget) int {
+	var want corePlan
+	ips := 0
+	for _, t := range slots {
+		s := coreSlot{ID: t.Slot.ID, Selection: t.Selection}
+		for _, r := range t.Rules {
+			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: r.Selection})
+			ips += len(r.IPs)
+		}
+		want.Slots = append(want.Slots, s)
+	}
+	return len(marshal(renderRouting(want))) + 8*ips
+}
+
+// marshal is for what render builds of strings, numbers, slices and maps alone, which can't fail.
+func marshal(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// sorted is the plan's slots by ID. Slot rules match disjoint inbounds and probe rules disjoint users,
+// so their order routes nothing differently. Sorting makes it one payload for one routing.
+func (p corePlan) sorted() []coreSlot {
+	return slices.SortedFunc(slices.Values(p.Slots), func(a, b coreSlot) int { return cmp.Compare(a.ID, b.ID) })
+}
+
 func renderRouting(want corePlan) obj {
 	rules, balancers := []obj{}, []obj{}
-	// Slot rules match disjoint inbounds and probe rules disjoint users, so their
-	// order routes nothing differently. Sorting makes it one payload for one routing.
-	for _, s := range slices.SortedFunc(slices.Values(want.Slots), func(a, b coreSlot) int { return cmp.Compare(a.ID, b.ID) }) {
-		tag := balancerTag(s)
-		rules = append(rules, obj{"ruleTag": tag, "inboundTag": inboundTags(s.ID), "balancerTag": tag})
-		balancers = append(balancers, obj{"tag": tag, "selector": []string{servedTag(s.Selection)}, "strategy": obj{"type": "random"}})
+	for _, s := range want.sorted() {
+		inbounds := matchedInbounds(s.ID)
+		for _, r := range s.Rules {
+			tag := balancerTag(domain.RouteKey{Slot: s.ID, Rule: r.ID})
+			if len(r.Domains) > 0 {
+				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "d"), "inboundTag": inbounds, "domain": r.Domains, "balancerTag": tag})
+			}
+			if len(r.IPs) > 0 {
+				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "i"), "inboundTag": inbounds, "ip": r.IPs, "balancerTag": tag})
+			}
+		}
+		tag := balancerTag(domain.RouteKey{Slot: s.ID})
+		rules = append(rules, obj{"ruleTag": tag, "inboundTag": inbounds, "balancerTag": tag})
+		for _, r := range s.routes() {
+			balancers = append(balancers, obj{"tag": balancerTag(r.key), "selector": []string{servedTag(r.selection)}, "strategy": obj{"type": "random"}})
+		}
 	}
+	return obj{"domainStrategy": "AsIs", "rules": append(rules, renderProbeRules(want)...), "balancers": balancers}
+}
+
+func renderProbeRules(want corePlan) []obj {
+	var rules []obj
 	for _, ref := range want.probeUsers() {
 		rules = append(rules, obj{"ruleTag": probeEmail(ref), "inboundTag": []string{probeTag},
 			"user": []string{probeEmail(ref)}, "outboundTag": outboundTag(ref)})
 	}
-	return obj{"domainStrategy": "AsIs", "rules": rules, "balancers": balancers}
+	return rules
 }
 
-// routingKey names what a rewrite of want would write for its slots. Probe rules are left out: each is
-// added and removed by itself, so a probe route coming or going owes no slot a rewrite, and a rewrite,
-// which resets every slot's override, never runs for one.
-func routingKey(want corePlan) string {
-	payload, err := json.Marshal(renderRouting(corePlan{Slots: want.Slots}))
-	if err != nil {
-		panic(err) // renderRouting builds only strings, slices and maps.
+// rulesKey names what a rewrite of want would write that ListRule shows: each slot's rules in order, by
+// the lists they hold. What a route is on moves by override, and how a slot listens by its inbound.
+// Probe rules are left out: each is added and removed by itself, so a probe route coming or going owes no
+// slot a rewrite, and a rewrite, which resets every slot's overrides, never runs for one.
+func rulesKey(want corePlan) string {
+	h := sha256.New()
+	for _, s := range want.sorted() {
+		fmt.Fprintf(h, "slot %s\n", s.ID)
+		for _, r := range s.Rules {
+			fmt.Fprintf(h, "rule %s %s\n", r.ID, r.Digest)
+		}
 	}
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// fullKey names everything the core's slots are: their rules, and what each route is on.
+func fullKey(want corePlan) string {
+	h := sha256.New()
+	fmt.Fprintln(h, rulesKey(want))
+	for _, s := range want.sorted() {
+		for _, r := range s.routes() {
+			fmt.Fprintln(h, balancerTag(r.key), servedTag(r.selection))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// rendered is the last config rendered, by what it was rendered from, so a pass that changes nothing
+// renders none.
+type rendered struct {
+	key    string
+	config []byte
+	sum    [sha256.Size]byte
+}
+
+// config is render(want). A ServerRef's server never changes, so its tag stands for it.
+func (x *xray) config(want corePlan) (rendered, error) {
+	h := sha256.New()
+	fmt.Fprintln(h, fullKey(want))
+	for _, s := range want.sorted() {
+		fmt.Fprintln(h, s.ID, s.Port, s.Mark)
+	}
+	for _, ref := range want.installed() {
+		fmt.Fprintln(h, outboundTag(ref))
+	}
+	for _, ref := range want.probeUsers() {
+		fmt.Fprintln(h, probeEmail(ref))
+	}
+	key := hex.EncodeToString(h.Sum(nil))
+	if x.rendered.key == key {
+		return x.rendered, nil
+	}
+	config, err := render(want)
+	if err != nil {
+		return rendered{}, err
+	}
+	x.rendered = rendered{key: key, config: config, sum: sha256.Sum256(config)}
+	return x.rendered, nil
+}
+
+// in says the file at path holds the config.
+func (r rendered) in(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return err == nil && [sha256.Size]byte(h.Sum(nil)) == r.sum
 }
 
 // rules is what ListRule reads back once renderRouting is applied.
 func (p corePlan) rules() []routeRule {
 	var out []routeRule
-	for _, r := range renderRouting(p)["rules"].([]obj) {
-		outbound, _ := r["outboundTag"].(string)
-		out = append(out, routeRule{RuleTag: r["ruleTag"].(string), Outbound: outbound})
+	for _, s := range p.sorted() {
+		out = append(out, s.shown(s.lists()).rules(s.ID)...)
+	}
+	for _, ref := range p.probeUsers() {
+		out = append(out, routeRule{RuleTag: probeEmail(ref), Outbound: outboundTag(ref)})
 	}
 	return out
 }
@@ -849,7 +1092,7 @@ func running(props map[string]string) domain.CoreEpoch {
 // unit reads the core's unit, and what the reads of the pinned and the running core's versions have
 // said, starting those not yet read. It never waits for one.
 func (x *xray) unit(ctx context.Context) (coreObservation, error) {
-	obs := coreObservation{Applied: map[domain.SlotID]domain.Selection{}, Serving: map[domain.SlotID][]string{}}
+	obs := coreObservation{Applied: map[domain.SlotID]slotShown{}, Serving: map[domain.RouteKey][]string{}, checks: map[domain.SlotID]check{}}
 	props, err := x.unitProps(ctx)
 	if err != nil {
 		return obs, err
@@ -874,11 +1117,11 @@ func (x *xray) unit(ctx context.Context) (coreObservation, error) {
 	return obs, nil
 }
 
-// listening says the core holds exactly slot's inbounds. Any other inbound on the slot, such as the
-// one an older build gave both networks, shares its port through SO_REUSEPORT, and a connection it
-// accepts matches no rule and goes to block.
-func (o coreObservation) listening(slot domain.SlotID) bool {
-	own := inboundTags(slot)
+// listening says the core holds exactly slot's inbounds, its TCP one sniffing or not. Any other inbound
+// on the slot, such as the one an older build gave both networks or the TCP one that listens the other
+// way, shares its port through SO_REUSEPORT, and takes connections that should have met the slot's own.
+func (o coreObservation) listening(slot domain.SlotID, sniffs bool) bool {
+	own := listeners(slot, sniffs)
 	for _, t := range o.inbounds {
 		if id, ok := inboundSlot(t); ok && id == slot && !slices.Contains(own, t) {
 			return false
@@ -890,6 +1133,15 @@ func (o coreObservation) listening(slot domain.SlotID) bool {
 		}
 	}
 	return true
+}
+
+// listens is how the core listens for a slot to be given sniffs: as it should, or the other way as
+// before a cutover.
+func (o coreObservation) listens(slot domain.SlotID, sniffs bool) (as, ok bool) {
+	if o.listening(slot, sniffs) {
+		return sniffs, true
+	}
+	return !sniffs, o.listening(slot, !sniffs)
 }
 
 const (

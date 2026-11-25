@@ -119,7 +119,7 @@ func (cmd DeleteGroup) perform(c *controller, s *stage) error {
 		return stale(uint64(current.Revision))
 	}
 	if used := c.world.usedBy(cmd.ID); len(used) > 0 {
-		return c.refuseReferenced("This group", used)
+		return c.refuseReferenced("This group", used, "Change their Exit first.")
 	}
 	s.tx.DeletedGroups = []domain.GroupID{cmd.ID}
 	key := retiredGroup(cmd.ID)

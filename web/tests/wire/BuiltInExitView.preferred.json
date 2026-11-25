@@ -1,0 +1,20 @@
+{
+  "id": "all",
+  "name": "All servers",
+  "resolved": [
+    "a",
+    "b",
+    "c",
+    "d"
+  ],
+  "firstChoice": "a",
+  "order": [
+    "a",
+    "b"
+  ],
+  "preferred": {
+    "server": "a",
+    "endsAt": "2026-11-05T09:00:00Z"
+  },
+  "moves7d": 2
+}

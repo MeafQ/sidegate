@@ -132,10 +132,9 @@ func TestAPriorIsAllowedOnlyUntilItsDeadlineAndOnlyForThatRef(t *testing.T) {
 	target := SlotTarget{Slot: slot, Selection: domain.Serving(next), Passage: MoveFrom(prior, until)}
 
 	gateOn := func(t SlotTarget, tag string, at time.Time) gate {
-		core := coreObservation{Serving: map[domain.SlotID][]string{"slot1": {tag}}}
-		_, moving := t.held(at)
+		core := coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {tag}}}
 		return gate{up: true, wanted: true, coreRead: true, kernelRead: true, ingress: true, plumbed: true, settled: true,
-			onInstalled: onInstalled(t, core, at), moving: moving, stays: t.mayBeUp(at, unclaimed)}
+			onInstalled: onInstalled(t, core, at, false), moving: t.moving(at), stays: t.mayBeUp(at, unclaimed)}
 	}
 	before, at := until.Add(-time.Nanosecond), until
 	cases := []struct {
@@ -157,13 +156,13 @@ func TestAPriorIsAllowedOnlyUntilItsDeadlineAndOnlyForThatRef(t *testing.T) {
 			t.Errorf("%s: keep %v open %v, want %v %v", c.name, g.keep(), g.open(), c.keep, c.open)
 		}
 	}
-	if onInstalled(target, coreObservation{Serving: map[domain.SlotID][]string{"slot1": {outboundTag(prior), outboundTag(kept)}}}, before) {
+	if onInstalled(target, coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {outboundTag(prior), outboundTag(kept)}}}, before, false) {
 		t.Error("a slot routing partly to another server in the plan counted as installed")
 	}
-	if onInstalled(SlotTarget{Slot: slot, Selection: domain.Serving(next)}, coreObservation{Serving: map[domain.SlotID][]string{"slot1": {outboundTag(prior)}}}, before) {
+	if onInstalled(SlotTarget{Slot: slot, Selection: domain.Serving(next)}, coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {outboundTag(prior)}}}, before, false) {
 		t.Error("with no allowance, the server it is leaving counted as installed")
 	}
-	if !onInstalled(target, coreObservation{Serving: map[domain.SlotID][]string{"slot1": {outboundTag(next)}}}, at) {
+	if !onInstalled(target, coreObservation{Serving: map[domain.RouteKey][]string{{Slot: "slot1"}: {outboundTag(next)}}}, at, false) {
 		t.Error("the selection itself didn't count as installed")
 	}
 }

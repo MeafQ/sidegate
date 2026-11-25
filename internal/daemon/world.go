@@ -22,12 +22,19 @@ type world struct {
 	routes    map[domain.ServerRef]domain.Lineage // What may get a probe route: every present member of an Exit in use. The window holds as many as the core mounts at once.
 	pools     map[domain.GroupID]pool
 	sources   map[domain.SourceID]pool
+	all       pool // What All servers allows, whether or not a route takes it.
 }
 
+// exitUse is one route of a live slot and the Exit it takes: one of its rules with the rule's list, or
+// with no rule its default.
 type exitUse struct {
 	Slot domain.SlotID
+	Rule domain.RuleID
+	List domain.RuleListID
 	Exit domain.Exit
 }
+
+func (u exitUse) route() domain.RouteKey { return domain.RouteKey{Slot: u.Slot, Rule: u.Rule} }
 
 // pool is what one Exit allows now. A slot can move to any member, and the plan mounts the one it moves to.
 type pool struct {
@@ -90,6 +97,14 @@ func newWorld(catalogue domain.Catalogue, groups map[domain.GroupID]domain.Group
 	for id, g := range groups {
 		w.members[id] = catalogue.Members(g.Members, g.Ticked)
 	}
+	var present []domain.Lineage
+	for _, l := range catalogue.All() {
+		if l.Presence == domain.Present {
+			present = append(present, l)
+		}
+	}
+	w.all = w.poolOf(present)
+	everything := false
 	route := func(members []domain.Lineage) {
 		for _, l := range members {
 			if l.Presence == domain.Present {
@@ -98,6 +113,10 @@ func newWorld(catalogue domain.Catalogue, groups map[domain.GroupID]domain.Group
 		}
 	}
 	for _, use := range uses {
+		if use.Exit.All() && !everything {
+			everything = true
+			route(present)
+		}
 		if id, ok := use.Exit.Server(); ok {
 			if l, ok := catalogue.Lookup(id); ok {
 				route([]domain.Lineage{l})
@@ -172,6 +191,9 @@ func (w world) Pool(e domain.Exit) pool {
 	if id, ok := e.Server(); ok {
 		return w.serverPool(id)
 	}
+	if e.All() {
+		return w.all
+	}
 	if id, ok := e.Source(); ok {
 		if p, ok := w.sources[id]; ok {
 			return p
@@ -216,19 +238,25 @@ func (w world) supported(id domain.LineageID) bool {
 	return !ok || !w.refused[l.Ref]
 }
 
-// slotsReferencing answers one question for groups and sources alike: which slots would lose
-// their Exit if these groups, sources and servers went.
-func (w world) slotsReferencing(groups map[domain.GroupID]bool, sources map[domain.SourceID]bool, servers map[domain.LineageID]bool) []domain.SlotID {
-	var out []domain.SlotID
+// referencing answers one question for groups and sources alike: which routes would lose their Exit if
+// these groups, sources and servers went, and with all, if All servers did.
+func (w world) referencing(groups map[domain.GroupID]bool, sources map[domain.SourceID]bool, servers map[domain.LineageID]bool, all bool) []domain.RouteKey {
+	return w.usedWhere(func(u exitUse) bool {
+		server, isServer := u.Exit.Server()
+		group, isGroup := u.Exit.Group()
+		source, isSource := u.Exit.Source()
+		return isServer && servers[server] || isGroup && groups[group] || isSource && sources[source] || all && u.Exit.All()
+	})
+}
+
+// usedWhere lists the routes that hold, each slot's default first and then its rules in order.
+func (w world) usedWhere(holds func(exitUse) bool) []domain.RouteKey {
+	var out []domain.RouteKey
 	for _, use := range w.uses {
-		server, isServer := use.Exit.Server()
-		group, isGroup := use.Exit.Group()
-		source, isSource := use.Exit.Source()
-		if (isServer && servers[server]) || (isGroup && groups[group]) || (isSource && sources[source]) {
-			out = append(out, use.Slot)
+		if holds(use) {
+			out = append(out, use.route())
 		}
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -241,18 +269,23 @@ func (w world) serverKey() string {
 	return b.String()
 }
 
-// usedBy lists the slots whose Exit is this group.
-func (w world) usedBy(id domain.GroupID) []domain.SlotID {
-	return w.slotsReferencing(map[domain.GroupID]bool{id: true}, nil, nil)
+// usedBy lists the routes whose Exit is this group.
+func (w world) usedBy(id domain.GroupID) []domain.RouteKey {
+	return w.referencing(map[domain.GroupID]bool{id: true}, nil, nil, false)
+}
+
+// listUsedBy lists the rules that match this list.
+func (w world) listUsedBy(id domain.RuleListID) []domain.RouteKey {
+	return w.usedWhere(func(u exitUse) bool { return u.List == id })
 }
 
 // sourceDeletion is what deleting source id does: the groups it removes, the groups it rewrites, and
-// the slots it would be refused for, those whose Exit is the source, one of its servers, or a group
-// it removes.
+// the routes it would be refused for, those whose Exit is the source, one of its servers, a group it
+// removes, or All servers when it would take the last of them.
 type sourceDeletion struct {
 	removed   map[domain.GroupID]bool
 	rewritten []domain.Group
-	usedBy    []domain.SlotID
+	usedBy    []domain.RouteKey
 }
 
 func (w world) sourceDeletion(id domain.SourceID) sourceDeletion {
@@ -271,17 +304,22 @@ func (w world) sourceDeletion(id domain.SourceID) sourceDeletion {
 			d.rewritten = append(d.rewritten, next)
 		}
 	}
-	d.usedBy = w.slotsReferencing(d.removed, map[domain.SourceID]bool{id: true}, servers)
+	d.usedBy = w.referencing(d.removed, map[domain.SourceID]bool{id: true}, servers, w.emptiesAll(id))
 	return d
 }
 
-// usesOf reads each live slot's Exit. rows may hold a row a command is about to store.
+// emptiesAll says deleting source id leaves All servers none it would use, of some. An All servers that
+// has none already keeps no source.
+func (w world) emptiesAll(id domain.SourceID) bool {
+	elsewhere := func(l domain.Lineage) bool { return l.Source != id }
+	return len(w.all.members) > 0 && !slices.ContainsFunc(w.all.members, elsewhere)
+}
+
+// usesOf reads each live route's Exit. rows may hold a row a command is about to store.
 func usesOf(rows map[domain.SlotID]slotRow) []exitUse {
 	uses := make([]exitUse, 0, len(rows))
 	for _, id := range slices.Sorted(maps.Keys(rows)) {
-		if row := rows[id]; !row.Deleting {
-			uses = append(uses, exitUse{Slot: id, Exit: row.Slot.Intent.Exit()})
-		}
+		uses = append(uses, rows[id].uses()...)
 	}
 	return uses
 }

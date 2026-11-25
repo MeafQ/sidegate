@@ -28,7 +28,14 @@
     "b"
   ],
   "usedBy": [
-    "serving"
+    {
+      "slot": "serving",
+      "rule": null
+    },
+    {
+      "slot": "split",
+      "rule": "r-streaming"
+    }
   ],
   "moves7d": 0,
   "firstChoice": "a",

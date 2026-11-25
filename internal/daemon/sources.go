@@ -213,7 +213,7 @@ func (cmd DeleteSource) perform(c *controller, s *stage) error {
 	deletion := c.world.sourceDeletion(cmd.ID)
 	removed, rewritten := deletion.removed, deletion.rewritten
 	if len(deletion.usedBy) > 0 {
-		return c.refuseReferenced("This source", deletion.usedBy)
+		return c.refuseReferenced("This source", deletion.usedBy, "Change their Exit first.")
 	}
 	key := retiredSource(cmd.ID)
 	s.tx.Retired = map[string]uint64{key: uint64(current.Revision)}

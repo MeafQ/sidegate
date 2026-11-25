@@ -9,7 +9,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | Method and path | Request | 2xx answer |
 |---|---|---|
 | `GET api/session` | | `Session`: the user, the CSRF token, the daemon's `version`, a tag such as `v0.1.0` or `dev-…` from a checkout, and `release`, the name of the release under `releases/` it runs from, `null` outside one |
-| `GET api/state` | | `View`: slots, sources and their revisions |
+| `GET api/state` | | `View`: slots, sources, groups, rule lists and their revisions, and the built-in Exits |
 | `GET api/servers?limit=&cursor=&source=&country=` | | `ServerPage`: `next` is empty on the last page |
 | `GET api/analytics?from=&to=&bucket=&source=&lineage=` | `bucket` as `300s`; the last two repeat | `AnalyticsReport` |
 | `GET api/switches` | | `SwitchEvent[]` |
@@ -21,25 +21,32 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
-| `PUT api/slots/{id}` | `SlotInput`, with a precondition. An Exit is required | `SlotView` |
+| `PUT api/slots/{id}` | `SlotInput`, with a precondition. An Exit is required, and so is `rules`, `[]` for none. See "Rules and rule lists" | `SlotView` |
 | `DELETE api/slots/{id}` | no body | any 2xx. `409 referenced` while UniFi routes point at it, as of the daemon's last read of its VPN Client, which a restart keeps |
 | `POST api/slots/{id}/client/enable` | no body | `202`. `422` unless `unifi.client` is `disabled` |
 | `POST api/slots/{id}/client/recreate` | no body | `202`. `422` unless `unifi.client` is `deleted` |
 | `PUT api/sources/{id}` | `SourceInput`, with a precondition | `SourceView` |
-| `DELETE api/sources/{id}` | no body | any 2xx. `409 referenced` naming the slots, see below |
+| `DELETE api/sources/{id}` | no body | any 2xx. `409 referenced` naming the routes, see below |
 | `POST api/sources/{id}/refresh` | no body, or `{ userAgent }`, no precondition | `202`. `422` on a pasted source. See "Saving a source" |
 | `GET api/sources/{id}/refreshes` | | `RefreshEvent[]`, newest first. `404` for a source that isn't there |
 | `GET api/sources/{id}/url` | | `{ url }`, the source's URL with its token, for its editor. `404` for a pasted source |
 | `PUT api/groups/{id}` | `GroupCreate` with `If-None-Match: *`, `GroupInput` with `If-Match`. See "Filters" | `GroupView` |
-| `DELETE api/groups/{id}` | no body | any 2xx. `409 referenced` naming the slots |
+| `DELETE api/groups/{id}` | no body | any 2xx. `409 referenced` naming the routes |
 | `PUT api/groups/{id}/ticked/{id}` | `{ ticked }`, no precondition. The second id is the server's lineage | `GroupView` |
 | `POST api/groups/{id}/preferred/{id}`, `POST api/sources/{id}/preferred/{id}` | no body, no precondition. The second id is the server's lineage | `ProbeResult`, the Test it ran. See "Preferring a server" |
 | `DELETE api/groups/{id}/preferred/{id}?endsAt=`, `DELETE api/sources/{id}/preferred/{id}?endsAt=` | no body. `endsAt` is the preference's, as the view gave it | `{}`. See "Preferring a server" |
+| `POST api/built-ins/all/preferred/{id}`, `DELETE api/built-ins/all/preferred/{id}?endsAt=` | as a group's | as a group's |
+| `PUT api/rule-lists` | `RuleListInput`, with `If-None-Match: *`. The daemon makes the id | `RuleListView` |
+| `PUT api/rule-lists/{id}` | `RuleListInput`, with a precondition | `RuleListView` |
+| `DELETE api/rule-lists/{id}` | no body | any 2xx. `409 referenced` naming the rules |
+| `POST api/rule-lists/{id}/refresh` | no body | `202`. `422` on a pasted list |
+| `GET api/rule-lists/{id}/text` | | `{ revision, text }`, a pasted list's text and the revision it is of. `404` for a fetched list |
+| `GET api/rule-lists/{id}/url` | | `{ url }`, for the list's editor. `404` for a pasted list |
 | `POST api/groups/preview` | `{ members }`, CSRF only | `GroupPreview` |
 | `POST api/servers/{id}/probe` | no body | `ProbeResult`. `404` for a server with no route |
 | `GET api/events` | | server-sent events, see below |
 
-The page reads slots and sources from `api/state`, so there is no `GET api/slots` or `GET api/sources`. `bucket` must be a whole number of 5 minutes, or the read is refused with `400`. Each bucket starts at a multiple of `bucket` since 1970, whatever `from` is, and the first and last can hold less than a whole step. A probe of a server the core can't run, or that left its source, is a `404`. Any other server gets a probe route for the length of its test, and a test whose route doesn't come answers `unknown`, never `failed`.
+The page reads slots, sources and rule lists from `api/state`, so there is no `GET` of any of them. `bucket` must be a whole number of 5 minutes, or the read is refused with `400`. Each bucket starts at a multiple of `bucket` since 1970, whatever `from` is, and the first and last can hold less than a whole step. A probe of a server the core can't run, or that left its source, is a `404`. Any other server gets a probe route for the length of its test, and a test whose route doesn't come answers `unknown`, never `failed`.
 
 `udp` in `api/servers` is what a server's DNS checks over UDP add up to. Only a server a slot is on is checked. It is `passed` after a check passed, and one or two failures since don't change it. It is `failed` after three failures in a row, until one passes. It is `unknown` before the first check, and when the newest check couldn't say anything, as when every server fails at once. A slot moved off a `failed` server to one that `passed` shows the reason `udpMove`, and its open connections close as for a Failover.
 
@@ -82,11 +89,11 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. None of the three carries `Sidegate-Revision`.
 
-`PUT api/sources/{id}` accepts up to 1 MiB, because pasted text is big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
+`PUT api/sources/{id}`, `PUT api/rule-lists` and `PUT api/rule-lists/{id}` accept up to 1 MiB, because pasted text is big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
 ## Revisions and preconditions
 
-A revision is a non-negative integer. At one id it counts up by one, also across a delete and a create at that id, so an old `If-Match` can never pass on a new item. A slot names it `version`. Sources, groups and settings name it `revision`. The page reads it from the JSON of a 2xx, so a 2xx needs no `ETag`.
+A revision is a non-negative integer. At one id it counts up by one, also across a delete and a create at that id, so an old `If-Match` can never pass on a new item. A slot names it `version`. Sources, groups, rule lists and settings name it `revision`. The page reads it from the JSON of a 2xx, so a 2xx needs no `ETag`.
 
 A versioned PUT carries exactly one of these:
 
@@ -138,7 +145,7 @@ A write goes again under its key at 1, 2, 4, 8 and 15 s after it was first sent,
 
 ## Errors
 
-Every error from the daemon has this body, with `revision` only on a `412` and `detail` only on a refused pattern:
+Every error from the daemon has this body, with `revision` only on a `412` and `detail` only on a refused pattern or a refused line of a pasted rule list:
 
 ```json
 { "kind": "validation", "reason": "sourceEmpty", "message": "That source has no servers now.", "revision": 6 }
@@ -161,12 +168,19 @@ Every error from the daemon has this body, with `revision` only on a `412` and `
 | `unavailable`, `busy`, `notSaved`, `probeUnfinished` | The gateway couldn't answer, was busy, couldn't commit, or a Test didn't finish (`503`) |
 | `badId` | An id that isn't 1 to 32 letters, digits, dashes and underscores |
 | `badUserAgent` | A User-Agent that isn't one line of at most 200 characters |
-| `badRefresh` | A negative refresh interval |
-| `notHttps` | A source URL that isn't `https` |
+| `badRefresh` | A negative refresh interval, or a rule list's outside 15 minutes to 7 days |
+| `notHttps` | A source or rule list URL that isn't `https` |
 | `slotGone`, `groupGone`, `sourceGone`, `serverGone` | What the write names isn't there, or is a tombstone |
 | `notTestable` | A Test of a server the core can't run, or that left its source |
-| `groupEmpty`, `sourceEmpty` | An Exit on a group or source no present server is in |
-| `inUse` | A delete of a group or source a slot uses |
+| `groupEmpty`, `sourceEmpty`, `builtInEmpty` | An Exit on a group or source no present server is in, or on All servers when no source has one the core runs |
+| `ruleListGone` | A rule, or a write or text read, names a list that isn't there |
+| `ruleListEmpty` | A rule on a list nothing was accepted of yet |
+| `duplicateRuleList` | Two rules of one slot on one list |
+| `tooManyRules` | More than 32 rules on one slot |
+| `rulesTooLarge` | Every slot's rules together are more than one rewrite of the core's routing carries, 2.75 MiB |
+| `tooManyEntries`, `noUsableEntries` | Pasted entries past 25,000, or none. Past 512 KiB of text they are `tooLarge` |
+| `badRuleEntry` | A pasted line that is no entry. `detail` names the line and why: `Invalid entry on line 3`, `Private IP range on line 2`, `IPv6 is not supported on line 1` |
+| `inUse` | A delete of a group, source or rule list a slot uses |
 | `routed` | A delete of a slot UniFi routes point at |
 | `sourcesGone` | A rule whose every source is gone |
 | `ownerIdle` | A press on a group or source no slot follows |
@@ -181,7 +195,7 @@ Every error from the daemon has this body, with `revision` only on a `412` and `
 | `offerChanged` | An update whose `version` or `restartsCore` isn't what is offered now. The page reads `api/update` again |
 | `lifecycleRunning` | An update while an install, upgrade or uninstall over SSH runs (`409`, kind `capacity`) |
 | `nameMissing`, `urlMissing`, `textMissing` | A name, a new source's URL or a new paste's text is empty |
-| `nameTaken` | A new slot's name, or the one a slot is renamed to, is another slot's or, as of the daemon's last read of UniFi, another UniFi network's, in any casing (`422`) |
+| `nameTaken` | A new slot's name, or the one a slot is renamed to, is another slot's or, as of the daemon's last read of UniFi, another UniFi network's, or a rule list's is another list's, in any casing (`422`) |
 | `ruleMissing` | A new group that could hold no server: no condition set, or box is ticked with nothing ticked |
 | `notRemote` | A refresh, or a URL read, of a pasted source |
 | `originFixed` | A source changed between a URL and pasted text |
@@ -211,19 +225,27 @@ A refresh moves no `revision`, so a source's `PUT` is refused only by another ow
 
 ### Exits and switches
 
-An Exit is one server, one group, one source, `direct` or `block`. A source as an Exit is a group of every present server it lists. `direct` sends the slot's new connections to the WAN and `block` drops them, with the tunnel up, no change in UniFi and no restart of the core. Their status is `direct` and `block`, `downReason` is null, and `runtime.applied.kind` says so once the core has it. Moving a slot onto, off or between them is an Exit change: open connections close, and the switch reads `exitChanged`, to or from `direct` or `block`. A slot back from them with no server ready yet selects `down` with `noExit` until one is. An Exit naming a group that resolves to nothing, or a source with no present server, is `422`.
+An Exit is one server, one group, one source, `all`, `direct` or `block`. A source as an Exit is a group of every present server it lists, and `all`, All servers, a group of every present server any source lists. `builtIns` in `api/state` gives All servers as a group is given: `resolved`, `firstChoice`, `order`, `preferred` and `moves7d`. `direct` sends the slot's new connections to the WAN and `block` drops them, with the tunnel up, no change in UniFi and no restart of the core. Their status is `direct` and `block`, `downReason` is null, and `runtime.applied.kind` says so once the core has it. Moving a slot onto, off or between them is an Exit change: open connections close, and the switch reads `exitChanged`, to or from `direct` or `block`. A slot back from them with no server ready yet selects `down` with `noExit` until one is. An Exit naming a group that resolves to nothing, or a source with no present server, is `422`.
 
 A slot's `status` is `serving`, `checking`, `failed`, `direct` or `block`. A slot on a server, group or source that no ready server serves yet, a new one or one back from Direct or Block, the write's own answer included, is `checking` while one of its servers has no check result yet, or one is ready and the election hasn't taken it. It is `failed` with `noUsableServer` once every one has a result and none is ready, and `failed` with the pool's own reason (`serverMissing`, `serverRefused`, `noUsableServer`) when it has no server it can use. A `checking` or `failed` slot names no `server`, and `checking` has a null `downReason`, so a slot's `downReason` is never `unselected` or `noExit`; those stay in a selection.
 
-A `SwitchEvent` names its `owner`: a slot that moved on its own, or a group or source with every slot on it in `slots`, once for the whole move. A slot joining a group that other slots use moves under that group with `slots` naming it alone.
+A `SwitchEvent` names its `owner`: a slot whose default route moved on its own, a rule (`{ kind: "rule", slot, rule }`) that did, or a group, a source or All servers (`{ kind: "builtin", builtin: "all" }`) with every slot that has a route on it in `slots`, once for the whole move. A slot joining a group that other slots use moves under that group with `slots` naming it alone.
 
 `unifi.client` is the slot's VPN Client as UniFi last showed it: `present`, `disabled` by the owner in UniFi, `deleted` from UniFi after it was bound, or `none` yet. Nothing here writes to UniFi's routes.
 
 `unifiTrouble` in `api/state` is what keeps UniFi from making or changing any VPN Client: `noKey` when the daemon has no API key, `keyRefused` when UniFi refused it on the last pass it answered, `notAnswering` when UniFi's Network Application didn't answer two passes in a row, and null once a pass worked. The first pass UniFi doesn't answer changes nothing here, so what was shown before stays through it. A refused key stays `keyRefused`, and after the daemon's start it stays null. The daemon runs that pass again 5 s later, or sooner when a slot changes what it needs of UniFi or a key is saved. Slots keep serving through each. `unifi.acceptedAt` is when UniFi last answered the key, kept in memory: null from the daemon's start until a pass UniFi answers, which runs a minute after the last.
 
+### Rules and rule lists
+
+A slot's `rules` come before its default Exit, first match first: each sends what a rule list matches to an Exit of its own. Each rule is a route with its own selection, failover, `pending` and flows, as the default is, and `SlotRuleView` gives it as `SlotView` gives the default. A rule's `id` is the client's or, left out, the daemon's, and outlives its edits and moves. A rule whose servers are all down while another route of its slot is up has its traffic dropped, and the slot's gate stays open; with every route down the gate closes, as a slot with no rules does. `applied` is what the core's readback shows the rule on. `listPending` says the core still holds the list as it was before its last change.
+
+A rule added, removed, reordered or given another list ends the slot's open connections once the core reads back as saved, and so does a pasted list's edit that changes what it matches. An Exit's change ends them as any does. A remote list's refresh ends none.
+
+A rule list is a URL or pasted text, and can't change between them. `RuleListInput` is `{ name, origin }`, with `origin` either `{ kind: "remote", url, refreshEverySeconds, paused }` or `{ kind: "manual", text }`, and a null `url` or `text` leaves the stored one. `refreshEverySeconds` is 15 minutes to 7 days, and 0 is 6 hours. An entry is a domain, `domain:` or `full:` and one, or an IPv4 address or range, one a line. Pasted text is refused at its first line that is none. A fetched list skips such lines and counts them in `skipped`, and a fetch that fails, has no entry, or would take the slots' rules past 2.75 MiB (`rules_too_large`) leaves the list as it was last accepted. `RuleListView` carries counts only: the text and the URL, which can hold a token, have routes of their own. A new URL is fetched at once, and the list keeps what it had until that fetch is accepted.
+
 ### Preferring a server
 
-A slot on a group or source can be put on one server of it by hand without giving up failover. `POST api/groups/{id}/preferred/{server}` (or `sources`) tests the server as `api/servers/{id}/probe` does, outside the daemon's commands, and answers that Test's `ProbeResult` under the request's key, so a resend gets the first answer. A Test that `failed` or that answered `unknown` moves nothing. A Test that `succeeded` moves every slot whose Exit is that group or source onto the server, in one switch whose `reason` is `preferred`, and a closed one reopens on it at once, inside its back-off and on a server whose record still stands recovering, since the Test is the evidence. Open connections close, as for an Exit change. The view published at the answer's revision has the move staged, every slot on the server, moving there or landed. A later press, a failover or a failed landing can change that after it. If the daemon can't save the move once the Test passed, it stops. The press answers `503 notSaved` if that goes out before the daemon closes the connection, and otherwise its caller hears nothing. Either way the page sends it again under the key, as a write that may have landed. Its answer was stored with the pick, so the key holds that answer though its caller heard none, and a resend under the key gets it once the daemon is back and has staged the move. A slot that joined the owner while the Test ran moves with it. A pass is still refused: a group or source that is gone (`404`), one no slot follows (`422 ownerIdle`), a server it doesn't use (`422 notMember`) or that left its source (`422 serverGone`), a server whose revision changed or whose core restarted during the Test (`422 serverChanged`), and one that failed since the Test began (`422 failedSince`). The owner's last word stands: a press whose Test began before the Test of the last press on the same group or source to land began, or before the last Clear that cleared its preference landed, moves nothing and is `412 stale`, at a revision that shows what the later word left. So presses count in the order they were pressed, whichever lands first. A Clear that cleared nothing is no word, and a slot that moves to another group or source takes no word with it. A server the core can't run is `404 notTestable` before any Test.
+A route on a group, a source or All servers can be put on one server of it by hand without giving up failover. `POST api/groups/{id}/preferred/{server}` (or `sources`, or `built-ins/all`) tests the server as `api/servers/{id}/probe` does, outside the daemon's commands, and answers that Test's `ProbeResult` under the request's key, so a resend gets the first answer. A Test that `failed` or that answered `unknown` moves nothing. A Test that `succeeded` moves every slot whose Exit is that group or source onto the server, in one switch whose `reason` is `preferred`, and a closed one reopens on it at once, inside its back-off and on a server whose record still stands recovering, since the Test is the evidence. Open connections close, as for an Exit change. The view published at the answer's revision has the move staged, every slot on the server, moving there or landed. A later press, a failover or a failed landing can change that after it. If the daemon can't save the move once the Test passed, it stops. The press answers `503 notSaved` if that goes out before the daemon closes the connection, and otherwise its caller hears nothing. Either way the page sends it again under the key, as a write that may have landed. Its answer was stored with the pick, so the key holds that answer though its caller heard none, and a resend under the key gets it once the daemon is back and has staged the move. A slot that joined the owner while the Test ran moves with it. A pass is still refused: a group or source that is gone (`404`), one no slot follows (`422 ownerIdle`), a server it doesn't use (`422 notMember`) or that left its source (`422 serverGone`), a server whose revision changed or whose core restarted during the Test (`422 serverChanged`), and one that failed since the Test began (`422 failedSince`). The owner's last word stands: a press whose Test began before the Test of the last press on the same group or source to land began, or before the last Clear that cleared its preference landed, moves nothing and is `412 stale`, at a revision that shows what the later word left. So presses count in the order they were pressed, whichever lands first. A Clear that cleared nothing is no word, and a slot that moves to another group or source takes no word with it. A server the core can't run is `404 notTestable` before any Test.
 
 The move gives the server a boost, the gap between its score and the best member's as the Test left them, so it ties for first in `order`. It fades to nothing over 24 hours, slowly at first: three quarters is left after 12 hours. Order and comparison rounds read the server's score less what is left, so a faster rival needs less to win as time passes; failure, broken UDP and severe slowness read raw values. A press on a server whose UDP stands broken moves the slots as an Exit change onto it does, and the broken UDP's confirmation begins with the move, or once the WAN is proven when it isn't yet, so a rival whose UDP works takes them on with `udpMove`. A press on a server already first, or on the only one, moves the slots and holds nothing. A press on the server in use moves nothing and boosts it when it isn't first. A second press on the preferred server keeps its deadline, and a press on another replaces the preference.
 
@@ -291,10 +313,10 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 
 ### What a slot uses
 
-One rule covers groups and sources. A `DELETE` of a group a slot uses is `409 referenced`, and so is a `DELETE` of a source when a slot's Exit is the source, one of its servers, or a group the delete would remove. The message names the slots, and `usedBy` on each lists them before the delete is asked: on a group, the slots whose Exit is the group; on a source, every slot its delete would be refused for, by the source, a server or a group, so the page draws each as a row to repoint. A source's `removes` names the groups its delete would remove with it. Deleting a source leaves its servers as tombstones that keep their `label`, `name`, `country`, `protocol` and `transport`, so history still names them, and nothing they were reached by. The 2xx says the delete landed. What it removed leaves state.db's free space then, or, when a page read in progress or a full disk holds that up, within a minute of it clearing. A tombstone leaves `api/servers` once it was deleted longer ago than `analyticsRetentionDays`, with no result since, no sample analytics can still show, and nothing else still names it. It rewrites the groups that name it and removes one whose sources condition named only it, because an unset condition means any source, and one that is `"box": "ticked"` alone and loses all its ticks. A `PUT` of a group naming a source that is gone drops that source, and a rule left with none is `422`, so the owner chooses. An Exit naming a missing group or a tombstoned server is `422`.
+One rule covers groups, sources and rule lists. A `DELETE` of a group a route uses is `409 referenced`, and so is a `DELETE` of a rule list a rule matches, and of a source when a route's Exit is the source, one of its servers, a group the delete would remove, or All servers when the delete would take the last server it would use. The message names the slots, each rule's with its list, and `usedBy` on each lists the routes before the delete is asked, as `{ slot, rule }` with a null `rule` for a slot's default: on a group, the routes whose Exit is the group; on a rule list, its rules; on a source, every route its delete would be refused for, so the page draws each as a row to repoint. A source's `resolved` is its present servers the core hasn't refused. A source's `removes` names the groups its delete would remove with it. Deleting a source leaves its servers as tombstones that keep their `label`, `name`, `country`, `protocol` and `transport`, so history still names them, and nothing they were reached by. The 2xx says the delete landed. What it removed leaves state.db's free space then, or, when a page read in progress or a full disk holds that up, within a minute of it clearing. A tombstone leaves `api/servers` once it was deleted longer ago than `analyticsRetentionDays`, with no result since, no sample analytics can still show, and nothing else still names it. It rewrites the groups that name it and removes one whose sources condition named only it, because an unset condition means any source, and one that is `"box": "ticked"` alone and loses all its ticks. A `PUT` of a group naming a source that is gone drops that source, and a rule left with none is `422`, so the owner chooses. An Exit naming a missing group or a tombstoned server is `422`.
 
 ## Events
 
-`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends nothing. `kind` says which reads went stale: `slot`, `switch`, `source`, `group`, `catalogue`, `settings` or `analytics`. An unknown kind, or `resync: true`, makes the page fetch everything again.
+`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends nothing. `kind` says which reads went stale: `slot`, `switch`, `source`, `group`, `ruleList`, `builtIn`, `catalogue`, `settings` or `analytics`. An unknown kind, or `resync: true`, makes the page fetch everything again.
 
 The page runs its own retry: every failure closes the stream, and a new one opens after a wait that doubles up to 30 s. After any failure it fetches everything again when the next connection opens, so it doesn't rely on `Last-Event-ID`.

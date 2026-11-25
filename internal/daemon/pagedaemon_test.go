@@ -20,6 +20,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
@@ -308,7 +309,7 @@ func (h *pageDaemon) seed(app *App) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	row := slotRow{Slot: domain.Slot{ID: "eu", Version: 3, Intent: intent, Allocation: allocation}, Selection: domain.Serving(lineages[0].Ref)}
+	row := slotRow{Slot: domain.Slot{ID: "eu", Version: 3, Intent: intent, Allocation: allocation}, routeState: routeState{Selection: domain.Serving(lineages[0].Ref)}}
 	secrets["source/aurora/url"] = domain.NewSecret("https://aurora.example/source")
 	source := domain.Source{ID: "aurora", Revision: 1, Name: "Aurora",
 		Origin: domain.RemoteOrigin(domain.Remote{Location: "source/aurora/url", UserAgent: catalogue.DefaultUserAgent, RefreshEvery: 6 * time.Hour})}
@@ -336,7 +337,7 @@ func (h *pageDaemon) seed(app *App) {
 	for ref, secret := range secrets {
 		c.state.secrets[ref] = secret
 	}
-	c.queue = catalogue.NewQueue()
+	c.queue = catalogue.NewQueue[domain.SourceID]()
 	c.queue.Set("aurora", c.due(source, fs))
 	c.setWorld(next)
 	c.publish(time.Now())
@@ -356,7 +357,9 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
 	wants, syncers := make(chan []unifi.Want, 1), make(chan unifi.Syncer, 1)
-	c.goals, c.plans, c.fetchJobs = goals, make(chan observationPlan, 1), jobs
+	listJobs := make(chan rulelist.Request, fetchCapacity)
+	listResults := make(chan rulelist.Refresh, fetchCapacity)
+	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, make(chan observationPlan, 1), jobs, listJobs
 	c.wants, c.syncers, c.clientReports = wants, syncers, make(chan clientReport, 1)
 	syncer := app.control.key.syncer
 	var wg sync.WaitGroup
@@ -376,12 +379,9 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 				report := gateway.Report{Generation: plan.Generation(), Topology: gateway.Topology{Epoch: "lab", Generation: plan.Generation()}, Core: gateway.CoreVersions{Release: "26.10.31", Running: "26.10.31"}}
 				var signals []domain.Signal
 				for _, target := range plan.Slots() {
-					phase := gateway.Closed
-					if _, down := target.Selection.Down(); !down {
-						phase = gateway.Ready
-					}
-					report.Slots = append(report.Slots, gateway.SlotReport{Slot: target.Slot.ID, Intent: target.Slot.Version, Operation: target.Operation,
-						Phase: phase, Applied: target.Selection, NetworkID: target.Slot.Allocation.NetworkID, CoreEpoch: "lab", NetworkEstablished: true})
+					s := appliedReport(target)
+					s.NetworkID, s.CoreEpoch, s.NetworkEstablished = target.Slot.Allocation.NetworkID, "lab", true
+					report.Slots = append(report.Slots, s)
 				}
 				for _, ref := range plan.Servers() {
 					latency := 20 * time.Millisecond
@@ -434,7 +434,16 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 		}
 	})
 	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientReports, time.After) })
-	actor(func() { c.run(ctx, app.commands, results, frames, reports) })
+	actor(func() {
+		fetching(ctx, listJobs, listResults, func(_ context.Context, job rulelist.Request) rulelist.Refresh {
+			snapshot, err := rulelist.Parse("example.com\n192.0.2.0/24", false)
+			if err != nil {
+				panic(err)
+			}
+			return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{CheckedAt: time.Now(), UpdatedAt: time.Now()}}
+		})
+	})
+	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
 	return func() {
 		cancel()
 		wg.Wait()

@@ -28,5 +28,6 @@
     "client": "disabled",
     "trouble": null
   },
-  "backups": []
+  "backups": [],
+  "rules": []
 }

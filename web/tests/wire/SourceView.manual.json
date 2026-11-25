@@ -13,11 +13,41 @@
   "feed": null,
   "stored": 4,
   "missing": 0,
+  "resolved": [
+    "a",
+    "b",
+    "c",
+    "d"
+  ],
   "usedBy": [
-    "assigned",
-    "dead",
-    "serving",
-    "source"
+    {
+      "slot": "assigned",
+      "rule": null
+    },
+    {
+      "slot": "dead",
+      "rule": null
+    },
+    {
+      "slot": "serving",
+      "rule": null
+    },
+    {
+      "slot": "source",
+      "rule": null
+    },
+    {
+      "slot": "split",
+      "rule": null
+    },
+    {
+      "slot": "split",
+      "rule": "r-streaming"
+    },
+    {
+      "slot": "split",
+      "rule": "r-community"
+    }
   ],
   "removes": [
     "all-s",

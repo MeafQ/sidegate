@@ -1,5 +1,5 @@
 {
-  "revision": 10,
+  "revision": 15,
   "generatedAt": "2026-11-04T12:00:00Z",
   "slots": [
     {
@@ -36,7 +36,8 @@
       },
       "backups": [
         "c"
-      ]
+      ],
+      "rules": []
     },
     {
       "createdAt": "2026-11-04T12:00:00Z",
@@ -69,7 +70,8 @@
         "client": "deleted",
         "trouble": null
       },
-      "backups": []
+      "backups": [],
+      "rules": []
     },
     {
       "createdAt": "2026-11-04T12:00:00Z",
@@ -105,7 +107,8 @@
       },
       "backups": [
         "d"
-      ]
+      ],
+      "rules": []
     },
     {
       "createdAt": "2026-11-04T12:00:00Z",
@@ -137,7 +140,8 @@
         "client": "disabled",
         "trouble": null
       },
-      "backups": []
+      "backups": [],
+      "rules": []
     },
     {
       "createdAt": "2026-11-04T12:00:00Z",
@@ -173,7 +177,8 @@
       },
       "backups": [
         "b"
-      ]
+      ],
+      "rules": []
     },
     {
       "createdAt": "2026-11-04T12:00:00Z",
@@ -212,6 +217,102 @@
         "b",
         "c",
         "d"
+      ],
+      "rules": []
+    },
+    {
+      "createdAt": "2026-11-04T12:00:00Z",
+      "id": "split",
+      "version": 1,
+      "name": "split",
+      "exit": {
+        "kind": "all"
+      },
+      "status": "checking",
+      "downReason": null,
+      "server": null,
+      "appliedServer": null,
+      "leavingBy": null,
+      "pending": false,
+      "runtime": {
+        "phase": "ready",
+        "applied": {
+          "kind": "down",
+          "reason": "unselected"
+        },
+        "networkId": null,
+        "networkEstablished": true,
+        "errorCode": null
+      },
+      "unifi": {
+        "name": "split",
+        "interface": "pxa7",
+        "known": true,
+        "client": "present",
+        "trouble": null
+      },
+      "backups": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "rules": [
+        {
+          "id": "r-streaming",
+          "list": "streaming",
+          "exit": {
+            "kind": "group",
+            "group": "mine"
+          },
+          "status": "serving",
+          "downReason": null,
+          "server": "a",
+          "appliedServer": "a",
+          "applied": {
+            "kind": "up",
+            "server": "a"
+          },
+          "leavingBy": null,
+          "pending": false,
+          "listPending": false
+        },
+        {
+          "id": "r-community",
+          "list": "community",
+          "exit": {
+            "kind": "server",
+            "server": "d"
+          },
+          "status": "failed",
+          "downReason": "noUsableServer",
+          "server": null,
+          "appliedServer": null,
+          "applied": {
+            "kind": "down",
+            "reason": "unselected"
+          },
+          "leavingBy": null,
+          "pending": false,
+          "listPending": true
+        },
+        {
+          "id": "r-ads",
+          "list": "ads",
+          "exit": {
+            "kind": "block"
+          },
+          "status": "block",
+          "downReason": null,
+          "server": null,
+          "appliedServer": null,
+          "applied": {
+            "kind": "block"
+          },
+          "leavingBy": null,
+          "pending": false,
+          "listPending": false
+        }
       ]
     }
   ],
@@ -236,11 +337,41 @@
       "feed": null,
       "stored": 4,
       "missing": 0,
+      "resolved": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
       "usedBy": [
-        "assigned",
-        "dead",
-        "serving",
-        "source"
+        {
+          "slot": "assigned",
+          "rule": null
+        },
+        {
+          "slot": "dead",
+          "rule": null
+        },
+        {
+          "slot": "serving",
+          "rule": null
+        },
+        {
+          "slot": "source",
+          "rule": null
+        },
+        {
+          "slot": "split",
+          "rule": null
+        },
+        {
+          "slot": "split",
+          "rule": "r-streaming"
+        },
+        {
+          "slot": "split",
+          "rule": "r-community"
+        }
       ],
       "removes": [
         "all-s",
@@ -323,7 +454,14 @@
         "b"
       ],
       "usedBy": [
-        "serving"
+        {
+          "slot": "serving",
+          "rule": null
+        },
+        {
+          "slot": "split",
+          "rule": "r-streaming"
+        }
       ],
       "moves7d": 0,
       "firstChoice": "a",
@@ -369,6 +507,80 @@
         "a"
       ],
       "preferred": null
+    }
+  ],
+  "ruleLists": [
+    {
+      "id": "ads",
+      "revision": 1,
+      "name": "ads",
+      "origin": {
+        "kind": "manual"
+      },
+      "domainCount": 1,
+      "ipCount": 0,
+      "skipped": 0,
+      "usedBy": [
+        {
+          "slot": "split",
+          "rule": "r-ads"
+        }
+      ]
+    },
+    {
+      "id": "community",
+      "revision": 2,
+      "name": "community",
+      "origin": {
+        "kind": "manual"
+      },
+      "domainCount": 2,
+      "ipCount": 0,
+      "skipped": 0,
+      "usedBy": [
+        {
+          "slot": "split",
+          "rule": "r-community"
+        }
+      ]
+    },
+    {
+      "id": "streaming",
+      "revision": 1,
+      "name": "streaming",
+      "origin": {
+        "kind": "manual"
+      },
+      "domainCount": 2,
+      "ipCount": 1,
+      "skipped": 0,
+      "usedBy": [
+        {
+          "slot": "split",
+          "rule": "r-streaming"
+        }
+      ]
+    }
+  ],
+  "builtIns": [
+    {
+      "id": "all",
+      "name": "All servers",
+      "resolved": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "firstChoice": "a",
+      "order": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "preferred": null,
+      "moves7d": 0
     }
   ],
   "wan": "up",

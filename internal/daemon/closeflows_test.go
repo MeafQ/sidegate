@@ -99,7 +99,7 @@ func TestARestartKeepsTheCloseASupersedingMoveInherited(t *testing.T) {
 	rotated.Ref.Digest = domain.Digest{9, 9}
 	r.seed(rotated)
 	r.settle()
-	if second := r.c.state.pending["eu"]; second.ID == first || second.Reason != domain.RevisionChanged {
+	if second := r.c.state.pending[defaultOf("eu")]; second.ID == first || second.Reason != domain.RevisionChanged {
 		t.Fatalf("pending %s %s, not a revision superseding %s", second.ID, reasonNames[second.Reason], first)
 	}
 	if got := r.targetOf("eu").CloseFlows; got != first {
@@ -151,7 +151,7 @@ func TestACloseOwedOutlastsOptionalMovesUntilItIsAttempted(t *testing.T) {
 		first := failureMove(t, r)
 		w := r.closer()
 		w.pass("eu", false, true)
-		if _, pending := r.c.state.pending["eu"]; pending {
+		if _, pending := r.c.state.pending[defaultOf("eu")]; pending {
 			t.Fatal("the failure move didn't land")
 		}
 		reviseB(t, r, 0)
@@ -172,7 +172,7 @@ func reviseB(t *testing.T, r *rig, n byte) {
 	b.Ref.Digest = domain.Digest{9, n}
 	r.seed(b)
 	r.settle()
-	if p, pending := r.c.state.pending["eu"]; !pending || p.ID == before || p.Reason != domain.RevisionChanged {
+	if p, pending := r.c.state.pending[defaultOf("eu")]; !pending || p.ID == before || p.Reason != domain.RevisionChanged {
 		t.Fatalf("pending %t %s %s, not a revision after %q", pending, p.ID, reasonNames[p.Reason], before)
 	}
 }
@@ -190,7 +190,7 @@ func TestAnEmptyReportAfterARestartKeepsTheAcknowledgment(t *testing.T) {
 	}
 	w = w.restart()
 	w.pass("eu", true, true)
-	if _, pending := w.r.c.state.pending["eu"]; pending {
+	if _, pending := w.r.c.state.pending[defaultOf("eu")]; pending {
 		t.Fatal("the move didn't land")
 	}
 	w.pass("eu", true, true)
@@ -204,7 +204,7 @@ func TestAnEmptyReportAfterARestartKeepsTheAcknowledgment(t *testing.T) {
 func TestAnUpgradeKeepsAPendingForcedClose(t *testing.T) {
 	t.Run("acknowledged once", func(t *testing.T) {
 		r := newRigAt(t, releaseState(t), t0.Add(10*time.Minute))
-		p, pending := r.c.state.pending["eu"]
+		p, pending := r.c.state.pending[defaultOf("eu")]
 		if !pending || p.Reason != domain.FailureMove {
 			t.Fatalf("pending %+v", p)
 		}
@@ -274,7 +274,7 @@ func failureMove(t *testing.T, r *rig) domain.EventID {
 		s1.Campaign, s1.Round, s2.Campaign, s2.Round = c.ID, c.Round, c.ID, c.Round
 		r.frame(domain.WANUp, s1, s2)
 	}
-	if p := r.c.state.pending["eu"]; r.server("eu") != "b" || p.Reason != domain.FailureMove {
+	if p := r.c.state.pending[defaultOf("eu")]; r.server("eu") != "b" || p.Reason != domain.FailureMove {
 		t.Fatalf("serving %s, pending %s", r.server("eu"), reasonNames[p.Reason])
 	}
 	return r.operation("eu")
@@ -288,21 +288,21 @@ func (r *rig) reopened() *rig {
 }
 
 // closer stands in for the runtime's half of a close, as closeFlows does it: one Worker attempts each
-// operation the plan it holds names once in its life, and every report names the last one it attempted.
+// operation the plan it holds names once in its life, and every report names those it attempted.
 type closer struct {
 	r         *rig
 	plan      gateway.Plan // The newest the controller sent.
-	attempted map[domain.SlotID]domain.EventID
+	attempted map[domain.SlotID][]domain.EventID
 	attempts  *[]domain.EventID // Every life's.
 }
 
 func (r *rig) closer() *closer {
-	return &closer{r: r, attempted: map[domain.SlotID]domain.EventID{}, attempts: new([]domain.EventID)}
+	return &closer{r: r, attempted: map[domain.SlotID][]domain.EventID{}, attempts: new([]domain.EventID)}
 }
 
 // restart is the daemon started again, with a fresh Worker that has attempted nothing.
 func (w *closer) restart() *closer {
-	return &closer{r: w.r.reopened(), attempted: map[domain.SlotID]domain.EventID{}, attempts: w.attempts}
+	return &closer{r: w.r.reopened(), attempted: map[domain.SlotID][]domain.EventID{}, attempts: w.attempts}
 }
 
 // target is slot's in the plan the Worker holds once the controller settles, as it does after every
@@ -328,8 +328,8 @@ func (w *closer) target(slot domain.SlotID) gateway.SlotTarget {
 func (w *closer) pass(slot domain.SlotID, closes, shows bool) {
 	w.r.t.Helper()
 	target := w.target(slot)
-	if op := target.CloseFlows; closes && op != "" && w.attempted[slot] != op {
-		w.attempted[slot] = op
+	if op := target.CloseFlows; closes && op != "" && !slices.Contains(w.attempted[slot], op) {
+		w.attempted[slot] = append(w.attempted[slot], op)
 		*w.attempts = append(*w.attempts, op)
 	}
 	report := gateway.SlotReport{Slot: slot, Operation: target.Operation, Phase: gateway.Unknown}
@@ -370,7 +370,7 @@ func TestAMoveAfterARestartAndAClockSetBackOwesItsOwnClose(t *testing.T) {
 	direct := r.operation("eu")
 	w := r.closer()
 	w.pass("eu", true, true)
-	if _, pending := r.c.state.pending["eu"]; pending {
+	if _, pending := r.c.state.pending[defaultOf("eu")]; pending {
 		t.Fatal("Direct didn't land")
 	}
 	r.clock = at.Add(10 * time.Minute)

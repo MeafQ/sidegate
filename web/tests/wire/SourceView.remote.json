@@ -82,6 +82,7 @@
   },
   "stored": 0,
   "missing": 0,
+  "resolved": [],
   "usedBy": [],
   "removes": [],
   "diagnostics": [

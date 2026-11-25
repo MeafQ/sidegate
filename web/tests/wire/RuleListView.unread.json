@@ -1,0 +1,21 @@
+{
+  "id": "new",
+  "revision": 1,
+  "name": "New",
+  "origin": {
+    "kind": "remote",
+    "refreshEverySeconds": 3600,
+    "paused": true,
+    "fetch": {
+      "checkedAt": null,
+      "updatedAt": null,
+      "failures": 0,
+      "failureCode": null
+    },
+    "dueAt": "9999-12-31T00:00:00Z"
+  },
+  "domainCount": 0,
+  "ipCount": 0,
+  "skipped": 0,
+  "usedBy": []
+}

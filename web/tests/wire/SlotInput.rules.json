@@ -1,0 +1,22 @@
+{
+  "name": "S",
+  "exit": {
+    "kind": "direct"
+  },
+  "rules": [
+    {
+      "id": "r1",
+      "list": "streaming",
+      "exit": {
+        "kind": "group",
+        "group": "mine"
+      }
+    },
+    {
+      "list": "community",
+      "exit": {
+        "kind": "all"
+      }
+    }
+  ]
+}

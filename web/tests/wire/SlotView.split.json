@@ -1,0 +1,95 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "split",
+  "version": 1,
+  "name": "split",
+  "exit": {
+    "kind": "all"
+  },
+  "status": "checking",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "down",
+      "reason": "unselected"
+    },
+    "networkId": null,
+    "networkEstablished": true,
+    "errorCode": null
+  },
+  "unifi": {
+    "name": "split",
+    "interface": "pxa7",
+    "known": true,
+    "client": "present",
+    "trouble": null
+  },
+  "backups": [
+    "a",
+    "b",
+    "c",
+    "d"
+  ],
+  "rules": [
+    {
+      "id": "r-streaming",
+      "list": "streaming",
+      "exit": {
+        "kind": "group",
+        "group": "mine"
+      },
+      "status": "serving",
+      "downReason": null,
+      "server": "a",
+      "appliedServer": "a",
+      "applied": {
+        "kind": "up",
+        "server": "a"
+      },
+      "leavingBy": null,
+      "pending": false,
+      "listPending": false
+    },
+    {
+      "id": "r-community",
+      "list": "community",
+      "exit": {
+        "kind": "server",
+        "server": "d"
+      },
+      "status": "failed",
+      "downReason": "noUsableServer",
+      "server": null,
+      "appliedServer": null,
+      "applied": {
+        "kind": "down",
+        "reason": "unselected"
+      },
+      "leavingBy": null,
+      "pending": false,
+      "listPending": true
+    },
+    {
+      "id": "r-ads",
+      "list": "ads",
+      "exit": {
+        "kind": "block"
+      },
+      "status": "block",
+      "downReason": null,
+      "server": null,
+      "appliedServer": null,
+      "applied": {
+        "kind": "block"
+      },
+      "leavingBy": null,
+      "pending": false,
+      "listPending": false
+    }
+  ]
+}

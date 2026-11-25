@@ -18,9 +18,9 @@ import (
 
 // coreRig runs whole passes of a Worker for slot1 and slot2, both on srv, their kernel plumbing complete
 // and their links up. Its core is files a test changes: the unit's start, the inbounds listed, and
-// each balancer's override. `xray api adi` lists each tag it adds, and fails a tag named in fail-adi
+// each balancer's override, a rule's under "<slot>.<rule>". `xray api adi` lists each tag it adds, and fails a tag named in fail-adi
 // as a bind on a held port does, leaving the tag listed. A routing replace resets every override, as
-// Xray's does. A test can answer any call itself, and records every flag write.
+// Xray's does, and fails while fail-adrules exists, or lands and then fails while land-and-fail does. A test can answer any call itself, and records every flag write.
 type coreRig struct {
 	t       *testing.T
 	w       *Worker
@@ -54,7 +54,7 @@ func newCoreRig(t *testing.T) *coreRig {
 	r.overrides = map[domain.SlotID]string{"slot1": outboundTag(srv), "slot2": outboundTag(srv)}
 	r.write("rules", "b.slot1\nb.slot2\n")
 	r.setOutbounds(srv, next)
-	r.setInbounds(slices.Concat(inboundTags("slot1"), inboundTags("slot2"), []string{probeTag})...)
+	r.setInbounds(slices.Concat(listeners("slot1", false), listeners("slot2", false), []string{probeTag})...)
 	r.setStart("e1")
 	api := fakeCore(t, r.call)
 
@@ -93,7 +93,14 @@ func newCoreRig(t *testing.T) *coreRig {
 	inbounds, failing, replaced, rules := r.path("inbounds"), r.path("fail-adi"), r.path("routing-replaced"), r.path("rules")
 	r.writeAt(filepath.Join(data, "current", "xray"), "#!/bin/sh\n"+
 		"[ \"$1\" = version ] && { echo 'Xray 25.10.15'; exit 0; }\n"+
-		"[ \"$2\" = adrules ] && [ \"$3\" != -append ] && { grep -o '\"ruleTag\":\"b\\.[^\"]*\"' | cut -d'\"' -f4 >"+rules+"; touch "+replaced+"; exit 0; }\n"+
+		"[ \"$2\" = adrules ] && [ \"$3\" != -append ] && {\n"+
+		"echo \"$*\" >>"+r.path("rewrites")+"\n"+
+		"[ -e "+r.path("fail-adrules")+" ] && { echo 'failed to perform AddRule: deadline exceeded' >&2; exit 1; }\n"+
+		"cat >"+r.path("payload")+"\n"+
+		"grep -o '\"ruleTag\":\"[br]\\.[^\"]*\"' "+r.path("payload")+" | cut -d'\"' -f4 >"+rules+"\n"+
+		"grep -o '\"tag\":\"b\\.[^\"]*\"' "+r.path("payload")+" | cut -d'\"' -f4 >"+r.path("balancers")+"\n"+
+		"touch "+replaced+"; [ ! -e "+r.path("land-and-fail")+" ] || { echo 'failed to perform AddRule: deadline exceeded' >&2; exit 1; }\n"+
+		"exit 0; }\n"+
 		"[ \"$2\" = adi ] || { cat >/dev/null; exit 0; }\n"+
 		"tag=$(grep -o '\"tag\":\"[^\"]*\"' | cut -d'\"' -f4)\n"+
 		"grep -qx \"$tag\" "+inbounds+" && { echo \"failed to add inbound: existing tag found: $tag\" >&2; exit 1; }\n"+
@@ -189,6 +196,9 @@ func (r *coreRig) call(method string, req []byte) ([]byte, string) {
 		}
 	case "GetBalancerInfo":
 		id := domain.SlotID(strings.TrimPrefix(field(1), "b."))
+		if b, _ := os.ReadFile(r.path("balancers")); strings.Contains(string(id), ".") && !slices.Contains(strings.Fields(string(b)), field(1)) {
+			return nil, "2"
+		}
 		resp = pbBytes(nil, 1, pbBytes(nil, 5, pbString(nil, 2, r.overrides[id])))
 	case "OverrideBalancerTarget":
 		var balancer, target string
@@ -297,7 +307,7 @@ func (r *coreRig) failUnitReads(n int) { r.write("unit-fails", fmt.Sprint(n)) }
 // to srv, the rules whole, and the stop hook's closure of the gates.
 func (r *coreRig) restart(epoch domain.CoreEpoch) {
 	r.setStart(epoch)
-	r.setInbounds(slices.Concat(inboundTags("slot1"), inboundTags("slot2"), []string{probeTag})...)
+	r.setInbounds(slices.Concat(listeners("slot1", false), listeners("slot2", false), []string{probeTag})...)
 	r.write("rules", "b.slot1\nb.slot2\n")
 	r.mu.Lock()
 	r.overrides = map[domain.SlotID]string{"slot1": outboundTag(testRef("srv")), "slot2": outboundTag(testRef("srv"))}

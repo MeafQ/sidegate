@@ -42,56 +42,69 @@ type addScoped struct {
 }
 
 // answer is a call that answered, from any caller. rulesOut is observe's test of that call, asked of
-// any Selection: true when the answer shows the core can't be serving slot on sel.
+// anything a read may show: true when the answer shows the core can't be serving slot as s.
 type answer interface {
 	event
-	rulesOut(slot domain.SlotID, sel domain.Selection) bool
+	rulesOut(slot domain.SlotID, s slotShown) bool
 }
 
 type (
 	inboundList  []string    // ListInbounds.
 	outboundList []string    // ListOutbounds.
 	ruleList     []routeRule // ListRule.
-	// routeAnswer is TestRoute for one of slot's inbounds. matched is false when no rule matched.
+	// routeAnswer is TestRoute for one of a slot's inbounds. It names no destination, which no rule's list
+	// matches, so it is of the slot's default route. matched is false when no rule matched.
 	routeAnswer struct {
-		slot    domain.SlotID
+		route   domain.RouteKey
 		tag     string
 		matched bool
 	}
-	// balancerAnswer is GetBalancerInfo of slot's balancer. found is false on NotFound.
+	// balancerAnswer is GetBalancerInfo of a route's balancer. found is false on NotFound.
 	balancerAnswer struct {
-		slot     domain.SlotID
+		route    domain.RouteKey
 		override string
 		found    bool
 	}
 )
 
 // A slot not listening on exactly its own inbounds serves nothing.
-func (l inboundList) rulesOut(slot domain.SlotID, _ domain.Selection) bool {
-	return !coreObservation{inbounds: l}.listening(slot)
+func (l inboundList) rulesOut(slot domain.SlotID, s slotShown) bool {
+	return !coreObservation{inbounds: l}.listening(slot, s.sniffs)
 }
 
 // A Selection whose served tag isn't a live outbound fails closed.
-func (l outboundList) rulesOut(_ domain.SlotID, sel domain.Selection) bool {
-	return !slices.Contains(l, servedTag(sel))
+func (l outboundList) rulesOut(_ domain.SlotID, s slotShown) bool {
+	for _, sel := range s.routes {
+		if !slices.Contains(l, servedTag(sel)) {
+			return true
+		}
+	}
+	return false
 }
 
-// A slot's own rule is its balancer's, which names no outbound. A sibling's rule matches other
-// inbounds, so a list that lacks it says nothing of this slot.
-func (l ruleList) rulesOut(slot domain.SlotID, _ domain.Selection) bool {
-	tag := balancerTag(coreSlot{ID: slot})
-	own := slices.DeleteFunc(slices.Clone(l), func(r routeRule) bool { return r.RuleTag != tag })
-	return !slices.Equal(own, []routeRule{{RuleTag: tag}})
+// A slot's own rules are its lists' in order and then its default, each feeding a balancer, so none
+// names an outbound. A sibling's match other inbounds, so a list that lacks them says nothing of this
+// slot.
+func (l ruleList) rulesOut(slot domain.SlotID, s slotShown) bool {
+	return !slices.Equal(ownRules(slot, l), s.rules(slot))
 }
 
-// No rule matched sends the connection to block, and any other tag isn't sel's.
-func (r routeAnswer) rulesOut(slot domain.SlotID, sel domain.Selection) bool {
-	return r.slot == slot && (!r.matched || r.tag != servedTag(sel))
+// No rule matched sends the connection to block, and any other tag isn't the route's.
+func (r routeAnswer) rulesOut(slot domain.SlotID, s slotShown) bool {
+	sel, held := s.on(r.route, slot)
+	return held && (!r.matched || r.tag != servedTag(sel))
 }
 
 // A missing balancer serves nothing, and an override names what it serves.
-func (b balancerAnswer) rulesOut(slot domain.SlotID, sel domain.Selection) bool {
-	return b.slot == slot && (!b.found || b.override != servedTag(sel))
+func (b balancerAnswer) rulesOut(slot domain.SlotID, s slotShown) bool {
+	sel, held := s.on(b.route, slot)
+	return held && (!b.found || b.override != servedTag(sel))
+}
+
+// on is what slot, shown as s, has route on, or false for a route that isn't one of slot's.
+func (s slotShown) on(route domain.RouteKey, slot domain.SlotID) (domain.Selection, bool) {
+	sel, held := s.routes[route.Rule]
+	return sel, held && route.Slot == slot
 }
 
 func (goodRead) heard()       {}
@@ -146,19 +159,19 @@ func (v *view) hear(e event) {
 	case addScoped:
 		v.fail(e.slot, failedAdd{on: e.on, scoped: true})
 	case wrote:
-		v.touch(func(id domain.SlotID, _ domain.Selection) bool { return e.touches(id) })
+		v.touch(func(id domain.SlotID, _ slotShown) bool { return e.touches(id) })
 	case answer:
 		v.touch(e.rulesOut)
 	}
 }
 
 // touch marks each slot read shows applied that hit says the event touched.
-func (v *view) touch(hit func(domain.SlotID, domain.Selection) bool) {
+func (v *view) touch(hit func(domain.SlotID, slotShown) bool) {
 	if v.read == nil {
 		return
 	}
-	for id, sel := range v.read.Applied {
-		if hit(id, sel) {
+	for id, shown := range v.read.Applied {
+		if hit(id, shown) {
 			if v.touched == nil {
 				v.touched = map[domain.SlotID]bool{}
 			}
@@ -205,16 +218,16 @@ func (v *view) claim(slot domain.SlotID) claim {
 // claims is every slot the view can claim, on the start the pass last named, each vouched: what the
 // gates are given after a good read of repair.
 func (v *view) claims() claims {
-	c := claims{of: map[domain.SlotID]domain.Selection{}, vouched: map[domain.SlotID]bool{}}
+	c := claims{of: map[domain.SlotID]slotShown{}, vouched: map[domain.SlotID]bool{}}
 	if on := v.current(); on != nil {
 		c.epoch = *on
 	}
 	if v.read == nil {
 		return c
 	}
-	for id, sel := range v.read.Applied {
+	for id, shown := range v.read.Applied {
 		if v.claim(id) == claimShown {
-			c.of[id], c.vouched[id] = sel, true
+			c.of[id], c.vouched[id] = shown, true
 		}
 	}
 	return c

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -58,6 +59,24 @@ const switchAppliedIndex = `
 CREATE INDEX IF NOT EXISTS switch_events_applied ON switch_events(applied_at);
 `
 
+// ruleTables hold the rule lists, and each slot's rules with their routes. Like switchAppliedIndex they
+// change no row an earlier build wrote, so a file made without them gains them on open and stays one
+// that build reads: a slot's rules are no part of its intent, and a landing with no rule is its default
+// route's.
+const ruleTables = `
+CREATE TABLE IF NOT EXISTS rule_lists(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rule_list_fetch(list TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rule_list_entries(list TEXT PRIMARY KEY, digest TEXT NOT NULL, domains BLOB NOT NULL, ips BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS slot_rules(slot TEXT NOT NULL, pos INTEGER NOT NULL, id TEXT NOT NULL, list TEXT NOT NULL, exit BLOB NOT NULL,
+	PRIMARY KEY(slot, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rule_routes(slot TEXT NOT NULL, rule TEXT NOT NULL, carries BLOB NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rule_pending(slot TEXT NOT NULL, rule TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
+`
+
+const landingsRuleColumn = `ALTER TABLE landings ADD COLUMN rule TEXT NOT NULL DEFAULT ''`
+
+const landingsRuleIndex = `CREATE INDEX IF NOT EXISTS landings_slot_rule ON landings(slot, rule, seq)`
+
 // store is state.db: intent, decisions, and the events that explain them. Its write
 // connection is held only by the controller. queries gets a separate read-only pool,
 // so a reader cannot begin a write transaction. No measurement sample is written here;
@@ -105,20 +124,30 @@ type refreshEvent struct {
 	Replaced    []catalogue.Replaced
 }
 
-// slotRow is one slot's durable row. Selection is what the slot carries, which is its owner's once
-// evaluate has run, and LastServed is the exact ref the core last reported applied for it. Owes and
-// Closed are its close debt (closeOwed). Every other decision belongs to the owner.
-type slotRow struct {
-	Slot       domain.Slot
-	CreatedAt  time.Time
-	Deleting   bool
+// routeState is what one route of a slot carries, which is its owner's selection once evaluate has run,
+// and LastServed is the exact ref the core last reported applied for it. Owes and Closed are its close
+// debt (closeOwed). Every other decision belongs to the owner.
+type routeState struct {
 	Selection  domain.Selection
 	LastServed domain.ServerRef
-	// Owes is a close the slot owes that its pending switch's own reason doesn't name: one inherited from
+	// Owes is a close the route owes that its pending switch's own reason doesn't name: one inherited from
 	// a switch that pending superseded, or one a switch left unattempted when it landed.
 	Owes domain.EventID
-	// Closed is the last close the runtime reported attempting for the slot.
+	// Closed is the last close the runtime reported attempting for the route.
 	Closed domain.EventID
+}
+
+// slotRow is one slot's durable row: its default route's state, and each rule's. Nothing changes Rules
+// in place, since a published row shares it.
+type slotRow struct {
+	Slot      domain.Slot
+	CreatedAt time.Time
+	Deleting  bool
+	routeState
+	Rules map[domain.RuleID]routeState
+	// RoutingOp is the last change to what the slot's rules match, whose flows end once the whole slot
+	// reads back, and RoutingClosed the last of those the runtime reported attempting.
+	RoutingOp, RoutingClosed domain.EventID
 }
 
 // deleted is the row a delete leaves. Its closure is no owner's choice, and no owner follows it.
@@ -131,9 +160,55 @@ func (r slotRow) deleted() slotRow {
 // next plan converges on, and forgets the client it may have lost. It stays on the deletion's closure,
 // so its first move ends any flow the slot before it left on the allocation.
 func (r slotRow) remade() slotRow {
-	r.Deleting, r.LastServed = false, domain.ServerRef{}
+	r.Deleting, r.LastServed, r.Rules = false, domain.ServerRef{}, nil
 	r.Slot.Allocation.NetworkID, r.Slot.Allocation.Unrouted = "", false
 	return r
+}
+
+// route is one route's state. A rule that hasn't been decided yet has the zero state.
+func (r slotRow) route(rule domain.RuleID) routeState {
+	if rule == "" {
+		return r.routeState
+	}
+	return r.Rules[rule]
+}
+
+// withRoute is the row with one route's state replaced.
+func (r slotRow) withRoute(rule domain.RuleID, next routeState) slotRow {
+	if rule == "" {
+		r.routeState = next
+		return r
+	}
+	r.Rules = maps.Clone(r.Rules)
+	if r.Rules == nil {
+		r.Rules = map[domain.RuleID]routeState{}
+	}
+	r.Rules[rule] = next
+	return r
+}
+
+// keys is every route of the slot, its default first and then its rules in order.
+func (r slotRow) keys() []domain.RouteKey {
+	keys := []domain.RouteKey{{Slot: r.Slot.ID}}
+	for _, rule := range r.Slot.Intent.Rules() {
+		keys = append(keys, domain.RouteKey{Slot: r.Slot.ID, Rule: rule.ID})
+	}
+	return keys
+}
+
+// ruled says the slot has rules, so one of its routes can be down while it stays open for the others.
+func (r slotRow) ruled() bool { return len(r.Slot.Intent.Rules()) > 0 }
+
+// uses is every route of a live slot with the Exit it takes. A slot being deleted uses nothing.
+func (r slotRow) uses() []exitUse {
+	if r.Deleting {
+		return nil
+	}
+	uses := []exitUse{{Slot: r.Slot.ID, Exit: r.Slot.Intent.Exit()}}
+	for _, rule := range r.Slot.Intent.Rules() {
+		uses = append(uses, exitUse{Slot: r.Slot.ID, Rule: rule.ID, List: rule.List, Exit: rule.Exit})
+	}
+	return uses
 }
 
 // withClient binds the row to UniFi's client id, as a pass that found no route to it or found one, and
@@ -147,12 +222,28 @@ func (r slotRow) withClient(id domain.NetworkID, unrouted bool) (slotRow, bool) 
 	return r, true
 }
 
-// landing is a slot showing the move it owes, or the runtime removing the slot when Move is nil. A slot
-// is where its newest landing took it, so this, not the slots a switch names, is what a slot served.
+// landing is a route showing the move it owes, or ending when Move is nil, with its slot's removal or its
+// rule's. A route is where its newest landing took it, so this, not the slots a switch names, is what it
+// served.
 type landing struct {
 	Slot domain.SlotID
+	Rule domain.RuleID
 	Move *domain.Switch
 	At   time.Time
+}
+
+func (l landing) route() domain.RouteKey { return domain.RouteKey{Slot: l.Slot, Rule: l.Rule} }
+
+// endOf is the landing that ends a route at at.
+func endOf(route domain.RouteKey, at time.Time) landing {
+	return landing{Slot: route.Slot, Rule: route.Rule, At: at}
+}
+
+// ruleListFetch is what is stored of one list's fetches beside its entries. Skipped is the accepted
+// snapshot's, which is no part of its digest.
+type ruleListFetch struct {
+	domain.RuleListFetchState
+	Skipped int
 }
 
 // transaction is one commit. Everything in it lands together or not at all.
@@ -172,7 +263,11 @@ type transaction struct {
 	DeletedSlots   []domain.SlotID
 	Owners         map[domain.Owner]policyMemory
 	DeletedOwners  []domain.Owner
-	Pending        map[domain.SlotID]domain.EventID
+	Pending        map[domain.RouteKey]domain.EventID
+	RuleLists      []domain.RuleList
+	DeletedLists   []domain.RuleListID // With their fetches and entries.
+	ListFetches    map[domain.RuleListID]ruleListFetch
+	ListEntries    map[domain.RuleListID]domain.RuleListSnapshot
 	Landings       []landing
 	Switches       []domain.Switch
 	Secrets        map[domain.SecretRef]domain.Secret
@@ -243,11 +338,7 @@ func (s *store) migrate(ctx context.Context) error {
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == stateSchemaVersion {
-		_, err := s.writer.ExecContext(ctx, switchAppliedIndex)
-		return err
-	}
-	if version != 0 {
+	if version != 0 && version != stateSchemaVersion {
 		return fmt.Errorf("schema version %d, this build knows only %d: delete the file", version, stateSchemaVersion)
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -255,10 +346,24 @@ func (s *store) migrate(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, stateSchema); err != nil {
+	if version == 0 {
+		if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, switchAppliedIndex+ruleTables); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion)); err != nil {
+	var ruled bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('landings') WHERE name='rule')`).Scan(&ruled); err != nil {
+		return err
+	}
+	if !ruled {
+		if _, err := tx.ExecContext(ctx, landingsRuleColumn); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, landingsRuleIndex); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -288,7 +393,8 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		slots:    map[domain.SlotID]slotRow{},
 		owners:   map[domain.Owner]policyMemory{},
 		enabling: map[domain.SlotID]bool{},
-		pending:  map[domain.SlotID]domain.Switch{},
+		pending:  map[domain.RouteKey]domain.Switch{},
+		lists:    map[domain.RuleListID]ruleListState{},
 		secrets:  map[domain.SecretRef]domain.Secret{},
 		retired:  map[string]uint64{},
 		settings: DefaultSettings(),
@@ -437,6 +543,13 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}); err != nil {
 		return state, none, noGroups, err
 	}
+	if err := s.loadLists(ctx, &state); err != nil {
+		return state, none, noGroups, err
+	}
+	rules, routes, err := s.loadRules(ctx)
+	if err != nil {
+		return state, none, noGroups, err
+	}
 	if err := scanAll(ctx, s.writer, `SELECT id, version, deleting, intent, allocation, carries, created FROM slots`, func(r *sql.Rows) error {
 		var id string
 		var version, deleting, created int64
@@ -449,6 +562,17 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		row.Slot = domain.Slot{ID: domain.SlotID(id), Version: domain.IntentRevision(version)}
 		if row.Slot.Intent, err = decodeIntent(intent); err != nil {
 			return fmt.Errorf("slot %s intent: %w", id, err)
+		}
+		if held := rules[row.Slot.ID]; len(held) > 0 {
+			if row.Slot.Intent, err = domain.NewIntentWithRules(row.Slot.Intent.Name(), row.Slot.Intent.Exit(), held); err != nil {
+				return fmt.Errorf("slot %s rules: %w", id, err)
+			}
+			for _, rule := range held {
+				if !row.Deleting && state.lists[rule.List].Snapshot.Empty() {
+					return fmt.Errorf("slot %s rule %s names list %s, which has no entries", id, rule.ID, rule.List)
+				}
+			}
+			row.Rules = routes[row.Slot.ID]
 		}
 		if row.Slot.Allocation, err = decodeAllocation(allocation); err != nil {
 			return fmt.Errorf("slot %s allocation: %w", id, err)
@@ -498,7 +622,8 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		return state, none, noGroups, err
 	}
 	owed := map[domain.EventID]domain.Switch{}
-	if err := scanAll(ctx, s.writer, `SELECT id, owner, intent, reason, requested_at, applied_at, body FROM switch_events WHERE id IN (SELECT event FROM pending)`, func(r *sql.Rows) error {
+	if err := scanAll(ctx, s.writer, `SELECT id, owner, intent, reason, requested_at, applied_at, body FROM switch_events
+		WHERE id IN (SELECT event FROM pending UNION SELECT event FROM rule_pending)`, func(r *sql.Rows) error {
 		sw, err := scanSwitch(r)
 		if err != nil {
 			return err
@@ -508,19 +633,79 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}); err != nil {
 		return state, none, noGroups, err
 	}
-	err = scanAll(ctx, s.writer, `SELECT slot, event FROM pending`, func(r *sql.Rows) error {
-		var slot, event string
-		if err := r.Scan(&slot, &event); err != nil {
+	err = scanAll(ctx, s.writer, `SELECT slot, '', event FROM pending
+		UNION ALL SELECT p.slot, p.rule, p.event FROM rule_pending p JOIN slot_rules r ON r.slot=p.slot AND r.id=p.rule JOIN slots s ON s.id=p.slot`, func(r *sql.Rows) error {
+		var slot, rule, event string
+		if err := r.Scan(&slot, &rule, &event); err != nil {
 			return err
 		}
 		sw, ok := owed[domain.EventID(event)]
 		if !ok {
 			return fmt.Errorf("slot %s owes event %s, which is gone", slot, event)
 		}
-		state.pending[domain.SlotID(slot)] = sw
+		state.pending[domain.RouteKey{Slot: domain.SlotID(slot), Rule: domain.RuleID(rule)}] = sw
 		return nil
 	})
 	return state, catalogue, groups, err
+}
+
+// loadLists reads each rule list with its accepted entries and its fetches.
+func (s *store) loadLists(ctx context.Context, state *durableState) error {
+	return scanAll(ctx, s.writer, `SELECT l.id, l.revision, l.body, f.body, COALESCE(e.digest, ''), e.domains, e.ips
+		FROM rule_lists l LEFT JOIN rule_list_fetch f ON f.list=l.id LEFT JOIN rule_list_entries e ON e.list=l.id`, func(r *sql.Rows) error {
+		var id, digest string
+		var revision int64
+		var body, fetch, domains, ips []byte
+		if err := r.Scan(&id, &revision, &body, &fetch, &digest, &domains, &ips); err != nil {
+			return err
+		}
+		list, err := decodeRuleList(domain.RuleListID(id), domain.RuleListRevision(revision), body)
+		if err != nil {
+			return fmt.Errorf("rule list %s: %w", id, err)
+		}
+		held := ruleListState{RuleList: list, Snapshot: domain.RuleListSnapshot{Digest: digest, Domains: linesOf(domains), IPs: linesOf(ips)}}
+		if fetch != nil {
+			f, err := decodeListFetch(fetch)
+			if err != nil {
+				return fmt.Errorf("rule list %s fetch: %w", id, err)
+			}
+			held.Fetch, held.Snapshot.Skipped = f.RuleListFetchState, f.Skipped
+		}
+		state.lists[list.ID] = held
+		return nil
+	})
+}
+
+// loadRules reads each slot's rules in order, and what each carries.
+func (s *store) loadRules(ctx context.Context) (map[domain.SlotID][]domain.SlotRule, map[domain.SlotID]map[domain.RuleID]routeState, error) {
+	rules, routes := map[domain.SlotID][]domain.SlotRule{}, map[domain.SlotID]map[domain.RuleID]routeState{}
+	err := scanAll(ctx, s.writer, `SELECT r.slot, r.id, r.list, r.exit, c.carries FROM slot_rules r
+		LEFT JOIN rule_routes c ON c.slot=r.slot AND c.rule=r.id ORDER BY r.slot, r.pos`, func(r *sql.Rows) error {
+		var slot, id, list string
+		var exit, carries []byte
+		if err := r.Scan(&slot, &id, &list, &exit, &carries); err != nil {
+			return err
+		}
+		to, err := decodeExit(exit)
+		if err != nil {
+			return fmt.Errorf("slot %s rule %s: %w", slot, id, err)
+		}
+		key := domain.RouteKey{Slot: domain.SlotID(slot), Rule: domain.RuleID(id)}
+		rules[key.Slot] = append(rules[key.Slot], domain.SlotRule{ID: key.Rule, List: domain.RuleListID(list), Exit: to})
+		if carries == nil {
+			return nil
+		}
+		route, err := decodeRoute(carries)
+		if err != nil {
+			return fmt.Errorf("slot %s rule %s: %w", slot, id, err)
+		}
+		if routes[key.Slot] == nil {
+			routes[key.Slot] = map[domain.RuleID]routeState{}
+		}
+		routes[key.Slot][key.Rule] = route
+		return nil
+	})
+	return rules, routes, err
 }
 
 // eventSequenceSQL reads the counter at the end of a switch_events row's ID, which orders events within
@@ -681,21 +866,57 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 		}
 		exec(`INSERT INTO slots VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleting=excluded.deleting, intent=excluded.intent, allocation=excluded.allocation, carries=excluded.carries, created=excluded.created`,
 			string(row.Slot.ID), int64(row.Slot.Version), boolInt(row.Deleting), intent, allocation, carries, row.CreatedAt.UnixMilli())
+		if jerr := writeRules(row, exec); jerr != nil {
+			return jerr
+		}
 	}
 	for _, id := range tx.DeletedSlots {
+		for _, table := range []string{"pending", "slot_rules", "rule_routes", "rule_pending"} {
+			exec(`DELETE FROM `+table+` WHERE slot=?`, string(id))
+		}
 		exec(`DELETE FROM slots WHERE id=?`, string(id))
-		exec(`DELETE FROM pending WHERE slot=?`, string(id))
 	}
-	for slot, event := range tx.Pending {
-		exec(`INSERT INTO pending VALUES(?,?) ON CONFLICT(slot) DO UPDATE SET event=excluded.event`, string(slot), string(event))
+	for _, l := range tx.RuleLists {
+		body, jerr := encodeRuleList(l)
+		if jerr != nil {
+			return jerr
+		}
+		exec(`INSERT INTO rule_lists VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body`, string(l.ID), int64(l.Revision), body)
+	}
+	for _, id := range tx.DeletedLists {
+		exec(`DELETE FROM rule_lists WHERE id=?`, string(id))
+		exec(`DELETE FROM rule_list_fetch WHERE list=?`, string(id))
+		exec(`DELETE FROM rule_list_entries WHERE list=?`, string(id))
+	}
+	for id, f := range tx.ListFetches {
+		body, jerr := encodeListFetch(f)
+		if jerr != nil {
+			return jerr
+		}
+		exec(`INSERT INTO rule_list_fetch VALUES(?,?) ON CONFLICT(list) DO UPDATE SET body=excluded.body`, string(id), body)
+	}
+	for id, e := range tx.ListEntries {
+		exec(`INSERT INTO rule_list_entries VALUES(?,?,?,?) ON CONFLICT(list) DO UPDATE SET digest=excluded.digest, domains=excluded.domains, ips=excluded.ips`,
+			string(id), e.Digest, lines(e.Domains), lines(e.IPs))
+	}
+	for route, event := range tx.Pending {
+		if route.Rule == "" {
+			exec(`INSERT INTO pending VALUES(?,?) ON CONFLICT(slot) DO UPDATE SET event=excluded.event`, string(route.Slot), string(event))
+		} else {
+			exec(`INSERT INTO rule_pending VALUES(?,?,?) ON CONFLICT(slot, rule) DO UPDATE SET event=excluded.event`, string(route.Slot), string(route.Rule), string(event))
+		}
 	}
 	for _, l := range tx.Landings {
 		var event any
 		if l.Move != nil {
 			event = string(l.Move.ID)
-			exec(`DELETE FROM pending WHERE slot=?`, string(l.Slot))
+			if l.Rule == "" {
+				exec(`DELETE FROM pending WHERE slot=?`, string(l.Slot))
+			} else {
+				exec(`DELETE FROM rule_pending WHERE slot=? AND rule=?`, string(l.Slot), string(l.Rule))
+			}
 		}
-		exec(`INSERT INTO landings(slot, event, at) VALUES(?,?,?)`, string(l.Slot), event, l.At.UnixMilli())
+		exec(`INSERT INTO landings(slot, rule, event, at) VALUES(?,?,?,?)`, string(l.Slot), string(l.Rule), event, l.At.UnixMilli())
 	}
 	for id, r := range tx.Records {
 		body, eerr := encodeRecord(r)
@@ -750,6 +971,28 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	if tx.OwesErase {
 		s.owes = vacuumOwed
 	}
+	return nil
+}
+
+// writeRules stores a slot's rules as its row has them. A rule the row dropped goes with what it carried
+// and the move it owed.
+func writeRules(row slotRow, exec func(string, ...any)) error {
+	slot := string(row.Slot.ID)
+	exec(`DELETE FROM slot_rules WHERE slot=?`, slot)
+	exec(`DELETE FROM rule_routes WHERE slot=?`, slot)
+	for pos, rule := range row.Slot.Intent.Rules() {
+		exit, err := encodeExit(rule.Exit)
+		if err != nil {
+			return err
+		}
+		carries, err := encodeRoute(row.route(rule.ID))
+		if err != nil {
+			return err
+		}
+		exec(`INSERT INTO slot_rules VALUES(?,?,?,?,?)`, slot, pos, string(rule.ID), string(rule.List), exit)
+		exec(`INSERT INTO rule_routes VALUES(?,?,?)`, slot, string(rule.ID), carries)
+	}
+	exec(`DELETE FROM rule_pending WHERE slot=?1 AND rule NOT IN (SELECT id FROM slot_rules WHERE slot=?1)`, slot)
 	return nil
 }
 
@@ -809,8 +1052,8 @@ func readReceipt(ctx context.Context, db *sql.DB, request domain.RequestID) (Rec
 
 // trimEvents deletes events older than before in small batches, and receipts past the
 // page's retry horizon. A landing older than before goes once a later one at or before it takes
-// the slot elsewhere, and a removal once nothing before it is left, so each slot keeps where it was at
-// before. A switch goes once no slot owes it and no landing names it. It never vacuums on the control path.
+// the route elsewhere, and an end once nothing before it is left, so each route keeps where it was at
+// before. A switch goes once no route owes it and no landing names it. It never vacuums on the control path.
 func (s *store) trimEvents(ctx context.Context, before time.Time) error {
 	const batch = 500
 	cut := before.UnixMilli()
@@ -818,10 +1061,10 @@ func (s *store) trimEvents(ctx context.Context, before time.Time) error {
 		query string
 		cut   int64
 	}{
-		{`DELETE FROM landings WHERE seq IN (SELECT seq FROM landings l WHERE at<?1 AND (event IS NULL AND NOT EXISTS (SELECT 1 FROM landings o WHERE o.slot=l.slot AND o.seq<l.seq)
-			OR EXISTS (SELECT 1 FROM landings n WHERE n.slot=l.slot AND n.seq>l.seq AND n.at<=?1)) LIMIT ?2)`, cut},
+		{`DELETE FROM landings WHERE seq IN (SELECT seq FROM landings l WHERE at<?1 AND (event IS NULL AND NOT EXISTS (SELECT 1 FROM landings o WHERE o.slot=l.slot AND o.rule=l.rule AND o.seq<l.seq)
+			OR EXISTS (SELECT 1 FROM landings n WHERE n.slot=l.slot AND n.rule=l.rule AND n.seq>l.seq AND n.at<=?1)) LIMIT ?2)`, cut},
 		{`DELETE FROM switch_events WHERE id IN (SELECT id FROM switch_events WHERE requested_at<?1 AND id NOT IN (SELECT event FROM pending)
-			AND id NOT IN (SELECT event FROM landings WHERE event IS NOT NULL) LIMIT ?2)`, cut},
+			AND id NOT IN (SELECT event FROM rule_pending) AND id NOT IN (SELECT event FROM landings WHERE event IS NOT NULL) LIMIT ?2)`, cut},
 		{`DELETE FROM refresh_events WHERE id IN (SELECT id FROM refresh_events WHERE at<?1 LIMIT ?2)`, cut},
 		{`DELETE FROM request_receipts WHERE request IN (SELECT request FROM request_receipts WHERE at<?1 LIMIT ?2)`, time.Now().Add(-48 * time.Hour).UnixMilli()},
 	} {
@@ -839,11 +1082,11 @@ func (s *store) trimEvents(ctx context.Context, before time.Time) error {
 }
 
 // namingColumns are every column that can name a server by its lineage ID, as a JSON string or
-// a key: a group's picks, a slot's Exit and what it carries, an owner's memory, a switch's servers
+// a key: a group's picks, a slot's Exit and what it carries, its rules' and what they carry, an owner's memory, a switch's servers
 // and evidence, and a refresh's replaced servers. A lineage's own row isn't one: its config keys
 // borrow lineage IDs and name configs.
-var namingColumns = [][2]string{{"groups", "body"}, {"slots", "intent"}, {"slots", "carries"}, {"owners", "memory"},
-	{"switch_events", "body"}, {"refresh_events", "replaced"}}
+var namingColumns = [][2]string{{"groups", "body"}, {"slots", "intent"}, {"slots", "carries"}, {"slot_rules", "exit"}, {"rule_routes", "carries"},
+	{"owners", "memory"}, {"switch_events", "body"}, {"refresh_events", "replaced"}}
 
 func (s *store) named(ctx context.Context, ids []domain.LineageID) (map[domain.LineageID]bool, error) {
 	list, err := json.Marshal(ids)
@@ -987,21 +1230,21 @@ func (q *queries) secret(ctx context.Context, ref domain.SecretRef) (string, err
 	return value, err
 }
 
-// landingsSince lists the landings from since on, and each slot's newest before it, as they were made.
+// landingsSince lists the landings from since on, and each route's newest before it, as they were made.
 func landingsSince(ctx context.Context, db querier, since time.Time) ([]landing, error) {
 	var out []landing
-	err := scanAll(ctx, db, `SELECT l.slot, l.at, l.event, e.owner, e.intent, e.reason, e.requested_at, e.applied_at, e.body
+	err := scanAll(ctx, db, `SELECT l.slot, l.rule, l.at, l.event, e.owner, e.intent, e.reason, e.requested_at, e.applied_at, e.body
 		FROM landings l LEFT JOIN switch_events e ON e.id=l.event
-		WHERE l.at>=?1 OR l.seq IN (SELECT MAX(seq) FROM landings WHERE at<?1 GROUP BY slot) ORDER BY l.seq`, func(r *sql.Rows) error {
-		var slot string
+		WHERE l.at>=?1 OR l.seq IN (SELECT MAX(seq) FROM landings WHERE at<?1 GROUP BY slot, rule) ORDER BY l.seq`, func(r *sql.Rows) error {
+		var slot, rule string
 		var at int64
 		var event, owner sql.NullString
 		var intent, reason, requested, applied sql.NullInt64
 		var body []byte
-		if err := r.Scan(&slot, &at, &event, &owner, &intent, &reason, &requested, &applied, &body); err != nil {
+		if err := r.Scan(&slot, &rule, &at, &event, &owner, &intent, &reason, &requested, &applied, &body); err != nil {
 			return err
 		}
-		l := landing{Slot: domain.SlotID(slot), At: time.UnixMilli(at).UTC()}
+		l := landing{Slot: domain.SlotID(slot), Rule: domain.RuleID(rule), At: time.UnixMilli(at).UTC()}
 		if event.Valid {
 			if !owner.Valid {
 				return fmt.Errorf("slot %s landed event %s, which is gone", slot, event.String)

@@ -223,7 +223,7 @@ func TestRequestsUnderOneKeyCommitOnce(t *testing.T) {
 	h, server := newPageDaemon(t)
 	var wg sync.WaitGroup
 	answers := make([]answer, 16)
-	body := `{"name":"Asia","exit":{"kind":"group","group":"all-aurora"}}`
+	body := `{"name":"Asia","exit":{"kind":"group","group":"all-aurora"},"rules":[]}`
 	for i := range answers {
 		wg.Add(1)
 		go func() {

@@ -8,7 +8,7 @@ import (
 	"sidegate/internal/domain"
 )
 
-// PreferServer is a press on one server of a group or source whose Test passed: the owner's slots move
+// PreferServer is a press on one server of a group, a source or All servers whose Test passed: the owner's routes move
 // to it, and it keeps a boost that fades over a day. Signal is that Test's pass.
 type PreferServer struct {
 	Request domain.RequestID
@@ -55,7 +55,8 @@ func (cmd ClearPreference) perform(c *controller, s *stage) error {
 	return nil
 }
 
-// exitOf is the Exit a group or source owner is, or why there is none.
+// exitOf is the Exit a group, source or All servers owner is, or why there is none. A route's own owner
+// holds no choice of servers, so nothing is pressed on it.
 func (c *controller) exitOf(o domain.Owner) (domain.Exit, error) {
 	if id, ok := o.Group(); ok {
 		if _, known := c.world.groups[id]; !known {
@@ -63,14 +64,19 @@ func (c *controller) exitOf(o domain.Owner) (domain.Exit, error) {
 		}
 		return domain.GroupExit(id), nil
 	}
-	id, _ := o.Source()
-	if _, known := c.state.sources[id]; !known {
-		return domain.Exit{}, refuse(KindNotFound, RefusedSourceGone, "That source is gone.")
+	if id, ok := o.Source(); ok {
+		if _, known := c.state.sources[id]; !known {
+			return domain.Exit{}, refuse(KindNotFound, RefusedSourceGone, "That source is gone.")
+		}
+		return domain.SourceExit(id), nil
 	}
-	return domain.SourceExit(id), nil
+	if o.All() {
+		return domain.AllExit(), nil
+	}
+	return domain.Exit{}, refuse(KindValidation, RefusedMalformed, "Only a group, a source or All servers prefers a server.")
 }
 
-// perform stages the pick for the next evaluate, which moves every slot of the owner. A press whose Test
+// perform stages the pick for the next evaluate, which moves every route of the owner. A press whose Test
 // began before the owner's last word landed is stale: the later press or Clear stands. The Test's pass
 // is in the picked record the receipt commits, and the book hears it once the commit lands, so it counts
 // once whether this or the signal loop's frame of it comes first. A press on the server already

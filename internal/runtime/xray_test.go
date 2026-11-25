@@ -19,6 +19,9 @@ import (
 // passOn is x as one pass reaches it, with a fresh view.
 func passOn(x *xray) *corePass { return &corePass{x: x, view: &view{}, gates: &gates{}} }
 
+// shownOn is what a read shows of a slot with no rules on sel.
+func shownOn(sel domain.Selection) slotShown { return coreSlot{Selection: sel}.shown(nil) }
+
 func testRef(name string) domain.ServerRef {
 	return domain.ServerRef{Lineage: domain.LineageID(name), Digest: sha256.Sum256([]byte(name))}
 }
@@ -133,13 +136,13 @@ func TestProbeUsersRouteToTheirOwnOutbound(t *testing.T) {
 func TestAppliedNeedsALiveOverrideTarget(t *testing.T) {
 	a := testRef("a")
 	sel := domain.Serving(a)
-	if (outboundList{blockTag, outboundTag(a)}).rulesOut("slot1", sel) || (balancerAnswer{slot: "slot1", override: outboundTag(a), found: true}).rulesOut("slot1", sel) {
+	if (outboundList{blockTag, outboundTag(a)}).rulesOut("slot1", shownOn(sel)) || (balancerAnswer{route: domain.RouteKey{Slot: "slot1"}, override: outboundTag(a), found: true}).rulesOut("slot1", shownOn(sel)) {
 		t.Error("live override not applied")
 	}
-	if !(outboundList{blockTag}).rulesOut("slot1", sel) {
+	if !(outboundList{blockTag}).rulesOut("slot1", shownOn(sel)) {
 		t.Error("override to a missing outbound counted as applied; Xray accepts any tag")
 	}
-	if !(balancerAnswer{slot: "slot1", found: true}).rulesOut("slot1", sel) {
+	if !(balancerAnswer{route: domain.RouteKey{Slot: "slot1"}, found: true}).rulesOut("slot1", shownOn(sel)) {
 		t.Error("no override counted as applied; after a core restart the gate must wait for it")
 	}
 }
@@ -154,7 +157,7 @@ func TestTheCheckFailsWhenTheSlotsRuleLacksEitherInbound(t *testing.T) {
 		rule []string
 		pass bool
 	}{
-		{"both inbounds", inboundTags("slot1"), true},
+		{"both inbounds", listeners("slot1", false), true},
 		{"the TCP inbound alone", []string{inboundTag("slot1", "tcp")}, false},
 		{"the UDP inbound alone", []string{inboundTag("slot1", "udp")}, false},
 	} {
@@ -167,7 +170,7 @@ func TestTheCheckFailsWhenTheSlotsRuleLacksEitherInbound(t *testing.T) {
 				}
 				return nil, "2"
 			})}
-			_, live, err := passOn(x).routed(context.Background(), "slot1", setOf([]string{blockTag, directTag, served}))
+			_, live, err := passOn(x).routed(context.Background(), "slot1", false, setOf([]string{blockTag, directTag, served}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -185,7 +188,7 @@ func TestASlotMissingEitherInboundReadsBackUnapplied(t *testing.T) {
 	srv := testRef("srv")
 	cp := corePlan{Servers: map[domain.ServerRef]domain.Server{srv: testServer(t, vlessHop(t, "root", "198.51.100.1", ""))},
 		Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Serving(srv)}}}
-	for _, held := range [][]string{inboundTags("slot1"), {inboundTag("slot1", "tcp")}, {inboundTag("slot1", "udp")}} {
+	for _, held := range [][]string{listeners("slot1", false), {inboundTag("slot1", "tcp")}, {inboundTag("slot1", "udp")}} {
 		w, _ := fakeTools(t, activeCore, time.Hour)
 		w.core.api = fakeCore(t, func(method string, _ []byte) ([]byte, string) {
 			var resp []byte
@@ -224,7 +227,7 @@ func TestACoreWithOneInboundForBothNetworksEndsWithOnePerNetwork(t *testing.T) {
 	cp := probeRulePlan(t, "a")
 	obs := readbackOf(cp)
 	obs.inbounds = []string{"s.slot1", probeTag}
-	obs.Applied = map[domain.SlotID]domain.Selection{}
+	obs.Applied = map[domain.SlotID]slotShown{}
 	core := newProbeRuleCore(t)
 	if _, err := passOn(core.x).hotApply(context.Background(), cp, obs, true); err != nil {
 		t.Fatal(err)
@@ -245,11 +248,11 @@ func TestACoreWithOneInboundForBothNetworksEndsWithOnePerNetwork(t *testing.T) {
 				added = append(added, in.Tag)
 			}
 		case strings.HasPrefix(cmd, "api adrules --server"):
-			rewritten = strings.Contains(payload, `"inboundTag":["s.slot1.tcp","s.slot1.udp"]`)
+			rewritten = strings.Contains(payload, `"inboundTag":["s.slot1.tcp","s.slot1.tcp.s","s.slot1.udp"]`)
 		}
 	}
-	if !slices.Equal(added, inboundTags("slot1")) {
-		t.Errorf("added inbounds %v, want %v", added, inboundTags("slot1"))
+	if !slices.Equal(added, listeners("slot1", false)) {
+		t.Errorf("added inbounds %v, want %v", added, listeners("slot1", false))
 	}
 	if !rewritten {
 		t.Errorf("routing was not rewritten onto both inbounds: %q", core.commands(t))

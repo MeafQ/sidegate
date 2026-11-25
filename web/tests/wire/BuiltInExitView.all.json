@@ -1,0 +1,19 @@
+{
+  "id": "all",
+  "name": "All servers",
+  "resolved": [
+    "a",
+    "b",
+    "c",
+    "d"
+  ],
+  "firstChoice": "a",
+  "order": [
+    "a",
+    "b",
+    "c",
+    "d"
+  ],
+  "preferred": null,
+  "moves7d": 0
+}

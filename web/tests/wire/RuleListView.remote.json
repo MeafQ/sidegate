@@ -1,0 +1,21 @@
+{
+  "id": "remote",
+  "revision": 2,
+  "name": "Remote",
+  "origin": {
+    "kind": "remote",
+    "refreshEverySeconds": 21600,
+    "paused": false,
+    "fetch": {
+      "checkedAt": "2026-11-04T12:00:00Z",
+      "updatedAt": "2026-11-04T11:00:00Z",
+      "failures": 1,
+      "failureCode": "rules_too_large"
+    },
+    "dueAt": "2026-11-04T12:01:02.523Z"
+  },
+  "domainCount": 1,
+  "ipCount": 1,
+  "skipped": 3,
+  "usedBy": []
+}

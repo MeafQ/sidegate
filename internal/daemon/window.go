@@ -326,7 +326,7 @@ func (c *controller) turnWindow() {
 	c.window = c.window.turn(windowView{now: now, world: c.world, pinned: c.pinnedRoutes(), owners: c.evaluations(now), ev: c.evidence})
 }
 
-// evaluations is each owner a slot follows, as its policy reads it at now.
+// evaluations is each owner a route follows, as its policy reads it at now.
 func (c *controller) evaluations(now time.Time) []evaluation {
 	var owners []evaluation
 	for _, f := range followings(c.state.slots) {
@@ -335,7 +335,7 @@ func (c *controller) evaluations(now time.Time) []evaluation {
 	return owners
 }
 
-// pinnedRoutes is every server whose route the plan can't drop now: what a slot is on, is moving to or
+// pinnedRoutes is every server whose route the plan can't drop now: what a route is on, is moving to or
 // from, or the core last showed, what a campaign measures, and what a Test or a probe holds. Those on no
 // Exit in use join the plan apart, as desired says.
 func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
@@ -346,8 +346,11 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 		}
 	}
 	for _, row := range c.state.slots {
-		serving(row.Selection)
-		pinned[row.LastServed] = true
+		for _, key := range row.keys() {
+			route := row.route(key.Rule)
+			serving(route.Selection)
+			pinned[route.LastServed] = true
+		}
 	}
 	for _, p := range c.state.pending {
 		serving(p.From)
@@ -355,6 +358,9 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 	}
 	for _, s := range c.last.Slots {
 		serving(s.Applied)
+		for _, applied := range s.Rules {
+			serving(applied)
+		}
 	}
 	for _, m := range c.state.owners {
 		serving(m.Selection)

@@ -1,0 +1,23 @@
+{
+  "id": "e6",
+  "owner": {
+    "kind": "builtin",
+    "builtin": "all"
+  },
+  "slots": [
+    "split"
+  ],
+  "intent": 3,
+  "from": {
+    "kind": "up",
+    "server": "b"
+  },
+  "to": {
+    "kind": "up",
+    "server": "a"
+  },
+  "reason": "failureMove",
+  "evidence": [],
+  "requestedAt": "2026-11-04T12:00:00Z",
+  "appliedAt": "2026-11-04T12:00:00Z"
+}

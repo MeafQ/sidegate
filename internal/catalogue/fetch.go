@@ -67,14 +67,19 @@ func (s FetchState) Due(id domain.SourceID, source domain.Remote) time.Time {
 	if s.checkedAt.IsZero() {
 		return s.retryAfter
 	}
-	wait := s.interval(source)
-	if s.failures > 0 {
-		step := backoffSteps[min(int(s.failures), len(backoffSteps))-1]
-		wait = min(step, wait)
+	return NextFetch(string(id), s.checkedAt, s.interval(source), s.failures, s.retryAfter)
+}
+
+// NextFetch is when to fetch again after a fetch at checkedAt: an interval later, or after failures the
+// capped 1/5/15/60 minute step, and never before the Retry-After floor. Jitter of up to 5% is keyed by
+// id.
+func NextFetch(id string, checkedAt time.Time, every time.Duration, failures uint32, retryAfter time.Time) time.Time {
+	if failures > 0 {
+		every = min(backoffSteps[min(int(failures), len(backoffSteps))-1], every)
 	}
-	due := s.checkedAt.Add(wait + jitter(id, wait))
-	if s.retryAfter.After(due) {
-		return s.retryAfter
+	due := checkedAt.Add(every + jitter(id, every))
+	if retryAfter.After(due) {
+		return retryAfter
 	}
 	return due
 }
@@ -90,7 +95,7 @@ func (s FetchState) interval(source domain.Remote) time.Duration {
 	return min(max(d, MinRefresh), MaxRefresh)
 }
 
-func jitter(id domain.SourceID, d time.Duration) time.Duration {
+func jitter(id string, d time.Duration) time.Duration {
 	h := fnv.New64a()
 	h.Write([]byte(id))
 	return time.Duration(h.Sum64()%1001) * (d / 20) / 1000
@@ -212,6 +217,7 @@ const (
 	FailUnknownFormat    FailureCode = "unknown_format"
 	FailTooManyEntries   FailureCode = "too_many_entries"
 	FailNoUsableEntries  FailureCode = "no_usable_entries"
+	FailRulesTooLarge    FailureCode = "rules_too_large" // A rule list that would take the slots' rules past what the core takes.
 )
 
 // HTTPFailure is the code for an answer with a status other than 200 or 304.
@@ -229,12 +235,40 @@ var deviceHeaders = []string{"X-Hwid", "X-Device-Os", "X-Device-Model"}
 
 // Fetcher is safe for a fixed pool of workers. It holds no per-source state.
 type Fetcher struct {
+	web
 	client    *http.Client
 	limits    Limits
 	countries *countryResolver
+	now       func() time.Time
+}
+
+// web reaches only public addresses, over HTTPS, through at most redirects redirects.
+type web struct {
 	resolver  *net.Resolver
 	allow     func(netip.Addr) bool
-	now       func() time.Time
+	redirects int
+}
+
+// NewClient is the client every remote list is fetched with, one that limits bound.
+func NewClient(limits Limits) *http.Client {
+	limits = limits.withDefaults()
+	return (&web{resolver: net.DefaultResolver, allow: publicAddr, redirects: limits.Redirects}).client(limits.Timeout)
+}
+
+func (w *web) client(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 nil, // Environment proxies are never inherited.
+			DialContext:           w.dial,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: timeout,
+			DisableCompression:    true,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          4,
+			IdleConnTimeout:       30 * time.Second,
+		},
+		CheckRedirect: w.checkRedirect,
+	}
 }
 
 // NewFetcher fails only on an invalid country rule.
@@ -243,20 +277,10 @@ func NewFetcher(limits Limits, countries CountryPolicy) (*Fetcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &Fetcher{limits: limits.withDefaults(), countries: resolver, resolver: net.DefaultResolver, allow: publicAddr, now: time.Now}
-	f.client = &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 nil, // Environment proxies are never inherited.
-			DialContext:           f.dial,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: f.limits.Timeout,
-			DisableCompression:    true,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          4,
-			IdleConnTimeout:       30 * time.Second,
-		},
-		CheckRedirect: f.checkRedirect,
-	}
+	limits = limits.withDefaults()
+	f := &Fetcher{limits: limits, countries: resolver, now: time.Now,
+		web: web{resolver: net.DefaultResolver, allow: publicAddr, redirects: limits.Redirects}}
+	f.client = f.web.client(limits.Timeout)
 	return f, nil
 }
 
@@ -269,7 +293,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 		out.Outcome, out.Next = FetchFailed, advance(req.state, resp, location, code, now)
 		return out
 	}
-	if err != nil || !sourceURL(location) {
+	if err != nil || !SourceURL(location) {
 		return fail(nil, FailInvalidLocation)
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.limits.Timeout)
@@ -294,7 +318,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	}
 	resp, err := f.client.Do(httpReq)
 	if err != nil {
-		return fail(nil, transportFailure(err))
+		return fail(nil, TransportFailure(err))
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -308,7 +332,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	default:
 		return fail(resp, HTTPFailure(resp.StatusCode))
 	}
-	body, code := f.readBody(resp)
+	body, code := ReadBody(resp, f.limits.CompressedBytes, f.limits.DecodedBytes)
 	if code != "" {
 		return fail(resp, code)
 	}
@@ -326,11 +350,12 @@ func (f *Fetcher) ParseText(text string) (Document, error) {
 	return parse([]byte(text), Detect, f.limits, f.countries)
 }
 
-func (f *Fetcher) readBody(resp *http.Response) ([]byte, FailureCode) {
-	if resp.ContentLength > f.limits.CompressedBytes {
+// ReadBody reads a body whose encoding is none or gzip, within a bound on each side of the decoding.
+func ReadBody(resp *http.Response, compressed, decoded int64) ([]byte, FailureCode) {
+	if resp.ContentLength > compressed {
 		return nil, FailTooLarge
 	}
-	var r io.Reader = &capReader{r: resp.Body, left: f.limits.CompressedBytes}
+	var r io.Reader = &capReader{r: resp.Body, left: compressed}
 	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
 	case "", "identity":
 	case "gzip":
@@ -342,14 +367,14 @@ func (f *Fetcher) readBody(resp *http.Response) ([]byte, FailureCode) {
 	default:
 		return nil, FailBadEncoding
 	}
-	body, err := io.ReadAll(&capReader{r: r, left: f.limits.DecodedBytes})
+	body, err := io.ReadAll(&capReader{r: r, left: decoded})
 	switch {
 	case errors.Is(err, ErrTooLarge):
 		return nil, FailTooLarge
 	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.Is(err, io.ErrUnexpectedEOF):
 		return nil, FailBadEncoding
 	case err != nil:
-		return nil, transportFailure(err)
+		return nil, TransportFailure(err)
 	}
 	return body, ""
 }
@@ -389,7 +414,8 @@ func parseFailure(err error) FailureCode {
 	return FailMalformed
 }
 
-func transportFailure(err error) FailureCode {
+// TransportFailure is the code for a request that got no answer.
+func TransportFailure(err error) FailureCode {
 	switch {
 	case errors.Is(err, errAddressBlocked):
 		return FailAddressBlocked
@@ -412,20 +438,20 @@ func webURL(u *url.URL) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
 }
 
-// sourceURL is a location the fetcher asks. Plain HTTP would hand the source's token, and
+// SourceURL is a location a client asks. Plain HTTP would hand the source's token, and
 // the servers it lists, to anyone on the path.
-func sourceURL(u *url.URL) bool {
+func SourceURL(u *url.URL) bool {
 	return u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
 // checkRedirect allows a bounded chain of redirects that stay on HTTPS. Leaving the
 // origin drops device headers and validators, which belong to the first origin only.
-func (f *Fetcher) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > f.limits.Redirects {
+func (w *web) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > w.redirects {
 		return errTooManyRedirects
 	}
 	first := via[0].URL
-	if !sourceURL(req.URL) {
+	if !SourceURL(req.URL) {
 		return errRedirectRefused
 	}
 	if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
@@ -438,7 +464,7 @@ func (f *Fetcher) checkRedirect(req *http.Request, via []*http.Request) error {
 
 // dial resolves once, refuses the whole name if any address is not public, and
 // connects to the checked address, so a second lookup cannot rebind it.
-func (f *Fetcher) dial(ctx context.Context, network, address string) (net.Conn, error) {
+func (w *web) dial(ctx context.Context, network, address string) (net.Conn, error) {
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
@@ -450,14 +476,14 @@ func (f *Fetcher) dial(ctx context.Context, network, address string) (net.Conn, 
 	var addrs []netip.Addr
 	if ip, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{ip}
-	} else if addrs, err = f.resolver.LookupNetIP(ctx, "ip", host); err != nil {
+	} else if addrs, err = w.resolver.LookupNetIP(ctx, "ip", host); err != nil {
 		return nil, err
 	}
 	if len(addrs) == 0 {
 		return nil, errAddressBlocked
 	}
 	for _, a := range addrs {
-		if !f.allow(a.Unmap()) {
+		if !w.allow(a.Unmap()) {
 			return nil, errAddressBlocked
 		}
 	}
@@ -529,29 +555,15 @@ func publicAddr(a netip.Addr) bool {
 // never executable downloads or probe targets.
 func advance(prev FetchState, resp *http.Response, location *url.URL, failure FailureCode, now time.Time) FetchState {
 	next := prev
-	next.checkedAt = now
-	if !prev.retryAfter.After(now) {
-		next.retryAfter = time.Time{}
-	}
+	next.checkedAt, next.retryAfter = now, Floor(prev.retryAfter, now)
 	if failure != "" {
-		next.failures = min(prev.failures, 1<<16) + 1
 		next.failure = failure
-		if resp != nil {
-			switch resp.StatusCode {
-			case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-				if at, ok := retryAfter(resp.Header.Get("Retry-After"), now); ok && at.After(next.retryAfter) {
-					next.retryAfter = at
-				}
-			case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-				next.failures = max(next.failures, uint32(len(backoffSteps)))
-			}
-		}
+		next.failures, next.retryAfter = Penalty(resp, prev.failures, next.retryAfter, now)
 		return next
 	}
 	next.failures, next.failure = 0, ""
 	meta := providerMetadata(resp.Header, now, location)
-	etag := boundedHeader(resp.Header.Get("ETag"), 1024)
-	lastModified := boundedHeader(resp.Header.Get("Last-Modified"), 64)
+	etag, lastModified := Validators(resp.Header)
 	if resp.StatusCode == http.StatusNotModified {
 		next.etag, next.lastModified = orDefault(etag, prev.etag), orDefault(lastModified, prev.lastModified)
 		next.metadata = mergeMetadata(prev.metadata, meta)
@@ -562,8 +574,40 @@ func advance(prev FetchState, resp *http.Response, location *url.URL, failure Fa
 	return next
 }
 
-func retryAfter(value string, now time.Time) (time.Time, bool) {
-	value = strings.TrimSpace(value)
+// Floor is a Retry-After floor while it lies ahead, and none once it has passed.
+func Floor(at, now time.Time) time.Time {
+	if !at.After(now) {
+		return time.Time{}
+	}
+	return at
+}
+
+// Penalty is the failure count and the Retry-After floor after one more failure. resp is nil when there
+// was no answer.
+func Penalty(resp *http.Response, failures uint32, floor, now time.Time) (uint32, time.Time) {
+	failures = min(failures, 1<<16) + 1
+	if resp == nil {
+		return failures, floor
+	}
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		if at, ok := retryAfter(resp.Header, now); ok && at.After(floor) {
+			floor = at
+		}
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		failures = max(failures, uint32(len(backoffSteps)))
+	}
+	return failures, floor
+}
+
+// Validators are an answer's ETag and Last-Modified, empty when absent or too long to keep.
+func Validators(h http.Header) (etag, lastModified string) {
+	return boundedHeader(h.Get("ETag"), 1024), boundedHeader(h.Get("Last-Modified"), 64)
+}
+
+// retryAfter reads the header of that name, a delay in seconds or a date, no later than MaxRefresh.
+func retryAfter(h http.Header, now time.Time) (time.Time, bool) {
+	value := strings.TrimSpace(h.Get("Retry-After"))
 	var at time.Time
 	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
 		at = now.Add(time.Duration(seconds) * time.Second)

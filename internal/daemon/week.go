@@ -30,7 +30,7 @@ type usage struct {
 	incidents map[domain.LineageID][]time.Time
 }
 
-// usageOf reads landings in the order they were made, and applied events. A slot serves the server its
+// usageOf reads landings in the order they were made, and applied events. A route serves the server its
 // newest landing took it to until its next landing or until now. A forced
 // move counts once for its owner, when it applied, whatever slots it took.
 func usageOf(events []domain.Switch, landings []landing, now time.Time) usage {
@@ -50,22 +50,23 @@ func usageOf(events []domain.Switch, landings []landing, now time.Time) usage {
 		server domain.LineageID
 		since  time.Time
 	}
-	at := map[domain.SlotID]on{}
+	at := map[domain.RouteKey]on{}
 	add := func(o on, end time.Time) {
 		if end.After(o.since) {
 			out.servers[o.server] = append(out.servers[o.server], interval{o.since, end})
 		}
 	}
 	for _, l := range landings {
-		if was, ok := at[l.Slot]; ok {
+		route := l.route()
+		if was, ok := at[route]; ok {
 			add(was, l.At)
-			delete(at, l.Slot)
+			delete(at, route)
 		}
 		if l.Move == nil {
 			continue
 		}
 		if next, ok := l.Move.To.Server(); ok {
-			at[l.Slot] = on{server: next.Lineage, since: l.At}
+			at[route] = on{server: next.Lineage, since: l.At}
 		}
 	}
 	for _, was := range at {
@@ -236,15 +237,15 @@ func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.T
 	return f
 }
 
-// shownOn says a slot whose Exit is o is given in slots as applied on server. A preference stands from
-// its press's commit, before any slot moves, and only the boxes say the owner is on it: what the gate,
+// shownOn says a route whose Exit is o is given in slots as applied on server. A preference stands from
+// its press's commit, before any route moves, and only the boxes say the owner is on it: what the gate,
 // the core or a read says reaches the owner through them alone.
 func (c *controller) shownOn(o domain.Owner, server domain.LineageID, slots []SlotView) bool {
 	return slices.ContainsFunc(slots, func(v SlotView) bool {
-		row, known := c.state.slots[v.ID]
-		owner, live := ownerOf(row)
-		on, applied := v.appliedOn()
-		return known && live && owner == o && applied && on == server
+		return slices.ContainsFunc(c.state.slots[v.ID].uses(), func(use exitUse) bool {
+			on, applied := v.routeApplied(use.Rule)
+			return use.owner() == o && applied && on == server
+		})
 	})
 }
 

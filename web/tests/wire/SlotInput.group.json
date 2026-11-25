@@ -3,5 +3,6 @@
   "exit": {
     "kind": "group",
     "group": "mine"
-  }
+  },
+  "rules": []
 }

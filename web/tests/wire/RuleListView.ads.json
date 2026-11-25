@@ -1,0 +1,17 @@
+{
+  "id": "ads",
+  "revision": 1,
+  "name": "ads",
+  "origin": {
+    "kind": "manual"
+  },
+  "domainCount": 1,
+  "ipCount": 0,
+  "skipped": 0,
+  "usedBy": [
+    {
+      "slot": "split",
+      "rule": "r-ads"
+    }
+  ]
+}

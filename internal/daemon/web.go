@@ -56,7 +56,7 @@ const (
 
 const (
 	maxBody       = 64 << 10
-	maxSourceBody = 1 << 20 // A pasted document can be bigger than a form: the Acme shape alone is 53 KB.
+	maxSourceBody = 1 << 20 // A pasted document, or a pasted rule list, can be bigger than a form: the Acme shape alone is 53 KB.
 	enqueueLimit  = 5 * time.Second
 )
 
@@ -223,6 +223,8 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/replaced", w.replaced)
 	read("api/sources/{id}/refreshes", w.refreshes)
 	read("api/sources/{id}/url", w.sourceURL)
+	read("api/rule-lists/{id}/text", w.ruleListText)
+	read("api/rule-lists/{id}/url", w.ruleListURL)
 	read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
@@ -243,6 +245,14 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
+	mux.Handle("PUT "+base+"api/rule-lists", w.mutation(maxSourceBody, parseCreateRuleList))
+	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.mutation(maxSourceBody, parsePutRuleList))
+	write("DELETE "+base+"api/rule-lists/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
+		return DeleteRuleList{ID: domain.RuleListID(r.PathValue("id"))}, nil
+	})
+	write("POST "+base+"api/rule-lists/{id}/refresh", func(r *http.Request, _ []byte) (Command, *Answer) {
+		return RefreshRuleList{ID: domain.RuleListID(r.PathValue("id"))}, nil
+	})
 	write("PUT "+base+"api/groups/{id}", parsePutGroup)
 	write("DELETE "+base+"api/groups/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteGroup{ID: domain.GroupID(r.PathValue("id"))}, nil
@@ -257,6 +267,9 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	source := func(r *http.Request) domain.Owner { return domain.SourceOwner(domain.SourceID(r.PathValue("id"))) }
 	mux.Handle("POST "+base+"api/groups/{id}/preferred/{server}", w.press(group))
 	mux.Handle("POST "+base+"api/sources/{id}/preferred/{server}", w.press(source))
+	all := func(*http.Request) domain.Owner { return domain.AllOwner() }
+	mux.Handle("POST "+base+"api/built-ins/all/preferred/{server}", w.press(all))
+	write("DELETE "+base+"api/built-ins/all/preferred/{server}", parseClearPreference(all))
 	write("DELETE "+base+"api/groups/{id}/preferred/{server}", parseClearPreference(group))
 	write("DELETE "+base+"api/sources/{id}/preferred/{server}", parseClearPreference(source))
 	noRoute := func(*http.Request, []byte) (Command, *Answer) {
@@ -465,9 +478,13 @@ func (w *web) sourceURL(r *http.Request) (any, *Answer) {
 	if !ok || !fetched {
 		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNotRemote, "That source has no URL.")
 	}
-	url, err := w.app.Queries.state.secret(r.Context(), remote.Location)
+	return w.secretURL(r, remote.Location)
+}
+
+func (w *web) secretURL(r *http.Request, ref domain.SecretRef) (any, *Answer) {
+	url, err := w.app.Queries.state.secret(r.Context(), ref)
 	if err != nil {
-		log.Printf("source url: %v", err)
+		log.Printf("%s: %v", r.URL.Path, err)
 		return nil, unavailable()
 	}
 	return struct {
@@ -691,8 +708,8 @@ func (w *web) probe() http.Handler {
 	})
 }
 
-// press tests a server of a group or source, as a Test does, and only a pass goes to the controller,
-// which moves the owner's slots to it. A failed or unknown Test moves nothing and is its answer.
+// press tests a server of a group, a source or All servers, as a Test does, and only a pass goes to the controller,
+// which moves the owner's routes to it. A failed or unknown Test moves nothing and is its answer.
 func (w *web) press(owner func(*http.Request) domain.Owner) http.Handler {
 	return w.outside("press", maxBody, func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
 		if len(body) > 0 {
@@ -828,7 +845,7 @@ func parseCheckForUpdates(_ *http.Request, body []byte) (Command, *Answer) {
 }
 
 // replaceable keeps revision 0 from reading as a create, which is what Expected 0 means
-// to the controller. No slot, source or group is ever stored at revision 0.
+// to the controller. No slot, source, group or rule list is ever stored at revision 0.
 func replaceable(r *http.Request, expected domain.IntentRevision) domain.IntentRevision {
 	if expected == 0 && r.Header.Get("If-None-Match") != "*" {
 		return noRevision
@@ -844,6 +861,9 @@ func parsePutSlot(r *http.Request, body []byte) (Command, *Answer) {
 	var dto SlotInputDTO
 	if refused := decode(body, &dto); refused != nil {
 		return nil, refused
+	}
+	if dto.Rules == nil { // Absent and null both decode to nil; [] doesn't.
+		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "A slot's rules is a list, [] for none.")
 	}
 	intent, err := dto.admit()
 	if err != nil {

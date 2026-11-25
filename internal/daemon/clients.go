@@ -454,6 +454,26 @@ func (c *controller) noteChanges(view View, now time.Time) {
 			c.change("group", "", "")
 		}
 	}
+	lists := make(map[domain.RuleListID]string, len(view.RuleLists))
+	for _, l := range view.RuleLists {
+		encoded, _ := json.Marshal(l)
+		lists[l.ID] = string(encoded)
+		if c.seenLists != nil && c.seenLists[l.ID] != lists[l.ID] {
+			c.change("ruleList", "", "")
+		}
+	}
+	for id := range c.seenLists {
+		if _, kept := lists[id]; !kept {
+			c.change("ruleList", "", "")
+		}
+	}
+	builtIns, _ := json.Marshal(view.BuiltIns)
+	if c.seenBuiltIns != string(builtIns) {
+		if c.seenBuiltIns != "" {
+			c.change("builtIn", "", "")
+		}
+		c.seenBuiltIns = string(builtIns)
+	}
 	// The board's foreign rows, UniFi's trouble and the core's versions aren't in any slot, so a
 	// change to them says "slot" with no slot.
 	encoded, _ := json.Marshal(struct {
@@ -473,7 +493,7 @@ func (c *controller) noteChanges(view View, now time.Time) {
 		}
 		c.seenServers = key
 	}
-	c.seenSlots, c.seenSubs, c.seenGroups = slots, sources, groups
+	c.seenSlots, c.seenSubs, c.seenGroups, c.seenLists = slots, sources, groups, lists
 	if c.state.settingsRevision != c.seenSettings {
 		c.seenSettings = c.state.settingsRevision
 		c.change("settings", "", "")

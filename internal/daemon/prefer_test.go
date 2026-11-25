@@ -21,6 +21,7 @@ type preferOwner struct {
 var preferOwners = []preferOwner{
 	{"group", domain.GroupExit(sourceGroup("good")), domain.GroupOwner(sourceGroup("good"))},
 	{"source", domain.SourceExit("good"), domain.SourceOwner("good")},
+	{"all", domain.AllExit(), domain.AllOwner()},
 }
 
 func eachOwner(t *testing.T, test func(t *testing.T, o preferOwner)) {
@@ -77,6 +78,9 @@ func (r *preferRig) published() ([]domain.LineageID, *domain.LineageID) {
 	if id, ok := r.o.owner.Group(); ok {
 		g, _ := v.groupByID(id)
 		return g.Order, g.FirstChoice
+	}
+	if r.o.owner.All() {
+		return v.BuiltIns[0].Order, v.BuiltIns[0].FirstChoice
 	}
 	id, _ := r.o.owner.Source()
 	for _, s := range v.Sources {

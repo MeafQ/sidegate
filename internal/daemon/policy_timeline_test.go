@@ -360,8 +360,11 @@ func (l *timeline) startRound(p path, job *roundJob) {
 
 func (l *timeline) apply(now time.Time) {
 	l.t.Helper()
-	for _, slot := range slices.Sorted(maps.Keys(l.r.c.state.pending)) {
-		p := l.r.c.state.pending[slot]
+	for _, slot := range slices.Sorted(maps.Keys(l.r.c.state.slots)) {
+		p, pending := l.r.c.state.pending[defaultOf(slot)]
+		if !pending {
+			continue
+		}
 		if now.Sub(p.RequestedAt) < timelineApply {
 			continue
 		}
@@ -1382,7 +1385,7 @@ func TestABlockedSlotDropsAndWatchesNothing(t *testing.T) {
 	if !row.Selection.IsBlocked() {
 		t.Fatalf("selection: %+v", row.Selection)
 	}
-	view := r.c.slotView(row, r.memory("none"), gateway.SlotReport{}, r.clock, r.c.world)
+	view := r.c.slotView(row, r.c.state.owners, gateway.SlotReport{}, r.clock, r.c.world)
 	if view.Status != "block" || view.Exit.Kind != "block" || view.DownReason != nil {
 		t.Fatalf("view: %+v", view)
 	}

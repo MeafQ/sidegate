@@ -3,5 +3,6 @@
   "exit": {
     "kind": "source",
     "source": "s"
-  }
+  },
+  "rules": []
 }

@@ -81,7 +81,11 @@ func viewOn(w *Worker, core coreObservation) *corePass {
 }
 
 func onCore(selections map[domain.SlotID]domain.Selection) coreObservation {
-	return coreObservation{Running: true, PID: 7, Applied: selections}
+	obs := coreObservation{Running: true, PID: 7, Applied: map[domain.SlotID]slotShown{}}
+	for id, sel := range selections {
+		obs.Applied[id] = shownOn(sel)
+	}
+	return obs
 }
 
 func TestAClosePointsOnlyAtTheOperationsSlotAfterItsOverrideReadsBack(t *testing.T) {
@@ -192,21 +196,25 @@ func TestEachSlotInboundCarriesItsOwnMark(t *testing.T) {
 	}
 }
 
-// A report names, for each slot, the last close its Worker attempted, so the controller can stop owing
-// it: none from a fresh Worker, the operation from the pass that spends it, and the same in every pass
-// after, whatever its plan names.
-func TestAReportNamesTheLastCloseItsWorkerAttempted(t *testing.T) {
+// A report names, for each slot, the closes its Worker has attempted of those the plan names, so the
+// controller can stop owing them: none from a fresh Worker, the operation from the pass that spends it
+// and every pass whose plan still names it, and none once no plan does.
+func TestAReportNamesTheClosesItsWorkerAttempted(t *testing.T) {
 	r := newCoreRig(t)
 	fresh, err := r.pass(r.plan(1, Passage{}, Passage{}))
-	if one, two := r.slot(fresh, "slot1"), r.slot(fresh, "slot2"); err != nil || one.FlowsClosed != "" || two.FlowsClosed != "" {
+	if one, two := r.slot(fresh, "slot1"), r.slot(fresh, "slot2"); err != nil || len(one.FlowsClosed) > 0 || len(two.FlowsClosed) > 0 {
 		t.Fatalf("a fresh Worker reports %q and %q, error %v", one.FlowsClosed, two.FlowsClosed, err)
 	}
 	spent, err := r.pass(forcedClose(r.plan(2, Passage{}, Passage{}), 0))
-	if one, two := r.slot(spent, "slot1"), r.slot(spent, "slot2"); err != nil || len(r.destroyed) != 1 || one.FlowsClosed != "opslot1" || two.FlowsClosed != "" {
+	if one, two := r.slot(spent, "slot1"), r.slot(spent, "slot2"); err != nil || len(r.destroyed) != 1 || !slices.Equal(one.FlowsClosed, []domain.EventID{"opslot1"}) || len(two.FlowsClosed) > 0 {
 		t.Fatalf("the closing pass reports %q and %q, destroyed %v, error %v", one.FlowsClosed, two.FlowsClosed, r.destroyed, err)
 	}
-	after, err := r.pass(r.plan(3, Passage{}, Passage{}))
-	if one := r.slot(after, "slot1"); err != nil || len(r.destroyed) != 1 || one.FlowsClosed != "opslot1" {
+	again, err := r.pass(forcedClose(r.plan(3, Passage{}, Passage{}), 0))
+	if one := r.slot(again, "slot1"); err != nil || len(r.destroyed) != 1 || !slices.Equal(one.FlowsClosed, []domain.EventID{"opslot1"}) {
 		t.Fatalf("the pass after reports %q, destroyed %v, error %v", one.FlowsClosed, r.destroyed, err)
+	}
+	after, err := r.pass(r.plan(4, Passage{}, Passage{}))
+	if one := r.slot(after, "slot1"); err != nil || len(one.FlowsClosed) > 0 || len(r.w.flowsClosed) > 0 {
+		t.Fatalf("a close no plan names is kept: %q, error %v", one.FlowsClosed, err)
 	}
 }
