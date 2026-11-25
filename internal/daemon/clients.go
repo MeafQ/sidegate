@@ -382,6 +382,11 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 			delete(c.state.enabling, slot)
 		}
 	}
+	taken := map[string]struct{}{}
+	for _, name := range r.Report.Inventory.TakenNames {
+		taken[nameKey(name)] = struct{}{}
+	}
+	c.takenNames = taken
 	c.owned, c.clientTroubles, c.foreign, c.clientsKnown = owned, troubles, r.Report.Inventory.Foreign, true
 	c.publish(c.now())
 	return nil

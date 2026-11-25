@@ -29,7 +29,7 @@ func sharedMove(t *testing.T) (*rig, domain.EventID) {
 	t.Helper()
 	r := newRig(t, t.TempDir())
 	electA(t, r)
-	r.putSlot("two", elected(t, "good"))
+	r.putSlot("two", electedAs(t, "Two", "good"))
 	r.settle()
 	r.reportApplied("two")
 	move := failOverToB(t, r)

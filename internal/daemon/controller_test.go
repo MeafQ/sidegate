@@ -251,7 +251,13 @@ func exitIntent(t *testing.T, name string, exit domain.Exit) domain.SlotIntent {
 // elected exits through a group of everything in a source.
 func elected(t *testing.T, source domain.SourceID) domain.SlotIntent {
 	t.Helper()
-	return exitIntent(t, "EU", domain.GroupExit(sourceGroup(source)))
+	return electedAs(t, "EU", source)
+}
+
+// electedAs is elected under a name of its own, since no two slots share one.
+func electedAs(t *testing.T, name string, source domain.SourceID) domain.SlotIntent {
+	t.Helper()
+	return exitIntent(t, name, domain.GroupExit(sourceGroup(source)))
 }
 
 // electA leaves slot "eu" serving a, applied, and past any KeepOut.

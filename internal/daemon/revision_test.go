@@ -57,7 +57,7 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a settings save of what is stored", command: func() Command { return settings(0) }},
 		{name: "the update check turned off", command: func() Command { return PutCheckForUpdates{On: false} }},
 		{name: "the update check left as stored", command: func() Command { return PutCheckForUpdates{On: r.c.state.settings.CheckForUpdates} }},
-		{name: "a new slot", command: func() Command { return PutSlot{ID: "lab", Intent: elected(t, "good")} }},
+		{name: "a new slot", command: func() Command { return PutSlot{ID: "lab", Intent: electedAs(t, "New", "good")} }},
 		{name: "a slot renamed", command: func() Command {
 			return PutSlot{ID: "lab", Expected: slot("lab").Slot.Version, Intent: exitIntent(t, "Lab", domain.GroupExit(sourceGroup("good")))}
 		}},

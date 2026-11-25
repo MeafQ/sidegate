@@ -355,7 +355,7 @@ func ringOfRivals(t *testing.T, slots int) (*timeline, []domain.LineageID) {
 		if i == 0 {
 			l.r.setExit("eu", domain.GroupExit(groupOf(0)))
 		} else {
-			intent, err := domain.NewIntent("ring", domain.GroupExit(groupOf(i)))
+			intent, err := domain.NewIntent(fmt.Sprintf("ring %d", i), domain.GroupExit(groupOf(i)))
 			if err != nil {
 				t.Fatal(err)
 			}

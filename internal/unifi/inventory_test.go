@@ -214,3 +214,37 @@ func TestAPassReadsTheRoutesToTheOwnersClients(t *testing.T) {
 		}
 	}
 }
+
+// Both passes name every network no slot can share a name with: the built-in LAN, a VLAN and the owner's
+// VPN Clients, and never one of ours, adopted, bound or kept.
+func TestTheInventoryNamesWhatNoSlotCanTake(t *testing.T) {
+	c, app := setup(t)
+	app.networks = nil
+	for _, n := range []struct{ name, purpose string }{{"Default", "corporate"}, {"Kids", "vlan-only"}, {"Guest", "guest"}} {
+		app.networks = append(app.networks, map[string]any{"_id": app.id(), "name": n.name, "purpose": n.purpose})
+	}
+	ownerClient(t, app, "Theirs", "198.51.100.7", 6)
+	kept, w := testWant("slot-kept", "Kept", 2), testWant("slot-a", "A", 1)
+	wants := bind(t, c, w, kept)
+	app.traffic = []map[string]any{trafficRoute("route", string(wants[1].Bound), nil)}
+	report, err := c.Reconcile(context.Background(), wants[:1])
+	if err != nil || len(report.Retained) != 1 {
+		t.Fatalf("retained %+v, %v", report.Retained, err)
+	}
+	inspected, err := c.Inspect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Default", "Guest", "Kids", "Theirs"}
+	for pass, inv := range map[string]Inventory{"reconcile": report.Inventory, "inspect": inspected} {
+		if !reflect.DeepEqual(inv.TakenNames, want) {
+			t.Errorf("%s: %q, want %q", pass, inv.TakenNames, want)
+		}
+	}
+
+	app.network(wants[0].Bound)["wireguard_client_configuration_filename"] = ""
+	report, err = c.Reconcile(context.Background(), wants[:1])
+	if err != nil || !reflect.DeepEqual(report.Inventory.TakenNames, want) {
+		t.Errorf("a bound client whose marker was cleared: %q, %v", report.Inventory.TakenNames, err)
+	}
+}

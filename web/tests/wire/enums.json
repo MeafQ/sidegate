@@ -63,6 +63,7 @@
     "lifecycleRunning",
     "malformed",
     "nameMissing",
+    "nameTaken",
     "noReleases",
     "noRoute",
     "noUsableServers",

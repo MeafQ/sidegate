@@ -17,6 +17,9 @@ const (
 	compareEvery     = 30 * time.Minute // A serving group of two members or more compares its server this often.
 	compareRivals    = 2                // A comparison measures the current server and the next this many by score.
 	compareWins      = 3                // Wins in a row that move a group. A move starts every streak over, and a preference's fading boost stands in for a hold.
+	climbEvery       = time.Minute      // And this often while a ready server outpaces the current one.
+	climbWins        = 2                // Wins in a row that move a group to a server that outpaces its own.
+	exploreFrom      = 8                // A pool this large measures one more in each comparison, the longest unmeasured.
 	compareExpiry    = 30 * time.Second // A comparison round with no answer by then is void.
 	lineGuard        = 20_000_000       // Bits a second through our outbounds, up or down, past which the line itself inflates RTT.
 	udpRivalChecks   = 2                // The next servers whose UDP is checked once when the current server's fails, so the failure can be blamed.

@@ -278,9 +278,9 @@ func TestAGroupEditMovesNoVersionAndReachesEverySlotOnOneSettle(t *testing.T) {
 	}
 }
 
-// A group grows from one server to 129. Every member gets a probe route, the slot stays on the one it
-// had, and nothing says a server was left out.
-func TestAGroupThatGrowsGivesEveryMemberARoute(t *testing.T) {
+// A group grows from one server to 129. Every member may be used and probed, the window mounts as many as
+// it holds, the slot stays on the one it had, and nothing says a server was left out.
+func TestAGroupThatGrowsMountsItsWindow(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "z", "s", "DE", "z.example"))
@@ -310,12 +310,14 @@ func TestAGroupThatGrowsGivesEveryMemberARoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if servers := plan.Servers(); len(servers) != 129 || !slices.Contains(servers, r.ref("z")) || !slices.Contains(servers, r.ref("a127")) {
-		t.Fatalf("the plan holds %d servers, want every member", len(servers))
+	if servers := plan.Servers(); len(servers) < maxProbeRoutes || len(servers) > maxProbeRoutes+1+udpRivalChecks || !slices.Contains(servers, r.ref("z")) {
+		t.Fatalf("the plan holds %d servers, want z, its UDP rivals and the window's %d", len(servers), maxProbeRoutes)
 	}
 	obs, _ := r.c.observation()
-	if _, ok := obs.Sources[r.ref("a127")]; !ok {
-		t.Error("the last member's probes have no provider")
+	for _, ref := range plan.Servers() {
+		if _, ok := obs.Sources[ref]; !ok {
+			t.Errorf("%s is mounted and its probes have no provider", ref.Lineage)
+		}
 	}
 	if _, ok := obs.Beats[r.ref("z")]; !ok {
 		t.Error("z gets no heartbeat")

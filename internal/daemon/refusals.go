@@ -69,6 +69,7 @@ const (
 
 	// A field.
 	RefusedNoName         Reason = "nameMissing"
+	RefusedNameTaken      Reason = "nameTaken" // Another slot, or another UniFi network, has the slot's name.
 	RefusedNoURL          Reason = "urlMissing"
 	RefusedNoText         Reason = "textMissing"
 	RefusedNoRule         Reason = "ruleMissing" // A new group whose rule can hold no server.

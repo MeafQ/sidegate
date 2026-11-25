@@ -35,7 +35,8 @@ type probeTarget struct {
 // never exceed these, however many servers have routes.
 type probeBudget struct {
 	Parallel              int // Closed heartbeats, checks and UDP checks at once. A serving heartbeat doesn't wait for one.
-	AttemptsPerMinute     int // UDP checks, across the gateway; past it, a check waits.
+	AttemptsPerMinute     int // UDP checks and checks of servers already probed, across the gateway; past it, a check waits.
+	DiscoveryPerMinute    int // First checks, of servers never probed. Zero has them spend AttemptsPerMinute too.
 	HeartbeatsPerMinute   int // Across every closed slot's near and swept servers.
 	SuspicionsPerMinute   int // Refill of what rounds only a passive suspicion backs may spend.
 	SuspicionBurst        int // What those rounds may spend at once. A proven failure round spends none of it.
@@ -55,6 +56,8 @@ const (
 	improveCapacity      = 1                // Improvement rounds at once. The failure lane has no such bound.
 	counterStreak        = 3                // Samples of uplink without downlink before suspicion, 15 s at 5 s each.
 	testRouteWait        = 15 * time.Second // How long a Test waits for the route the core is given for it.
+	rivalRouteWait       = 10 * time.Second // How long a comparison waits for the routes of all its rivals.
+	discoverySpare       = 2                // Workers first checks leave to UDP checks and checks of servers already probed.
 )
 
 // observationPlan is what signals may measure, published whole by the controller.
@@ -64,6 +67,7 @@ type observationPlan struct {
 	Sources    map[domain.ServerRef]domain.SourceID
 	Beats      map[domain.ServerRef]time.Duration // Heartbeat period of each server that gets one.
 	Checks     map[domain.ServerRef]time.Time     // When each server's next check is due, on the ranking target.
+	Discovery  map[domain.ServerRef]bool          // Those of Checks that are a server's first.
 	Serving    map[domain.ServerRef]bool          // What a slot is on now, whose heartbeats wait for nothing.
 	Endpoints  map[string][]domain.ServerRef      // "host:port" of each root, for the warning log.
 	Targets    []probeTarget
@@ -102,6 +106,7 @@ type signalFrame struct {
 	Ranking  domain.TargetID    // Empty before the loop has its first plan.
 	LineBusy bool               // The line's total through our outbounds, as of the last telemetry, is past lineGuard.
 	Tests    []domain.ServerRef // Servers a Test waits on or runs on, each of which needs a route until it answers.
+	Probing  []domain.ServerRef // Servers a probe is in flight to, each of which needs its route until it answers.
 }
 
 // manualProbe is one owner-requested probe, answered on reply, capacity 1.
@@ -175,6 +180,7 @@ type signalLoop struct {
 	lanes         [pathCount]roundLane
 	started       map[roundKey]bool // What the plan asked for and has a job, until it leaves the plan.
 	attempts      tokenBucket
+	discoveries   tokenBucket
 	beats         tokenBucket
 	counters      map[domain.ServerRef]*counterWindow
 	lineAt        time.Time // The telemetry sample the line's total was last read from.
@@ -190,6 +196,8 @@ type signalLoop struct {
 	udpTurn       int
 	waiting       []waitingTest
 	tests         map[domain.ServerRef]int // Tests waiting or running, by server.
+	probing       map[domain.ServerRef]int // Probes in flight, by server, rounds and Tests apart.
+	probingSent   []domain.ServerRef       // What the last frame said of probing.
 }
 
 type routeStop struct {
@@ -277,7 +285,7 @@ func newSignalLoop(sink *metrics.Writer, baselines []probeTarget, warnLog string
 		lanes:    [pathCount]roundLane{failurePath: {capacity: math.MaxInt}, improvePath: {capacity: improveCapacity}},
 		counters: map[domain.ServerRef]*counterWindow{}, sockets: map[uint32]socketMark{}, passive: map[domain.ServerRef]*passiveWindow{},
 		nextUDP: map[domain.ServerRef]time.Time{}, udpPassed: map[domain.ServerRef]time.Time{}, checked: map[domain.ServerRef]time.Time{},
-		udpAsk: map[domain.ServerRef]bool{}, udpHeld: map[domain.ServerRef]heldUDP{}, tests: map[domain.ServerRef]int{},
+		udpAsk: map[domain.ServerRef]bool{}, udpHeld: map[domain.ServerRef]heldUDP{}, tests: map[domain.ServerRef]int{}, probing: map[domain.ServerRef]int{},
 	}
 }
 
@@ -338,6 +346,9 @@ func (s *signalLoop) run(ctx context.Context, plans <-chan observationPlan,
 			s.emit(out, s.counted(t))
 		case sig := <-results:
 			s.inFlight--
+			if s.probing[sig.Server]--; s.probing[sig.Server] <= 0 {
+				delete(s.probing, sig.Server)
+			}
 			s.emit(out, s.accepted([]domain.Signal{sig}))
 			s.schedule(ctx, &wg, results, rounds)
 		case r := <-rounds:
@@ -360,6 +371,9 @@ func (s *signalLoop) run(ctx context.Context, plans <-chan observationPlan,
 				s.emit(out, nil)
 			}
 			s.schedule(ctx, &wg, results, rounds)
+			if !slices.Equal(s.probingNow(), s.probingSent) {
+				s.emit(out, nil)
+			}
 		case <-passive.C:
 			if signals := append(s.sampleSockets(), s.readWarnings()...); len(signals) > 0 {
 				s.emit(out, signals)
@@ -415,6 +429,7 @@ func (s *signalLoop) adopt(ctx context.Context, p observationPlan) {
 	now := s.now()
 	if budgetChanged {
 		s.attempts = newBucket(max(p.Budget.AttemptsPerMinute, 1), p.Budget.AttemptsPerMinute, now)
+		s.discoveries = newBucket(max(p.Budget.DiscoveryPerMinute, 1), p.Budget.DiscoveryPerMinute, now)
 		s.beats = newBucket(max(p.Budget.HeartbeatsPerMinute, 1), p.Budget.HeartbeatsPerMinute, now)
 		s.lanes[failurePath].bucket = newBucket(max(p.Budget.SuspicionBurst, 1), p.Budget.SuspicionsPerMinute, now)
 		s.lanes[improvePath].bucket = newBucket(max(p.Budget.ImprovementsPerMinute, 1), p.Budget.ImprovementsPerMinute, now)
@@ -511,7 +526,7 @@ func (s *signalLoop) admit(p path, now time.Time) []*roundJob {
 	lane := &s.lanes[p]
 	var jobs []*roundJob
 	lane.queued = slices.DeleteFunc(lane.queued, func(q roundRequest) bool {
-		if q.Due.After(now) || !s.askable(q) {
+		if q.Due.After(now) || !s.askable(q, now) {
 			return false
 		}
 		i := slices.IndexFunc(jobs, func(r *roundJob) bool { return r.round == q.Round && r.target == q.Target })
@@ -539,18 +554,21 @@ func (s *signalLoop) admit(p path, now time.Time) []*roundJob {
 
 // askable holds a round until one of its rivals has a route, since with none it could only come back
 // inconclusive. A rival that just rotated gets its route once the core has judged it, and the
-// campaign's Expiry bounds the wait.
-func (s *signalLoop) askable(q roundRequest) bool {
-	return len(q.Rivals) == 0 || slices.ContainsFunc(q.Rivals, func(ref domain.ServerRef) bool {
-		_, routed := s.routes[ref]
-		return routed
-	})
+// campaign's Expiry bounds the wait. A comparison can afford to wait a moment for all of them, so the
+// rival the window mounts only for it is measured with the rest.
+func (s *signalLoop) askable(q roundRequest, now time.Time) bool {
+	missing := func(ref domain.ServerRef) bool { _, routed := s.routes[ref]; return !routed }
+	if q.Path == improvePath && now.Sub(q.Due) < rivalRouteWait {
+		return !slices.ContainsFunc(q.Rivals, missing)
+	}
+	return len(q.Rivals) == 0 || slices.ContainsFunc(q.Rivals, func(ref domain.ServerRef) bool { return !missing(ref) })
 }
 
 // schedule starts what is due.
 func (s *signalLoop) schedule(ctx context.Context, wg *sync.WaitGroup, results chan<- domain.Signal, rounds chan<- roundDone) {
 	s.dispatch(s.now(), func(p path, r *roundJob) { s.startRound(ctx, wg, p, r, rounds) },
 		func(ref domain.ServerRef, purpose domain.ProbePurpose) {
+			s.probing[ref]++
 			s.start(ctx, wg, s.routes[ref], purpose, results)
 		})
 }
@@ -625,14 +643,39 @@ func (s *signalLoop) pickBeat(now time.Time, closed bool) (domain.ServerRef, boo
 
 // pickCheck is the check to start now, the longest overdue first. Each is asked once at its due time,
 // and again only if the plan still wants it a minute later, which an answer that moved nothing leaves.
-// With the WAN not known to be up a check could say nothing, so it waits. It spends the attempts budget.
+// With the WAN not known to be up a check could say nothing, so it waits. A server's first check goes
+// ahead of the rest on a budget and workers of its own, so a large pool is known in minutes and nothing
+// else is hurried. The rest spend the attempts budget.
 func (s *signalLoop) pickCheck(now time.Time) (domain.ServerRef, bool) {
-	if !s.wan.up() || s.inFlight >= s.plan.Budget.Parallel {
+	if !s.wan.up() {
 		return domain.ServerRef{}, false
 	}
+	b := s.plan.Budget
+	if b.DiscoveryPerMinute > 0 && s.inFlight < b.Parallel-discoverySpare {
+		if ref, ok := s.dueCheck(now, true); ok && s.discoveries.take(now, 1) {
+			s.checked[ref] = now
+			return ref, true
+		}
+	}
+	if s.inFlight >= b.Parallel {
+		return domain.ServerRef{}, false
+	}
+	ref, ok := s.dueCheck(now, false)
+	if !ok || !s.attempts.take(now, 1) {
+		return domain.ServerRef{}, false
+	}
+	s.checked[ref] = now
+	return ref, true
+}
+
+// dueCheck is the longest overdue check of one kind: servers' first, or the rest.
+func (s *signalLoop) dueCheck(now time.Time, first bool) (domain.ServerRef, bool) {
 	var pick domain.ServerRef
 	found := false
 	for ref, due := range s.plan.Checks {
+		if first != (s.plan.Discovery[ref] && s.plan.Budget.DiscoveryPerMinute > 0) {
+			continue
+		}
 		started, asked := s.checked[ref]
 		if _, routed := s.routes[ref]; !routed || due.After(now) || asked && now.Sub(started) < checkAgain {
 			continue
@@ -641,11 +684,7 @@ func (s *signalLoop) pickCheck(now time.Time) (domain.ServerRef, bool) {
 			pick, found = ref, true
 		}
 	}
-	if !found || !s.attempts.take(now, 1) {
-		return domain.ServerRef{}, false
-	}
-	s.checked[pick] = now
-	return pick, true
+	return pick, found
 }
 
 func beatBefore(everyA time.Duration, dueA time.Time, a domain.ServerRef, everyB time.Duration, dueB time.Time, b domain.ServerRef) int {
@@ -892,17 +931,21 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 func (s *signalLoop) emit(out chan<- signalFrame, signals []domain.Signal) {
 	s.sequence++
 	frame := signalFrame{Sequence: s.sequence, Signals: signals, WAN: s.wan, Gap: s.gap, LineBusy: s.lineBusy,
-		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs)}
+		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs), Probing: s.probingNow()}
 	if len(s.plan.Targets) > 0 {
 		frame.Ranking = s.rankingTarget().ID
 	}
 	select {
 	case out <- frame:
-		s.gap = false
+		s.gap, s.probingSent = false, frame.Probing
 	default:
 		s.gap = true
 		s.sink.Gap("controller behind")
 	}
+}
+
+func (s *signalLoop) probingNow() []domain.ServerRef {
+	return slices.SortedFunc(maps.Keys(s.probing), compareRefs)
 }
 
 // judgeWAN folds in a finished baseline. A change is recorded, not every sample.

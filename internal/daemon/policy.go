@@ -32,6 +32,7 @@ type policyMemory struct {
 	RefilledAt time.Time
 	Streaks    map[domain.LineageID]int // Comparison rounds each rival has won in a row. A move starts them all over.
 	CompareAt  time.Time                // The next comparison round. Zero until this process first serves the owner.
+	ComparedAt time.Time                // When the last one began, or else when this process first served the owner, which a climb's rounds count from.
 	// The server the owner picked by hand: a press's move until its evaluate, then its boost while the
 	// owner serves it. The press commits the move with its answer before any evaluate runs, so a crash in
 	// between still moves.
@@ -369,20 +370,86 @@ func (e *evaluation) serving(current domain.ServerRef) decision {
 // or more. A server Exit never switches.
 func (e *evaluation) compares() bool { return !e.pool.fixed && len(e.pool.members) >= 2 }
 
-// compare begins the comparison round that is due: the current server and the next two by score, on
-// the ranking target at the same moment. Rounds come every CompareEvery, at a moment of the period fixed
-// by the owner's name, so a restart neither adds one nor brings the next forward.
+// compare begins the comparison round that is due: the current server and the next two by score, and in
+// a large pool one more, on the ranking target at the same moment. Rounds come every CompareEvery, at a
+// moment of the period fixed by the owner's name, so a restart neither adds one nor brings the next
+// forward. While a ready server outpaces the current one they come every climbEvery beside those.
 func (e *evaluation) compare(current domain.ServerRef) decision {
 	if e.memory.CompareAt.IsZero() {
 		e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
 	}
-	if e.now.Before(e.memory.CompareAt) {
+	if e.memory.ComparedAt.IsZero() {
+		e.memory.ComparedAt = e.now
+	}
+	due := !e.now.Before(e.memory.CompareAt)
+	if !due && (e.now.Sub(e.memory.ComparedAt) < min(climbEvery, e.t.CompareEvery) || !e.climbs(current)) {
 		return decision{Memory: e.memory}
 	}
-	e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
-	d := e.begin(improvePath, suspect{}, current, e.rivals([]domain.ServerRef{current}, improvePath))
+	if due {
+		e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
+	}
+	e.memory.ComparedAt = e.now
+	rivals := e.rivals([]domain.ServerRef{current}, improvePath)
+	if x, ok := e.explores(current, rivals); ok {
+		rivals = append(slices.Clone(rivals), x)
+	}
+	d := e.begin(improvePath, suspect{}, current, rivals)
 	d.Memory.Campaign.Target = e.ev.ranking
 	return d
+}
+
+// climbs says some ready member outpaces the current server, so the owner compares at a climb's pace. A
+// full line measures only itself, so nothing climbs on one.
+func (e *evaluation) climbs(current domain.ServerRef) bool {
+	if e.ev.lineBusy {
+		return false
+	}
+	return slices.ContainsFunc(e.pool.members, func(l domain.Lineage) bool { return e.ready(l) && e.outpaces(l.ID, current.Lineage) })
+}
+
+// outpaces says rival's price is so far below the current server's that its record already speaks for it,
+// so it has to show less. A server the owner picked by hand is climbed off only as it always was, while
+// its boost lasts, and one kept out is climbed to by nobody.
+func (e *evaluation) outpaces(rival, current domain.LineageID) bool {
+	if p := e.memory.Hand.boosted(e.now); rival == current || p != nil && p.Server == current || e.now.Before(e.memory.KeepOut[rival]) {
+		return false
+	}
+	site, records := e.orderSite(), e.ev.book.records
+	mine, priced := price(records[current], site, e.now)
+	if !priced || mine < climbGap {
+		return false
+	}
+	theirs, priced := price(records[rival], site, e.now)
+	return priced && theirs*climbRatio <= mine && mine-theirs >= climbGap
+}
+
+// explores is the one more server a comparison in a large pool measures, so a server ranked below the
+// next two can show it became faster: one that won the last round and isn't among them, whose streak only
+// another round can continue, or else the one measured longest ago. A failing or recovering one is its
+// ladder's, and one kept out waits. One measured within CompareEvery and later than every rival has nothing
+// new to show.
+func (e *evaluation) explores(current domain.ServerRef, rivals []domain.ServerRef) (domain.ServerRef, bool) {
+	if len(e.pool.members) < exploreFrom {
+		return domain.ServerRef{}, false
+	}
+	records := e.ev.book.records
+	var pick domain.Lineage
+	found := false
+	for _, l := range e.others(append([]domain.ServerRef{current}, rivals...)) {
+		if r := records[l.ID]; r.standing() == failing || !contender(r) || e.now.Before(e.memory.KeepOut[l.ID]) {
+			continue
+		}
+		more, before := e.memory.Streaks[l.ID]-e.memory.Streaks[pick.ID], records[l.ID].Checked.Before(records[pick.ID].Checked)
+		if !found || more > 0 || more == 0 && before {
+			pick, found = l, true
+		}
+	}
+	if !found {
+		return domain.ServerRef{}, false
+	}
+	at := records[pick.ID].Checked
+	fresh := at.After(e.now.Add(-e.t.CompareEvery)) && !slices.ContainsFunc(rivals, func(ref domain.ServerRef) bool { return at.Before(records[ref.Lineage].Checked) })
+	return pick.Ref, e.memory.Streaks[pick.ID] > 0 || !fresh
 }
 
 func compareSlot(o domain.Owner, now time.Time, every time.Duration) time.Time {
@@ -398,9 +465,11 @@ func compareSlot(o domain.Owner, now time.Time, every time.Duration) time.Time {
 
 // compared judges a comparison round once every participant has answered. A rival wins when it is ready
 // and its live Ping times its factor beats the current server's by both margins, and its third win in a
-// row moves the group. A rival that passes without winning, or a round without a Ping, starts its streak
-// over. A current server that failed starts the failure path at once, which none of this holds back. A
-// round on a full line is void: its Pings measure the line, so no streak moves either way.
+// row moves the group, or its second if it outpaces the current server. A rival that passes without
+// winning, or a round without a Ping, starts its streak over. A current server that failed starts the
+// failure path at once, which none of this holds back. A round on a full line is void: its Pings measure
+// the line, so no streak moves either way. Nor does one when a climb's round has no answer, since climbs
+// share a budget that can leave a round unasked.
 func (e *evaluation) compared(c campaign) decision {
 	m := e.memory
 	m.Campaign = nil
@@ -409,7 +478,9 @@ func (e *evaluation) compared(c campaign) decision {
 	case !ok && e.now.Sub(c.Due) <= e.t.rule(improvePath).Expiry:
 		return decision{Memory: e.memory}
 	case !ok:
-		m.Streaks = nil
+		if !e.climbs(c.Incumbent) {
+			m.Streaks = nil
+		}
 		return decision{Memory: m}
 	case incumbent.Verdict == domain.Failed:
 		return e.begin(failurePath, suspect{failedProbe, incumbent}, c.Incumbent, e.rivals([]domain.ServerRef{c.Incumbent}, failurePath))
@@ -426,7 +497,11 @@ func (e *evaluation) compared(c campaign) decision {
 		}
 		id := s.Server.Lineage
 		streaks[id] = m.Streaks[id] + 1
-		if streaks[id] >= compareWins && (winner < 0 || e.preferred(s, rivals[winner])) {
+		needed := compareWins
+		if e.outpaces(id, incumbent.Server.Lineage) {
+			needed = climbWins
+		}
+		if streaks[id] >= needed && (winner < 0 || e.preferred(s, rivals[winner])) {
 			winner = i
 		}
 	}

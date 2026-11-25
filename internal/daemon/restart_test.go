@@ -80,7 +80,7 @@ func TestALaggingSlotLeavingItsGroupBringsTheGroupsLastServer(t *testing.T) {
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"), lineage(t, "b", "good", "DE", "198.51.100.20"))
 	r.c.evidence.epoch = "e1"
 	r.putSlot("one", elected(t, "good"))
-	r.putSlot("two", elected(t, "good"))
+	r.putSlot("two", electedAs(t, "Two", "good"))
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20))
 	r.reportApplied("one", "two")
 	r.clock = r.clock.Add(6 * time.Minute)

@@ -1,0 +1,93 @@
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"sidegate/internal/domain"
+	"sidegate/internal/unifi"
+)
+
+// A slot's name is refused at once, made or renamed, when another slot, a VPN Client of the owner's or any
+// other UniFi network has it, however it is cased or spaced.
+func TestASlotsNameIsItsOwn(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "a", "s", "DE", "a.example"))
+	block := func(name string) domain.SlotIntent { return exitIntent(t, name, domain.BlockExit()) }
+	put := func(id domain.SlotID, name string) error {
+		_, err := r.c.accept(ctx, PutSlot{ID: id, Expected: r.c.state.slots[id].Slot.Version, Intent: block(name)})
+		return err
+	}
+	r.putSlot("eu", block("EU"))
+	r.putSlot("us", block("US"))
+	for _, name := range []string{"Default", "Theirs"} {
+		r.putSlot("early", block(name))
+		if _, err := r.c.accept(ctx, DeleteSlot{ID: "early"}); err != nil {
+			t.Fatalf("%q before any pass read UniFi: %v", name, err)
+		}
+	}
+	syncer := &recordingSyncer{}
+	passFound(t, r, syncer, unifi.Inventory{TakenNames: []string{"Default", "Kids VLAN", "Theirs"}})
+
+	for _, name := range []string{"EU", "eu", " Eu ", "Default", "DEFAULT", "kids vlan", "theirs"} {
+		refusal := r.wantRefused(put("new", name), KindValidation, RefusedNameTaken)
+		if got := refusal.answer().Status; got != http.StatusUnprocessableEntity {
+			t.Errorf("a new slot named %q answers %d, want 422", name, got)
+		}
+		if name != "EU" && name != "eu" && name != " Eu " {
+			r.wantRefused(put("eu", name), KindValidation, RefusedNameTaken)
+		}
+		r.wantRefused(put("us", name), KindValidation, RefusedNameTaken)
+	}
+	if r.c.state.slots["eu"].Slot.Intent.Name() != "EU" || len(r.c.state.slots) != 3 {
+		t.Fatalf("a refused name changed the slots: %+v", r.c.state.slots)
+	}
+	for _, name := range []string{"EU", "eu", "Europe", "EU"} {
+		if err := put("eu", name); err != nil {
+			t.Errorf("eu renamed to %q: %v", name, err)
+		}
+	}
+
+	// A failed pass says nothing, so what the last one read stands.
+	if err := r.c.applyClients(ctx, clientReport{From: syncer, Err: &unifi.Error{Kind: unifi.Unavailable}}); err != nil {
+		t.Fatal(err)
+	}
+	r.wantRefused(put("new", "default"), KindValidation, RefusedNameTaken)
+	passFound(t, r, syncer, unifi.Inventory{TakenNames: []string{"LAN"}})
+	if err := put("new", "default"); err != nil {
+		t.Errorf("a name UniFi freed: %v", err)
+	}
+	r.wantRefused(put("us", "lan"), KindValidation, RefusedNameTaken)
+
+	// A slot being deleted has let its name go.
+	if _, err := r.c.accept(ctx, DeleteSlot{ID: "eu"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := put("us", "EU"); err != nil {
+		t.Errorf("a deleted slot's name: %v", err)
+	}
+}
+
+// A slot already under a name UniFi gave another network keeps it: its Exit changes, its casing changes,
+// and the pass that found the collision is what says so. A foreign client's name is refused to the rest.
+func TestASlotKeepsANameTakenSince(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "a", "s", "DE", "a.example"))
+	r.putSlot("eu", exitIntent(t, "EU", domain.BlockExit()))
+	r.c.foreign = []unifi.ForeignClient{{ID: "n", Name: "eu"}}
+	r.c.takenNames = map[string]struct{}{"eu": {}}
+	for _, intent := range []domain.SlotIntent{exitIntent(t, "EU", domain.DirectExit()), exitIntent(t, "Eu", domain.ServerExit("a"))} {
+		if _, err := r.c.accept(ctx, PutSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Intent: intent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.c.takenNames = nil
+	_, err := r.c.accept(ctx, PutSlot{ID: "us", Intent: exitIntent(t, "EU ", domain.BlockExit())})
+	r.wantRefused(err, KindValidation, RefusedNameTaken)
+	r.putSlot("us", exitIntent(t, "US", domain.BlockExit()))
+	_, err = r.c.accept(ctx, PutSlot{ID: "us", Expected: 1, Intent: exitIntent(t, "eU", domain.BlockExit())})
+	r.wantRefused(err, KindValidation, RefusedNameTaken)
+}

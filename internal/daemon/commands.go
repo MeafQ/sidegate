@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,6 +250,9 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	}
 	live := exists && !row.Deleting
 	before := row
+	if name := nameKey(cmd.Intent.Name()); (!live || nameKey(row.Slot.Intent.Name()) != name) && c.nameTaken(cmd.ID, name) {
+		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
+	}
 	if !live || row.Slot.Intent.Exit() != cmd.Intent.Exit() {
 		if err := admitExit(cmd.Intent.Exit(), c.world, c.state.sources); err != nil {
 			return err
@@ -305,6 +309,23 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		}
 	})
 	return nil
+}
+
+// nameKey is what two names share when UniFi reads them as one.
+func nameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+
+// nameTaken says another live slot, or a UniFi network that isn't ours, has the name a key stands for.
+// UniFi is read as of its last pass, and a race with it is the next pass's clientNameTaken.
+func (c *controller) nameTaken(id domain.SlotID, key string) bool {
+	if _, taken := c.takenNames[key]; taken {
+		return true
+	}
+	for other, row := range c.state.slots {
+		if other != id && !row.Deleting && nameKey(row.Slot.Intent.Name()) == key {
+			return true
+		}
+	}
+	return slices.ContainsFunc(c.foreign, func(f unifi.ForeignClient) bool { return nameKey(f.Name) == key })
 }
 
 // choiceChanged is what a new Exit does to an owner's memory: any improvement, preference, pick or last

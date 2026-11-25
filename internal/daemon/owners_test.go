@@ -169,7 +169,7 @@ func TestAJoinShownWithItsGroupsMoveKeepsTheKeepOut(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
 	failOverToB(t, r)
-	r.putSlot("late", elected(t, "good"))
+	r.putSlot("late", electedAs(t, "Late", "good"))
 	r.settle()
 	if r.server("late") != "b" || r.operation("late") == "" || r.operation("late") == r.operation("eu") {
 		t.Fatalf("the join: on %v under %v", r.server("late"), r.operation("late"))
@@ -199,7 +199,7 @@ func TestASlotLeavingAMovingGroupBringsTheMoveAlong(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
 	r.putPicked("other", "Other", "a", "b")
-	r.putSlot("stay", elected(t, "good"))
+	r.putSlot("stay", electedAs(t, "Stay", "good"))
 	r.settle()
 	r.reportApplied("stay")
 	failOverToB(t, r)
@@ -234,7 +234,7 @@ func TestJoiningAClosedGroupLeavesItsBackoff(t *testing.T) {
 		t.Fatalf("%d closures", closed.Backoff.Closures)
 	}
 	r.clock = r.clock.Add(5 * time.Second)
-	r.putSlot("late", elected(t, "good"))
+	r.putSlot("late", electedAs(t, "Late", "good"))
 	r.settle()
 	if r.operation("late") == "" {
 		t.Fatal("the join has no move to show")

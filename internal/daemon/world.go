@@ -19,7 +19,7 @@ type world struct {
 	refused   map[domain.ServerRef]bool
 	uses      []exitUse
 	members   map[domain.GroupID][]domain.Lineage
-	routes    map[domain.ServerRef]domain.Lineage // What gets a probe route: every present member of an Exit in use.
+	routes    map[domain.ServerRef]domain.Lineage // What may get a probe route: every present member of an Exit in use. The window holds as many as the core mounts at once.
 	pools     map[domain.GroupID]pool
 	sources   map[domain.SourceID]pool
 }
@@ -29,7 +29,7 @@ type exitUse struct {
 	Exit domain.Exit
 }
 
-// pool is what one Exit allows now. Every member has a probe route, so a slot can move to any of them.
+// pool is what one Exit allows now. A slot can move to any member, and the plan mounts the one it moves to.
 type pool struct {
 	fixed     bool              // A server Exit, Direct or Block, which has no moves.
 	off       domain.Selection  // Direct or Blocked, all an Exit off the VPN decides.
@@ -81,7 +81,8 @@ type worldChange struct {
 
 // newWorld derives members, the probe routes and the pools of the Exits in use. It compiles nothing,
 // since a Filter compiled at admission. A route is every present member of an Exit in use, a refused one
-// too, because the core judges only what it is asked to run.
+// too, because the core judges only what it is asked to run. The window leaves a refused one out past
+// maxProbeRoutes, where refusedAsOf remembers what the core said.
 func newWorld(catalogue domain.Catalogue, groups map[domain.GroupID]domain.Group, refused map[domain.ServerRef]bool, uses []exitUse) world {
 	w := world{catalogue: catalogue, groups: groups, refused: refused, uses: uses,
 		members: make(map[domain.GroupID][]domain.Lineage, len(groups)),

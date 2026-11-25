@@ -158,6 +158,7 @@ export const REFUSAL_WORDS = {
   offerChanged: "Release changed",
   lifecycleRunning: "Busy",
   nameMissing: "Required",
+  nameTaken: CLIENT_TROUBLES.nameTaken.words,
   urlMissing: "Required",
   textMissing: "Required",
   ruleMissing: "Add a filter or select servers",

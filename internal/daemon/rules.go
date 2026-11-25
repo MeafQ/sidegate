@@ -16,6 +16,7 @@ const (
 	udpBrokenAfter               = 3 // Failed UDP checks in a row that mark a server broken.
 
 	gainFraction, gainAbsolute       = 0.20, 20 * time.Millisecond // A rival's Ping times its factor beats the current server's by both in a comparison.
+	climbRatio, climbGap             = 2, 80.0                     // A server outpaces another when its price is at most half and this many ms lower, both.
 	severePing                       = 200 * time.Millisecond      // On the failure path, Ping loses by this or by the rival's whole Ping.
 	severeSpread                     = 150 * time.Millisecond      // Or its reused requests differ by this much more than the rival's. A lost packet costs one of them about 200 ms, and a server that is only far away shows no spread.
 	severeConnRatio, severeConnFloor = 3, time.Second              // Or new connection loses by both.

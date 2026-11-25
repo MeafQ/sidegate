@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"sidegate/internal/domain"
@@ -138,6 +139,9 @@ type Inventory struct {
 	Owned   []Owned
 	Foreign []ForeignClient
 	Clients int // Every VPN Client, ours and the owner's.
+	// The names no slot can take, sorted: every network's that isn't ours, LANs, VLANs and the owner's VPN
+	// Clients alike.
+	TakenNames []string
 }
 
 // Routed says whether a route targets client id. A pass lists every VPN Client UniFi holds, ours and
@@ -201,6 +205,7 @@ type plan struct {
 	slots   []slotPlan
 	orphans []network // Ours, and no want claims them.
 	foreign []network // VPN Clients that aren't ours and that no want claims.
+	taken   []string  // The names of networks that aren't ours and that no want claims.
 	clients int
 }
 
@@ -277,6 +282,7 @@ func decide(nets []network, wants []Want) plan {
 		_, ours := n.markedSlot()
 		if !ours && !claimed[n.ID] {
 			taken[strings.ToLower(n.Name)] = true
+			p.taken = append(p.taken, n.Name)
 		}
 		if n.Purpose != purposeVPNClient {
 			continue
@@ -300,6 +306,7 @@ func decide(nets []network, wants []Want) plan {
 		taken[strings.ToLower(w.Name)] = true
 		p.slots = append(p.slots, sp)
 	}
+	slices.Sort(p.taken)
 	return p
 }
 
@@ -345,17 +352,21 @@ func (c *Client) Inspect(ctx context.Context) (Inventory, error) {
 	}
 	var inv Inventory
 	for _, n := range nets {
+		s, ours := n.markedSlot()
+		if !ours {
+			inv.TakenNames = append(inv.TakenNames, n.Name)
+		}
 		if n.Purpose != purposeVPNClient {
 			continue
 		}
 		inv.Clients++
-		s, ours := n.markedSlot()
 		if !ours {
 			inv.Foreign = append(inv.Foreign, n.foreign())
 			continue
 		}
 		inv.Owned = append(inv.Owned, Owned{NetworkID: domain.NetworkID(n.ID), Slot: s, Name: n.Name, Enabled: n.Enabled})
 	}
+	slices.Sort(inv.TakenNames)
 	return inv, c.readRoutes(ctx, &inv)
 }
 
@@ -395,7 +406,7 @@ func (c *Client) Reconcile(ctx context.Context, wants []Want) (Report, error) {
 	}
 	p := decide(nets, wants)
 	var report Report
-	inv := Inventory{Clients: p.clients}
+	inv := Inventory{Clients: p.clients, TakenNames: p.taken}
 	for _, n := range p.foreign {
 		inv.Foreign = append(inv.Foreign, n.foreign())
 	}

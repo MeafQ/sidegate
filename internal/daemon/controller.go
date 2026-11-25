@@ -50,9 +50,10 @@ func (s Settings) validate() error {
 	return nil
 }
 
-// budget is what probing may cost. Nothing the owner sets changes it. Four workers keep a search's
-// periods with every swept server silent, each holding its worker the whole 4 s timeout.
-var budget = probeBudget{Parallel: 4, AttemptsPerMinute: 24, HeartbeatsPerMinute: 60, SuspicionsPerMinute: 16, SuspicionBurst: 16, ImprovementsPerMinute: 6}
+// budget is what probing may cost. Nothing the owner sets changes it. Eight workers keep a search's
+// periods with every swept server silent, each holding its worker the whole 4 s timeout, and take a
+// first look at 300 servers in about three minutes.
+var budget = probeBudget{Parallel: 8, AttemptsPerMinute: 24, DiscoveryPerMinute: 120, HeartbeatsPerMinute: 60, SuspicionsPerMinute: 16, SuspicionBurst: 16, ImprovementsPerMinute: 6}
 
 const (
 	lineageGrace  = 72 * time.Hour
@@ -457,6 +458,9 @@ type controller struct {
 	state     durableState
 	served    usage              // The week of switches, read again after a switch and each minute.
 	tests     []domain.ServerRef // Servers a Test holds, which get a route until it answers.
+	probing   []domain.ServerRef // Servers a probe was in flight to as of the last frame, which keep theirs.
+	window    probeWindow        // The probe routes the core is to hold.
+	planned   sentPlan           // Which servers the runtime's newest plan holds, which a report's refusals answer for.
 	servedAt  time.Time
 	world     world
 	app       *App
@@ -491,6 +495,7 @@ type controller struct {
 	wantsKey       string
 	clientsKnown   bool // A pass has read UniFi, so foreign and owned mean something.
 	foreign        []unifi.ForeignClient
+	takenNames     map[string]struct{} // By nameKey, every UniFi network that isn't ours, as of the last pass that read UniFi.
 	owned          map[domain.SlotID]unifi.Owned
 	clientTroubles map[domain.SlotID]ClientTrouble // From the last pass that read UniFi, by the slot each client serves or served.
 	key            unifiKey
@@ -728,7 +733,7 @@ func (c *controller) ingest(f signalFrame) {
 	if c.evidence.rankBy(f.Ranking, c.now()) {
 		c.rankingDue = true
 	}
-	c.tests = f.Tests
+	c.tests, c.probing = f.Tests, f.Probing
 	c.evidence.ingest(f)
 }
 
@@ -933,6 +938,7 @@ func describeEvidence(evidence []domain.EvidenceSummary) string {
 // channels hold the newest only, since a plan replaces the last one whole. The newest
 // plan's generation is durable before the runtime sees it.
 func (c *controller) sendPlans(ctx context.Context) error {
+	c.turnWindow()
 	plan, key, err := c.desired()
 	if err != nil {
 		return err
@@ -947,6 +953,7 @@ func (c *controller) sendPlans(ctx context.Context) error {
 			return err
 		}
 		c.planKey = key
+		c.planned = sentPlan{generation: c.state.runtimeGeneration, servers: plan.Servers()}
 		replace(c.goals, plan)
 	}
 	if observation, key := c.observation(); key != c.observeKey {
@@ -964,12 +971,13 @@ func replace[T any](ch chan T, value T) {
 	ch <- value
 }
 
-// desired turns the probe routes and each slot's selection into the runtime plan. Each slot's current
-// server, its exact prior and each server a Test holds join the routes, so a serving server is never
-// dropped and a Test has a route for its length.
+// desired turns the window's probe routes and each slot's selection into the runtime plan. Each slot's
+// current server, its exact prior and each server a Test holds join the routes, so a serving server is
+// never dropped and a Test has a route for its length.
 func (c *controller) desired() (gateway.Plan, string, error) {
-	servers := make(map[domain.ServerRef]domain.Server, len(c.world.routes))
-	for ref, l := range c.world.routes {
+	routes := c.probeRoutes()
+	servers := make(map[domain.ServerRef]domain.Server, len(routes))
+	for ref, l := range routes {
 		servers[ref] = l.Server
 	}
 	include := func(ref domain.ServerRef) bool {
@@ -1052,12 +1060,13 @@ func passageOf(selection domain.Selection, pending *domain.Switch, lastServed do
 }
 
 // observation is what signals may measure now: what the runtime verified, attributed to
-// providers by the catalogue. Every probe route is on it, and so is each slot's current server.
+// providers by the catalogue. Every probe route of the window is on it, and so is each slot's current
+// server. A probe of a server with no route waits for the window to come to it.
 func (c *controller) observation() (observationPlan, string) {
 	now := c.now()
 	p := observationPlan{
 		Generation: c.state.runtimeGeneration, Topology: c.last.Topology, Sources: map[domain.ServerRef]domain.SourceID{},
-		Serving: map[domain.ServerRef]bool{}, Endpoints: map[string][]domain.ServerRef{}, Targets: c.targets, Ranking: c.evidence.ranking, Budget: budget, UDPEvery: c.timings.UDPCheckEvery,
+		Serving: map[domain.ServerRef]bool{}, Discovery: map[domain.ServerRef]bool{}, Endpoints: map[string][]domain.ServerRef{}, Targets: c.targets, Ranking: c.evidence.ranking, Budget: budget, UDPEvery: c.timings.UDPCheckEvery,
 	}
 	var key strings.Builder
 	fmt.Fprintf(&key, "epoch=%s pid=%d budget=%+v\n", c.last.Topology.Epoch, c.last.Topology.CorePID, p.Budget)
@@ -1073,7 +1082,7 @@ func (c *controller) observation() (observationPlan, string) {
 			}
 		}
 	}
-	for ref, l := range c.world.routes {
+	for ref, l := range c.probeRoutes() {
 		attribute(ref, l)
 	}
 	for _, ref := range c.tests {
@@ -1089,12 +1098,21 @@ func (c *controller) observation() (observationPlan, string) {
 			}
 		}
 	}
-	var owners []evaluation
-	for _, f := range followings(c.state.slots) {
-		owners = append(owners, evaluation{now: now, who: f.owner, pool: c.world.Pool(f.exit), memory: c.state.owners[f.owner], ev: c.evidence, t: c.timings})
-	}
-	probes := planProbes(owners)
+	probes := planProbes(c.evaluations(now))
 	p.Beats, p.Checks, p.Rounds, p.UDPRivals = probes.Beats, probes.Checks, probes.Rounds, probes.UDPRivals
+	if len(c.world.routes) > maxProbeRoutes {
+		unmounted := func(ref domain.ServerRef) bool {
+			_, mounted := p.Sources[ref]
+			return !mounted && !p.Serving[ref]
+		}
+		maps.DeleteFunc(p.Beats, func(ref domain.ServerRef, _ time.Duration) bool { return unmounted(ref) })
+		maps.DeleteFunc(p.Checks, func(ref domain.ServerRef, _ time.Time) bool { return unmounted(ref) })
+	}
+	for ref := range p.Checks {
+		if c.evidence.book.records[ref.Lineage].Checked.IsZero() {
+			p.Discovery[ref] = true
+		}
+	}
 	for _, ref := range slices.SortedFunc(mapKeys(p.UDPRivals), compareRefs) {
 		fmt.Fprintf(&key, "udp %s.%x", ref.Lineage, ref.Digest[:6])
 		for _, rival := range p.UDPRivals[ref] {
@@ -1103,7 +1121,7 @@ func (c *controller) observation() (observationPlan, string) {
 		key.WriteByte('\n')
 	}
 	for _, ref := range slices.SortedFunc(mapKeys(p.Checks), compareRefs) {
-		fmt.Fprintf(&key, "check %s.%x due=%d\n", ref.Lineage, ref.Digest[:6], p.Checks[ref].UnixMilli())
+		fmt.Fprintf(&key, "check %s.%x due=%d discovery=%t\n", ref.Lineage, ref.Digest[:6], p.Checks[ref].UnixMilli(), p.Discovery[ref])
 	}
 	for _, r := range p.Rounds {
 		fmt.Fprintf(&key, "round %s/%d path=%d due=%d passive=%t target=%s %s.%x", r.Campaign, r.Round, r.Path, r.Due.UnixMilli(), r.Passive, r.Target, r.Incumbent.Lineage, r.Incumbent.Digest[:6])
@@ -1146,11 +1164,8 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		c.evidence.coreRestarted(r.Topology.Epoch)
 	}
 	coreChanged := r.Core != c.last.Core
+	refused := c.refusedAsOf(r)
 	c.last = r
-	refused := map[domain.ServerRef]bool{}
-	for _, x := range r.Refused {
-		refused[x.Server] = true
-	}
 	refusedChanged := !equalSets(refused, c.world.refused)
 	if refusedChanged {
 		c.setWorld(c.world.with(worldChange{refused: refused}))
