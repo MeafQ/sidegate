@@ -628,7 +628,11 @@ export function startFakeDaemon({ port, dist, base }) {
   const http_ = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x")
     let body = ""
-    for await (const chunk of req) body += chunk
+    try {
+      for await (const chunk of req) body += chunk
+    } catch {
+      return /* The page left before its request came whole, so there is nothing to answer. */
+    }
     const entry = {
       method: req.method, path: url.pathname, search: url.search, status: 0, ifMatch: req.headers["if-match"] ?? null, ifNoneMatch: req.headers["if-none-match"] ?? null,
       csrf: req.headers["x-sidegate-csrf"] ?? null, unifiCsrf: req.headers["x-csrf-token"] ?? null, idempotencyKey: req.headers["idempotency-key"] ?? null,
