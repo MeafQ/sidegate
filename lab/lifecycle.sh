@@ -1144,7 +1144,7 @@ step_configure() {
   expect "a source through the hook" "$(mutate PUT sources/good lab-source-1 'If-None-Match: *' "$(jq -n --arg url "$FEED" '{name: "good", origin: {kind: "remote", url: $url, userAgent: "Happ/3.0.0", refreshEverySeconds: 3600, paused: false}}')")" 200
   wait_for "its servers arrive" 40 servers_present
   expect "a group through the hook" "$(mutate PUT groups/lab-eu lab-group-1 'If-None-Match: *' '{"name":"EU","members":{"sources":{"not":false,"values":[]},"countries":{"not":false,"values":["DE"]},"protocols":{"not":false,"values":[]},"include":"","exclude":"","box":null},"ticked":[]}')" 200
-  expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","exit":{"kind":"group","group":"lab-eu"}}')" 200
+  expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","exit":{"kind":"group","group":"lab-eu"},"rules":[]}')" 200
   wait_for "the slot opens" 90 slot_ready
   local forged; forged=$(sudo -u www-data curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "$AUTH_HEADER: 200" -H 'Idempotency-Key: forged' -H "$CSRF_HEADER: $(curl -s -H "$LOGIN" "$URL${BASE_PATH}api/session" | jq -r .csrf)" --unix-socket "$SOCKET" http://x${BASE_PATH}api/sources/good)
   expect "the reviewer's forged delete" "$forged" 401

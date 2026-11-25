@@ -216,7 +216,7 @@ step_paste() {
 
 # step_forged tries to pause a slot with a forged login, at nginx and at the socket, and the slot stays as it was.
 step_forged() {
-  local slot=$2 before body='{"name":"forged","exit":{"kind":"group","group":"none"}}'
+  local slot=$2 before body='{"name":"forged","exit":{"kind":"group","group":"none"},"rules":[]}'
   before=$(curl -s -H "$LOGIN" "$URL${BASE_PATH}api/state" | jq -c --arg s "$slot" '.slots[] | select(.id == $s) | [.version, .exit.kind]')
   tokens
   expect "a write with no login, forged headers and the real proof, at nginx" "$(status_of -X PUT -H "$AUTH_HEADER: 200" -H "$PROOF_HEADER: $(cat "$PROOF_FILE")" "${TOKENS[@]}" -H 'Idempotency-Key: forged-1' -H 'Content-Type: application/json' -d "$body" "$URL${BASE_PATH}api/slots/$slot")" 401

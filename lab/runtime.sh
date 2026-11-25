@@ -322,9 +322,9 @@ step_switch() {
   local dl=$!
   sleep 1.5
   local out; out=$("$RL" once --select slot1=srvB 2>&1); echo "$out" | indent
-  expect "switch changes: a routing rewrite, which resets both overrides, and both overrides" "$(changes "$out")" 3
-  grep -q "core replace routing" <<<"$out" && grep -q "core override b.slot1 -> o.srvB" <<<"$out" &&
-    pass "switch rewrote routing and overrode slot1 to srvB" || fail "switch missed the rewrite or the override"
+  expect "switch changes: balancer override alone without rewriting routing" "$(changes "$out")" 1
+  ! grep -q "core replace routing" <<<"$out" && grep -q "core override b.slot1 -> o.srvB" <<<"$out" &&
+    pass "switch overrode slot1 to srvB without rewriting routing" || fail "switch rewrote routing or missed the override"
   grep -q '  link ' <<<"$out" && fail "switch touched a gate" || pass "switch touched no gate"
   expect "new connection on slot1 exits via" "$(exit_ip $SLOT1)" $SRV_B
   kill -0 $dl 2>/dev/null && pass "download still running after the switch" || fail "download ended before the switch"
@@ -332,7 +332,7 @@ step_switch() {
   expect "download across the switch (bytes code)" "$(cat "$dir/r")" "60000000 200"
   expect "pxa1 carrier changes during the switch" "$(carrier pxa1)" "$c0"
   out=$("$RL" once --from slot1=srvB 2>&1)
-  expect "switch back changes" "$(changes "$out")" 3
+  expect "switch back changes" "$(changes "$out")" 1
   expect "slot1 back on" "$(exit_ip $SLOT1)" $SRV_A
   rm -rf "$dir"
 }
@@ -995,7 +995,7 @@ slot1_serves_srvA() {
   expect "$1: slot1 exit" "$(exit_ip $SLOT1 3)" $SRV_A
 }
 
-# step_orphan kills a runtime while its `xray api adrules` child for a switch
+# step_orphan kills a runtime while its `xray api bo` child for a switch
 # to srvB is still running, then runs the next runtime with slot1 on srvA. The
 # orphan must land before that runtime observes, never after it converged.
 step_orphan() {
@@ -1003,7 +1003,7 @@ step_orphan() {
   S=$(mktemp -d)
   cat >"$S/xray" <<SHIM
 #!/bin/bash
-if [ "\$2" = adrules ] && [ -e $S/slow ]; then
+if [ "\$2" = bo ] && [ -e $S/slow ]; then
   rm $S/slow; touch $S/inflight; sleep 2
   /usr/local/bin/xray "\$@"; rc=\$?; touch $S/landed; exit \$rc
 fi
@@ -1015,7 +1015,7 @@ SHIM
   for _ in $(seq 300); do [ -e "$S/inflight" ] && break; sleep 0.01; done
   kill -9 $p; wait $p 2>/dev/null
   ln -sfn /usr/local/bin/xray "$X"
-  note "runtime switching slot1 to srvB killed while its adrules child runs: $(pgrep -fc 'xray api adrules') orphan(s)"
+  note "runtime switching slot1 to srvB killed while its override child runs: $(pgrep -fc 'xray api bo') orphan(s)"
   t0=$(date +%s.%N)
   out=$("$RL" once 2>&1); rc=$?
   note "next runtime, slot1 on srvA, finished after $(echo "$(date +%s.%N) - $t0" | bc | cut -c1-4) s: $(grep -E 'pass [0-9]+:' <<<"$out" | tail -1)"
@@ -1030,20 +1030,20 @@ SHIM
   S=$(mktemp -d)
   cat >"$S/xray" <<SHIM
 #!/bin/bash
-if [ "\$1 \$2" = "api adrules" ]; then
-  cat >$S/payload.json; touch $S/paused
+if [ "\$1 \$2" = "api bo" ]; then
+  touch $S/paused
   while [ ! -e $S/release ]; do sleep 0.02; done
-  /usr/local/bin/xray "\$@" <$S/payload.json; rc=\$?; touch $S/landed; exit \$rc
+  /usr/local/bin/xray "\$@"; rc=\$?; touch $S/landed; exit \$rc
 fi
 exec /usr/local/bin/xray "\$@"
 SHIM
   printf '#!/bin/bash\n/sbin/iptables-restore "$@"; rc=$?\nln -sfn %s/xray %s\nexit $rc\n' "$S" "$X" >"$S/iptables-restore"
   chmod +x "$S/xray" "$S/iptables-restore"
   iptables -t filter -F sidegate-output
-  note "sidegate-output flushed, so the switching runtime repairs plumbing first, then pauses in adrules"
+  note "sidegate-output flushed, so the switching runtime repairs plumbing first, then pauses in bo"
   PATH=$S:$PATH "$RL" once --select slot1=srvB >/dev/null 2>&1 & p=$!
   for _ in $(seq 300); do [ -e "$S/paused" ] && break; sleep 0.02; done
-  [ -e "$S/paused" ] && pass "repair orphan: the switching runtime is paused in its adrules child" || fail "repair orphan: no adrules child paused"
+  [ -e "$S/paused" ] && pass "repair orphan: the switching runtime is paused in its override child" || fail "repair orphan: no override child paused"
   kill -9 $p; wait $p 2>/dev/null
   ln -sfn /usr/local/bin/xray "$X"
   (sleep 2; touch "$S/release") &
