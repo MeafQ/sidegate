@@ -1,0 +1,846 @@
+// The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { source } from "./fake-daemon.mjs"
+import {
+  servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
+  refreshButton, requests, rowOf, seedTroubled, tile, toast, toneOf, until, weekButton,
+} from "./page-harness.mjs"
+
+servePage()
+
+/** Where each element stands on screen, rounded to the pixel, by a name for it. */
+const boxesOf = async (named) => Object.fromEntries(await Promise.all(Object.entries(named).map(async ([name, locator]) => {
+  const box = await locator.boundingBox()
+  assert.ok(box, `${name} is on screen`)
+  return [name, [box.x, box.y, box.width, box.height].map(Math.round).join(",")]
+})))
+
+describe("the list", () => {
+  test("17. every row in the list, Add among them, spans the list with 8 px at its left and its right, from Dashboard to Settings, whether or not the list scrolls, whatever the scrollbar, at 360, 768 and 1280 px", async () => {
+    const many = new Map(Array.from({ length: 30 }, (_, i) => [`s${i}`, { ...source(1), id: `s${i}`, name: `Source ${i}`, stored: 0 }]))
+    for (const [width, bar] of [[360, "a floating scrollbar"], [768, "a mouse's scrollbar"], [1280, "a mouse's scrollbar"]]) {
+      const seen = []
+      for (const [list, seed] of [["short", null], ["scrolling", many]]) {
+        const label = `${list}, ${bar}`
+        daemon.reset()
+        if (seed) daemon.set({ sources: seed })
+        const { page, close } = await open("", { width })
+        try {
+          /* A mouse's scrollbar takes room, where this browser's own floats over the list. */
+          if (bar === "a mouse's scrollbar") await page.addStyleTag({ content: "::-webkit-scrollbar { width: 15px } ::-webkit-scrollbar-thumb { background: gray }" })
+          if (width === 360) await page.getByRole("button", { name: "Menu" }).click()
+          await nav(page).getByRole("link", { name: /All servers/ }).waitFor()
+          const viewport = nav(page).locator("[data-slot=scroll-area-viewport]")
+          assert.equal(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight), seed !== null, `the ${label} list ${seed ? "scrolls" : "fits"} at ${width} px`)
+          await viewport.hover()
+          await until(async () => (await nav(page).locator("[data-slot=scroll-area-scrollbar]").count()) === (seed ? 1 : 0), `a scrollbar over the ${label} list ${seed ? "shows" : "doesn't show"} at ${width} px`)
+          const entries = await nav(page).locator("a[data-slot=item], button:text-is('Add')").evaluateAll((els) => els.map((el) => {
+            const [box, frame] = [el.getBoundingClientRect(), el.closest("nav").getBoundingClientRect()]
+            return `${el.textContent.trim().split(/\d/)[0].trim()} ${Math.round(box.left - frame.left)}..${Math.round(box.right - frame.left)} ${Math.round(box.left - frame.left)}|${Math.round(frame.right - box.right)}`
+          }))
+          assert.ok(entries.some((e) => e.startsWith("Add ")), "Add is measured")
+          for (const entry of entries) assert.ok(entry.endsWith(" 8|8"), `8 px at both sides at ${width} px, ${label}: ${entry}`)
+          const spans = new Set(entries.map((e) => e.split(" ").at(-2)))
+          assert.equal(spans.size, 1, `one width at ${width} px, ${label}: ${entries.join(", ")}`)
+          seen.push(...spans)
+        } finally {
+          await close()
+        }
+      }
+      assert.equal(new Set(seen).size, 1, `a scrolling list keeps the width of one that fits at ${width} px with ${bar}: ${seen.join(" vs ")}`)
+    }
+  })
+})
+
+describe("the list folded away", () => {
+  test("17. on a phone the Menu button carries the list's worst dot, and Menu opens the list at the first entry whose dot has that colour", async () => {
+    seedTroubled()
+    const { page, close } = await open("", { width: 360 })
+    try {
+      const menu = page.getByRole("button", { name: "Menu" })
+      await until(async () => (await menu.locator("span.bg-destructive").count()) === 1, "the Menu button's dot is red")
+      await menu.click()
+      const viewport = nav(page).locator("[data-slot=scroll-area-viewport]")
+      const first = nav(page).locator("[data-rating=bad]").first()
+      await first.waitFor()
+      await until(async () => {
+        const [entry, frame] = await Promise.all([first.boundingBox(), viewport.boundingBox()])
+        return entry.y >= frame.y && entry.y + entry.height <= frame.y + frame.height
+      }, "the first red entry is in sight")
+      assert.ok(await viewport.evaluate((el) => el.scrollTop > 0), "the list opened scrolled to it")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("cards on a phone", () => {
+  test("17. on a phone a card stands under what opened it, 16 px in from the edge of the screen that is nearer", async () => {
+    seedTroubled()
+    const { page, close } = await open("sources/steady", { width: 390 })
+    try {
+      const under = async (trigger) => {
+        const [t, c] = [await trigger.boundingBox(), await card(page).locator(":scope > *").boundingBox()]
+        assert.ok(c.y >= t.y + t.height, "under it, never over it")
+        return c
+      }
+      const mark = page.locator("button:has(svg.lucide-list-x)").first()
+      await mark.click()
+      await card(page).getByRole("link", { name: /Support/ }).waitFor()
+      assert.equal(Math.round((await under(mark)).x), 16, "a mark left of the middle: its card's left edge 16 px in")
+      await page.keyboard.press("Escape")
+      const globe = page.locator("header").getByRole("button", { name: "WAN up" })
+      await globe.click()
+      await until(async () => (await card(page).innerText().catch(() => "")).includes("WAN"), "the globe's card")
+      const right = await under(globe)
+      assert.equal(Math.round(right.x + right.width), 390 - 16, "a mark right of the middle: its card's right edge 16 px in")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("an unreachable gateway", () => {
+  test("17. stopping the daemon marks the top bar within 10 s with since when, dims what the page shows without moving it, and the mark goes once the reads after its start land", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      const mark = page.getByRole("button", { name: /^Gateway unreachable/ })
+      const looks = (selectors) => page.evaluate((selectors) => selectors.map((selector) => {
+        const el = document.querySelector(selector)
+        const r = el.getBoundingClientRect()
+        let opacity = 1
+        for (let n = el; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity)
+        return { box: [r.x, r.y, r.width, r.height].join(), opacity }
+      }), selectors)
+      const SHOWN = ['header button[aria-label="WAN up"]', "nav[aria-label=Main]", "[data-slot=main] > div > div"]
+      const before = await looks(SHOWN)
+      assert.equal(await mark.count(), 0, "no mark while connected")
+      assert.deepEqual(before.map((l) => l.opacity), [1, 1, 1], "nothing dimmed while connected")
+      daemon.stop()
+      const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+      const early = clock()
+      await mark.waitFor({ timeout: 10_000 })
+      const said = await mark.getAttribute("aria-label")
+      assert.ok([early, clock()].map((t) => `Gateway unreachable since ${t}`).includes(said), said)
+      await mark.hover()
+      await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ") === `Offline since ${said.split("since ")[1]}`, "its card, the page's Card, names since when")
+      await page.mouse.move(0, 0)
+      await until(async () => (await looks(SHOWN)).every((l) => l.opacity === 0.5), "the WAN globe, the list and the page dimmed")
+      assert.deepEqual((await looks(SHOWN)).map((l) => l.box), before.map((l) => l.box), "nothing moved")
+      assert.equal((await looks(['header button[aria-label^="Gateway unreachable"]']))[0].opacity, 1, "the mark itself at full strength")
+
+      daemon.set({ readDelay: { "api/state": 1500 } })
+      const restarted = daemon.log().length
+      const stateRead = () => daemon.log().slice(restarted).find((r) => r.path === BASE + "api/state" && r.status !== 502)
+      daemon.start()
+      await until(stateRead, "the reads after the start asked", 20_000)
+      daemon.stop()
+      await until(() => stateRead().status === 200, "the read asked before the second stop landed")
+      await page.waitForTimeout(300)
+      assert.equal(await mark.count(), 1, "a read landing after a second drop leaves the mark")
+      assert.equal(await mark.getAttribute("aria-label"), said, "a read landing after a second drop leaves the page disconnected since the first")
+
+      daemon.start()
+      await until(() => daemon.sseClients() > 0, "the stream back again", 20_000)
+      assert.equal(await mark.count(), 1, "still marked while the reads after the start are out")
+      await mark.waitFor({ state: "detached", timeout: 5000 })
+      assert.deepEqual((await looks(SHOWN)).map((l) => l.opacity), [1, 1, 1], "nothing dimmed once connected")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. with the stream back and every read answering 502, the mark stays with its first time, and the next state read that lands clears it", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      const mark = page.getByRole("button", { name: /^Gateway unreachable/ })
+      daemon.stop()
+      await mark.waitFor({ timeout: 10_000 })
+      const said = await mark.getAttribute("aria-label")
+
+      const READS = ["api/session", "api/state", "api/servers", "api/switches", "api/replaced", "api/settings", "api/update"]
+      daemon.set({ readFails: Object.fromEntries(READS.map((path) => [path, Infinity])) })
+      const restarted = daemon.log().length
+      const failedStateReads = () => daemon.log().slice(restarted).filter((r) => r.path === BASE + "api/state" && r.status === 502).length
+      daemon.start()
+      await until(() => daemon.sseClients() > 0, "the stream back", 20_000)
+      await until(() => failedStateReads() >= 1, "the state read after the start answered 502, with no retry of its own")
+      await page.waitForTimeout(500)
+      assert.equal(await mark.count(), 1, "a failed state read leaves the mark")
+      assert.equal(await mark.getAttribute("aria-label"), said, "a failed state read leaves the page disconnected since the first")
+
+      daemon.set({ readFails: {} })
+      daemon.renameSlot("eu", "EU")
+      await mark.waitFor({ state: "detached", timeout: 5000 })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a first state read asked before the stream dropped and answered after it is back clears no mark: the page reads the state again and shows the change made meanwhile", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      let release
+      const held = new Promise((r) => { release = r })
+      let first = true
+      await page.route("**/api/state", async (route) => {
+        if (!first) return route.continue().catch(() => {})
+        first = false
+        const response = await route.fetch()
+        await held
+        await route.fulfill({ response }).catch(() => {})
+      })
+      const asked = daemon.log().length
+      const stateReads = () => daemon.log().slice(asked).filter((r) => r.method === "GET" && r.path === BASE + "api/state")
+      await page.reload({ waitUntil: "commit" })
+      await until(() => stateReads().length === 1 && daemon.sseClients() > 0, "the first state read answered by the daemon, held, and the stream open")
+      const mark = page.getByRole("button", { name: /^Gateway unreachable/ })
+      daemon.set({ eventsFail: 1 })
+      daemon.dropEvents()
+      await mark.waitFor({ timeout: 10_000 })
+      daemon.renameSlot("eu", "Europe")
+      await until(() => daemon.sseClients() > 0, "the stream back", 20_000)
+      release()
+      await tile(page, "Europe").waitFor()
+      assert.ok(stateReads().length >= 2, "the state read again after the stream came back")
+      await mark.waitFor({ state: "detached", timeout: 5000 })
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("waiting, a failed read and an empty list", () => {
+  test("3. a week's place is 100 px in every form: a young week's strip stands in the skeleton's place, and nothing in the heading moves as it waits, lands or fails", async () => {
+    seedTroubled()
+    const parts = (page) => {
+      const heading = headingOf(page)
+      return { name: heading.getByText("Unlimited", { exact: true }).first(), refresh: refreshButton(page), settings: heading.getByRole("button", { name: "Settings for Unlimited" }), week: heading.getByText("7d", { exact: true }) }
+    }
+    const placeOf = async (locator) => { const b = await locator.boundingBox(); return { x: Math.round(b.x), width: Math.round(b.width) } }
+    {
+      const { page, release, close } = await openHolding("sources/unlimited", "api/analytics", { width: 1280 })
+      try {
+        const reading = headingOf(page).getByRole("status", { name: "Loading history…" })
+        await reading.waitFor()
+        const before = await boxesOf(parts(page))
+        const waiting = await placeOf(reading.locator("[data-slot=skeleton]"))
+        assert.equal(waiting.width, 100, "the waiting form's place is the strip's 100 px")
+        await release()
+        await weekButton(page).waitFor()
+        assert.deepEqual(await placeOf(weekButton(page).locator("[data-slot=week-strip]")), waiting, "a young week's strip stands in the same 100 px, its days before it was added bare")
+        assert.deepEqual(await boxesOf(parts(page)), before, "nothing in the heading moves as it lands")
+      } finally {
+        await close()
+      }
+    }
+    daemon.set({ analyticsFails: true })
+    const { page, close } = await open("sources/unlimited", { width: 1280 })
+    try {
+      const mark = headingOf(page).getByRole("button", { name: /^The week: / })
+      await mark.waitFor()
+      assert.equal((await placeOf(mark.locator("svg").locator(".."))).width, 100, "a week that failed keeps the place")
+    } finally {
+      await close()
+    }
+  })
+
+  test("3. what arrives moves nothing: a source's heading when its week lands, the server table when its list lands, and a server's details when its week is read again", async () => {
+    seedTroubled()
+    {
+      const { page, release, close } = await openHolding("sources/steady", "api/analytics")
+      try {
+        const heading = headingOf(page)
+        const reading = heading.getByRole("status", { name: "Loading history…" })
+        await reading.waitFor()
+        const parts = () => ({
+          name: heading.getByText("Steady", { exact: true }).first(), expiry: heading.getByRole("button", { name: /^Expires in/ }),
+          refresh: refreshButton(page), settings: heading.getByRole("button", { name: "Settings for Steady" }), week: heading.getByText("7d", { exact: true }),
+          announcement: heading.getByText(/^Maintenance on Sunday/),
+        })
+        const before = await boxesOf(parts())
+        const strip = (await reading.locator("[data-slot=skeleton]").boundingBox()).x
+        await release()
+        await weekButton(page).waitFor()
+        assert.deepEqual(await boxesOf(parts()), before, "the heading stays where it stood")
+        assert.equal(Math.round((await weekButton(page).locator("[data-slot=week-strip]").boundingBox()).x), Math.round(strip), "the strip starts where its skeleton did")
+      } finally {
+        await close()
+      }
+    }
+    {
+      const { page, release, close } = await openHolding("servers", "api/servers")
+      try {
+        const pending = page.locator("[data-slot=pending-row]")
+        await pending.first().waitFor()
+        const frame = () => ({
+          search: page.getByRole("button", { name: "Search", exact: true }), filter: page.getByRole("button", { name: "Filter", exact: true }),
+          ...Object.fromEntries(["Name", "Source", "Protocol", "Stability"].map((name) => [name, page.locator("thead th").filter({ hasText: name })])),
+        })
+        const before = await boxesOf(frame())
+        const firstRow = Math.round((await pending.first().boundingBox()).y)
+        await release()
+        await page.locator("tbody tr:not([data-slot=pending-row])").first().waitFor()
+        assert.equal(await pending.count(), 0)
+        assert.deepEqual(await boxesOf(frame()), before, "the toolbar and the header stay where they stood")
+        assert.equal(Math.round((await page.locator("tbody tr").first().boundingBox()).y), firstRow, "the first row stands where its Pending row did")
+      } finally {
+        await close()
+      }
+    }
+    daemon.set({ analyticsFails: true })
+    const { page, close } = await open("sources/steady")
+    try {
+      await rowOf(page, "Amsterdam").getByRole("button", { name: "Amsterdam", exact: true }).focus()
+      await page.keyboard.press("Enter")
+      const dialog = page.getByRole("dialog", { name: "Amsterdam" })
+      const retry = dialog.getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      /* The dialog's opening zoom ends first. */
+      await page.waitForTimeout(400)
+      const frame = dialog.locator("[data-slot=chart-frame]")
+      assert.equal((await frame.getByRole("alert").innerText()).replace(/\s+/g, " ").trim(), "HTTP 502 Retry", "the read's reason in its fewest words, with Retry, in the chart's frame")
+      const [inner, outer] = [await frame.getByRole("alert").boundingBox(), await frame.boundingBox()]
+      assert.ok(Math.abs(inner.x + inner.width / 2 - (outer.x + 56 + (outer.width - 56) / 2)) < 2, "on a centred line in the frame")
+      assert.equal(await readoutOf(dialog), "7d", "a week not read brings no count: its keys' line is held unseen over the frame")
+      const parts = () => ({ dialog, chart: dialog.locator("[data-slot=chart-frame], [data-slot=chart]").first(), country: dialog.getByText("Country", { exact: true }) })
+      const before = await boxesOf(parts())
+      let answer
+      await page.route((url) => url.pathname.startsWith(BASE + "api/analytics"), (route) => { answer = route })
+      daemon.set({ analyticsFails: false })
+      await retry.click()
+      await until(async () => (await retry.getAttribute("aria-busy")) === "true", "Retry is Pending while it is out")
+      assert.deepEqual(await boxesOf(parts()), before, "the failed form stays while the retry is out")
+      await until(() => answer, "the retry's read")
+      await answer.fallback()
+      await retry.waitFor({ state: "detached" })
+      assert.deepEqual(await boxesOf(parts()), before, "the week that lands takes the failed form's place, at its size")
+    } finally {
+      await close()
+    }
+  })
+
+  test("3. a server's details open on their week's failed read though the clock was set back while it was out", async () => {
+    daemon.set({ analyticsFails: true })
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      const name = rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true })
+      await name.waitFor()
+      let asked
+      await page.route((url) => url.pathname.startsWith(BASE + "api/analytics"), (route) => { asked = route })
+      await name.focus()
+      await page.keyboard.press("Enter")
+      await until(() => asked, "the details' read of the week")
+      await page.clock.setSystemTime(await page.evaluate(() => Date.now() - 1000))
+      await asked.fallback()
+      await page.getByRole("dialog", { name: "Frankfurt" }).getByRole("button", { name: "Retry" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("3. a second server's details open on its own week's failed read, though the first's, closed, was still out when it was asked for", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const nameOf = (server) => rowOf(page, server).getByRole("button", { name: server, exact: true })
+      await nameOf("Frankfurt").waitFor()
+      await nameOf("Frankfurt").focus()
+      await page.keyboard.press("Enter")
+      const frankfurt = page.getByRole("dialog", { name: "Frankfurt" })
+      await frankfurt.waitFor()
+      await page.keyboard.press("Escape")
+      await frankfurt.waitFor({ state: "detached" })
+      await page.waitForTimeout(2500)
+      let held
+      await page.route((url) => url.pathname.startsWith(BASE + "api/analytics"), (route) => {
+        const lineage = new URL(route.request().url()).searchParams.get("lineage")
+        if (lineage === "l-par") return route.fulfill({ status: 502, contentType: "text/html", body: "<h1>502 Bad Gateway</h1>" })
+        held = route
+      })
+      await nameOf("Frankfurt").focus()
+      await page.keyboard.press("Enter")
+      await until(() => held, "Frankfurt's week asked for again, and held")
+      await page.keyboard.press("Escape")
+      await frankfurt.waitFor({ state: "detached" })
+      await nameOf("Paris").focus()
+      await page.keyboard.press("Enter")
+      await page.getByRole("dialog", { name: "Paris" }).getByRole("button", { name: "Retry" }).waitFor({ timeout: 5000 })
+      await held.fallback()
+    } finally {
+      await close()
+    }
+  })
+
+  test("3. Settings shows the last failure of its read, though it came while Settings wasn't open, and its fix with it", async () => {
+    daemon.set({ readFails: { "api/settings": 1 } })
+    const { page, close } = await open("settings")
+    try {
+      const main = page.getByRole("main")
+      await main.getByRole("button", { name: "Retry" }).waitFor()
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await tile(page, "EU").waitFor()
+      const reads = () => requests("GET", "api/settings")
+      daemon.changeSettings({ unread: true })
+      await until(() => reads().length === 2 && reads().every((r) => r.status !== 0), "a read of settings the page can't read")
+      let release
+      const held = new Promise((done) => { release = done })
+      let out = false
+      await page.route("**/api/settings", async (r) => { out = true; await held; await r.continue() })
+      daemon.changeSettings({ unread: true })
+      await until(() => out, "the next read of settings is out")
+      await nav(page).getByRole("link", { name: "Settings" }).click()
+      await main.getByRole("button", { name: "Reload" }).waitFor()
+      assert.equal(await main.getByText("HTTP 502").count(), 0, "not the failure before it")
+      assert.equal(await main.getByText("Page out of date").count(), 1, "the last failure's words")
+      release()
+    } finally {
+      await close()
+    }
+  })
+
+  test("4. a read with no answer becomes the failed form at 10 s, in the muted mark and words, and its Retry reads again; offline, a read fails at once", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" })
+    try {
+      await context.clock.install()
+      const page = await context.newPage()
+      let asked = 0
+      let answering = false
+      await page.route((url) => url.pathname === BASE + "api/switches", (route) => {
+        asked++
+        if (answering) return route.fallback()
+      })
+      const started = Date.now()
+      await page.goto(daemon.url + "events")
+      await page.getByRole("list", { name: "Loading events" }).waitFor()
+      await page.clock.fastForward(9_000 - (Date.now() - started))
+      await page.waitForTimeout(200)
+      assert.equal(await page.getByRole("alert").count(), 0, "waiting under 10 s is Pending")
+      await page.clock.fastForward(1_000)
+      const failed = page.getByRole("alert")
+      await failed.waitFor({ timeout: 2_000 })
+      assert.equal((await failed.innerText()).replace(/\s+/g, " ").trim(), "Timeout Retry")
+      assert.equal(await toneOf(failed.getByText("Timeout")), "muted", "no red")
+      assert.equal(await failed.locator("svg.lucide-circle-x").count(), 1, "the muted mark")
+      assert.equal(asked, 1, "no automatic retry")
+      answering = true
+      await failed.getByRole("button", { name: "Retry" }).click()
+      await page.locator("[data-slot=empty]").getByText("No events yet", { exact: true }).waitFor()
+      assert.equal(asked, 2, "Retry read again")
+      await context.setOffline(true)
+      /* Settings is read since the page opened, as the write path keeps it, so its page reads it again when it opens. */
+      const read = page.waitForEvent("requestfailed", { predicate: (r) => r.url().endsWith("api/settings"), timeout: 3_000 })
+      await nav(page).getByRole("link", { name: "Settings" }).click()
+      await read
+      assert.equal(await page.getByRole("radiogroup", { name: "Retention" }).count(), 1, "offline, the read fails at once and isn't parked, and what the page had stays")
+    } finally {
+      await context.close()
+    }
+  })
+
+  test("6. an emptied list has one compact form: a search's No match clears the search alone and keeps the chips; in a popover it has no button and its footer Clear hides while the search holds text", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const filter = await openFilter(page, "Country")
+      await filter.getByRole("option", { name: /Germany/ }).click()
+      await page.keyboard.press("Escape")
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.getByPlaceholder("Search").fill("zzzz")
+      const line = page.locator("[data-slot=table-line]")
+      await line.getByText("No match", { exact: true }).waitFor()
+      await line.getByRole("button", { name: "Clear" }).click()
+      await page.locator("tbody tr").first().waitFor()
+      await page.getByRole("button", { name: "Edit Country filter" }).waitFor()
+      const popover = await openFilter(page, "Country")
+      await popover.getByPlaceholder("Country").fill("0000")
+      await popover.getByText("No match", { exact: true }).waitFor()
+      assert.equal(await popover.getByRole("button", { name: "Clear", exact: true }).count(), 0, "no Clear under No match")
+      await popover.getByRole("button", { name: "Clear search" }).click()
+      await popover.getByRole("button", { name: "Clear", exact: true }).waitFor()
+      assert.equal(await popover.getByRole("option", { name: /Germany/ }).getAttribute("aria-checked"), "true", "the pick stays")
+    } finally {
+      await close()
+    }
+  })
+
+  test("6. Enter on a filter's Clear search empties the search and Enter on its footer Clear unpicks its values, and neither ticks the highlighted value", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const popover = await openFilter(page, "Country")
+      const germany = popover.getByRole("option", { name: /Germany/ })
+      await germany.click()
+      const focused = (l) => l.evaluate((e) => e === document.activeElement)
+      const search = popover.getByPlaceholder("Country")
+      await search.fill("Ger")
+      await search.focus()
+      await page.keyboard.press("Tab")
+      assert.ok(await focused(popover.getByRole("button", { name: "Clear search" })), "Tab from the search reaches Clear search")
+      await page.keyboard.press("Enter")
+      await until(async () => (await search.inputValue()) === "", "Enter empties the search")
+      assert.ok(await focused(search), "the keys are back in the search")
+      assert.equal(await germany.getAttribute("aria-checked"), "true", "the pick stays")
+      const clear = popover.getByRole("button", { name: "Clear", exact: true })
+      for (let i = 0; i < 4 && !(await focused(clear)); i++) await page.keyboard.press("Tab")
+      assert.ok(await focused(clear), "Tab reaches the footer's Clear")
+      await page.keyboard.press("Enter")
+      await clear.waitFor({ state: "detached" })
+      assert.equal(await popover.locator('[cmdk-item][aria-checked="true"]').count(), 0, "Enter on Clear unpicks every value and ticks none")
+    } finally {
+      await close()
+    }
+  })
+
+  test("6. an arrow up from a filter's footer Clear, below every value, gives the keys back to the search, which highlights the last value and names it its active option", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const popover = await openFilter(page, "Country")
+      await popover.getByRole("option", { name: /Germany/ }).click()
+      const focused = (l) => l.evaluate((e) => e === document.activeElement)
+      const search = popover.getByPlaceholder("Country")
+      const clear = popover.getByRole("button", { name: "Clear", exact: true })
+      await search.focus()
+      for (let i = 0; i < 4 && !(await focused(clear)); i++) await page.keyboard.press("Tab")
+      assert.ok(await focused(clear), "Tab reaches the footer's Clear")
+      await page.keyboard.press("ArrowUp")
+      assert.ok(await focused(search), "the keys are back in the search")
+      const last = popover.locator('[cmdk-item]:not([aria-disabled="true"])').last()
+      assert.equal(await last.getAttribute("aria-selected"), "true", "the last value is highlighted")
+      assert.equal(await search.getAttribute("aria-activedescendant"), await last.getAttribute("id"), "the search names it its active option")
+    } finally {
+      await close()
+    }
+  })
+
+  test("6. an arrow down from a filter's footer Clear, below every value, gives the keys back to the search with no value highlighted or named, so Enter ticks none", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const popover = await openFilter(page, "Country")
+      const germany = popover.getByRole("option", { name: /Germany/ })
+      await germany.click()
+      const focused = (l) => l.evaluate((e) => e === document.activeElement)
+      const search = popover.getByPlaceholder("Country")
+      const clear = popover.getByRole("button", { name: "Clear", exact: true })
+      await search.focus()
+      await page.keyboard.press("Home")
+      const first = await popover.locator('[cmdk-item]:not([aria-disabled="true"])').first().getAttribute("data-value")
+      assert.deepEqual(await highlightOf(popover), { drawn: [first], named: first }, "Home highlights and names the first value")
+      for (let i = 0; i < 4 && !(await focused(clear)); i++) await page.keyboard.press("Tab")
+      assert.ok(await focused(clear), "Tab reaches the footer's Clear")
+      await page.keyboard.press("ArrowDown")
+      assert.ok(await focused(search), "the keys are back in the search")
+      assert.deepEqual(await highlightOf(popover), { drawn: [], named: null }, "no value is highlighted or named")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.deepEqual(await popover.locator('[cmdk-item][aria-checked="true"]').evaluateAll((rows) => rows.map((r) => r.getAttribute("data-value"))),
+        [await germany.getAttribute("data-value")], "Enter ticks no value, and Germany stays the one ticked")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Events", () => {
+  const at = new Date(Date.now() - 2 * 3600e3).toISOString()
+  const event = (id, reason, evidence) => ({
+    id, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason, requestedAt: at, appliedAt: at, evidence,
+  })
+  const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
+
+  test("17. a switch with no signals has no chevron and doesn't open, and the slot's name is plain text", async () => {
+    daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
+    const { page, close } = await open("events")
+    try {
+      const row = (words) => page.locator("li").filter({ hasText: words })
+      await row("Exit changed").waitFor()
+      assert.equal(await row("Exit changed").getByRole("button").count(), 0, "nothing to open")
+      assert.equal(await row("Exit changed").locator("svg.lucide-chevron-down").count(), 0, "no chevron")
+      assert.doesNotMatch(await page.locator("ol").innerText(), /No signals/)
+      await row("Exit changed").click()
+      assert.equal(await page.getByRole("columnheader", { name: "Signal" }).count(), 0, "a click opens nothing")
+      assert.equal(await row("Server failed").locator("svg.lucide-chevron-down").count(), 1)
+      const slot = row("Exit changed").getByText("EU", { exact: true })
+      const look = () => slot.evaluate((el) => { const s = getComputedStyle(el); return [s.color, s.textDecorationLine] })
+      const before = await look()
+      await slot.hover()
+      assert.deepEqual(await look(), before, "no underline or colour change on hover")
+      assert.equal(before[1], "none")
+      await row("Server failed").getByRole("button", { name: "Server failed" }).click()
+      await page.getByRole("columnheader", { name: "Signal" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a switch a person made reads Manual beside the muted circle and names every slot it moved", async () => {
+    const eu = daemon.slot("eu")
+    daemon.set({
+      slots: new Map([["eu", eu], ["home", { ...eu, id: "home", name: "Home" }]]),
+      switches: [{ ...event("s1", "preferred", []), owner: { kind: "group", group: "all-aurora" }, slots: ["eu", "home"] }, event("s2", "failureMove", [probe])],
+    })
+    const { page, close } = await open("events")
+    try {
+      const row = page.locator("li").filter({ hasText: "Manual" })
+      await row.getByText("EU and Home", { exact: true }).waitFor()
+      assert.equal(await row.locator(".text-muted-foreground svg.lucide-circle").count(), 1, "the muted circle Exit changed has")
+      assert.equal(await page.locator("li").filter({ hasText: "Server failed" }).getByText("EU", { exact: true }).count(), 1, "a slot's own move names it alone")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server a refresh kept across a changed connection reads Server replaced, its source, and its names, and nothing under them", async () => {
+    const at = new Date(Date.now() - 3600e3).toISOString()
+    daemon.set({ replaced: [{ source: "aurora", server: "l-fra", label: "Frankfurt", previousLabel: "Frankfurt old", at }, { source: "aurora", server: "l-ams", label: "Amsterdam", previousLabel: "Amsterdam", at }] })
+    const { page, close } = await open("events")
+    try {
+      const rows = page.locator("li").filter({ hasText: "Server replaced" })
+      await rows.first().waitFor()
+      assert.deepEqual((await rows.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["Server replaced Aurora Frankfurt old Frankfurt 1h ago", "Server replaced Aurora Amsterdam 1h ago"])
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. while the server list is unread a move's servers are Pending in their shape, a flag's place and a name's, never Unknown server", async () => {
+    daemon.set({ switches: [event("s1", "failureMove", [probe])] })
+    const { page, release, close } = await openHolding("events", "api/servers")
+    try {
+      const row = page.locator("li").filter({ hasText: "Server failed" })
+      await row.waitFor()
+      assert.equal(await row.getByRole("status", { name: "Loading servers…" }).count(), 2, "from and to, each in its shape")
+      assert.equal(await row.locator("[data-slot=skeleton]").count(), 4, "a flag's place and a name's for each")
+      assert.doesNotMatch(await page.locator("main").innerText(), /Unknown server/)
+      await release()
+      await row.getByText("Amsterdam").waitFor()
+      assert.equal(await row.getByRole("status", { name: "Loading servers…" }).count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. once the server list's read has failed a move's servers are the muted failed mark, whose card holds the reason and Retry, never Unknown server", async () => {
+    daemon.set({ switches: [event("s1", "failureMove", [probe])], readFails: { "api/servers": 10 } })
+    for (const width of [1280, 390]) {
+      const { page, close } = await open("events", { width })
+      try {
+        const row = page.locator("li").filter({ hasText: "Server failed" })
+        const marks = row.getByRole("button", { name: "Server: HTTP 502", exact: true })
+        await until(async () => (await marks.count()) === 2, `${width} px: from and to, each the failed mark`)
+        assert.doesNotMatch(await page.locator("main").innerText(), /Unknown server/)
+        assert.equal(await toneOf(marks.first()), "muted", `${width} px: muted, as every failed read's mark`)
+        await marks.first().click()
+        const why = card(page)
+        await why.getByRole("button", { name: "Retry" }).waitFor()
+        assert.equal((await why.innerText()).replace(/\s+/g, " ").trim(), "HTTP 502 Retry", `${width} px: its card holds the reason and Retry`)
+        assert.equal(await row.getByRole("table").count(), 0, `${width} px: the click opened the card, not the move's signals`)
+        if (width === 390) {
+          daemon.set({ readFails: {} })
+          await why.getByRole("button", { name: "Retry" }).click()
+          await row.getByText("Amsterdam").first().waitFor()
+          assert.equal(await marks.count(), 0, "Retry reads the list, and the names stand")
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. a mark keeps its colour in every state of the menu item it stands in: a reason's mark in the Reason menu at rest, under the pointer and under the keyboard", async () => {
+    daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
+    const { page, close } = await open("events")
+    try {
+      await page.getByRole("combobox", { name: "Reason" }).click()
+      const option = page.getByRole("option", { name: "Server failed" })
+      const mark = option.locator("svg").first()
+      await mark.waitFor()
+      assert.equal(await toneOf(mark), "bad", "at rest")
+      await option.hover()
+      await until(async () => (await option.getAttribute("data-highlighted")) !== null, "highlighted under the pointer")
+      assert.equal(await toneOf(mark), "bad", "under the pointer")
+      /* The keyboard's highlight is read with the pointer off the list, so no pointer move can take the highlight back. */
+      const lit = () => page.locator("[role=option][data-highlighted]").evaluateAll((els) => els.map((el) => el.textContent).join())
+      await page.mouse.move(0, 0)
+      await until(async () => (await lit()) === "", "the pointer's highlight gone with the pointer")
+      while ((await option.getAttribute("data-highlighted")) === null) {
+        const was = await lit()
+        assert.notEqual(was, "UDP broken", "the keyboard passes Server failed")
+        await page.keyboard.press("ArrowDown")
+        await until(async () => (await lit()) !== was, "the keyboard moves the highlight")
+      }
+      assert.equal(await toneOf(mark), "bad", "under the keyboard")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a signal's columns show wherever they fit, measured, and the Result's card holds only those that don't", async () => {
+    const shown = { server: "l-ams", kind: "activeProbe", verdict: "succeeded", target: "gstatic-204", round: 2, at, pingMs: 38, newConnectionMs: 120 }
+    daemon.set({ switches: [event("s1", "failureMove", [shown])] })
+    const ALL = ["Signal", "Server", "Target", "Round", "Ping", "Connect", "Result", "At"]
+    const { page, close } = await open("events", { width: 1280 })
+    try {
+      for (const [width, headers, carded] of [[1280, ALL, []], [390, ["Server", "Result", "At"], ["Signal Check", "Target gstatic-204", "Round 2", "Ping 38 ms", "Connect 120 ms"]]]) {
+        await page.setViewportSize({ width, height: 900 })
+        await page.goto(daemon.url + "events")
+        await page.getByRole("button", { name: "Server failed" }).click()
+        const table = page.locator("li table")
+        await table.waitFor()
+        /* It is measured when the browser next lays the page out, before it paints. */
+        await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
+        assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), headers, `at ${width} px`)
+        assert.ok(await table.evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth), `at ${width} px the table fits without scrolling`)
+        const result = table.getByRole("cell").filter({ hasText: "Passed" })
+        if (carded.length === 0) {
+          assert.equal(await result.getByRole("button").count(), 0, `at ${width} px the Result has no card, since nothing is hidden`)
+          continue
+        }
+        await result.getByRole("button").click()
+        await until(async () => (await card(page).innerText().catch(() => "")).split("\n").map((l) => l.trim()).filter(Boolean).join(" ") === carded.join(" "), `at ${width} px its card holds what the table hides`)
+      }
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("the Ink-Stays Rule on the write path's controls", () => {
+  /** A text's or a mark's colour as drawn once its transitions have ended. */
+  const inkOf = (locator) => locator.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {})))
+    return getComputedStyle(el).color
+  })
+  /** The ink of each of `marks` at rest, focused, hovered and, last, pressed, the pointer left down on the control. */
+  const states = async (page, control, marks) => {
+    const inks = async () => Promise.all(marks.map(inkOf))
+    const rest = await inks()
+    await control.focus()
+    const focused = await inks()
+    await control.hover()
+    const hovered = await inks()
+    await page.mouse.down()
+    const pressed = await inks()
+    return { rest, focused, hovered, pressed }
+  }
+  const same = (got, what) => {
+    for (const state of ["focused", "hovered", "pressed"]) assert.deepEqual(got[state], got.rest, `${what} ${state}`)
+  }
+
+  test("17. a mark keeps its colour in every state of the toast's buttons, its button and its ×", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.locator("[data-slot=source-heading]").locator("button[aria-label^='Rename ']").click()
+      await page.getByLabel("Name of Aurora").fill("Mine")
+      let theirs = false
+      await page.route("**/api/sources/aurora", async (r) => {
+        if (r.request().method() === "PUT" && !theirs) {
+          theirs = true
+          daemon.renameSource("aurora", "Theirs")
+        }
+        await r.continue()
+      })
+      await page.keyboard.press("Enter")
+      const said = toast(page, "changed to")
+      await said.waitFor()
+      const mine = said.getByRole("button", { name: "Keep mine" })
+      const rest = await inkOf(mine)
+      await mine.focus()
+      assert.equal(await inkOf(mine), rest, "Keep mine focused")
+      await mine.hover()
+      assert.equal(await inkOf(mine), rest, "Keep mine hovered")
+      const dismiss = said.getByRole("button", { name: "Dismiss" })
+      same(await states(page, dismiss, [dismiss.locator("svg")]), "the toast's ×")
+      await page.mouse.up()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a mark keeps its colour in every state of a delete dialog's row: its Exit at rest, hovered, pressed, focused and open, and its pick while it is out", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
+      const exit = usedBy.getByRole("combobox", { name: "Exit of EU" })
+      await exit.waitFor()
+      const marks = [exit.locator("span").first(), exit.locator("svg").last()]
+      const got = await states(page, exit, marks)
+      same(got, "the row's Exit")
+      await page.mouse.up()
+      await until(async () => (await exit.getAttribute("aria-expanded")) === "true", "its menu open")
+      assert.deepEqual(await Promise.all(marks.map(inkOf)), got.rest, "the row's Exit open")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { await held; await r.continue() }, { times: 1 })
+      await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+      await usedBy.getByLabel("Repointing EU").waitFor()
+      assert.equal(await inkOf(exit.getByText("Direct")), got.rest[0], "the pick while it is out keeps the value's ink")
+      release()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Refresh choices keep their ink focused, hovered and pressed", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Settings for Aurora" }).click()
+      const choice = page.getByRole("dialog", { name: "Settings" }).getByRole("radiogroup", { name: "Refresh" }).getByRole("radio", { name: "Off" })
+      same(await states(page, choice, [choice]), "Off")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Add and a source's Save keep their ink while Pending, the spinner in it, and a refused field keeps its text's and its label's", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      const field = dialog.getByLabel("Source", { exact: true })
+      await field.fill("not a list of servers")
+      await dialog.getByLabel("Name", { exact: true }).fill("Odd")
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      const typed = await inkOf(field)
+      const name = dialog.getByText("Name", { exact: true })
+      const label = await inkOf(name)
+      const ink = await inkOf(add)
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route(/\/api\/sources\/[^/]+$/, async (r) => { if (r.request().method() === "PUT") await held; await r.continue() })
+      await add.click()
+      await add.locator("[data-slot=spinner]").waitFor()
+      assert.deepEqual([await inkOf(add), await inkOf(add.locator("[data-slot=spinner]"))], [ink, ink], "Add and its spinner while it is out")
+      release()
+      await until(async () => (await field.getAttribute("aria-invalid")) === "true", "the refused field ringed")
+      assert.equal(await inkOf(field), typed, "the refused text keeps its ink")
+      assert.equal(await inkOf(name), label, "the label keeps its colour")
+    } finally {
+      await close()
+    }
+    seedTroubled()
+    const settings = await open("sources/pasted", { width: 1280 })
+    try {
+      await settings.page.getByRole("button", { name: "Settings for Pasted" }).click()
+      const dialog = settings.page.getByRole("dialog", { name: "Settings" })
+      const servers = dialog.getByRole("textbox", { name: "Servers" })
+      await servers.fill("not a valid server")
+      const save = dialog.getByRole("button", { name: "Save", exact: true })
+      const label = dialog.getByText("Servers", { exact: true })
+      const [ink, typed, labelInk] = [await inkOf(save), await inkOf(servers), await inkOf(label)]
+      let release
+      const held = new Promise((done) => { release = done })
+      await settings.page.route("**/api/sources/pasted", async (r) => { if (r.request().method() === "PUT") await held; await r.continue() })
+      await save.click()
+      await save.locator("[data-slot=spinner]").waitFor()
+      assert.deepEqual([await inkOf(save), await inkOf(save.locator("[data-slot=spinner]"))], [ink, ink], "Save and its spinner while it is out")
+      release()
+      await until(async () => (await servers.getAttribute("aria-invalid")) === "true", "the refused Servers text ringed")
+      assert.deepEqual([await inkOf(servers), await inkOf(label)], [typed, labelInk], "the refused text and its label keep their ink")
+    } finally {
+      await settings.close()
+    }
+  })
+})

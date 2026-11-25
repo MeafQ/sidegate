@@ -1,0 +1,1228 @@
+// The page end to end against the fake daemon: a group's page, its rule, its filters and its saves.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { groupView, server, slotView, source } from "./fake-daemon.mjs"
+import {
+  servePage, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, nav,
+  open, openFilter, openHolding, OUTSIDE, readsAnswered, requests, rowOf, rule, saveBar, saveButton, seedGroups, showOthers,
+  STORED_GROUP, tableNow, tableOf, textChip, toast, until,
+} from "./page-harness.mjs"
+
+servePage()
+
+const tablesSeen = async (page) => (await page.evaluate(() => window.tablesSeen)).map((t) => JSON.parse(t))
+
+/** Starts writing down the table each time the page changes. `tablesSeen` returns each distinct table in turn. */
+async function recordTables(page) {
+  await page.evaluate(`void (window.tableNow = ${tableNow})`)
+  await page.evaluate(() => {
+    const seen = [window.tableNow()]
+    window.tablesSeen = seen
+    new MutationObserver(() => { const t = window.tableNow(); if (t !== seen.at(-1)) seen.push(t) })
+      .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
+}
+
+describe("a group's page", () => {
+  const row = rowOf
+
+  test("17. the list names each group with its members, and a group's table says which slots use what", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      const link = (id) => nav(page).locator(`a[href$="/groups/${id}"]`)
+      assert.match(await link("all-aurora").innerText(), /All Aurora\s+3/)
+      assert.match(await link("mine").innerText(), /Mine\s+2/)
+      await link("germany").waitFor()
+      assert.match(await row(page, "Amsterdam").innerText(), /\bEU\b/)
+      assert.doesNotMatch(await row(page, "Amsterdam").innerText(), /via/, "the group's own tab needs no via")
+      assert.doesNotMatch(await row(page, "Frankfurt").innerText(), /EU/, "only the server the slot is on")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. In use says via what a slot reaches a server, except on that source's or group's own tab", async () => {
+    seedGroups()
+    const inUse = async (path, exit) => {
+      if (exit) daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit })]]) })
+      const { page, close } = await open(path)
+      try {
+        await row(page, "Amsterdam").getByText(/^EU/).waitFor()
+        return (await row(page, "Amsterdam").innerText()).match(/EU[^\n\t]*/)[0].trim()
+      } finally {
+        await close()
+      }
+    }
+    assert.equal(await inUse("servers"), "EU via All Aurora", "All servers")
+    assert.equal(await inUse("groups/mine"), "EU via All Aurora", "another group's tab")
+    assert.equal(await inUse("sources/aurora"), "EU via All Aurora", "the source the group reaches it through")
+    assert.equal(await inUse("groups/all-aurora"), "EU", "the group's own tab")
+    assert.equal(await inUse("sources/aurora", { kind: "source", source: "aurora" }), "EU", "the source's own tab")
+    assert.equal(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), "EU via Aurora", "a group's tab, for a slot on a source")
+  })
+
+  test("17. a group's Source filter offers every source, one with no server included", async () => {
+    daemon.set({ sources: new Map([["aurora", source(1)], ["empty", { ...source(1), id: "empty", name: "Empty", firstChoice: null, order: [], stored: 0 }]]) })
+    const { page, close } = await open("groups/all-aurora", { width: 390 })
+    try {
+      await row(page, "Amsterdam").waitFor()
+      const dialog = await openFilter(page, "Source")
+      const options = (await dialog.getByRole("option").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim())
+      assert.deepEqual(options, ["Aurora 3", "Empty 0"])
+      await dialog.getByRole("option", { name: /Empty/ }).click()
+      await page.keyboard.press("Escape")
+      await page.getByRole("group", { name: "Source filter" }).getByText("Empty").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. with no groups, Add still offers a group, and makes one", async () => {
+    daemon.set({ groups: new Map(), slots: new Map() })
+    const { page, close } = await open("servers")
+    try {
+      await nav(page).getByRole("link", { name: /Aurora/ }).waitFor()
+      assert.equal(await nav(page).getByText("Groups", { exact: true }).count(), 0)
+      await draftGroup(page)
+      await boxOf(page, "Paris").click()
+      await saveButton(page).click()
+      await page.waitForURL(STORED_GROUP)
+      await nav(page).getByText("Groups", { exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. until the daemon answers what a group's rule matches, its saved members stand in, and a tick still saves at once", async () => {
+    daemon.set({ groups: new Map([["one", groupView("one", 1, { name: "Paris", members: rule(["aurora"], [], "ticked"), ticked: ["l-par"] })]]) })
+    const { page, close } = await open("")
+    try {
+      let release
+      const held = new Promise((r) => { release = r })
+      await page.route("**/api/groups/preview", async (route) => { await held; await route.continue() })
+      await page.goto(daemon.url + "groups/one")
+      await rowOf(page, "Paris").waitFor()
+      await showOthers(page)
+      assert.deepEqual([await dimmed(page, "Paris"), await dimmed(page, "Frankfurt")], [false, true], "the saved members before the answer")
+      await boxOf(page, "Frankfurt").click()
+      await until(() => JSON.stringify(daemon.group("one").ticked) === '["l-fra","l-par"]', "the tick stored at once")
+      assert.equal(await saveBar(page).count(), 0, "with no Save")
+      release()
+      await until(async () => !(await dimmed(page, "Frankfurt")) && (await dimmed(page, "Amsterdam")), "the answer lights the ticked server the rule matches")
+      daemon.set({ groups: new Map([["de", groupView("de", 1, { name: "Germany", members: rule(["aurora"], ["DE"]) })]]) })
+      let again
+      const heldAgain = new Promise((r) => { again = r })
+      await page.unroute("**/api/groups/preview")
+      await page.route("**/api/groups/preview", async (route) => { await heldAgain; await route.continue() })
+      await page.goto(daemon.url + "groups/de")
+      await showOthers(page)
+      await rowOf(page, "Paris").waitFor()
+      assert.deepEqual([await dimmed(page, "Frankfurt"), await dimmed(page, "Paris")], [false, true], "with no box condition too, only the saved members before the answer")
+      again()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the box column's filter picks as Country does, a stock checkbox per row with its words and count, offers Selected and Not selected with no search, sets the rule's box condition with one picked and none with both or neither, and its chip draws the box", async () => {
+    daemon.set({ groups: new Map([["mixed", groupView("mixed", 1, { name: "Mixed", members: rule(["aurora"]), ticked: ["l-par"] })]]) })
+    const { page, close } = await open("groups/mixed")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      /** Each option as the set filters draw one: its words, its count, the stock checkboxes in it and how many are ticked, and any other box or check drawn. */
+      const optionsOf = (dialog) => dialog.getByRole("option").evaluateAll((os) => os.map((o) => [
+        o.querySelector("[data-facet]").textContent, o.querySelector(":scope > .tabular-nums").textContent,
+        o.querySelectorAll("[data-slot=checkbox]").length, o.querySelectorAll("[data-slot=checkbox][data-state=checked]").length,
+        [...o.querySelectorAll(".size-4.border:not([data-slot=checkbox]), :scope > svg.lucide-check")].filter((e) => e.checkVisibility()).length,
+      ]))
+      const country = await openFilter(page, "Country")
+      await country.getByRole("option", { name: /Germany/ }).click()
+      assert.deepEqual((await optionsOf(country)).find((o) => o[0] === "Germany").slice(2), [1, 1, 0], "Country picks with one stock checkbox per row")
+      await country.getByRole("option", { name: /Germany/ }).click()
+      await page.keyboard.press("Escape")
+      await country.waitFor({ state: "detached" })
+      const dialog = await openFilter(page, "Selection")
+      const options = () => optionsOf(dialog)
+      assert.deepEqual(await options(), [["Selected", "1", 1, 0, 0], ["Not selected", "2", 1, 0, 0]], "the words alone, with its count and one stock checkbox, none picked")
+      assert.equal(await dialog.locator("input").count(), 0, "no search for two values")
+      assert.equal(await dialog.getByRole("radio", { name: "is none of" }).count(), 0, "two values need no is none of")
+      await dialog.getByRole("option", { name: /^Not selected/ }).click()
+      await until(async () => JSON.stringify((await options()).map((o) => o[3])) === "[0,1]", "the picked one ticked, as Country's are")
+      await page.keyboard.press("Escape")
+      await until(async () => JSON.stringify((await tableOf(page)).rows) === JSON.stringify(["+:Frankfurt", "+:Amsterdam", "-:Paris"]), "Not selected dims the ticked row and hides none")
+      await saveBar(page).waitFor()
+      assert.equal((await tableOf(page)).chips[0], "Selection is ☐", "its chip first, in the columns' order, its value the box alone")
+      assert.equal(await page.getByRole("button", { name: "Edit Selection filter, Selection is Not selected", exact: true }).count(), 1, "the chip's name says its value in words")
+      const again = await openFilter(page, "Selection")
+      await again.getByRole("option", { name: /^Selected/ }).click()
+      await until(async () => JSON.stringify((await optionsOf(again)).map((o) => o[3])) === "[1,1]", "both stay picked while the list is open")
+      await until(async () => (await tableOf(page)).rows.every((r) => r.startsWith("+")), "both picked is no box condition")
+      assert.deepEqual((await tableOf(page)).chips.filter((c) => c.startsWith("Selection")), [], "and no Selection chip")
+      await again.getByRole("option", { name: /^Not selected/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await tableOf(page)).chips[0] === "Selection is ☑", "the one left picked is the condition")
+      await page.getByRole("button", { name: "Remove Selection filter" }).click()
+      await until(async () => (await tableOf(page)).rows.every((r) => r.startsWith("+")), "every row lit again")
+      await saveBar(page).waitFor({ state: "hidden" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the filters' popover fits its tabs with every filter set, each dot inside its tab, so a dot adds no width, at 1280 and 390 px", async () => {
+    const among = (values) => ({ not: false, values })
+    daemon.set({ groups: new Map([
+      ["all-set", groupView("all-set", 1, { name: "All set", members: { sources: among(["aurora"]), countries: among(["DE"]), protocols: among(["vless"]), include: "a", exclude: "", box: "ticked" }, ticked: ["l-fra"] })],
+      ["none-set", groupView("none-set", 1, { name: "None set", members: { sources: among([]), countries: among([]), protocols: among([]), include: "", exclude: "", box: null } })],
+    ]) })
+    const { page, close } = await open("groups/all-set")
+    /* The popover's opening zoom ends first, so every tab is measured at one scale. */
+    const opened = (tabs) => tabs.evaluate((el) => Promise.all(el.closest("[data-slot=popover-content]").getAnimations({ subtree: true }).map((a) => a.finished)))
+    const widths = async (group) => {
+      await page.goto(daemon.url + `groups/${group}`)
+      await rowOf(page, "Frankfurt").waitFor()
+      await page.getByRole("button", { name: "Filter", exact: true }).click()
+      const tabs = page.getByRole("dialog").locator('[aria-label="Filter"]')
+      await opened(tabs)
+      const shown = await tabs.evaluate((el) => [...el.children].map((c) => c.getBoundingClientRect().width))
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+      return shown
+    }
+    try {
+      const [dotted, plain] = [await widths("all-set"), await widths("none-set")]
+      assert.ok(dotted.every((w, i) => Math.abs(w - plain[i]) <= 1), `each tab is as wide with its dot as without: ${dotted} and ${plain}`)
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 })
+        await page.goto(daemon.url + "groups/all-set")
+        await rowOf(page, "Frankfurt").waitFor()
+        await page.getByRole("button", { name: "Filter", exact: true }).click()
+        const tabs = page.getByRole("dialog").locator('[aria-label="Filter"]')
+        await opened(tabs)
+        const fit = await tabs.evaluate((el) => {
+          const box = el.closest("[data-slot=popover-content]").getBoundingClientRect()
+          const style = getComputedStyle(el.closest("[data-slot=popover-content]"))
+          const items = [...el.children].map((c) => c.getBoundingClientRect())
+          return { dots: el.querySelectorAll("[aria-hidden].rounded-full").length, overflow: el.scrollWidth - el.clientWidth, right: Math.round(box.right - parseFloat(style.paddingRight) - items.at(-1).right) }
+        })
+        assert.equal(fit.dots, 5, `${width} px: every tab carries its dot`)
+        assert.ok(fit.overflow <= 0 && fit.right >= 0, `${width} px: the tabs fit inside the popover: ${JSON.stringify(fit)}`)
+        await page.keyboard.press("Escape")
+        await page.getByRole("dialog").waitFor({ state: "detached" })
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. one chip shows whole after Filter on All servers and a group's tab at 360, 768 and 1280 px, with nothing scrolled, what ends the line in reach and Name as wide", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    const chips = () => page.getByRole("group", { name: "Filters", exact: true })
+    const nameWidth = async () => (await page.locator("thead th").filter({ hasText: "Name" }).boundingBox()).width
+    const tabs = [
+      { tab: "All servers", ends: [page.getByRole("button", { name: "Save as group", exact: true })] },
+      /* A draft's Save and count stand from the start, as there is always something to save. */
+      { tab: "a new group's draft", ends: [saveButton(page), page.getByText(/^\d+ in group$/)], open: async () => { await addMenu(page, "Group"); await page.getByLabel("Name of New group").waitFor() }, stays: true },
+    ]
+    try {
+      await rowOf(page, "Amsterdam").waitFor()
+      for (const { tab, ends, open, stays } of tabs) {
+        await page.setViewportSize({ width: 1440, height: 900 })
+        await open?.()
+        const columns = { 360: [["Country", /Germany/], ["Source", /Acme/], ["Protocol", /VLESS/]], 768: [["Source", /Acme/]], 1280: [["Country", /Germany/]] }
+        for (const width of [360, 768, 1280]) {
+          await page.setViewportSize({ width, height: 900 })
+          await rowOf(page, "Amsterdam").waitFor()
+          const name = await nameWidth()
+          for (const [column, option] of columns[width]) {
+            const at = `${column} on ${tab} at ${width} px`
+            await openFilter(page, column)
+            await page.getByRole("dialog").getByRole("option", { name: option }).click()
+            await page.keyboard.press("Escape")
+            await page.getByRole("dialog").waitFor({ state: "detached" })
+            await ends[0].waitFor()
+            const [chip, line, filter] = [await page.getByRole("group", { name: `${column} filter` }).boundingBox(), await chips().boundingBox(), await page.getByRole("button", { name: "Filter", exact: true }).boundingBox()]
+            assert.equal(await chips().evaluate((el) => el.scrollLeft), 0, `nothing scrolled: ${at}`)
+            assert.ok(chip.x >= line.x - 0.5 && chip.x + chip.width <= line.x + line.width + 0.5, `the chip shows whole: ${at}, ${chip.x}-${chip.x + chip.width} in ${line.x}-${line.x + line.width}`)
+            assert.ok(filter.x >= 0 && filter.x + filter.width <= chip.x && Math.abs(filter.y - chip.y) < 1, `Filter starts the chip's row: ${at}`)
+            for (const end of ends) {
+              const box = await end.boundingBox()
+              assert.ok(box.x >= 0 && box.x + box.width <= width, `${await end.innerText()} in reach: ${at}`)
+            }
+            assert.equal(await nameWidth(), name, `Name as wide as with no chip: ${at}`)
+            await page.getByRole("button", { name: `Remove ${column} filter` }).click()
+            if (stays) await page.getByRole("group", { name: `${column} filter` }).waitFor({ state: "detached" })
+            else await ends[0].waitFor({ state: "detached" })
+          }
+        }
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. with search open on a new group's unsaved Source at 320, 360 and 390 px, its count, Save and Discard keep apart and a tap at Save's or Discard's centre reaches it", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Group")
+      await page.getByLabel("Name of New group").waitFor()
+      await openFilter(page, "Source")
+      await page.getByRole("dialog").getByRole("option", { name: /Acme/ }).click()
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.getByPlaceholder("Search").fill("proxy")
+      const count = page.getByText(/^\d+ in group$/)
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        await saveButton(page).waitFor()
+        const boxes = await page.evaluate(() => {
+          const bar = document.querySelector('[aria-label="Unsaved changes"]')
+          const at = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } }
+          const [discard, save] = [...bar.querySelectorAll("button")]
+          const count = [...document.querySelectorAll("*")].find((el) => /^\d+ in group$/.test(el.textContent) && el.children.length === 0)
+          const hit = (el) => { const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return top?.closest("button") === el }
+          return { discard: at(discard), save: at(save), count: at(count), hits: { Discard: hit(discard), Save: hit(save) } }
+        })
+        const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+        for (const name of ["Discard", "Save"]) {
+          assert.ok(boxes.hits[name], `${width} px: ${name}'s centre reaches ${name}: ${JSON.stringify(boxes)}`)
+          assert.ok(apart(boxes[name.toLowerCase()], boxes.count), `${width} px: the count keeps off ${name}: ${JSON.stringify(boxes)}`)
+        }
+        assert.ok(boxes.count.left >= 0 && boxes.count.right <= width, `${width} px: the count shows whole: ${JSON.stringify(boxes.count)}`)
+        assert.ok(await count.isVisible(), `${width} px: the count shows`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  /** The names of the rows a table shows, or on a group's tab those it holds. */
+  const namesShown = (page, held = false) => page.locator("tbody tr").evaluateAll((trs, [held, outside]) => trs
+    .filter((tr) => !held || !tr.cells[tr.cells.length - 1].className.includes(outside)).map((tr) => tr.querySelector("td button[type=button]:not([role=checkbox])").textContent).toSorted(), [held, OUTSIDE])
+  const saveAs = (page) => page.getByRole("button", { name: "Save as group", exact: true })
+
+  test("17. on All servers, Country is Germany then Save as group opens a new group to name, whose members are the rows that were shown", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      assert.equal(await saveAs(page).count(), 0, "nothing to save before a filter is set")
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 3, "Germany's servers alone")
+      const shown = await namesShown(page)
+      const [last, end] = [await page.getByRole("group", { name: "Filters", exact: true }).boundingBox(), await saveAs(page).boundingBox()]
+      assert.ok(end.x >= last.x + last.width, "Save as group ends the chip line")
+      await saveAs(page).click()
+      const name = page.getByLabel("Name of New group")
+      await name.waitFor()
+      assert.ok(await name.evaluate((el) => el === document.activeElement), "its name is ready to type")
+      const id = new URL(page.url()).pathname.split("/").pop()
+      const { members } = daemon.group(id)
+      assert.deepEqual(members, { sources: { not: false, values: [] }, countries: { not: false, values: ["DE"] }, protocols: { not: false, values: [] }, include: "", exclude: "", box: null })
+      await until(async () => JSON.stringify(await namesShown(page, true)) === JSON.stringify(shown), `the group holding ${shown}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Save as group carries Name, Source and Protocol and not Status, its rule matches a name as the filter did, without case, and a pattern Go refuses rings its chip, says why in its editor and makes no group", async () => {
+    daemon.addAcme()
+    const groupCount = async () => (await (await fetch(daemon.url + "api/state")).json()).groups.length
+    const groups = await groupCount()
+    const { page, close } = await open("servers")
+    const choose = async (column, option) => {
+      await openFilter(page, column)
+      await page.getByRole("dialog").getByRole("option", { name: option }).click()
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+    }
+    const named = async (pattern) => {
+      await openFilter(page, "Name")
+      await textChip(page, "Name matches").fill(pattern)
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+    }
+    try {
+      await row(page, "Amsterdam").waitFor()
+      await choose("Status", /Online/)
+      assert.equal(await saveAs(page).count(), 0, "no rule holds a status")
+      await choose("Source", /Acme/)
+      await choose("Protocol", /VLESS/)
+      await named("(?=edge)")
+      const chip = page.getByRole("button", { name: "Edit Name matches filter" })
+      await until(async () => (await chip.getAttribute("aria-invalid")) === "true", "the refused chip ringed")
+      assert.equal(await page.getByText("Lookahead not supported", { exact: true }).count(), 0, "no words on the line")
+      assert.equal(await saveAs(page).count(), 0, "a refused pattern offers no Save as group")
+      await chip.click()
+      const editor = page.getByRole("dialog")
+      assert.equal(await editor.locator("[data-slot=field-error]").innerText(), "Lookahead not supported", "the editor says why the pattern is refused")
+      assert.equal(await textChip(page, "Name matches").getAttribute("aria-invalid"), "true")
+      await page.keyboard.press("Escape")
+      await editor.waitFor({ state: "detached" })
+      assert.equal(await groupCount(), groups, "no group made")
+      await page.getByRole("button", { name: "Remove Name matches filter" }).click()
+      await named("edge")
+      await until(async () => (await page.locator("tbody tr").count()) === 6, "the same six rows, though the pattern is lower case")
+      const shown = await namesShown(page)
+      await saveAs(page).click()
+      await page.getByLabel("Name of New group").waitFor()
+      const { members } = daemon.group(new URL(page.url()).pathname.split("/").pop())
+      assert.deepEqual(members, { sources: { not: false, values: ["acme"] }, countries: { not: false, values: [] }, protocols: { not: false, values: ["vless"] }, include: "edge", exclude: "", box: null })
+      await until(async () => JSON.stringify(await namesShown(page, true)) === JSON.stringify(shown), `the group holding ${shown}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. All servers shows the rows the daemon's reading of a Name pattern matches, not JavaScript's, and Save as group holds those rows", async () => {
+    daemon.addAcme()
+    const dash = /\p{Pd}/u
+    /* RE2 reads \p{Pd} as the dashes, which no case folds. JavaScript without the u flag reads it as the letters "p{Pd}". */
+    daemon.set({ reads: (pattern, name) => (pattern === "\\p{Pd}" ? dash.test(name) : new RegExp(pattern, "i").test(name)) })
+    const expected = daemon.catalogue().filter((l) => [l.label, ...l.seen.map((seen) => seen.tag)].some((name) => dash.test(name))).length
+    assert.ok(expected > 0 && expected < daemon.catalogue().length, `a pattern that matches some rows: ${expected}`)
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      await openFilter(page, "Name")
+      await textChip(page, "Name matches").fill("\\p{Pd}")
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === expected, `the ${expected} rows the daemon matched`)
+      assert.equal(await row(page, "Amsterdam").count(), 0, "a row the daemon doesn't match is hidden")
+      const shown = await namesShown(page)
+      await saveAs(page).click()
+      await page.getByLabel("Name of New group").waitFor()
+      const { members } = daemon.group(new URL(page.url()).pathname.split("/").pop())
+      assert.equal(members.include, "\\p{Pd}")
+      await until(async () => JSON.stringify(await namesShown(page, true)) === JSON.stringify(shown), `the group holding ${shown}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source refresh that adds a server the Name pattern matches asks the daemon again, and Save as group waits for that answer and holds the rows it then shows", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      await openFilter(page, "Name")
+      await textChip(page, "Name matches").fill("edge")
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 6 && (await saveAs(page).isEnabled()), "six rows and Save as group")
+      const asked = requests("POST", "api/groups/preview").length
+      let release
+      const held = new Promise((r) => { release = r })
+      await page.route("**/api/groups/preview", async (route) => { await held; await route.continue() })
+      const [acmeServer] = daemon.catalogue().filter((l) => l.source === "acme")
+      daemon.refreshDocument("acme", { addServer: { ...acmeServer, id: "lw-added", label: "EDGE Added" } })
+      await until(async () => (await nav(page).getByRole("link", { name: /All servers/ }).innerText()).includes(String(daemon.catalogue().length)), "the new total")
+      await until(async () => await saveAs(page).isDisabled(), "Save as group waits for the new answer")
+      release()
+      await until(async () => (await page.locator("tbody tr").count()) === 7 && (await saveAs(page).isEnabled()), "the added server shown, and Save as group again")
+      assert.equal(requests("POST", "api/groups/preview").length, asked + 1, "the pattern asked once more")
+      const shown = await namesShown(page)
+      await saveAs(page).click()
+      await page.getByLabel("Name of New group").waitFor()
+      const { resolved } = daemon.group(new URL(page.url()).pathname.split("/").pop())
+      assert.ok(resolved.includes("lw-added"), "the group holds the added server")
+      await until(async () => JSON.stringify(await namesShown(page, true)) === JSON.stringify(shown), `the group holding ${shown}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source refresh while the Name pattern's first answer is on its way asks again over the new list, and Save as group holds the rows it then shows", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      let release
+      let computed = false
+      const held = new Promise((r) => { release = r })
+      await page.route("**/api/groups/preview", async (route) => {
+        const response = await route.fetch()
+        computed = true
+        await held
+        await route.fulfill({ response }).catch(() => {})
+      }, { times: 1 })
+      await openFilter(page, "Name")
+      await textChip(page, "Name matches").fill("edge")
+      await page.keyboard.press("Escape")
+      await until(() => computed, "the daemon answered over the old list")
+      const [acmeServer] = daemon.catalogue().filter((l) => l.source === "acme")
+      daemon.refreshDocument("acme", { addServer: { ...acmeServer, id: "lw-added", label: "EDGE Added" } })
+      await until(async () => (await nav(page).getByRole("link", { name: /All servers/ }).innerText()).includes(String(daemon.catalogue().length)), "the new total")
+      release()
+      await until(async () => await saveAs(page).isEnabled(), "Save as group")
+      const shown = await namesShown(page)
+      assert.equal(shown.length, 7, `the added server shown: ${shown}`)
+      await saveAs(page).click()
+      await page.getByLabel("Name of New group").waitFor()
+      const { resolved } = daemon.group(new URL(page.url()).pathname.split("/").pop())
+      assert.equal(resolved.length, shown.length, "the group holds the rows that were shown")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. while a source refresh's new server list is on its way, Save as group waits for it, then holds the rows it shows", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      await openFilter(page, "Name")
+      await textChip(page, "Name matches").fill("edge")
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 6 && (await saveAs(page).isEnabled()), "six rows and Save as group")
+      let release
+      let listsHeld = 0
+      const held = new Promise((r) => { release = r })
+      await page.route("**/api/servers?*", async (route) => { listsHeld++; await held; await route.continue() })
+      const [acmeServer] = daemon.catalogue().filter((l) => l.source === "acme")
+      daemon.refreshDocument("acme", { addServer: { ...acmeServer, id: "lw-added", label: "EDGE Added" } })
+      await until(() => listsHeld > 0, "the new list asked for")
+      for (const end = Date.now() + 1500; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
+        assert.ok(await saveAs(page).isDisabled(), "Save as group waits for the new list")
+      }
+      release()
+      await until(async () => (await page.locator("tbody tr").count()) === 7 && (await saveAs(page).isEnabled()), "the added server shown, and Save as group again")
+      const shown = await namesShown(page)
+      await saveAs(page).click()
+      await page.getByLabel("Name of New group").waitFor()
+      const { resolved } = daemon.group(new URL(page.url()).pathname.split("/").pop())
+      assert.equal(resolved.length, shown.length, "the group holds the rows that were shown")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source refresh that adds a server a group's Name pattern matches shows it among the group's members", async () => {
+    daemon.addAcme()
+    const members = { sources: { not: false, values: ["acme"] }, countries: { not: false, values: [] }, protocols: { not: false, values: [] }, include: "edge", exclude: "", box: null }
+    daemon.set({ groups: new Map([["edge", groupView("edge", 1, { name: "Edge", members }, [], daemon.catalogue())]]) })
+    const { page, close } = await open("servers")
+    try {
+      const answered = page.waitForResponse((r) => r.url().endsWith("/api/groups/preview"))
+      await nav(page).getByRole("link", { name: /Edge/ }).click()
+      await answered
+      await until(async () => (await namesShown(page, true)).length === 6, "the six servers the rule holds")
+      const [acmeServer] = daemon.catalogue().filter((l) => l.source === "acme")
+      daemon.refreshDocument("acme", { addServer: { ...acmeServer, id: "lw-added", label: "EDGE Added" } })
+      await until(async () => (await namesShown(page, true)).length === 7, "the added server among the members")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's tab shows the servers it doesn't hold after its members, dimmed but for their boxes, so any can be ticked, and a box never moves its row", async () => {
+    daemon.set({ groups: new Map([["fr", groupView("fr", 1, { name: "Ticked", members: rule(["aurora"], [], "ticked"), ticked: ["l-fra"] })]]) })
+    const { page, close } = await open("groups/fr")
+    try {
+      await showOthers(page)
+      await row(page, "Paris").waitFor()
+      const cells = async (n) => (await page.locator(`tbody tr td:nth-child(${n})`).allInnerTexts()).map((x) => x.trim())
+      assert.deepEqual((await cells(4)).map((x) => x.split(/\s/)[0]), ["Frankfurt", "Amsterdam", "Paris"])
+      const dims = await row(page, "Paris").evaluate((tr, outside) => [tr, ...tr.cells].map((el) => el.className.includes(outside)), OUTSIDE)
+      assert.deepEqual(dims, [false, false, ...dims.slice(2).map(() => true)], "a row the group leaves out is dimmed in every cell but its box")
+      await boxOf(page, "Paris").click()
+      await until(async () => !(await dimmed(page, "Paris")), "a ticked server joins")
+      await until(() => daemon.group("fr").order.join() === "l-fra,l-par", "the daemon ranks it among the members")
+      await page.waitForTimeout(300)
+      assert.deepEqual((await cells(4)).map((x) => x.split(/\s/)[0]), ["Frankfurt", "Amsterdam", "Paris"], "a tick never moves its row")
+      for (const filter of ["Picked", "Status"]) assert.equal(await page.getByRole("button", { name: `Filter servers by ${filter}` }).count(), 0, `no ${filter} header on a rule's tab`)
+      await boxOf(page, "Paris").click()
+      await until(async () => dimmed(page, "Paris"), "an unticked server leaves")
+      assert.deepEqual((await cells(4)).map((x) => x.split(/\s/)[0]), ["Frankfurt", "Amsterdam", "Paris"], "an untick never moves its row either")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a stored group's tab keeps the servers outside it behind Show N other servers, which a search, Not selected and a group with none of its own pass; a member taken out keeps its row; a new group shows every server", async () => {
+    daemon.set({ groups: new Map([
+      ["fr", groupView("fr", 1, { name: "Ticked", members: rule(["aurora"], [], "ticked"), ticked: ["l-fra"] })],
+      ["two", groupView("two", 1, { name: "Two", members: rule([], ["DE", "NL"]) })],
+      ["none", groupView("none", 1, { name: "Nothing", members: rule(["aurora"], [], "ticked") })],
+    ]) })
+    const { page, close } = await open("groups/fr")
+    try {
+      const names = async () => (await tableOf(page)).rows.map((r) => `${r[0]}${r.slice(2).split("\n")[0]}`)
+      const shows = (want, why) => until(async () => JSON.stringify(await names()) === JSON.stringify(want), why)
+      const others = page.locator("[data-slot=table-foot]").getByRole("button")
+      await shows(["+Frankfurt"], "the group's own")
+      assert.equal(await others.innerText(), "Show 2 other servers")
+      await others.click()
+      await shows(["+Frankfurt", "-Amsterdam", "-Paris"], "and the others, dimmed")
+      assert.equal(await others.innerText(), "Hide 2 other servers")
+      await others.click()
+      await shows(["+Frankfurt"], "hidden again")
+
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.getByPlaceholder("Search").fill("par")
+      await shows(["-Paris"], "a search finds one outside")
+      assert.equal(await others.count(), 0)
+      await page.getByPlaceholder("Search").fill("")
+      await shows(["+Frankfurt"], "the search over")
+
+      const selection = await openFilter(page, "Selection")
+      await selection.getByRole("option", { name: /^Selected/ }).click()
+      await selection.getByRole("option", { name: /^Not selected/ }).click()
+      await page.keyboard.press("Escape")
+      await shows(["-Frankfurt", "+Amsterdam", "+Paris"], "Not selected looks among them")
+      assert.equal(await others.count(), 0)
+      await discardOf(page).click()
+      await shows(["+Frankfurt"], "the rule as saved")
+
+      await others.click()
+      await boxOf(page, "Paris").click()
+      await until(() => daemon.group("fr").ticked.includes("l-par"), "ticked")
+      await until(async () => (await others.innerText()) === "Hide 1 other server", "one left outside")
+      await others.click()
+      await shows(["+Frankfurt", "+Paris"], "a server ticked in stays in sight")
+      assert.equal(await others.innerText(), "Show 1 other server")
+      await boxOf(page, "Frankfurt").click()
+      await until(() => !daemon.group("fr").ticked.includes("l-fra"), "unticked")
+      await shows(["-Frankfurt", "+Paris"], "a member taken out keeps its row, dimmed")
+
+      await nav(page).getByRole("link", { name: /Two/ }).click()
+      await shows(["+Frankfurt", "+Amsterdam"], "another group's own")
+      assert.equal(await others.innerText(), "Show 1 other server")
+      await pickIn(page, "Country", "Germany")
+      await shows(["-Frankfurt", "+Amsterdam"], "a member an edit leaves out keeps its row")
+      await discardOf(page).click()
+
+      await nav(page).getByRole("link", { name: /Nothing/ }).click()
+      await shows(["-Amsterdam", "-Frankfurt", "-Paris"], "a group with none of its own shows every one")
+      assert.equal(await others.count(), 0)
+      await boxOf(page, "Paris").click()
+      await shows(["-Amsterdam", "-Frankfurt", "+Paris"], "and after its first tick, so the next can be")
+      assert.equal(await others.innerText(), "Hide 2 other servers")
+      await draftGroup(page)
+      await shows(["+Amsterdam", "+Frankfurt", "+Paris"], "a new group shows every one")
+      assert.equal(await others.count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  /** Picks a value in a column's filter on a group's tab, a rule edit of the form. */
+  const pickIn = async (page, column, option) => {
+    const dialog = await openFilter(page, column)
+    await dialog.getByRole("option", { name: option }).click()
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+  }
+  /** Another writer saves a group's rule, unheard: no event, so the page holds the view from before. */
+  const changeGroupUnheard = async (id, members) => {
+    const { revision } = await (await fetch(daemon.url + "api/state")).json()
+    const g = daemon.group(id)
+    daemon.set({ groups: new Map([...daemon.groups().map((x) => [x.id, x]), [id, groupView(id, g.revision + 1, { name: g.name, members }, g.usedBy)]]), revision: revision + 1 })
+  }
+
+  test("17. a group's Save with no answer for 30 s ends with the toast's Retry, and Retry sends the same rule under its key, keeping what was typed since", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora", { clock: true })
+    try {
+      await row(page, "Paris").waitFor()
+      let down = true
+      await page.route("**/api/groups/all-aurora", (r) => (r.request().method() === "PUT" && down ? r.abort() : r.continue()))
+      await pickIn(page, "Country", /France/)
+      await saveButton(page).click()
+      assert.equal(await saveButton(page).getAttribute("aria-busy"), "true", "Save is Pending")
+      await page.clock.fastForward(31_000)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "All Aurora timed out Retry")
+      await pickIn(page, "Protocol", /VLESS/)
+      down = false
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.includes("FR"), "Retry lands the rule")
+      assert.equal(new Set(requests("PUT", "api/groups/all-aurora").map((r) => r.idempotencyKey)).size, 1, "under the key every attempt had")
+      assert.deepEqual(daemon.group("all-aurora").members.protocols.values, [], "what was typed since wasn't in it")
+      await until(async () => (await saveButton(page).isEnabled()) && (await page.getByRole("button", { name: /^Edit Protocol/ }).count()) === 1, "what was typed since stays, to be saved")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. after no answer, an unchanged group rule's Save over another writer's change is a new write at their revision", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora", { clock: true })
+    try {
+      await row(page, "Paris").waitFor()
+      let drop = true
+      const sent = []
+      await page.route("**/api/groups/all-aurora", (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        sent.push({ key: r.request().headers()["idempotency-key"], ifMatch: r.request().headers()["if-match"] })
+        return drop ? r.abort() : r.continue()
+      })
+      await pickIn(page, "Country", /France/)
+      await saveButton(page).click()
+      await page.clock.fastForward(31_000)
+      await toast(page, "timed out").waitFor()
+      daemon.changeOwner("group", "all-aurora", { name: "Theirs", revision: daemon.group("all-aurora").revision + 1 })
+      await readsAnswered(page, "api/state")
+      drop = false
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.includes("FR"), "the rule stored over theirs")
+      assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
+      assert.equal(sent.at(-1).ifMatch, `"${daemon.group("all-aurora").revision - 1}"`, "at their revision")
+      assert.equal(daemon.group("all-aurora").name, "Theirs", "their name stands")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's rule left after its Save's no answer finds its typing there when the group opens again", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora", { clock: true })
+    try {
+      await row(page, "Paris").waitFor()
+      await page.route("**/api/groups/all-aurora", (r) => (r.request().method() === "PUT" ? r.abort() : r.continue()))
+      await pickIn(page, "Country", /France/)
+      await saveButton(page).click()
+      await page.clock.fastForward(31_000)
+      await toast(page, "timed out").waitFor()
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.waitForURL(/\/events$/)
+      await page.clock.fastForward(1_000)
+      await nav(page).getByRole("link", { name: /All Aurora/ }).click()
+      await page.getByRole("button", { name: /^Edit Country/ }).waitFor()
+      assert.equal(await saveButton(page).isEnabled(), true, "the rule as typed, to be saved")
+      assert.deepEqual(daemon.group("all-aurora").members.countries.values, [], "nothing stored")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's tab left while its Save is out, then refused, shows its rule as typed when opened again, and the refusal is its toast", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/groups/all-aurora", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        await held
+        await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "sourcesGone", message: "No source left." }) })
+      })
+      await pickIn(page, "Country", /France/)
+      await saveButton(page).click()
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.waitForURL(/\/events$/)
+      release()
+      const said = toast(page, "sources gone")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "All Aurora sources gone")
+      await nav(page).getByRole("link", { name: /All Aurora/ }).click()
+      await page.getByRole("button", { name: /^Edit Country/ }).waitFor()
+      assert.equal(await saveButton(page).isEnabled(), true, "the rule as typed, to be saved")
+      assert.deepEqual(daemon.group("all-aurora").members.countries.values, [], "nothing stored")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's rename that meets another writer's is a single control's conflict: the name goes back to what is stored, the toast says theirs and mine with Keep mine, and Keep mine renames over the group as stored", async () => {
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      const heading = page.locator("[data-slot=group-heading]")
+      const name = heading.locator("button[aria-label^='Rename ']")
+      await name.click()
+      await heading.getByLabel("Name of All Aurora").fill("Mine")
+      let theirs = false
+      await page.route("**/api/groups/all-aurora", async (r) => {
+        if (r.request().method() === "PUT" && !theirs) {
+          theirs = true
+          daemon.renameGroup("all-aurora", "Theirs")
+        }
+        await r.continue()
+      })
+      await page.keyboard.press("Enter")
+      const said = toast(page, "changed to")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "All Aurora changed to Theirs Your value: Mine Keep mine")
+      await until(async () => (await name.getAttribute("aria-label")) === "Rename Theirs", "the name goes back to what is stored")
+      assert.equal(await page.getByRole("button", { name: /^(Save|Discard)$/ }).count(), 0, "no Save and no Discard")
+      const members = daemon.group("all-aurora").members
+      await said.getByRole("button", { name: "Keep mine" }).click()
+      await until(() => daemon.group("all-aurora").name === "Mine", "Keep mine renames over what is stored")
+      await until(async () => (await name.getAttribute("aria-label")) === "Rename Mine", "the heading shows it")
+      assert.deepEqual(daemon.group("all-aurora").members, members, "and the rule doesn't move")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's rename beside rule edits saves the name alone, over the rule as stored, and the edits stay to be saved", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/germany")
+    try {
+      await row(page, "Frankfurt").waitFor()
+      await pickIn(page, "Protocol", /VLESS/)
+      const heading = page.locator("[data-slot=group-heading]")
+      await heading.locator("button[aria-label^='Rename ']").click()
+      await heading.getByLabel("Name of Germany").fill("Deutschland")
+      await page.keyboard.press("Enter")
+      await until(() => daemon.group("germany").name === "Deutschland", "the rename lands at once")
+      assert.deepEqual(daemon.group("germany").members.protocols.values, [], "with the rule as stored")
+      await until(async () => (await saveButton(page).isEnabled()), "the rule's edit stays, to be saved")
+      await saveButton(page).click()
+      await until(() => daemon.group("germany").members.protocols.values.length === 1, "Save lands the rule")
+      assert.equal(daemon.group("germany").name, "Deutschland", "over the new name")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's Save whose conflict leaves no difference is no conflict: another writer stored the same rule, and the form settles with no toast", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/germany")
+    try {
+      await row(page, "Frankfurt").waitFor()
+      await pickIn(page, "Protocol", /VLESS/)
+      const mine = { ...daemon.group("germany").members, protocols: among(["vless"]) }
+      let theirs = false
+      await page.route("**/api/groups/germany", async (r) => {
+        if (r.request().method() === "PUT" && !theirs) {
+          theirs = true
+          await changeGroupUnheard("germany", mine)
+        }
+        await r.continue()
+      })
+      await saveButton(page).click()
+      await until(() => requests("PUT", "api/groups/germany").some((r) => r.status === 412), "the daemon finds another writer's")
+      await saveBar(page).waitFor({ state: "detached" })
+      await page.waitForTimeout(300)
+      assert.equal(await toast(page, "").count(), 0, "nothing to say")
+      assert.equal(requests("PUT", "api/groups/germany").length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's Save over a rule another writer saved is a conflict: untouched filters take what is stored, the draft stays, and one toast names the filters that moved, never their chips", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/germany")
+    try {
+      await row(page, "Frankfurt").waitFor()
+      await pickIn(page, "Source", /Aurora/)
+      await changeGroupUnheard("germany", { ...rule(["acme"], ["NL"]), protocols: among(["vless"]) })
+      await saveButton(page).click()
+      const said = toast(page, "changed in another tab")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Germany changed in another tab Source filter", "the touched filter that moved, by name, and no chip")
+      assert.equal(await said.getByRole("button", { name: /Keep mine|Retry/ }).count(), 0, "Save is the one fix")
+      await until(async () => (await page.getByRole("button", { name: /^Edit Country/ }).innerText()).includes("Netherlands"), "the untouched Country takes what is stored")
+      assert.match(await page.getByRole("button", { name: /^Edit Source/ }).innerText(), /Aurora/, "the draft stays")
+      assert.equal(await saveButton(page).isEnabled(), true)
+      await saveButton(page).click()
+      await until(() => daemon.group("germany").members.sources.values.includes("aurora"), "Save sends the draft over what is stored")
+      assert.deepEqual(daemon.group("germany").members.countries.values, ["NL"], "the other writer's Country stands")
+      await said.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Discard after a Save that got no answer takes the toast's Retry with it, and nothing is sent after", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora", { clock: true })
+    try {
+      await row(page, "Paris").waitFor()
+      await page.route("**/api/groups/all-aurora", (r) => (r.request().method() === "PUT" ? r.abort() : r.continue()))
+      await pickIn(page, "Country", /France/)
+      await saveButton(page).click()
+      await page.clock.fastForward(31_000)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      const sent = requests("PUT", "api/groups/all-aurora").length
+      await saveBar(page).getByRole("button", { name: "Discard", exact: true }).click()
+      await said.waitFor({ state: "detached" })
+      await saveBar(page).waitFor({ state: "hidden" })
+      await page.clock.fastForward(31_000)
+      assert.equal(requests("PUT", "api/groups/all-aurora").length, sent, "nothing sent after")
+    } finally {
+      await close()
+    }
+  })
+
+  for (const width of [1280, 390]) {
+    test(`17. at ${width} px a group's tab counts its members at its filter line's end, with nothing to save too, and Discard and Save stand beside the count while there is`, async () => {
+      seedGroups()
+      const { page, close } = await open("groups/all-aurora", { width })
+      try {
+        await row(page, "Paris").waitFor()
+        const count = page.getByText(/^\d+ in group$/)
+        await page.getByText("3 in group", { exact: true }).waitFor()
+        assert.equal(await saveBar(page).count(), 0, "with no Save")
+        const filter = page.getByRole("button", { name: "Filter", exact: true })
+        const middle = async (el) => { const b = await el.boundingBox(); return b.y + b.height / 2 }
+        assert.ok(Math.abs(await middle(count) - await middle(filter)) < 2, "on Filter's own line")
+        const end = async () => { const b = await count.boundingBox(); return Math.round(b.x + b.width) }
+        const table = await page.getByRole("table", { name: "Servers" }).boundingBox()
+        assert.ok(Math.abs(await end() - table.x - table.width) < 2, "at its end")
+        const at = await end()
+        const dialog = await openFilter(page, "Country")
+        await dialog.getByRole("option", { name: /France/ }).click()
+        await page.keyboard.press("Escape")
+        await page.getByText("1 in group", { exact: true }).waitFor()
+        assert.ok(Math.abs(await middle(count) - await middle(saveButton(page))) < 2, "Save beside the count")
+        assert.equal(await end(), at, "which keeps its end")
+        await discardOf(page).click()
+        await saveBar(page).waitFor({ state: "hidden" })
+        await page.getByText("3 in group", { exact: true }).waitFor()
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("17. a group's tab counts no members before its servers are read", async () => {
+    const { page, release, close } = await openHolding("groups/all-aurora", "api/servers")
+    try {
+      await page.locator("[data-slot=pending-row]").first().waitFor()
+      await page.waitForTimeout(300)
+      assert.equal(await page.getByText(/in group$/).count(), 0)
+      await release()
+      await page.getByText("3 in group", { exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Protocol is set from its header and saved in a group's rule", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Protocol")
+      await dialog.getByRole("radio", { name: "is none of" }).click()
+      await dialog.getByRole("option", { name: /VLESS/ }).click()
+      await page.keyboard.press("Escape")
+      await page.getByRole("group", { name: "Protocol filter" }).getByText("is not").waitFor()
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.protocols.values.length === 1, "the saved rule")
+      assert.deepEqual(daemon.group("all-aurora").members.protocols, { not: true, values: ["vless"] })
+    } finally {
+      await close()
+    }
+  })
+
+  /** A filter's options as they read, "France 1", in order. */
+  const optionWords = async (dialog) => (await dialog.getByRole("option").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim())
+  const chipWords = async (page, column) => (await page.getByRole("button", { name: `Edit ${column} filter` }).innerText()).replace(/\s+/g, " ").trim()
+
+  test("17. Protocol offers all seven, those a server has first and the rest after a line, and one no server has can be saved in a rule", async () => {
+    seedGroups()
+    const aurora = daemon.catalogue()
+    daemon.set({ catalogue: aurora.map((s, i) => (i === 0 ? { ...s, protocol: "trojan" } : s)) })
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Protocol")
+      assert.deepEqual(await optionWords(dialog), ["Trojan 1", `VLESS ${aurora.length - 1}`, "HTTP 0", "Hysteria2 0", "Shadowsocks 0", "SOCKS 0", "VMess 0"])
+      assert.deepEqual(await dialog.locator("[data-slot=command-group]").evaluateAll((groups) => groups.map((g) => g.querySelectorAll("[role=option]").length)), [2, 5])
+      assert.equal(await dialog.locator("[data-slot=command-separator]").count(), 1)
+      assert.equal(await dialog.getByRole("group", { name: "Regions" }).count(), 0, "only Country has regions")
+      await dialog.getByRole("option", { name: /^Hysteria2/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await chipWords(page, "Protocol")) === "Protocol is Hysteria2", "the chip")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.protocols.values.length === 1, "the saved rule")
+      assert.deepEqual(daemon.group("all-aurora").members.protocols, { not: false, values: ["hysteria2"] })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Country offers every country, those a server has first by name and the rest by name after a line; one no server has is found, saved in a rule and still there after a reload", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Country")
+      const words = await optionWords(dialog)
+      assert.deepEqual(words.slice(0, 5), ["France 1", "Germany 1", "Netherlands 1", "Afghanistan 0", "Åland Islands 0"])
+      assert.equal(words.length, 250)
+      assert.equal(new Set(words).size, 250, "each once")
+      assert.ok(words.slice(3).every((w) => w.endsWith(" 0")))
+      assert.deepEqual(words.slice(3), words.slice(3).toSorted((a, b) => a.localeCompare(b, "en")))
+      assert.equal(await dialog.locator("[data-slot=command-separator]").count(), 1)
+      const muted = await dialog.evaluate((el) => {
+        const colour = (w) => getComputedStyle([...el.querySelectorAll("[role=option]")].find((o) => o.textContent.startsWith(w))).color
+        return colour("Afghanistan") !== colour("Netherlands")
+      })
+      assert.ok(muted, "one no server has is muted")
+      const search = dialog.getByPlaceholder("Country")
+      await search.fill("Japan")
+      await until(async () => (await optionWords(dialog)).join() === "Japan 0", "Japan alone")
+      await page.keyboard.press("Enter")
+      await until(async () => (await dialog.getByRole("option", { name: /^Japan/ }).getAttribute("aria-checked")) === "true", "Enter ticks Japan")
+      await page.keyboard.press("Escape")
+      await until(async () => (await chipWords(page, "Country")) === "Country is Japan", "the chip")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 1, "the saved rule")
+      assert.deepEqual(daemon.group("all-aurora").members.countries, { not: false, values: ["JP"] })
+      await page.reload()
+      await until(async () => (await chipWords(page, "Country")) === "Country is Japan", "the chip after a reload")
+      assert.deepEqual((await optionWords(await openFilter(page, "Country"))).slice(0, 4), words.slice(0, 4), "a pick moves no option")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Country search's matches of both parts are one list, and emptying it puts every option back where it was, from the top", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const dialog = await openFilter(page, "Country")
+      await dialog.getByRole("option").first().waitFor()
+      const words = await optionWords(dialog)
+      const search = dialog.getByPlaceholder("Country")
+      for (const [typed, best] of [["ger", "Germany 1"], ["us", "United States 0"], ["Switzerland", "Switzerland 0"]]) {
+        await search.fill(typed)
+        await until(async () => (await optionWords(dialog))[0] === best, `${best} first for ${typed}`)
+        assert.equal(await dialog.locator("[data-slot=command-separator]").count(), 0, "no line among the matches")
+        await search.fill("")
+        await until(async () => (await optionWords(dialog)).length === words.length, "every option")
+        assert.deepEqual(await optionWords(dialog), words, `after ${typed}`)
+        await page.waitForTimeout(100)
+        assert.equal(await dialog.locator("[data-slot=command-list]").evaluate((l) => l.scrollTop), 0, `at the top after ${typed}`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server's country code that is no country's is still offered, with those servers have", async () => {
+    daemon.set({ catalogue: [server("l-eu", "Anywhere", "EU", 12), server("l-par", "Paris", "FR", 19)] })
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Paris").waitFor()
+      const words = await optionWords(await openFilter(page, "Country"))
+      assert.deepEqual(words.slice(0, 3), ["European Union 1", "France 1", "Afghanistan 0"])
+      assert.equal(words.length, 251)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a region picks all its countries with one press and drops them with another, leaving the rest; the chip names a region picked exactly, and counts otherwise", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Country")
+      const regions = dialog.getByRole("group", { name: "Regions" })
+      const region = (name) => regions.getByRole("button", { name, exact: true })
+      const pressed = () => regions.getByRole("button").evaluateAll((bs) => bs.filter((b) => b.ariaPressed === "true").map((b) => b.textContent))
+      const chip = async (words) => until(async () => (await page.getByRole("button", { name: "Edit Country filter" }).count()) === 1 && (await chipWords(page, "Country")) === words, words)
+      const ticked = (name) => dialog.getByRole("option", { name }).getAttribute("aria-checked")
+      const all = await optionWords(dialog)
+      assert.deepEqual(await regions.getByRole("button").allInnerTexts(), ["Europe", "EU", "North America", "Asia"])
+      assert.equal(new Set(await regions.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().top))).size, 1, "on one line")
+      assert.deepEqual(await pressed(), [])
+
+      await region("EU").click()
+      await chip("Country is any of EU")
+      assert.equal(await dialog.locator('[role=option][aria-checked="true"]').count(), 27)
+      assert.deepEqual(await pressed(), ["EU"])
+      assert.deepEqual(await optionWords(dialog), all, "a pick moves no option")
+      await dialog.getByRole("option", { name: /^Germany/ }).click()
+      await chip("Country is any of 26 selected")
+      assert.deepEqual(await pressed(), [])
+      await region("EU").click()
+      await chip("Country is any of EU")
+      assert.equal(await ticked(/^Germany/), "true", "the press completes it")
+      await dialog.getByRole("option", { name: /^Japan/ }).click()
+      await chip("Country is any of 28 selected")
+      assert.deepEqual(await pressed(), ["EU"], "all of it is still picked")
+      await region("EU").click()
+      await chip("Country is Japan")
+      assert.deepEqual([await ticked(/^Japan/), await ticked(/^Germany/)], ["true", "false"], "what is outside it stays")
+      await dialog.getByRole("option", { name: /^Japan/ }).click()
+      await page.getByRole("button", { name: "Edit Country filter" }).waitFor({ state: "detached" })
+
+      await dialog.getByRole("radio", { name: "is none of" }).click()
+      await region("Europe").click()
+      await chip("Country is none of Europe")
+      assert.deepEqual(await pressed(), ["Europe", "EU"])
+      await dialog.getByRole("option", { name: /^Russia/ }).click()
+      await chip("Country is none of 44 selected")
+      await dialog.getByRole("option", { name: /^Russia/ }).click()
+      await chip("Country is none of Europe")
+      await page.keyboard.press("Escape")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 45, "the saved rule")
+      assert.equal(daemon.group("all-aurora").members.countries.not, true)
+      await page.reload()
+      await chip("Country is none of Europe")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's Save goes from the draft straight to the saved rule, never back to the old one", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const old = await tableOf(page)
+      const dialog = await openFilter(page, "Country")
+      await dialog.getByRole("option", { name: /France/ }).click()
+      await page.keyboard.press("Escape")
+      await page.getByText("1 in group", { exact: true }).waitFor()
+      await until(() => saveButton(page).isEnabled(), "Save to come on")
+      await page.waitForTimeout(400)
+      const drafted = await tableOf(page)
+      daemon.set({ readDelay: { "api/state": 800 } })
+      await recordTables(page)
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 1, "the saved rule")
+      await saveBar(page).waitFor({ state: "hidden" })
+      await readsAnswered(page, "api/state")
+      const tables = await tablesSeen(page)
+      const saved = tables.at(-1)
+      assert.equal(drafted.count, "1 in group")
+      assert.ok(tables.every((t) => t.count === drafted.count), `the new count stays, never the old count: ${JSON.stringify(tables)}`)
+      const rule = ({ chips, rows }) => JSON.stringify({ chips, rows })
+      assert.ok(!tables.some((t) => t.rows.join() === old.rows.join() || t.chips.join() === old.chips.join()), `never the old rule: ${JSON.stringify(tables)}`)
+      assert.ok(tables.every((t) => rule(t) === rule(drafted) || rule(t) === rule(saved)), `the draft, then the saved rule, and nothing between: ${JSON.stringify(tables)}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group edited back to its old rule while the page's read still holds that rule is unsaved, not saved", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      const france = async () => {
+        const dialog = await openFilter(page, "Country")
+        await dialog.getByRole("option", { name: /France/ }).click()
+        await page.keyboard.press("Escape")
+      }
+      await france()
+      await until(() => saveButton(page).isEnabled(), "Save to come on")
+      daemon.set({ readDelay: { "api/state": 3000 } })
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 1, "France saved")
+      await saveBar(page).waitFor({ state: "hidden" })
+      await france()
+      await saveBar(page).waitFor({ timeout: 1000 })
+      await readsAnswered(page, "api/state")
+      assert.ok(await saveBar(page).isVisible(), "still unsaved once the read brings France")
+      daemon.set({ readDelay: {} })
+      await until(() => saveButton(page).isEnabled(), "Save to come on")
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.length === 0, "the old rule saved again")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's Delete lists the slot using it; a refusal for a slot that came to use it meanwhile is that slot's row, with no toast; with none left the group goes", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/mine")
+    try {
+      await page.getByRole("button", { name: "Delete Mine" }).click()
+      const dialog = page.getByRole("alertdialog")
+      await dialog.getByRole("region", { name: "Used by" }).getByText("EU", { exact: true }).waitFor()
+      assert.equal(await dialog.getByRole("button", { name: "Delete", exact: true }).isDisabled(), true)
+      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await dialog.waitFor({ state: "detached" })
+      assert.ok(daemon.group("mine"))
+      await page.goto(daemon.url + "groups/germany")
+      await page.getByRole("button", { name: "Delete Germany" }).click()
+      assert.deepEqual((await dialog.innerText()).split("\n").map((l) => l.trim()).filter(Boolean), ["Delete Germany?", "Cancel", "Delete"], "free: the title and the buttons")
+      daemon.changeSlot("eu", { exit: { kind: "group", group: "germany" } }, { announce: false })
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+      const usedBy = dialog.getByRole("region", { name: "Used by" })
+      await usedBy.getByText("EU", { exact: true }).waitFor()
+      assert.equal(await toast(page, "").count(), 0, "the refusal is EU's row, with no toast")
+      assert.ok(daemon.group("germany"))
+      await usedBy.getByRole("combobox", { name: "Exit of EU" }).click()
+      await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+      await usedBy.waitFor({ state: "detached" })
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+      await until(() => new URL(page.url()).pathname === BASE + "servers", "back to All servers")
+      await nav(page).locator(`a[href$="/groups/germany"]`).waitFor({ state: "detached" })
+      assert.equal(daemon.group("germany"), undefined)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's Delete refused for a slot whose read lands older than the refusal reads the view again until EU's row stands, Delete held back", () =>
+    deleteRefusedOverAnOldRead("groups/all-aurora", "All Aurora", { kind: "group", group: "all-aurora" }))
+
+  test("17. a group's rename, its rule's Save and its Delete are one write: while one is out the others take no press, and only the one pressed is Pending", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/germany")
+    try {
+      await row(page, "Frankfurt").waitFor()
+      const heading = page.locator("[data-slot=group-heading]")
+      const name = heading.locator("button[aria-label^='Rename ']")
+      const remove = heading.locator("button[aria-label^='Delete ']")
+      const door = holdWrites(page, "**/api/groups/germany")
+      await door.install()
+      await name.click()
+      await heading.getByLabel("Name of Germany").fill("Deutschland")
+      await page.keyboard.press("Enter")
+      await until(async () => (await name.getAttribute("aria-busy")) === "true", "the rename is Pending")
+      assert.equal(await remove.isDisabled(), true, "Delete waits while the rename is out")
+      await door.release()
+      await until(() => daemon.group("germany").name === "Deutschland", "the rename lands")
+      await until(async () => (await name.getAttribute("aria-busy")) === null && (await remove.isEnabled()), "the rename landed, both take a press")
+
+      await pickIn(page, "Protocol", /VLESS/)
+      await saveButton(page).click()
+      await until(async () => (await saveButton(page).getAttribute("aria-busy")) === "true", "Save is Pending")
+      assert.equal(await name.getAttribute("aria-busy"), null, "the name isn't Pending for the rule's Save")
+      assert.equal(await name.isDisabled(), true, "and takes no press")
+      assert.equal(await remove.isDisabled(), true, "nor does Delete")
+      await door.release()
+      await until(() => daemon.group("germany").members.protocols.values.length === 1, "the rule lands")
+
+      await until(() => remove.isEnabled(), "Save landed, Delete takes a press")
+      await remove.click()
+      const dialog = page.getByRole("alertdialog")
+      const confirm = dialog.getByRole("button", { name: "Delete", exact: true })
+      await until(() => confirm.isEnabled(), "Delete enables")
+      await confirm.click()
+      await until(async () => (await confirm.getAttribute("aria-busy")) === "true", "Delete is Pending")
+      assert.equal(await name.getAttribute("aria-busy"), null, "the name isn't Pending for the Delete")
+      assert.equal(await name.isDisabled(), true, "and takes no press")
+      await door.release()
+      await page.waitForURL(/\/servers$/)
+      assert.equal(daemon.group("germany"), undefined)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a stored group's rule with a pattern Go refuses keeps Save off, and nothing beside it", async () => {
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      await openFilter(page, "Name")
+      await textChip(page, "Name matches").fill("(")
+      const reason = page.getByRole("dialog").locator("[data-slot=field-error]")
+      await until(async () => (await reason.count()) === 1 && (await reason.innerText()) === "Missing closing )", "Go's cause under the pattern")
+      assert.equal(await saveButton(page).isDisabled(), true, "Save disabled while a filter is refused")
+      assert.equal(await page.getByText(/in group$/).count(), 0, "no count without its preview")
+    } finally {
+      await close()
+    }
+  })
+})

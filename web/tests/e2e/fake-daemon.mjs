@@ -437,7 +437,8 @@ const above = (a, b) => {
 const RELEASES = "https://example.test/OWNER/sidegate/releases"
 const DAY = 24 * 3600e3
 
-export function startFakeDaemon({ port, dist, base }) {
+/** On `port`, or on one the system picks, as its `url` says. */
+export function startFakeDaemon({ port = 0, dist, base }) {
   let s
   const sse = new Set()
   const reset = () => {

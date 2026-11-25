@@ -1,34 +1,27 @@
 // A form's write end to end, against a fake daemon or the Go one: attempts whose answers are lost, keys the daemon forgot,
 // writes held up on the way, and refusals. The machine behind them is tested in src/lib/write.test.ts.
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
 import { after, before, beforeEach, describe, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
-import { build } from "vite"
+import { BASE, builtPage } from "./built-page.mjs"
 import { startDaemon } from "./daemon-under-test.mjs"
 
-const ROOT = fileURLToPath(new URL("../../", import.meta.url))
-const DIST = fileURLToPath(new URL("./.dist-save/", import.meta.url))
 const PORT = Number(process.env.E2E_PORT ?? 5311) + 2
-const BASE = "/proxy/"
 
+let built
 let browser
 let daemon
 
 before(async () => {
-  rmSync(DIST, { recursive: true, force: true })
-  process.env.BASE_PATH = BASE
-  await build({ root: ROOT, logLevel: "warn", build: { outDir: DIST, emptyOutDir: true } })
-  delete process.env.BASE_PATH
-  daemon = await startDaemon({ port: PORT, dist: DIST, base: BASE })
+  built = await builtPage()
+  daemon = await startDaemon({ port: PORT, dist: built.dist, base: BASE })
   browser = await chromium.launch()
 })
 
 after(async () => {
   await browser?.close()
   await daemon?.close()
-  rmSync(DIST, { recursive: true, force: true })
+  built?.remove()
 })
 
 async function open(path) {

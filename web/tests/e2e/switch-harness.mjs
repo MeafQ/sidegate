@@ -1,0 +1,44 @@
+// What the checks of switching a group or a source share: its slots, its menu, and its presses.
+import { slotView } from "./fake-daemon.mjs"
+import { daemon, requests, tile, toast, until } from "./page-harness.mjs"
+
+export const AURORA = "all-aurora"
+
+/** EU and Home on the group All Aurora, both on Amsterdam, second in its order; Lab on the source Aurora, on Frankfurt; Office on
+ * Paris itself and Kids on Direct. */
+export function owners({ order = ["l-fra", "l-ams", "l-par"] } = {}) {
+  const at = (id, name, exit, minute, server) => ({ ...slotView(id, 3, { name, exit }), createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString(), server, appliedServer: server, runtime: { ...slotView(id, 3, { name, exit }).runtime, applied: server ? { kind: "up", server } : { kind: "direct" } } })
+  const group = { kind: "group", group: AURORA }
+  const slots = [
+    at("eu", "EU", group, 1, "l-ams"), at("home", "Home", group, 2, "l-ams"), at("lab", "Lab", { kind: "source", source: "aurora" }, 3, "l-fra"),
+    at("office", "Office", { kind: "server", server: "l-par" }, 4, "l-par"), { ...at("kids", "Kids", { kind: "direct" }, 5, null), status: "direct" },
+  ]
+  const aurora = daemon.groups()[0]
+  daemon.set({ slots: new Map(slots.map((x) => [x.id, x])), groups: new Map([[AURORA, { ...aurora, order, firstChoice: order[0], usedBy: ["eu", "home"] }]]) })
+}
+
+export const line = (page, slot) => tile(page, slot).getByRole("button", { name: /^Server of / })
+export const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
+export const row = (page, server) => menu(page).getByRole("option").filter({ hasText: server })
+export const presses = (server) => requests("POST", `api/groups/${AURORA}/preferred/${server}`)
+
+/** Holds the next press until the returned release lets it through. */
+export async function hold(page) {
+  let release
+  const released = new Promise((r) => { release = r })
+  await page.route((url) => url.pathname.includes("/preferred/"), async (route) => { await released; await route.continue().catch(() => {}) }, { times: 1 })
+  return () => release()
+}
+
+export const busy = async (locator) => (await locator.getAttribute("aria-disabled")) === "true"
+
+export const anyPress = () => daemon.log().filter((r) => r.method === "POST" && r.path.includes("/preferred/"))
+
+/** The toast that says `server`'s check `words`, "failed" or "not run", over its muted `reason`. */
+export const failedToast = (page, server, words = "failed", reason = "No response") => toast(page, server).filter({ hasText: words }).getByText(reason, { exact: true })
+
+/** Two frames, so an answer that came has been drawn and met. */
+export const painted = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+
+/** Until the owner's write is answered and read, so no box of it waits. */
+export const settled = (page) => until(async () => !(await busy(line(page, "EU"))) && !(await busy(line(page, "Home"))) && (await line(page, "EU").getAttribute("aria-busy")) === null, "the owner's write settled")

@@ -1,0 +1,1748 @@
+// The page end to end against the fake daemon: a source's page, its settings and adding one.
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { describe, test } from "node:test"
+import { server } from "./fake-daemon.mjs"
+import {
+  servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, nav, open, readsAnswered,
+  refreshButton, requests, rowOf, seedTroubled, shownWords, toast, until,
+} from "./page-harness.mjs"
+
+servePage()
+
+describe("a source's page", () => {
+  const settingsDialog = (page) => page.getByRole("dialog", { name: "Settings" })
+  const refreshRadio = (page, label) => settingsDialog(page).getByRole("radiogroup", { name: "Refresh" }).getByRole("radio", { name: label, exact: true })
+  const openAurora = async (page) => {
+    await page.getByRole("button", { name: "Settings for Aurora" }).click()
+    await refreshRadio(page, "12h").waitFor()
+  }
+  const sourceSave = (page) => settingsDialog(page).getByRole("button", { name: "Save", exact: true })
+  /** Another writer saves Aurora, unheard: no event, so the page holds the view from before. */
+  const changeAuroraUnheard = async (origin) => {
+    const { revision } = await (await fetch(daemon.url + "api/state")).json()
+    const a = daemon.source("aurora")
+    daemon.set({ sources: new Map([...daemon.sources().map((x) => [x.id, x]), ["aurora", { ...a, origin: { ...a.origin, ...origin }, revision: a.revision + 1 }]]), revision: revision + 1 })
+  }
+  /** The daemon's refusal of a User-Agent at view revision `revision`, as a route answers for it. */
+  const badAgent = (revision) => ({
+    status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision) },
+    body: JSON.stringify({ kind: "validation", reason: "badUserAgent", message: "A User-Agent is one line of at most 200 characters." }),
+  })
+  /** Types `text` as a custom User-Agent under Advanced, and gives its field. */
+  const customAgent = async (page, text) => {
+    const dialog = settingsDialog(page)
+    await dialog.getByRole("button", { name: "Advanced" }).click()
+    await dialog.getByRole("combobox", { name: "User-Agent" }).click()
+    await page.getByRole("option", { name: "Custom" }).click()
+    const agent = dialog.getByLabel("Custom User-Agent")
+    await agent.fill(text)
+    return agent
+  }
+  const MINE = "https://mine.example/sub"
+  const THEIRS = "https://theirs.example/sub"
+  /** Another writer stores Aurora's URL or origin fields, and the page hears of it and reads the view. */
+  const storedElsewhere = async (page, { url, ...origin }) => {
+    if (url) daemon.secrets("aurora").url = url
+    await changeAuroraUnheard(origin)
+    daemon.changeSlot("eu", { name: "EU elsewhere" })
+    await readsAnswered(page, "api/state")
+  }
+  /** Every PUT of Aurora the page sends, whether it reaches the daemon or not: `answer` says what becomes of each, by its body. */
+  const sourcePuts = async (page, answer) => {
+    const sent = []
+    await page.route("**/api/sources/aurora", (r) => {
+      if (r.request().method() !== "PUT") return r.continue()
+      const headers = r.request().headers()
+      const body = JSON.parse(r.request().postData())
+      sent.push({ key: headers["idempotency-key"], ifMatch: headers["if-match"], body, rename: renaming(body) })
+      const how = answer(body)
+      if (how === "lose") return r.fetch().then(() => r.abort())
+      if (how instanceof Promise) return how.then(() => r.continue())
+      return how === "drop" ? r.abort() : how === "pass" ? r.continue() : r.fulfill(how)
+    })
+    return sent
+  }
+  /** A gate a PUT waits at until `open`. */
+  const gate = () => {
+    let open
+    const held = new Promise((done) => { open = done })
+    return { held, open }
+  }
+  const urlReads = () => requests("GET", "api/sources/aurora/url").length
+  /** The change feed drops and comes back, on the page's clock, so the page reads every query again. */
+  const reconnect = async (page) => {
+    const before = requests("GET", "api/events").length
+    daemon.dropEvents()
+    await page.clock.fastForward(1_100)
+    await until(() => requests("GET", "api/events").length > before && daemon.sseClients() > 0, "the feed back")
+    await readsAnswered(page, "api/state")
+  }
+  const showUrl = async (page) => {
+    await settingsDialog(page).getByRole("button", { name: "Show URL" }).click()
+    await until(async () => (await settingsDialog(page).getByLabel("URL", { exact: true }).inputValue()) !== "", "the eye shows the URL")
+  }
+  const inlineRetry = (page) => settingsDialog(page).getByRole("button", { name: "Retry" })
+  /** The heading's rename to Borealis, which sends no URL, as a Save that changed one does. */
+  const renaming = (body) => body.name === "Borealis" && body.origin.url === null
+  const renameAurora = async (page) => {
+    await page.locator("[data-slot=source-heading]").locator("button[aria-label^='Rename ']").click()
+    await page.getByLabel("Name of Aurora").fill("Borealis")
+    await page.keyboard.press("Enter")
+  }
+  /** The 30 s of a Save whose attempts all go unanswered, on the page's clock: its toast, past one a Retry dismissed on its way out. */
+  const noAnswer = async (page) => {
+    await page.clock.fastForward(31_000)
+    const said = page.locator('[data-sonner-toast][data-removed="false"]').filter({ hasText: "timed out" })
+    await until(async () => (await said.count()) === 1, "one no-answer toast")
+    return said
+  }
+
+  test("17. a source's Save with no answer for 30 s: the dialog editable with Request timed out, the toast's Retry sends the same save under its key, and what was picked since stays", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let down = true
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() === "PUT" && down ? r.abort() : r.continue()))
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "Save is Pending")
+      await page.keyboard.press("Escape")
+      assert.equal(await settingsDialog(page).isVisible(), true, "nothing closes it while its Save is out")
+      await page.clock.fastForward(31_000)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Aurora timed out Retry")
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      await refreshRadio(page, "3h").click()
+      down = false
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.source("aurora").origin.refreshEverySeconds === 43200, "Retry lands the 12h")
+      assert.equal(new Set(requests("PUT", "api/sources/aurora").map((r) => r.idempotencyKey)).size, 1, "under the key every attempt had")
+      await until(async () => (await refreshRadio(page, "3h").getAttribute("aria-checked")) === "true" && (await sourceSave(page).isEnabled()), "the 3h picked since stays, to be saved")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's tab left while its Save is out, then refused, shows its typing and the refusal when its settings open again", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      let release
+      let refused = false
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/sources/aurora", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        await held
+        await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "badRefresh", message: "Below zero" }) })
+        refused = true
+      })
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      release()
+      await until(() => refused, "the refusal")
+      await toast(page, "invalid refresh interval").waitFor()
+      assert.equal((await toast(page, "invalid refresh interval").innerText()).replace(/\s+/g, " ").trim(), "Aurora invalid refresh interval", "its toast said it on All servers")
+      await page.waitForTimeout(200)
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true", "the typing kept")
+      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").innerText(), "Invalid refresh interval", "and the refusal under it")
+      assert.equal(await toast(page, "invalid refresh interval").count(), 1, "said once")
+      assert.equal(daemon.source("aurora").origin.refreshEverySeconds, 21600, "nothing stored")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. settings left after their Save's no answer open again on its typing, and its Retry is theirs", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      const keys = new Set()
+      await page.route("**/api/sources/aurora", (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        keys.add(r.request().headers()["idempotency-key"])
+        return r.abort()
+      })
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      const said = await noAnswer(page)
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      assert.equal(await refreshRadio(page, "Off").getAttribute("aria-checked"), "true", "the typing kept")
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === "true", "the Retry is the settings' Save, Pending")
+      await page.clock.fastForward(31_000)
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await refreshRadio(page, "Off").getAttribute("aria-checked"), "true")
+      assert.equal(keys.size, 1, "every attempt under the first key")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. after no answer, Save of an unedited draft is its Retry though another writer changed its User-Agent too, so their URL stays; the next Save goes over theirs", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let mode = "drop"
+      const sent = await sourcePuts(page, () => mode)
+      await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+      await sourceSave(page).click()
+      await noAnswer(page)
+      await storedElsewhere(page, { url: THEIRS, userAgent: "Other/1.0" })
+      mode = "pass"
+      await sourceSave(page).click()
+      await toast(page, "changed since this Save").waitFor()
+      assert.deepEqual([[...new Set(sent.map((w) => w.key))].length, [...new Set(sent.map((w) => JSON.stringify(w.body)))].length, [...new Set(sent.map((w) => w.ifMatch))]], [1, 1, ['"1"']], "one key, one body, the first revision")
+      assert.equal(sent[0].body.origin.userAgent, "Happ/3.0.0", "the body as first sent, with the old User-Agent")
+      assert.deepEqual([daemon.secrets("aurora").url, daemon.source("aurora").origin.userAgent], [THEIRS, "Other/1.0"])
+      await sourceSave(page).click()
+      await until(() => daemon.secrets("aurora").url === MINE, "the next Save goes over what is stored")
+      assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
+      assert.equal(sent.at(-1).ifMatch, '"2"')
+      assert.equal(daemon.source("aurora").origin.userAgent, "Other/1.0", "their User-Agent, untouched here, stands")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a heading rename that lands after Settings' Save had no answer leaves that Save's Retry, and its replay meets the rename as a conflict; the next Save keeps the new name", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      let mode = "drop"
+      const sent = await sourcePuts(page, (body) => (renaming(body) ? "pass" : mode))
+      await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+      await sourceSave(page).click()
+      await noAnswer(page)
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await renameAurora(page)
+      await until(() => daemon.source("aurora").name === "Borealis", "the rename lands")
+      await readsAnswered(page, "api/state")
+      await page.getByRole("button", { name: "Settings for Borealis" }).click()
+      await refreshRadio(page, "12h").waitFor()
+      mode = "pass"
+      await sourceSave(page).click()
+      const said = toast(page, "changed since this Save")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Aurora changed since this Save", "true after the owner's own rename too")
+      const saves = sent.filter((w) => !w.rename)
+      assert.deepEqual([[...new Set(saves.map((w) => w.key))].length, [...new Set(saves.map((w) => w.ifMatch))]], [1, ['"1"']])
+      assert.equal(daemon.secrets("aurora").url, "https://aurora.example/sub", "nothing stored over the rename")
+      await sourceSave(page).click()
+      await until(() => daemon.secrets("aurora").url === MINE, "the next Save stores the URL")
+      const last = sent.filter((w) => !w.rename).at(-1)
+      assert.deepEqual([last.key === saves[0].key, last.ifMatch, last.body.name], [false, '"2"', "Borealis"], "a new write at the rename's revision, its name kept")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a URL put back as the eye showed it, or emptied, keeps the stored one through every Retry, and emptying it masks it", async () => {
+    for (const how of ["put back", "emptied"]) {
+      const { page, close } = await open("sources/aurora", { clock: true })
+      try {
+        await openAurora(page)
+        const sent = await sourcePuts(page, () => "drop")
+        const dialog = settingsDialog(page)
+        const url = dialog.getByLabel("URL", { exact: true })
+        await dialog.getByRole("button", { name: "Show URL" }).click()
+        await until(async () => (await url.inputValue()) === "https://aurora.example/sub", "the eye shows the stored URL")
+        await url.fill(MINE)
+        await url.fill(how === "put back" ? "https://aurora.example/sub" : "")
+        if (how === "emptied") assert.equal(await url.inputValue(), "", "masked again")
+        await refreshRadio(page, "Off").click()
+        await sourceSave(page).click()
+        const said = await noAnswer(page)
+        await said.getByRole("button", { name: "Retry" }).click()
+        await noAnswer(page)
+        assert.ok(sent.length > 6, `${how}: every attempt and the Retry's`)
+        assert.deepEqual([...new Set(sent.map((w) => w.body.origin.url))], [null], `${how}: no PUT sends a URL`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. a source's landed Save closes its settings and leaves no URL read", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      await showUrl(page)
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      const reads = urlReads()
+      await reconnect(page)
+      assert.equal(urlReads(), reads, "no URL read after the dialog went")
+      await openAurora(page)
+      assert.equal(await settingsDialog(page).getByLabel("URL", { exact: true }).inputValue(), "", "reopened with dots")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save landed with its answers lost keeps Request timed out and Retry until Retry's own answer closes it", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let how = "lose"
+      await sourcePuts(page, () => how)
+      await showUrl(page)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      await until(() => daemon.source("aurora").origin.paused, "Off lands, its replies lost")
+      await noAnswer(page)
+      await readsAnswered(page, "api/state")
+      await page.clock.fastForward(1_000)
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await sourceSave(page).isDisabled(), true, "the read shows Off, so nothing is left to save")
+      how = "pass"
+      await inlineRetry(page).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. settings opened again while their Save is out wait on it and close when it lands", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      const door = gate()
+      await sourcePuts(page, () => door.held)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "sending")
+      assert.equal(await settingsDialog(page).getByRole("button", { name: "Show URL" }).isDisabled(), true, "the eye waits")
+      await page.keyboard.press("Escape")
+      assert.equal(await settingsDialog(page).isVisible(), true, "nothing closes it while its Save is sent")
+      door.open()
+      await settingsDialog(page).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a URL a Save replaced is read anew when the eye asks", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await openAurora(page)
+      await showUrl(page)
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      await url.fill(MINE)
+      await sourceSave(page).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      const reads = urlReads()
+      await openAurora(page)
+      assert.equal(await url.inputValue(), "", "dots")
+      await showUrl(page)
+      assert.equal(await url.inputValue(), MINE, "the URL stored now")
+      assert.equal(urlReads(), reads + 1, "read anew")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. settings opened after a rename's no answer say no Request timed out", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await sourcePuts(page, () => "drop")
+      await renameAurora(page)
+      await noAnswer(page)
+      await readsAnswered(page, "api/state")
+      await page.clock.fastForward(1_000)
+      await openAurora(page)
+      assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0, "the rename's toast says it, the settings don't")
+      assert.equal(await inlineRetry(page).count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. settings opened before the toast's Retry close when that Retry lands, and read no URL after", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      let how = "drop"
+      await sourcePuts(page, () => how)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      const said = await noAnswer(page)
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      await showUrl(page)
+      const door = gate()
+      how = door.held
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === "true", "sending")
+      assert.equal(await settingsDialog(page).getByRole("button", { name: /URL/ }).isDisabled(), true, "the eye waits")
+      assert.equal(await settingsDialog(page).getByLabel("URL", { exact: true }).inputValue(), "", "masked while it is out")
+      const reads = urlReads()
+      door.open()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await page.waitForTimeout(300)
+      assert.equal(urlReads(), reads, "no URL read after")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. settings left after no answer keep a URL typed since through that Save's landing elsewhere", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      let how = "drop"
+      const sent = await sourcePuts(page, () => how)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      const said = await noAnswer(page)
+      await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      how = "pass"
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.source("aurora").origin.paused, "the toast's Retry on All servers stores Off")
+      await readsAnswered(page, "api/state")
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      assert.equal(await url.inputValue(), "", "dots, with the eye")
+      await settingsDialog(page).getByRole("button", { name: "Show URL" }).click()
+      assert.equal(await url.inputValue(), MINE, "the eye shows what was typed")
+      await sourceSave(page).click()
+      await until(() => daemon.secrets("aurora").url === MINE, "Save sends it")
+      assert.equal(sent.at(-1).body.origin.url, MINE)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a URL put back stays a keep after no answer, and another writer's URL survives the next Save", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let how = "lose"
+      const sent = await sourcePuts(page, () => how)
+      await showUrl(page)
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      await url.fill(MINE)
+      await url.fill("https://aurora.example/sub")
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      await until(() => daemon.source("aurora").origin.paused, "Off lands, its replies lost")
+      await noAnswer(page)
+      await storedElsewhere(page, { url: THEIRS })
+      await page.clock.fastForward(1_000)
+      assert.equal(await sourceSave(page).isDisabled(), true, "nothing left to save")
+      how = "pass"
+      await inlineRetry(page).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await openAurora(page)
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await until(() => daemon.source("aurora").origin.refreshEverySeconds === 43200, "the next Save lands")
+      assert.equal(sent.at(-1).body.origin.url, null)
+      assert.equal(daemon.secrets("aurora").url, THEIRS, "their URL survives")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save seen stored before its no answer keeps a Retry the keyboard reaches inside Settings", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let how = "lose"
+      const sent = await sourcePuts(page, () => how)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      await until(() => daemon.source("aurora").origin.paused, "Off lands, its replies lost")
+      await readsAnswered(page, "api/state")
+      await page.route("**/api/state", (r) => r.abort())
+      await noAnswer(page)
+      assert.equal(await sourceSave(page).isDisabled(), true, "Save has nothing to save")
+      how = "pass"
+      for (let i = 0; i < 20 && !(await inlineRetry(page).evaluate((b) => b === document.activeElement)); i++) await page.keyboard.press("Tab")
+      assert.equal(await inlineRetry(page).evaluate((b) => b === document.activeElement), true, "Tab reaches Retry inside the dialog")
+      const before = sent.length
+      await page.keyboard.press("Enter")
+      await settingsDialog(page).waitFor({ state: "detached" })
+      assert.deepEqual([new Set(sent.map((w) => w.key)).size, sent.length > before], [1, true], "Enter sent it again, under the first key")
+      await page.clock.fastForward(1_000)
+      await until(async () => (await toast(page, "").count()) === 0, "no toast left: the Retry took the no-answer toast, and its landing says nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save answered while state reads fail leaves its settings closable, masked and reading no URL, on the first press or on a Retry", async () => {
+    for (const retried of [false, true]) {
+      daemon.reset()
+      const { page, close } = await open("sources/aurora", { clock: true })
+      try {
+        await openAurora(page)
+        let how = retried ? "drop" : "pass"
+        await sourcePuts(page, () => how)
+        await showUrl(page)
+        await refreshRadio(page, "Off").click()
+        await page.route("**/api/state", (r) => r.abort())
+        await sourceSave(page).click()
+        if (retried) {
+          await noAnswer(page)
+          how = "pass"
+          await inlineRetry(page).click()
+        }
+        await until(() => daemon.source("aurora").origin.paused, "the 200")
+        await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === "true" && (await page.getByRole("button", { name: "Cancel" }).isEnabled()), "waiting for the view, closable")
+        const url = settingsDialog(page).getByLabel("URL", { exact: true })
+        assert.equal(await url.inputValue(), "", `${retried ? "a Retry" : "a first press"}: masked`)
+        assert.equal(await settingsDialog(page).getByRole("button", { name: /URL/ }).isDisabled(), true, "the eye waits")
+        const reads = urlReads()
+        await page.clock.fastForward(180_000)
+        assert.equal(urlReads(), reads, "no URL read while the view is behind")
+        await page.keyboard.press("Escape")
+        await settingsDialog(page).waitFor({ state: "detached" })
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. settings typed again after a discarded Save say no Request timed out, and their Save is new", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      const sent = await sourcePuts(page, () => "drop")
+      await page.route("**/api/state", (r) => r.abort())
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      await url.fill(MINE)
+      await sourceSave(page).click()
+      await noAnswer(page)
+      await settingsDialog(page).getByRole("button", { name: "Cancel" }).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await openAurora(page)
+      assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0, "Cancel dropped the Save's Retry")
+      await url.fill(MINE)
+      assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0)
+      await sourceSave(page).click()
+      await until(() => sent.length === 7, "the new Save")
+      assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. another writer storing what an unanswered Save sent leaves its Retry, whose own 412 closes the settings", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let how = "drop"
+      const sent = await sourcePuts(page, () => how)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      await noAnswer(page)
+      await storedElsewhere(page, { paused: true })
+      await page.clock.fastForward(1_000)
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await inlineRetry(page).isVisible(), true, "a read that shows what it sent closes nothing")
+      how = "pass"
+      await inlineRetry(page).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      assert.equal(sent.at(-1).ifMatch, '"1"', "the Retry at the first revision")
+      assert.ok(requests("PUT", "api/sources/aurora").some((r) => r.status === 412), "its 412 agrees")
+      assert.equal(await toast(page, "changed").count(), 0, "no toast")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save refused in front after an attempt may have landed keeps its typing, and Save with no edit is its Retry", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let how = "drop"
+      const sent = await sourcePuts(page, () => how)
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      await url.fill(MINE)
+      await sourceSave(page).click()
+      await until(() => sent.length === 1, "the first attempt, dropped")
+      how = { status: 413, contentType: "text/html", body: "<h1>413</h1>" }
+      await page.clock.fastForward(1_100)
+      await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await url.inputValue(), MINE, "the typing kept")
+      how = "pass"
+      await sourceSave(page).click()
+      await until(() => daemon.secrets("aurora").url === MINE, "the Retry lands")
+      assert.equal(new Set(sent.map((w) => w.key)).size, 1, "Save sent the first key")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. settings opened during a Retry from elsewhere hold only until it is answered, their URL masked", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      let how = "drop"
+      await sourcePuts(page, () => how)
+      await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+      await sourceSave(page).click()
+      await page.clock.fastForward(5_000)
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      const said = await noAnswer(page)
+      const door = gate()
+      how = door.held
+      await said.getByRole("button", { name: "Retry" }).click()
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "sending")
+      assert.equal(await url.inputValue(), "", "the URL typed before is dots")
+      await page.keyboard.press("Escape")
+      assert.equal(await settingsDialog(page).isVisible(), true, "held while sent")
+      await page.route("**/api/state", (r) => r.abort())
+      door.open()
+      await until(() => daemon.secrets("aurora").url === MINE, "the 200")
+      await until(async () => (await page.getByRole("button", { name: "Cancel" }).isEnabled()), "answered, it closes as ever")
+      assert.equal(await url.inputValue(), "", "still masked")
+      await page.keyboard.press("Escape")
+      await settingsDialog(page).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. after no answer an invalid URL typed since leaves Retry reachable, and the old Save's landing keeps it", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let how = "drop"
+      await sourcePuts(page, () => how)
+      await refreshRadio(page, "Off").click()
+      await sourceSave(page).click()
+      await noAnswer(page)
+      const url = settingsDialog(page).getByLabel("URL", { exact: true })
+      await url.fill("http://not-https")
+      assert.equal(await sourceSave(page).isDisabled(), true, "the invalid URL blocks Save")
+      how = "pass"
+      await inlineRetry(page).click()
+      await until(() => daemon.source("aurora").origin.paused, "the Retry lands Off")
+      await readsAnswered(page, "api/state")
+      assert.equal(await settingsDialog(page).isVisible(), true, "the URL typed since is left to save")
+      assert.equal(await url.inputValue(), "http://not-https")
+      assert.equal(await refreshRadio(page, "Off").getAttribute("aria-checked"), "true")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source deleted after its settings' Save had no answer leaves nothing to a source made again at its id", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      await sourcePuts(page, () => "drop")
+      await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+      await sourceSave(page).click()
+      await noAnswer(page)
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await page.unroute("**/api/sources/aurora")
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true })
+      await until(() => confirm.isEnabled(), "Delete enables")
+      await confirm.click()
+      await page.waitForURL(/\/servers$/)
+      assert.equal(daemon.source("aurora"), undefined)
+      const made = await fetch(daemon.url + "api/sources/aurora", {
+        method: "PUT", headers: { "Content-Type": "application/json", "If-None-Match": "*", "Idempotency-Key": "another-client", "X-Sidegate-Csrf": "token-1" },
+        body: JSON.stringify({ name: "Aurora", origin: { kind: "remote", url: THEIRS, userAgent: "Happ/3.0.0", refreshEverySeconds: 21600, paused: false } }),
+      })
+      assert.equal(made.status, 200, "another client makes a source at the same id")
+      await nav(page).locator(`a[href$="/sources/aurora"]`).waitFor()
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      await openAurora(page)
+      const dialog = settingsDialog(page)
+      assert.equal(await dialog.getByText("Request timed out", { exact: true }).count(), 0, "no old Retry")
+      assert.equal(await sourceSave(page).isDisabled(), true, "its own clean fields")
+      await showUrl(page)
+      assert.equal(await dialog.getByLabel("URL", { exact: true }).inputValue(), THEIRS, "its own URL")
+    } finally {
+      await close()
+    }
+  })
+
+  /** Another client: Aurora's DELETE, and Aurora made again at its id with their URL. */
+  const elsewhere = {
+    remove: () => fetch(daemon.url + "api/sources/aurora", { method: "DELETE", headers: { "If-Match": '"1"', "Idempotency-Key": "another-client-delete", "X-Sidegate-Csrf": "token-1" } }),
+    make: (name = "Aurora") => fetch(daemon.url + "api/sources/aurora", {
+      method: "PUT", headers: { "Content-Type": "application/json", "If-None-Match": "*", "Idempotency-Key": "another-client-make", "X-Sidegate-Csrf": "token-1" },
+      body: JSON.stringify({ name, origin: { kind: "remote", url: THEIRS, userAgent: "Happ/3.0.0", refreshEverySeconds: 21600, paused: false } }),
+    }),
+  }
+  /** Aurora's Settings at its Save of my URL, every PUT dropped until `how` says else, left for All servers after its no answer. */
+  const savedUnheardThenLeft = async (page) => {
+    const how = { now: "drop" }
+    const sent = await sourcePuts(page, () => how.now)
+    await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+    await openAurora(page)
+    await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+    await sourceSave(page).click()
+    await noAnswer(page)
+    await page.goBack()
+    await page.waitForURL(/\/servers$/)
+    return { how, sent }
+  }
+  /** The source made again opens clean, and its Refresh alone saved keeps its own URL. */
+  const madeAgainKeepsItsUrl = async (page, sent) => {
+    await nav(page).locator(`a[href$="/sources/aurora"]`).waitFor()
+    await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+    await openAurora(page)
+    const dialog = settingsDialog(page)
+    assert.deepEqual([await dialog.getByText("Request timed out", { exact: true }).count(), await inlineRetry(page).count(), await sourceSave(page).isDisabled()], [0, 0, true], "no old Retry, and its own clean fields")
+    await refreshOnlyKeepsItsUrl(page, sent)
+  }
+  /** In the open settings of the source made again, its Refresh alone saved keeps its own URL. */
+  const refreshOnlyKeepsItsUrl = async (page, sent) => {
+    await refreshRadio(page, "12h").click()
+    await sourceSave(page).click()
+    await until(() => daemon.source("aurora").origin.refreshEverySeconds === 43200, "its 12h lands")
+    assert.deepEqual([sent.at(-1).body.origin.url, sent.at(-1).ifMatch], [null, '"2"'], "the Save keeps the stored URL, at the one made again's revision")
+    assert.equal(daemon.secrets("aurora").url, THEIRS, "the one made again keeps its own URL")
+  }
+  /** Aurora's Settings at its Save of my URL, which `answer` keeps out while another client deletes Aurora and makes Aurora II at
+   * its id with their URL. The page reads Aurora II with that Save still out, as the dialog's name says, and every read of the
+   * view after it is held until `free`. */
+  const madeAgainUnderTheSave = async (page, answer) => {
+    await watchToasts(page)
+    const sent = await sourcePuts(page, answer)
+    await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+    await openAurora(page)
+    await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
+    const deleted = daemon.holdReads("api/state")
+    await sourceSave(page).click()
+    await until(() => sent.length > 0, "the Save is out")
+    assert.equal((await elsewhere.remove()).status, 200, "another client deletes Aurora")
+    assert.equal((await elsewhere.make("Aurora II")).status, 200, "and makes Aurora II at its id with their URL")
+    assert.deepEqual([daemon.source("aurora").revision, daemon.secrets("aurora").url], [2, THEIRS])
+    deleted()
+    await settingsDialog(page).getByText("Aurora II", { exact: true }).waitFor()
+    const free = daemon.holdReads("api/state")
+    assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "the Save before is still out")
+    return { sent, free }
+  }
+  /** The settings over Aurora II once the Save before has ended: nothing of that Save, typed or kept, and no toast of it. */
+  const nothingOfTheSaveBefore = async (page) => {
+    const dialog = settingsDialog(page)
+    await until(async () => (await sourceSave(page).getAttribute("aria-busy")) !== "true", "the Save before ends")
+    assert.deepEqual([
+      await dialog.getByLabel("URL", { exact: true }).inputValue(), await dialog.getByText("Request timed out", { exact: true }).count(), await inlineRetry(page).count(), await sourceSave(page).isDisabled(),
+    ], ["", 0, 0, true], "my URL, its Request timed out and Retry go, and Save waits for an edit")
+    await page.waitForTimeout(500)
+    assert.deepEqual((await toastsMounted(page)).filter((words) => /timed out|changed in another tab/.test(words)), [], "no toast of the Save before, for a frame or longer")
+  }
+  /** From now on, the words of every toast the page mounts, however briefly. */
+  const watchToasts = (page) => page.evaluate(() => {
+    window.toastsMounted = []
+    new MutationObserver((changes) => {
+      for (const node of changes.flatMap((change) => [...change.addedNodes])) {
+        if (!(node instanceof Element)) continue
+        for (const body of [node, ...node.querySelectorAll("[data-reports]")]) if (body.matches("[data-reports]")) window.toastsMounted.push(body.textContent)
+      }
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  const toastsMounted = (page) => page.evaluate(() => window.toastsMounted)
+
+  test("17. a source another client deleted after its settings' Save had no answer: the read that lists it no more takes that Save's Retry, and one made again at its id keeps its URL through a Refresh-only Save", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      const { how, sent } = await savedUnheardThenLeft(page)
+      assert.equal((await elsewhere.remove()).status, 200, "another client deletes Aurora")
+      await nav(page).locator(`a[href$="/sources/aurora"]`).waitFor({ state: "detached" })
+      const said = page.locator('[data-sonner-toast][data-removed="false"]').filter({ hasText: "timed out" })
+      await until(async () => (await said.count()) === 0, "the deleted source's Retry goes with it")
+      assert.equal((await elsewhere.make()).status, 200, "and makes a source at the same id")
+      how.now = "pass"
+      await madeAgainKeepsItsUrl(page, sent)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save with no answer after the page read Aurora II made at its id leaves nothing of it before the next read, and a Refresh-only Save keeps Aurora II's URL", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      const how = { now: "drop" }
+      const { sent, free } = await madeAgainUnderTheSave(page, () => how.now)
+      await page.clock.fastForward(31_000)
+      await nothingOfTheSaveBefore(page)
+      how.now = "pass"
+      await refreshOnlyKeepsItsUrl(page, sent)
+      assert.notEqual(sent.at(-1).key, sent[0].key, "under a key of its own")
+      free()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save refused on All servers after the page read Aurora II made at its id: its refusal is one toast for a toast's whole time, and Aurora II's settings open clean", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await watchToasts(page)
+      const held = gate()
+      let revision = 0
+      await page.route("**/api/sources/aurora", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        await held.held
+        await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision) }, body: JSON.stringify({ kind: "validation", reason: "badRefresh", message: "Below zero" }) })
+      })
+      const link = nav(page).locator(`a[href$="/sources/aurora"]`)
+      await link.click()
+      await openAurora(page)
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await page.goBack()
+      await page.waitForURL(/\/servers$/)
+      assert.equal((await elsewhere.remove()).status, 200, "another client deletes Aurora")
+      assert.equal((await elsewhere.make("Aurora II")).status, 200, "and makes Aurora II at its id")
+      await until(async () => (await link.innerText()).includes("Aurora II"), "the page reads Aurora II")
+      revision = (await (await fetch(daemon.url + "api/state")).json()).revision
+      held.open()
+      const said = toast(page, "invalid refresh interval").and(page.locator('[data-removed="false"]'))
+      await said.waitFor()
+      await page.clock.fastForward(3_500)
+      assert.deepEqual([await said.count(), await said.isVisible()], [1, true], "still there 3.5 s on")
+      await page.clock.fastForward(1_500)
+      await until(async () => (await said.count()) === 0, "and gone by itself after its time")
+      assert.equal((await toastsMounted(page)).filter((words) => words.includes("invalid refresh interval")).length, 1, "said once")
+      await link.click()
+      await openAurora(page)
+      assert.deepEqual([
+        await refreshRadio(page, "6h").getAttribute("aria-checked"), await settingsDialog(page).locator("[data-slot=field-error]").count(), await sourceSave(page).isDisabled(),
+      ], ["true", 0, true], "Aurora II's own Refresh, no refusal, and Save waits for an edit")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Save refused at a revision the view hasn't reached shows its refusal under its field at once, and the form takes typing again once the view reaches it", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await openAurora(page)
+      const { revision } = await (await fetch(daemon.url + "api/state")).json()
+      let at = revision
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() !== "PUT" ? r.continue()
+        : r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(at) }, body: JSON.stringify({ kind: "validation", reason: "badRefresh", message: "Below zero" }) })))
+      const error = settingsDialog(page).locator("[data-slot=field-error]")
+      const free = daemon.holdReads("api/state")
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await error.waitFor()
+      assert.equal(await error.innerText(), "Invalid refresh interval")
+      await until(async () => (await refreshRadio(page, "24h").isEnabled()) && (await sourceSave(page).getAttribute("aria-busy")) === null, "refused at the view's revision, the form takes edits with every read held")
+      assert.equal(await sourceSave(page).isDisabled(), true, "and Save waits for an edit of the refused field")
+      free()
+      at = revision + 1
+      await refreshRadio(page, "24h").click()
+      assert.equal(await error.count(), 0, "an edit clears it")
+      const asked = requests("GET", "api/state").length
+      await sourceSave(page).click()
+      await error.waitFor()
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "past the view, Save is Pending while the view is read")
+      await until(() => requests("GET", "api/state").length > asked, "the view read again past the refusal")
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), "true", "a view older than the refusal frees nothing")
+      daemon.changeSlot("eu", { name: "EU later" }, { announce: false })
+      await until(async () => (await refreshRadio(page, "24h").isEnabled()) && (await sourceSave(page).getAttribute("aria-busy")) === null, "the view at the refusal frees the form")
+      assert.equal(await error.innerText(), "Invalid refresh interval", "the refusal stays under the field")
+      assert.equal(await toast(page, "").count(), 0, "and is no toast")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's rename, its Save and its Delete are one write: while one is out the others take no press, and only the one pressed is Pending", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("sources/aurora")
+    try {
+      const heading = page.locator("[data-slot=source-heading]")
+      const name = heading.locator("button[aria-label^='Rename ']")
+      const remove = heading.locator("button[aria-label^='Delete ']")
+      const door = holdWrites(page, "**/api/sources/aurora")
+      await door.install()
+      await name.click()
+      await page.getByLabel("Name of Aurora").fill("Borealis")
+      await page.keyboard.press("Enter")
+      await until(async () => (await name.getAttribute("aria-busy")) === "true", "the rename is Pending")
+      assert.equal(await remove.isDisabled(), true, "Delete waits while the rename is out")
+      await page.getByRole("button", { name: "Settings for Aurora" }).click()
+      await refreshRadio(page, "12h").waitFor()
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), null, "the dialog's Save isn't Pending for the rename")
+      assert.equal(await sourceSave(page).isDisabled(), true, "and takes no press")
+      await page.keyboard.press("Escape")
+      await settingsDialog(page).waitFor({ state: "detached" })
+      assert.match(await name.getAttribute("aria-label"), /Borealis/, "the dialog closes, and the rename's name stays")
+      await door.release()
+      await until(() => daemon.source("aurora").name === "Borealis", "the rename lands")
+      await until(async () => (await name.getAttribute("aria-busy")) === null && (await remove.isEnabled()), "the rename landed, both take a press")
+
+      await page.getByRole("button", { name: "Settings for Borealis" }).click()
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === "true", "Save is Pending")
+      assert.equal(await name.getAttribute("aria-busy"), null, "the name isn't Pending for the dialog's Save")
+      assert.equal(await name.isDisabled(), true, "and takes no press")
+      assert.equal(await remove.isDisabled(), true, "nor does Delete")
+      await door.release()
+      await settingsDialog(page).waitFor({ state: "detached" })
+
+      await until(() => remove.isEnabled(), "Save landed, Delete takes a press")
+      await remove.click()
+      const dialog = page.getByRole("alertdialog")
+      const confirm = dialog.getByRole("button", { name: "Delete", exact: true })
+      await until(() => confirm.isEnabled(), "Delete enables")
+      await confirm.click()
+      await until(async () => (await confirm.getAttribute("aria-busy")) === "true", "Delete is Pending")
+      assert.equal(await name.getAttribute("aria-busy"), null, "the name isn't Pending for the Delete")
+      assert.equal(await name.isDisabled(), true, "and takes no press")
+      assert.equal(await settingsDialog(page).count(), 0, "the settings saved before stay closed")
+      await door.release()
+      await page.waitForURL(/\/servers$/)
+      assert.equal(daemon.source("aurora"), undefined)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Delete opened while its rename has no answer is not that rename's: Delete takes no press and isn't Pending, and Cancel closes it", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      const heading = page.locator("[data-slot=source-heading]")
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() === "PUT" ? r.abort() : r.continue()))
+      await heading.locator("button[aria-label^='Rename ']").click()
+      await page.getByLabel("Name of Aurora").fill("Borealis")
+      await page.keyboard.press("Enter")
+      await page.route("**/api/state", (r) => r.abort())
+      await page.clock.fastForward(31_000)
+      await toast(page, "timed out").waitFor()
+      const remove = heading.locator("button[aria-label^='Delete ']")
+      await until(() => remove.isEnabled(), "Delete takes a press once the rename has ended unanswered")
+      await remove.click()
+      const dialog = page.getByRole("alertdialog")
+      const confirm = dialog.getByRole("button", { name: "Delete", exact: true })
+      await confirm.waitFor()
+      assert.equal(await confirm.getAttribute("aria-busy"), null, "the rename's write is not the Delete's Pending")
+      assert.equal(await confirm.isDisabled(), true, "and Delete waits for it")
+      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await dialog.waitFor({ state: "detached" })
+      assert.ok(daemon.source("aurora"), "nothing deleted")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's settings opened and closed while its rename has no answer leave that rename's toast and its Retry", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      const heading = page.locator("[data-slot=source-heading]")
+      let down = true
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() === "PUT" && down ? r.abort() : r.continue()))
+      await heading.locator("button[aria-label^='Rename ']").click()
+      await page.getByLabel("Name of Aurora").fill("Borealis")
+      await page.keyboard.press("Enter")
+      await page.route("**/api/state", (r) => (down ? r.abort() : r.continue()))
+      await page.clock.fastForward(31_000)
+      const unanswered = toast(page, "timed out")
+      await unanswered.waitFor()
+      await page.getByRole("button", { name: /^Settings for / }).click()
+      await refreshRadio(page, "12h").waitFor()
+      await page.keyboard.press("Escape")
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await page.clock.fastForward(1000)
+      assert.equal(await unanswered.count(), 1, "the rename's toast stays")
+      down = false
+      await unanswered.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.source("aurora").name === "Borealis", "Retry sends the rename")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's rename that meets another writer's is a single control's conflict: the name goes back to what is stored, the toast says theirs and mine with Keep mine, and Keep mine renames over the source as stored", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      const name = page.locator("[data-slot=source-heading]").locator("button[aria-label^='Rename ']")
+      await name.click()
+      await page.getByLabel("Name of Aurora").fill("Mine")
+      let theirs = false
+      await page.route("**/api/sources/aurora", async (r) => {
+        if (r.request().method() === "PUT" && !theirs) {
+          theirs = true
+          daemon.renameSource("aurora", "Theirs")
+        }
+        await r.continue()
+      })
+      await page.keyboard.press("Enter")
+      const said = toast(page, "changed to")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Aurora changed to Theirs Your value: Mine Keep mine")
+      await until(async () => (await name.getAttribute("aria-label")) === "Rename Theirs", "the name goes back to what is stored")
+      assert.equal(await page.getByRole("button", { name: /^(Save|Discard)$/ }).count(), 0, "no Save and no Discard")
+      const origin = daemon.source("aurora").origin
+      await said.getByRole("button", { name: "Keep mine" }).click()
+      await until(() => daemon.source("aurora").name === "Mine", "Keep mine renames over what is stored")
+      await until(async () => (await name.getAttribute("aria-label")) === "Rename Mine", "the heading shows it")
+      assert.deepEqual(daemon.source("aurora").origin, origin, "and nothing else of the source moves")
+      await until(async () => (await toast(page, "").count()) === 0, "Keep mine takes its toast")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a pasted source's Servers text the daemon refuses is the stock invalid field with its reason tied to it, once, and Save disabled until the next edit", async () => {
+    seedTroubled()
+    const { page, close } = await open("sources/pasted", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Settings for Pasted" }).click()
+      const servers = settingsDialog(page).getByRole("textbox", { name: "Servers" })
+      await servers.fill("not a valid server")
+      await sourceSave(page).click()
+      await until(async () => (await servers.getAttribute("aria-invalid")) === "true", "the Servers field ringed")
+      const reason = await servers.getAttribute("aria-describedby")
+      assert.ok(reason, "its reason is tied to it")
+      assert.equal(await page.locator(`[id="${reason}"]`).innerText(), "Unknown format")
+      assert.equal(await settingsDialog(page).getByText("Unknown format", { exact: true }).count(), 1, "once")
+      assert.equal(await sourceSave(page).isDisabled(), true, "Save disabled while the refused text stands")
+      assert.equal(await toast(page, "").count(), 0, "and no toast")
+      await servers.fill("trojan://pw@b.example:443#Borealis")
+      assert.equal(await servers.getAttribute("aria-invalid"), null, "an edit clears it")
+      assert.equal(await sourceSave(page).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a subscription's Save refused for one changed field rings that field with the reason under it; refused with two changed it is a toast, and the dialog stays as typed", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await openAurora(page)
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() !== "PUT" ? r.continue()
+        : r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "badUserAgent", message: "A User-Agent is one line of at most 200 characters." }) })))
+      await settingsDialog(page).getByRole("button", { name: "Advanced" }).click()
+      await settingsDialog(page).getByRole("combobox", { name: "User-Agent" }).click()
+      await page.getByRole("option", { name: "Custom" }).click()
+      const agent = settingsDialog(page).getByLabel("Custom User-Agent")
+      await agent.fill("Mine/1.0")
+      await sourceSave(page).click()
+      await until(async () => (await agent.getAttribute("aria-invalid")) === "true", "the User-Agent ringed")
+      assert.equal(await page.locator(`[id="${await agent.getAttribute("aria-describedby")}"]`).innerText(), "Bad User-Agent")
+      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").count(), 1, "once")
+      assert.equal(await toast(page, "").count(), 0)
+      await agent.fill("Mine/2.0")
+      await refreshRadio(page, "12h").click()
+      await sourceSave(page).click()
+      await toast(page, "bad User-Agent").waitFor()
+      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").count(), 0, "a refusal that names no one field is the toast")
+      assert.equal(await agent.inputValue(), "Mine/2.0", "the dialog stays as typed")
+      assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a refusal of the one field a Save changed stands under it after another writer moved a field it didn't touch", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      const { revision } = await (await fetch(daemon.url + "api/state")).json()
+      let refuse = false
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() !== "PUT" ? r.continue() : !refuse ? r.abort() : r.fulfill(badAgent(revision))))
+      const agent = await customAgent(page, "A".repeat(201))
+      await sourceSave(page).click()
+      const said = await noAnswer(page)
+      await changeAuroraUnheard({ refreshEverySeconds: 43200 })
+      daemon.changeSlot("eu", { name: "EU later" })
+      await until(async () => (await refreshRadio(page, "12h").getAttribute("aria-checked")) === "true", "the other writer's Refresh read")
+      refuse = true
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(async () => (await agent.getAttribute("aria-invalid")) === "true", "the User-Agent ringed")
+      assert.equal(await page.locator(`[id="${await agent.getAttribute("aria-describedby")}"]`).innerText(), "Bad User-Agent")
+      assert.equal(await toast(page, "bad User-Agent").count(), 0, "and no toast")
+      assert.equal(await sourceSave(page).isDisabled(), true, "Save waits for the next edit")
+      assert.equal(await refreshRadio(page, "12h").getAttribute("aria-checked"), "true", "Refresh is the other writer's")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Save's refusal that arrives after its fields were edited since is a toast, and the new draft stays saveable", async () => {
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      await openAurora(page)
+      let refuse = false
+      await page.route("**/api/sources/aurora", (r) => (r.request().method() !== "PUT" ? r.continue() : !refuse ? r.abort() : r.fulfill(badAgent(1))))
+      const dialog = settingsDialog(page)
+      const original = daemon.source("aurora").origin.userAgent
+      const agent = await customAgent(page, "A".repeat(201))
+      await sourceSave(page).click()
+      const said = await noAnswer(page)
+      const url = dialog.getByLabel("URL", { exact: true })
+      await url.fill("https://aurora.example/other")
+      await agent.fill(original)
+      refuse = true
+      await said.getByRole("button", { name: "Retry" }).click()
+      await toast(page, "bad User-Agent").waitFor()
+      assert.equal(await dialog.locator("[data-slot=field-error]").count(), 0, "no field holds a refusal of what it no longer says")
+      assert.equal(await url.getAttribute("aria-invalid"), null, "the URL typed since isn't ringed")
+      assert.equal(await sourceSave(page).isEnabled(), true, "and it can be saved")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Delete refused as referenced is the Delete's alone: its settings opened after the Delete is cancelled show no refusal", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const confirm = dialog.getByRole("button", { name: "Delete", exact: true })
+      await until(() => confirm.isEnabled(), "Delete enables")
+      daemon.changeSlot("eu", { exit: { kind: "source", source: "aurora" } }, { announce: false })
+      await confirm.click()
+      await dialog.getByRole("region", { name: "Used by" }).getByText("EU", { exact: true }).waitFor()
+      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await dialog.waitFor({ state: "detached" })
+      await openAurora(page)
+      assert.equal(await settingsDialog(page).locator("[data-slot=field-error]").count(), 0, "no refusal under the settings")
+      assert.equal(await settingsDialog(page).getByText(/Used by/).count(), 0, "the Delete's words stay with the Delete")
+      assert.equal(await sourceSave(page).getAttribute("aria-busy"), null)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Save whose conflict leaves no difference is no conflict: another writer stored the same refresh, and the dialog closes with no toast", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await openAurora(page)
+      await refreshRadio(page, "12h").click()
+      let theirs = false
+      await page.route("**/api/sources/aurora", async (r) => {
+        if (r.request().method() === "PUT" && !theirs) {
+          theirs = true
+          await changeAuroraUnheard({ refreshEverySeconds: 43200 })
+        }
+        await r.continue()
+      })
+      await sourceSave(page).click()
+      await until(() => requests("PUT", "api/sources/aurora").some((r) => r.status === 412), "the daemon finds another writer's")
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await page.waitForTimeout(300)
+      assert.equal(await toast(page, "").count(), 0, "nothing to say")
+      assert.equal(requests("PUT", "api/sources/aurora").length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Save over another writer's is a conflict: untouched fields take what is stored, the draft stays, and the toast names the touched field that moved, never the URL", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await openAurora(page)
+      await refreshRadio(page, "12h").click()
+      await settingsDialog(page).getByLabel("URL", { exact: true }).fill("https://mine.example/sub")
+      await changeAuroraUnheard({ paused: true, userAgent: "Other/1.0" })
+      await sourceSave(page).click()
+      const said = toast(page, "changed in another tab")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Aurora changed in another tab Refresh off", "the refresh that moved, as stored; the URL never")
+      assert.doesNotMatch(await said.innerText(), /mine\.example|example/, "no URL")
+      await until(async () => (await refreshRadio(page, "Off").getAttribute("aria-checked")) === "false" && (await refreshRadio(page, "12h").getAttribute("aria-checked")) === "true", "the draft stays")
+      assert.equal(await sourceSave(page).isEnabled(), true)
+      await sourceSave(page).click()
+      await until(() => daemon.source("aurora").origin.refreshEverySeconds === 43200, "Save sends the draft over what is stored")
+      assert.equal(daemon.source("aurora").origin.paused, false, "the reader's refresh, one field, over theirs")
+      assert.equal(daemon.source("aurora").origin.userAgent, "Other/1.0", "the other writer's User-Agent, untouched here, stands")
+      assert.equal(daemon.secrets("aurora").url, "https://mine.example/sub")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's settings save from their dialog with no rule, the tab has no Save and no settings, and Refresh off pauses the source", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      for (const name of ["URL", "User-Agent"]) assert.equal(await page.getByLabel(name, { exact: true }).count(), 0, `no ${name} on the tab`)
+      assert.equal(await page.getByRole("radiogroup", { name: "Refresh" }).count(), 0, "no Refresh on the tab")
+      assert.equal(await page.getByRole("button", { name: /^(Save|Discard)$/ }).count(), 0, "no Save and no Discard on the tab")
+      await page.getByRole("button", { name: "Settings for Aurora" }).click()
+      const dialog = page.getByRole("dialog", { name: "Settings" })
+      await dialog.getByLabel("URL", { exact: true }).waitFor()
+      await dialog.getByRole("radiogroup", { name: "Refresh" }).getByRole("radio", { name: "Off" }).click()
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      await until(() => requests("PUT", "api/sources/aurora").length === 1, "the save")
+      const body = JSON.parse(requests("PUT", "api/sources/aurora")[0].body)
+      assert.deepEqual(Object.keys(body).toSorted(), ["name", "origin"])
+      assert.equal(body.origin.paused, true)
+      await dialog.waitFor({ state: "hidden" })
+      await page.getByRole("button", { name: "Settings for Aurora" }).click()
+      assert.equal(await dialog.getByRole("radio", { name: "Off" }).getAttribute("aria-checked"), "true")
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "hidden" })
+      await refreshButton(page).focus()
+      await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ").trim() === "Refresh Off", "Refresh's card says it is off")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. every server a source lists shows on All servers and on its source's tab, none dimmed and none ticked", async () => {
+    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), server("l-ori", "EDGE-Amsterdam", "NL", 40)] })
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "EDGE-Amsterdam").waitFor()
+      await nav(page).locator(`a[href$="/sources/aurora"]`).click()
+      const row = rowOf(page, "EDGE-Amsterdam")
+      await row.waitFor()
+      assert.doesNotMatch(await row.getAttribute("class"), /opacity-50/)
+      assert.equal(await page.getByRole("checkbox").count(), 0, "a source's tab has no boxes")
+      assert.doesNotMatch(await page.locator("main").innerText(), /kept/i, "nothing says kept")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. at 390 px a server's name keeps a readable width beside its status words, and opens its details", async () => {
+    const lost = server("l-ams", "Amsterdam", "NL", 15, { presence: "missing", udp: "failed", missingSince: new Date().toISOString() })
+    daemon.set({ catalogue: [lost, server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)] })
+    const { page, close } = await open("sources/aurora", { width: 390 })
+    try {
+      const name = page.getByRole("button", { name: "Amsterdam", exact: true })
+      await name.waitFor()
+      assert.ok((await name.boundingBox()).width >= 60, `the name is ${(await name.boundingBox()).width}px wide`)
+      assert.ok(await rowOf(page, "Amsterdam").getByText("Missing", { exact: true }).count(), "the status words are still there, truncated")
+      const [words, cell] = await rowOf(page, "Amsterdam").getByText("Missing", { exact: true }).locator("..").evaluate((el) => [el.getBoundingClientRect().right, el.closest("td").getBoundingClientRect().right])
+      assert.ok(words <= cell + 0.5, `the status words give way inside the name's cell: they end at ${words}px, the cell at ${cell}px`)
+      assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), "no sideways scrolling")
+      await name.click()
+      await page.getByRole("dialog").getByText("Amsterdam", { exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source can be added as pasted text, and its text never comes back", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog")
+      await dialog.getByLabel("Source", { exact: true }).fill("trojan://pw@paste.example.net:443#Paste one")
+      await dialog.getByLabel("Name").fill("Pasted")
+      assert.equal(requests("POST", "api/sources/preview").length, 0, "pasted text goes out only with Add")
+      await dialog.getByRole("button", { name: "Add", exact: true }).click()
+      await dialog.waitFor({ state: "hidden" })
+      const stored = daemon.sources().find((s) => s.name === "Pasted")
+      assert.equal(stored.origin.kind, "manual")
+      assert.doesNotMatch(await page.locator("body").innerText(), /paste\.example\.net/)
+      await nav(page).getByRole("link", { name: /Pasted/ }).click()
+      await page.getByRole("button", { name: "Settings for Pasted" }).click()
+      const text = page.getByRole("dialog", { name: "Settings" }).locator(`[id="source-${stored.id}-text"]`)
+      await text.waitFor()
+      assert.equal(await text.inputValue(), "", "write-only")
+      assert.equal(await page.getByLabel("URL").count(), 0, "a source can't change origin")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Delete lists each slot it would be refused for with its own Exit; repointing one there is its write, Pending in the place kept at the row's end, and takes the row away; then Removes names what goes, and Delete takes the source", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const usedBy = dialog.getByRole("region", { name: "Used by" })
+      await usedBy.getByText("EU", { exact: true }).waitFor()
+      const remove = dialog.getByRole("button", { name: "Delete", exact: true })
+      assert.equal(await remove.isDisabled(), true, "Delete waits while a slot would refuse it")
+      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "All Aurora", "the slot's own Exit, a group the delete removes")
+      assert.equal(await dialog.getByRole("region", { name: "Removes" }).count(), 0)
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { await held; await r.continue() }, { times: 1 })
+      const select = usedBy.getByRole("combobox", { name: "Exit of EU" })
+      let before = null
+      await until(async () => {
+        const now = await select.boundingBox()
+        const still = before !== null && now.x === before.x && now.width === before.width
+        before = now
+        return still
+      }, "the dialog has opened to its size")
+      await usedBy.getByRole("combobox", { name: "Exit of EU" }).click()
+      await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+      await usedBy.getByLabel("Repointing EU").waitFor()
+      const during = await usedBy.getByRole("combobox", { name: "Exit of EU" }).boundingBox()
+      assert.deepEqual([during.x, during.width], [before.x, before.width], "the spinner takes the place the row kept for it, and the select doesn't move")
+      assert.equal(await usedBy.getByRole("combobox", { name: "Exit of EU" }).getAttribute("aria-disabled"), "true", "the row takes no second pick")
+      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "Direct", "it shows the pick at full strength")
+      release()
+      await usedBy.waitFor({ state: "detached" })
+      assert.deepEqual(daemon.slot("eu").exit, { kind: "direct" }, "the slot repointed")
+      const removes = dialog.getByRole("region", { name: "Removes" })
+      assert.equal((await removes.innerText()).replace(/\s+/g, " ").trim(), "Removes 3 All Aurora", "its servers as a count and the group by name")
+      await until(() => remove.isEnabled(), "Delete enables")
+      await remove.click()
+      await until(() => new URL(page.url()).pathname === BASE + "servers", "back to All servers")
+      assert.equal(daemon.source("aurora"), undefined)
+      assert.equal(await toast(page, "").count(), 0, "a delete that landed says nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Delete refused for a slot the view doesn't list yet stands in the dialog: its blockers Pending while read, the failed read with Retry, and Delete takes no press until they are read", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const remove = dialog.getByRole("button", { name: "Delete", exact: true })
+      await dialog.getByRole("region", { name: "Removes" }).waitFor()
+      await until(() => remove.isEnabled(), "Delete enables")
+      daemon.changeSlot("eu", { exit: { kind: "source", source: "aurora" } }, { announce: false })
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/state", async (r) => { await held; await r.fulfill({ status: 502, body: "Bad Gateway" }) })
+      await remove.click()
+      await until(() => daemon.log().some((r) => r.method === "DELETE" && r.status === 409), "the daemon refuses the delete")
+      const usedBy = dialog.getByRole("region", { name: "Used by" })
+      await usedBy.locator("[data-slot=skeleton]").first().waitFor()
+      assert.equal(await dialog.getByRole("region", { name: "Removes" }).count(), 0, "nothing says the source is free")
+      assert.equal(await remove.isDisabled(), true, "Delete takes no press while its blockers are read")
+      assert.equal(await remove.getAttribute("aria-busy"), "true", "and is Pending")
+      release()
+      const failed = usedBy.getByRole("alert")
+      await failed.getByText("HTTP 502", { exact: true }).waitFor()
+      assert.equal(await remove.isDisabled(), true, "Delete takes no press while its blockers are unread")
+      await page.unroute("**/api/state")
+      await failed.getByRole("button", { name: "Retry" }).click()
+      await usedBy.getByRole("combobox", { name: "Exit of EU" }).waitFor()
+      assert.equal(await remove.isDisabled(), true, "read, the blocker holds Delete back")
+      assert.equal(await toast(page, "").count(), 0, "the refusal stands in the dialog alone")
+      assert.ok(daemon.source("aurora"))
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's Delete refused for a slot whose read lands older than the refusal reads the view again until EU's row stands, Delete held back", () =>
+    deleteRefusedOverAnOldRead("sources/aurora", "Aurora", { kind: "source", source: "aurora" }))
+
+  test("17. a Delete with no answer for 30 s is its toast over the open dialog, whose Retry takes the press and sends the delete again under its key, the dialog staying", async () => {
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("sources/aurora", { clock: true })
+    try {
+      const sent = []
+      let down = true
+      await page.route("**/api/sources/aurora", (r) => {
+        if (r.request().method() !== "DELETE") return r.continue()
+        sent.push(r.request().headers()["idempotency-key"])
+        return down ? r.abort() : r.continue()
+      })
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      await dialog.getByRole("region", { name: "Removes" }).waitFor()
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+      await page.clock.fastForward(31_000)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      const before = sent.length
+      await said.getByRole("button", { name: "Retry" }).click({ timeout: 2_000 })
+      await until(() => sent.length > before, "Retry sends the delete again")
+      assert.equal(await dialog.isVisible(), true, "the dialog stays under the toast")
+      down = false
+      await page.clock.fastForward(1_000)
+      await until(() => new URL(page.url()).pathname === BASE + "servers", "the resend lands and the tab leaves")
+      assert.equal(new Set(sent).size, 1, "one key for every attempt")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. after a Delete has taken its source to All servers, another source picked opens and stays open", async () => {
+    daemon.addAcme()
+    daemon.changeSlot("eu", { exit: { kind: "direct" } })
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click()
+      await until(() => new URL(page.url()).pathname === BASE + "servers", "back to All servers")
+      const visits = []
+      page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) visits.push(new URL(frame.url()).pathname) })
+      await nav(page).locator(`a[href="${BASE}sources/acme"]`).click()
+      await headingOf(page).getByText("Acme", { exact: true }).waitFor()
+      await page.waitForTimeout(300)
+      assert.deepEqual(visits, [BASE + "sources/acme"], "the pick opens its tab, and nothing sends it back")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("adding a source", () => {
+  test("17. Add offers Source and Group, and Add source is one field that names no kind: a URL shows a link and Advanced, share links a list and their count, other text the list alone", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await nav(page).getByRole("button", { name: "Add", exact: true }).click()
+      assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Source", "Group"])
+      await page.getByRole("menuitem", { name: "Source", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      const field = dialog.getByLabel("Source", { exact: true })
+      await field.waitFor()
+      const mark = dialog.locator("[data-slot=field] [role=img]")
+      const advanced = dialog.getByRole("button", { name: "Advanced" })
+      const name = dialog.getByLabel("Name", { exact: true })
+      assert.equal(await mark.count(), 0, "an empty field has no mark")
+      await field.fill("https://sub.example.com/api/sub/abc")
+      assert.equal(await mark.getAttribute("aria-label"), "URL")
+      assert.equal(await mark.getAttribute("title"), "URL")
+      await advanced.waitFor()
+      assert.equal(await name.count(), 0, "a subscription's name follows its provider")
+      await field.fill("vless://a@nl.example.net:443#NL\nss://b@de.example.net:8388#DE\ntrojan://c@se.example.net:443#SE")
+      assert.equal(await mark.getAttribute("aria-label"), "3 links")
+      assert.equal(await shownWords(mark), "3")
+      assert.equal(await advanced.count(), 0, "pasted servers have nothing to fetch")
+      await name.waitFor()
+      await field.fill("proxies:\n  - name: NL\n    type: vless")
+      assert.equal(await mark.getAttribute("aria-label"), "Pasted text")
+      assert.equal(await shownWords(mark), "", "no count for Clash, sing-box or Xray text")
+      await field.fill("http://sub.example.com/api/sub/abc")
+      assert.equal(await dialog.locator("[data-slot=field-error]").innerText(), "Must start with https://")
+      assert.equal(await dialog.getByRole("button", { name: "Add", exact: true }).isEnabled(), false)
+      assert.doesNotMatch(await dialog.innerText(), /Subscription|Server Links|Pasted/, "no kind is named")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Add refuses only one http URL: one https URL is a subscription, and Clash or sing-box text with a URL in it, or share links with a URL among them, go to the daemon as pasted", async () => {
+    const paste = (file) => readFileSync(new URL(`../paste/${file}`, import.meta.url), "utf8")
+    const { page, close } = await open("servers", { width: 1280, theme: "light" })
+    try {
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      const field = dialog.getByLabel("Source", { exact: true })
+      const mark = dialog.locator("[data-slot=field] [role=img]")
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      const error = dialog.locator("[data-slot=field-error]")
+      const name = dialog.getByLabel("Name", { exact: true })
+      for (const [what, text, kind] of [
+        ["one URL with a trailing newline and spaces", "https://sub.example.com/api/sub/abc  \n  \n", "URL"],
+        ["the review's Clash document", paste("clash-url-line.yaml"), "Pasted text"],
+        ["a sing-box document with a URL in it", paste("sing-box-url.json"), "Pasted text"],
+        ["share links with a URL line among them", "vless://a@nl.example.net:443#NL\nhttps://sub.example.com/x\ntrojan://c@se.example.net:443#SE", "2 links"],
+      ]) {
+        await field.fill(text)
+        assert.equal(await mark.getAttribute("aria-label"), kind, what)
+        assert.equal(await error.count(), 0, `${what}: nothing under the field`)
+        if (kind !== "URL") await name.fill("Pasted")
+        assert.equal(await add.isEnabled(), true, `${what}: Add takes it`)
+      }
+      await field.fill(paste("clash-url-line.yaml"))
+      await name.fill("Clash")
+      await add.click()
+      await until(() => daemon.sources().some((x) => x.name === "Clash"), "the Clash document is added")
+      const put = daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/sources/")).at(-1)
+      assert.deepEqual(JSON.parse(put.body).origin, { kind: "manual", text: paste("clash-url-line.yaml") }, "as pasted")
+    } finally {
+      await close()
+    }
+  })
+
+  const addDialogOf = (page) => page.getByRole("dialog", { name: "Add source" })
+  const sourcePuts = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/sources/"))
+  const addedIds = () => daemon.sources().map((x) => x.id).filter((id) => id !== "aurora")
+
+  test("17. while Add is out the dialog is Pending and nothing closes it, Cancel, ×, Escape or a click outside; answered, it closes onto the new source", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Source")
+      const dialog = addDialogOf(page)
+      const field = dialog.getByLabel("Source", { exact: true })
+      await field.fill("https://sub.example.com/api/sub/abc")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route(/\/api\/sources\/[^/]+$/, async (r) => { if (r.request().method() === "PUT") await held; await r.continue() })
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      await add.click()
+      assert.equal(await add.getAttribute("aria-busy"), "true", "Add is Pending")
+      assert.equal(await add.isDisabled(), true, "and takes no second press")
+      assert.equal(await field.getAttribute("readonly"), "", "the field read-only")
+      assert.equal(await dialog.getByRole("button", { name: "Cancel" }).isDisabled(), true)
+      assert.equal(await dialog.getByRole("button", { name: "Close" }).isDisabled(), true, "its × off")
+      assert.equal(await dialog.getByRole("button", { name: "Advanced" }).isDisabled(), true)
+      await page.keyboard.press("Escape")
+      await page.mouse.click(5, 5)
+      assert.equal(await dialog.isVisible(), true, "Escape and a click outside leave it")
+      release()
+      await dialog.waitFor({ state: "hidden" })
+      const [id] = addedIds()
+      await page.waitForURL(new RegExp(`/sources/${id}$`))
+      assert.equal(await toast(page, "").count(), 0, "no toast: the new source is in sight")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an add with no answer for 30 s: the field editable with Request timed out under it in the toast's mark, and Add unchanged sends the same request under the same key, making one source", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await addMenu(page, "Source")
+      const dialog = addDialogOf(page)
+      const field = dialog.getByLabel("Source", { exact: true })
+      await field.fill("https://sub.example.com/api/sub/abc")
+      let down = true
+      await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" && down ? r.abort() : r.continue()))
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      await add.click()
+      await page.clock.fastForward(31_000)
+      const line = dialog.getByText("Request timed out", { exact: true })
+      await line.waitFor()
+      const said = toast(page, "timed out")
+      const markOf = (where) => where.locator("svg").first().evaluate((svg) => svg.getAttribute("class"))
+      assert.equal(await markOf(line), await markOf(said), "the no-answer toast's mark")
+      assert.equal(await field.getAttribute("readonly"), null, "the field editable again")
+      assert.match(await field.getAttribute("aria-describedby"), /no-answer/)
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Source timed out Retry")
+      down = false
+      await add.click()
+      await dialog.waitFor({ state: "hidden" })
+      const puts = sourcePuts()
+      assert.equal(new Set(puts.map((r) => r.idempotencyKey)).size, 1, "the same key throughout")
+      assert.equal(new Set(puts.map((r) => r.path)).size, 1, "at the same id")
+      assert.equal(addedIds().length, 1, "one source")
+      await said.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an add that landed though every answer was lost is found by the fresh read at 30 s: the dialog closes onto it, one source", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await addMenu(page, "Source")
+      const dialog = addDialogOf(page)
+      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await page.route(/\/api\/sources\/[^/]+$/, async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        await r.fetch()
+        await r.abort("connectionreset")
+      })
+      await dialog.getByRole("button", { name: "Add", exact: true }).click()
+      await page.clock.fastForward(31_000)
+      await dialog.waitFor({ state: "hidden" })
+      const [id] = addedIds()
+      await page.waitForURL(new RegExp(`/sources/${id}$`))
+      assert.equal(addedIds().length, 1, "one source")
+      assert.equal(new Set(sourcePuts().map((r) => r.idempotencyKey)).size, 1, "every attempt under one key")
+      assert.equal(sourcePuts().filter((r) => r.status === 200 && !r.replayed).length, 1, "committed once")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an add whose first try landed unheard: edited after Request timed out it is a new add, at a new id under a new key, so it makes a second source; one try that never landed makes one", async () => {
+    for (const firstLanded of [true, false]) {
+      daemon.reset()
+      const { page, close } = await open("servers", { clock: true })
+      try {
+        await addMenu(page, "Source")
+        const dialog = addDialogOf(page)
+        const field = dialog.getByLabel("Source", { exact: true })
+        await field.fill("https://first.example/sub")
+        const sent = []
+        page.on("request", (r) => { if (r.method() === "PUT" && /\/api\/sources\/[^/]+$/.test(r.url())) sent.push({ path: new URL(r.url()).pathname, key: r.headers()["idempotency-key"], url: JSON.parse(r.postData()).origin.url }) })
+        let lost = true
+        let reads = true
+        await page.route(/\/api\/sources\/[^/]+$/, async (r) => {
+          if (r.request().method() !== "PUT" || !lost) return r.continue()
+          if (firstLanded) await r.fetch()
+          await r.abort("connectionreset")
+        })
+        await page.route("**/api/state", (r) => (reads ? r.continue() : r.abort()))
+        reads = !firstLanded
+        await dialog.getByRole("button", { name: "Add", exact: true }).click()
+        await page.clock.fastForward(31_000)
+        await dialog.getByText("Request timed out", { exact: true }).waitFor()
+        lost = false
+        await field.fill("https://second.example/sub")
+        await dialog.getByRole("button", { name: "Add", exact: true }).click()
+        reads = true
+        await dialog.waitFor({ state: "hidden" })
+        const first = sent.filter((r) => r.url === "https://first.example/sub")
+        const second = sent.filter((r) => r.url === "https://second.example/sub")
+        assert.notEqual(first[0].path, second[0].path, "a new id")
+        assert.notEqual(first[0].key, second[0].key, "under a new key")
+        assert.equal(new Set(first.map((r) => r.key)).size, 1, "the first try's attempts under one key")
+        assert.equal(addedIds().length, firstLanded ? 2 : 1, firstLanded ? "the first landed, so two" : "the first never landed, so one")
+        assert.equal(sourcePuts().filter((r) => r.status === 200 && !r.replayed).length, addedIds().length, "no request committed twice")
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. a name another source has is the ringed field with Name in use under it, once, and Add disabled; a rename to it stays open and ringed, Enter refused, and its × puts the old name back; a source's own name in other letters is no clash", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Source")
+      const dialog = addDialogOf(page)
+      await dialog.getByLabel("Source", { exact: true }).fill("vless://a@nl.example.net:443#NL")
+      const name = dialog.getByLabel("Name", { exact: true })
+      await name.fill("acme")
+      assert.equal(await name.getAttribute("aria-invalid"), "true")
+      assert.equal(await dialog.locator("[data-slot=field-error]").innerText(), "Name in use")
+      assert.equal(await dialog.getByText("Name in use").count(), 1, "said once")
+      assert.equal(await dialog.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
+      await name.fill("Mine")
+      assert.equal(await dialog.getByRole("button", { name: "Add", exact: true }).isEnabled(), true)
+      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await page.goto(daemon.url + "sources/aurora")
+      const field = page.getByRole("textbox", { name: /^Name of / })
+      await page.getByRole("button", { name: "Rename Aurora" }).click()
+      await field.fill("Acme")
+      await page.getByText("Name in use").waitFor()
+      assert.equal(await field.getAttribute("aria-invalid"), "true")
+      await field.press("Enter")
+      assert.equal(await field.isVisible(), true, "Enter is refused")
+      assert.equal(requests("PUT", "api/sources/aurora").length, 0)
+      await page.getByRole("button", { name: "Cancel", exact: true }).click()
+      await page.getByRole("button", { name: "Rename Aurora" }).waitFor()
+      await page.getByRole("button", { name: "Rename Aurora" }).click()
+      await field.fill("AURORA")
+      assert.equal(await page.getByText("Name in use").count(), 0, "its own name is no clash")
+      await field.press("Enter")
+      await until(() => daemon.source("aurora").name === "AURORA", "renamed")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an Add pressed again after no answer with its URL spaced is the same add, and the daemon's refusal of it stands under the field", async () => {
+    const { page, close } = await open("servers", { clock: true })
+    try {
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      const field = dialog.getByLabel("Source", { exact: true })
+      let refuse = false
+      const sent = []
+      await page.route("**/api/sources/*", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        sent.push({ key: r.request().headers()["idempotency-key"], url: r.request().url(), body: r.request().postData() })
+        if (!refuse) return r.abort()
+        const { revision } = await (await fetch(daemon.url + "api/state")).json()
+        return r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision) }, body: JSON.stringify({ kind: "validation", reason: "notHttps", message: "The source URL must be an https address." }) })
+      })
+      await field.fill("https://example.invalid/%")
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      await add.click()
+      await page.clock.fastForward(31_000)
+      await toast(page, "timed out").waitFor()
+      await field.fill("  https://example.invalid/%  ")
+      refuse = true
+      await add.click()
+      const error = dialog.locator("[data-slot=field-error]")
+      await error.waitFor()
+      assert.equal(await error.innerText(), "Must start with https://", "under the field")
+      assert.deepEqual([new Set(sent.map((w) => w.key)).size, new Set(sent.map((w) => w.url)).size, new Set(sent.map((w) => w.body)).size], [1, 1, 1], "the same request, at the same id, under its key")
+      assert.equal(await add.isDisabled(), true, "Add waits for the next edit")
+      assert.equal(await toast(page, "https").count(), 0, "no toast")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an add refused at a revision the view hasn't reached shows its refusal under the field at once, and the field takes typing again once the view reaches it", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      const field = dialog.getByLabel("Source", { exact: true })
+      const { revision } = await (await fetch(daemon.url + "api/state")).json()
+      const free = daemon.holdReads("api/state")
+      daemon.changeSlot("eu", { name: "EU later" }, { announce: false })
+      await page.route("**/api/sources/*", (r) => (r.request().method() !== "PUT" ? r.continue()
+        : r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision + 1) }, body: JSON.stringify({ kind: "validation", reason: "unreadableText", message: "That text isn't a list of servers this gateway can read." }) })))
+      await field.fill("not a list of servers")
+      await dialog.getByLabel("Name", { exact: true }).fill("Odd")
+      const add = dialog.getByRole("button", { name: "Add", exact: true })
+      await add.click()
+      const error = dialog.locator("[data-slot=field-error]")
+      await error.waitFor()
+      assert.equal(await error.innerText(), "Unknown format", "under the field at once")
+      assert.equal(await add.getAttribute("aria-busy"), "true", "past the view, Add is Pending while the view is read")
+      free()
+      await until(async () => (await add.getAttribute("aria-busy")) === null, "the view at the refusal frees the form")
+      await field.fill("trojan://pw@odd.example:443#Odd")
+      assert.equal(await error.count(), 0, "the field takes typing, and an edit clears the refusal")
+      assert.equal(await toast(page, "").count(), 0, "no toast")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. what the daemon refuses stays in the field with its refusal under it, not in a toast, until the next edit", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      const field = dialog.getByLabel("Source", { exact: true })
+      await field.fill("not a list of servers")
+      await dialog.getByLabel("Name", { exact: true }).fill("Odd")
+      await dialog.getByRole("button", { name: "Add", exact: true }).click()
+      const error = dialog.locator("[data-slot=field-error]")
+      await until(async () => (await error.count()) > 0, "the refusal under the field")
+      assert.equal(await error.innerText(), "Unknown format")
+      assert.equal(await field.inputValue(), "not a list of servers", "the text stays")
+      assert.equal(await field.getAttribute("aria-invalid"), "true")
+      assert.equal(await toast(page, "That text").count(), 0, "no toast")
+      await field.fill("trojan://pw@odd.example:443#Odd")
+      assert.equal(await error.count(), 0, "an edit clears it")
+    } finally {
+      await close()
+    }
+  })
+})

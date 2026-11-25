@@ -1,0 +1,784 @@
+// The page end to end against the fake daemon: the Servers table, a server's week and its details.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { acme, groupView, server } from "./fake-daemon.mjs"
+import {
+  servePage, auroraWithDown, BASE, browser, card, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
+  rowsOf, shownWords, showOthers, tableOf, toast, toneOf, until, weekButton, weekPlace,
+} from "./page-harness.mjs"
+
+servePage()
+
+/** The drawing's evening, Tuesday 17 November 2026 at 20:30 in Moscow, and a page opened then and there with its clock stopped. */
+const EVENING = Date.parse("2026-11-17T20:30:00+03:00")
+
+async function openAtEvening(path, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark", timezoneId: "Europe/Moscow" })
+  await context.addInitScript(() => localStorage.setItem("theme", "dark"))
+  await context.clock.setFixedTime(EVENING)
+  const page = await context.newPage()
+  page.setDefaultTimeout(10_000)
+  await page.goto(daemon.url + path)
+  return { page, close: () => context.close() }
+}
+
+/** Runs `run` with this process in Moscow, as the page's zone is, and gives the process its own zone back after. */
+async function inMoscow(run) {
+  const zone = process.env.TZ
+  process.env.TZ = "Europe/Moscow"
+  try {
+    return await run()
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
+}
+
+/** How a chart's readout in `scope`, a card's wrapper or a dialog, stands: from each key's last name to its value, from p50's name
+ * to p95's key, how many lines the legend takes, each key's left edge, how far it reaches past the content's right edge, the
+ * plot's top, the tone of each dash in it and whether any stands outside a value. */
+const readoutBoxes = (scope) => scope.evaluate((el) => {
+  const box = (n) => n.getBoundingClientRect()
+  const legend = el.querySelector("[data-slot=chart-legend]")
+  const keys = [...legend.children].filter((k) => k.dataset.slot === "chart-key")
+  const names = (k) => [...k.querySelectorAll("[data-slot=chart-name]")]
+  const ping = legend.querySelector("[data-key=ping]")
+  const frame = el.matches("[data-slot=dialog-content]") ? el : el.firstElementChild
+  const edge = box(frame).right - parseFloat(getComputedStyle(frame).paddingRight)
+  const dashes = [...legend.querySelectorAll("*")].filter((n) => [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.includes("—")))
+  const muted = getComputedStyle(legend.querySelector("[data-slot=chart-name]")).color
+  return {
+    gaps: keys.map((k) => Math.round(box(k.querySelector("[data-slot=chart-value]")).left - box(names(k).at(-1)).right)),
+    marks: ping ? names(ping).slice(1).map((n) => { const mark = n.previousElementSibling; return { own: Math.round(box(n).left - box(mark).right), before: Math.round(box(mark).left - box(n.parentElement.previousElementSibling ?? names(ping)[0]).right) } }) : null,
+    lines: new Set([...legend.querySelectorAll("[data-slot=chart-name], [data-slot=chart-value]")].map((n) => Math.round(box(n).top))).size,
+    lefts: keys.map((k) => Math.round(box(k).left)),
+    past: Math.round(Math.max(...keys.map((k) => box(k).right)) - edge),
+    top: Math.round(box(el.querySelector("[data-slot=chart]")).top),
+    dashes: dashes.map((d) => (getComputedStyle(d).color === muted ? "muted" : "plain")),
+    bare: dashes.filter((d) => !d.closest("[data-slot=chart-value]")).length,
+  }
+})
+
+describe("a long list of servers", () => {
+  test("17. 358 servers on All servers cost one screen-width listener, no popover at rest and no week read until a name is reached", async () => {
+    manyServers(358)
+    const { page, context, close } = await open("")
+    try {
+      await context.addInitScript(() => {
+        window.wideListeners = 0
+        const add = MediaQueryList.prototype.addEventListener
+        MediaQueryList.prototype.addEventListener = function (...args) {
+          if (this.media.includes("768px")) window.wideListeners++
+          return add.apply(this, args)
+        }
+      })
+      await page.goto(daemon.url + "servers")
+      await until(async () => (await page.locator("tbody tr").count()) === 358, "every server")
+      assert.ok((await page.evaluate(() => window.wideListeners)) <= 1, "one at most, however many rows")
+      const weeks = () => requests("GET", "api/analytics").filter((r) => r.search.includes("lineage=l-")).length
+      assert.equal(weeks(), 0)
+      const name = page.getByRole("button", { name: "Node 7x", exact: true })
+      await name.focus()
+      await until(() => weeks() === 1, "the week of the name reached")
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "which keeps the keys")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("the Servers table", () => {
+  const H = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
+  const names = (page) => page.locator("tbody tr td:nth-child(3)").allInnerTexts()
+
+  test("17. Status, Country, Name, Source, Protocol, Ping, Stability and In use, with no Score, best first", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Frankfurt").waitFor()
+      const headers = (await page.locator("thead th").allInnerTexts()).map((h) => h.replace(/\s+/g, " ").trim())
+      assert.deepEqual(headers.slice(0, 8), ["Status", "Country", "Name", "Source", "Protocol", "Ping p50 / p95", "Stability", "In use"], "Source shows with one source")
+      assert.ok(!headers.some((x) => /Score|Up 7d/.test(x)), "All servers has no Score")
+      assert.match(await rowOf(page, "Frankfurt").innerText(), /VLESS · TCP/)
+      assert.equal(await page.getByRole("button", { name: "Group by config" }).count(), 0)
+      assert.deepEqual((await names(page)).map((x) => x.trim()), ["Frankfurt", "Amsterdam", "Paris"], "best first by score")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server both missing and unsupported reads Unsupported alike in its row, its details and the Exit menu, which takes no pick of it, and offers no Test", async () => {
+    daemon.set({ catalogue: daemon.catalogue().map((l) => (l.id === "l-par" ? { ...l, presence: "missing", missingSince: new Date(Date.now() - 5 * 3600e3).toISOString(), supported: false } : l)) })
+    const { page, close } = await open("servers")
+    try {
+      const row = rowOf(page, "Paris")
+      await row.waitFor()
+      const words = await row.innerText()
+      assert.match(words, /Unsupported/)
+      assert.doesNotMatch(words, /Missing/, "one word for the one standing")
+      assert.equal(await row.getByRole("button", { name: /^Test/ }).count(), 0, "no Test")
+      await row.getByRole("button", { name: "Paris", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Paris" })
+      const health = dialog.locator("[data-slot=row]").filter({ hasText: "Health" })
+      await health.waitFor()
+      assert.equal((await health.innerText()).replace(/\s+/g, " ").trim(), "Health Unsupported", "the details say what the row says")
+      assert.equal(await dialog.getByRole("button", { name: /^Test/ }).count(), 0, "no Test in the details")
+      await page.keyboard.press("Escape")
+      await page.goto(daemon.url)
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const option = page.getByRole("dialog").locator('[data-value="server:l-par"]')
+      await option.waitFor()
+      assert.match(await option.innerText(), /Unsupported/)
+      assert.doesNotMatch(await option.innerText(), /Missing/)
+      assert.equal(await option.getAttribute("aria-disabled"), "true", "the menu takes no pick of it")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Test's answer stands beside its gauge: the ping, or a Dot and Failed or Not run with the reason in its card; in the details the reading's age stands in the subtitle and Test has its word", async () => {
+    const answer = { verdict: "succeeded" }
+    const { page, close } = await open("servers", { width: 1280 })
+    await page.route((url) => url.pathname.endsWith("/probe"), (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "Sidegate-Revision": "1" },
+      body: JSON.stringify({ lineage: "l-fra", verdict: answer.verdict, pingMs: answer.verdict === "succeeded" ? 222 : null, newConnectionMs: null, at: new Date().toISOString() }) }))
+    try {
+      const row = rowOf(page, "Frankfurt")
+      await row.getByRole("button", { name: "Test", exact: true }).click()
+      await row.getByText("222 ms", { exact: true }).waitFor()
+      for (const [verdict, words, reason] of [["failed", "Failed", "No response"], ["unknown", "Not run", "No route"]]) {
+        answer.verdict = verdict
+        await row.getByRole("button", { name: "Test", exact: true }).click()
+        const shown = row.getByRole("button", { name: `${words}: ${reason}` })
+        await shown.hover()
+        await until(async () => (await card(page).innerText().catch(() => "")) === reason, `${words}'s reason in its card`)
+        await page.mouse.move(0, 0)
+      }
+      await row.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.getByText("Country").waitFor()
+      assert.equal(await dialog.locator("svg.lucide-history").count(), 1, "the reading's age beside the history sign")
+      const labels = await dialog.locator("[data-slot=row] > span:first-child").allInnerTexts()
+      assert.ok(labels.includes("Health") && !labels.includes("Checked"), `no Checked row: ${labels.join(", ")}`)
+      await dialog.getByRole("button", { name: "Test", exact: true }).click()
+      await dialog.getByRole("button", { name: "Not run: No route" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Test with no answer for 30 s is its toast over the open details, whose Retry takes the press, and the details stay to show the answer", async () => {
+    const { page, close } = await open("servers", { width: 1280, clock: true })
+    try {
+      let down = true
+      await page.route("**/api/servers/l-fra/probe", (r) => (down ? r.abort() : r.continue()))
+      await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.getByText("Country").waitFor()
+      await dialog.getByRole("button", { name: "Test", exact: true }).click()
+      await page.clock.fastForward(31_000)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      down = false
+      await said.getByRole("button", { name: "Retry" }).click({ timeout: 2_000 })
+      await dialog.getByText("222 ms", { exact: true }).waitFor()
+      assert.equal(await dialog.isVisible(), true, "the press on the toast leaves the details open")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Test's answer stands its minute and then goes, so a one-off answer never reads as current", async () => {
+    const { page, close } = await open("servers", { width: 1280, clock: true })
+    try {
+      const row = rowOf(page, "Frankfurt")
+      await row.getByRole("button", { name: "Test", exact: true }).click()
+      await row.getByText("222 ms", { exact: true }).waitFor()
+      await page.clock.fastForward(30_000)
+      assert.equal(await row.getByText("222 ms", { exact: true }).count(), 1, "half a minute on, it stands")
+      await page.clock.fastForward(31_000)
+      await row.getByText("222 ms", { exact: true }).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server's dialog gives the reason for its status to the keyboard and a screen reader", async () => {
+    const frankfurt = server("l-fra", "Frankfurt", "DE", 9)
+    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...frankfurt, health: { ...frankfurt.health, verdict: "failed" } }] })
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
+      await page.getByRole("dialog").getByText("Offline", { exact: true }).waitFor()
+      let reached = false
+      for (let i = 0; i < 20 && !reached; i++) {
+        await page.keyboard.press("Tab")
+        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Offline: Not responding")
+      }
+      assert.ok(reached, "Tab reaches the status, and its reason is part of its name")
+      await until(async () => (await card(page).innerText().catch(() => "")) === "Not responding", "focus opens the reason's card")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server with failovers and no reading this week shows Failovers and their count over the empty frame and its failover lines, in its name's card and its details alike, and one with only failed checks opens no card", async () => {
+    const health = { ...server("l-fra", "Frankfurt", "DE", 9).health, incidents7d: 3 }
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9, { health }), server("l-ams", "Amsterdam", "NL", 15, { health: { ...health, incidents7d: 4 } })], analytics: failoversOnly })
+    const { page, close } = await open("servers")
+    try {
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await card.locator("[data-slot=chart-frame]").waitFor()
+      assert.equal(await readoutOf(card), "7d Failovers 2", "the window and the week's failovers, the ping keys held unseen")
+      assert.equal(await card.locator("[data-slot=chart-frame] .recharts-reference-line").count(), 2, "the frame draws the week's two failover lines")
+      await card.getByLabel("No reading in 7 days").waitFor()
+      await page.mouse.move(0, 0)
+      await card.waitFor({ state: "detached" })
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog")
+      await dialog.locator("[data-slot=chart-frame]").waitFor()
+      assert.equal(await readoutOf(dialog), "7d Failovers 2", "the details read the same")
+      assert.equal(await dialog.locator("[data-slot=chart-frame] .recharts-reference-line").count(), 2)
+      await page.keyboard.press("Escape")
+      await page.mouse.move(0, 0)
+      await page.getByRole("button", { name: "Amsterdam", exact: true }).hover()
+      await until(() => daemon.log().filter((r) => r.method === "GET" && r.path === BASE + "api/analytics").length >= 2, "Amsterdam's week asked for")
+      await page.waitForTimeout(700)
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "failed checks alone open no card that says Failovers 0")
+    } finally {
+      await close()
+    }
+  })
+
+  /** A week of pings for Frankfurt, read slower than the hover card's open delay, and the heights `selector` takes frame by frame. */
+  const at = (h) => new Date(Math.floor((Date.now() - h * 3600e3) / 21600e3) * 21600e3).toISOString()
+  const pinged = (lineage) => (h) => ({
+    start: at(h), source: "aurora", lineage, country: "DE", uploaded: 0, downloaded: 0, probeSuccesses: 10, probeAttempts: 10, wanExcluded: 0, unknown: 0,
+    pingMedianMs: 9, pingP95Ms: 13, newConnectionMedianMs: 27, forcedSwitchAways: 0, servedSeconds: 21600, incidents: 0, managementTrafficIncluded: false,
+  })
+  const weekOfPings = (from, to, step, lineages) => (lineages.includes("l-fra") ? [0, 6, 12, 24, 30, 48].map(pinged("l-fra")) : [])
+  /** Frankfurt's week with two failovers in it and no reading, and Amsterdam's with failed checks alone. */
+  const failoversOnly = (from, to, step, lineages) => [30, 80].map((h) => ({ ...pinged("l-fra")(h), pingMedianMs: null, pingP95Ms: null, probeSuccesses: 0, forcedSwitchAways: 1 }))
+    .concat([{ ...pinged("l-ams")(30), pingMedianMs: null, pingP95Ms: null, probeSuccesses: 0 }]).filter((b) => lineages.includes(b.lineage))
+  const SLOW_READ = { "api/analytics": 800 }
+  const watchHeights = (page, selector) => page.evaluate((sel) => {
+    window.heights = []
+    const watch = window.watch = (window.watch ?? 0) + 1
+    const frame = () => {
+      if (window.watch !== watch) return
+      const el = document.querySelector(sel)
+      const h = el ? el.offsetHeight : null
+      if (window.heights.length === 0 || window.heights.at(-1) !== h) window.heights.push(h)
+      requestAnimationFrame(frame)
+    }
+    frame()
+  }, selector)
+  const heightsSeen = (page) => page.evaluate(() => window.heights)
+
+  test("17. hovering a server with nothing in its week opens no card", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9), server("l-ams", "Amsterdam", "NL", 15)], analytics: weekOfPings, readDelay: SLOW_READ })
+    const { page, close } = await open("servers")
+    try {
+      const name = page.getByRole("button", { name: "Amsterdam", exact: true })
+      await name.waitFor()
+      await watchHeights(page, "[data-radix-popper-content-wrapper]")
+      await name.hover()
+      await until(() => daemon.log().some((r) => r.method === "GET" && r.path === BASE + "api/analytics"), "the week asked for")
+      await page.waitForTimeout(SLOW_READ["api/analytics"] + 600)
+      assert.deepEqual(await heightsSeen(page), [null], "no card, not even while the week is read")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. hovering a server with a week of pings opens its card once, at one size", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings, readDelay: SLOW_READ })
+    const { page, close } = await open("servers")
+    try {
+      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+      await name.waitFor()
+      await watchHeights(page, "[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await name.hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await card.getByText("Failovers").waitFor()
+      await page.waitForTimeout(500)
+      assert.equal(await card.locator("svg.recharts-surface").count(), 1, "the card holds the chart")
+      const heights = await heightsSeen(page)
+      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
+      assert.equal(heights[0], null)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server name's card reads 7d and the week's failovers over its chart at rest, names the seven local days ending today, today's bold, and on a place reads its six hours, its failovers and its pair in whole ms, in the line that was there", async () => {
+    const fractional = (from, to, step, lineages) => weekOfPings(from, to, step, lineages).map((b) => ({ ...b, pingMedianMs: 67.39099999999999, pingP95Ms: 69.601 }))
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: fractional })
+    const { page, close } = await open("servers")
+    try {
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await card.locator("svg.recharts-surface").waitFor()
+      assert.equal(await readoutOf(card), "7d Failovers 0 Ping p50 p95", "at rest: the window, the week's failovers and the ping keys, the pair's place empty")
+      const window = card.locator("[data-slot=chart-window]")
+      assert.equal(await toneOf(window), "muted", "the window is muted, as a source's week has it")
+      assert.ok((await window.boundingBox()).y + 4 < (await card.locator("[data-slot=chart-legend]").boundingBox()).y, "it heads the keys")
+      assert.ok((await card.locator("[data-slot=chart-legend]").boundingBox()).y < (await card.locator("[data-slot=chart]").boundingBox()).y, "the keys stand over the plot")
+      const rest = await readoutBoxes(card)
+      const chart = card.locator("[data-slot=chart]")
+      const box = await chart.boundingBox()
+      for (const x of [0.9, 0.92]) await page.mouse.move(box.x + box.width * x, box.y + box.height * 0.5)
+      await until(async () => (await window.innerText()) !== "7d", "the readout reads the place")
+      const words = await readoutOf(card)
+      assert.match(words, /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 67 \/ 70 ms$/, `its six hours, and its pair in whole ms: ${words}`)
+      assert.equal(await card.locator("[data-slot=chart-band]").count(), 1, "the band marks the place")
+      assert.deepEqual((await readoutBoxes(card)).lefts, rest.lefts, "no key moves")
+      assert.equal(await page.locator(".recharts-tooltip-wrapper, [data-slot=week-tip]").count(), 0, "no tooltip stands anywhere")
+      await page.mouse.move(box.x + 2, box.y - 4)
+      await until(async () => (await window.innerText()) === "7d", "a mouse leaving the plot returns to the week at once")
+      const letters = await card.locator("[data-slot=day-letter]").evaluateAll((all) => all.map((t) => (t.classList.contains("font-semibold") ? `*${t.textContent}` : t.textContent)))
+      const days = [6, 5, 4, 3, 2, 1, 0].map((n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${n === 0 ? "*" : ""}${d.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2)}` })
+      assert.deepEqual(letters, days, "the seven local days ending today, today's bold")
+    } finally {
+      await close()
+    }
+  })
+
+  /** A week at the drawing's evening: four digits in the last six hours with two failovers, p50 alone in the six before, none in the
+   * six before those, then 70 / 104 ms, and 60 / 80 ms from there back. */
+  const EVENING_PLACE = Math.floor(EVENING / 21600e3) * 21600e3
+  const slowWeek = (from, to, step, lineages) => (lineages.includes("l-fra") ? Array.from({ length: 28 }, (_, i) => ({
+    ...pinged("l-fra")(0), start: new Date(EVENING_PLACE - i * 21600e3).toISOString(), forcedSwitchAways: i === 0 ? 2 : 0,
+    ...[{ pingMedianMs: 1204, pingP95Ms: 3980 }, { pingMedianMs: 1204, pingP95Ms: null }, { pingMedianMs: null, pingP95Ms: null, probeSuccesses: 0 }, { pingMedianMs: 70, pingP95Ms: 104 }][i] ?? { pingMedianMs: 60, pingP95Ms: 80 },
+  })) : [])
+  /** Rests the pointer on the place `back` six hours before the last of the chart in `scope`, and waits for the readout to read it. */
+  const placeAt = async (page, scope, back) => {
+    const box = await scope.locator("[data-slot=chart]").boundingBox()
+    const x = box.x + 56 + ((27 - back + 0.5) * (box.width - 56 - 4)) / 28
+    const before = await readoutOf(scope)
+    for (const dx of [0, 1]) await page.mouse.move(x + dx, box.y + 40)
+    await until(async () => (await readoutOf(scope)) !== before, "the readout reads the place")
+    return readoutOf(scope)
+  }
+
+  test("17. a server's readout holds one line through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the name's card at 1280 px and the details at 390 px: no key moves, each value 4 px after its name and the pair 8 px after p95, each line's mark 4 px before its name and 8 px after the name before it, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: slowWeek })
+    await inMoscow(async () => {
+      for (const [width, where] of [[1280, "card"], [390, "details"]]) {
+        const { page, close } = await openAtEvening("servers", width)
+        try {
+          const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+          let scope
+          if (where === "card") {
+            await name.hover()
+            scope = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+          } else {
+            await name.click()
+            scope = page.getByRole("dialog")
+          }
+          await scope.locator("svg.recharts-surface").waitFor()
+          await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+          const label = `${where} at ${width} px`
+          assert.equal(await readoutOf(scope), "7d Failovers 2 Ping p50 p95", `${label}: at rest`)
+          const rest = await readoutBoxes(scope)
+          assert.deepEqual({ gaps: rest.gaps, marks: rest.marks, lines: rest.lines, bare: rest.bare }, { gaps: [4, 8], marks: [{ own: 4, before: 8 }, { own: 4, before: 8 }], lines: 1, bare: 0 }, `${label}: at rest`)
+          assert.ok(rest.past <= 0, `${label}: the line inside the card at rest, ${rest.past} px past`)
+          for (const [back, want, dashes] of [[3, "Failovers 0 Ping p50 p95 70 / 104 ms", []], [2, "Failovers 0 Ping p50 p95", []], [0, "Failovers 2 Ping p50 p95 1204 / 3980 ms", []], [1, "Failovers 0 Ping p50 p95 1204 / — ms", ["muted"]]]) {
+            const words = await placeAt(page, scope, back)
+            assert.match(words, new RegExp(`^\\w{3} \\d\\d:\\d\\d–\\d\\d:\\d\\d ${want.replace(/[/]/g, "\\/")}$`), `${label}: ${words}`)
+            const now = await readoutBoxes(scope)
+            assert.deepEqual({ gaps: now.gaps, marks: now.marks, lines: now.lines, lefts: now.lefts, top: now.top, dashes: now.dashes, bare: now.bare },
+              { gaps: [4, 8], marks: [{ own: 4, before: 8 }, { own: 4, before: 8 }], lines: 1, lefts: rest.lefts, top: rest.top, dashes, bare: 0 }, `${label}, ${want}`)
+            assert.ok(now.past <= 0, `${label}, ${want}: nothing leaves the card, ${now.past} px past`)
+          }
+        } finally {
+          await close()
+        }
+      }
+    })
+  })
+
+  test("17. on a phone a tap on a server's chart reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
+    const pinged = /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 9 \/ 13 ms$/
+    for (const where of ["details", "name's card"]) {
+      const { page, context, close } = await open("servers", { width: 390, touch: true })
+      try {
+        const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+        let scope
+        if (where === "details") {
+          await name.tap()
+          scope = page.getByRole("dialog")
+        } else {
+          const at = await name.boundingBox()
+          const cdp = await context.newCDPSession(page)
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 10, y: at.y + at.height / 2 }] })
+          await page.waitForTimeout(800)
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+          scope = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+        }
+        await scope.locator("svg.recharts-surface").waitFor()
+        await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+        const window = scope.locator("[data-slot=chart-window]")
+        const box = await scope.locator("[data-slot=chart]").boundingBox()
+        const placeX = (back) => box.x + 56 + ((27 - back + 0.5) * (box.width - 60)) / 28
+        const y = box.y + 40
+        await page.touchscreen.tap(placeX(0), y)
+        await until(async () => (await window.innerText()) !== "7d", `${where}: a tap reads its place`)
+        const read = await readoutOf(scope)
+        assert.match(read, pinged, where)
+        await page.waitForTimeout(600)
+        assert.equal(await readoutOf(scope), read, `${where}: the place stays after the finger lifts`)
+        assert.equal(await scope.locator("[data-slot=chart-band]").count(), 1, `${where}: and its band`)
+        await page.touchscreen.tap(placeX(0), y)
+        await page.waitForTimeout(600)
+        assert.equal(await readoutOf(scope), read, `${where}: a second tap on the same place reads it still`)
+        await page.touchscreen.tap(placeX(2), y)
+        await until(async () => ![read, "7d"].includes(await window.innerText()) && pinged.test(await readoutOf(scope)), `${where}: a tap on another place reads that place`)
+        await page.waitForTimeout(600)
+        assert.match(await readoutOf(scope), pinged, `${where}: and keeps it`)
+        assert.notEqual(await readoutOf(scope), read, where)
+        await page.touchscreen.tap(placeX(0), box.y + box.height - 6)
+        await until(async () => (await window.innerText()) === "7d", `${where}: a tap on the axis returns to the week`)
+        await page.touchscreen.tap(placeX(0), y)
+        await until(async () => (await window.innerText()) !== "7d", `${where}: after the axis, a tap on the plot reads its place again`)
+        await page.waitForTimeout(600)
+        assert.equal(await readoutOf(scope), read, `${where}: and keeps it`)
+        await (where === "details" ? scope.getByText("Country", { exact: true }) : window).tap()
+        await until(async () => (await window.innerText()) === "7d", `${where}: a tap off the chart returns to the week`)
+        assert.equal(await scope.locator("[data-slot=chart-band]").count(), 0, where)
+        await page.touchscreen.tap(placeX(0), y)
+        await until(async () => (await readoutOf(scope)) === read, `${where}: and the next tap on the plot reads its place`)
+        assert.equal(await scope.count(), 1, `${where}: open through every tap`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. the arrow keys move the place on a server's focused chart in its details, Home and End take the ends, and leaving it returns to 7d", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: slowWeek })
+    await inMoscow(async () => {
+      const { page, close } = await openAtEvening("servers", 1280)
+      try {
+        await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
+        const dialog = page.getByRole("dialog")
+        await dialog.locator("svg.recharts-surface").waitFor()
+        const chart = dialog.getByRole("group", { name: "The week by six hours" })
+        await chart.focus()
+        const window = dialog.locator("[data-slot=chart-window]")
+        await page.keyboard.press("ArrowLeft")
+        await until(async () => /1204 \/ 3980 ms$/.test(await readoutOf(dialog)), "from the week, ArrowLeft takes the last place")
+        await page.keyboard.press("ArrowLeft")
+        await until(async () => /1204 \/ — ms$/.test(await readoutOf(dialog)), "and the one before it")
+        await page.keyboard.press("ArrowRight")
+        await until(async () => /1204 \/ 3980 ms$/.test(await readoutOf(dialog)), "ArrowRight moves back")
+        await page.keyboard.press("Home")
+        const first = await window.innerText()
+        await page.keyboard.press("ArrowLeft")
+        await page.waitForTimeout(100)
+        assert.equal(await window.innerText(), first, "the first place is the end")
+        await page.keyboard.press("Tab")
+        await until(async () => (await window.innerText()) === "7d", "leaving the chart returns to the week")
+      } finally {
+        await close()
+      }
+    })
+  })
+
+  test("17. a server's dialog opens at once, its week's frame spinning, and keeps its height while the week is read", async () => {
+    for (const [label, analytics] of [["no probes", () => []], ["a week of pings", weekOfPings]]) {
+      daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics, readDelay: SLOW_READ })
+      const { page, close } = await open("servers")
+      try {
+        const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+        await name.waitFor()
+        await watchHeights(page, "[data-slot=dialog-content]")
+        await name.click()
+        await page.getByRole("dialog").getByRole("status", { name: "Loading 7-day history" }).waitFor()
+        assert.equal(await page.getByRole("dialog").getByText("Country", { exact: true }).isVisible(), true, `${label}: its facts stand while the week is read`)
+        await (label === "no probes" ? page.getByRole("dialog").getByLabel("No reading in 7 days") : page.getByRole("dialog").getByText("Failovers")).waitFor()
+        await page.waitForTimeout(500)
+        const heights = await heightsSeen(page)
+        assert.equal(heights.length, 2, `${label}: closed, then one height: ${heights}`)
+        assert.equal(heights[0], null, label)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. a server's details with nothing in their week draw the chart's frame, its days, its ms and the muted dash", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: () => [] })
+    const { page, close } = await open("servers")
+    try {
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const frame = page.getByRole("dialog").locator("[data-slot=chart-frame]")
+      await frame.getByLabel("No reading in 7 days").waitFor()
+      const words = (await frame.innerText()).replace(/\s+/g, " ").trim()
+      assert.match(words, /\bms\b/, `the axis's unit: ${words}`)
+      assert.match(words, /—$/, "the muted dash")
+      /* The week is 28 six-hour buckets aligned to UTC, which touch eight local days off UTC: the axis names the seven ending today. */
+      assert.equal(await frame.locator("[data-slot=day-letter]").count(), 7, "and the week's seven days")
+    } finally {
+      await close()
+    }
+  })
+
+  /** Past the two seconds a read stays fresh. */
+  const STALE_MS = 2300
+
+  test("17. a server's dialog opened again after its week went stale shows the new read and not the stale week, and keeps one height", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: () => [], readDelay: SLOW_READ })
+    const { page, close } = await open("servers", { width: 360 })
+    try {
+      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+      await name.click()
+      await page.getByRole("dialog").getByLabel("No reading in 7 days").waitFor()
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "hidden" })
+      await page.mouse.move(0, 0)
+      await page.waitForTimeout(STALE_MS)
+      daemon.set({ analytics: weekOfPings })
+      await watchHeights(page, "[data-slot=dialog-content]")
+      await name.click()
+      await page.getByRole("dialog").getByText("Failovers").waitFor()
+      await page.waitForTimeout(500)
+      assert.equal(await page.getByRole("dialog").getByLabel("No reading in 7 days").count(), 0, "the new week's pings, not the stale empty week")
+      assert.ok(await page.getByRole("dialog").locator(".recharts-line").count() > 0, "the new week's ping lines")
+      const heights = await heightsSeen(page)
+      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
+      assert.equal(heights[0], null)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a hover card opened after its week went stale, on returning to the tab, waits for the new read and opens once at its size", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: failoversOnly, readDelay: SLOW_READ })
+    const { page, close } = await open("servers")
+    try {
+      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await name.hover()
+      await card.getByText("Failovers").waitFor()
+      await nav(page).locator('a[href$="/sources/aurora"]').click()
+      await page.getByPlaceholder("Search").waitFor()
+      await page.waitForTimeout(STALE_MS)
+      daemon.set({ analytics: weekOfPings })
+      await page.goBack()
+      await name.waitFor()
+      await watchHeights(page, "[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await name.hover()
+      await card.locator("svg.recharts-surface").waitFor()
+      await page.waitForTimeout(500)
+      const heights = await heightsSeen(page)
+      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
+      assert.equal(heights[0], null)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. search reads only the words a row shows", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.getByPlaceholder("Search").fill("false")
+      await page.getByText("No match").waitFor()
+      await page.getByPlaceholder("Search").fill("france")
+      await until(async () => (await page.locator("tbody tr").count()) === 1, "only Paris")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the dot's header filters All servers by status, hiding rows, and a source's tab has no Status filter", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-fra") })
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      const dialog = await openFilter(page, "Status")
+      assert.deepEqual((await dialog.getByRole("option").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim()), ["Online 2", "Offline 1", "Unchecked 0"])
+      await dialog.getByRole("option", { name: /Offline/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 1, "only the failing server")
+      await page.getByRole("group", { name: "Status filter" }).waitFor()
+      await page.goto(daemon.url + "sources/aurora")
+      await rowOf(page, "Paris").waitFor()
+      assert.equal(await page.getByRole("button", { name: "Filter servers by Status" }).count(), 0, "a source's tab has no Status filter")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a dormant server reads Unchecked, greyed, with its age, and its ping is muted, its card saying when it was measured", async () => {
+    const health = { ...server("l-ams", "Amsterdam", "NL", 15).health, current: false, checkedAt: H(12 * 24), pingAt: H(12 * 24) }
+    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15, { health }), server("l-fra", "Frankfurt", "DE", 9)] })
+    const { page, close } = await open("servers")
+    try {
+      const row = rowOf(page, "Amsterdam")
+      const mark = row.getByRole("img", { name: "Unchecked" })
+      await mark.waitFor()
+      assert.equal(await mark.getAttribute("title"), "Unchecked · Last checked 12d ago")
+      assert.match(await mark.getAttribute("class"), /grayscale/)
+      const old = row.getByRole("button", { name: "15 / 21 ms, measured 12d ago", exact: true })
+      assert.match(await old.getAttribute("class"), /text-muted-foreground/)
+      await old.focus()
+      await until(async () => (await card(page).innerText().catch(() => "")) === "12d ago", "its card says how old")
+      assert.doesNotMatch(await shownWords(row), /ago/, "the age is in the card alone")
+      const fresh = rowOf(page, "Frankfurt").locator("td span[title='9 / 13 ms']")
+      assert.equal(await fresh.count(), 1, "a current ping has no age")
+      assert.doesNotMatch(await fresh.getAttribute("class") ?? "", /text-muted-foreground/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's tab lists its members in the order the daemon sends, then the rows its rule leaves out in feed order", async () => {
+    daemon.addAcme()
+    const among = (values) => ({ not: false, values })
+    const members = { sources: among(["acme"]), countries: among(["DE", "NL", "SE"]), protocols: among([]), include: "", exclude: "", box: null }
+    const sent = groupView("lw", 1, { name: "Acme Europe", members }, [], daemon.catalogue())
+    /* The daemon puts a member the group left in the last 5 minutes last, so its order is neither best first nor feed order. */
+    const order = [...sent.order.slice(1), sent.order[0]]
+    daemon.set({ groups: new Map([["lw", { ...sent, order, firstChoice: order[0] }]]) })
+    const { servers, source: lw } = acme()
+    const place = new Map(lw.feed.configs.map((c) => [c.key, c.place]))
+    const first = (s) => s.seen.map((x) => [place.get(x.configKey), x.position]).toSorted((a, b) => a[0] - b[0] || a[1] - b[1])[0]
+    const left = servers.filter((s) => !order.includes(s.id)).toSorted((a, b) => first(a)[0] - first(b)[0] || first(a)[1] - first(b)[1])
+    const label = (id) => daemon.catalogue().find((s) => s.id === id).label
+    const { page, close } = await open("groups/lw")
+    try {
+      await showOthers(page)
+      await rowOf(page, "USA · proxy").waitFor()
+      assert.equal(order.length, 6, `the rule holds six servers: ${order}`)
+      const want = [...order.map((id) => `+:${label(id)}`), ...["Amsterdam", "Frankfurt", "Paris"].map((n) => `-:${n}`), ...left.map((s) => `-:${s.label}`)]
+      assert.deepEqual((await tableOf(page)).rows.map((r) => r.replace(/\n.*/s, "")), want)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. at 360 px the row a group is on is marked and tinted, though it isn't the first row and In use is hidden", async () => {
+    const { page, close } = await open("groups/all-aurora", { width: 360 })
+    try {
+      await rowOf(page, "Paris").waitFor()
+      assert.deepEqual((await page.locator("tbody tr td:nth-child(4)").allInnerTexts()).map((x) => x.trim()), ["Frankfurt", "Amsterdam", "Paris"], "the daemon's order puts the server in use second")
+      assert.equal(await page.locator("thead th", { hasText: "In use" }).isVisible(), false, "In use is hidden")
+      const marks = page.locator("tbody").getByRole("img", { name: /^In use: / })
+      assert.equal(await marks.count(), 1)
+      assert.equal(await marks.getAttribute("aria-label"), "In use: EU")
+      assert.ok(await rowOf(page, "Amsterdam").getByRole("img", { name: "In use: EU" }).isVisible(), "the mark is on the row in use, in sight")
+      const looks = await page.locator("tbody tr").evaluateAll((trs) => trs.map((tr) => getComputedStyle(tr).backgroundColor))
+      assert.ok(looks[1] !== looks[0] && looks[0] === looks[2], `only the row in use is tinted: ${looks}`)
+      const [mark, name] = await rowOf(page, "Amsterdam").evaluate((tr) => [tr.querySelector("[role=img][aria-label^='In use']"), tr.querySelector("td:nth-child(4) button")].map((el) => el.getBoundingClientRect().toJSON()))
+      assert.ok(mark.width > 0 && mark.right <= name.left, "the mark sits before the name")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's header line is its dot, its name and its troubles in their words and colours, as a source's, with no count or ping, and a quiet week nothing", async () => {
+    const group = daemon.group("all-aurora")
+    daemon.set({ groups: new Map([["all-aurora", { ...group, moves7d: 2 }]]) })
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      const heading = page.locator("[data-slot=group-heading]")
+      await heading.getByRole("img").first().waitFor()
+      await page.locator("tbody tr").first().waitFor()
+      assert.doesNotMatch(await heading.innerText(), /up|ms|\d/, "the table shows each server's dot and ping")
+      assert.equal(await page.getByText(/failover/).count(), 0, "under 7 failovers is quiet")
+      daemon.set({ groups: new Map([["all-aurora", { ...group, moves7d: 8 }]]) })
+      await page.reload()
+      const trouble = page.getByText("8 failovers in 7d", { exact: true }).first()
+      await trouble.waitFor()
+      assert.equal(await toneOf(trouble), "warn")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group's header dot is its first choice's, and its count agrees with its rows", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-fra") })
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      const rows = page.locator("tbody tr")
+      await until(async () => (await rows.count()) === 3, "the group's three rows")
+      await rowOf(page, "Frankfurt").getByRole("img", { name: "Offline", exact: true }).waitFor()
+      for (const name of ["Amsterdam", "Paris"]) await rowOf(page, name).getByRole("img", { name: "Online", exact: true }).waitFor()
+      const header = page.locator("[data-slot=group-heading]").getByRole("img").first()
+      await until(async () => (await header.getAttribute("title")) === "Offline · First choice: Not responding", "the dot is its first choice's")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group reads Unchecked while nothing probed its first choice lately", async () => {
+    const fra = server("l-fra", "Frankfurt", "DE", 9)
+    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...fra, health: { ...fra.health, current: false, checkedAt: H(3) } }, server("l-par", "Paris", "FR", 19)] })
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await rowOf(page, "Frankfurt").getByRole("img", { name: "Unchecked", exact: true }).waitFor()
+      assert.equal(await page.locator("[data-slot=group-heading]").getByRole("img").first().getAttribute("title"), "Unchecked · First choice: Last checked 3h ago")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a server's details show no score, their facts as rows each value 12 px after the names, and the readout the name's card has over the chart, its days told apart", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
+    const { page, close } = await open("servers")
+    try {
+      await page.getByRole("button", { name: "Frankfurt" }).click()
+      const dialog = page.getByRole("dialog")
+      await dialog.locator("svg.recharts-surface").waitFor()
+      const words = await dialog.innerText()
+      assert.doesNotMatch(words, /Score|× 1\.04|Failures/, "no score: Ping and Stability are its parts; and no Failures count")
+      /* The dialog's opening zoom ends first, so every box is measured at one scale. */
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      const rows = await rowsOf(dialog)
+      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Health", "Ping", "Connect", "UDP", "Stability"])
+      const names = Math.max(...rows.map((r) => r.name))
+      assert.deepEqual(rows.map((r) => Math.round(r.value - names)), rows.map(() => 12), "each value 12 px after the names' column, the bars too")
+      const readout = await readoutOf(dialog)
+      assert.equal(readout, "7d Failovers 0 Ping p50 p95", "the readout, its window once")
+      assert.equal(await toneOf(dialog.locator("[data-slot=chart-window]")), "muted")
+      assert.doesNotMatch(words, /Incidents|Up 7d/)
+      const days = await dialog.locator(".recharts-xAxis text").evaluateAll((ticks) => ticks.map((t) => t.textContent))
+      const named = days.slice(1)
+      assert.equal(new Set(named).size, named.length, `the axis tells its days apart: ${days.join(" ")}`)
+      assert.ok(days.every((d) => /^[A-Z][a-z]$/.test(d)), `each by its two letters: ${days.join(" ")}`)
+      await page.keyboard.press("Escape")
+      await page.mouse.move(0, 0)
+      await page.getByRole("button", { name: "Frankfurt" }).hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await card.locator("svg.recharts-surface").waitFor()
+      assert.equal(await readoutOf(card), readout, "the card and the details read one line")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source's week reads its days in use from served time and its failovers from the analytics, and says when nothing used it", async () => {
+    const at = (h) => new Date(Math.floor((Date.now() - h * 3600e3) / 21600e3) * 21600e3).toISOString()
+    const bucket = (start, servedSeconds, forcedSwitchAways, probeSuccesses) => ({
+      start, source: "aurora", lineage: "l-fra", country: "DE", uploaded: 0, downloaded: 0, probeSuccesses, probeAttempts: servedSeconds / 60, wanExcluded: 0, unknown: 0,
+      pingMedianMs: 9, pingP95Ms: 13, newConnectionMedianMs: 27, forcedSwitchAways, servedSeconds, incidents: forcedSwitchAways, managementTrafficIncluded: false,
+    })
+    daemon.set({ analytics: () => [bucket(at(30), 21600, 2, 359), bucket(at(6), 10800, 0, 179)] })
+    const { page, close } = await open("sources/aurora")
+    try {
+      const week = weekButton(page)
+      assert.match(await week.getAttribute("aria-label"), /^2 failovers in the last 7 days, in use on [12] of them$/)
+      await week.hover()
+      assert.match(await weekPlace(page, { failover: 0 }), /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 2 In use 15m$/, "its six hours with failovers, and the quarter hour in use")
+      assert.doesNotMatch(await card(page).innerText(), /%|Probe| h in use/)
+      daemon.set({ analytics: () => [] })
+      await page.reload()
+      await until(async () => (await weekButton(page).getAttribute("aria-label").catch(() => "")) === "No failovers in the last 7 days, not in use", "nothing used it")
+    } finally {
+      await close()
+    }
+  })
+})

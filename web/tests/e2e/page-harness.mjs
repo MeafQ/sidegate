@@ -1,0 +1,310 @@
+// What the page's browser checks share. `servePage` serves the built page from a fake daemon of the file's own, on a port the
+// system picks, so files run side by side. Every answer on screen comes from the daemon, so the checks change what the daemon
+// says and read what the page then says.
+import assert from "node:assert/strict"
+import { after, before, beforeEach } from "node:test"
+import { chromium, webkit } from "playwright-core"
+import { BASE, builtPage } from "./built-page.mjs"
+import { groupView, server, startFakeDaemon, troubledSources } from "./fake-daemon.mjs"
+
+export { BASE }
+/** The file's browser and daemon, from its first check on. */
+export let browser
+export let daemon
+/** WebKit, launched by the first check that runs in it, since WebKit focuses no button a press lands on. */
+let webkitBrowser
+
+/** Serves the page to every check of the file, each from a daemon just reset. */
+export function servePage() {
+  let page
+  before(async () => {
+    page = await builtPage()
+    daemon = await startFakeDaemon({ dist: page.dist, base: BASE })
+    browser = await chromium.launch()
+  })
+  after(async () => {
+    await browser?.close()
+    await webkitBrowser?.close()
+    await daemon?.close()
+    page?.remove()
+  })
+  beforeEach(() => daemon.reset())
+}
+
+/** The engines a press or a pointer is checked in: WebKit focuses no button a press lands on, where Chromium does, and the two
+ * hear a pointer leave content that goes from under it differently. */
+export const ENGINES = ["chromium", "webkit"]
+
+/** Opens a page; `clock` installs a clock the test can run on, at the time it gives or now; `engine` is "chromium" or "webkit";
+ * `noCheck` fails the check for a newer release the page makes as it loads. */
+export async function open(path, { width = 1440, height = 900, theme = "dark", touch = false, clock = false, engine = "chromium", noCheck = false } = {}) {
+  const context = await (engine === "webkit" ? (webkitBrowser ??= await webkit.launch()) : browser).newContext({ viewport: { width, height }, colorScheme: theme, hasTouch: touch })
+  await context.addInitScript((t) => localStorage.setItem("theme", t), theme)
+  if (clock) await context.clock.install(typeof clock === "number" ? { time: clock } : undefined)
+  const page = await context.newPage()
+  page.setDefaultTimeout(10_000)
+  if (noCheck) await page.route("**/api/update/check", (route) => route.abort())
+  await page.goto(daemon.url + path)
+  return { page, context, close: () => context.close() }
+}
+
+export async function until(check, message, timeout = 10_000) {
+  const end = Date.now() + timeout
+  for (;;) {
+    const value = await check()
+    if (value) return value
+    if (Date.now() > end) assert.fail(`timed out waiting for ${message}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+}
+
+/** The rows a menu draws highlighted, and the one its search names its active option, each by its value. */
+export const highlightOf = (menu) => menu.locator("[cmdk-root]").evaluate((root) => {
+  const id = root.querySelector("[cmdk-input]").getAttribute("aria-activedescendant")
+  return {
+    drawn: [...root.querySelectorAll('[cmdk-item][aria-selected="true"]')].map((row) => row.getAttribute("data-value")),
+    named: id ? (document.getElementById(id)?.getAttribute("data-value") ?? `no element ${id}`) : null,
+  }
+})
+
+/** Holds every animation the page runs now where it stands, so a menu that fades as it closes stays there, closed. */
+export const freeze = (page) => page.evaluate(() => document.getAnimations().forEach((a) => a.pause()))
+
+/** Lets every animation `freeze` held run on. */
+export const thaw = (page) => page.evaluate(() => document.getAnimations().forEach((a) => { if (a.playState === "paused") a.play() }))
+
+/** A menu closed and still fading, and a menu open. */
+export const fading = (page) => page.locator('[data-slot=popover-content][data-state="closed"]').filter({ has: page.locator("[cmdk-list]") })
+
+export const opened = (page) => page.locator('[data-slot=popover-content][data-state="open"]').filter({ has: page.locator("[cmdk-list]") })
+export const toast = (page, text) => page.locator("[data-sonner-toast]").filter({ hasText: text })
+export const requests = (method, path) => daemon.log().filter((r) => r.method === method && r.path === BASE + path)
+export const board = (page) => page.getByRole("list", { name: "VPN Clients" })
+export const tile = (page, name) => board(page).getByRole("group", { name, exact: true })
+export const addSlot = (page) => board(page).getByRole("button", { name: "Add", exact: true })
+
+/** The card the board's Add becomes, and its Create, which makes the slot. */
+export const newSlot = (page) => board(page).getByRole("group", { name: "New slot", exact: true })
+
+/** The slots a press of Add created: a create is a slot's PUT that names no stored revision. */
+export const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/") && r.ifNoneMatch === "*")
+
+export const dot = (box, name) => box.getByRole("img", { name })
+export const nav = (page) => page.getByRole("navigation", { name: "Main" })
+export const saveBar = (page) => page.getByRole("group", { name: "Unsaved changes" })
+export const saveButton = (page) => saveBar(page).getByRole("button", { name: "Save", exact: true })
+export const discardOf = (page) => saveBar(page).getByRole("button", { name: "Discard", exact: true })
+
+export async function addMenu(page, item) {
+  await nav(page).getByRole("button", { name: "Add", exact: true }).click()
+  await page.getByRole("menuitem", { name: item, exact: true }).click()
+}
+
+/** Opens a new group's draft from Add, its name field open, and waits for its servers. */
+export async function draftGroup(page) {
+  await addMenu(page, "Group")
+  await page.getByLabel(/^Name of New group/).waitFor()
+  await page.locator("tbody tr").first().waitFor()
+}
+
+/** A stored group's address, never the draft's. */
+export const STORED_GROUP = /\/groups\/(?!new$)[^/]+$/
+
+/** Opens a column's filters from its header, or where a narrow screen hides the column, from the chip line's Filter button at its tab. */
+export async function openFilter(page, column) {
+  const header = page.locator("thead").getByRole("button", { name: `Filter servers by ${column}`, exact: true })
+  if (await header.isVisible()) await header.click()
+  else {
+    await page.getByRole("button", { name: "Filter", exact: true }).click()
+    await page.getByRole("dialog").getByRole("radio", { name: column, exact: true }).click()
+  }
+  return page.getByRole("dialog")
+}
+
+/** A server's row, by the name it shows. A row's words also name the list's most stable server, so its text alone can't find it. */
+export const rowOf = (page, name) => page.locator("tbody tr").filter({ has: page.getByRole("button", { name, exact: true }) })
+
+/** The class a group's tab dims a server it doesn't hold by. */
+export const OUTSIDE = "text-muted-foreground"
+
+/** Whether a row is dimmed, as a group's tab dims a server it doesn't hold: its last cell is. */
+export const dimmed = async (page, name) => (await rowOf(page, name).locator("td").last().getAttribute("class")).includes(OUTSIDE)
+
+/** Shows the servers a stored group's tab keeps out of sight, the ones outside the group. */
+export const showOthers = (page) => page.getByRole("button", { name: /^Show \d+ other servers?$/ }).click()
+
+/** A server's box on a group's tab, and whether it is ticked. */
+export const boxOf = (page, name) => page.getByRole("checkbox", { name: `Select ${name}`, exact: true })
+
+export const tickedOf = async (page, name) => (await boxOf(page, name).getAttribute("aria-checked")) === "true"
+export const textChip = (page, label) => page.getByRole("textbox", { name: label, exact: true })
+
+/** What a group's table shows: its count, its chips as the eye reads them, a box as ☑ or ☐, and each row as `+:name`, with `-` for
+ * a row its rule leaves out, dimmed. */
+export const tableNow = () => {
+  const count = /\b\d+ (?:of \d+|in group)\b/.exec(document.body.innerText)?.[0] ?? null
+  const seen = (chip) => {
+    const copy = chip.cloneNode(true)
+    copy.querySelectorAll(".sr-only").forEach((e) => e.remove())
+    copy.querySelectorAll("[data-facet=box] > [aria-hidden]").forEach((mark) => mark.replaceWith(mark.querySelector("svg") ? "☑" : "☐"))
+    return copy.textContent.replace(/\s+/g, " ").trim()
+  }
+  const chips = [...document.querySelectorAll('[aria-label="Filters"] > [aria-label$=" filter"]')].map(seen)
+  const at = [...document.querySelectorAll("thead th")].findIndex((th) => th.innerText.trim().startsWith("Name"))
+  const rows = [...document.querySelectorAll("tbody tr")].map((tr) => `${tr.cells[at].className.includes("text-muted-foreground") ? "-" : "+"}:${tr.cells[at].innerText.trim()}`)
+  return JSON.stringify({ count, chips, rows })
+}
+
+export const tableOf = async (page) => JSON.parse(await page.evaluate(tableNow))
+
+/** Waits until every read of `path` the daemon has had is answered, and the page has had a moment to show it. */
+export async function readsAnswered(page, path) {
+  await until(() => requests("GET", path).every((r) => r.status !== 0), `the reads of ${path}`)
+  await page.waitForTimeout(300)
+}
+
+/** Aurora with one server failing now. */
+export const auroraWithDown = (id) => [server("l-ams", "Amsterdam", "NL", 15), server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)]
+  .map((s) => (s.id === id ? { ...s, health: { ...s.health, verdict: "failed" } } : s))
+
+/** Writes to `url` kept at the daemon's door until `release`, which lets every one waiting there through. */
+export function holdWrites(page, url) {
+  const waiting = []
+  return {
+    install: () => page.route(url, async (r) => {
+      if (r.request().method() === "GET") return r.continue()
+      await new Promise((done) => { waiting.push(done) })
+      await r.continue()
+    }),
+    release: async () => {
+      await until(() => waiting.length > 0, "a write at the daemon's door")
+      while (waiting.length > 0) waiting.shift()()
+    },
+  }
+}
+
+/** The reviewer's ordering for a Delete refused as referenced: another writer points EU at the doomed thing, the daemon refuses
+ * at the newer revision, and the read that follows lands with the older view, as one begun before the refusal can. */
+export async function deleteRefusedOverAnOldRead(path, name, exit) {
+  daemon.changeSlot("eu", { exit: { kind: "direct" } })
+  const { page, close } = await open(path)
+  try {
+    await page.getByRole("button", { name: `Delete ${name}` }).click()
+    const dialog = page.getByRole("alertdialog")
+    const remove = dialog.getByRole("button", { name: "Delete", exact: true })
+    await until(() => remove.isEnabled(), "Delete enables")
+    const old = await fetch(daemon.url + "api/state").then((r) => r.json())
+    daemon.changeSlot("eu", { exit }, { announce: false })
+    let reads = 0
+    await page.route("**/api/state", (r) => (++reads === 1 ? r.fulfill({ json: old }) : r.continue()))
+    await remove.click()
+    await until(() => daemon.log().some((r) => r.method === "DELETE" && r.status === 409), "the daemon refuses the delete")
+    const usedBy = dialog.getByRole("region", { name: "Used by" })
+    await until(() => reads >= 1, "the read after the refusal")
+    await usedBy.locator("[data-slot=skeleton]").first().waitFor()
+    assert.equal(await remove.getAttribute("aria-busy"), "true", "the old view lands and Delete is Pending while the blockers are read")
+    assert.equal(await dialog.getByRole("button", { name: "Cancel" }).isEnabled(), true, "the delete was answered, so Cancel closes the dialog")
+    await usedBy.getByRole("combobox", { name: "Exit of EU" }).waitFor({ timeout: 5_000 })
+    assert.ok(reads >= 2, "the store reads the view again past the refusal")
+    assert.equal(await usedBy.locator("[data-slot=skeleton]").count(), 0, "read, the blocker is EU's row")
+    assert.equal(await remove.isDisabled(), true, "EU holds Delete back")
+    assert.equal(await remove.getAttribute("aria-busy"), null, "and Delete is no longer Pending")
+    assert.equal(await toast(page, "").count(), 0, "the refusal stands in the dialog alone")
+  } finally {
+    await close()
+  }
+}
+
+/** A source in each state its heading draws, troubledSources', with the list's group of 8 failovers. */
+export function seedTroubled(at = Date.now()) {
+  const t = troubledSources(at)
+  const rule = { sources: { not: false, values: ["soon"] }, countries: { not: false, values: [] }, protocols: { not: false, values: [] }, include: "", exclude: "", box: null }
+  daemon.set({
+    catalogue: t.servers, sources: new Map(t.sources.map((x) => [x.id, x])), refreshes: t.refreshes, analytics: t.analytics, slots: new Map(),
+    groups: new Map([["shaky", { ...groupView("shaky", 1, { name: "Shaky", members: rule }, [], t.servers), moves7d: 8 }]]),
+  })
+  return t
+}
+
+export const headingOf = (page) => page.locator("[data-slot=source-heading]")
+
+/** The words an element shows, in order: no screen reader's words, nothing hidden at this width. */
+export const shownWords = (locator) => locator.evaluate((el) => {
+  const words = []
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const host = n.parentElement
+    if (n.textContent.trim() && !host.closest(".sr-only") && host.checkVisibility()) words.push(n.textContent.trim())
+  }
+  return words.join(" ").replace(/\s+/g, " ")
+})
+
+/** Whether an element's text is in the warning or destructive token, muted, or plain. */
+export const toneOf = (locator) => locator.evaluate((el) => {
+  const token = (name) => { const probe = document.createElement("span"); probe.style.color = `var(${name})`; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c }
+  const colour = getComputedStyle(el).color
+  return colour === token("--warning") ? "warn" : colour === token("--destructive") ? "bad" : colour === token("--muted-foreground") ? "muted" : "plain"
+})
+
+/** The card a fact, a button or a dot opens. */
+export const card = (page) => page.locator("[data-radix-popper-content-wrapper]").last()
+
+/** A source's week, whose name is its sentence: a button. */
+export const weekButton = (page) => headingOf(page).getByLabel(/^(No failovers|\d+ failovers?) (today|in the last)/)
+
+/** A chart's readout in `scope` as it reads: its window, then each key's words that are seen. */
+export const readoutOf = async (scope) => (await scope.locator("[data-slot=chart-readout]").innerText()).replace(/\s+/g, " ").trim()
+
+/** Rests the pointer on the week card's line, at its `failover`th dashed line or at `x` px of its 288, and gives what the readout
+ * then reads. */
+export async function weekPlace(page, at) {
+  const line = card(page).locator("[data-slot=chart] svg").first()
+  await line.waitFor()
+  const box = await line.boundingBox()
+  const x = typeof at === "number" ? at : Number(await card(page).locator("[data-slot=week-failover]").nth(at.failover).getAttribute("x1"))
+  await page.mouse.move(box.x + (x * box.width) / 288, box.y + 6)
+  await until(async () => (await card(page).locator("[data-slot=chart-window]").innerText()) !== "7d", "the readout reads the place")
+  await page.waitForTimeout(50)
+  return readoutOf(card(page))
+}
+
+/** Each row a card or a popover in `scope` draws: its name's right edge and its value's left, and the row's words. */
+export const rowsOf = (scope) => scope.evaluate((el) => [...el.querySelectorAll("[data-slot=row]")]
+  .map((row) => { const [name, value] = row.children; return { words: `${name.textContent} ${value.textContent}`.trim(), name: name.getBoundingClientRect().right, value: value.getBoundingClientRect().left, nameLeft: name.getBoundingClientRect().left } }))
+
+/** Refresh, whose name is what a screen reader hears. */
+export const refreshButton = (page) => headingOf(page).getByRole("button", { name: /^Refresh/ })
+
+/** Opens `path` with every GET of `held` held until the returned `release`, which answers them from the daemon. */
+export async function openHolding(path, held, { width = 1440 } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10_000)
+  const waiting = []
+  let releasing = false
+  await page.route((url) => url.pathname.startsWith(BASE + held), (route) => {
+    if (route.request().method() !== "GET" || releasing) return route.fallback()
+    waiting.push(route)
+  })
+  await page.goto(daemon.url + path)
+  const release = async () => {
+    releasing = true
+    for (const route of waiting.splice(0)) await route.fallback()
+  }
+  return { page, release, close: () => context.close() }
+}
+
+/** Aurora over `n` servers, worst ping last, their names two words so a search can name one. */
+export const manyServers = (n) => daemon.set({ catalogue: Array.from({ length: n }, (_, i) => server(`l-${i + 1}`, `Node ${i + 1}x`, "NL", 10 + i)) })
+
+export const among = (values) => ({ not: false, values })
+export const rule = (sources, countries = [], box = null) => ({ sources: among(sources), countries: among(countries), protocols: among([]), include: "", exclude: "", box })
+
+/** Groups of each kind: over a source, over a country, and by hand. */
+export const seedGroups = () => daemon.set({
+  groups: new Map([
+    ["all-aurora", groupView("all-aurora", 1, { name: "All Aurora", members: rule(["aurora"]) }, ["eu"])],
+    ["germany", groupView("germany", 2, { name: "Germany", members: rule([], ["DE"]) })],
+    ["mine", groupView("mine", 1, { name: "Mine", members: rule([], [], "ticked"), ticked: ["l-ams", "l-fra"] }, ["eu"])],
+  ]),
+})

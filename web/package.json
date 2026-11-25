@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "node --test \"src/**/*.test.ts\"",
-    "test:e2e": "node --test --test-concurrency=1 tests/e2e/e2e.test.mjs tests/e2e/save.test.mjs tests/e2e/retry.test.mjs tests/e2e/page.test.mjs tests/e2e/store.test.mjs",
+    "test:e2e": "node tests/e2e/run-e2e.mjs",
     "test:real": "E2E_DAEMON=real node --test --test-concurrency=1 tests/e2e/e2e.test.mjs tests/e2e/save.test.mjs tests/e2e/retry.test.mjs",
     "test:contract": "node --test tests/e2e/contract.test.mjs",
     "test:fuzz": "node tests/e2e/fuzz.mjs"

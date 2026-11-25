@@ -1,36 +1,29 @@
 // End-to-end checks of the page in a real browser, against a fake daemon serving a build of it. Run with
 // `npm run test:e2e`.
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
 import { after, before, beforeEach, describe, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
-import { build } from "vite"
+import { BASE, builtPage } from "./built-page.mjs"
 import { answered, startDaemon } from "./daemon-under-test.mjs"
 
-const ROOT = fileURLToPath(new URL("../../", import.meta.url))
-const DIST = fileURLToPath(new URL("./.dist-live/", import.meta.url))
 const PORT = Number(process.env.E2E_PORT ?? 5311)
-const LIVE_BASE = "/proxy/"
 
+let built
 let browser
 let daemon
 /** A name that isn't loopback, so the browser treats the page as the gateway's plain-HTTP LAN address: no secure context. */
 const LAN_HOST = "gateway.test"
 
 before(async () => {
-  rmSync(DIST, { recursive: true, force: true })
-  process.env.BASE_PATH = LIVE_BASE
-  await build({ root: ROOT, logLevel: "warn", build: { outDir: DIST, emptyOutDir: true } })
-  delete process.env.BASE_PATH
-  daemon = await startDaemon({ port: PORT, dist: DIST, base: LIVE_BASE })
+  built = await builtPage()
+  daemon = await startDaemon({ port: PORT, dist: built.dist, base: BASE })
   browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${LAN_HOST} 127.0.0.1`] })
 })
 
 after(async () => {
   await browser?.close()
   await daemon?.close()
-  rmSync(DIST, { recursive: true, force: true })
+  built?.remove()
 })
 
 /** A fresh browser context per check, so no check sees another's storage or session. */
@@ -59,10 +52,10 @@ async function until(check, { timeout = 10_000, message = "condition" } = {}) {
 const SETTINGS_BODY = { analyticsRetentionDays: 4 }
 
 const toasts = (page) => page.locator("[data-sonner-toast]")
-const puts = (path) => daemon.log().filter((r) => r.method === "PUT" && r.path === LIVE_BASE + path)
+const puts = (path) => daemon.log().filter((r) => r.method === "PUT" && r.path === BASE + path)
 /** Aurora's refreshes, apart from the check for a newer release the page makes as it loads. */
-const refreshPosts = () => daemon.log().filter((r) => r.method === "POST" && r.path === LIVE_BASE + "api/sources/aurora/refresh")
-const putsUnder = (prefix) => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(LIVE_BASE + prefix))
+const refreshPosts = () => daemon.log().filter((r) => r.method === "POST" && r.path === BASE + "api/sources/aurora/refresh")
+const putsUnder = (prefix) => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + prefix))
 
 /** Lets a write reach the daemon, then resets the connection: the write landed, and the page can't know. */
 const landThenDrop = async (route) => { await route.fetch(); await route.abort("connectionreset") }
@@ -403,7 +396,7 @@ describe("live, against a fake daemon", () => {
       await page.goto(daemon.url)
       await until(() => daemon.sseClients() === 1, { message: "the first SSE connection" })
       await page.clock.pauseAt(Date.now() + 1000)
-      const states = () => daemon.log().filter((r) => r.path === LIVE_BASE + "api/state").length
+      const states = () => daemon.log().filter((r) => r.path === BASE + "api/state").length
       /** Moves the page's clock to just before the wait ends, then to its end: the feed connects again then, not before. */
       const waits = async (ms) => {
         const before = feed.attempts
@@ -537,7 +530,7 @@ describe("live, against a fake daemon", () => {
       await saveGroup(page).click()
       await page.waitForURL(/\/groups\/(?!new$)[^/]+$/)
       const writes = await until(() => answered(daemon.log().filter((r) => r.method !== "GET")), { message: "the group's writes answered" })
-      assert.ok(writes.some((r) => r.path === LIVE_BASE + "api/groups/preview"), "a preview was asked")
+      assert.ok(writes.some((r) => r.path === BASE + "api/groups/preview"), "a preview was asked")
       assert.ok(writes.some((r) => r.method === "PUT"), "the group was created")
       assert.deepEqual(writes.filter((r) => r.unifiCsrf !== "unifi-1" || r.status >= 300), [], "each carried UniFi's token and passed")
     } finally {
@@ -569,7 +562,7 @@ describe("live, against a fake daemon", () => {
       const [put] = await until(() => answered(daemon.log().filter((r) => r.method === "PUT")), { message: "the create's answer" })
       assert.equal(put.ifNoneMatch, "*", "a create says so")
       assert.equal(put.ifMatch, null)
-      assert.notEqual(put.path, LIVE_BASE + "api/groups/all-aurora")
+      assert.notEqual(put.path, BASE + "api/groups/all-aurora")
       assert.equal(put.status, 200)
       await page.getByLabel("Name of New group").waitFor()
       assert.equal(daemon.group("all-aurora").name, "All Aurora", "the existing group is untouched")
@@ -594,7 +587,7 @@ describe("live, against a fake daemon", () => {
       await page.waitForTimeout(1500)
       assert.equal(answered412, 1, "settled, not sent again")
       assert.equal(await toasts(page).count(), 0, "no toast, no blame")
-      assert.equal(new URL(page.url()).pathname, LIVE_BASE + "groups/new", "the page stays where the user was")
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the page stays where the user was")
       assert.equal(daemon.log().filter((r) => r.method === "PUT").length, 0, "the answer came before the daemon")
       assert.equal(await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /New group/ }).count(), 0)
     } finally {
@@ -707,7 +700,7 @@ describe("live, against a fake daemon", () => {
       await add.click()
       const [put] = await until(() => answered(daemon.log().filter((r) => r.method === "PUT")), { message: "the create's answer" })
       assert.equal(put.ifNoneMatch, "*")
-      assert.notEqual(put.path, LIVE_BASE + "api/sources/aurora")
+      assert.notEqual(put.path, BASE + "api/sources/aurora")
       assert.equal(JSON.parse(put.body).origin.url, "https://other.example/sub?t=1")
       assert.equal(put.status, 200)
     } finally {
@@ -725,9 +718,9 @@ describe("live, against a fake daemon", () => {
       await page.getByText("222 ms", { exact: true }).waitFor()
       daemon.prependServer()
       await rowOf("Berlin").waitFor()
-      const states = daemon.log().filter((r) => r.path === LIVE_BASE + "api/state").length
+      const states = daemon.log().filter((r) => r.path === BASE + "api/state").length
       daemon.renameSlot("eu", "EU renamed")
-      await until(() => daemon.log().filter((r) => r.path === LIVE_BASE + "api/state").length > states, { message: "the view read again" })
+      await until(() => daemon.log().filter((r) => r.path === BASE + "api/state").length > states, { message: "the view read again" })
       await page.locator("tbody tr", { hasText: "EU renamed" }).first().waitFor()
       assert.match(await rowOf("Amsterdam").innerText(), /111 ms/, "Berlin, best after Frankfurt, now sits where Amsterdam was")
       assert.match(await rowOf("Paris").innerText(), /222 ms/, "Paris, moved down to a row of its own, keeps its answer")

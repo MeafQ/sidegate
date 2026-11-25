@@ -9,7 +9,6 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
-const PORT = Number(process.env.E2E_PORT ?? 5311) + 30
 
 let server
 let browser
@@ -21,14 +20,14 @@ before(async () => {
   cache = mkdtempSync(path.join(tmpdir(), "sidegate-store-"))
   server = await createServer({
     root: ROOT, base: "/", cacheDir: cache, logLevel: "warn",
-    server: { host: "127.0.0.1", port: PORT, strictPort: true, hmr: false, watch: null },
+    server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
     optimizeDeps: { entries: ["tests/browser/index.html"] },
   })
   await server.listen()
   browser = await chromium.launch()
   page = await browser.newPage()
   page.on("pageerror", (error) => errors.push(error))
-  await page.goto(`http://127.0.0.1:${PORT}/tests/browser/index.html`)
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/index.html`)
   await page.waitForFunction(() => "cases" in window, null, { timeout: 60_000 })
 })
 

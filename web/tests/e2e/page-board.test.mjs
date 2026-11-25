@@ -1,0 +1,1585 @@
+// The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { server, slotView, source } from "./fake-daemon.mjs"
+import {
+  servePage, addSlot, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, nav,
+  newSlot, open, opened, readsAnswered, requests, rowOf, saveButton, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
+  toneOf, until,
+} from "./page-harness.mjs"
+
+servePage()
+
+const withUnifi = (id, rest = {}) => {
+  const slot = daemon.slot(id)
+  const slots = new Map([[id, { ...slot, unifi: { ...slot.unifi, known: true, client: "present", ...rest } }]])
+  daemon.set({ slots })
+}
+
+const clients = (...names) => ({ known: true, limit: 8, foreign: names.map((name, i) => ({ id: `n${i}`, name, enabled: true })) })
+
+/** The question a slot's trash asks. */
+const asking = (page) => page.getByRole("alertdialog")
+
+const createSlot = (page) => newSlot(page).getByRole("button", { name: "Create", exact: true })
+
+/** The board's Add, its card created as it opens. */
+async function addCreated(page) {
+  await addSlot(page).click()
+  await createSlot(page).click()
+}
+
+const boxes = (page) => board(page).getByRole("group")
+
+describe("the board", () => {
+  test("17. a tile per VPN Client: foreign ones first, read-only with real names, then our slots oldest first, then Add", async () => {
+    const second = { ...slotView("a-later", 1, { name: "Second", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
+    second.unifi = { ...second.unifi, interface: "pxa2" }
+    daemon.set({ slots: new Map([["a-later", second], ["eu", daemon.slot("eu")]]), vpnClients: clients("Office WireGuard") })
+    const { page, close } = await open("")
+    try {
+      await board(page).getByText("Office WireGuard").waitFor()
+      assert.equal(await boxes(page).count(), 3)
+      const words = await boxes(page).allInnerTexts()
+      assert.match(words[0], /^Office WireGuard/)
+      assert.match(words[0], /Managed in UniFi/)
+      assert.match(words[1], /^EU/, "the older slot first, though its id sorts later")
+      assert.match(words[2], /^Second/)
+      assert.equal(await boxes(page).nth(0).getByRole("combobox").count(), 0, "a foreign client takes no Exit")
+      assert.equal(await boxes(page).nth(0).getByRole("button", { name: /^Rename/ }).count(), 0, "nor a name")
+      await addSlot(page).waitFor()
+      assert.doesNotMatch(await page.locator("body").innerText(), /VPN Clients \d|Serving \d|Attention|Healthy/)
+      assert.equal(await page.getByRole("button", { name: "New slot" }).count() + await page.getByRole("link", { name: "New slot" }).count(), 0, "Add on the board is the only way to a slot")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a tile shows a status dot, name, Exit, active server and Ping, and no status in words", async () => {
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("Amsterdam").waitFor()
+      const words = await box.innerText()
+      for (const part of ["EU", "All Aurora", "Amsterdam", "15 / 21 ms"]) assert.ok(words.includes(part), `${part} in ${words}`)
+      assert.doesNotMatch(words, /Serving/)
+      assert.match(await dot(box, "Serving").getAttribute("class"), /bg-success/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a serving slot's dot is its server's, the same as that server's row: red while it fails now", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-ams") })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("Amsterdam").waitFor()
+      assert.match(await dot(box, "Serving · Offline · Not responding").getAttribute("class"), /bg-destructive/)
+      assert.equal(await box.getByRole("img", { name: "Offline", exact: true }).count(), 0, "the server line has no dot of its own")
+      await page.goto(daemon.url + "servers")
+      await rowOf(page, "Amsterdam").getByRole("img", { name: "Offline", exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a serving slot whose server nothing probed lately reads Unchecked, the same as that server's row", async () => {
+    const ams = server("l-ams", "Amsterdam", "NL", 15)
+    daemon.set({ catalogue: [{ ...ams, health: { ...ams.health, current: false, checkedAt: new Date(Date.now() - 2 * 3600e3).toISOString() } }, server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)] })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("Amsterdam").waitFor()
+      const colour = await dot(box, "Serving · Unchecked · Last checked 2h ago").getAttribute("class")
+      assert.match(colour, /bg-muted-foreground\/40/)
+      assert.doesNotMatch(colour, /bg-success/)
+      assert.equal(await box.getByRole("img", { name: "Unchecked", exact: true }).count(), 0, "the server line has no dot of its own")
+      await page.goto(daemon.url + "servers")
+      await rowOf(page, "Amsterdam").getByRole("img", { name: "Unchecked", exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. without a read of UniFi nothing reads as free, and Add still asks Go for a slot", async () => {
+    const { page, close } = await open("")
+    try {
+      await board(page).waitFor()
+      assert.equal(await page.getByLabel("Notices").count(), 0, "the board has no strip: the Add box stands for the positions UniFi wasn't read for")
+      assert.doesNotMatch(await board(page).innerText(), /free/i, "nothing reads as free")
+      await addCreated(page)
+      const put = await until(() => daemon.log().find((r) => r.method === "PUT" && r.path.includes("api/slots/")), "the create")
+      assert.equal(put.ifNoneMatch, "*")
+      assert.deepEqual(JSON.parse(put.body), { name: "Slot 1", exit: { kind: "block" } }, "a new slot has no Exit yet")
+      await tile(page, "Slot 1").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Go's capacity check has the last word on Add", async () => {
+    const { page, close } = await open("")
+    try {
+      await addSlot(page).waitFor()
+      await page.route("**/api/slots/*", (r) => r.fulfill({ status: 409, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "capacity", reason: "clientsFull", message: "Every VPN Client UniFi allows is in use." }) }))
+      await addCreated(page)
+      await toast(page, "limit reached").waitFor()
+      assert.equal(daemon.slots().length, 1)
+      assert.equal(await createSlot(page).isDisabled(), false, "Create takes a press again")
+    } finally {
+      await close()
+    }
+  })
+
+  /** Holds the next slot write until it is released. */
+  const heldWrite = async (page) => {
+    let release
+    const released = new Promise((r) => { release = r })
+    await page.route("**/api/slots/*", async (route) => { await released; await route.continue().catch(() => {}) }, { times: 1 })
+    return release
+  }
+  const onBox = (page) => addSlot(page).evaluate((el) => el === document.activeElement)
+  const nameField = (page) => newSlot(page).getByRole("textbox", { name: "New slot name" })
+  const exitField = (page) => newSlot(page).getByRole("combobox", { name: "Exit of new slot" })
+
+  test("19. a press of Add writes nothing and turns the box into the new slot's card in its place, the name it would get selected and the keys in it, on Block; Create makes the slot, the card waiting until it lands, and the next Add offers the next name", async () => {
+    const { page, close } = await open("")
+    try {
+      await addSlot(page).waitFor()
+      const box = await addSlot(page).boundingBox()
+      await addSlot(page).click()
+      await newSlot(page).waitFor()
+      assert.equal(await asking(page).count(), 0, "in place, with no dialog")
+      const card = await newSlot(page).boundingBox()
+      assert.deepEqual(card, box, "the card has the box's own place")
+      assert.equal(await nameField(page).inputValue(), "Slot 1", "the name the slot would get")
+      assert.equal(await nameField(page).evaluate((el) => el === document.activeElement && getSelection().toString() === el.value), true, "the keys in its name, all of it selected")
+      assert.equal((await exitField(page).innerText()).trim(), "Block")
+      assert.deepEqual(await newSlot(page).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)), ["Cancel new slot", "Cancel", "Create"])
+      await page.waitForTimeout(300)
+      assert.equal(creates().length, 0, "the press of Add wrote nothing")
+      const release = await heldWrite(page)
+      await createSlot(page).click()
+      await until(async () => (await createSlot(page).getAttribute("aria-busy")) === "true", "Create spins while the create is out")
+      for (const name of ["Cancel new slot", "Cancel", "Create"]) assert.equal(await newSlot(page).getByRole("button", { name, exact: true }).isDisabled(), true, `${name} takes no press`)
+      assert.equal(await nameField(page).getAttribute("readonly"), "", "nor the name an edit")
+      await page.keyboard.press("Escape")
+      await nameField(page).press("Escape")
+      await nameField(page).press("Enter")
+      await exitField(page).click({ force: true })
+      await page.waitForTimeout(200)
+      assert.equal(await page.getByRole("dialog").count(), 0, "nor the Exit a pick")
+      assert.equal(await newSlot(page).count(), 1, "and Escape leaves it")
+      release()
+      await tile(page, "Slot 1").waitFor()
+      await newSlot(page).waitFor({ state: "detached" })
+      assert.equal(creates().length, 1, "one slot made")
+      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Slot 1", exit: { kind: "block" } })
+      await addSlot(page).click()
+      assert.equal(await nameField(page).inputValue(), "Slot 2", "the next press names the next slot")
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. Create makes the slot with the name typed, trimmed, and the Exit picked, with a blank name Create takes no press, and Enter in the name makes none", async () => {
+    const { page, close } = await open("")
+    try {
+      await addSlot(page).click()
+      await nameField(page).fill("   ")
+      assert.equal(await createSlot(page).isDisabled(), true, "Create takes no press on a blank name")
+      await nameField(page).press("Enter")
+      await exitField(page).click()
+      await page.getByRole("dialog").locator('[data-value="group:all-aurora"]').click()
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+      assert.equal((await exitField(page).innerText()).trim(), "All Aurora")
+      await nameField(page).fill("  Office ")
+      await page.waitForTimeout(200)
+      await nameField(page).press("Enter")
+      await page.waitForTimeout(200)
+      assert.equal(creates().length, 0, "nothing written before Create, by Enter in the name neither")
+      await createSlot(page).press("Enter")
+      await tile(page, "Office").waitFor()
+      await newSlot(page).waitFor({ state: "detached" })
+      assert.deepEqual(creates().map((r) => JSON.parse(r.body)), [{ name: "Office", exit: { kind: "group", group: "all-aurora" } }])
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. a create the daemon refuses keeps the card as typed; a refused Exit's toast names the Exit, with Open to its page", async () => {
+    const { page, close } = await open("")
+    try {
+      await page.route("**/api/slots/*", (r) => r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "groupEmpty", message: "This group has no servers." }) }))
+      await addSlot(page).click()
+      await nameField(page).fill("Office")
+      await exitField(page).click()
+      await page.getByRole("dialog").locator('[data-value="group:all-aurora"]').click()
+      await createSlot(page).click()
+      await toast(page, "All Aurora").waitFor()
+      assert.equal(await toast(page, "All Aurora").getByRole("link", { name: "Open" }).or(toast(page, "All Aurora").getByRole("button", { name: "Open" })).count(), 1, "Open to the group's page")
+      assert.equal(await nameField(page).inputValue(), "Office")
+      assert.equal((await exitField(page).innerText()).trim(), "All Aurora")
+      assert.equal(await createSlot(page).isEnabled(), true, "Create takes a press again")
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. a name another VPN Client has, whatever the case of its letters, is refused on the new slot's card as it is typed: ringed, Name taken under it, and Create takes no press; one the daemon refuses keeps the card, the same way, until the next edit", async () => {
+    daemon.set({ vpnClients: clients("Office") })
+    const { page, close } = await open("")
+    try {
+      const error = newSlot(page).getByRole("alert")
+      await addSlot(page).click()
+      assert.equal(await nameField(page).inputValue(), "Slot 1")
+      for (const name of ["eu", " OFFICE "]) {
+        await nameField(page).fill(name)
+        assert.equal(await error.innerText(), "Name taken", name)
+        assert.equal(await nameField(page).getAttribute("aria-invalid"), "true", `${name}: ringed`)
+        assert.equal(await nameField(page).getAttribute("aria-describedby"), await error.getAttribute("id"))
+        assert.equal(await createSlot(page).isDisabled(), true, `${name}: Create takes no press`)
+        await nameField(page).fill("Lab")
+        assert.deepEqual([await error.count(), await nameField(page).getAttribute("aria-invalid"), await createSlot(page).isEnabled()], [0, null, true], "a free name ends it")
+      }
+
+      await page.route("**/api/slots/*", (r) => r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }), { times: 1 })
+      await nameField(page).fill("Default")
+      await createSlot(page).click()
+      await error.waitFor()
+      assert.deepEqual([await error.innerText(), await nameField(page).inputValue(), await nameField(page).getAttribute("aria-invalid")], ["Name taken", "Default", "true"])
+      assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the card")
+      await nameField(page).fill("Default 2")
+      assert.deepEqual([await error.count(), await nameField(page).getAttribute("aria-invalid")], [0, null], "the next edit ends it")
+      await createSlot(page).click()
+      await tile(page, "Default 2").waitFor()
+      await newSlot(page).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. after no answer the card stays as typed and the toast's Retry that lands closes it; edited since, it stays, and Create makes a second slot", async () => {
+    const { page, close } = await open("", { clock: true })
+    try {
+      let down = true
+      await page.route("**/api/slots/*", (r) => (down ? r.abort() : r.continue()))
+      const said = toast(page, "timed out")
+      const noAnswer = async () => {
+        await until(() => createSlot(page).getAttribute("aria-busy"), "the create out")
+        await page.clock.fastForward(31_000)
+        await said.waitFor()
+        assert.equal(await createSlot(page).isEnabled(), true, "Create takes a press again")
+        down = false
+      }
+      await addSlot(page).click()
+      await createSlot(page).click()
+      await noAnswer()
+      assert.equal(await nameField(page).inputValue(), "Slot 1")
+      await said.getByRole("button", { name: "Retry" }).click()
+      await tile(page, "Slot 1").waitFor()
+      await newSlot(page).waitFor({ state: "detached" })
+
+      down = true
+      await addSlot(page).click()
+      await createSlot(page).click()
+      await noAnswer()
+      await nameField(page).fill("Office")
+      await said.getByRole("button", { name: "Retry" }).click()
+      await tile(page, "Slot 2").waitFor()
+      await page.waitForTimeout(200)
+      assert.equal(await nameField(page).inputValue(), "Office", "the card holds what was typed since")
+      await createSlot(page).click()
+      await tile(page, "Office").waitFor()
+      await newSlot(page).waitFor({ state: "detached" })
+      assert.deepEqual([...daemon.slots()].length, 4, "EU, Slot 1, Slot 2 and Office")
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. Escape in the new slot's Exit menu closes the menu alone, and a press outside the card leaves it", async () => {
+    const { page, close } = await open("")
+    try {
+      await addSlot(page).click()
+      await nameField(page).fill("Office")
+      await exitField(page).click()
+      await opened(page).waitFor()
+      await page.keyboard.press("Escape")
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+      assert.equal(await nameField(page).inputValue(), "Office", "the card and its name stay")
+      await page.mouse.click(700, 700)
+      await page.waitForTimeout(200)
+      assert.equal(await nameField(page).inputValue(), "Office")
+      await exitField(page).focus()
+      await page.keyboard.press("Escape")
+      await newSlot(page).waitFor({ state: "detached" })
+      assert.equal(creates().length, 0)
+    } finally {
+      await close()
+    }
+  })
+
+  const pressCancel = (page) => newSlot(page).getByRole("button", { name: "Cancel", exact: true }).click()
+  for (const [engine, way, act] of [
+    ["chromium", "Cancel", pressCancel], ["webkit", "Cancel", pressCancel],
+    ["chromium", "×", (page) => newSlot(page).getByRole("button", { name: "Cancel new slot" }).click()],
+    ["chromium", "Escape", (page) => page.keyboard.press("Escape")],
+  ]) {
+    test(`19. in ${engine}, ${way} drops the new slot's card, writes nothing and gives the keys back to Add, which opens it fresh`, async () => {
+      const { page, close } = await open("", { engine })
+      try {
+        await addSlot(page).focus()
+        await page.keyboard.press("Space")
+        await nameField(page).fill("Office")
+        await act(page)
+        await newSlot(page).waitFor({ state: "detached" })
+        assert.equal(await onBox(page), true, `after ${way} the keys are on Add`)
+        await page.waitForTimeout(300)
+        assert.equal(creates().length, 0, `${way} made no slot`)
+        await addSlot(page).click()
+        assert.equal(await nameField(page).inputValue(), "Slot 1")
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("19. Enter held on Add or pressed twice opens the card and makes nothing, nor does Enter held in the name; held on Create, which Tab reaches, it makes one slot and opens no second card", async () => {
+    const { page, close } = await open("")
+    try {
+      /* Playwright sends every down of a key already down as a repeat. */
+      const held = async () => {
+        for (const stop = Date.now() + 700; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
+        await page.keyboard.up("Enter")
+        await page.waitForTimeout(300)
+      }
+      await addSlot(page).focus()
+      await held()
+      assert.equal(await newSlot(page).count(), 1)
+      assert.equal(creates().length, 0, "a held Enter made no slot")
+      await page.keyboard.press("Escape")
+      await newSlot(page).waitFor({ state: "detached" })
+      await page.keyboard.press("Enter")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.equal(await nameField(page).evaluate((el) => el === document.activeElement), true, "two presses leave the keys in the name")
+      assert.equal(creates().length, 0, "and made no slot")
+      await held()
+      assert.equal(creates().length, 0, "nor did Enter held in the name")
+      for (const stop of ["Cancel new slot", "Exit of new slot", "Cancel", "Create"]) {
+        await page.keyboard.press("Tab")
+        const at = await page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent)
+        assert.equal(at, stop)
+      }
+      await held()
+      await tile(page, "Slot 1").waitFor()
+      assert.equal(creates().length, 1, "one slot")
+      assert.equal(await newSlot(page).count(), 0, "and Add, which has the keys again, took none of the repeats")
+      assert.equal(await onBox(page), true)
+    } finally {
+      await close()
+    }
+  })
+
+  for (const engine of ENGINES) {
+    test(`19. in ${engine}, once its slot lands the keys are on the board's Add`, async () => {
+      const { page, close } = await open("", { engine })
+      try {
+        const release = await heldWrite(page)
+        await addSlot(page).click()
+        await createSlot(page).click()
+        await until(() => createSlot(page).getAttribute("aria-busy"), "the create out")
+        release()
+        await tile(page, "Slot 1").waitFor()
+        await newSlot(page).waitFor({ state: "detached" })
+        assert.equal(await onBox(page), true)
+        assert.equal(creates().length, 1)
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("19. a board left while a create is out and come back to is Add, spinning and taking no press until the slot lands", async () => {
+    const { page, close } = await open("")
+    try {
+      const release = await heldWrite(page)
+      await addSlot(page).click()
+      await createSlot(page).click()
+      await until(() => createSlot(page).getAttribute("aria-busy"), "the create out")
+      await nav(page).getByRole("link", { name: "All servers" }).click()
+      await page.waitForURL(/\/servers$/)
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await until(async () => (await addSlot(page).getAttribute("aria-busy")) === "true", "the box spins while the create is out")
+      await addSlot(page).click({ force: true })
+      await page.waitForTimeout(200)
+      assert.equal(await newSlot(page).count(), 0, "and takes no press")
+      release()
+      await tile(page, "Slot 1").waitFor()
+      await until(async () => (await addSlot(page).getAttribute("aria-busy")) === null, "the box done spinning")
+      assert.equal(creates().length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  /** Two slots on Direct, so the board's Add stands alone in its row, in the middle of a phone's screen. */
+  const twoOnDirect = () => daemon.set({ slots: new Map(["EU", "Home"].map((name, i) => [name.toLowerCase(), slotView(name.toLowerCase(), 3 + i, { name, exit: { kind: "direct" } })])) })
+  const middleOf = async (locator) => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } }
+
+  test("19. on a 390 by 664 phone a tap on Add's middle and two more on the same place make no VPN Client", async () => {
+    twoOnDirect()
+    const { page, close } = await open("", { width: 390, height: 664, touch: true })
+    try {
+      await addSlot(page).scrollIntoViewIfNeeded()
+      const at = await middleOf(addSlot(page))
+      await page.touchscreen.tap(at.x, at.y)
+      await newSlot(page).waitFor()
+      await page.touchscreen.tap(at.x, at.y)
+      await page.waitForTimeout(150)
+      await page.touchscreen.tap(at.x, at.y)
+      await page.waitForTimeout(400)
+      assert.equal(creates().length, 0, "the taps after the first made no VPN Client")
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. the phone's keyboard coming up over the new slot's card, going, and the phone turned leave the card as typed", async () => {
+    twoOnDirect()
+    const { page, close } = await open("", { width: 390, height: 740, touch: true })
+    try {
+      await addSlot(page).tap()
+      await nameField(page).fill("Office")
+      for (const size of [{ width: 390, height: 480 }, { width: 390, height: 740 }, { width: 740, height: 390 }]) {
+        await page.setViewportSize(size)
+        await page.waitForTimeout(150)
+        assert.equal(await nameField(page).inputValue(), "Office", JSON.stringify(size))
+      }
+      assert.equal(creates().length, 0, "nothing written")
+    } finally {
+      await close()
+    }
+  })
+
+  const trash = (page, name) => tile(page, name).getByRole("button", { name: `Delete ${name}`, exact: true })
+  const deletes = () => requests("DELETE", "api/slots/eu")
+
+  test("19. a slot's trash asks before it deletes, the keys on Cancel, which writes nothing; Delete spins and nothing closes the dialog until the slot is gone", async () => {
+    const { page, close } = await open("")
+    try {
+      const button = trash(page, "EU")
+      const link = tile(page, "EU").getByRole("link", { name: "Open EU in UniFi" })
+      await button.waitFor()
+      assert.ok((await button.boundingBox()).x < (await link.boundingBox()).x, "beside the UniFi link")
+      await button.click()
+      await asking(page).waitFor()
+      assert.equal((await asking(page).getByRole("heading").innerText()).trim(), "Delete EU?")
+      await asking(page).getByText("Removes the VPN Client from UniFi. Move any Policy Table routes off it first.", { exact: true }).waitFor()
+      const cancel = asking(page).getByRole("button", { name: "Cancel" })
+      const remove = asking(page).getByRole("button", { name: "Delete", exact: true })
+      assert.equal(await cancel.evaluate((el) => el === document.activeElement), true, "the keys on Cancel")
+      await cancel.click()
+      await asking(page).waitFor({ state: "detached" })
+      assert.equal(await button.evaluate((el) => el === document.activeElement), true, "Cancel gives the keys back")
+      assert.equal(deletes().length, 0, "and writes nothing")
+      const release = await heldWrite(page)
+      await button.click()
+      await remove.click()
+      await until(() => remove.getAttribute("aria-busy"), "Delete spins")
+      assert.equal(await remove.isDisabled(), true)
+      assert.equal(await cancel.isDisabled(), true)
+      await page.keyboard.press("Escape")
+      await page.waitForTimeout(200)
+      assert.equal(await asking(page).count(), 1, "nothing closes it while the delete is out")
+      release()
+      await tile(page, "EU").waitFor({ state: "detached" })
+      await asking(page).waitFor({ state: "detached" })
+      assert.equal(deletes().length, 1)
+      assert.equal(daemon.slot("eu"), undefined)
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. a delete of a slot UniFi routes to is refused: the dialog closes, the toast says still routed and the slot stays", async () => {
+    const { page, close } = await open("")
+    try {
+      await page.route("**/api/slots/eu", (r) => r.request().method() === "DELETE" ? r.fulfill({ status: 409, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." }) }) : r.continue())
+      await trash(page, "EU").click()
+      await asking(page).getByRole("button", { name: "Delete", exact: true }).click()
+      await toast(page, "still routed").waitFor()
+      await asking(page).waitFor({ state: "detached" })
+      assert.equal(await trash(page, "EU").isEnabled(), true)
+      assert.ok(daemon.slot("eu"))
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. a slot's trash takes no press while its Exit pick or its VPN Client's Enable is out", async () => {
+    let { page, close } = await open("")
+    try {
+      await trash(page, "EU").waitFor()
+      const release = await heldWrite(page)
+      await pickExit(page, "direct")
+      await until(() => trash(page, "EU").isDisabled(), "held by the pick")
+      release()
+      await until(() => trash(page, "EU").isEnabled(), "and back once it is answered")
+    } finally {
+      await close()
+    }
+    daemon.reset()
+    withUnifi("eu", { client: "disabled" });
+    ({ page, close } = await open(""))
+    try {
+      let release
+      const released = new Promise((r) => { release = r })
+      await page.route("**/api/slots/eu/**", async (route) => { await released; await route.continue().catch(() => {}) }, { times: 1 })
+      await tile(page, "EU").getByRole("button", { name: "Enable", exact: true }).click()
+      await until(() => trash(page, "EU").isDisabled(), "held by Enable")
+      release()
+      await until(() => trash(page, "EU").isEnabled(), "and back once it is answered")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot on a server Exit names the server in its menu alone: its line is the ping at the right, when it leaves by while it does, and Last active beside it when no pass vouches for the server", async () => {
+    const eu = slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })
+    const shows = async (slot) => {
+      daemon.set({ slots: new Map([["eu", slot]]) })
+      const { page, close } = await open("")
+      const line = tile(page, "EU").locator("[data-slot=slot-line]")
+      await line.getByText(/ms$|^Switching by/).waitFor()
+      return { page, close, line }
+    }
+    let { page, close, line } = await shows(eu)
+    try {
+      assert.equal((await line.innerText()).trim(), "15 / 21 ms")
+      assert.equal(await line.locator("img, svg").count(), 0, "no second flag")
+      assert.match(await page.getByRole("combobox", { name: "Exit of EU" }).innerText(), /Amsterdam/)
+      const [ping, row] = [await line.getByText("15 / 21 ms").boundingBox(), await line.boundingBox()]
+      assert.ok(Math.abs(ping.x + ping.width - row.x - row.width) < 1, "against the line's right edge")
+    } finally {
+      await close()
+    }
+    ({ close, line } = await shows({ ...eu, leavingBy: new Date(Date.now() + 600e3).toISOString() }))
+    try {
+      assert.match((await line.innerText()).trim(), /^Switching by \S+/)
+    } finally {
+      await close()
+    }
+    ({ page, close, line } = await shows({ ...eu, appliedServer: null, runtime: { ...eu.runtime, phase: "unknown" } }))
+    try {
+      assert.equal((await line.innerText()).replace(/\s+/g, " ").trim(), "Last active 15 / 21 ms")
+      await line.getByRole("button", { name: "Last active server: Amsterdam" }).hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]")
+      await card.waitFor()
+      assert.match((await card.innerText()).replace(/\s+/g, " "), /Last active server Amsterdam/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group the daemon refuses to make is the draft's toast, in its reason's words: the draft stays, its ticks with it, and no group is made", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await nav(page).getByRole("link", { name: /All Aurora/ }).waitFor()
+      await page.route(/\/api\/groups\/(?!preview$)[^/]+$/, (route) => route.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "sourcesGone", message: "Every source this group named is gone. Choose a source." }) }))
+      await draftGroup(page)
+      await boxOf(page, "Paris").click()
+      await saveButton(page).click()
+      await toast(page, "sources gone").waitFor()
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the draft stays")
+      assert.ok(await tickedOf(page, "Paris"), "its tick with it")
+      assert.equal(await nav(page).getByRole("link", { name: /New group/ }).count(), 0)
+      assert.equal(daemon.groups().length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a board assignment beaten by another writer overwrites nothing, says what is stored over the reader's pick, and Keep mine puts the pick back over it, keeping the other writer's name", async () => {
+    const { page, close } = await open("")
+    try {
+      const menu = page.getByRole("combobox", { name: "Exit of EU" })
+      await menu.waitFor()
+      await page.route("**/api/state", (r) => r.abort(), { times: 1 })
+      await page.route("**/api/events", (r) => r.abort())
+      daemon.renameSlot("eu", "Theirs")
+      await menu.click()
+      await page.getByRole("dialog").getByText("Frankfurt").click()
+      const said = toast(page, "changed to")
+      await said.waitFor()
+      assert.equal(requests("PUT", "api/slots/eu")[0].status, 412)
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "EU changed to All Aurora Your value: Frankfurt Keep mine", "what is stored now, then the reader's pick")
+      assert.equal(daemon.slot("eu").name, "Theirs", "nothing overwritten")
+      await until(async () => (await shownWords(page.getByRole("combobox", { name: "Exit of Theirs" }))) === "All Aurora", "the select shows what is stored")
+      await said.getByRole("button", { name: "Keep mine" }).click()
+      await until(() => daemon.slot("eu").exit.server === "l-fra", "Keep mine stores the pick")
+      const [first, again] = requests("PUT", "api/slots/eu")
+      assert.notEqual(again.idempotencyKey, first.idempotencyKey, "a new write under a new key")
+      assert.deepEqual(JSON.parse(again.body), { name: "Theirs", exit: { kind: "server", server: "l-fra" } }, "the pick over what is stored now, the other writer's name kept")
+      assert.equal(daemon.slot("eu").name, "Theirs")
+      await said.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a phone shows every tile without sideways scrolling", async () => {
+    daemon.set({ vpnClients: clients("Office WireGuard") })
+    const { page, close } = await open("", { width: 390 })
+    try {
+      await board(page).getByText("Office WireGuard").waitFor()
+      assert.equal(await boxes(page).count(), 2)
+      await addSlot(page).waitFor()
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. renaming a slot on its tile leaves its Exit untouched", async () => {
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("button", { name: "Rename EU" }).click()
+      const name = page.getByLabel("Name of EU")
+      await name.fill("Europe")
+      await name.press("Enter")
+      const put = await until(() => requests("PUT", "api/slots/eu")[0], "the rename")
+      assert.equal(put.ifMatch, '"3"')
+      assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" } })
+      await tile(page, "Europe").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a name another VPN Client has, whatever the case of its letters, is refused in the tile's name field: ringed, Name taken under it, Enter and leaving keep it open, and × or Esc puts the old name back", async () => {
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]), vpnClients: clients("Office") })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      const name = box.getByLabel("Name of EU")
+      const error = box.getByRole("alert")
+      const cancel = box.getByRole("button", { name: "Cancel", exact: true })
+      const pencil = box.getByRole("button", { name: "Rename EU" })
+      for (const [typed, out] of [["home", () => name.press("Escape")], [" OFFICE ", () => cancel.click()]]) {
+        await pencil.click()
+        assert.equal(await cancel.count(), 0, "no × on a name that can be saved")
+        await name.fill(typed)
+        assert.equal(await error.innerText(), "Name taken", typed)
+        assert.equal(await name.getAttribute("aria-invalid"), "true", `${typed}: ringed`)
+        assert.equal(await name.getAttribute("aria-describedby"), await error.getAttribute("id"))
+        await name.press("Enter")
+        await page.mouse.click(700, 800)
+        assert.equal(await name.inputValue(), typed, "Enter and leaving keep it open")
+        await name.focus()
+        await out()
+        await pencil.waitFor()
+        assert.equal(await error.count(), 0)
+      }
+      assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing sent")
+      await pencil.click()
+      await name.fill("eu")
+      assert.equal(await error.count(), 0, "a slot's own name isn't taken from it")
+      await name.press("Enter")
+      await tile(page, "eu").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a rename the daemon refuses as taken opens the name field again on what was sent, with Name taken under it and no toast, until the next edit, which saves; Esc puts the old name back; and what is typed elsewhere keeps the keys", async () => {
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]) })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      const name = box.getByLabel("Name of EU")
+      const error = box.getByRole("alert")
+      const refuse = async () => {
+        let release
+        const held = new Promise((done) => { release = done })
+        await page.route("**/api/slots/eu", async (r) => { await held; await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }) }, { times: 1 })
+        return release
+      }
+      const rename = async (to) => {
+        await box.getByRole("button", { name: "Rename EU" }).click()
+        await name.fill(to)
+        await name.press("Enter")
+        await box.getByRole("button", { name: "Rename EU", disabled: true }).waitFor()
+      }
+      const refused = async () => {
+        await error.waitFor()
+        assert.deepEqual([await error.innerText(), await name.inputValue(), await name.getAttribute("aria-invalid")], ["Name taken", "Default", "true"])
+        assert.equal(await box.getByRole("button", { name: "Cancel", exact: true }).count(), 1, "the × beside it")
+        assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the field")
+      }
+      let release = await refuse()
+      await rename("Default")
+      release()
+      await refused()
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "the keys are in it")
+      await name.press("Enter")
+      await refused()
+      await name.press("Escape")
+      await box.getByText("EU", { exact: true }).waitFor()
+      assert.equal(await error.count(), 0)
+
+      release = await refuse()
+      await rename("Default")
+      const other = tile(page, "Home")
+      await other.getByRole("button", { name: "Rename Home" }).click()
+      await other.getByLabel("Name of Home").pressSequentially("Ho")
+      release()
+      await refused()
+      await page.keyboard.type("use")
+      assert.equal(await other.getByLabel("Name of Home").inputValue(), "House", "a refusal takes no keys from a field in use")
+      await page.keyboard.press("Escape")
+
+      await name.fill("Default 2")
+      assert.deepEqual([await error.count(), await name.getAttribute("aria-invalid")], [0, null], "the next edit ends it")
+      await name.press("Enter")
+      await tile(page, "Default 2").waitFor()
+      assert.equal(daemon.slot("eu").name, "Default 2")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a rename refused as taken after the reader left the Dashboard is its toast, and coming back opens no field", async () => {
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { await held; await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }) }, { times: 1 })
+      await box.getByRole("button", { name: "Rename EU" }).click()
+      await box.getByLabel("Name of EU").fill("Default")
+      await box.getByLabel("Name of EU").press("Enter")
+      await box.getByRole("button", { name: "Rename EU", disabled: true }).waitFor()
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.waitForURL(/\/events$/)
+      release()
+      await toast(page, "EU name taken").waitFor()
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await box.getByRole("button", { name: "Rename EU" }).waitFor()
+      assert.equal(await box.getByLabel("Name of EU").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot whose tunnel has no handshake yet is Connecting… for 15 s from when it starts serving, then Not connected, and one found so is Not connected at once", async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString()
+    const serving = { status: "serving", server: "l-ams", appliedServer: "l-ams", pending: false }
+    const unestablished = () => ({ ...daemon.slot("eu").runtime, networkEstablished: false })
+    daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), createdAt: old, runtime: unestablished() }]]) })
+    const { page, close } = await open("", { clock: true })
+    try {
+      const box = tile(page, "EU")
+      const amber = box.locator("[data-slot=slot-line]").getByText("Not connected", { exact: true })
+      const spins = () => box.locator("[data-slot=slot-line] [data-slot=spinner]").count()
+      await amber.waitFor()
+      assert.equal(await toneOf(amber), "warn")
+      assert.equal(await spins(), 0, "a tunnel found broken waits for nothing")
+
+      for (const from of [{ status: "block", server: null, appliedServer: null, exit: { kind: "block" } }, { status: "checking", server: null, appliedServer: null }]) {
+        daemon.changeSlot("eu", from)
+        await amber.waitFor({ state: "detached" })
+        daemon.changeSlot("eu", { ...serving, exit: { kind: "group", group: "all-aurora" }, runtime: unestablished() })
+        await lineIs(box, "(Connecting…)")
+        assert.equal(await spins(), 1, `${from.status}: waiting`)
+        await page.clock.fastForward(14_000)
+        assert.equal(await lineOf(box), "(Connecting…)", `${from.status}: for the whole grace`)
+        await page.clock.fastForward(1_500)
+        await amber.waitFor()
+        assert.equal(await spins(), 0)
+      }
+
+      daemon.changeSlot("eu", { runtime: { ...unestablished(), networkEstablished: true } })
+      await box.getByText("15 / 21 ms").waitFor()
+      daemon.changeSlot("eu", { runtime: unestablished() })
+      await lineIs(box, "(Connecting…)")
+      daemon.changeSlot("eu", { runtime: { ...unestablished(), networkEstablished: true } })
+      await box.getByText("15 / 21 ms").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot leaving its server says when it closes, and a down one says why", async () => {
+    daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), leavingBy: new Date(Date.now() + 20_000).toISOString() }]]) })
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").getByText(/^Switching by /).waitFor()
+      withUnifi("eu")
+      daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), leavingBy: null, status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
+      await page.reload()
+      const reason = tile(page, "EU").getByText("All servers offline", { exact: true })
+      await reason.waitFor()
+      assert.match(await reason.getAttribute("class"), /text-destructive/, "the reason is a status line, not muted words")
+      assert.doesNotMatch(await dot(tile(page, "EU"), "Failed").getAttribute("class"), /bg-success/, "a failed slot never looks like it serves")
+    } finally {
+      await close()
+    }
+  })
+
+  /** Holds the page's next write of the slot until `release`, so a check sees the tile while it is out. */
+  const holdWrite = async (page, answer = (r) => r.continue()) => {
+    let release
+    const held = new Promise((done) => { release = done })
+    await page.route("**/api/slots/eu", async (r) => { await held; await answer(r) }, { times: 1 })
+    return () => release()
+  }
+  /** Picks an Exit by its menu value, `server:<id>` or `source:<id>`. */
+  const pickExit = async (page, value) => {
+    await page.getByRole("combobox", { name: "Exit of EU" }).click()
+    await page.getByRole("dialog").locator(`[data-value="${value}"]`).click()
+  }
+  /** The tile's last line: what it shows, and in brackets the sentence a waiting line says to a screen reader and on its card. */
+  const lineOf = async (box) => {
+    const pending = box.locator("[data-slot=slot-line] [role=status] button")
+    if ((await pending.count()) === 0) return (await box.innerText()).split("\n").at(-1)
+    const shown = (await pending.innerText()).trim()
+    return `${shown ? `${shown} ` : ""}(${await pending.getAttribute("aria-label")})`
+  }
+  const lineIs = (box, want) => until(async () => (await lineOf(box)) === want, want)
+
+  test("17. a chosen server waits from the click, then names it until the runtime shows it", async () => {
+    daemon.set({ holdReadback: true })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      const release = await holdWrite(page)
+      await pickExit(page, "server:l-fra")
+      await lineIs(box, "(Switching…)")
+      assert.equal(requests("PUT", "api/slots/eu").length, 0, "before the daemon has the write")
+      assert.equal(await box.locator("[data-slot=slot-line] [data-slot=pending-value]").count(), 1, "a skeleton where the server will stand")
+      release()
+      await until(() => daemon.slot("eu").pending, "the daemon's move")
+      await readsAnswered(page, "api/state")
+      assert.equal(await lineOf(box), "Frankfurt (Switching to Frankfurt)", "the old server is never shown once the move is asked for")
+      daemon.readback("eu")
+      await box.getByText("9 / 13 ms").waitFor()
+      assert.doesNotMatch(await box.innerText(), /Switching|Amsterdam/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a chosen source waits with no name until the daemon names a server, then that server", async () => {
+    daemon.set({ holdReadback: true })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      const release = await holdWrite(page)
+      await pickExit(page, "source:aurora")
+      await lineIs(box, "(Switching…)")
+      release()
+      await lineIs(box, "Amsterdam (Switching to Amsterdam)")
+      daemon.readback("eu")
+      await box.getByText("15 / 21 ms").waitFor()
+      assert.equal(await box.locator("[role=status]").count(), 0, "settled, nothing waits")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot switching to a server while the server list's read has failed says Switching on its line and in its card, never Unknown server", async () => {
+    const eu = slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })
+    daemon.set({ slots: new Map([["eu", { ...eu, appliedServer: "l-fra", runtime: { ...eu.runtime, applied: { kind: "up", server: "l-fra" } } }]]), readFails: { "api/servers": 10 } })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await page.getByRole("combobox", { name: "Exit of EU" }).locator("svg.lucide-circle-x").waitFor()
+      await lineIs(box, "(Switching)")
+      await box.locator("[data-slot=slot-line] [role=status] button").click()
+      assert.equal((await card(page).innerText()).trim(), "Switching", "its card says the same")
+      assert.doesNotMatch(await box.innerText(), /Unknown server/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a write whose answer is lost names the server once a read shows it landed", async () => {
+    daemon.set({ holdReadback: true })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      const release = await holdWrite(page, async (r) => { await r.fetch(); await r.abort("connectionreset") })
+      await pickExit(page, "server:l-fra")
+      release()
+      await until(() => daemon.slot("eu").pending, "the daemon's move")
+      await readsAnswered(page, "api/state")
+      await lineIs(box, "Frankfurt (Switching to Frankfurt)")
+      daemon.readback("eu")
+      await box.getByText("9 / 13 ms").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. while an Exit pick is out the select keeps it at full strength and takes no other pick, the line under it is Pending, and the pick is named once the daemon has it", async () => {
+    daemon.set({ holdReadback: true })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { const response = await r.fetch(); await held; await r.fulfill({ response }).catch(() => {}) })
+      await pickExit(page, "server:l-fra")
+      await until(() => daemon.slot("eu").version === 4, "Frankfurt landed, its answer held")
+      await lineIs(box, "(Switching…)")
+      const select = page.getByRole("combobox", { name: "Exit of EU" })
+      assert.equal(await shownWords(select), "Frankfurt", "the select holds the pick")
+      assert.equal(await select.getAttribute("aria-disabled"), "true", "and takes no other")
+      assert.equal(await select.evaluate((el) => getComputedStyle(el).opacity), "1", "at full strength: the line is what waits")
+      await select.click({ force: true })
+      await page.waitForTimeout(200)
+      assert.equal(await page.getByRole("dialog").count(), 0, "the menu doesn't open")
+      release()
+      await lineIs(box, "Frankfurt (Switching to Frankfurt)")
+      assert.equal(await select.getAttribute("aria-disabled"), null, "answered, it takes a pick again")
+      assert.ok(requests("PUT", "api/slots/eu").every((r) => r.idempotencyKey === requests("PUT", "api/slots/eu")[0].idempotencyKey), "one write, under one key")
+      daemon.readback("eu")
+      await box.getByText("9 / 13 ms").waitFor()
+      assert.equal(await toast(page, "").count(), 0, "an answered pick says nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. from a pick the Exit menu takes no other: Direct by keys, and once it is answered Home, ArrowDown and Enter as the menu fades, writes Direct alone", async () => {
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("combobox", { name: "Exit of EU" }).focus()
+      await page.keyboard.press("Enter")
+      await page.getByRole("dialog").locator("[cmdk-input]").waitFor()
+      await page.keyboard.press("Home")
+      await page.keyboard.press("Enter")
+      await freeze(page)
+      await until(() => requests("PUT", "api/slots/eu").some((r) => r.status === 200), "Direct answered")
+      const put = daemon.log().findIndex((r) => r.method === "PUT")
+      await until(() => daemon.log().slice(put + 1).some((r) => r.method === "GET" && r.path.endsWith("/api/state") && r.status === 200), "a read of the state after Direct's answer")
+      await page.waitForTimeout(200)
+      assert.equal(await fading(page).count(), 1, "the menu still on screen, fading")
+      await page.keyboard.press("Home")
+      await page.keyboard.press("ArrowDown")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.deepEqual(requests("PUT", "api/slots/eu").map((r) => JSON.parse(r.body).exit), [{ kind: "direct" }], "Direct alone is written")
+      await thaw(page)
+      await page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") }).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a tile's name and Exit are one write: while either is out no way into the other takes a press, the pencil, a taken name's Rename and Remove included", async () => {
+    const holdPut = async (page) => {
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { if (r.request().method() === "PUT") await held; await r.continue().catch(() => {}) })
+      return release
+    }
+    let { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      const release = await holdPut(page)
+      await pickExit(page, "direct")
+      await lineIs(box, "(Switching…)")
+      const pencil = box.getByRole("button", { name: "Rename EU", exact: true })
+      assert.equal(await pencil.isDisabled(), true, "the pencil takes no press while the pick is out")
+      await pencil.click({ force: true })
+      assert.equal(await box.getByRole("textbox", { name: "Name of EU" }).count(), 0, "so nothing can be typed that would be dropped")
+      release()
+      await until(() => pencil.isEnabled(), "answered, the pencil takes a press again")
+    } finally {
+      await close()
+    }
+
+    withUnifi("eu", { trouble: "nameTaken" });
+    ({ page, close } = await open(""))
+    try {
+      const box = tile(page, "EU")
+      const fix = box.locator("[data-slot=slot-line]").getByRole("button", { name: "Rename", exact: true })
+      await fix.click()
+      const release = await holdPut(page)
+      await box.getByRole("textbox", { name: "Name of EU" }).fill("EU 2")
+      await box.getByRole("textbox", { name: "Name of EU" }).press("Enter")
+      await box.getByRole("button", { name: "Rename EU", exact: true, disabled: true }).waitFor()
+      assert.equal(await fix.isDisabled(), true, "a taken name's Rename takes no press while the rename is out")
+      release()
+      await until(() => daemon.slot("eu").name === "EU 2", "the rename lands")
+    } finally {
+      await close()
+    }
+
+    daemon.reset()
+    withUnifi("eu", { client: "deleted" });
+    ({ page, close } = await open(""))
+    try {
+      const box = tile(page, "EU")
+      const remove = box.getByRole("button", { name: "Remove", exact: true })
+      await remove.waitFor()
+      const release = await holdPut(page)
+      await box.getByRole("button", { name: /^Rename/ }).click()
+      await box.getByRole("textbox").fill("EU 3")
+      await box.getByRole("textbox").press("Enter")
+      await box.getByRole("button", { name: /^Rename/, disabled: true }).waitFor()
+      assert.equal(await remove.isDisabled(), true, "Remove takes no press while the rename is out")
+      assert.equal(await box.getByRole("button", { name: /^Delete / }).isDisabled(), true, "nor the trash")
+      assert.equal(await remove.locator("[data-slot=spinner]").count(), 0, "and the rename's Pending stays at the name")
+      release()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an Exit pick out is the tile's line before anything the slot is in, a disabled VPN Client's Enable included, which comes back once it is answered", async () => {
+    withUnifi("eu", { client: "disabled" })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("VPN Client disabled", { exact: true }).waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { await held; await r.continue().catch(() => {}) })
+      await pickExit(page, "direct")
+      await lineIs(box, "(Switching…)")
+      assert.equal(await box.getByRole("button", { name: "Enable" }).count(), 0, "the pick's Pending stands in the line, not the client's trouble")
+      release()
+      await box.getByText("VPN Client disabled", { exact: true }).waitFor()
+      await box.getByRole("button", { name: "Enable" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an Exit another tab sets after the pick landed is what the tile shows, though the server list is still read", async () => {
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/servers?*", async (r) => { await held; await r.continue().catch(() => {}) })
+      await page.reload()
+      await box.waitFor()
+      await pickExit(page, "block")
+      await until(() => requests("PUT", "api/slots/eu").at(-1)?.status === 200, "the pick answered")
+      daemon.changeSlot("eu", { exit: { kind: "direct" } })
+      const select = page.getByRole("combobox", { name: "Exit of EU" })
+      await until(async () => (await shownWords(select)) === "Direct", "the select shows the other tab's Exit")
+      await until(async () => !/Switching/.test(await lineOf(box)), "and the line no longer speaks of the pick")
+      release()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. picks on two tiles refused at once each settle their own tile, with a toast each naming the Exit it refused", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").getByText("15 / 21 ms").waitFor()
+      daemon.set({ slots: new Map([...daemon.slots().map((x) => [x.id, x]), ["lab", { ...daemon.slot("eu"), id: "lab", name: "Lab", unifi: { ...daemon.slot("eu").unifi, name: "Lab", interface: "pxa2" } }]]) })
+      await page.reload()
+      await tile(page, "Lab").waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/*", async (r) => { await held; await r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "serverGone", message: "That server is gone." }) }) })
+      await pickExit(page, "server:l-fra")
+      await page.getByRole("dialog").waitFor({ state: "detached" })
+      await page.getByRole("combobox", { name: "Exit of Lab" }).click()
+      await page.getByRole("dialog").locator('[data-value="server:l-par"]').click()
+      await lineIs(tile(page, "EU"), "(Switching…)")
+      await lineIs(tile(page, "Lab"), "(Switching…)")
+      release()
+      await toast(page, "Frankfurt").waitFor()
+      await toast(page, "Paris").waitFor()
+      assert.equal(await page.locator("[data-sonner-toast]").filter({ hasText: /\b(EU|Lab)\b/ }).count(), 0, "neither toast names the slot whose pick was refused")
+      for (const name of ["EU", "Lab"]) await until(async () => !/Switching/.test(await lineOf(tile(page, name))), `${name}'s line back`)
+      assert.equal(await shownWords(page.getByRole("combobox", { name: "Exit of Lab" })), "All Aurora", "each select back to what is stored")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. on a phone the toasts cover nothing they report on, and the board's Add scrolls clear of them; past three they stack", async () => {
+    const names = ["Alpha", "Bravo", "Charlie", "Delta"]
+    const slots = names.map((name, i) => {
+      const v = slotView(name.toLowerCase(), 1, { name, exit: { kind: "group", group: "all-aurora" } })
+      return [v.id, { ...v, createdAt: new Date(Date.now() + i * 60_000).toISOString(), unifi: { ...v.unifi, interface: `pxa${i + 2}` } }]
+    })
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ...slots]) })
+    const { page, close } = await open("", { width: 390, clock: true })
+    try {
+      await tile(page, "Delta").waitFor()
+      await page.route("**/api/slots/*", (r) => (r.request().method() === "PUT" ? r.abort() : r.continue()))
+      const shown = page.locator("[data-sonner-toast]:not([data-removed=true]):not([data-visible=false])")
+      const top = async () => Math.min(...(await shown.evaluateAll((all) => all.map((t) => t.getBoundingClientRect().top))))
+      const clear = async (name) => {
+        const box = await tile(page, name).boundingBox()
+        return box.y + box.height <= await top()
+      }
+      for (const name of ["Delta", "Charlie"]) {
+        await page.getByRole("combobox", { name: `Exit of ${name}` }).click()
+        await page.getByRole("dialog").locator('[data-value="direct"]').click()
+        await page.getByRole("dialog").waitFor({ state: "detached" })
+      }
+      await page.clock.fastForward(31_000)
+      await toast(page, "Charlie").waitFor()
+      await page.waitForTimeout(600)
+      assert.ok(await clear("Delta") && await clear("Charlie"), "each box a toast reports on stands clear of the toasts")
+      await page.locator("[data-scroller]").evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+      await page.waitForTimeout(300)
+      const add = await page.getByRole("button", { name: "Add", exact: true }).last().boundingBox()
+      assert.ok(add.y + add.height <= await top(), "the board's Add scrolls clear of the toasts")
+      for (const name of ["Bravo", "Alpha"]) {
+        await page.getByRole("combobox", { name: `Exit of ${name}` }).click()
+        await page.getByRole("dialog").locator('[data-value="direct"]').click()
+        await page.getByRole("dialog").waitFor({ state: "detached" })
+      }
+      await page.clock.fastForward(31_000)
+      await toast(page, "Alpha").waitFor()
+      await until(async () => (await page.locator("[data-sonner-toast][data-expanded=false]").count()) === 4, "four toasts stack collapsed")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an Exit pick with no answer for 30 s ends: the tile shows a fresh read, the toast says timed out, and Retry sends the same pick under its key", async () => {
+    const { page, close } = await open("", { clock: true })
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      let down = true
+      await page.route("**/api/slots/eu", (r) => (down ? r.abort() : r.continue()))
+      await pickExit(page, "server:l-fra")
+      await lineIs(box, "(Switching…)")
+      await page.clock.fastForward(31_000)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "EU timed out Retry")
+      await until(async () => !/Switching/.test(await lineOf(box)), "the tile shows a fresh read")
+      assert.equal(await shownWords(page.getByRole("combobox", { name: "Exit of EU" })), "All Aurora")
+      down = false
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.slot("eu").exit.server === "l-fra", "Retry lands the pick")
+      const keys = new Set(requests("PUT", "api/slots/eu").map((r) => r.idempotencyKey))
+      assert.equal(keys.size, 1, "under the key every attempt had")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a chosen source names no server while the server list is unread and the daemon keeps the old server", async () => {
+    const borealis = { ...source(1), id: "borealis", name: "Borealis", firstChoice: "l-osl", order: ["l-osl"] }
+    daemon.set({ catalogue: [...daemon.catalogue(), server("l-osl", "Oslo", "NO", 30, { source: "borealis" })], sources: new Map([...daemon.sources().map((x) => [x.id, x]), ["borealis", borealis]]) })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/servers?*", async (r) => { await held; await r.continue() })
+      await page.reload()
+      await box.waitFor()
+      await pickExit(page, "source:borealis")
+      await until(() => daemon.slot("eu").exit.source === "borealis", "Borealis landed")
+      await until(() => requests("PUT", "api/slots/eu").at(-1)?.status === 200, "Borealis answered")
+      await readsAnswered(page, "api/state")
+      assert.deepEqual([daemon.slot("eu").server, daemon.slot("eu").appliedServer, daemon.slot("eu").pending], ["l-ams", "l-ams", false], "the daemon kept Amsterdam")
+      assert.equal(await lineOf(box), "(Loading servers…)", "an unread server isn't taken as Borealis's")
+      release()
+      await readsAnswered(page, "api/servers")
+      await lineIs(box, "(Switching to Borealis)")
+      assert.doesNotMatch(await box.innerText(), /Amsterdam/, "Amsterdam read as Aurora's")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a refused Exit write gives the tile's line back", async () => {
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await box.getByText("15 / 21 ms").waitFor()
+      const before = await lineOf(box)
+      const release = await holdWrite(page, (r) => r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "serverGone", message: "That server is gone." }) }))
+      await pickExit(page, "server:l-fra")
+      await lineIs(box, "(Switching…)")
+      release()
+      await toast(page, "server gone").waitFor()
+      await until(async () => (await lineOf(box)) === before, `the line back to ${before}`)
+      assert.equal(daemon.slot("eu").exit.kind, "group")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a change the runtime hasn't read back is the tile's Pending line, its server muted and the spinner, its sentence in the line's name, and no word on the page", async () => {
+    const eu = daemon.slot("eu")
+    daemon.set({ slots: new Map([["eu", { ...eu, pending: true }]]) })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await lineIs(box, `Amsterdam (Switching to Amsterdam)`)
+      const line = box.locator("[data-slot=slot-line]")
+      assert.equal(await line.locator("[data-slot=spinner]").count(), 1, "the spinner where the ping goes")
+      assert.doesNotMatch(await line.innerText(), /Applying|Switching/, "the sentence is the line's name and card, not words on the page")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot waiting for its first server waits, saying Checking servers…, with a quiet dot", async () => {
+    daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "checking", downReason: null, server: null, appliedServer: null }]]) })
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      await lineIs(box, "(Checking servers…)")
+      assert.doesNotMatch(await box.locator("[data-slot=slot-line]").innerHTML(), /text-(warning|destructive)/, "nothing is wrong yet")
+      const colour = await dot(box, "Checking").getAttribute("class")
+      assert.match(colour, /bg-muted-foreground\/40/)
+      assert.match(colour, /animate-pulse/, "it is under way")
+      assert.doesNotMatch(colour, /bg-(warning|destructive|success)/)
+      assert.doesNotMatch(await box.innerText(), /No available server|Failed/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. removing a slot whose VPN Client UniFi deleted is Go's call, and its refusal says why", async () => {
+    withUnifi("eu", { client: "deleted" })
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").getByText("Deleted", { exact: true }).waitFor()
+      await page.route("**/api/slots/eu", (r) => r.request().method() === "DELETE" ? r.fulfill({ status: 409, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." }) }) : r.continue())
+      await tile(page, "EU").getByRole("button", { name: "Remove" }).click()
+      await toast(page, "still routed").waitFor()
+      assert.ok(daemon.slot("eu"))
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Dashboard", () => {
+  test("17. a foreign client is no warning", async () => {
+    daemon.set({ vpnClients: clients("Office WireGuard") })
+    const { page, close } = await open("")
+    try {
+      await dot(board(page), "Serving").first().waitFor()
+      assert.equal(await page.getByLabel("Notices").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the root is the one board, and the old pages are gone", async () => {
+    const { page, close } = await open("")
+    try {
+      await board(page).waitFor()
+      assert.equal(await nav(page).getByRole("link", { name: "Dashboard" }).count(), 1)
+      assert.equal(await nav(page).getByRole("link", { name: "Overview" }).count(), 0)
+      assert.equal(await nav(page).getByRole("link", { name: "Slots" }).count(), 0)
+      await page.goto(daemon.url + "slots")
+      await page.locator("header").getByRole("heading", { name: "Not found" }).waitFor()
+      await page.locator("[data-slot=empty]").getByRole("link", { name: "Dashboard" }).waitFor()
+      assert.equal(page.url(), daemon.url + "slots", "no redirect")
+      for (const gone of ["sources/nothing", "groups/nothing"]) {
+        await page.goto(daemon.url + gone)
+        await page.locator("[data-slot=empty]").getByRole("link", { name: "Dashboard" }).waitFor()
+        assert.equal(await page.locator("header h1").innerText(), "Not found", `${gone}: an address that names no source or group is titled as one the page doesn't have`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. with nothing set up the Dashboard is the compact empty block, its mark, No sources and Add source, and nothing else", async () => {
+    daemon.set({ sources: new Map(), slots: new Map(), groups: new Map() })
+    const { page, close } = await open("")
+    try {
+      const empty = page.locator("[data-slot=empty]")
+      await empty.getByText("No sources", { exact: true }).waitFor()
+      assert.equal(await empty.locator("svg.lucide-rss").count(), 1, "its mark")
+      assert.ok((await empty.boundingBox()).height < 200, "compact, not a full-height panel")
+      await empty.getByRole("button", { name: "Add source" }).click()
+      await page.getByRole("dialog", { name: "Add source" }).getByLabel("Source", { exact: true }).waitFor()
+      assert.equal((await empty.innerText()).replace(/\s+/g, " ").trim(), "No sources Add source")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. with nothing set up and no UniFi key the Dashboard is two steps, Settings at its UniFi part, then Add source; with a key it is No sources", async () => {
+    daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
+    const { page, close } = await open("")
+    try {
+      const empty = page.locator("[data-slot=empty]")
+      await empty.getByText("Get started", { exact: true }).waitFor()
+      assert.deepEqual((await empty.getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), [
+        "1 Add your UniFi API key Lets sidegate manage VPN Clients in UniFi Settings", "2 Add a proxy source Paste a subscription URL or proxy links Add source",
+      ])
+      assert.deepEqual(await empty.getByRole("listitem").getByRole("link").allInnerTexts(), ["Settings"], "the first step's control")
+      assert.deepEqual(await empty.getByRole("listitem").getByRole("button").allInnerTexts(), ["Add source"], "the second's")
+      await empty.getByRole("button", { name: "Add source" }).click()
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      await dialog.getByLabel("Source", { exact: true }).waitFor()
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
+      await empty.getByRole("link", { name: "Settings" }).click()
+      await page.waitForURL(/\/settings#unifi$/)
+      await page.getByLabel("API key", { exact: true }).waitFor()
+      for (const trouble of ["keyRefused", "notAnswering", null]) {
+        daemon.set({ unifiTrouble: trouble })
+        await page.goto(daemon.url)
+        await empty.getByText("No sources", { exact: true }).waitFor()
+        assert.equal(await empty.getByText("Get started").count(), 0, String(trouble))
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. each trouble lives with what it describes: no strip over the board, the WAN on the globe, a disabled client on its box with Enable, a failed slot's dot as red as its words", async () => {
+    daemon.set({ vpnClients: clients(), wan: "down" })
+    withUnifi("eu", { client: "disabled" })
+    const { page, close } = await open("")
+    try {
+      const eu = tile(page, "EU")
+      await eu.getByText("VPN Client disabled", { exact: true }).waitFor()
+      await eu.getByRole("button", { name: "Enable" }).waitFor()
+      await page.locator("header").getByRole("button", { name: "WAN down" }).waitFor()
+      assert.equal(await page.getByLabel("Notices").count(), 0, "no strip")
+      assert.equal(await page.getByRole("alert").count(), 0, "no alert over the board")
+      withUnifi("eu")
+      daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
+      await page.reload()
+      const reason = eu.getByText("All servers offline", { exact: true })
+      await reason.waitFor()
+      assert.match(await reason.getAttribute("class"), /text-destructive/)
+      assert.match(await dot(eu, "Failed").getAttribute("class"), /bg-destructive/, "the dot is as red as its words")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. what UniFi couldn't do for one VPN Client stands on its box in amber Trouble words, a taken name with Rename, which opens the name; a client kept for its routes says so on its row; the view carries no sentences", async () => {
+    const shown = { nameTaken: "Name taken", limitReached: "Limit reached", refused: "UniFi refused" }
+    for (const [trouble, words] of Object.entries(shown)) {
+      daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n-kept", name: "Old EU", enabled: true, trouble: "routed" }] } })
+      withUnifi("eu", { trouble, client: trouble === "nameTaken" ? "present" : "none" })
+      const { page, close } = await open("")
+      try {
+        const eu = tile(page, "EU")
+        const said = eu.locator("[data-slot=slot-line]").getByText(words, { exact: true })
+        await said.waitFor()
+        assert.equal(await toneOf(said), "warn", `${trouble}: amber`)
+        const fixes = await eu.locator("[data-slot=slot-line]").getByRole("button").allInnerTexts()
+        assert.deepEqual(fixes, trouble === "nameTaken" ? ["Rename"] : [], `${trouble}: its fix where the page has one`)
+        if (trouble === "nameTaken") {
+          const fix = eu.getByRole("button", { name: "Rename", exact: true })
+          assert.match(await fix.getAttribute("data-variant") ?? await fix.getAttribute("class"), /outline/, "the small outline button, as every fix's")
+          await fix.click()
+          const field = eu.getByRole("textbox", { name: "Name of EU" })
+          await field.waitFor()
+          assert.ok(await field.evaluate((el) => el === document.activeElement), "the name's field, focused")
+          await page.keyboard.press("Escape")
+        }
+        const kept = board(page).getByRole("group", { name: "Old EU", exact: true })
+        assert.equal(await toneOf(kept.getByText("Still routed", { exact: true })), "warn", "a kept client says what keeps it")
+        assert.equal(await kept.getByText("Managed in UniFi").count(), 0)
+        const body = await page.evaluate(async (url) => (await fetch(url + "api/state")).json(), daemon.url)
+        assert.ok(!("warnings" in body), "the view has no warnings")
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  /** Whether two parts of a card stand on one line: their boxes share a band of its height. */
+  const sameLine = async (a, b) => {
+    const [x, y] = [await a.boundingBox(), await b.boundingBox()]
+    return x.y < y.y + y.height && y.y < x.y + x.height
+  }
+  const cardWords = async (page) => (await card(page).innerText()).replace(/\s+/g, " ").trim()
+  const slotCreates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/"))
+
+  for (const width of [1280, 390]) {
+    test(`20. at ${width}, a missing or refused key is a mark beside the globe in red, whose card is one line, "UniFi", the trouble and Settings on it, opening Settings at UniFi; meanwhile Add can't create a slot and its card is the same card`, async () => {
+      const { page, close } = await open("", { width })
+      try {
+        const header = page.locator("header")
+        await header.getByRole("button", { name: "WAN up" }).waitFor()
+        assert.equal(await header.getByRole("button", { name: /^UniFi/ }).count(), 0, "no mark while UniFi makes VPN Clients")
+        await addSlot(page).waitFor()
+        for (const [trouble, words] of [["noKey", "No API key"], ["keyRefused", "Key refused"]]) {
+          daemon.set({ unifiTrouble: trouble })
+          await page.goto(daemon.url)
+          const mark = header.getByRole("button", { name: `UniFi: ${words}`, exact: true })
+          await mark.waitFor()
+          assert.equal((await mark.innerText()).trim(), "", `${trouble}: a mark with no words`)
+          assert.match(await mark.locator("svg").getAttribute("class"), /text-destructive/, `${trouble}: in red`)
+          const add = board(page).getByRole("button", { name: /^Add/ })
+          assert.equal(await add.getAttribute("aria-disabled"), "true", `${trouble}: Add can't create a slot`)
+          for (const [where, trigger] of [["Add", add], ["the mark", mark]]) {
+            await trigger.scrollIntoViewIfNeeded()
+            await trigger.click({ force: true })
+            const settings = card(page).getByRole("link", { name: "Settings" })
+            await settings.waitFor()
+            assert.equal(await cardWords(page), `UniFi ${words} Settings`, `${trouble}, ${where}: its card names the trouble and holds Settings`)
+            assert.ok(await sameLine(card(page).getByText("UniFi", { exact: true }), settings) && await sameLine(card(page).getByText(words, { exact: true }), settings), `${trouble}, ${where}: Settings on the card's one line`)
+            if (where === "Add") {
+              await page.keyboard.press("Escape")
+              await card(page).waitFor({ state: "detached" })
+            }
+          }
+          assert.equal(slotCreates().length, 0, `${trouble}: no slot was created`)
+          await card(page).getByRole("link", { name: "Settings" }).click()
+          await page.waitForURL(/\/settings#unifi$/)
+          await page.locator("#unifi").getByText(words, { exact: true }).waitFor()
+          assert.equal(await card(page).count(), 0, `${trouble}: the card went with the link`)
+        }
+        daemon.set({ unifiTrouble: null, vpnClients: clients() })
+        await page.goto(daemon.url + "settings")
+        await until(async () => (await page.locator("#unifi").locator("[data-slot=card-header]").innerText()).trim() === "UniFi", "UniFi accepted: the name alone, no trouble's words")
+        assert.equal(await header.getByRole("button", { name: /^UniFi/ }).count(), 0, "the mark goes with the trouble")
+      } finally {
+        await close()
+      }
+    })
+
+    test(`20. at ${width}, UniFi not answering is an amber mark whose card is a plain card of rows, "UniFi" "Not answering" and "Last answered" with the time, and no button; the Add box's card is the same`, async () => {
+      const answered = new Date(Date.now() - 5 * 60e3).toISOString()
+      daemon.set({ unifiTrouble: "notAnswering", unifiAcceptedAt: answered })
+      const { page, close } = await open("", { width })
+      try {
+        const at = await page.evaluate((iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }), answered)
+        const mark = page.locator("header").getByRole("button", { name: `UniFi: Not answering. Last answered ${at}`, exact: true })
+        await mark.waitFor()
+        assert.equal((await mark.innerText()).trim(), "", "a mark with no words")
+        assert.match(await mark.locator("svg").getAttribute("class"), /text-warning/, "in amber")
+        const add = board(page).getByRole("button", { name: /^Add/ })
+        assert.equal(await add.getAttribute("aria-disabled"), "true", "Add can't create a slot")
+        for (const [where, trigger] of [["the mark", mark], ["Add", add]]) {
+          await trigger.scrollIntoViewIfNeeded()
+          await trigger.click({ force: true })
+          await until(async () => (await cardWords(page).catch(() => "")) === `UniFi Not answering Last answered ${at}`, `${where}: its card is the trouble and when UniFi last answered`)
+          assert.deepEqual(await card(page).locator("[data-slot=row] > span").allInnerTexts(), ["UniFi", "Not answering", "Last answered", at], `${where}: two rows, names and values`)
+          assert.equal(await card(page).locator("button, a").count(), 0, `${where}: no button, since Settings fixes nothing`)
+          await page.keyboard.press("Escape")
+          await card(page).waitFor({ state: "detached" })
+        }
+        assert.equal(slotCreates().length, 0, "no slot was created")
+        daemon.set({ unifiAcceptedAt: null })
+        await page.goto(daemon.url)
+        const unanswered = page.locator("header").getByRole("button", { name: "UniFi: Not answering", exact: true })
+        await unanswered.click()
+        await until(async () => (await cardWords(page).catch(() => "")) === "UniFi Not answering", "UniFi unanswered since the daemon started: its card is the trouble alone")
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("20. a failed read's card is one line, its reason and Retry on it, as UniFi's; a card of several rows keeps its action under them", async () => {
+    seedTroubled()
+    const pasted = daemon.source("pasted")
+    daemon.set({ readFails: { "api/servers": 10 }, sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
+    const { page, close } = await open("sources/pasted", { width: 1280 })
+    try {
+      await nav(page).getByRole("button", { name: "All servers: HTTP 502", exact: true }).click()
+      const retry = card(page).getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      assert.equal(await cardWords(page), "HTTP 502 Retry")
+      assert.ok(await sameLine(card(page).getByText("HTTP 502", { exact: true }), retry), "Retry on the reason's line")
+      await page.keyboard.press("Escape")
+      await card(page).waitFor({ state: "detached" })
+      await page.getByRole("button", { name: "1 entry skipped. Entry 2: Malformed" }).click()
+      const paste = card(page).getByRole("button", { name: "Paste again" })
+      await paste.waitFor()
+      const rows = await card(page).locator("[data-slot=row]").evaluateAll((all) => all.flatMap((r) => [...r.children].map((c) => c.getBoundingClientRect().bottom)))
+      assert.ok((await paste.boundingBox()).y >= Math.max(...rows), "Paste again under the rows")
+    } finally {
+      await close()
+    }
+  })
+
+  test("23. a card that holds an action is a dialog named by its trigger's label: UniFi's trouble, a failed read's and Skipped's", async () => {
+    seedTroubled()
+    const pasted = daemon.source("pasted")
+    daemon.set({ unifiTrouble: "keyRefused", readFails: { "api/servers": 10 }, sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
+    const { page, close } = await open("sources/pasted", { width: 1280 })
+    try {
+      for (const name of ["UniFi: Key refused", "All servers: HTTP 502", "1 entry skipped. Entry 2: Malformed"]) {
+        await page.getByRole("button", { name, exact: true }).click()
+        await page.getByRole("dialog", { name, exact: true }).waitFor({ timeout: 2000 })
+        await page.keyboard.press("Escape")
+        await card(page).waitFor({ state: "detached" })
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("23. in Chromium, an action card closed by Esc gives the focus back to its trigger only while nothing else has taken it: focus moved at once to the Add box keeps there, and Enter opens its card", async () => {
+    daemon.set({ unifiTrouble: "keyRefused" })
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      const mark = page.locator("header").getByRole("button", { name: "UniFi: Key refused", exact: true })
+      const add = board(page).getByRole("button", { name: /^Add/ })
+      await add.waitFor()
+      const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName)
+      await mark.click()
+      await card(page).getByRole("link", { name: "Settings" }).waitFor()
+      await page.keyboard.press("Escape")
+      await card(page).waitFor({ state: "detached" })
+      await until(async () => (await focused()) === "UniFi: Key refused", "nothing took the focus: it is back on the mark")
+      await mark.click()
+      await card(page).getByRole("link", { name: "Settings" }).waitFor()
+      await card(page).evaluate((wrapper, box) => {
+        const watch = new MutationObserver(() => { if (!wrapper.isConnected) { watch.disconnect(); box.focus() } })
+        watch.observe(document.body, { childList: true, subtree: true })
+      }, await add.elementHandle())
+      await page.keyboard.press("Escape")
+      await card(page).waitFor({ state: "detached" })
+      await page.waitForTimeout(100)
+      assert.equal(await focused(), "Add: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
+      await page.keyboard.press("Enter")
+      await until(async () => (await cardWords(page).catch(() => "")) === "UniFi Key refused Settings", "Enter opens the Add box's card")
+      assert.equal(slotCreates().length, 0, "and creates no slot")
+    } finally {
+      await close()
+    }
+  })
+
+  for (const [wan, words, said, colour] of [["up", "WAN up", "Up", /text-success/], ["down", "WAN down", "Down", /text-destructive/], ["unknown", "WAN unknown", "Unknown", /text-muted-foreground/]]) {
+    test(`17. the top bar shows ${words} as an icon with no text`, async () => {
+      daemon.set({ wan })
+      const { page, close } = await open("")
+      try {
+        const icon = page.locator("header").getByRole("button", { name: words, exact: true })
+        await icon.waitFor()
+        assert.equal((await icon.innerText()).trim(), "")
+        assert.match(await icon.locator("svg").getAttribute("class"), colour)
+        await icon.hover()
+        await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ") === `WAN ${said}`, "its card, the page's Card, says it")
+      } finally {
+        await close()
+      }
+    })
+  }
+})
