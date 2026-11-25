@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -71,13 +70,13 @@ function Blocker({ blocking: { slot, rule }, doomed, removes, view, servers, lis
       </span>
       <span className={CONTROL}>
         {removes && rule ? (
-          <Button size="sm" variant="outline" className="max-sm:h-10 max-sm:w-full" aria-label={`Remove rule of ${slot.name}`} disabled={write.pending} aria-busy={here || undefined} onClick={() => { onAct(); write.removeRule(rule.id) }}>
+          <Button size="sm" variant="outline" className="max-sm:w-full" aria-label={`Remove rule of ${slot.name}`} disabled={write.pending} aria-busy={here || undefined} onClick={() => { onAct(); write.removeRule(rule.id) }}>
             {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Remove rule
           </Button>
         ) : (
           <>
             <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" exclude={doomedExit} onChange={(exit) => { onAct(); if (rule) write.pickRule(rule.id, exit); else write.pick(exit) }} busy={write.pending}
-              groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={`Exit of ${named}`} className="border-warning/70 w-full max-sm:h-10 sm:w-44" />
+              groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={`Exit of ${named}`} className="w-full sm:w-44" />
             <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${named}`} className="text-muted-foreground size-3.5" />}</span>
           </>
         )}
@@ -127,7 +126,6 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   list: Read<unknown>
   onClose: () => void
 }) {
-  const [touched, setTouched] = useState(false)
   const source = doomed.kind === "source" ? doomed.source : null
   const { name } = itemOf(doomed)
   const remove = useControl(deleteOf(doomed), "delete")
@@ -158,7 +156,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             </Quiet>
             {/* The margin and padding leave room for a focused control's ring. */}
             <ul className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
-              {blockers.map((blocking) => <Blocker key={`${blocking.slot.id}/${blocking.rule?.id ?? ""}`} blocking={blocking} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onAct={() => setTouched(true)} />)}
+              {blockers.map((blocking) => <Blocker key={`${blocking.slot.id}/${blocking.rule?.id ?? ""}`} blocking={blocking} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onAct={() => {}} />)}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
             {blockers.length > 0 && (
@@ -178,8 +176,8 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
           </section>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel className="max-sm:h-10" disabled={deleting.kind === "out"}>{blocked || touched ? "Close" : "Cancel"}</AlertDialogCancel>
-          <Button variant="destructive" className="max-sm:h-10" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
+          <AlertDialogCancel disabled={deleting.kind === "out"}>Cancel</AlertDialogCancel>
+          <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
             {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
           </Button>
         </AlertDialogFooter>

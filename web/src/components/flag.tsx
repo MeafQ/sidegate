@@ -11,5 +11,5 @@ export const countryDrawing = (code: string | null) => ({ words: countryName(cod
 /** A country's round flag. No country, or one with no flag, gets the set's own unknown flag. */
 export function Flag({ code, className }: { code: string | null; className?: string }) {
   const name = countryName(code)
-  return <img src={(code ? fileOf(code) : undefined) ?? fileOf("xx")} alt={name} title={name} loading="lazy" className={cn("ring-foreground/15 inline-block size-4 shrink-0 rounded-full ring-1 ring-inset", className)} />
+  return <img src={(code ? fileOf(code) : undefined) ?? fileOf("xx")} alt={name} title={name} loading="lazy" className={cn("inline-block size-4 shrink-0", className)} />
 }

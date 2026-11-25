@@ -645,7 +645,7 @@ describe("All servers", () => {
     await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).click()
     await opened(page).getByRole("option").first().waitFor()
   }
-  const headings = (page) => opened(page).locator("[cmdk-group-heading]").evaluateAll((els) => els.map((el) => el.textContent.trim()))
+  const headings = (page) => opened(page).locator("[cmdk-group-heading]").evaluateAll((els) => els.map((el) => el.textContent.replace(/PingStability$/, "").trim()))
   const all = (page) => opened(page).locator('[cmdk-item][data-value="all"]')
 
   test("isn't offered with one source, and with two is first under Sources, after Groups, with how many servers it has", async () => {
@@ -660,7 +660,7 @@ describe("All servers", () => {
       await until(async () => (await nav(page).getByRole("link").filter({ hasText: "Acme" }).count()) === 1, "the second source")
       await exitMenu(page)
       assert.deepEqual(await headings(page), ["Groups", "Sources", "Single servers · No failover"], "with no heading of its own")
-      assert.match((await all(page).innerText()).replace(/\s+/g, " "), /^All servers · 15 Failover across all sources 9 \/ 13 ms/)
+      assert.match((await all(page).innerText()).replace(/\s+/g, " "), /^All servers · 15 9 \/ 13 ms/)
       await page.keyboard.type("Netherlands")
       await until(async () => (await opened(page).getByRole("option").filter({ hasText: "Amsterdam · Aurora" }).count()) === 1, "a server is found by its country's name")
     } finally {
@@ -740,15 +740,14 @@ describe("how sure Stability is", () => {
   const drawn = (within) => mark(within).evaluate((el) => ({ confidence: el.dataset.confidence, lit: el.dataset.lit ?? null, words: el.textContent, width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height, bars: [...el.children].map((b) => b.getBoundingClientRect().height) }))
   const heard = (within) => mark(within).locator("xpath=ancestor::button").getAttribute("aria-label")
 
-  test("a server measured has its bars, one with a little on record two muted bars over dots, and one never checked the dash, each in the same room and heard as what it is", async () => {
+  test("a server measured has its bars, one with a little on record dimmed bars, and one never checked the dash, each in the same room and heard as what it is", async () => {
     seed()
     const { page, close } = await open("servers", { width: 1280 })
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      assert.deepEqual(await drawn(rowOf(page, "Amsterdam")), { confidence: "measured", lit: "4", words: "", width: 22, height: 14, bars: [4, 7, 10, 14] })
-      const fra = await drawn(rowOf(page, "Frankfurt"))
-      assert.deepEqual({ confidence: fra.confidence, lit: fra.lit, words: fra.words, height: fra.height, bars: fra.bars }, { confidence: "low", lit: "2", words: "<6h", height: 18, bars: [] })
-      assert.deepEqual(await drawn(rowOf(page, "Paris")), { confidence: "none", lit: null, words: "—", width: 22, height: 14, bars: [] })
+      assert.deepEqual(await drawn(rowOf(page, "Amsterdam")), { confidence: "measured", lit: "4", words: "", width: 18, height: 12, bars: [3, 6, 9, 12] })
+      assert.deepEqual(await drawn(rowOf(page, "Frankfurt")), { confidence: "low", lit: "2", words: "", width: 18, height: 12, bars: [3, 6, 9, 12] })
+      assert.deepEqual(await drawn(rowOf(page, "Paris")), { confidence: "none", lit: null, words: "—", width: 18, height: 12, bars: [] })
       assert.equal(await heard(rowOf(page, "Amsterdam")), "Stability 4 of 4. No failure in the last 7 days. Seen working 7 days.")
       assert.equal(await heard(rowOf(page, "Frankfurt")), "Limited history. No failure in the last 7 days. Seen working 2 hours.")
       assert.equal(await heard(rowOf(page, "Paris")), "Stability not checked yet.")
@@ -765,16 +764,16 @@ describe("how sure Stability is", () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       await page.locator("thead").getByRole("button", { name: "Stability", exact: true }).hover()
-      const legend = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "7-day stability · based on health checks" })
+      const legend = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
       await legend.waitFor()
-      assert.equal((await legend.innerText()).replace("—", "").replace(/\s+/g, " ").trim(), "7-day stability · based on health checks High Moderate Low <6h Limited history Not checked")
+      assert.equal((await legend.innerText()).replace("—", "").replace(/\s+/g, " ").trim(), "High Moderate Low Limited history Not checked")
       assert.deepEqual(await legend.locator("[data-slot=bars]").evaluateAll((els) => els.map((el) => `${el.dataset.confidence} ${el.dataset.lit ?? "—"}`)), ["measured 4", "measured 2", "measured 0", "low 2", "none —"])
     } finally {
       await close()
     }
   })
 
-  test("a row outside a group keeps its mark in full ink, and the Exit menu's pool with no server to speak of says so and draws no dash there", async () => {
+  test("a row outside a group dims its mark with the row, and the Exit menu's pool with no server to speak of draws only the ping dash", async () => {
     seed()
     daemon.set({ groups: new Map([["de", groupView("de", 1, { name: "Germany", members: rule([], ["DE"]) }, ["eu"], daemon.catalogue())], ["far", { ...groupView("far", 1, { name: "Far", members: rule([], ["DE"]) }, [], daemon.catalogue()), firstChoice: "l-unread" }]]) })
     const { page, close } = await open("groups/de", { width: 1280 })
@@ -785,7 +784,7 @@ describe("how sure Stability is", () => {
       await page.goto(daemon.url)
       await board(page).getByRole("combobox", { name: "Exit of EU" }).click()
       const far = opened(page).getByRole("option").filter({ hasText: "Far" })
-      await far.getByText("No server", { exact: true }).waitFor()
+      await far.waitFor()
       assert.equal(await far.locator("[data-slot=bars]").count(), 0)
       assert.match(await far.innerText(), /—/, "the ping's dash")
     } finally {

@@ -222,12 +222,12 @@ function Lists({ view }: { view: View }) {
       {view.ruleLists.length === 0 ? <EmptyState icon={<ListTreeIcon />} title="No rule lists"><Button onClick={add}><PlusIcon />Add rule list</Button></EmptyState> : (
         <div className="flex flex-col gap-3">
           <Toolbar>
-            <InputGroup className="w-56 max-sm:h-10 max-sm:min-w-0 max-sm:flex-1">
+            <InputGroup className="w-56 max-sm:min-w-0 max-sm:flex-1">
               <InputGroupAddon><SearchIcon /></InputGroupAddon>
               <InputGroupInput placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
               {search !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton></InputGroupAddon>}
             </InputGroup>
-            <Button className="ml-auto max-sm:h-10 max-sm:px-3" onClick={add}><PlusIcon />Add rule list</Button>
+            <Button className="ml-auto" onClick={add}><PlusIcon />Add rule list</Button>
           </Toolbar>
           <ListTable line={shown.length === 0 ? <NoMatch onClear={() => setSearch("")} /> : undefined}>
             <TableBody>

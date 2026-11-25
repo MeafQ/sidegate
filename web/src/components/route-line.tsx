@@ -86,7 +86,7 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
       const { server, words } = state.switching
       const value = server && <ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} />
       if (!owner) return <Pending words={words} value={value} />
-      return line(words, value ? <Quiet className="flex min-w-0 flex-1 items-center gap-1"><span className="shrink-0">via</span>{value}</Quiet> : <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />, { moving: true })
+      return line(words, value ? <Quiet className="flex min-w-0 flex-1">{value}</Quiet> : <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />, { moving: true })
     }
     case "checking": return <Pending words="Checking servers…" />
     case "ownerEmpty": {
@@ -114,9 +114,9 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
       const name = <ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} />
       /* A server no pass vouches for now keeps its place in the muted ink, and its card says what it is. On an owner the line is the
        * menu's button, which carries the card itself. */
-      const shown = !state.lastKnown ? <span className="flex min-w-0 flex-1 items-center gap-1" title={label}><Quiet className="shrink-0">via</Quiet>{name}</span>
-        : owner ? <Quiet className="flex min-w-0 flex-1 items-center gap-1"><span>via</span>{name}</Quiet>
-        : <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 min-w-0 flex-1 flex-row items-center"><Quiet className="flex min-w-0 items-center gap-1"><span>via</span>{name}</Quiet></Fact>
+      const shown = !state.lastKnown ? <span className="flex min-w-0 flex-1" title={label}>{name}</span>
+        : owner ? <Quiet className="flex min-w-0 flex-1">{name}</Quiet>
+        : <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 min-w-0 flex-1 flex-row items-center"><Quiet className="flex min-w-0">{name}</Quiet></Fact>
       return line(label, <>{shown}{reading}</>, { lastKnown: state.lastKnown })
     }
   }

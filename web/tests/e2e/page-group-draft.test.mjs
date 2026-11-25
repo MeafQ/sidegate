@@ -585,10 +585,10 @@ describe("a group's ticks", () => {
     const { page, close } = await open("groups/eu")
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      const looks = () => page.locator("tbody tr:not(:has(> th))").evaluateAll((trs, outside) => Object.fromEntries(trs.map((tr) => {
+      const looks = () => page.locator("tbody tr").evaluateAll((trs, outside) => Object.fromEntries(trs.map((tr) => {
         const box = tr.querySelector("[role=checkbox]")
-        const [boxCell, nameCell] = [tr.cells[0], tr.cells[3]].map((td) => (td.className.includes(outside) ? "dim" : "lit"))
-        return [box.ariaLabel.replace("Select ", ""), `${box.ariaChecked} ${boxCell}/${nameCell}`]
+        const [boxCell, last] = [tr.cells[0], tr.cells[tr.cells.length - 1]].map((td) => (td.className.includes(outside) ? "dim" : "lit"))
+        return [box.ariaLabel.replace("Select ", ""), `${box.ariaChecked} ${boxCell}/${last}`]
       })), OUTSIDE)
       const order = async () => (await tableOf(page)).rows.map((r) => r.slice(2))
       await showOthers(page)

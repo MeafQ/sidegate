@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
+import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -60,7 +60,7 @@ function isSet(field: FieldValue): boolean {
 export const anySet = (fields: FieldValue[]) => fields.some(isSet)
 
 /** A set's tick list under "is any of / is none of", and its presets where it has them. */
-function SetEditor({ field, titled }: { field: Extract<FilterField, { kind: "set" }>; titled: boolean }) {
+function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) {
   const { label } = field
   const counts = new Map(field.options.map((o) => [o.value, typeof o.aside === "number" ? o.aside : 0]))
   const visiblePresets = (field.presets ?? []).filter((preset) => {
@@ -70,34 +70,24 @@ function SetEditor({ field, titled }: { field: Extract<FilterField, { kind: "set
   })
   return (
     <div className="flex flex-col gap-2">
-      {titled && <span className="text-foreground text-xs font-medium">{label}</span>}
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={field.value.not ? "none" : "any"}
         onValueChange={(v) => { if (v) field.onChange({ ...field.value, not: v === "none" }) }}>
         <ToggleGroupItem className={CHOSEN} value="any">is any of</ToggleGroupItem>
         <ToggleGroupItem className={CHOSEN} value="none">is none of</ToggleGroupItem>
       </ToggleGroup>
       {visiblePresets.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <span className="text-muted-foreground text-[11px]">Select countries by region (servers)</span>
-          <div role="group" aria-label="Regions" className="flex flex-wrap gap-1">
-            {visiblePresets.map((preset) => {
-              const active = hasRegion(field.value.values, preset)
-              const count = preset.codes.reduce((sum, code) => sum + (counts.get(code) ?? 0), 0)
-              return (
-                <Button key={preset.label} type="button" size="xs" variant={active ? "secondary" : "outline"} aria-pressed={active}
-                  title={`${preset.label === "EU" ? "European Union · " : ""}${count} ${count === 1 ? "server" : "servers"}`}
-                  className={cn("h-6 gap-1 px-1.5 text-xs font-normal", active && "border-foreground/20 font-medium")}
-                  onClick={() => field.onChange({ ...field.value, values: toggleRegion(field.value.values, preset) })}>
-                  <span>{preset.label}</span>
-                  {count > 0 && <span className="text-muted-foreground tabular-nums">{count}</span>}
-                </Button>
-              )
-            })}
-          </div>
+        <div role="group" aria-label="Regions" className="flex flex-wrap gap-1">
+          {visiblePresets.map((preset) => {
+            const active = hasRegion(field.value.values, preset)
+            return (
+              <Button key={preset.label} type="button" size="xs" variant={active ? "secondary" : "outline"} aria-pressed={active} className={cn("h-6 px-2 text-xs font-normal", active && "border-foreground/20 font-medium")}
+                onClick={() => field.onChange({ ...field.value, values: toggleRegion(field.value.values, preset) })}>{preset.label}</Button>
+            )
+          })}
         </div>
       )}
       <div className="-mx-2.5 -mb-2.5">
-        <Checklist facet={field.key} label={label} searchPlaceholder={`Search ${label === "Country" ? "countries" : label.toLowerCase()}`} options={field.options} value={field.value.values} onChange={(values) => field.onChange({ ...field.value, values })} onClear={() => field.onChange(NOT_SET)} />
+        <Checklist facet={field.key} label={label} options={field.options} value={field.value.values} onChange={(values) => field.onChange({ ...field.value, values })} onClear={() => field.onChange(NOT_SET)} />
       </div>
     </div>
   )
@@ -158,7 +148,7 @@ function Editors({ fields }: { fields: FilterField[] }) {
           {fields.map((f) => <ToggleGroupItem key={f.key} className={cn(CHOSEN, "relative")} value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
-      {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} titled={fields.length === 1} />}
+      {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} />}
     </div>
   )
 }
@@ -175,17 +165,13 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
 }
 
 /** A column's header that opens its filters: its label, or over a narrow column `icon` alone, with the label as its title. */
-export function FilterHeader({ label, fields, icon: Icon, showFilterGlyph = false }: { label: string; fields: FilterField[]; icon?: LucideIcon; showFilterGlyph?: boolean }) {
+export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
-  const Mark = Icon ?? ListFilterIcon
+  const Mark = Icon ?? (on ? ListFilterIcon : ChevronDownIcon)
   const button = (
-    <Button variant="ghost" size={Icon ? (showFilterGlyph ? "xs" : "icon-xs") : "sm"}
-      className={cn(!Icon && "-ml-2", showFilterGlyph && "gap-0.5 px-1", on ? "text-brand hover:text-brand" : "text-inherit")}
-      aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" size={Icon ? "icon-xs" : "sm"} className={cn(!Icon && "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
-      {!Icon && label}
-      <Mark className={cn(Icon ? "size-3.5" : "size-3", on ? "text-brand" : Icon ? "text-muted-foreground" : "text-muted-foreground/55")} />
-      {Icon && showFilterGlyph && <ListFilterIcon className={cn("size-2.5", on ? "text-brand" : "text-muted-foreground/55")} aria-hidden />}
+      {!Icon && label}<Mark className={cn(!on && "text-muted-foreground")} />
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */
@@ -228,14 +214,13 @@ function cleared({ field, side }: Chip) {
  * editor. A chip stays while its editor is open, so emptying one doesn't drop it mid-edit. The chips wrap: where they don't fit
  * beside Filter they take a row of their own, and a chip wider than the screen is cut before its ×, so every × is in reach. A tab
  * whose filters are its saved rule puts what saves it at the line's end, as `end`. */
-export function FilterLine({ fields, prefix, end }: { fields: FilterField[]; prefix?: string; end?: ReactNode }) {
+export function FilterLine({ fields, end }: { fields: FilterField[]; end?: ReactNode }) {
   const [editing, setEditing] = useState<string | null>(null)
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. */}
       <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2">
-        {prefix && <span className="text-muted-foreground shrink-0 text-xs max-sm:hidden">{prefix}</span>}
         {fields.length === 0 ? <Button variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
           <EditorPopover fields={fields}>
             <Button variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>

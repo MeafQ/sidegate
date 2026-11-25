@@ -94,10 +94,9 @@ describe("the Stability column", () => {
 
         const list = await openMenu(page)
         const heading = list.locator("[cmdk-group-heading]").filter({ hasText: "Single servers" })
-        assert.equal((await heading.innerText()).trim(), "Single servers · No failover", "section header without repeated column labels")
-        const columns = list.locator("[data-slot=menu-columns]")
-        const menuRight = await right(columns.locator('button[aria-label="Stability"]'))
-        const menuPingRight = await right(columns.getByText(/^Ping/))
+        assert.match(await heading.innerText(), /^Single servers · No failover\s*Ping\s*Stability$/, "a header line over the cells")
+        const menuRight = await right(heading.locator('button[aria-label="Stability"]'))
+        const menuPingRight = await right(heading.getByText("Ping", { exact: true }))
         for (const [label, [lit]] of Object.entries(CELLS)) {
           const cell = await bars(menuOption(page)(label))
           assert.equal(cell.lit, lit, `${theme} menu: ${label}'s bars`)
@@ -108,7 +107,7 @@ describe("the Stability column", () => {
         assert.ok(Math.abs((await right(menuOption(page)("Germany · proxy").getByText("40 / 56 ms", { exact: true }))) - menuPingRight) <= 1, `${theme} menu: Ping ends at its header's right edge`)
         assert.deepEqual(await dashTones(menuOption(page)("Estonia · proxy")), ["muted", "muted"], `${theme}: in the menu Ping's empty dash is muted, and Stability's`)
         const group = await list.getByRole("option").filter({ hasText: "All Aurora" }).evaluate((el) => [el.textContent, el.querySelector("[data-slot=bars]") === null])
-        assert.deepEqual([group[0].endsWith("——No server"), group[1]], [true, true], `${theme}: a pool whose first choice the page hasn't read has no stability to say: ${group}`)
+        assert.deepEqual([group[0].endsWith("—"), group[1]], [true, true], `${theme}: a pool whose first choice the page hasn't read has no stability to say: ${group}`)
       } finally {
         await close()
       }
@@ -204,10 +203,10 @@ describe("the Stability column", () => {
    * a screen reader, so it is found by its label. */
   const headers = (page) => ({
     table: page.locator("thead").getByRole("button", { name: "Stability", exact: true }),
-    menu: page.getByRole("dialog").locator("[data-slot=menu-columns]").locator('button[aria-label="Stability"]'),
+    menu: page.getByRole("dialog").locator("[cmdk-group-heading]").filter({ hasText: "Single servers" }).locator('button[aria-label="Stability"]'),
   })
-  const HEADER_CARD = /^7-day stability · based on health checks\s+High\s+Moderate\s+Low\s+<6h\s+Limited history\s+—\s*Not checked(?:\s+Groups and sources show their active server\.)?$/
-  const headerCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "7-day stability · based on health checks" })
+  const HEADER_CARD = /^High\nModerate\nLow\nLimited history\n—\n?Not checked$/
+  const headerCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
 
   test("17. the Stability header's card names the top, the start and the bottom by their bars, then the two marks that are no level, and nothing else, opened by the mouse and the keyboard, in the table and the Exit menu", async () => {
     seed()
@@ -300,8 +299,10 @@ describe("the Stability column", () => {
       const kept = (await name.locator("xpath=..").boundingBox()).width
       assert.ok(kept >= 182, `the name, with its count, keeps ${kept}px`)
       const picked = menu.getByRole("option", { name: "All Aurora" })
-      assert.equal(await picked.getByRole("img").count(), 1, "the picked option keeps its status dot visible")
-      assert.equal(await picked.locator("svg.lucide-check:visible").count(), 1, "and marks selection with a check")
+      assert.equal(await picked.getByRole("img").count(), 0, "the picked option's check stands in its dot's place")
+      const dot = await option.getByRole("img").first().boundingBox()
+      const check = await picked.locator("svg.lucide-check").first().boundingBox()
+      assert.ok(Math.abs(dot.x + dot.width / 2 - (check.x + check.width / 2)) < 1, "the check's centre is a dot's")
       const servers = await menu.locator("[data-slot=option-name]").all()
       assert.ok(servers.length > 0, "the menu lists servers")
       for (const words of servers) assert.ok(await words.evaluate((el) => el.scrollWidth <= el.clientWidth), `a server's name is cut by the source after it: ${await words.innerText()}`)
@@ -435,13 +436,13 @@ describe("the Stability column", () => {
       await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").hover()
       await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the mouse opens Lithuania's card")
       await page.keyboard.press("End")
-      await until(async () => (await highlighted()).includes("Ireland · proxy"), "End highlights Ireland")
+      await until(async () => (await highlighted()).includes("Austria · proxy"), "End highlights Austria")
       await page.waitForTimeout(HOVER_SETTLES_MS)
       const cards = await menuCards(page)
-      assert.ok(cards.length === 1 && cards[0].first === first("Ireland · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
+      assert.ok(cards.length === 1 && cards[0].first === first("Austria · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
       await page.keyboard.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
-      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-ie" })
+      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-at" })
     } finally {
       await close()
     }

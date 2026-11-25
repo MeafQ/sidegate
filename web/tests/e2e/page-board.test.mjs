@@ -92,7 +92,7 @@ describe("the board", () => {
       const box = tile(page, "EU")
       await box.getByText("Amsterdam").waitFor()
       const colour = await dot(box, "Serving · Unchecked · Last checked 2h ago").getAttribute("class")
-      assert.match(colour, /border-muted-foreground/)
+      assert.match(colour, /bg-muted-foreground\/40/)
       assert.doesNotMatch(colour, /bg-success/)
       assert.equal(await box.getByRole("img", { name: "Unchecked", exact: true }).count(), 0, "the server line has no dot of its own")
       await page.goto(daemon.url + "servers")
@@ -883,7 +883,7 @@ describe("the board", () => {
       await pickExit(page, "source:aurora")
       await lineIs(box, "(Switching…)")
       release()
-      await lineIs(box, "via Amsterdam (Switching to Amsterdam)")
+      await lineIs(box, "Amsterdam (Switching to Amsterdam)")
       daemon.readback("eu")
       await box.getByText("15 / 21 ms").waitFor()
       assert.equal(await box.locator("[role=status]").count(), 0, "settled, nothing waits")
@@ -1143,7 +1143,7 @@ describe("the board", () => {
       assert.ok(await clear("Delta") && await clear("Charlie"), "each box a toast reports on stands clear of the toasts")
       await page.locator("[data-scroller]").evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
       await page.waitForTimeout(300)
-      const add = await page.getByRole("button", { name: "Add VPN Client", exact: true }).last().boundingBox()
+      const add = await page.getByRole("button", { name: "Add", exact: true }).last().boundingBox()
       assert.ok(add.y + add.height <= await top(), "the board's Add scrolls clear of the toasts")
       for (const name of ["Bravo", "Alpha"]) {
         await page.getByRole("combobox", { name: `Exit of ${name}` }).click()
@@ -1234,7 +1234,7 @@ describe("the board", () => {
     const { page, close } = await open("")
     try {
       const box = tile(page, "EU")
-      await lineIs(box, `via Amsterdam (Switching to Amsterdam)`)
+      await lineIs(box, `Amsterdam (Switching to Amsterdam)`)
       const line = box.locator("[data-slot=slot-line]")
       assert.equal(await line.locator("[data-slot=spinner]").count(), 1, "the spinner where the ping goes")
       assert.doesNotMatch(await line.innerText(), /Applying|Switching/, "the sentence is the line's name and card, not words on the page")
@@ -1333,7 +1333,7 @@ describe("Dashboard", () => {
       assert.deepEqual((await empty.getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), [
         "1 Add your UniFi API key UniFi → Settings → Control Plane → Integrations Add API key",
         "2 Add a proxy source Paste a subscription URL or proxy links Add source",
-        "3 Create a VPN Client Then route devices in UniFi's Policy Table Requires API key & source",
+        "3 Create a VPN Client Then route devices in UniFi's Policy Table",
       ])
       assert.deepEqual(await empty.getByRole("listitem").getByRole("link").allInnerTexts(), ["Add API key"], "the first step's control")
       assert.deepEqual(await empty.getByRole("listitem").getByRole("button").allInnerTexts(), ["Add source"], "the second's")
@@ -1559,7 +1559,7 @@ describe("Dashboard", () => {
       await page.keyboard.press("Escape")
       await card(page).waitFor({ state: "detached" })
       await page.waitForTimeout(100)
-      assert.equal(await focused(), "Add VPN Client: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
+      assert.equal(await focused(), "Add: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
       await page.keyboard.press("Enter")
       await until(async () => (await cardWords(page).catch(() => "")) === "UniFi Key refused Settings", "Enter opens the Add box's card")
       assert.equal(slotCreates().length, 0, "and creates no slot")

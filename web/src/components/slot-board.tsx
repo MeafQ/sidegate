@@ -6,7 +6,6 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
 import { OpenMenus } from "@/components/switch-menu"
@@ -247,7 +246,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   return (
     <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
       <AlertDialogTrigger asChild>
-        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground max-sm:size-9" aria-label={`Delete ${slot.name}`} title="Delete" disabled={out !== null || held}><Trash2Icon className="size-3.5" /></Button>
+        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" aria-label={`Delete ${slot.name}`} title="Delete" disabled={out !== null || held}><Trash2Icon className="size-3.5" /></Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader className="place-items-start text-left">
@@ -299,7 +298,7 @@ function RulesBar({ slot, view, servers }: { slot: SlotView; view: View; servers
   })
   const button = (
     <Button type="button" variant="ghost" data-slot="rules-bar" aria-label={split ? undefined : `Split routing for ${slot.name}`} onClick={() => openRules(slot.id)}
-      className={cn("bg-muted/40 hover:bg-muted dark:bg-muted/35 dark:hover:bg-muted border-border/50 min-h-8 w-full min-w-0 justify-start gap-1.5 border px-2 font-normal sm:min-h-7", BAR_TARGET)}>
+      className={cn("-mx-1.5 h-6 w-[calc(100%+0.75rem)] min-w-0 justify-start gap-1.5 px-1.5 font-normal", BAR_TARGET)}>
       <SplitIcon className="text-muted-foreground size-3.5" aria-hidden />
       {split ? <span>{counted(rules.length, "rule")}</span> : <Quiet>Split routing</Quiet>}
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -307,7 +306,7 @@ function RulesBar({ slot, view, servers }: { slot: SlotView; view: View; servers
           : bad > 0 ? <Toned tone="bad">{bad} failing</Toned>
           : having((r) => r.pending) > 0 ? <Quiet>Switching…</Quiet>
           : having((r) => r.status === "checking") > 0 ? <Quiet>Checking…</Quiet> : null)}
-        <ChevronRightIcon className="text-muted-foreground size-3.5" aria-hidden />
+        <ChevronRightIcon className="text-muted-foreground -mr-[3px] size-3" aria-hidden />
       </span>
     </Button>
   )
@@ -335,16 +334,15 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         <SlotDot slot={slot} servers={servers} />
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         {rename.text === null && (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-2">
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
-            <Separator orientation="vertical" className="h-3.5 data-vertical:self-center" />
-            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" className={cn("text-muted-foreground hover:text-foreground inline-flex size-5 items-center justify-center rounded-sm max-sm:size-9", ICON_TARGET)} aria-label={`Open ${slot.name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon className="size-3.5" aria-hidden /></a>
+            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" className={cn("text-muted-foreground hover:text-foreground inline-flex size-5 items-center justify-center rounded-sm", ICON_TARGET)} aria-label={`Open ${slot.name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon className="size-3.5" aria-hidden /></a>
           </span>
         )}
       </div>
       {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
       <ExitMenu value={write.shown.exit} onChange={write.pick} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-        label={`Exit of ${slot.name}`} prefix={split ? "Default" : undefined} className="w-full max-sm:h-10" />
+        label={`Exit of ${slot.name}`} prefix={split ? "Default" : undefined} className="w-full" />
       <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5"><SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} /></div>
       <RulesBar slot={slot} view={view} servers={servers} />
     </Card>
@@ -355,7 +353,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
  * one says in Trouble words what keeps it, which only UniFi can end. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="min-w-0 gap-2 border-dashed p-3 ring-0 sm:min-h-37" role="group" aria-label={name}>
+    <Card size="sm" className="min-h-28 min-w-0 gap-2 border-dashed p-3 ring-0" role="group" aria-label={name}>
       <div className="flex h-6 items-center gap-2">
         <span className="bg-muted-foreground/40 size-2 shrink-0 rounded-full" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>
@@ -366,8 +364,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
   )
 }
 
-/** Matches a slot tile's uniform 4-row height on desktop grids, while staying compact on single-column mobile stacks. */
-const ADD_BOX = "bg-transparent text-foreground/70 dark:bg-card/50 border-foreground/20 h-auto min-h-[9.5rem] max-sm:min-h-12 w-full rounded-lg border border-dashed"
+const ADD_BOX = "bg-muted text-foreground/70 dark:bg-card border-foreground/25 h-full min-h-29 w-full rounded-lg border border-dashed"
 
 /** The board's last box, which creates a slot. While UniFi can make no VPN Client it can't, and its card says why in UniFi's
  * Trouble words. */
@@ -375,9 +372,9 @@ function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["
   const trouble = view.unifiTrouble
   if (trouble) {
     return (
-      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add VPN Client: UniFi ${UNIFI_TROUBLES[trouble].words}`}
+      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add: UniFi ${UNIFI_TROUBLES[trouble].words}`}
         className={cn(buttonVariants({ variant: "ghost" }), ADD_BOX, "cursor-not-allowed flex-row items-center opacity-50 hover:bg-muted dark:hover:bg-card")}>
-        <span className="flex items-center gap-1"><PlusIcon />Add VPN Client</span>
+        <span className="flex items-center gap-1"><PlusIcon />Add</span>
       </UnifiCard>
     )
   }
@@ -419,7 +416,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       <Button ref={box} variant="ghost" className={cn(ADD_BOX, "aria-disabled:pointer-events-none aria-disabled:opacity-50 hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_6%)] dark:hover:bg-[color-mix(in_oklch,var(--card),var(--foreground)_8%)]")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
         onClick={() => { if (!creating) setAdding({ offered, name: offered, exit: { kind: "block" }, pressedAt: null }) }}>
-        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add VPN Client
+        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add
       </Button>
     )
   }
@@ -456,7 +453,7 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
     if (e.key === "Escape" && !creating) cancel()
   }
   return (
-    <Card size="sm" className="min-h-[9.5rem] min-w-0 gap-2 p-3" role="group" aria-label="New slot" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
+    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label="New slot" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <div className="flex h-6 items-center gap-2">
         <PlusIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
         <Input autoFocus aria-label="New slot name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
@@ -488,7 +485,7 @@ export function Board({ data }: { data: View }) {
   return (
     <>
       <OpenMenus>
-        <div className="grid items-start gap-2.5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" role="list" aria-label="VPN Clients">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" role="list" aria-label="VPN Clients">
           {board.boxes.map((box) => box.kind === "slot"
             ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />
             : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}

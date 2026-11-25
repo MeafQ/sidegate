@@ -25,8 +25,8 @@ import { cn } from "@/lib/utils"
 /** The refusals about the owner, not the server picked: their toast names the group or source. */
 const OWNER_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "sourceGone", "ownerIdle"])
 
-/** The row the slots are on takes no press and stands at full strength with violet active fill (matching ExitMenu's chosen row). */
-const KEPT = "bg-brand/10 font-medium data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100 data-[disabled=true]:data-selected:bg-brand/10"
+/** The row the slots are on takes no press and stands at full strength with no hover ground. */
+const KEPT = "data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100 data-[disabled=true]:data-selected:bg-transparent"
 
 /** Which line's menu of its owner's servers is open on the board, or in a slot's routing sheet, so every line of that owner there
  * lights with it and keeps its words' room unseen. A line is named by its slot, and a rule's by its slot and itself. */
@@ -156,7 +156,7 @@ export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, rul
   /* A failed Test keeps the chevron: its dot here would stand beside the ping of the server the slot is still on. */
   const end = moving ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5 motion-reduce:animate-none" />
     : clearing && !open ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3" />
-    : <ChevronDownIcon aria-hidden className="text-foreground/70 -mr-[2px] -ml-1 size-3.5" />
+    : <ChevronDownIcon aria-hidden className="text-muted-foreground -mr-[3px] -ml-1 size-3" />
   const noPress = moving || waits
   const worded = onThePick || keeps
   const unseen = moving || ownerOpen
@@ -174,7 +174,7 @@ export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, rul
           <PopoverTrigger asChild>
             <Button id={lineId} type="button" variant="ghost" data-slot="switch-line" aria-label={named} aria-disabled={noPress || undefined} aria-busy={(clearing && !open) || undefined}
               onKeyDown={(e) => { if (e.key === " " ? e.repeat || noPress : e.key === "Enter" && e.repeat) e.preventDefault() }}
-              className={cn("h-6 max-sm:h-10 w-full min-w-0 justify-start gap-1.5 px-2 text-left font-normal", !noPress && "border-border/60 border", !noPress && !ownerOpen && "bg-muted/40 hover:bg-muted/75 dark:bg-muted/30 dark:hover:bg-muted/65", ownerOpen && "bg-muted dark:bg-muted", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
+              className={cn("-mx-1.5 h-6 w-[calc(100%+0.75rem)] min-w-0 justify-start gap-1.5 px-1.5 text-left font-normal", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
               {children}
               <span className="ml-auto flex shrink-0 items-center gap-1.5">{end}</span>
             </Button>
@@ -183,14 +183,10 @@ export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, rul
         <SwitchMenu key={opened} open={open} owner={owner} slots={slots} ruleLists={ruleLists} servers={servers} sources={sources} pick={pick} clearing={clearing} result={drawn} now={now} align={align} factSide={factSide} onPick={choose} onClear={clear} onClose={() => setOpen(false)} />
       </Popover>
       {/* The line's label, as wide as the line: a press on it is the line's and the pointer on it lights the line's ground, but
-        * only the line opens its card. The words align under the server name's first letter via an invisible via + flag spacer. */}
+        * only the line opens its card. The words under the name's first letter: past the line's 1px border, the flag and its gap. */}
       {worded && (
-        <label htmlFor={lineId} className={cn("flex h-4 items-center border-x border-transparent px-2", unseen && "invisible")}>
-          <span aria-hidden className="invisible inline-flex h-4 shrink-0 items-center gap-1 leading-4">
-            <span>via</span>
-            <span className="mr-1.5 size-4 shrink-0" />
-          </span>
-          <Quiet className="block h-4 min-w-0 truncate leading-4">{PICK_WORDS}</Quiet>
+        <label htmlFor={lineId} className={cn("-mx-1.5 block px-1.5", unseen && "invisible")}>
+          <Quiet className="block h-4 truncate pl-[23px] leading-4">{PICK_WORDS}</Quiet>
         </label>
       )}
     </span>
@@ -222,30 +218,22 @@ function SwitchMenu({ open, owner, slots, ruleLists, servers, sources, pick, cle
   const chipCard = cards.held("pick")
   if (chipCard.open && !chipped) chipCard.onOpenChange(false)
   return (
-    <MenuFrame open={open} search={search} setSearch={setSearch} searchPlaceholder="Search servers"
-      header={<div className="text-muted-foreground border-border/50 flex items-center justify-between border-b px-3.5 py-2 text-xs font-medium"><span>Switch active server</span></div>}
-      cards={cards} align={align} factSide={factSide}
+    <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} align={align} factSide={factSide}
       footer={owner.exit.kind === "all" && (
-        <Button asChild variant="ghost" size="sm" className="text-foreground/80 hover:text-foreground w-full justify-between font-normal">
-          <Link to="/servers" aria-label="View servers" onClick={onClose}><span>View all {pool.length} servers</span><ArrowRightIcon className="text-muted-foreground size-3.5" aria-hidden /></Link>
+        <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground w-full justify-between font-normal">
+          <Link to="/servers" onClick={onClose}>View servers<ArrowRightIcon aria-hidden /></Link>
         </Button>
       )}>
       <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>
-      <CommandGroup heading={<Head title={<><span className="text-foreground">{owner.view.name}</span>{followers.length > 1 ? ` · ${listed(followers)}` : ` · ${pool.length}`}</>} />}>
+      <CommandGroup heading={<Head title={<><span className="text-foreground">{owner.view.name}</span>{followers.length > 1 && ` · ${listed(followers)}`}</>} />}>
         {pool.map((s) => {
           const row = switchRow(s.id, { inUse: drawn, clearing })
           const held = chipped?.server === s.id ? chipped : null
           const failure = result?.lineage === s.id ? testWords(result) : null
           const answer = failure && result && <span className="flex justify-end"><TestAnswer result={result} carded={false} /></span>
-          const carrying = inUse.has(s.id)
-          const badge = carrying ? (
-            <span className="bg-brand/15 text-brand ml-1.5 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium">
-              <CarryingMark label={`In use: ${on(s.id)}`} />
-              <span>Current</span>
-            </span>
-          ) : null
+          const mark = inUse.has(s.id) ? <CarryingMark label={`In use: ${on(s.id)}`} /> : null
           return (
-            <ServerOption key={s.id} server={s} source={sourceName(s)} badge={badge} under={failure && <Quiet>{failure.reason}</Quiet>} disabled={row !== "open"} className={cn(row === "kept" ? KEPT : "data-selected:bg-muted/55")} onSelect={() => onPick(s.id)}
+            <ServerOption key={s.id} server={s} source={sourceName(s)} mark={mark} under={failure && <Quiet>{failure.reason}</Quiet>} disabled={row !== "open"} className={cn(row === "kept" && KEPT)} onSelect={() => onPick(s.id)}
               foot={held && <PickChip pick={held} server={s} now={now} clearing={clearing} onClear={() => onClear(held)} card={chipCard} highlight={cards.setHighlighted} />}>
               {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
               <ServerStats server={s} now={now} hover={cards.held(`server:${s.id}`)} answer={answer} />

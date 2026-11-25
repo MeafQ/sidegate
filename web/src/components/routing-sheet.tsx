@@ -257,8 +257,8 @@ export function RoutingSheet({ slot, view, servers, list }: { slot: SlotView; vi
                 <EmptyState icon={<SplitIcon />} title="No routing rules">
                   <span className="flex flex-col items-center gap-3">
                     <Quiet>Traffic follows the default exit.</Quiet>
-                    {anyLists ? <Button data-add-rule variant="outline" size="sm" className="max-sm:h-9" disabled={out} onClick={() => add(null)}><PlusIcon />Add rule</Button>
-                      : <Button data-add-rule variant="outline" size="sm" className="max-sm:h-9" disabled={out} onClick={() => setAdding({ opening: newId(), to: null })}><PlusIcon />Create rule list</Button>}
+                    {anyLists ? <Button data-add-rule variant="outline" size="sm" disabled={out} onClick={() => add(null)}><PlusIcon />Add rule</Button>
+                      : <Button data-add-rule variant="outline" size="sm" disabled={out} onClick={() => setAdding({ opening: newId(), to: null })}><PlusIcon />Create rule list</Button>}
                   </span>
                 </EmptyState>
               ) : (
@@ -270,7 +270,7 @@ export function RoutingSheet({ slot, view, servers, list }: { slot: SlotView; vi
                         onNewList={() => setAdding({ opening: newId(), to: rule.localKey })} />
                     ))}
                   </ol>
-                  <Button data-add-rule variant="outline" size="sm" className="self-start max-sm:h-9" disabled={out || rules.length >= MOST_RULES} onClick={() => add(null)}><PlusIcon />Add rule</Button>
+                  <Button data-add-rule variant="outline" size="sm" className="self-start" disabled={out || rules.length >= MOST_RULES} onClick={() => add(null)}><PlusIcon />Add rule</Button>
                 </>
               )}
               <Separator />
@@ -280,7 +280,7 @@ export function RoutingSheet({ slot, view, servers, list }: { slot: SlotView; vi
                   <Quiet>Applies when no rule matches</Quiet>
                 </div>
                 <ExitMenu value={exit} onChange={(to) => form.edit({ exit: to })} busy={out} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-                  label={`Default exit of ${slot.name}`} align="end" factSide="left" className="w-full max-sm:h-10" />
+                  label={`Default exit of ${slot.name}`} align="end" factSide="left" className="w-full" />
                 <RouteStatus route={slot} applied={slot.runtime.applied} exit={exit} slot={slot} view={view} servers={servers} list={list} dirty={form.dirty} unchanged={sameExit(slot.exit, exit)} menuKey={slot.id} keyOf={usageKey} />
               </section>
               {form.refusal !== null && <FieldError>{refusalWords(form.refusal)}</FieldError>}
@@ -312,10 +312,10 @@ export function RoutingSheet({ slot, view, servers, list }: { slot: SlotView; vi
                 </button>
               ) : unloadedAt >= 0 ? <Toned tone="warn" className="mr-auto truncate whitespace-normal">Rule {unloadedAt + 1} list not ready</Toned>
                 : <Quiet className="mr-auto">Unsaved changes · Saving reconnects active connections</Quiet>}
-              <Button variant="outline" className="max-sm:h-10 max-sm:px-3" disabled={out} onClick={form.discard}>Discard</Button>
-              <Button className="max-sm:h-10 max-sm:px-3" disabled={!can} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
+              <Button variant="outline" disabled={out} onClick={form.discard}>Discard</Button>
+              <Button disabled={!can} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
             </>
-          ) : <Button variant="outline" className="max-sm:h-10 max-sm:px-3" onClick={close}>Close</Button>}
+          ) : <Button variant="outline" onClick={close}>Close</Button>}
         </div>
         <AlertDialog open={asks} onOpenChange={(open) => { if (!open && blocker.state === "blocked") blocker.reset() }}>
           <AlertDialogContent>
@@ -385,12 +385,12 @@ function RuleCard({ rule, at, count, slot, view, servers, list, locked, dirty, u
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1" data-field="list">
           <span className="text-muted-foreground text-[11px]">Rule list</span>
-          <ListPicker value={rule.list} lists={view.ruleLists} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("w-full max-sm:h-10", missingList && "border-warning/70")} onChange={(to) => onChange({ list: to })} onNew={onNewList} />
+          <ListPicker value={rule.list} lists={view.ruleLists} used={used} label={`Rule list of rule ${n}`} disabled={locked} className="w-full" onChange={(to) => onChange({ list: to })} onNew={onNewList} />
         </div>
         <div className="flex min-w-0 flex-col gap-1" data-field="exit">
           <span className="text-muted-foreground text-[11px]">Exit</span>
           <ExitMenu value={rule.exit} onChange={(exit) => onChange({ exit })} busy={locked} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-            label={`Exit of rule ${n}`} align="end" factSide="left" className={cn("w-full max-sm:h-10", missingExit && "border-warning/70")} />
+            label={`Exit of rule ${n}`} align="end" factSide="left" className="w-full" />
         </div>
       </div>
       {ruleList && !loaded(ruleList) ? <ListWait list={ruleList} />
@@ -433,7 +433,7 @@ function RouteStatus({ route, applied, exit, rule, slot, view, servers, list, di
         if (line.kind === "on" && isOwner(route.exit)) {
           return (
             <span className="flex min-w-0 flex-1 items-center gap-1.5" title="Save or discard changes to switch servers">
-              <span className="flex min-w-0 flex-1 items-center gap-1"><Quiet className="shrink-0">via</Quiet><ServerName id={line.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
+              <span className="flex min-w-0 flex-1"><ServerName id={line.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
               <Quiet title={route.leavingBy ? undefined : pingTitle(line.server)} className="whitespace-nowrap tabular-nums">{readingOf(route, line.server)}</Quiet>
             </span>
           )

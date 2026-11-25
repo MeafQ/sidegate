@@ -28,7 +28,7 @@ export function MarkIcon({ mark }: { mark: Mark }) {
   return <span className="inline-flex [&_svg]:size-3.5">{MARKS[mark]}</span>
 }
 
-const RATING_COLOUR = { good: "bg-success", unstable: "bg-warning", bad: "bg-destructive", none: "border border-muted-foreground bg-transparent" } as const satisfies Record<Rating, string>
+const RATING_COLOUR = { good: "bg-success", unstable: "bg-warning", bad: "bg-destructive", none: "bg-muted-foreground/40" } as const satisfies Record<Rating, string>
 
 /** One rating's dot. With a label it speaks for itself, and without one it is decoration. */
 export function RatingMark({ rating, label, className }: { rating: Rating; label?: string; className?: string }) {

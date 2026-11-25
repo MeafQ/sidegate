@@ -64,17 +64,17 @@
     --destructive: oklch(0.577 0.245 27.325);
     /* status marks and the one accent (additions to stock shadcn) */
     --success: oklch(0.55 0.15 150);
-    --warning: oklch(0.55 0.16 74);
+    --warning: oklch(0.55 0.13 70);
     --brand: oklch(0.55 0.2 290);
-    --border: oklch(0.86 0 0);
-    --input: oklch(0.79 0 0);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.91 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
@@ -99,8 +99,8 @@
     --success: oklch(0.75 0.15 150);
     --warning: oklch(0.8 0.14 75);
     --brand: oklch(0.72 0.15 290);
-    --border: oklch(1 0 0 / 12%);
-    --input: oklch(1 0 0 / 20%);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
