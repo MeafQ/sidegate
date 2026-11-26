@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, 
 import { Link, useNavigate } from "react-router"
 import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { defaultFilter, useCommandState } from "cmdk"
+import { defaultFilter } from "cmdk"
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -225,47 +225,27 @@ const optionKeywords = (server: ServerView, source: string) => [server.label, so
 /** A server as a menu lists it: its dot, its flag, a mark before its name where the menu has one,
  * its name and source on one line, or up to two in the menu a phone gets, the source giving way first and both whole on hover, and
  * what the menu puts at its end, level with the first line. */
-export function ServerOption({ server, source, chosen = false, mark, under, foot, className, children, ...item }: {
-  server: ServerView; source: string; chosen?: boolean; mark?: ReactNode; under?: ReactNode; foot?: ReactNode; children: ReactNode
+export function ServerOption({ server, source, chosen = false, mark, under, className, children, ...item }: {
+  server: ServerView; source: string; chosen?: boolean; mark?: ReactNode; under?: ReactNode; children: ReactNode
 } & Omit<ComponentProps<typeof CommandItem>, "value" | "keywords" | "children">) {
-  const lead = <><Lead chosen={chosen}><RatingDot server={server} /></Lead><Flag code={server.country.code} />{mark}</>
-  const value = optionValue(server)
-  const keywords = optionKeywords(server, source)
   return (
-    <>
-      <CommandItem className={cn(NO_TRAILING_CHECK, "items-start", className)} value={value} keywords={keywords} {...item}>
-        <span className="flex h-[1.625em] shrink-0 items-center gap-2">{lead}</span>
-        {/* The source truncates first, as a provider's name is wider than its server's remarks in a narrow menu. */}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${server.label} · ${source}`}>
-            <span data-slot="option-name" className="min-w-0 shrink-0 @max-[24rem]/menu:shrink">
-              {server.name?.remarks && server.name.tag
-                ? <>{server.name.remarks}<Quiet> · {server.name.tag}</Quiet>{server.number === null ? "" : ` ${server.number}`}</>
-                : server.label}
-            </span>
-            {/* Cut by overflow alone: truncate's nowrap would drop the space before the dot. */}
-            <Quiet className="min-w-0 whitespace-pre @min-[24rem]/menu:overflow-hidden @min-[24rem]/menu:text-ellipsis">{" "}· {source}</Quiet>
+    <CommandItem className={cn(NO_TRAILING_CHECK, "items-start", className)} value={optionValue(server)} keywords={optionKeywords(server, source)} {...item}>
+      <span className="flex h-[1.625em] shrink-0 items-center gap-2"><Lead chosen={chosen}><RatingDot server={server} /></Lead><Flag code={server.country.code} />{mark}</span>
+      {/* The source truncates first, as a provider's name is wider than its server's remarks in a narrow menu. */}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${server.label} · ${source}`}>
+          <span data-slot="option-name" className="min-w-0 shrink-0 @max-[24rem]/menu:shrink">
+            {server.name?.remarks && server.name.tag
+              ? <>{server.name.remarks}<Quiet> · {server.name.tag}</Quiet>{server.number === null ? "" : ` ${server.number}`}</>
+              : server.label}
           </span>
-          {under}
+          {/* Cut by overflow alone: truncate's nowrap would drop the space before the dot. */}
+          <Quiet className="min-w-0 whitespace-pre @min-[24rem]/menu:overflow-hidden @min-[24rem]/menu:text-ellipsis">{" "}· {source}</Quiet>
         </span>
-        {children}
-      </CommandItem>
-      {foot && <OptionFoot value={value} keywords={keywords} lead={lead}>{foot}</OptionFoot>}
-    </>
-  )
-}
-
-/** An option's last line, which holds a control: outside the option, so the control is no part of the option's press or of its
- * disabled state, and level with it, from the name's column to the row's end, 4px under its first line. It goes with its option
- * when the search hides it, by cmdk's own filter. */
-function OptionFoot({ value, keywords, lead, children }: { value: string; keywords: string[]; lead: ReactNode; children: ReactNode }) {
-  const search = useCommandState((state) => state.search)
-  if (search && defaultFilter(value, search, keywords) <= 0) return null
-  return (
-    <div data-slot="option-foot" className="-mt-0.5 flex gap-2 px-2.5 pb-1.5 text-xs/relaxed @max-[24rem]/menu:mt-0">
-      <span aria-hidden className="invisible flex shrink-0 gap-2">{lead}</span>
+        {under}
+      </span>
       {children}
-    </div>
+    </CommandItem>
   )
 }
 
@@ -302,6 +282,14 @@ const CLOSING_TAKES_NOTHING = {
   onMouseDownCapture: takeNothing, onMouseUpCapture: takeNothing, onClickCapture: takeNothing,
 }
 
+/** The list's height in what's left of the screen, by what stands around it. */
+const LIST_HEIGHT: Record<string, string> = {
+  "": "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-3rem))]",
+  footer: "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-5.5rem))]",
+  band: "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-5.75rem))]",
+  bandfooter: "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-8.25rem))]",
+}
+
 /** A menu's frame: the popover a phone gets 16px in from its edges, the search, the failed read of what it lists if it failed, and
  * the list in what's left of the screen, with one card of its rows open at a time. A tap or a click on that card's face closes it
  * and does nothing else: the card stands outside the menu's frame, and its click would reach its row through React's tree and
@@ -309,28 +297,37 @@ const CLOSING_TAKES_NOTHING = {
  * it fades as every popover does and takes no key or press until it has gone. The popover's own state says the menu is closing,
  * so the rule needs no word from a pick, and a list a pick leaves open, as a filter's checklist, takes its next pick. Opened, the
  * menu has the keys in its search, opened again as it fades too, where the popover, still mounted, gives the focus nothing. */
-export function MenuFrame({ open, search, setSearch, cards, failed = null, align = "start", factSide = "right", footer, children }: {
+export function MenuFrame({ open, search, setSearch, cards, failed = null, align = "start", factSide = "right", header, onEscapeKeyDown, footer, children }: {
   open: boolean; search: string; setSearch: (search: string) => void; cards: OptionCards; failed?: ListFailure | null
   align?: "start" | "end"; factSide?: FactSide
+  /** A band over the search, in sight whatever the list scrolls to or the search holds. */
+  header?: ReactNode
+  /** Esc in the menu, which closes it unless this prevents it. */
+  onEscapeKeyDown?: (e: KeyboardEvent) => void
   /** A line under the list, in sight whatever the list scrolls to. */
   footer?: ReactNode
   children: ReactNode
 }) {
   const { setOpened } = cards
   const content = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => { if (open) content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true }) }, [open])
+  const toSearch = () => content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
+  useLayoutEffect(() => { if (open) toSearch() }, [open])
   return (
-    <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu w-[min(32rem,calc(100vw-2rem))] p-0" {...CLOSING_TAKES_NOTHING}>
+    /* The popover's own first focus would land on the band's first button, Return to auto on a pinned menu, where a held Enter
+     * unpins: the search takes it instead. */
+    <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu w-[min(32rem,calc(100vw-2rem))] p-0" onEscapeKeyDown={onEscapeKeyDown}
+      onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }} {...CLOSING_TAKES_NOTHING}>
       <Menu highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
         onClickCapture={(e) => {
           if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
           e.stopPropagation()
           setOpened(null)
         }}>
+        {header}
         <ListSearch placeholder="Search" value={search} onValueChange={setSearch} />
         {failed && <FailedList {...failed} />}
-        {/* What's left of the screen after the search and footer. */}
-        <CommandList className={cn("max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-3rem))]", footer && "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-5.5rem))]")}>
+        {/* What's left of the screen after the band, the search and the footer. */}
+        <CommandList className={LIST_HEIGHT[`${header ? "band" : ""}${footer ? "footer" : ""}`]}>
           <MenuFactSide value={factSide}>{children}</MenuFactSide>
         </CommandList>
         {footer && <div data-slot="menu-footer" className="mt-1 flex border-t p-1">{footer}</div>}
@@ -493,6 +490,8 @@ type ExitMenuProps = {
   invalid?: boolean
   /** A pick is out: the menu takes no other, and the value stays at full strength, since the line under it is what waits. */
   busy?: boolean
+  /** The route is applying the value: a spinner in the chevron's place. */
+  pending?: boolean
   align?: "start" | "end"
   factSide?: FactSide
   className?: string
@@ -505,7 +504,7 @@ type ExitMenuProps = {
 
 /** Assigns an Exit: a split route (on slots), a group, a source, All servers, one server, Direct or Block. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, list, label, placeholder = "Select exit", exclude, invalid = false, busy = false, align, factSide, className } = props
+  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, list, label, placeholder = "Select exit", exclude, invalid = false, busy = false, pending = false, align, factSide, className } = props
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const failed = failureOf(list)
@@ -539,7 +538,7 @@ export function ExitMenu(props: ExitMenuProps) {
               : value.kind === "server" && !servers.has(value.server) && failed ? <CircleXIcon className="text-muted-foreground" aria-hidden />
               : <span className="truncate">{exitWords(value, groups, sources, servers, splitRoutes)}</span>}
           </span>
-          <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />
+          {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}
         </Button>
       </PopoverTrigger>
       <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }} align={align} factSide={factSide}>

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, GroupView, LeafExit, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appliedOn, boardBoxes, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import { appliedOn, boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, switchBand, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -76,17 +76,18 @@ describe("slotLine", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
-  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [] }
+  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
   const kind = (slot: SlotView, patch: Partial<LineFacts> = {}) => slotLine(slot, { ...facts, ...patch }).kind
   const unifi = (patch: Partial<SlotView["unifi"]>): SlotView => ({ ...SLOT, unifi: { ...SLOT.unifi, ...patch } })
   const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
 
-  test("a failed slot says why", () => {
+  test("a failed slot says why, a pool's and a server's alike", () => {
     const dead = (exit: SlotView["exit"]) => slotLine({ ...SLOT, exit, status: "failed", downReason: "confirmedDead" }, facts)
-    assert.deepEqual(dead({ kind: "group", group: groups[0].id }), { kind: "failed", reason: "No server up" })
-    assert.deepEqual(dead({ kind: "source", source: base.source }), { kind: "failed", reason: "No server up" })
-    assert.deepEqual(dead({ kind: "server", server: id("a") }), { kind: "failed", reason: "Server offline" })
-    assert.deepEqual(slotLine({ ...SLOT, status: "failed", downReason: null }, facts), { kind: "failed", reason: "No available server" })
+    assert.deepEqual(dead({ kind: "group", group: groups[0].id }), { kind: "failed", reason: "Offline" })
+    assert.deepEqual(dead({ kind: "source", source: base.source }), { kind: "failed", reason: "Offline" })
+    assert.deepEqual(dead({ kind: "server", server: id("a") }), { kind: "failed", reason: "Offline" })
+    assert.deepEqual(slotLine({ ...SLOT, status: "failed", downReason: null }, facts), { kind: "failed", reason: "Offline" })
+    assert.deepEqual(slotLine({ ...SLOT, status: "failed", downReason: "noUsableServer" }, facts), { kind: "failed", reason: "No servers" })
   })
   test("a switch off Direct or Block to no server yet says it waits for one", () => {
     assert.equal(downWords("noExit"), "Connecting…")
@@ -143,7 +144,7 @@ describe("a settled slot no pass vouches for", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a"), id("b")] }]
-  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [] }
+  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
   /* The runtime's last pass could vouch for no server: none applied, its phase unknown. */
   const unvouched: SlotView = { ...SLOT, appliedServer: null, runtime: { ...SLOT.runtime, phase: "unknown", applied: { kind: "down", reason: "unselected" } } }
 
@@ -283,7 +284,7 @@ describe("a slot's routes", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
-  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [] }
+  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
   const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
   const line = (route: Route, patch: Partial<LineFacts> = {}) => routeLine(route, { ...facts, ...patch })
 
@@ -296,11 +297,22 @@ describe("a slot's routes", () => {
     const of = (rule: SlotRuleView) => ruleRoute(slot, rule)
     assert.deepEqual(line(of(ruleOf("serving"))), { kind: "on", server: servers.get(id("a")), lastKnown: false })
     assert.deepEqual(line(of(ruleOf("checking"))), { kind: "checking" })
-    assert.deepEqual(line(of(ruleOf("failed"))), { kind: "failed", reason: "No available server" })
-    assert.deepEqual(line(of(ruleOf("failed", null, { downReason: "confirmedDead", exit: { kind: "server", server: id("a") } }))), { kind: "failed", reason: "Server offline" })
+    assert.deepEqual(line(of(ruleOf("failed"))), { kind: "failed", reason: "No servers" })
+    assert.deepEqual(line(of(ruleOf("failed", null, { downReason: "confirmedDead", exit: { kind: "server", server: id("a") } }))), { kind: "failed", reason: "Offline" })
     assert.equal(line(of(ruleOf("serving", "a", { pending: true }))).kind, "switching")
     assert.equal(line(of(ruleOf("serving")), { pressed: id("b") }).kind, "switching")
     assert.deepEqual(line(of(ruleOf("block", null, { exit: { kind: "block" } }))), { kind: "unplaced" })
+  })
+  test("a failed pool is empty by its members, and a pool with members and none up is Offline, whatever reason the daemon gives", () => {
+    const group = { kind: "group", group: groups[0].id } as const
+    const failed = (downReason: SlotRuleView["downReason"]) => ruleRoute(inState("direct"), ruleOf("failed", null, { exit: group, downReason }))
+    assert.deepEqual(line(failed("noUsableServer"), { ownerServers: 0 }), { kind: "ownerEmpty", exit: group })
+    assert.deepEqual(line(failed("noUsableServer"), { ownerServers: 3 }), { kind: "ownerOffline", exit: group }, "noUsableServer of a full pool")
+    assert.deepEqual(line(failed("confirmedDead"), { ownerServers: 3 }), { kind: "ownerOffline", exit: group })
+    assert.deepEqual(line(failed(null), { ownerServers: 3 }), { kind: "ownerOffline", exit: group })
+    assert.deepEqual(line(failed("noUsableServer"), { ownerServers: 3, ownerTroubles: EMPTY }), { kind: "ownerOffline", exit: group }, "members outrank the list's words")
+    assert.deepEqual(line(failed("serverRefused"), { ownerServers: 3 }), { kind: "failed", reason: "Server unsupported" }, "a reason of its own stays")
+    assert.deepEqual(slotLine(inState("failed", [], { exit: group, downReason: "noUsableServer" }), { ...facts, ownerServers: 2 }), { kind: "ownerOffline", exit: group })
   })
   test("All servers is an owner as a group is, empty or not", () => {
     const all = (status: SlotRuleView["status"], on: string | null) => ruleRoute(inState("direct"), ruleOf(status, on, { exit: { kind: "all" } }))
@@ -553,5 +565,119 @@ describe("the owner's pick on a box", () => {
     assert.equal(onPick({ ...SLOT, server: "b" as SlotView["server"] }, on), false, "the daemon has it on its way to another server")
     assert.equal(onPick({ ...SLOT, appliedServer: "b" as SlotView["appliedServer"], server: "a" as SlotView["server"] }, on), false, "still landing on the pick")
     assert.equal(onPick({ ...SLOT, status: "failed" }, on), false, "closed")
+  })
+})
+
+describe("the band atop an owner's servers", () => {
+  const id = (s: string) => s as ServerView["id"]
+  const pick: Preferred = { server: id("a"), endsAt: "2026-11-27T00:00:00Z" }
+  const band = (patch: Partial<Parameters<typeof switchBand>[0]>) => switchBand({ pick: null, staged: null, serving: id("a"), checking: false, online: 3, of: 3, ...patch })
+
+  test("is Auto on the server the routes are on, with no pin to press there", () => {
+    assert.deepEqual(band({}), { kind: "auto", serving: id("a") })
+  })
+  test("is the pin while one holds", () => {
+    assert.deepEqual(band({ pick }), { kind: "pinned", pick })
+  })
+  test("holds a staged server over Auto, and over the pin, keeping both", () => {
+    assert.deepEqual(band({ staged: id("b") }), { kind: "stagedAuto", candidate: id("b") })
+    assert.deepEqual(band({ pick, staged: id("b") }), { kind: "stagedPinned", pick, candidate: id("b") })
+  })
+  test("says the pool is offline, with how many are online, while nothing serves and nothing is checked", () => {
+    assert.deepEqual(band({ serving: null, online: 0, of: 4 }), { kind: "offline", online: 0, of: 4 })
+    assert.deepEqual(band({ serving: null, checking: true }), { kind: "checking" })
+  })
+  test("says No servers for a pool with no members, never 0 of 0 online", () => {
+    assert.deepEqual(band({ serving: null, online: 0, of: 0 }), { kind: "empty" })
+    assert.deepEqual(band({ serving: null, online: 0, of: 4 }).kind, "offline")
+  })
+})
+
+describe("the segment beside a rule's Exit", () => {
+  const id = (s: string) => s as ServerView["id"]
+  const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
+  const server = { ...base, id: id("a"), label: "Amsterdam" }
+  const group: LeafExit = { kind: "group", group: "mine" as GroupView["id"] }
+  const on = { kind: "on", server, lastKnown: false } as const
+  const seg = (exit: LeafExit | null, patch: Partial<Parameters<typeof exitSegment>[1]> = {}) => exitSegment(exit, { empty: false, line: null, locked: false, ...patch }).kind
+
+  test("is none for Direct, Block, an idle route and a rule still to complete", () => {
+    assert.equal(seg({ kind: "direct" }, { line: { kind: "unplaced" } }), "none")
+    assert.equal(seg({ kind: "block" }), "none")
+    assert.equal(seg(group), "none")
+    assert.equal(seg(null, { empty: true }), "none")
+  })
+  test("says No servers for an owner with none, idle or live, and for All servers too", () => {
+    assert.equal(seg(group, { empty: true }), "noServers")
+    assert.equal(seg({ kind: "all" }, { empty: true }), "noServers")
+    assert.equal(seg(group, { line: { kind: "ownerEmpty", exit: { kind: "group", group: "mine" as GroupView["id"] } } }), "noServers")
+  })
+  test("is Offline, read-only, for a pool with members and none up, and No servers only for an empty one", () => {
+    assert.equal(seg(group, { line: { kind: "ownerOffline", exit: group } }), "offline")
+    assert.equal(seg({ kind: "all" }, { line: { kind: "ownerOffline", exit: { kind: "all" } } }), "offline")
+    assert.equal(seg(group, { empty: true, line: { kind: "ownerOffline", exit: group } }), "noServers")
+  })
+  test("is the live pool, held by changes the page has", () => {
+    assert.deepEqual(exitSegment(group, { empty: false, line: on, locked: true }), { kind: "pool", line: on, locked: true })
+    assert.equal(seg(group, { line: { kind: "failed", reason: "Offline" } }), "pool")
+    assert.equal(seg(group, { line: { kind: "checking" } }), "poolChecking")
+  })
+  test("is one server's, read-only, on or offline", () => {
+    assert.equal(seg({ kind: "server", server: id("a") }, { line: on }), "server")
+    assert.equal(seg({ kind: "server", server: id("a") }, { line: { kind: "failed", reason: "Offline" } }), "server")
+    assert.equal(seg({ kind: "server", server: id("a") }, { line: { kind: "checking" } }), "none")
+  })
+})
+
+describe("a split-routed tile's note", () => {
+  const note = (slot: SlotView) => splitNoteWords(splitNote(routesOf(slot)))
+  test("counts its rules while all is well", () => {
+    assert.equal(note(inState("direct")), "0 rules")
+    assert.equal(note(inState("direct", [ruleOf("serving")])), "1 rule")
+    assert.equal(note(inState("serving", [ruleOf("serving"), ruleOf("block"), ruleOf("direct")])), "3 rules")
+  })
+  test("says how many rules are offline, briefly, whatever else moves", () => {
+    assert.deepEqual(splitNote(routesOf(inState("serving", [ruleOf("failed"), ruleOf("serving", "a", { pending: true })]))), { kind: "offline", count: 1 })
+    assert.equal(note(inState("serving", [ruleOf("failed"), { ...ruleOf("failed"), id: "r-2" as SlotRuleView["id"] }])), "2 offline")
+  })
+  test("is Switching or Checking while a route moves or is checked", () => {
+    assert.equal(note(inState("serving", [ruleOf("serving", "a", { pending: true })])), "Switching…")
+    assert.equal(note(inState("checking", [ruleOf("serving")])), "Checking…")
+  })
+})
+
+describe("the Servers table's In use cell", () => {
+  const carry = (slot: string, rule: string | null = null, via: string | null = null, exit: string | null = null) => ({ slot, rule, via, exit })
+  test("a single server's route is a Single server's, never Direct, the WAN's Exit", () => {
+    assert.equal(SINGLE_SERVER, "Single server")
+    assert.equal(carryExit(carry("Slot 1")), "Single server")
+    assert.equal(carryExit(carry("Slot 1", null, "EU", "EU")), "EU")
+  })
+  test("a group named Single server is a pool's, qualified and left to its card", () => {
+    const pooled = carry("Slot 1", null, SINGLE_SERVER, SINGLE_SERVER)
+    assert.equal(carryExit(pooled), "Single server")
+    assert.deepEqual(carryCell([pooled]), { lead: "Slot 1", qualifier: "Single server", more: 0, complete: false })
+    assert.equal(carryCell([carry("Slot 1"), carry("Slot 2", null, null, SINGLE_SERVER)])?.complete, false, "on its own tab too")
+  })
+  test("is the slot alone for a single server, and says all there is", () => {
+    assert.deepEqual(carryCell([carry("Slot 1")]), { lead: "Slot 1", qualifier: null, more: 0, complete: true })
+    assert.deepEqual(carryCell([carry("A slot with a very long name indeed")]), { lead: "A slot with a very long name indeed", qualifier: null, more: 0, complete: true })
+  })
+  test("qualifies a pool's route by its pool, and a rule's by its list alone, and leaves the rest to its card", () => {
+    assert.deepEqual(carryCell([carry("Slot 1", null, "All servers", "All servers")]), { lead: "Slot 1", qualifier: "All servers", more: 0, complete: false })
+    assert.deepEqual(carryCell([carry("Slot 1", "US streaming", "EU", "EU")]), { lead: "Slot 1", qualifier: "US streaming", more: 0, complete: false })
+    assert.equal(carryCell([carry("Slot 1", null, null, "EU")])?.complete, false, "a pool on its own tab, which names no pool")
+  })
+  test("names two slots and counts the rest", () => {
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2")]), { lead: "Slot 1, Slot 2", qualifier: null, more: 0, complete: true })
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2"), carry("Slot 3")]), { lead: "Slot 1, Slot 2", qualifier: null, more: 1, complete: false })
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", "Apple")]), { lead: "Slot 1", qualifier: null, more: 1, complete: false })
+  })
+  test("two slots, one a rule's and one a pool's, leave their routes to the card", () => {
+    assert.deepEqual(carryCell([carry("Television", "US streaming", "EU", "EU"), carry("Desk", null, "All servers", "All servers")]), { lead: "Television, Desk", qualifier: null, more: 0, complete: false })
+  })
+  test("is nothing for no route, and a carry is named by its slot and list", () => {
+    assert.equal(carryCell([]), null)
+    assert.equal(carryName(carry("Slot 1", "Apple")), "Slot 1 (Apple)")
   })
 })

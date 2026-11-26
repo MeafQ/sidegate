@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useBlocker, useLocation, useNavigate, useParams } from "react-router"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, InfoIcon, PlusIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, InfoIcon, PlusIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
 import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -13,20 +14,19 @@ import { ListPicker } from "@/components/list-picker"
 import { NameEdit } from "@/components/name-edit"
 import { exitTroubles, useStandings } from "@/components/nav"
 import { Loaded, useRead, type Read } from "@/components/page"
-import { LastActive, pingTitle, readingOf, routeOf, RouteState, useRouteFacts } from "@/components/route-line"
+import { RouteSegment, useRouteFacts } from "@/components/route-line"
 import { AddRuleList } from "@/components/rule-list-dialog"
-import { RatingDot, ServerName } from "@/components/server"
 import { NotFound } from "@/components/slot-board"
 import { NoAnswer } from "@/components/source-details"
 import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
-import { Pending, Quiet, SlotDot, Toned } from "@/components/status"
+import { Quiet, SlotDot } from "@/components/status"
 import { OpenMenus } from "@/components/switch-menu"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
-import type { Exit, LeafExit, RuleId, RuleListId, Selection, ServerView, SlotRuleInput, SlotRuleView, SlotView, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
-import { defaultRoute, exitWords, isOwner, listName, routeLine, ruleRoute, sameExit, splitRouteAt, toRuleInput, type OwnerUsage, type Route } from "@/lib/slots"
+import type { Exit, LeafExit, RuleId, RuleListId, ServerView, SlotRuleInput, SlotView, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
+import { defaultRoute, exitSegment, exitWords, listName, ownerOf, routeLine, ruleRoute, sameExit, splitRouteAt, toRuleInput, type ExitSegment, type OwnerUsage, type Route } from "@/lib/slots"
 import { noServers, splitRouteRefusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
@@ -80,13 +80,11 @@ const ARROW = <span className="hidden h-7 items-center sm:flex" aria-hidden><Arr
 const TAP = "h-9 sm:h-7"
 const TRAIL = "size-7"
 const REMOVE_TARGET = "relative after:absolute max-sm:after:-inset-1.5"
-/* A phone's ↳ and its gap, so a rule's live status starts where its Exit combobox does. */
-const UNDER_EXIT = "pl-5 sm:pl-0"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
 
 /** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes. */
-function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, servers, list, locked, dirty, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, menuKey, keyOf }: {
+function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, menuKey, keyOf }: {
   rules: readonly DraftRule[]
   defaultExit: LeafExit
   activeSlot: SlotView | null
@@ -96,6 +94,8 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
   list: Read<unknown>
   locked: boolean
   dirty: boolean
+  /** A rule still to complete has its number in amber: once the reader has edited the form, so a page that opens on one is quiet. */
+  flagIncomplete: boolean
   used: ReadonlySet<RuleListId>
   /** The row between the rules and Everything else: Add rule, or Create rule list while no list has entries to match. */
   add: AddRow
@@ -108,24 +108,35 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
   keyOf: (usage: OwnerUsage) => string
 }) {
   const { standings } = useStandings()
+  const factsOf = useRouteFacts(view, servers, list)
+  /* An owner is empty by its members: a full pool whose servers all failed is Offline, not empty. */
   const emptyOwner = (exit: Exit) => {
+    const owner = ownerOf(exit, view)
+    if (owner) return owner.view.resolved.length === 0
     const troubles = exitTroubles(exit, standings, view.builtIns, servers)
     return troubles !== null && noServers(troubles)
   }
+  /* A route is live while a slot UniFi has carries it as the page shows it: stored, or changed elsewhere on the page. */
+  const liveOf = (route: Route | null, unchanged: boolean): Route | null =>
+    route !== null && activeSlot?.unifi.client === "present" && (!dirty || unchanged) ? route : null
+  const segmentOf = (exit: Exit | null, live: Route | null) =>
+    exitSegment(exit, { empty: exit !== null && emptyOwner(exit), line: live && routeLine(live, factsOf(live)), locked: dirty })
+  /* A Direct or Block being applied spins in its Exit's chevron. */
+  const applying = (live: Route | null) => live !== null && live.pending && (live.exit.kind === "direct" || live.exit.kind === "block")
   const railBase = "bg-muted/25 flex w-8 sm:w-7 shrink-0 flex-col border-r select-none"
   const railButton = "text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:bg-muted/60 flex h-5 w-full shrink-0 items-center justify-center outline-none transition-colors sm:h-4 disabled:pointer-events-none disabled:opacity-35"
   const defUnchanged = splitRoute !== null && sameExit(splitRoute.default, defaultExit)
   const defRoute = activeSlot ? defaultRoute(activeSlot, view.splitRoutes) : null
   const defBlocked = (defUnchanged && defRoute?.status === "failed") || emptyOwner(defaultExit)
+  const defLive = liveOf(defRoute, defUnchanged)
+  const defSegment = segmentOf(defaultExit, defLive)
   /* Exit's column: a phone stacks a rule's Exit under its rule list, after a ↳ that says where the match goes. Everything else's
-   * rail already shows ↳, so its Exit has none. The live status stands under the combobox, from its left edge to its right. */
-  const exitColumn = (field: string | undefined, menu: ReactNode, status: ReactNode) => (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-w-0 items-center gap-1.5" data-field={field}>
-        {field !== undefined && <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0 sm:hidden" aria-hidden />}
-        {menu}
-      </div>
-      {status}
+   * rail already shows ↳, so its Exit has none. The live route's segment joins the Exit's end, so every row is one line. The group
+   * stands with no segment too, so a change to Block or Direct keeps the Exit's control, and its focus, where it was. */
+  const exitColumn = (field: string | undefined, menu: ReactNode, segment: ExitSegment, drawn: ReactNode) => (
+    <div className="flex min-w-0 items-center gap-1.5" data-field={field}>
+      {field !== undefined && <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0 sm:hidden" aria-hidden />}
+      <ButtonGroup className="w-full min-w-0 flex-1">{menu}{segment.kind !== "none" && drawn}</ButtonGroup>
     </div>
   )
   return (
@@ -140,6 +151,9 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
             const unchanged = stored !== undefined && stored.list === rule.list && rule.exit !== null && sameExit(stored.exit, rule.exit)
             const incomplete = rule.list === null || rule.exit === null
             const blocked = !incomplete && ((unchanged && live?.status === "failed") || (rule.exit !== null && emptyOwner(rule.exit)))
+            const route = incomplete ? null : liveOf(activeSlot && live ? ruleRoute(activeSlot, live) : null, unchanged)
+            const segment = segmentOf(rule.exit, route)
+            const amber = flagIncomplete && incomplete
             return (
               <li key={rule.localKey} data-rule={rule.localKey} aria-label={`Rule ${n}`} className={cn("flex", blocked && FAILED_TINT)}>
                 {rules.length > 1 ? (
@@ -147,30 +161,29 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
                     <button type="button" data-part="up" aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, -1)} className={railButton}>
                       <ChevronUpIcon className="size-3.5 sm:size-3" aria-hidden />
                     </button>
-                    <span aria-hidden className={cn("text-center text-[10px] leading-none font-medium tabular-nums", incomplete ? "text-warning" : "text-muted-foreground")}>{n}</span>
+                    <span aria-hidden className={cn("text-center text-[10px] leading-none font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}>{n}</span>
                     <button type="button" data-part="down" aria-label={`Move ${named} down`} title="Move down" disabled={locked || i === rules.length - 1} onClick={() => onMoveRule(i, 1)} className={railButton}>
                       <ChevronDownIcon className="size-3.5 sm:size-3" aria-hidden />
                     </button>
                   </div>
                 ) : (
                   <div className={cn(railBase, "items-center justify-center")}>
-                    <span aria-hidden className={cn("text-[11px] font-medium tabular-nums", incomplete ? "text-warning" : "text-muted-foreground")}>{n}</span>
+                    <span aria-hidden className={cn("text-[11px] font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}>{n}</span>
                   </div>
                 )}
                 <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
                   <div className={PAIR}>
-                    <div className="min-w-0" data-field="list">
-                      <ListPicker value={rule.list} lists={view.ruleLists} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("w-full", TAP)} onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={() => onNewList(rule.localKey)} />
+                    <div className="flex min-w-0 items-center gap-1.5" data-field="list">
+                      <ListPicker value={rule.list} lists={view.ruleLists} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("min-w-0 flex-1", TAP)} onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={() => onNewList(rule.localKey)} />
+                      {!dirty && live?.listPending && <span role="img" aria-label="Update pending" title="Update pending" className="text-muted-foreground flex shrink-0"><ClockIcon aria-hidden className="size-3.5" /></span>}
                     </div>
                     {ARROW}
                     {exitColumn("exit",
-                      <ExitMenu value={rule.exit} onChange={(exit) => onChangeRule(rule.localKey, { exit })} busy={locked} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+                      <ExitMenu value={rule.exit} onChange={(exit) => onChangeRule(rule.localKey, { exit })} busy={locked} pending={applying(route)} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
                         label={`Exit of rule ${n}`} align="end" factSide="left" className={cn("min-w-0 flex-1", TAP)} />,
-                      !incomplete && (
-                        <RouteStatus exit={rule.exit} route={activeSlot && live ? ruleRoute(activeSlot, live) : null} applied={live?.applied ?? null} rule={live} slot={activeSlot} view={view} servers={servers} list={list} dirty={dirty} unchanged={unchanged} menuKey={menuKey(rule.localKey)} keyOf={keyOf} className={UNDER_EXIT} />
-                      ))}
+                      segment, <RouteSegment segment={segment} route={route} menuKey={menuKey(rule.localKey)} keyOf={keyOf} view={view} servers={servers} />)}
                   </div>
-                  <Button type="button" data-part="remove" variant="ghost" size="icon" className={cn("text-muted-foreground hover:text-destructive shrink-0 self-center sm:self-start", TRAIL, REMOVE_TARGET)} aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
+                  <Button type="button" data-part="remove" variant="ghost" size="icon" className={cn("text-muted-foreground hover:text-destructive shrink-0 self-center", TRAIL, REMOVE_TARGET)} aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
                     <Trash2Icon className="size-3.5" />
                   </Button>
                 </div>
@@ -193,81 +206,14 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
             <span className="text-muted-foreground flex items-center text-xs sm:h-7 sm:px-2">Everything else</span>
             {ARROW}
             {exitColumn(undefined,
-              <ExitMenu value={defaultExit} onChange={onChangeDefault} busy={locked} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+              <ExitMenu value={defaultExit} onChange={onChangeDefault} busy={locked} pending={applying(defLive)} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
                 label={`Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`} align="end" factSide="left" className={cn("min-w-0 flex-1", TAP)} />,
-              <RouteStatus exit={defaultExit} route={defRoute} applied={activeSlot?.runtime.applied ?? null} slot={activeSlot} view={view} servers={servers} list={list} dirty={dirty} unchanged={defUnchanged} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} />)}
+              defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
           </div>
           {/* Remove's place, so every Exit ends at one right edge. */}
           <span aria-hidden className={cn("shrink-0", TRAIL)} />
         </div>
       </section>
-    </div>
-  )
-}
-
-/** Live route status under a rule or Everything else. Shows live server/ping/SwitchLine when a slot uses the split route,
- * or static empty-owner warnings even when idle. Drops self-evident copy ("Direct to WAN", "Traffic dropped", "No failover"). */
-function RouteStatus({ exit, route, applied, rule, slot, view, servers, list, dirty, unchanged, menuKey, keyOf, className }: {
-  exit: Exit; route: Route | null; applied: Selection | null; rule?: SlotRuleView; slot: SlotView | null; view: View; servers: Servers; list: Read<unknown>; dirty: boolean; unchanged: boolean
-  menuKey: string; keyOf: (usage: OwnerUsage) => string; className?: string
-}) {
-  const factsOf = useRouteFacts(view, servers, list)
-  const { standings } = useStandings()
-  const isRule = rule !== undefined
-  const staticEmpty = (): ReactNode => {
-    if (!isOwner(exit)) return null
-    const troubles = exitTroubles(exit, standings, view.builtIns, servers)
-    if (!troubles || !noServers(troubles)) return null
-    const to = routeOf(exit)
-    return (
-      <>
-        <span className="bg-destructive size-2 shrink-0 rounded-full" aria-hidden />
-        <Toned tone="bad" className="min-w-0 flex-1 truncate">{isRule ? "No servers · traffic blocked" : "No servers"}</Toned>
-        {to && <Button asChild size="sm" variant="outline"><Link to={to}>Open</Link></Button>}
-      </>
-    )
-  }
-  const words = (): ReactNode => {
-    if (dirty || !slot || !route || slot.unifi.client !== "present") {
-      if (dirty && unchanged && slot && route && slot.unifi.client === "present") {
-        const line = routeLine(route, factsOf(route))
-        if (line.kind === "failed") return <><span className="bg-destructive size-2 shrink-0 rounded-full" aria-hidden /><span className="text-destructive truncate">{isRule ? `${line.reason} · traffic blocked` : line.reason}</span></>
-        if (line.kind === "ownerEmpty") return staticEmpty()
-        if (line.kind === "on" && isOwner(route.exit)) {
-          return (
-            <span className="flex min-w-0 flex-1 items-center gap-1.5" title="Save or discard changes to switch servers">
-              <span className="flex min-w-0 flex-1"><ServerName id={line.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
-              <Quiet title={route.leavingBy ? undefined : pingTitle(line.server)} className="whitespace-nowrap tabular-nums">{readingOf(route, line.server)}</Quiet>
-            </span>
-          )
-        }
-      }
-      return staticEmpty()
-    }
-    const line = routeLine(route, factsOf(route))
-    if (isOwner(route.exit)) return <RouteState route={route} line={line} menuKey={menuKey} keyOf={keyOf} view={view} servers={servers} list={list} align="end" factSide="left" isRule={isRule} />
-    if (route.pending) return <Pending words="Applying…" value="Applying…" />
-    switch (route.exit.kind) {
-      case "direct": return applied?.kind === "direct" ? null : <Quiet>—</Quiet>
-      case "block": return applied?.kind === "block" ? null : <Quiet>—</Quiet>
-      case "server":
-        if (line.kind !== "on") return <RouteState route={route} line={line} menuKey={menuKey} keyOf={keyOf} view={view} servers={servers} list={list} isRule={isRule} />
-        return (
-          <>
-            <RatingDot server={line.server} />
-            {line.lastKnown && <LastActive label={line.server.label} />}
-            <Quiet className="ml-auto whitespace-nowrap tabular-nums">{readingOf(route, line.server)}</Quiet>
-          </>
-        )
-    }
-  }
-  const said = words()
-  const pending = !dirty && rule?.listPending === true
-  if (said === null && !pending) return null
-  return (
-    <div data-slot="rule-line" className={cn("flex min-h-6 items-center gap-1.5", className)}>
-      {said}
-      {pending && <Quiet className="shrink-0 whitespace-pre">{said ? " · " : ""}Update pending</Quiet>}
     </div>
   )
 }
@@ -404,7 +350,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const shownName = form.dirty ? form.shown.name : (renaming ? rename.shown.name : splitRoute.name)
 
   return (
-    <div ref={setContainerEl} className="flex max-w-2xl flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
+    <div ref={setContainerEl} className="flex max-w-3xl flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
       <div className="flex flex-col gap-1">
         <div data-slot="split-route-heading" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
@@ -448,7 +394,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       )}
 
       <OpenMenus>
-        <PipelineCard rules={rules} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} locked={out} dirty={form.dirty} used={used}
+        <PipelineCard rules={rules} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} locked={out} dirty={form.dirty} flagIncomplete used={used}
           onChangeRule={changeRule} onMoveRule={moveRule} onRemoveRule={removeRule} onChangeDefault={(to) => edit({ default: to })}
           add={addRow(anyLists || rules.length > 0, out, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null }))}
           onNewList={(key) => setAdding({ opening: newId(), to: key })} menuKey={menuKey} keyOf={usageKey} />
@@ -591,7 +537,7 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
   }
 
   return (
-    <div ref={setContainerEl} className="flex max-w-2xl flex-col gap-3" data-control={actions.createSplitRoute(opening).control}>
+    <div ref={setContainerEl} className="flex max-w-3xl flex-col gap-3" data-control={actions.createSplitRoute(opening).control}>
       <div data-slot="split-route-heading" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
         <NameEdit shown={name} start={name} startNaming waits={out}
@@ -618,7 +564,7 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
       )}
 
       <OpenMenus>
-        <PipelineCard rules={rules} defaultExit={defaultExit} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} locked={out} dirty={false} used={used}
+        <PipelineCard rules={rules} defaultExit={defaultExit} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} locked={out} dirty={false} flagIncomplete={edited} used={used}
           onChangeRule={changeRule} onMoveRule={moveRule} onRemoveRule={removeRule} onChangeDefault={(to) => form.edit({ default: to })}
           add={addRow(anyLists || rules.length > 0, out, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null }))}
           onNewList={(key) => setAdding({ opening: newId(), to: key })} menuKey={(k) => k} keyOf={({ slot, rule }) => (rule ? `${slot.id}:${rule.id}` : slot.id)} />
@@ -633,7 +579,7 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
-        {incompleteAt >= 0 ? (
+        {!edited ? null : incompleteAt >= 0 ? (
           <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline"
             onClick={() => {
               const rule = rules[incompleteAt]
@@ -668,7 +614,7 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
 }
 
 const SplitRouteWaiting = () => (
-  <div className="flex max-w-2xl flex-col gap-3">
+  <div className="flex max-w-3xl flex-col gap-3">
     <Skeleton className="h-6 w-40 rounded-md" />
     <Skeleton className="h-36 w-full rounded-lg" />
   </div>

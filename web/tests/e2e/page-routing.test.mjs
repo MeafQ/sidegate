@@ -261,6 +261,7 @@ describe("split routes", () => {
       await page.getByRole("menuitem", { name: "Split route" }).click()
       await page.waitForURL(/\/split-route\/new$/)
       await main(page).getByText("Everything else", { exact: true }).waitFor()
+      assert.equal(await main(page).locator(".text-warning").count(), 0, "an untouched new split route says nothing in amber")
       const nameField = main(page).getByRole("textbox", { name: "Name of New split route" })
       await nameField.fill("Home")
       await nameField.press("Enter")
@@ -559,7 +560,11 @@ describe("split routes", () => {
     }
   })
 
-  test("each rule says what it does now without redundant captions, and keeps faults visible while unsaved", async () => {
+  /** A rule's Exit and the segment joined to its end, in one button group. */
+  const exitGroup = (page, n) => ruleAt(page, n).locator("[data-field=exit] [role=group]")
+  const segmentOf = (page, n) => exitGroup(page, n).locator(":scope > :nth-child(2)")
+
+  test("each rule says what it does now in the segment joined to its Exit: one server's ping, a pool with servers and none up Offline and read-only, a check's spinner, nothing for Block", async () => {
     const down = { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, applied: { kind: "down", reason: "confirmedDead" } }
     seedSplit([
       ruleView("r1", "us", { kind: "server", server: "l-fra" }, { listPending: true }),
@@ -568,38 +573,97 @@ describe("split routes", () => {
     ])
     const { page, close } = await open("split-routes/sr-tv")
     try {
-      assert.equal(await shownWords(ruleAt(page, 1).locator("[data-slot=rule-line]")), "9 / 13 ms · Update pending")
-      await ruleAt(page, 2).getByRole("button", { name: "Server of All Aurora: No server up · traffic blocked" }).waitFor()
-      await ruleAt(page, 3).getByText("Applying…").waitFor()
-      daemon.changeRule("tv", "r3", { pending: false, applied: { kind: "down", reason: "unselected" } })
-      await until(async () => (await shownWords(ruleAt(page, 3).locator("[data-slot=rule-line]"))) === "—", "not applied, it claims nothing")
+      await segmentOf(page, 1).getByText("9 / 13 ms").waitFor()
+      assert.equal(await ruleAt(page, 1).getByRole("img", { name: "Update pending" }).count(), 1, "the list's change still on its way")
+      await until(async () => (await shownWords(segmentOf(page, 2))) === "Offline", "a full pool with no server up")
+      assert.equal(await toneOf(segmentOf(page, 2)), "bad")
+      assert.equal(await segmentOf(page, 2).evaluate((el) => el.matches("a, button") || el.querySelector("a, button") !== null), false, "Offline is read-only")
+      assert.equal(await ruleAt(page, 2).getByText("No servers").count(), 0, "No servers is an empty pool's alone")
+      await ruleAt(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).locator("[data-slot=spinner]").waitFor()
+      assert.equal(await segmentOf(page, 3).count(), 0, "Block has no segment")
       daemon.changeRule("tv", "r2", { ...down, status: "checking", downReason: null })
-      await ruleAt(page, 2).getByLabel("Checking servers…").first().waitFor()
+      await until(async () => (await segmentOf(page, 2).getAttribute("aria-label")) === "Checking servers…", "the pool's check")
+      daemon.changeRule("tv", "r3", { pending: false })
+      await until(async () => (await ruleAt(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).locator("[data-slot=spinner]").count()) === 0, "applied, the spinner goes")
       await pickExit(page, 3, "Direct")
-      assert.equal(await ruleAt(page, 1).locator("[data-slot=rule-line]").count(), 0)
-      assert.equal(await ruleAt(page, 2).locator("[data-slot=rule-line]").count(), 0)
+      assert.equal(await segmentOf(page, 3).count(), 0, "Direct has no segment")
     } finally {
       await close()
     }
   })
 
-  test("the split tile's status row shows route glyphs and worst trouble: offline before failing before moving before checked", async () => {
+  test("a rule's Exit keeps its control and the keys through a change from a live pool to Block and back, whether its segment comes or goes", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      const exit = ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" })
+      await segmentOf(page, 1).waitFor()
+      const control = await exit.elementHandle()
+      const widths = async () => [(await exit.boundingBox()).width, (await exitGroup(page, 1).boundingBox()).width]
+      const [, groupWide] = await widths()
+      for (const to of ["Block", "All Aurora"]) {
+        await exit.focus()
+        await page.keyboard.press("Enter")
+        await opened(page).locator("[cmdk-input]").waitFor()
+        await page.keyboard.type(to)
+        await page.keyboard.press("Enter")
+        await opened(page).waitFor({ state: "detached" })
+        await page.waitForTimeout(150)
+        assert.equal(await exit.evaluate((el) => el === document.activeElement), true, `the keys on the Exit after ${to}`)
+        assert.equal(await page.evaluate((el) => el.isConnected, control), true, `the same control after ${to}`)
+      }
+      await pickExit(page, 1, "Block")
+      await until(async () => (await segmentOf(page, 1).count()) === 0, "Block's Exit stands alone")
+      const [alone, groupAlone] = await widths()
+      assert.ok(Math.abs(alone - groupAlone) < 1 && Math.abs(groupAlone - groupWide) < 1, "alone in its group, the Exit takes the group's whole width")
+      const corners = () => exit.evaluate((el) => { const c = getComputedStyle(el); return [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius] })
+      await until(async () => new Set(await corners()).size === 1, "its corners to settle")
+      assert.notEqual((await corners())[0], "0px", "every corner round, as a lone button")
+    } finally {
+      await close()
+    }
+  })
+
+  test("the split tile's card lists every rule, however many, in a list that scrolls within its height, and the default after it", async () => {
+    const lists = ["us", "community", "ads"]
+    seedSplit(Array.from({ length: 14 }, (_, i) => ruleView(`r${i + 1}`, lists[i % 3], i % 2 ? { kind: "block" } : GROUP)))
+    const { page, close } = await open("")
+    try {
+      await splitLine(page).hover()
+      const rules = card(page).locator("[data-slot=split-rules]")
+      await rules.waitFor()
+      assert.equal(await rules.locator(":scope > *").count(), 14, "every rule, none behind a count")
+      assert.doesNotMatch(await card(page).innerText(), /more/, "no + N more")
+      assert.match(await card(page).innerText(), /Everything else → Direct/, "the default after the rules")
+      const box = await rules.evaluate((el) => ({ max: getComputedStyle(el).maxHeight, overflow: getComputedStyle(el).overflowY, scrolls: el.scrollHeight > el.clientHeight }))
+      assert.deepEqual(box, { max: "240px", overflow: "auto", scrolls: true }, "bounded, and scrolls past its height")
+      const at = await rules.boundingBox()
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+      await page.mouse.wheel(0, 400)
+      await until(() => rules.evaluate((el) => el.scrollTop > 0), "the pointer on the card scrolls its rules")
+      assert.equal(await rules.locator(":scope > *").last().evaluate((el) => { const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect(); return r.bottom <= p.bottom + 0.5 }), true, "the last rule in sight")
+    } finally {
+      await close()
+    }
+  })
+
+  test("the split tile's status row counts its rules while all carries, and says the worst of the rest: offline before moving before checked", async () => {
     const on = (id, list, rest) => ruleView(id, list, GROUP, rest)
     seedSplit([on("r1", "us"), on("r2", "community"), on("r3", "ads")])
     daemon.set({ catalogue: daemon.catalogue().map((s) => (s.id === "l-ams" ? { ...s, health: { ...s.health, verdict: "failed" } } : s)) })
     const { page, close } = await open("")
     try {
       const words = async () => shownWords(splitLine(page))
-      await until(async () => (await words()) === "3 failing", "servers that fail")
+      await until(async () => (await words()) === "Direct 3 rules", "every rule carries, on a server that fails or not: the dot says that")
       daemon.changeRule("tv", "r1", { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null })
-      await until(async () => (await words()) === "1 rule offline", "a rule offline")
-      assert.equal(await toneOf(splitLine(page).getByText("1 rule offline", { exact: true })), "bad")
+      await until(async () => (await words()) === "Direct 1 offline", "a rule offline")
+      assert.equal(await toneOf(splitLine(page).getByText("1 offline", { exact: true })), "bad")
       await dot(tile(page, "Apple TV"), "Direct · 1 rule offline").waitFor()
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { status: "serving", downReason: null, server: "l-fra", appliedServer: "l-ams", pending: true })
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { appliedServer: "l-fra" })
-      await until(async () => (await words()) === "Switching…", "moving")
+      await until(async () => (await words()) === "Direct Switching…", "moving")
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { status: "checking", server: null, appliedServer: null, pending: false })
-      await until(async () => (await words()) === "Checking…", "checked")
+      await until(async () => (await words()) === "Direct Checking…", "checked")
     } finally {
       await close()
     }
@@ -699,7 +763,9 @@ describe("split routes", () => {
       await page.goto(`${daemon.url}events`)
       for (const words of ["Apple TV (US streaming)", "Apple TV (Removed rule)", "EU and Apple TV"]) await page.getByText(words, { exact: true }).waitFor()
       await page.goto(`${daemon.url}servers`)
-      await until(async () => (await rowOf(page, "Frankfurt").innerText()).includes("Apple TV (US streaming)"), "the server says which rule it carries")
+      const carries = rowOf(page, "Frankfurt").locator('[aria-label^="In use: "]').filter({ hasText: "Apple TV" })
+      await until(async () => (await carries.getAttribute("aria-label").catch(() => "")) === "In use: Apple TV (US streaming), Single server", "the server says which rule it carries, a single server's never Direct")
+      assert.equal(await shownWords(carries), "Apple TV · US streaming", "the slot, then the rule's list")
     } finally {
       await close()
     }
@@ -743,21 +809,26 @@ describe("All servers", () => {
       await all(page).click()
       await until(() => daemon.slot("eu").exit.kind === "all", "EU is on All servers")
       assert.deepEqual(slotSent(-1, "eu"), { name: "EU", exit: { kind: "all" } })
-      const line = tile(page, "EU").getByRole("button", { name: /^Server of All servers/ })
+      const line = tile(page, "EU").locator("[data-slot=switch-pin]")
+      const says = tile(page, "EU").locator("[data-slot=switch-line]")
+      assert.match(await says.getAttribute("title"), /^Server of All servers: /)
       await line.click()
       assert.match((await opened(page).locator("[cmdk-group-heading]").innerText()).replace(/\s+/g, " "), /^All servers · EU and Apple TV/, "each slot once")
       await opened(page).getByRole("img", { name: "In use: EU, Apple TV, Apple TV (US streaming)" }).waitFor()
       const way = opened(page).getByRole("link", { name: "View servers" })
       await way.waitFor()
       await opened(page).getByRole("option").filter({ hasText: "Paris" }).click()
+      await opened(page).getByRole("button", { name: "Pin 24 h", exact: true }).click()
       await until(() => requests("POST", "api/built-ins/all/preferred/l-par").some((r) => r.status === 200), "the press")
-      await until(async () => /Paris/.test(await line.innerText()), "landed")
-      await tile(page, "EU").getByText("Manual override", { exact: true }).waitFor()
+      await until(async () => /Paris/.test(await says.innerText()), "landed")
+      await until(async () => (await line.getAttribute("aria-pressed")) === "true", "the pin held")
       assert.equal(daemon.slot("tv").rules[0].appliedServer, "l-par", "its rules move with it")
       await line.click()
       await opened(page).getByRole("link", { name: "View servers" }).click()
       await until(() => new URL(page.url()).pathname === `${BASE}servers`, "View servers")
-      assert.match((await rowOf(page, "Paris").innerText()).replace(/\n,/g, ","), /EU via All servers, Apple TV via All servers, Apple TV \(US streaming\) via All servers/)
+      const carries = rowOf(page, "Paris").locator('[aria-label^="In use: "]').filter({ hasText: "EU" })
+      await until(async () => (await carries.getAttribute("aria-label").catch(() => "")) === "In use: EU, All servers; Apple TV, All servers; Apple TV (US streaming), All servers", "every route Paris carries in its card")
+      assert.equal(await shownWords(carries), "EU, Apple TV + 1", "two slots, and the rule counted")
     } finally {
       await close()
     }

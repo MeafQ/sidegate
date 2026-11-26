@@ -33,7 +33,7 @@ import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import { useCoarseNow } from "@/lib/clock"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { Protocol, type Box as BoxCondition, type Exit, type GroupView, type Members, type ServerView, type SlotView, type SourceId, type SourceView, type View } from "@/lib/schema"
-import { defaultRoute, exitWords, routesOf, usageName } from "@/lib/slots"
+import { carryCell, carryExit, carryName, defaultRoute, exitWords, listName, routesOf, type Carry } from "@/lib/slots"
 import { groupState } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -62,16 +62,46 @@ const isExit = (row: Exitable, exit: Exit) =>
 const inUseThrough = (row: Exitable, slots: SlotView[], splitRoutes: View["splitRoutes"]) =>
   new Set(slots.flatMap((slot) => routesOf(slot, splitRoutes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
-/** Which routes a server carries, and through what: a slot by its name, and a rule by its slot's and its list's. Group or source
- * membership alone isn't use. On `here`'s own tab, a route whose Exit is `here` needs no "via". */
-function carrying(server: ServerView, slots: SlotView[], view: View, here?: Exitable): string[] {
-  return slots.flatMap((slot) => [{ ...defaultRoute(slot, view.splitRoutes), name: slot.name }, ...slot.rules.map((rule) => ({ ...rule, name: usageName({ slot, rule }, view.ruleLists) }))]).flatMap(({ exit, appliedServer, name }) => {
-    if (exit.kind === "server") return exit.server === server.id ? [name] : []
+/** Which routes a server carries, and through what: a slot by its name, a rule by its slot's and its list's, and the pool a
+ * route goes through. Group or source membership alone isn't use. On `here`'s own tab, a route whose Exit is `here` names no pool. */
+function carrying(server: ServerView, slots: SlotView[], view: View, here?: Exitable): Carry[] {
+  return slots.flatMap((slot) => [{ ...defaultRoute(slot, view.splitRoutes), slot: slot.name, rule: null }, ...slot.rules.map((rule) => ({ ...rule, slot: slot.name, rule: listName(rule.list, view.ruleLists) }))]).flatMap(({ exit, appliedServer, slot, rule }): Carry[] => {
+    const words = exitWords(exit, view.groups, view.sources, new Map(), view.splitRoutes)
+    if (exit.kind === "server") return exit.server === server.id ? [{ slot, rule, via: null, exit: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
-    if (gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit))) return [name]
-    return [`${name} via ${exitWords(exit, view.groups, view.sources, new Map(), view.splitRoutes)}`]
+    const named = !(gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit)))
+    return [{ slot, rule, via: named ? words : null, exit: words }]
   })
+}
+
+/** A row's carries, the same array while they say the same, so a row draws again only when what it carries moved. */
+function useKeptCarries(fresh: Map<ServerView["id"], Carry[]>): ReadonlyMap<ServerView["id"], readonly Carry[]> {
+  const keep = (was: ReadonlyMap<ServerView["id"], readonly Carry[]>) =>
+    new Map([...fresh].map(([id, carries]) => { const old = was.get(id); return [id, old && JSON.stringify(old) === JSON.stringify(carries) ? old : carries] as const }))
+  const [kept, setKept] = useState(() => ({ fresh, carries: keep(new Map()) }))
+  if (kept.fresh === fresh) return kept.carries
+  const carries = keep(kept.carries)
+  setKept({ fresh, carries })
+  return carries
+}
+
+const NO_CARRIES: readonly Carry[] = []
+
+/** The In use cell: the slots in ink, wrapped rather than cut, then one muted qualifier, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the keyboard's focus. */
+function InUseCell({ carries }: { carries: readonly Carry[] }) {
+  const cell = carryCell(carries)
+  if (!cell) return <Quiet>—</Quiet>
+  if (cell.complete) return <span className="block min-w-0 whitespace-normal [overflow-wrap:anywhere]">{cell.lead}</span>
+  const words = (
+    <span className="block min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+      <span>{cell.lead}</span>
+      {cell.qualifier !== null && <Quiet className="inline-block max-w-full truncate whitespace-pre align-bottom"> · {cell.qualifier}</Quiet>}
+      {cell.more > 0 && <Quiet className="whitespace-pre"> +{cell.more}</Quiet>}
+    </span>
+  )
+  const lines = carries.map((c) => ({ name: carryName(c), words: carryExit(c) }))
+  return <Fact lines={lines} label={`In use: ${carries.map((c) => `${carryName(c)}, ${carryExit(c)}`).join("; ")}`} side="left" className="-my-1.5 min-w-0 flex-row items-center">{words}</Fact>
 }
 
 /** The filters that hide rows and are never saved: All servers'. */
@@ -161,8 +191,8 @@ type Row = {
   now: number
   /** It sits under its home config's heading, so its name is its tag alone. */
   underHome: boolean
-  /** The slots it carries, in words, or "" for none. */
-  uses: string
+  /** The routes it carries, the same array while they say the same. */
+  uses: readonly Carry[]
   /** A slot uses it right now through the tab's own source or group. */
   inUse: boolean
   box: RowBox | null
@@ -337,7 +367,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const held: Held = { open: wanted, onOpenChange: (on) => { if (on && !wanted) setOpening((n) => (n ?? 0) + 1); setWanted(on) } }
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {r.inUse && <CarryingMark label={`In use: ${r.uses}`} />}
+      {r.inUse && <CarryingMark label={`In use: ${r.uses.map(carryName).join(", ")}`} />}
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" aria-label={underHome ? server.label : undefined} className="min-w-16 truncate text-left underline-offset-4 hover:underline" onClick={() => { setWanted(false); r.open(server) }}>
@@ -388,8 +418,8 @@ const COLUMNS: Column[] = [
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. */
   { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-24 @max-[51.5rem]/main:w-16", head: "text-right",
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
-  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36", head: "pl-6", cell: "pl-6",
-    render: (_, r) => r.uses || <Quiet>—</Quiet> },
+  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36 @min-[66rem]/main:w-44", head: "pl-4", cell: "pl-4",
+    render: (_, r) => <InUseCell carries={r.uses} /> },
   { key: "test", label: "Test", hide: "@max-[29.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]
 const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
@@ -499,10 +529,10 @@ function arranged(rows: ServerView[], order: Order, view: View): ServerView[] {
 }
 
 /** What a row says, as the search reads it, so anything in sight can find it. Only words: a flag is no text to match. */
-const searchText = (s: ServerView, sources: readonly SourceView[], uses: readonly string[]) => [
+const searchText = (s: ServerView, sources: readonly SourceView[], uses: readonly Carry[]) => [
   s.label, countryName(s.country.code), s.country.code, PROTOCOL_WORDS[s.protocol], s.protocol, TRANSPORT_WORDS[s.transport], RATING_WORDS[rate(s).rating],
   STANDING_WORDS[serverStanding(s)],
-  sources.find((x) => x.id === s.source)?.name, ...s.seen.flatMap((seen) => [seen.config, seen.tag]), ...uses,
+  sources.find((x) => x.id === s.source)?.name, ...s.seen.flatMap((seen) => [seen.config, seen.tag]), ...uses.flatMap((c) => [carryName(c), carryExit(c)]),
 ].filter((x): x is string => typeof x === "string").join(" ").toLowerCase()
 
 /** The function `fn` last drew with, as one function for as long as the component stands, for a child that draws again only when
@@ -561,7 +591,7 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
    * screen hides stays in reach. */
   const lineFields = columns.flatMap(fieldsOf)
 
-  const uses = useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, here)])), [pool, view, here])
+  const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, here)])), [pool, view, here]))
   const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
     /* Each word narrows further. */
@@ -605,7 +635,7 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const row = (server: ServerView) => {
     const busy = box?.busy(server)
     return (
-      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id)?.join(", ") ?? ""} inUse={active?.has(server.id) ?? false}
+      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={setServerOpen} tick={tick} />
     )
   }

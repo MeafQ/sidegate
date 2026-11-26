@@ -7,7 +7,7 @@ import {
   tile, toast, until,
 } from "./page-harness.mjs"
 import {
-  anyPress, AURORA, busy, failedToast, hold, line, menu, owners, painted, presses, row, settled,
+  anyPress, AURORA, band, busy, failedToast, hold, line, menu, owners, painted, pick, pickByKeys, pinIt, presses, row, says, settled, switching,
 } from "./switch-harness.mjs"
 
 servePage()
@@ -41,10 +41,11 @@ describe("switching a group or a source to one of its servers", () => {
     const { page, close } = await open("")
     try {
       await line(page, "EU").waitFor()
-      assert.equal(await tile(page, "Lab").getByRole("button", { name: "Server of Aurora: Frankfurt", exact: true }).count(), 1, "a source is an owner as a group is, and the line's name holds what it shows")
-      assert.equal(await line(page, "EU").getAttribute("aria-label"), "Server of All Aurora: Amsterdam")
+      assert.equal(await says(page, "Lab").getAttribute("title"), "Server of Aurora: Frankfurt", "a source is an owner as a group is, and the line's name holds what it shows")
+      assert.equal(await says(page, "EU").getAttribute("title"), "Server of All Aurora: Amsterdam")
+      assert.equal(await line(page, "EU").getAttribute("aria-label"), "Pin server for 24 h", "the pin at its end says what it does")
       for (const slot of ["Office", "Kids"]) assert.equal(await line(page, slot).count(), 0, `${slot} has no line to open`)
-      assert.equal(await line(page, "EU").locator("svg.lucide-chevron-down").count(), 1, "the line ends in the chevron")
+      assert.equal(await line(page, "EU").locator("svg.lucide-pin").count(), 1, "the line ends in the pin")
     } finally {
       await close()
     }
@@ -60,9 +61,9 @@ describe("switching a group or a source to one of its servers", () => {
       assert.deepEqual(listed, ["Frankfurt", "Amsterdam", "Paris"], "the daemon's order, and no Direct, Block, source or group")
       await row(page, "Amsterdam").getByRole("img", { name: "In use: EU, Home" }).waitFor()
       assert.equal(await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).innerText(), "All Aurora")
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await menu(page).waitFor({ state: "detached" })
-      for (const slot of ["EU", "Home"]) await line(page, slot).getByText("Paris").waitFor()
+      for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Paris").waitFor()
       assert.equal(presses("l-par").length, 1)
       await tile(page, "Lab").getByText("Frankfurt").waitFor()
       assert.equal(await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).innerText(), "All Aurora", "the Exit stays the group")
@@ -71,7 +72,7 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  /** Each look the server lines of `slots` take from now on, as the page draws them: what the line says, its chevrons and its
+  /** Each look the server lines of `slots` take from now on, as the page draws them: what the line says, its pins and its
    * spinners, and the spinners in any open menu. */
   async function watchLines(page, slots) {
     await page.evaluate((names) => {
@@ -80,9 +81,9 @@ describe("switching a group or a source to one of its servers", () => {
       const look = (name) => {
         const at = document.querySelector(`[role=group][aria-label="${name}"] [data-slot=slot-line]`)
         if (!at) return "no line"
-        const says = at.querySelector("[data-slot=switch-line]")?.getAttribute("aria-label") ?? at.querySelector("[role=status] button")?.getAttribute("aria-label") ?? at.textContent
+        const says = at.querySelector("[role=status]")?.getAttribute("aria-label") ?? at.querySelector("[data-slot=switch-line]")?.getAttribute("title") ?? at.textContent
         const menus = [...document.querySelectorAll("[data-radix-popper-content-wrapper]")].reduce((n, m) => n + count(m, "[data-slot=spinner]"), 0)
-        return `${says} | chevron ${count(at, "svg.lucide-chevron-down")} | spinner ${count(at, "[data-slot=spinner]")} | menu spinner ${menus}`
+        return `${says} | pin ${count(at, "svg.lucide-pin")} | spinner ${count(at, "[data-slot=spinner]")} | menu spinner ${menus}`
       }
       const read = () => {
         for (const name of names) {
@@ -107,23 +108,23 @@ describe("switching a group or a source to one of its servers", () => {
         await line(page, "EU").waitFor()
         const lines = await watchLines(page, ["EU", "Home"])
         await line(page, "EU").click()
-        await row(page, "Paris").click()
+        await pick(page, "Paris")
         await menu(page).waitFor({ state: "detached", timeout: 1000 })
         if (first === "the answer") assert.equal(presses("l-par").length, 0, "closed while the press is still on its way")
-        for (const slot of ["EU", "Home"]) await tile(page, slot).getByRole("button", { name: "Switching to Paris" }).waitFor()
-        assert.equal(await line(page, "Home").count(), 0, "the owner's other box takes no press")
+        for (const slot of ["EU", "Home"]) await switching(page, slot, "Paris").waitFor()
+        assert.equal(await busy(line(page, "Home")), true, "the owner's other box takes no press")
         if (first === "a landing") {
           await until(() => presses("l-par").some((r) => r.status === 200), "the daemon took the press")
           daemon.readback("eu")
-          await line(page, "EU").getByText("Paris").waitFor()
-          assert.equal(await tile(page, "Home").getByRole("button", { name: "Switching to Paris" }).count(), 1, "Home still lands")
+          await says(page, "EU").getByText("Paris").waitFor()
+          assert.equal(await switching(page, "Home", "Paris").count(), 1, "Home still lands")
           assert.equal(await busy(line(page, "EU")), true, "EU, landed, takes no second press while the write is out")
           await line(page, "EU").click({ force: true })
           await painted(page)
           assert.equal(await menu(page).count(), 0, "and opens no menu")
           release()
           await until(async () => !(await busy(line(page, "EU"))), "the write settled")
-          assert.equal(await tile(page, "Home").getByRole("button", { name: "Switching to Paris" }).count(), 1, "Home still lands once the write settled")
+          assert.equal(await switching(page, "Home", "Paris").count(), 1, "Home still lands once the write settled")
         } else {
           release()
           await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
@@ -131,17 +132,17 @@ describe("switching a group or a source to one of its servers", () => {
           await until(() => daemon.log().slice(pressed + 1).some((r) => r.method === "GET" && r.path.endsWith("/api/state") && r.status === 200), "a read of the state after the press")
           await page.waitForTimeout(200)
           await painted(page)
-          for (const slot of ["EU", "Home"]) assert.equal(await tile(page, slot).getByRole("button", { name: "Switching to Paris" }).count(), 1, `${slot} is still Switching to Paris once the pass is answered`)
+          for (const slot of ["EU", "Home"]) assert.equal(await switching(page, slot, "Paris").count(), 1, `${slot} is still Switching to Paris once the pass is answered`)
           daemon.readback("eu")
-          await line(page, "EU").getByText("Paris").waitFor()
-          assert.equal(await tile(page, "Home").getByRole("button", { name: "Switching to Paris" }).count(), 1, "Home still lands")
+          await says(page, "EU").getByText("Paris").waitFor()
+          assert.equal(await switching(page, "Home", "Paris").count(), 1, "Home still lands")
         }
         daemon.readback("home")
-        await line(page, "Home").getByText("Paris").waitFor()
+        await says(page, "Home").getByText("Paris").waitFor()
         const ONE_WAIT = [
-          "Server of All Aurora: Amsterdam | chevron 1 | spinner 0 | menu spinner 0",
-          "Switching to Paris | chevron 0 | spinner 1 | menu spinner 0",
-          "Server of All Aurora: Paris | chevron 1 | spinner 0 | menu spinner 0",
+          "Server of All Aurora: Amsterdam | pin 1 | spinner 0 | menu spinner 0",
+          "Switching to Paris | pin 0 | spinner 1 | menu spinner 0",
+          "Server of All Aurora: Paris | pin 1 | spinner 0 | menu spinner 0",
         ]
         assert.deepEqual(await lines(), { EU: ONE_WAIT, Home: ONE_WAIT }, "every look of each box's line from before the press to its landing")
       } finally {
@@ -160,14 +161,14 @@ describe("switching a group or a source to one of its servers", () => {
         return { x: Math.round(box.x * 2) / 2, y: Math.round(box.y * 2) / 2 }
       }
       await line(page, "EU").click()
-      await row(page, "Paris").click()
-      await tile(page, "EU").getByRole("button", { name: "Switching to Paris" }).waitFor()
+      await pick(page, "Paris")
+      await switching(page, "EU", "Paris").waitFor()
       await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
       await page.mouse.move(0, 0)
       await painted(page)
       const pending = await flag()
       daemon.readback("eu")
-      await line(page, "EU").getByText("Paris").waitFor()
+      await says(page, "EU").getByText("Paris").waitFor()
       await painted(page)
       assert.deepEqual(await flag(), pending, "Paris's flag where it stood while EU was Switching to it")
     } finally {
@@ -182,7 +183,7 @@ describe("switching a group or a source to one of its servers", () => {
       for (const [verdict, words, reason] of [["failed", "Failed", "No response"], ["unknown", "Not run", "No route"]]) {
         daemon.set({ preferVerdict: verdict })
         await line(page, "EU").click()
-        await row(page, "Paris").click()
+        await pick(page, "Paris")
         await failedToast(page, "Paris", words.toLowerCase(), reason).waitFor()
         await tile(page, "EU").getByText("Amsterdam").waitFor()
         assert.equal(await opened(page).count(), 0, "no menu opens")
@@ -206,7 +207,7 @@ describe("switching a group or a source to one of its servers", () => {
       for (const [verdict, words, reason] of [["failed", "Failed", "No response"], ["unknown", "Not run", "No route"]]) {
         daemon.set({ preferVerdict: verdict })
         await line(page, "EU").click()
-        await row(page, "Frankfurt").click()
+        await pick(page, "Frankfurt")
         await failedToast(page, "Frankfurt", words.toLowerCase(), reason).waitFor()
         await settled(page)
         await line(page, "EU").click()
@@ -290,26 +291,25 @@ describe("switching a group or a source to one of its servers", () => {
       const pressByKeys = async (server) => {
         await page.keyboard.press("Enter")
         await menu(page).locator("[cmdk-input]").waitFor()
-        await page.keyboard.type(server)
-        await page.keyboard.press("Enter")
+        await pickByKeys(page, server)
         await menu(page).waitFor({ state: "detached" })
       }
       await line(page, "EU").focus()
       await pressByKeys("Paris")
-      await tile(page, "EU").getByRole("button", { name: "Switching to Paris" }).waitFor()
+      await switching(page, "EU", "Paris").waitFor()
       await painted(page)
       assert.equal(await onEU(), true, "on EU's line at the press")
       await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
       daemon.readback("eu")
       daemon.readback("home")
-      await line(page, "EU").getByText("Paris").waitFor()
+      await says(page, "EU").getByText("Paris").waitFor()
       await painted(page)
       assert.equal(await onEU(), true, "on EU's line once it landed")
 
       daemon.set({ preferVerdict: "failed" })
       const release = await holdAll(page)
       await pressByKeys("Frankfurt")
-      await tile(page, "Home").getByRole("button", { name: "Switching to Frankfurt" }).hover()
+      await switching(page, "Home", "Frankfurt").hover()
       await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Switching to Frankfurt" }).waitFor()
       release()
       await toast(page, "Frankfurt").filter({ hasText: "failed" }).waitFor()
@@ -336,7 +336,9 @@ describe("switching a group or a source to one of its servers", () => {
         if (by === "keys") {
           await page.keyboard.press("End")
           await page.keyboard.press("Enter")
-        } else await row(page, "Paris").click()
+          await pinIt(page).waitFor()
+          await page.keyboard.press("Enter")
+        } else await pick(page, "Paris")
         await freeze(page)
         if (verdict === "succeeded") {
           await until(() => presses("l-par").some((r) => r.status === 200), "Paris answered")
@@ -353,12 +355,12 @@ describe("switching a group or a source to one of its servers", () => {
         release()
         if (verdict === "failed") {
           await failedToast(page, "Paris").waitFor()
-          for (const slot of ["EU", "Home"]) await line(page, slot).getByText("Amsterdam").waitFor()
+          for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Amsterdam").waitFor()
         } else {
           await page.waitForTimeout(300)
           daemon.readback("eu")
           daemon.readback("home")
-          for (const slot of ["EU", "Home"]) await line(page, slot).getByText("Paris").waitFor()
+          for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Paris").waitFor()
           const seen = await lines()
           for (const slot of ["EU", "Home"]) assert.equal(seen[slot].some((look) => look.includes("Frankfurt")), false, `${slot} never Switching to Frankfurt`)
         }
@@ -381,11 +383,10 @@ describe("switching a group or a source to one of its servers", () => {
           await line(page, "EU").focus()
           await page.keyboard.press("Enter")
           await menu(page).locator("[cmdk-input]").waitFor()
-          await page.keyboard.type("Paris")
-          await page.keyboard.press("Enter")
+          await pickByKeys(page, "Paris")
         } else {
           await line(page, "EU").click()
-          await row(page, "Paris").click()
+          await pick(page, "Paris")
         }
         await menu(page).waitFor({ state: "detached" })
         const focused = await page.evaluateHandle(() => document.activeElement)
@@ -394,14 +395,14 @@ describe("switching a group or a source to one of its servers", () => {
           release()
         }
         await failedToast(page, "Paris").waitFor()
-        for (const slot of ["EU", "Home"]) await line(page, slot).getByText("Amsterdam").waitFor()
+        for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Amsterdam").waitFor()
         await painted(page)
         await page.waitForTimeout(200)
         assert.equal(await menu(page).count(), 0, "no menu opens")
         assert.equal(await page.evaluate((el) => document.activeElement === el, focused), true, "the focus where the press left it")
         if (by === "keys") assert.equal(await line(page, "EU").evaluate((el) => el === document.activeElement), true, "on EU's line, so Enter opens its menu")
-        assert.equal(await line(page, "EU").getByRole("img", { name: /Failed|Not run/ }).count(), 0, "no Test dot beside the ping of the server EU still serves")
-        assert.equal(await line(page, "EU").locator("svg.lucide-chevron-down").count(), 1, "the line keeps its chevron, the way to the answer")
+        assert.equal(await says(page, "EU").getByRole("img", { name: /Failed|Not run/ }).count(), 0, "no Test dot beside the ping of the server EU still serves")
+        assert.equal(await line(page, "EU").locator("svg.lucide-pin").count(), 1, "the line keeps its pin, the way to the answer")
         assert.equal(anyPress().length, 1)
       } finally {
         await close()
@@ -423,16 +424,18 @@ describe("switching a group or a source to one of its servers", () => {
           await page.keyboard.type("Paris")
           await freezeAsItCloses(page)
           await page.keyboard.press("Enter")
+          await pinIt(page).waitFor()
+          await page.keyboard.press("Enter")
         } else {
           await line(page, "EU").click()
           await row(page, "Paris").waitFor()
           await freezeAsItCloses(page)
-          await row(page, "Paris").click()
+          await pick(page, "Paris")
         }
         await fading(page).waitFor()
         release()
         await failedToast(page, "Paris").waitFor()
-        for (const slot of ["EU", "Home"]) await line(page, slot).getByText("Amsterdam").waitFor()
+        for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Amsterdam").waitFor()
         await painted(page)
         assert.equal(await fading(page).count(), 1, "the menu still on screen, fading")
         assert.equal(await fading(page).getByText(/^(Failed|No response)$/).count(), 0, "the fading menu draws no new answer")
@@ -479,6 +482,7 @@ describe("switching a group or a source to one of its servers", () => {
         await line(page, "EU").click()
         await menu(page).locator("[cmdk-item]").last().scrollIntoViewIfNeeded()
         await menu(page).locator("[cmdk-item]").last().click()
+        await menu(page).locator("[cmdk-item]").last().click()
         await toast(page, "failed").getByText("No response", { exact: true }).waitFor()
         await painted(page)
         await page.waitForTimeout(300)
@@ -502,7 +506,7 @@ describe("switching a group or a source to one of its servers", () => {
       const search = menu(page).locator("[cmdk-input]")
       await line(page, "EU").click()
       await search.fill("Par")
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedToast(page, "Paris").waitFor()
       await settled(page)
       await line(page, "EU").click()
@@ -517,10 +521,12 @@ describe("switching a group or a source to one of its servers", () => {
       await row(page, "Frankfurt").waitFor()
       assert.deepEqual(await highlightOf(menu(page)), { drawn: ["server:l-fra"], named: "server:l-fra" }, "the one match highlighted")
       await page.keyboard.press("Enter")
+      await pinIt(page).waitFor()
+      await page.keyboard.press("Enter")
       await failedToast(page, "Frankfurt").waitFor()
       await settled(page)
       await line(page, "EU").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedToast(page, "Paris").waitFor()
       assert.deepEqual(anyPress().map((r) => r.path.split("/").at(-1)), ["l-par", "l-fra", "l-par"], "each server the reader picked")
     } finally {
@@ -544,7 +550,7 @@ describe("switching a group or a source to one of its servers", () => {
   const slotWrites = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/"))
 
   for (const engine of ENGINES) {
-    test(`17. in ${engine}, on a phone a failed check of a server double clicked where its menu covers Add, answered between the clicks, is the toast alone: the menu fading out takes the second click, and a click once it has gone opens the new slot's card and makes nothing`, async () => {
+    test(`17. in ${engine}, on a phone a server double clicked where its menu covers Add is staged by the first click and pinned by the second, and its failed check is the toast alone: the menu fading out takes a double click more, and a click once it has gone opens the new slot's card and makes nothing`, async () => {
       onAcme()
       daemon.set({ preferVerdict: "failed" })
       const { page, close } = await open("", { width: 390, engine })
@@ -556,10 +562,16 @@ describe("switching a group or a source to one of its servers", () => {
         await page.mouse.move(at.x, at.y)
         await page.mouse.down({ clickCount: 1 })
         await page.mouse.up({ clickCount: 1 })
+        await pinIt(page).waitFor()
+        assert.equal(anyPress().length, 0, "the first click stages, and sends nothing")
+        await page.mouse.down({ clickCount: 2 })
+        await page.mouse.up({ clickCount: 2 })
         await freeze(page)
         release()
         await failedToast(page, "").waitFor()
         assert.equal(await fading(page).count(), 1, "the menu still on screen, fading")
+        await page.mouse.down({ clickCount: 1 })
+        await page.mouse.up({ clickCount: 1 })
         await page.mouse.down({ clickCount: 2 })
         await page.mouse.up({ clickCount: 2 })
         await painted(page)
@@ -580,8 +592,8 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  /** The menu's row over Add, picked, then the same place tapped again `after` ms later and once more: the second tap may open the
-   * new slot's card, and neither makes a VPN Client. */
+  /** The menu's row over Add tapped, which stages it, then the same place tapped again `after` ms later, which pins it, and once
+   * more, on the menu fading or gone: that tap may open the new slot's card, and none makes a VPN Client. */
   const strayTaps = async (page, at, after) => {
     await page.mouse.click(at.x, at.y)
     await page.waitForTimeout(after)
@@ -594,7 +606,7 @@ describe("switching a group or a source to one of its servers", () => {
   /** A phone's screen as Safari leaves it under its bars, where the middle of the screen is where Add stands. */
   const PHONE = { width: 390, height: 664 }
   for (const [engine, after] of [["chromium", 150], ["webkit", 500], ["chromium", 700]]) {
-    test(`19. in ${engine}, on a phone a server picked where its menu covers Add and the place tapped again ${after} ms later and once more makes no VPN Client`, async () => {
+    test(`19. in ${engine}, on a phone a server staged where its menu covers Add, pinned by the place tapped again ${after} ms later, and tapped once more makes no VPN Client`, async () => {
       onAcme()
       const { page, close } = await open("", { ...PHONE, engine })
       try {
@@ -633,7 +645,7 @@ describe("switching a group or a source to one of its servers", () => {
   }
 
   for (const end of ["failed", "landed"]) {
-    test(`17. Enter held through a pick and its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
+    test(`17. Enter held on a row stages it and pins nothing; a fresh Enter held through the pin and its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
       owners()
       daemon.set(end === "failed" ? { preferVerdict: "failed" } : { holdPreferLanding: true })
       const { page, close } = await open("")
@@ -647,13 +659,20 @@ describe("switching a group or a source to one of its servers", () => {
         const release = await hold(page)
         await page.keyboard.down("Enter")
         await held(360)
+        await painted(page)
+        assert.equal(anyPress().length, 0, "the repeats of the Enter that staged Paris never reach Pin 24 h")
+        assert.equal(await pinIt(page).evaluate((el) => el === document.activeElement), true, "the keys on Pin 24 h")
+        assert.equal(await band(page).getAttribute("data-band"), "stagedAuto", "Paris waits in the band")
+        await page.keyboard.up("Enter")
+        await page.keyboard.down("Enter")
+        await held(360)
         release()
         if (end === "failed") await failedToast(page, "Paris").waitFor()
         else {
           await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
           daemon.readback("eu")
           daemon.readback("home")
-          await line(page, "EU").getByText("Paris").waitFor()
+          await says(page, "EU").getByText("Paris").waitFor()
         }
         await held(300)
         assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "nothing opens while Enter is held")
@@ -674,12 +693,10 @@ describe("switching a group or a source to one of its servers", () => {
         await line(page, "EU").focus()
         await page.keyboard.press("Enter")
         await menu(page).locator("[cmdk-input]").waitFor()
-        await page.keyboard.type("Paris")
         const release = await hold(page)
-        await page.keyboard.press("Enter")
-        const waiting = tile(page, "EU").getByRole("button", { name: "Switching to Paris" })
-        await waiting.waitFor()
-        assert.equal(await waiting.evaluate((el) => el === document.activeElement && el.getAttribute("aria-disabled") === "true"), true, "the focus on the waiting line")
+        await pickByKeys(page, "Paris")
+        await switching(page, "EU", "Paris").waitFor()
+        assert.equal(await line(page, "EU").evaluate((el) => el === document.activeElement && el.getAttribute("aria-disabled") === "true"), true, "the focus on the waiting line")
         await page.keyboard.down(" ")
         release()
         if (end === "failed") await failedToast(page, "Paris").waitFor()
@@ -687,7 +704,7 @@ describe("switching a group or a source to one of its servers", () => {
           await until(() => presses("l-par").some((r) => r.status === 200), "the press answered")
           daemon.readback("eu")
           daemon.readback("home")
-          await line(page, "EU").getByText("Paris").waitFor()
+          await says(page, "EU").getByText("Paris").waitFor()
         }
         await until(async () => (await line(page, "EU").getAttribute("aria-disabled")) === null, "the line takes a press again")
         await page.keyboard.up(" ")
@@ -711,6 +728,8 @@ describe("switching a group or a source to one of its servers", () => {
       await line(page, "EU").tap()
       await menu(page).locator("[cmdk-input]").waitFor()
       await page.keyboard.press("End")
+      await page.keyboard.press("Enter")
+      await pinIt(page).waitFor()
       await page.keyboard.press("Enter")
       await toast(page, "failed").getByText("No response", { exact: true }).waitFor()
       await line(page, "EU").tap()
@@ -752,7 +771,7 @@ describe("switching a group or a source to one of its servers", () => {
     let held = 0
     await page.route((url) => url.pathname.endsWith("/preferred/l-par"), async (route) => { held++; await released; await route.continue().catch(() => {}) }, { times: 1 })
     await line(page, "EU").click()
-    await row(page, "Paris").click()
+    await pick(page, "Paris")
     await until(() => held > 0, "EU's Paris held")
     return () => release()
   }
@@ -765,7 +784,7 @@ describe("switching a group or a source to one of its servers", () => {
     const { page, close } = await open("")
     try {
       await line(page, "Home").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedToast(page, "Paris").waitFor()
       await settled(page)
       await painted(page)
@@ -793,14 +812,14 @@ describe("switching a group or a source to one of its servers", () => {
     }
     try {
       await line(page, "EU").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedThen("l-par", 1)
       await row(page, "Paris").getByText("No response", { exact: true }).waitFor()
-      await row(page, "Frankfurt").click()
+      await pick(page, "Frankfurt")
       await failedThen("l-fra", 1)
       await row(page, "Frankfurt").getByText("No response", { exact: true }).waitFor()
       assert.equal(await failedRow(page, "Paris"), false, "only Frankfurt's row answers")
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedThen("l-par", 2)
       await row(page, "Paris").getByText("No response", { exact: true }).waitFor()
       assert.equal(await failedRow(page, "Frankfurt"), false, "only Paris's row answers")
@@ -815,7 +834,7 @@ describe("switching a group or a source to one of its servers", () => {
     const { page, close } = await open("")
     try {
       await line(page, "EU").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedToast(page, "Paris").waitFor()
       await settled(page)
       await menu(page).waitFor({ state: "detached" })
@@ -824,7 +843,7 @@ describe("switching a group or a source to one of its servers", () => {
         const released = new Promise((done) => { release = done })
         await page.route((url) => url.pathname.endsWith("/preferred/l-fra"), async (route) => { await released; await stale(route) }, { times: 1 })
         await line(page, slot).click()
-        await row(page, "Frankfurt").click()
+        await pick(page, "Frankfurt")
         await toast(page, "changed in another tab").waitFor({ state: "detached" })
         release()
         await toast(page, "changed in another tab").waitFor()
@@ -872,7 +891,7 @@ describe("switching a group or a source to one of its servers", () => {
     const { page, close } = await open("", { clock: true })
     try {
       await line(page, "EU").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await failedToast(page, "Paris").waitFor()
       await settled(page)
       await openMenu(page, "EU")
@@ -962,9 +981,9 @@ describe("switching a group or a source to one of its servers", () => {
     const { page, close } = await open("")
     try {
       await line(page, "Lab").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await menu(page).waitFor({ state: "detached" })
-      await line(page, "Lab").getByText("Paris").waitFor()
+      await says(page, "Lab").getByText("Paris").waitFor()
       const dot = await tile(page, "Lab").getByRole("img").first().getAttribute("aria-label")
       assert.doesNotMatch(dot, /Offline|Not responding/, "one pass leaves the record recovering, which the view gives as succeeded")
     } finally {
@@ -981,7 +1000,7 @@ describe("switching a group or a source to one of its servers", () => {
         body: JSON.stringify({ kind: "validation", reason: "failedSince", message: "That server failed after its test began." }),
       }), { times: 1 })
       await line(page, "EU").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await toast(page, "failed").waitFor()
       assert.equal((await toast(page, "failed").innerText()).replace(/\s+/g, " ").trim(), "Paris failed")
     } finally {
@@ -998,10 +1017,10 @@ describe("switching a group or a source to one of its servers", () => {
         body: JSON.stringify({ kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: 1 }),
       }), { times: 1 })
       await line(page, "EU").click()
-      await row(page, "Paris").click()
+      await pick(page, "Paris")
       await toast(page, "changed in another tab").waitFor()
-      for (const slot of ["EU", "Home"]) assert.match(await line(page, slot).innerText(), /Amsterdam/)
-      for (const slot of ["EU", "Home"]) assert.equal(await line(page, slot).locator("svg.lucide-chevron-down").count(), 1)
+      for (const slot of ["EU", "Home"]) assert.match(await says(page, slot).innerText(), /Amsterdam/)
+      for (const slot of ["EU", "Home"]) assert.equal(await line(page, slot).locator("svg.lucide-pin").count(), 1)
       await menu(page).waitFor({ state: "detached" })
       await painted(page)
       assert.equal(await menu(page).count(), 0, "a refusal opens no menu")

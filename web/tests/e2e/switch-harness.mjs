@@ -17,9 +17,31 @@ export function owners({ order = ["l-fra", "l-ams", "l-par"] } = {}) {
   daemon.set({ slots: new Map(slots.map((x) => [x.id, x])), groups: new Map([[AURORA, { ...aurora, order, firstChoice: order[0], usedBy: ["eu", "home"] }]]) })
 }
 
-export const line = (page, slot) => tile(page, slot).getByRole("button", { name: /^Server of / })
+/** The pin at the end of a box's server line: the line's one control, which opens its owner's servers. */
+export const line = (page, slot) => tile(page, slot).locator("[data-slot=switch-pin]")
+/** What a box's server line says beside its pin, named by its title, "Server of All Aurora: Amsterdam". */
+export const says = (page, slot) => tile(page, slot).locator("[data-slot=switch-line]")
+/** A box Switching to `server`, from a press of its owner's until its slot lands. */
+export const switching = (page, slot, server) => tile(page, slot).getByRole("status", { name: `Switching to ${server}`, exact: true })
 export const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
 export const row = (page, server) => menu(page).getByRole("option").filter({ hasText: server })
+/** The band atop the open menu, and its Pin 24 h while a server waits there. */
+export const band = (page) => menu(page).locator("[data-slot=switch-band]")
+export const pinIt = (page) => band(page).getByRole("button", { name: "Pin 24 h", exact: true })
+
+/** Picks `server` in the open menu as a reader does: a press of its row stages it in the band, and Pin 24 h there pins it. */
+export async function pick(page, server) {
+  await row(page, server).click()
+  await pinIt(page).click()
+}
+
+/** Picks the server `typed` finds by keys: Enter on its row stages it and puts the keys on Pin 24 h, and a fresh Enter pins it. */
+export async function pickByKeys(page, typed) {
+  await page.keyboard.type(typed)
+  await page.keyboard.press("Enter")
+  await pinIt(page).waitFor()
+  await page.keyboard.press("Enter")
+}
 export const presses = (server) => requests("POST", `api/groups/${AURORA}/preferred/${server}`)
 
 /** Holds the next press until the returned release lets it through. */

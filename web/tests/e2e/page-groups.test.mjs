@@ -43,24 +43,56 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. In use says via what a slot reaches a server, except on that source's or group's own tab", async () => {
+  test("17. In use names the slot and, muted, the pool it reaches a server through, except on that source's or group's own tab; its card names every route and its Exit, a single server's Single server", async () => {
     seedGroups()
+    /** Amsterdam's In use cell on `path`: its words, and its card's name when it has one. */
     const inUse = async (path, exit) => {
       if (exit) daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit })]]) })
       const { page, close } = await open(path)
       try {
         await row(page, "Amsterdam").getByText(/^EU/).waitFor()
-        return (await row(page, "Amsterdam").innerText()).match(/EU[^\n\t]*/)[0].trim()
+        const card = row(page, "Amsterdam").locator('[aria-label^="In use: "]').filter({ hasText: "EU" })
+        const shown = (await row(page, "Amsterdam").getByText(/^EU/).first().evaluate((el) => el.parentElement.textContent)).trim()
+        return [shown, (await card.count()) > 0 ? await card.getAttribute("aria-label") : null]
       } finally {
         await close()
       }
     }
-    assert.equal(await inUse("servers"), "EU via All Aurora", "All servers")
-    assert.equal(await inUse("groups/mine"), "EU via All Aurora", "another group's tab")
-    assert.equal(await inUse("sources/aurora"), "EU via All Aurora", "the source the group reaches it through")
-    assert.equal(await inUse("groups/all-aurora"), "EU", "the group's own tab")
-    assert.equal(await inUse("sources/aurora", { kind: "source", source: "aurora" }), "EU", "the source's own tab")
-    assert.equal(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), "EU via Aurora", "a group's tab, for a slot on a source")
+    assert.deepEqual(await inUse("servers"), ["EU · All Aurora", "In use: EU, All Aurora"], "All servers")
+    assert.deepEqual(await inUse("groups/mine"), ["EU · All Aurora", "In use: EU, All Aurora"], "another group's tab")
+    assert.deepEqual(await inUse("sources/aurora"), ["EU · All Aurora", "In use: EU, All Aurora"], "the source the group reaches it through")
+    assert.deepEqual(await inUse("groups/all-aurora"), ["EU", "In use: EU, All Aurora"], "the group's own tab names no pool, and its card still says the Exit")
+    assert.deepEqual(await inUse("sources/aurora", { kind: "source", source: "aurora" }), ["EU", "In use: EU, Aurora"], "the source's own tab")
+    assert.deepEqual(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), ["EU · Aurora", "In use: EU, Aurora"], "a group's tab, for a slot on a source")
+    assert.deepEqual(await inUse("servers", { kind: "server", server: "l-ams" }), ["EU", null], "a slot straight on the server says all there is, with no card")
+  })
+
+  test("17. at 1280 and 640 px, a long slot name wraps whole in In use, on a single server with no card and on a pool with a card that names it whole", async () => {
+    seedGroups()
+    const long = "West Wing Conference Room Television"
+    for (const width of [1280, 640]) {
+      daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: long, exit: { kind: "server", server: "l-ams" } })]]) })
+      let { page, close } = await open("servers", { width })
+      try {
+        const text = row(page, "Amsterdam").getByText(long, { exact: true })
+        await text.waitFor()
+        assert.equal(await text.evaluate((el) => el.scrollWidth <= el.clientWidth + 0.5), true, `at ${width} px the name is never cut`)
+        assert.equal(await row(page, "Amsterdam").locator('[aria-label^="In use: "]').filter({ hasText: long }).count(), 0, "it says all there is, so it needs no card")
+      } finally {
+        await close()
+      }
+      daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: long, exit: { kind: "group", group: "all-aurora" } })]]) });
+      ({ page, close } = await open("servers", { width }))
+      try {
+        const carries = row(page, "Amsterdam").locator('[aria-label^="In use: "]').filter({ hasText: long })
+        await carries.waitFor()
+        const lead = row(page, "Amsterdam").getByText(long, { exact: true })
+        assert.equal(await lead.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); const td = el.closest("td"); return range.getBoundingClientRect().right <= td.getBoundingClientRect().right - parseFloat(getComputedStyle(td).paddingRight) + 0.5 }), true, `at ${width} px the pool's slot name wraps, never cut`)
+        assert.equal(await carries.getAttribute("aria-label"), `In use: ${long}, All Aurora`, `at ${width} px its card names the slot whole, and its pool`)
+      } finally {
+        await close()
+      }
+    }
   })
 
   test("17. a group's Source filter offers every source, one with no server included", async () => {

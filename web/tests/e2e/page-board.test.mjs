@@ -557,17 +557,19 @@ describe("the board", () => {
     }
     let { page, close, line } = await shows(eu)
     try {
-      assert.equal((await line.innerText()).trim(), "No failover\n15 / 21 ms")
+      assert.equal((await line.innerText()).trim(), "15 / 21 ms", "the ping, then the stability bars in a pool's pin's seat")
+      assert.equal(await line.locator("[data-slot=bars]").count(), 1, "its stability")
       assert.equal(await line.locator("img, svg").count(), 0, "no second flag")
       assert.match(await page.getByRole("combobox", { name: "Exit of EU" }).innerText(), /Amsterdam/)
-      const [ping, row] = [await line.getByText("15 / 21 ms").boundingBox(), await line.boundingBox()]
-      assert.ok(Math.abs(ping.x + ping.width - row.x - row.width) < 1, "against the line's right edge")
+      const [ping, bars, row] = [await line.getByText("15 / 21 ms").boundingBox(), await line.locator("[data-slot=bars]").boundingBox(), await line.boundingBox()]
+      assert.ok(row.x + row.width - (bars.x + bars.width) < 2, "the stability bars against the line's right edge")
+      assert.ok(ping.x + ping.width <= bars.x + 0.5 && ping.x > row.x + row.width / 2, "the ping at the right, just before them")
     } finally {
       await close()
     }
     ({ close, line } = await shows({ ...eu, leavingBy: new Date(Date.now() + 600e3).toISOString() }))
     try {
-      assert.match((await line.innerText()).trim(), /^No failover\nSwitching by \S+/)
+      assert.match((await line.innerText()).trim(), /^Switching by \S+/)
     } finally {
       await close()
     }
@@ -819,7 +821,7 @@ describe("the board", () => {
       withUnifi("eu")
       daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), leavingBy: null, status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
       await page.reload()
-      const reason = tile(page, "EU").getByText("No server up", { exact: true })
+      const reason = tile(page, "EU").getByText("Offline", { exact: true })
       await reason.waitFor()
       assert.match(await reason.getAttribute("class"), /text-destructive/, "the reason is a status line, not muted words")
       assert.doesNotMatch(await dot(tile(page, "EU"), "Failed").getAttribute("class"), /bg-success/, "a failed slot never looks like it serves")
@@ -840,8 +842,14 @@ describe("the board", () => {
     await page.getByRole("combobox", { name: "Exit of EU" }).click()
     await page.getByRole("dialog").locator(`[data-value="${value}"]`).click()
   }
-  /** The tile's last line: what it shows, and in brackets the sentence a waiting line says to a screen reader and on its card. */
+  /** The tile's last line: what it shows, and in brackets the sentence a waiting line says to a screen reader and on its card. A
+   * pool's line is named by itself while it moves, and a waiting line's otherwise by its button. */
   const lineOf = async (box) => {
+    const moving = box.locator("[data-slot=slot-line] [role=status]:has([data-slot=switch-line])")
+    if ((await moving.count()) > 0) {
+      const shown = (await moving.locator("[data-slot=switch-line]").innerText()).replace(/\s+/g, " ").trim()
+      return `${shown ? `${shown} ` : ""}(${await moving.getAttribute("aria-label")})`
+    }
     const pending = box.locator("[data-slot=slot-line] [role=status] button")
     if ((await pending.count()) === 0) return (await box.innerText()).split("\n").at(-1)
     const shown = (await pending.innerText()).replace(/\s+/g, " ").trim()
@@ -1369,7 +1377,7 @@ describe("Dashboard", () => {
       withUnifi("eu")
       daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
       await page.reload()
-      const reason = eu.getByText("No server up", { exact: true })
+      const reason = eu.getByText("Offline", { exact: true })
       await reason.waitFor()
       assert.match(await reason.getAttribute("class"), /text-destructive/)
       assert.match(await dot(eu, "Failed").getAttribute("class"), /bg-destructive/, "the dot is as red as its words")

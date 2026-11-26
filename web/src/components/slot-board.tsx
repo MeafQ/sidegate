@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleXIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -13,18 +13,18 @@ import { useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UnifiCard } from "@/components/app-shell"
+import { ServerName } from "@/components/server"
 import { Spinner } from "@/components/ui/spinner"
 import { Tip } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotEdit, type SlotWay } from "@/lib/api"
 import { counted, ms } from "@/lib/format"
-import { rate } from "@/lib/health"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
 import type { ClientTrouble, Exit, ServerView, SlotInput, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, slotDefaultExit, slotLine, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, slotDefaultExit, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -246,10 +246,6 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
 /** A control's tap area on a phone, past its own edges: the icons of a tile's header. */
 const ICON_TARGET = "relative after:absolute max-sm:after:-inset-y-1.5 max-sm:after:-inset-x-1"
 
-/** The most rules the split button's hover card lists and the status row draws as individual dots. */
-const MOST_RULES = 6
-const MOST_DOTS = 8
-
 /** What a rule's traffic does now, after its Exit in the hover card: its server's ping, or what stands in its way. */
 function RuleNow({ route, servers }: { route: Route; servers: Map<ServerView["id"], ServerView> }) {
   const on = drawnServer(route)
@@ -261,33 +257,19 @@ function RuleNow({ route, servers }: { route: Route; servers: Map<ServerView["id
   }
 }
 
-const ROUTE_DOT_RATING = { good: "bg-success", unstable: "bg-warning", bad: "bg-destructive", none: "bg-muted-foreground/40" } as const
-
-function routeDotClass(route: Route, servers: Map<ServerView["id"], ServerView>): { colour: string; pulse: boolean } {
-  switch (route.status) {
-    case "failed": return { colour: "bg-destructive", pulse: false }
-    case "checking": return { colour: "bg-muted-foreground/40", pulse: true }
-    case "direct": case "block": return { colour: "bg-muted-foreground", pulse: route.pending }
-    case "serving": {
-      const on = drawnServer(route)
-      const server = on ? servers.get(on) : undefined
-      return { colour: server ? ROUTE_DOT_RATING[rate(server).rating] : "bg-success", pulse: route.pending }
-    }
-  }
+/** Where a split route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
+ * the Exit while no server is drawn, or Default offline. */
+function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
+  if (slot.status === "failed") return <Toned tone="bad" className="min-w-0 truncate">Default offline</Toned>
+  if (route.exit.kind === "direct") return <span className="flex min-w-0 items-center gap-1.5"><GlobeIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Direct</span></span>
+  if (route.exit.kind === "block") return <span className="flex min-w-0 items-center gap-1.5"><BanIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Block</span></span>
+  const on = drawnServer(route)
+  if (on && servers.has(on)) return <span className="flex min-w-0"><ServerName id={on} servers={servers} sources={view.sources} withProvider={false} /></span>
+  return <Quiet className="min-w-0 truncate">{exitWords(route.exit, view.groups, view.sources, servers)}</Quiet>
 }
 
-/** Visual indicator for one route in a split-routed tile's Row 3 strip: Ban for Block, Globe for Direct, a red ✕ for an offline
- * exit, status dot for other proxy exits. */
-function RouteGlyph({ route, servers }: { route: Route; servers: Map<ServerView["id"], ServerView> }) {
-  if (route.status === "failed") return <CircleXIcon className="text-destructive size-3 shrink-0" aria-hidden />
-  if (route.status === "block") return <BanIcon className={cn("text-muted-foreground size-3 shrink-0", route.pending && "motion-safe:animate-pulse")} aria-hidden />
-  if (route.status === "direct") return <GlobeIcon className={cn("text-muted-foreground size-3 shrink-0", route.pending && "motion-safe:animate-pulse")} aria-hidden />
-  const d = routeDotClass(route, servers)
-  return <span className={cn("size-2 shrink-0 rounded-full", d.colour, d.pulse && "motion-safe:animate-pulse")} aria-hidden />
-}
-
-/** Row 3 on a split-routed tile: VPN Client troubles first, otherwise compact route-type glyph strip with live rules hover card,
- * concise text only on trouble or activity, and link opening the split route's page. */
+/** Row 3 on a split-routed tile: VPN Client troubles first; otherwise where Everything else goes, and at the end how many rules,
+ * how many are offline, or Switching or Checking, with the rules in its hover card and the way to the split route's page. */
 function SplitState({ slot, view, servers, list, out, rename }: {
   slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void
 }) {
@@ -302,54 +284,41 @@ function SplitState({ slot, view, servers, list, out, rename }: {
   }
   const routes = routesOf(slot, view.splitRoutes)
   const defRoute = routes[0]
-  const ruleRoutes = routes.slice(1)
-  const failedRules = ruleRoutes.filter((r) => r.status === "failed").length
-  const defaultFailed = slot.status === "failed"
-  const bad = routes.filter((r) => {
-    const on = drawnServer(r)
-    const server = on && servers.get(on)
-    return r.status === "serving" && server ? rate(server).rating === "bad" : false
-  }).length
-  const pending = routes.some((r) => r.pending)
-  const checking = routes.some((r) => r.status === "checking")
-  const extra = Math.max(0, ruleRoutes.length - MOST_DOTS)
-  const shownRules = ruleRoutes.slice(0, MOST_DOTS)
-  const note = defaultFailed && failedRules === ruleRoutes.length ? <Toned tone="bad" className="truncate">All exits offline</Toned>
-    : failedRules > 0 && defaultFailed ? <Toned tone="bad" className="truncate">{counted(failedRules + 1, "exit")} offline</Toned>
-    : failedRules > 0 ? <Toned tone="bad" className="truncate">{counted(failedRules, "rule")} offline</Toned>
-    : defaultFailed ? <Toned tone="bad" className="truncate">Default offline</Toned>
-    : bad > 0 ? <Toned tone="bad" className="truncate">{bad} failing</Toned>
-    : pending ? <Quiet className="truncate">Switching…</Quiet>
-    : checking ? <Quiet className="truncate">Checking…</Quiet>
-    : null
+  const note = splitNote(routes)
+  const offline = routes.slice(1).filter((r) => r.status === "failed").length
   const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
   const lines = () => [
-    ...slot.rules.slice(0, MOST_RULES).map((rule) => {
-      const [listLabel, exitLabel] = [listName(rule.list, view.ruleLists), exitWords(rule.exit, view.groups, view.sources, servers)]
-      return {
-        words: `${listLabel} → ${exitLabel}`,
-        drawn: <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1">{listLabel}<Quiet> → </Quiet>{exitLabel}</span><RuleNow route={ruleRoute(slot, rule)} servers={servers} /></span>,
-      }
-    }),
-    ...(slot.rules.length > MOST_RULES ? [{ words: `+ ${slot.rules.length - MOST_RULES} more`, drawn: <Quiet>+ {slot.rules.length - MOST_RULES} more</Quiet> }] : []),
+    ...(offline > 0 ? [{ words: `${offline} of ${counted(slot.rules.length, "rule")} offline`, drawn: <Toned tone="bad">{offline} of {counted(slot.rules.length, "rule")} offline</Toned> }] : []),
+    /* Every rule, in a list that scrolls past its height, so none is left out of the card however many there are. */
+    ...(slot.rules.length > 0 ? [{
+      words: slot.rules.map((rule) => `${listName(rule.list, view.ruleLists)} → ${exitWords(rule.exit, view.groups, view.sources, servers)}`).join(". "),
+      drawn: (
+        <span data-slot="split-rules" className="-mr-2 flex max-h-60 flex-col gap-1 overflow-y-auto overscroll-contain pr-2">
+          {slot.rules.map((rule) => (
+            <span key={rule.id} className="flex items-baseline gap-3">
+              <span className="min-w-0 flex-1">{listName(rule.list, view.ruleLists)}<Quiet> → </Quiet>{exitWords(rule.exit, view.groups, view.sources, servers)}</span>
+              <RuleNow route={ruleRoute(slot, rule)} servers={servers} />
+            </span>
+          ))}
+        </span>
+      ),
+    }] : []),
     {
       words: `Everything else → ${defExitWords}`,
       drawn: <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1"><Quiet>Everything else → </Quiet>{defExitWords}</span><RuleNow route={defRoute} servers={servers} /></span>,
     },
   ]
+  const words = splitNoteWords(note)
   return (
     <Tip lines={lines}>
       <Link to={splitRouteAt(splitId)} state={{ inApp: true }} data-slot="split-state"
-        aria-label={`Routing status for ${slot.name}`}
+        aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Default offline" : defExitWords}, ${words}`}
         className="hover:bg-muted/50 focus-visible:ring-ring/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none focus-visible:ring-2">
-        <span className="flex shrink-0 items-center gap-1" aria-hidden>
-          {shownRules.map((r, i) => <RouteGlyph key={slot.rules[i]?.id ?? i} route={r} servers={servers} />)}
-          {extra > 0 && <Quiet className="text-[11px] tabular-nums">+{extra}</Quiet>}
-          {shownRules.length > 0 && <span className="bg-border mx-0.5 h-2.5 w-px" />}
-          <RouteGlyph route={defRoute} servers={servers} />
+        <span className="flex min-w-0 flex-1">
+          <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
         </span>
-        {note && <span className="ml-auto min-w-0 truncate text-right">{note}</span>}
-        <ChevronRightIcon className={cn("text-muted-foreground size-3.5 shrink-0", !note && "ml-auto")} aria-hidden />
+        {note.kind === "offline" ? <Toned tone="bad" className="shrink-0">{words}</Toned> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
+        <ChevronRightIcon className="text-muted-foreground -ml-1 size-3.5 shrink-0" aria-hidden />
       </Link>
     </Tip>
   )
@@ -389,7 +358,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
  * one says in Trouble words what keeps it, which only UniFi can end. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="min-h-28 min-w-0 gap-2 border-dashed p-3 ring-0" role="group" aria-label={name}>
+    <Card size="sm" className="min-h-28 min-w-0 gap-2 border border-dashed p-3 ring-0" role="group" aria-label={name}>
       <div className="flex h-6 items-center gap-2">
         <span className="bg-muted-foreground/40 size-2 shrink-0 rounded-full" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>

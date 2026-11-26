@@ -39,10 +39,10 @@ export function boardBoxes(slots: readonly SlotView[], clients: VpnClients): Boa
 const DOWN_WORDS = {
   unselected: "No server selected",
   deleting: "Deleting",
-  noUsableServer: "No available server",
+  noUsableServer: "No servers",
   serverMissing: "Server missing",
   serverRefused: "Server unsupported",
-  confirmedDead: "No server up",
+  confirmedDead: "Offline",
   plumbingUnavailable: "Tunnel down",
   /* A switch off Direct or Block names it: the slot is back on the VPN and a server isn't ready yet. */
   noExit: "Connecting…",
@@ -66,10 +66,8 @@ export const routesOf = (slot: SlotView, splitRoutes?: readonly Pick<SplitRouteV
 /** A rule as its slot's PUT sends it. */
 export const toRuleInput = ({ id, list, exit }: Pick<SlotRuleView, "list" | "exit"> & { id?: SlotRuleView["id"] | null }): SlotRuleInput => ({ ...(id && { id }), list, exit })
 
-export function failedReason(route: Pick<Route, "downReason" | "exit">): string {
-  if (route.downReason === "confirmedDead" && route.exit.kind === "server") return "Server offline"
-  return route.downReason ? DOWN_WORDS[route.downReason] : "No available server"
-}
+/** What a failed route says: its reason's words, and Offline while the daemon names none. */
+export const failedReason = (route: Pick<Route, "downReason">): string => (route.downReason ? DOWN_WORDS[route.downReason] : DOWN_WORDS.confirmedDead)
 
 /** A slot's default route's status, as its dot begins. */
 export const dotWords = (slot: Pick<SlotView, "status">): string => STATUS_WORDS[slot.status]
@@ -111,7 +109,7 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
 }
 
 /** One route's line, the first of these that holds: an Exit pick out; a press of its owner's out or the daemon switching; checking
- * servers; a failed route whose Exit has no servers; the route's own failure; then the server it is on, Pending while the server
+ * servers; a failed route whose Exit has no servers; a failed route whose Exit has servers and none of them up; the route's own failure; then the server it is on, Pending while the server
  * list is read, the failed mark once that read failed, and the dash where nothing names one. A write out comes before every
  * settled state, so its Pending is never hidden. */
 export type RouteLine =
@@ -119,6 +117,7 @@ export type RouteLine =
   | { kind: "switching"; switching: Switching }
   | { kind: "checking" }
   | { kind: "ownerEmpty"; exit: OwnerExit }
+  | { kind: "ownerOffline"; exit: OwnerExit }
   | { kind: "failed"; reason: string }
   | { kind: "readingServer" }
   | { kind: "serverUnread"; server: LineageId }
@@ -140,7 +139,8 @@ export type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind:
 
 /** What a route's line reads beside the route: whether an Exit pick of it is out, the server a press of its owner is out for from
  * any of its lines, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
- * last over what it shows included), and the troubles of the source, group or All servers its Exit is. A slot's line reads UniFi's
+ * last over what it shows included), the troubles of the source, group or All servers its Exit is, and how many servers that owner
+ * resolves to, null when its Exit is no owner the view has. A slot's line reads UniFi's
  * own trouble too, and whether a tunnel with no handshake yet is new enough to still be connecting. */
 export type RouteFacts = {
   picking: boolean
@@ -150,6 +150,7 @@ export type RouteFacts = {
   servers: Map<ServerView["id"], ServerView>
   list: "waiting" | "failed" | "read"
   ownerTroubles: readonly Trouble[] | null
+  ownerServers: number | null
 }
 export type LineFacts = RouteFacts & { unifiTrouble: UnifiTrouble | null; connecting?: boolean }
 
@@ -172,10 +173,13 @@ export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
   const client = clientLine(slot, f.unifiTrouble)
   if (client) return client
   switch (line.kind) {
-    case "switching": case "checking": case "ownerEmpty": case "failed": return line
+    case "switching": case "checking": case "ownerEmpty": case "ownerOffline": case "failed": return line
     case "readingServer": case "serverUnread": case "unplaced": case "on": return unestablished(slot) ? { kind: f.connecting ? "connecting" : "notConnected" } : line
   }
 }
+
+/** The reasons a pool with servers is down because every one of them is: Offline, with how many are online. */
+const POOL_DOWN: ReadonlySet<DownReason | null> = new Set([null, "confirmedDead", "noUsableServer"])
 
 export function routeLine(route: Route, f: RouteFacts): RouteLine {
   if (f.picking) return { kind: "picking" }
@@ -184,7 +188,11 @@ export function routeLine(route: Route, f: RouteFacts): RouteLine {
   if (route.status === "checking") return { kind: "checking" }
   if (route.status === "failed") {
     const { exit } = route
-    if (isOwner(exit) && f.ownerTroubles && noServers(f.ownerTroubles)) return { kind: "ownerEmpty", exit }
+    if (isOwner(exit)) {
+      /* The daemon says noUsableServer of an empty pool and of a full one whose servers all failed: the pool's members tell them apart. */
+      if (f.ownerServers === null ? f.ownerTroubles !== null && noServers(f.ownerTroubles) : f.ownerServers === 0) return { kind: "ownerEmpty", exit }
+      if (f.ownerServers !== null && POOL_DOWN.has(route.downReason)) return { kind: "ownerOffline", exit }
+    }
     return { kind: "failed", reason: failedReason(route) }
   }
   const drawn = drawnServer(route)
@@ -285,7 +293,12 @@ export const isOwner = (exit: Exit): exit is OwnerExit => exit.kind === "group" 
 
 /** An owner as a press reads it: its servers in the daemon's order, and the server picked by hand and its end while the pick holds on
  * a route of it. */
-export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "order" | "preferred"> }
+export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "order" | "preferred" | "resolved"> }
+
+/** How many of an owner's servers are online, rated good, of how many it resolves to. */
+export function poolOnline(owner: Pick<Owner["view"], "resolved">, servers: ReadonlyMap<LineageId, ServerView>): { online: number; of: number } {
+  return { online: owner.resolved.filter((id) => { const s = servers.get(id); return s !== undefined && rate(s).rating === "good" }).length, of: owner.resolved.length }
+}
 
 /** The owner a route's Exit names, or null for a server, split route, Direct, Block, or an owner gone from the view. */
 export function ownerOf(exit: Exit, { groups, sources, builtIns }: { groups: readonly GroupView[]; sources: readonly SourceView[]; builtIns: readonly BuiltInExitView[] }): Owner | null {
@@ -353,4 +366,102 @@ export type SwitchRow = "open" | "kept" | "waiting"
 export function switchRow(server: LineageId, { inUse, clearing }: { inUse: ReadonlySet<LineageId>; clearing: boolean }): SwitchRow {
   if (inUse.has(server)) return "kept"
   return clearing ? "waiting" : "open"
+}
+
+/** What the band atop the menu of an owner's servers says, the first of these that holds: a server picked in the menu and waiting
+ * for Pin, over the pin that holds or over Auto; the pin that holds; Auto on the server the routes are drawn on; Auto while the
+ * routes are checked; the pool with no servers; or the pool offline, with how many of its servers are online. */
+export type SwitchBand =
+  | { kind: "stagedPinned"; pick: Preferred; candidate: LineageId }
+  | { kind: "stagedAuto"; candidate: LineageId }
+  | { kind: "pinned"; pick: Preferred }
+  | { kind: "auto"; serving: LineageId }
+  | { kind: "checking" }
+  | { kind: "empty" }
+  | { kind: "offline"; online: number; of: number }
+
+export function switchBand({ pick, staged, serving, checking, online, of }: {
+  pick: Preferred | null; staged: LineageId | null; serving: LineageId | null; checking: boolean; online: number; of: number
+}): SwitchBand {
+  if (staged !== null) return pick ? { kind: "stagedPinned", pick, candidate: staged } : { kind: "stagedAuto", candidate: staged }
+  if (pick) return { kind: "pinned", pick }
+  if (serving !== null) return { kind: "auto", serving }
+  if (checking) return { kind: "checking" }
+  return of === 0 ? { kind: "empty" } : { kind: "offline", online, of }
+}
+
+/** What stands beside a split route rule's Exit, in one segment on its line: nothing, for Direct, Block, an idle route or a changed
+ * rule; an owner with no servers, whose page fixes it; a pool with servers and none up, read-only; the live pool, which opens its servers unless the page holds changes
+ * (`locked`); or the live single server, read-only. */
+export type ExitSegment =
+  | { kind: "none" }
+  | { kind: "noServers"; exit: OwnerExit }
+  | { kind: "offline" }
+  | { kind: "pool"; line: Extract<RouteLine, { kind: "on" | "switching" | "failed" }>; locked: boolean }
+  | { kind: "poolChecking" }
+  | { kind: "server"; line: Extract<RouteLine, { kind: "on" | "failed" }> }
+
+/** The segment for a rule's Exit, from whether that Exit is an owner with no servers and its route's live line, null while no slot
+ * carries the route as the page shows it. */
+export function exitSegment(exit: Exit | null, { empty, line, locked }: { empty: boolean; line: RouteLine | null; locked: boolean }): ExitSegment {
+  if (exit === null) return { kind: "none" }
+  if (isOwner(exit) && (empty || line?.kind === "ownerEmpty")) return { kind: "noServers", exit }
+  if (line === null) return { kind: "none" }
+  if (isOwner(exit) && line.kind === "ownerOffline") return { kind: "offline" }
+  if (isOwner(exit)) {
+    switch (line.kind) {
+      case "on": case "switching": case "failed": return { kind: "pool", line, locked }
+      case "picking": case "checking": case "readingServer": return { kind: "poolChecking" }
+      default: return { kind: "none" }
+    }
+  }
+  if (exit.kind === "server" && (line.kind === "on" || line.kind === "failed")) return { kind: "server", line }
+  return { kind: "none" }
+}
+
+/** What a split-routed tile says at its line's end, beside the way to its page: how many rules are offline; Switching or Checking
+ * while any route moves or is checked; or, healthy, how many rules it has. The default's state is the line's start. */
+export type SplitNote = { kind: "offline"; count: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
+
+export function splitNote(routes: readonly Route[]): SplitNote {
+  const rules = routes.slice(1)
+  const offline = rules.filter((r) => r.status === "failed").length
+  if (offline > 0) return { kind: "offline", count: offline }
+  if (routes.some((r) => r.pending)) return { kind: "switching" }
+  if (routes.some((r) => r.status === "checking")) return { kind: "checking" }
+  return { kind: "rules", count: rules.length }
+}
+
+export const splitNoteWords = (note: SplitNote): string => {
+  switch (note.kind) {
+    case "offline": return `${note.count} offline`
+    case "switching": return "Switching…"
+    case "checking": return "Checking…"
+    case "rules": return counted(note.count, "rule")
+  }
+}
+
+/** What a route straight on one server says its Exit is in the Servers table: never Direct, which is the Exit to the WAN. */
+export const SINGLE_SERVER = "Single server"
+
+/** One route a server carries: its slot's name, its rule's list when it is a rule, the pool it goes through when that says more
+ * than the server, and its Exit in words, null when the route is straight on the server. */
+export type Carry = { readonly slot: string; readonly rule: string | null; readonly via: string | null; readonly exit: string | null }
+
+/** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
+export const carryExit = ({ exit }: Pick<Carry, "exit">): string => exit ?? SINGLE_SERVER
+
+/** A carry by name: its slot's, and a rule's list after it. */
+export const carryName = ({ slot, rule }: Pick<Carry, "slot" | "rule">): string => (rule ? `${slot} (${rule})` : slot)
+
+/** The Servers table's In use cell: the slots in ink, one muted qualifier, a rule's list or else the pool, or how many more routes
+ * past the two slots it names, and whether it says all there is: every route a slot's default straight on this server, each slot
+ * named. Whatever it leaves out, its card says. */
+export function carryCell(carries: readonly Carry[]): { lead: string; qualifier: string | null; more: number; complete: boolean } | null {
+  if (carries.length === 0) return null
+  const plain = carries.every((c) => c.rule === null && c.exit === null)
+  if (carries.length === 1) return { lead: carries[0].slot, qualifier: carries[0].rule ?? carries[0].via, more: 0, complete: plain }
+  const names = [...new Set(carries.map((c) => c.slot))].slice(0, 2)
+  const more = carries.length - names.length
+  return { lead: names.join(", "), qualifier: null, more, complete: plain && more === 0 }
 }
