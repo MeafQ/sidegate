@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
-	"math"
 	"slices"
 	"time"
 
@@ -33,7 +32,7 @@ type policyMemory struct {
 	Streaks    map[domain.LineageID]int // Comparison rounds each rival has won in a row. A move starts them all over.
 	CompareAt  time.Time                // The next comparison round. Zero until this process first serves the owner.
 	ComparedAt time.Time                // When the last one began, or else when this process first served the owner, which a climb's rounds count from.
-	// The server the owner picked by hand: a press's move until its evaluate, then its boost while the
+	// The server the owner picked by hand: a press's move until its evaluate, then its hold while the
 	// owner serves it. The press commits the move with its answer before any evaluate runs, so a crash in
 	// between still moves.
 	Hand handPick
@@ -168,7 +167,8 @@ func decide(now time.Time, who domain.Owner, allowed pool, memory policyMemory, 
 // nothing of UDP, so a UDP check stays unread: a pick whose UDP stands broken begins that confirmation
 // as it moves, while the WAN is proven, or else once it is, as any move onto it does. A pick its group
 // or source no longer holds on that revision moves nothing, and drops a preference for any server but
-// the one in use.
+// the one in use. A pick that stands starts every rival's streak over, on the server in use too, so no
+// round its hold began after counts toward a move once the hold is cleared.
 func (e *evaluation) picked(pick domain.ServerRef) decision {
 	e.memory.ReadThrough = e.ev.heard
 	if l, ok := e.pool.member(pick.Lineage); !ok || l.Ref != pick {
@@ -176,6 +176,7 @@ func (e *evaluation) picked(pick domain.ServerRef) decision {
 		return decide(e.now, e.who, e.pool, e.memory, e.ev, e.t)
 	}
 	e.memory.Hand = e.memory.Hand.step(e.now, settledOn{domain.Serving(pick)})
+	e.memory.Streaks = nil
 	d := decision{Memory: e.memory}
 	if e.memory.Selection != domain.Serving(pick) {
 		d = e.propose(domain.Serving(pick), domain.PreferredMove, nil)
@@ -408,10 +409,10 @@ func (e *evaluation) climbs(current domain.ServerRef) bool {
 }
 
 // outpaces says rival's price is so far below the current server's that its record already speaks for it,
-// so it has to show less. A server the owner picked by hand is climbed off only as it always was, while
-// its boost lasts, and one kept out is climbed to by nobody.
+// so it has to show less. Nothing climbs off a server the owner's pick holds, and nobody climbs to one
+// kept out.
 func (e *evaluation) outpaces(rival, current domain.LineageID) bool {
-	if p := e.memory.Hand.boosted(e.now); rival == current || p != nil && p.Server == current || e.now.Before(e.memory.KeepOut[rival]) {
+	if rival == current || e.memory.Hand.holds(current, e.now) || e.now.Before(e.memory.KeepOut[rival]) {
 		return false
 	}
 	site, records := e.orderSite(), e.ev.book.records
@@ -515,11 +516,13 @@ func (e *evaluation) compared(c campaign) decision {
 }
 
 // wins says a rival beat the current server in a comparison. Each Ping counts times its server's factor,
-// so a rival with a worse record must be that much faster, and a failed or recovering rival can't win. A
-// preferred current server counts what is left of its boost off its own, so a rival needs less to win as
-// the boost fades, unless the rival beats it on the severe line, which reads the raw results. Failure
-// and broken UDP read raw values too.
+// so a rival with a worse record must be that much faster, and a failed or recovering rival can't win. No
+// rival wins against a current server the owner's pick holds, however much faster, so its rounds only
+// keep the records fresh; failure and broken UDP move off it on their own paths.
 func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
+	if e.memory.Hand.holds(incumbent.Server.Lineage, e.now) {
+		return false
+	}
 	l, allowed := e.pool.member(rival.Server.Lineage)
 	if !allowed || l.Ref != rival.Server || !e.ready(l) || rival.Verdict != domain.Succeeded || incumbent.Ping == nil || rival.Ping == nil {
 		return false
@@ -527,11 +530,6 @@ func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
 	records := e.ev.book.records
 	mine := time.Duration(float64(*incumbent.Ping) * factor(records[incumbent.Server.Lineage], e.now))
 	theirs := time.Duration(float64(*rival.Ping) * factor(records[rival.Server.Lineage], e.now))
-	if p := e.memory.Hand.boosted(e.now); p != nil && p.Server == incumbent.Server.Lineage {
-		if severe, _ := severelyBeats(incumbent, rival); !severe {
-			mine -= time.Duration(p.left(e.now) * float64(time.Millisecond))
-		}
-	}
 	return beatsByGain(mine, theirs)
 }
 
@@ -1087,43 +1085,14 @@ func (e *evaluation) preferred(a, b domain.Signal) bool {
 	return rank(a) < rank(b)
 }
 
-// ranked is pool in the group's order, from the records, with this owner's keep-outs last and its
-// preference boosted.
+// ranked is pool in the group's order, from the records, with this owner's keep-outs last and the server
+// its pick holds first of its class.
 func (e *evaluation) ranked(pool []domain.Lineage) []domain.Lineage {
-	return order(pool, e.ev.book.records, e.memory.KeepOut, e.memory.Hand.boosted(e.now), e.orderSite(), e.now)
-}
-
-// gap is the boost a press on pick starts: how far its price stands above the best member's, read at raw
-// prices with the pick's keep-out released, since the press releases it. The best is the first member in
-// that order with a price that ready admits, the pick included. A pick with no price, or none that
-// qualifies, has no gap.
-func (e *evaluation) gap(pick domain.LineageID) float64 {
-	site, records := e.orderSite(), e.ev.book.records
-	mine, ok := price(records[pick], site, e.now)
-	if !ok {
-		return 0
+	var held domain.LineageID
+	if p := e.memory.Hand.holding(e.now); p != nil {
+		held = p.Server
 	}
-	keepOut := maps.Clone(e.memory.KeepOut)
-	delete(keepOut, pick)
-	for _, l := range order(e.pool.members, records, keepOut, nil, site, e.now) {
-		if best, priced := price(records[l.ID], site, e.now); priced && e.ready(l) {
-			return boostTo(mine, best)
-		}
-	}
-	return 0
-}
-
-// boostTo is the least boost that brings price down to best's as order subtracts it, so a fresh
-// preference ties for first however the subtraction rounds.
-func boostTo(price, best float64) float64 {
-	if price <= best {
-		return 0
-	}
-	size := price - best
-	for price-size > best {
-		size = math.Nextafter(size, math.Inf(1))
-	}
-	return size
+	return order(pool, e.ev.book.records, e.memory.KeepOut, held, e.orderSite(), e.now)
 }
 
 // active lists server's probe results, oldest first. Unknown results say nothing

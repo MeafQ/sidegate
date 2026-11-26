@@ -9,7 +9,7 @@ import (
 )
 
 // PreferServer is a press on one server of a group, a source or All servers whose Test passed: the owner's routes move
-// to it, and it keeps a boost that fades over a day. Signal is that Test's pass.
+// to it, and it holds that server against routine improvement for a day. Signal is that Test's pass.
 type PreferServer struct {
 	Request domain.RequestID
 	Owner   domain.Owner
@@ -80,7 +80,7 @@ func (c *controller) exitOf(o domain.Owner) (domain.Exit, error) {
 // began before the owner's last word landed is stale: the later press or Clear stands. The Test's pass
 // is in the picked record the receipt commits, and the book hears it once the commit lands, so it counts
 // once whether this or the signal loop's frame of it comes first. A press on the server already
-// preferred keeps its deadline, and one on another replaces the preference with its own gap.
+// held keeps its deadline, and one on another, the best or unpriced ones too, starts its own day.
 func (cmd PreferServer) perform(c *controller, s *stage) error {
 	exit, err := c.exitOf(cmd.Owner)
 	if err != nil {
@@ -111,11 +111,7 @@ func (cmd PreferServer) perform(c *controller, s *stage) error {
 	}
 	wanDownAt := c.evidence.wan.LastDown
 	picked := c.evidence.book.heardBy(sig, wanDownAt)
-	gap := func() float64 {
-		e := evaluation{now: s.now, who: cmd.Owner, pool: pool, memory: m, ev: c.evidence.withRecord(id, picked), t: c.timings}
-		return e.gap(id)
-	}
-	m.Hand, m.Backoff = m.Hand.step(s.now, pressed{move: l.Ref, began: sig.Stamp.At, gap: gap}), m.Backoff.waived()
+	m.Hand, m.Backoff = m.Hand.step(s.now, pressed{move: l.Ref, began: sig.Stamp.At}), m.Backoff.waived()
 	c.stageOwner(s, cmd.Owner, m)
 	records := map[domain.LineageID]record{id: picked}
 	s.tx.Records = records

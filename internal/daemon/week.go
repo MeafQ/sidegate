@@ -231,7 +231,7 @@ func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.T
 	if len(f.Order) > 0 {
 		f.FirstChoice = &f.Order[0]
 	}
-	if p := e.memory.Hand.boosted(now); p != nil && c.shownOn(o, p.Server, slots) {
+	if p := e.memory.Hand.holding(now); p != nil && c.shownOn(o, p.Server, slots) {
 		f.Preferred = &PreferredDTO{Server: p.Server, EndsAt: p.endsAt()}
 	}
 	return f

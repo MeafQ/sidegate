@@ -502,14 +502,19 @@ func TestAnOwnersPickLoadsInEachShapeAReleaseWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	held := `{"server":"a","at":"2026-11-04T12:00:00Z"}`
+	// A release that faded a boost wrote its size beside the hold's start, which began the same day.
 	boosted := `{"server":"a","at":"2026-11-04T12:00:00Z","size":12.5}`
 	for _, c := range []struct {
 		name, fields, state string
-		boost               *preference
+		hold                *preference
+		stores              string // How "preferred" is stored again, when not as it was read.
 	}{
-		{"a held boost", `"preferred":` + boosted, "held", &preference{Server: "a", boost: boost{At: t0, Size: 12.5}}},
-		{"a move with its boost", `"preferred":` + boosted + `,"pick":` + string(a), "queued", &preference{Server: "a", boost: boost{At: t0, Size: 12.5}}},
-		{"a move with no boost", `"pick":` + string(a), "queued", nil},
+		{"a held hold", `"preferred":` + held, "held", &preference{Server: "a", hold: hold{At: t0}}, ""},
+		{"a move with its hold", `"preferred":` + held + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, ""},
+		{"a move with no hold", `"pick":` + string(a), "queued", nil, ""},
+		{"a held boost", `"preferred":` + boosted, "held", &preference{Server: "a", hold: hold{At: t0}}, held},
+		{"a move with its boost", `"preferred":` + boosted + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, held},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			row := `{"selection":{"server":` + string(a) + `},"lastServed":` + string(a) + `,"leaveBy":"0001-01-01T00:00:00Z",` + c.fields + `}`
@@ -523,8 +528,8 @@ func TestAnOwnersPickLoadsInEachShapeAReleaseWrote(t *testing.T) {
 			if move, queued := m.Hand.queued(); queued && move != ref("a") {
 				t.Errorf("loads the move %+v, want a", move)
 			}
-			if got := storedBoost(m.Hand); (got == nil) != (c.boost == nil) || got != nil && (got.Server != c.boost.Server || !got.same(c.boost.boost)) {
-				t.Errorf("loads the boost %+v, want %+v", got, c.boost)
+			if got := storedHold(m.Hand); (got == nil) != (c.hold == nil) || got != nil && (got.Server != c.hold.Server || !got.At.Equal(c.hold.At)) {
+				t.Errorf("loads the hold %+v, want %+v", got, c.hold)
 			}
 			body, err := encodeMemory(m)
 			if err != nil {
@@ -536,6 +541,9 @@ func TestAnOwnersPickLoadsInEachShapeAReleaseWrote(t *testing.T) {
 			}
 			if err := json.Unmarshal([]byte(row), &want); err != nil {
 				t.Fatal(err)
+			}
+			if c.stores != "" {
+				want["preferred"] = json.RawMessage(c.stores)
 			}
 			for _, key := range []string{"pick", "preferred"} {
 				if !bytes.Equal(stored[key], want[key]) {

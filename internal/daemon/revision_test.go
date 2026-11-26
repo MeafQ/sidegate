@@ -74,7 +74,7 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			return ClearPreference{Owner: domain.GroupOwner(sourceGroup("good")), Server: "a", EndsAt: r.clock}
 		}},
 		{name: "a clear", command: func() Command {
-			p := storedBoost(r.memory("eu").Hand)
+			p := storedHold(r.memory("eu").Hand)
 			return ClearPreference{Owner: domain.GroupOwner(sourceGroup("good")), Server: p.Server, EndsAt: p.endsAt()}
 		}},
 		{name: "a new group", command: func() Command {

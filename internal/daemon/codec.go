@@ -637,10 +637,11 @@ type memoryWire struct {
 	Pick       *refWire                       `json:"pick,omitempty"`
 }
 
+// preferenceWire is a pick's hold: its server and when its day began. Rows written while a pick was a
+// fading boost carry a "size" beside these, which loads as nothing: their day began at the same at.
 type preferenceWire struct {
 	Server domain.LineageID `json:"server"`
 	At     time.Time        `json:"at"`
-	Size   float64          `json:"size"`
 }
 
 type moveWire struct {
@@ -686,38 +687,38 @@ func decodeMemory(data []byte) (policyMemory, error) {
 	return m, nil
 }
 
-// handToWire stores a queued pick as its move, with its boost beside it when it has one, and a held one as
-// its boost alone.
+// handToWire stores a queued pick as its move, with its hold beside it when it has one, and a held one as
+// its hold alone.
 func handToWire(h handPick) (*preferenceWire, *refWire) {
 	switch at := h.at.(type) {
 	case queuedPick:
-		var boost *preferenceWire
-		if at.boost.Size > 0 {
-			boost = &preferenceWire{at.move.Lineage, at.boost.At, at.boost.Size}
+		var held *preferenceWire
+		if !at.hold.At.IsZero() {
+			held = &preferenceWire{at.move.Lineage, at.hold.At}
 		}
-		return boost, new(refToWire(at.move))
+		return held, new(refToWire(at.move))
 	case heldPick:
-		return &preferenceWire{at.server, at.boost.At, at.boost.Size}, nil
+		return &preferenceWire{at.server, at.hold.At}, nil
 	}
 	return nil, nil
 }
 
-// handFromWire reads back what handToWire stores. A move with a boost on another lineage is a shape no
-// release wrote: it loads as the move with no boost, since a row refused stops the daemon at boot.
-func handFromWire(boosted *preferenceWire, move *refWire) (handPick, error) {
+// handFromWire reads back what handToWire stores. A move with a hold on another lineage is a shape no
+// release wrote: it loads as the move with no hold, since a row refused stops the daemon at boot.
+func handFromWire(held *preferenceWire, move *refWire) (handPick, error) {
 	if move == nil {
-		if boosted == nil {
+		if held == nil {
 			return handPick{}, nil
 		}
-		return handPick{at: heldPick{server: boosted.Server, boost: boost{At: boosted.At, Size: boosted.Size}}}, nil
+		return handPick{at: heldPick{server: held.Server, hold: hold{At: held.At}}}, nil
 	}
 	ref, err := refFromWire(*move)
 	if err != nil {
 		return handPick{}, err
 	}
 	q := queuedPick{move: ref}
-	if boosted != nil && boosted.Server == ref.Lineage {
-		q.boost = boost{At: boosted.At, Size: boosted.Size}
+	if held != nil && held.Server == ref.Lineage {
+		q.hold = hold{At: held.At}
 	}
 	return handPick{at: q}, nil
 }

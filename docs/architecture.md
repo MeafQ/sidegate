@@ -44,7 +44,7 @@ Server switches are hitless: add new outbound → switch balancer override → r
 | `cmd/sidegated` | CLI entry points: `serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall` |
 | `internal/domain` | Validated domain types (servers, groups, sources, slots, split routes, rule lists, selections) |
 | `internal/catalogue` | Subscription fetching (HTTPS-only with SSRF guards), feed parsing, and server lineage matching across renames |
-| `internal/rulelist` | Manual and remote rule list parsing (plain/Xray, Clash YAML, Surge, sing-box JSON, AdGuard, hosts), SSRF-safe synchronous fetch-before-save, caching, and canonical rule compilation |
+| `internal/rulelist` | Manual and remote rule list parsing (plain/Xray, Clash YAML, Surge, sing-box JSON, AdGuard, hosts; remote compiled sing-box `.srs` v1–v3 and Mihomo `.mrs`), SSRF-safe synchronous fetch-before-save, caching, and canonical rule compilation |
 | `internal/runtime` | The single Worker actor managing Xray, WireGuard links, `iptables`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client (manages only sidegate-owned VPN Clients; reads routes to guard deletions) |
 | `internal/metrics` | `metrics.db` storage: batched samples, rollups, retention |
@@ -63,8 +63,8 @@ The daemon makes all routing decisions (Xray's built-in observatory is disabled)
 - **Two-round confirmation:** Failover requires two probe rounds (1 s apart) where the active server fails and the same candidate passes.
 - **WAN outage protection:** Probes failing while WAN is down are never charged against servers.
 - **Recovery probing:** Closed slots probe their top 4 candidates every 5 s and the rest every 20 s+.
-- **Ranking & optimization:** Passing servers rank ahead of recovering and failed ones, ordered by ping + jitter weighted by recent incidents (with a 5 min cooldown after a failure). Every 30 min, serving groups compare against the top 2 rivals — plus 1 stalest exploration rival in pools of 8 or more — and switch after 3 consecutive wins. If a ready rival is at least 2× faster and 80 ms lower than the current server (and no manual override boost is active), comparisons accelerate to every 1 min and switch after 2 wins.
-- **Manual server override:** Picking a server inside a group or source probes it first and, if it passes, applies a score boost that decays over 24 hours (cleared immediately on any switch or manual reset). Automatic failover stays active.
+- **Ranking & optimization:** Passing servers rank ahead of recovering and failed ones, ordered by ping + jitter weighted by recent incidents (with a 5 min cooldown after a failure). Every 30 min, serving groups compare against the top 2 rivals — plus 1 stalest exploration rival in pools of 8 or more — and switch after 3 consecutive wins. If a ready rival is at least 2× faster and 80 ms lower than the current server (and no manual hold is active), comparisons accelerate to every 1 min and switch after 2 wins.
+- **Manual server override:** Picking a server inside a group, source or All servers probes it first and, if it passes, holds that server for 24 hours, the best-scored one included. During the hold comparison rounds still run to keep records fresh, but no faster rival moves the owner off it. Failure, broken UDP, passive suspicion, a slow heartbeat, or the server leaving the Exit still move off at once and end the hold, as do Clear and expiry; automatic comparison then resumes with empty streaks.
 - **Single-server exits:** Never fail over; the gate closes if the server dies.
 
 Target SLA: with WAN up and at least one of the next three candidates healthy, new connections recover within 80 s of a failure.

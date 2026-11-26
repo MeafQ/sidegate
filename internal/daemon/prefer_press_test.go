@@ -148,7 +148,7 @@ func (r *preferRig) passes(id domain.LineageID, ms int) pressAnswer {
 	return a
 }
 
-func wantPreferred(t *testing.T, r *rig, id domain.LineageID, size float64) {
+func wantPreferred(t *testing.T, r *rig, id domain.LineageID) {
 	t.Helper()
 	p := r.preferred()
 	switch {
@@ -157,20 +157,20 @@ func wantPreferred(t *testing.T, r *rig, id domain.LineageID, size float64) {
 	case id == "":
 	case p == nil:
 		t.Errorf("prefers nothing, want %s", id)
-	case p.Server != id || size > 0 && !near(p.Size, size):
-		t.Errorf("prefers %+v, want %s by %.3f", *p, id, size)
+	case p.Server != id:
+		t.Errorf("prefers %+v, want %s", *p, id)
 	}
 }
 
-// storedBoost is the boost of a queued or held pick as state.db holds it, past its deadline too.
-func storedBoost(h handPick) *preference {
+// storedHold is the hold of a queued or held pick as state.db holds it, past its deadline too.
+func storedHold(h handPick) *preference {
 	switch at := h.at.(type) {
 	case queuedPick:
-		if at.boost.Size > 0 {
-			return &preference{Server: at.move.Lineage, boost: at.boost}
+		if !at.hold.At.IsZero() {
+			return &preference{Server: at.move.Lineage, hold: at.hold}
 		}
 	case heldPick:
-		return &preference{Server: at.server, boost: at.boost}
+		return &preference{Server: at.server, hold: at.hold}
 	}
 	return nil
 }
@@ -185,8 +185,6 @@ func pickState(h handPick) string {
 	}
 	return "none"
 }
-
-func near(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
 
 func TestAFailedCheckMovesNothing(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
@@ -316,14 +314,16 @@ func TestOnePressMovesEverySlotOfTheOwner(t *testing.T) {
 	})
 }
 
-func TestPreferringTheBestScoredServerMovesAndHoldsNothing(t *testing.T) {
+func TestPreferringTheBestScoredServerMovesAndHoldsIt(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		r.passes("a", 10)
 		if got := r.server("eu"); got != "a" || r.lastReason() != "preferred" {
 			t.Fatalf("serving %s after %s, want a by hand", got, r.lastReason())
 		}
-		wantPreferred(t, r.rig, "", 0)
+		if p := r.preferred(); p == nil || p.Server != "a" || !p.At.Equal(r.clock) || !p.endsAt().Equal(r.clock.Add(24*time.Hour)) {
+			t.Errorf("prefers %+v, want a held for a day from now", p)
+		}
 	})
 }
 
@@ -335,25 +335,27 @@ func TestAZeroGapPressMovesThroughEvaluate(t *testing.T) {
 		if events := r.switches(); len(events) != before+1 || events[0].Reason != "preferred" || len(events[0].Slots) != 1 {
 			t.Fatalf("a press with no gap made %d switches, newest %+v", len(events)-before, events[0])
 		}
-		if m := r.memory("eu"); pickState(m.Hand) == "queued" {
-			t.Errorf("the evaluate that moved left the pick %+v", m.Hand)
+		if m := r.memory("eu"); pickState(m.Hand) != "held" {
+			t.Errorf("the evaluate that moved left the pick %+v, want it held", m.Hand)
 		}
 	})
 }
 
-func TestAReplacingPreferenceMeasuresItsGapAtRawPrices(t *testing.T) {
+func TestAReplacingPressHoldsItsOwnServerFromNow(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		r.passes("b", 20)
-		wantPreferred(t, r.rig, "b", r.priceOf("b")-r.priceOf("a"))
+		wantPreferred(t, r.rig, "b")
 		r.reportApplied("eu")
 		r.clock = r.clock.Add(time.Minute)
 		r.passes("c", 30)
-		wantPreferred(t, r.rig, "c", r.priceOf("c")-r.priceOf("a"))
+		if p := r.preferred(); p == nil || p.Server != "c" || !p.At.Equal(r.clock) {
+			t.Errorf("prefers %+v, want c from now", p)
+		}
 	})
 }
 
-func TestAnUnpricedMemberDoesNotSetTheGap(t *testing.T) {
+func TestAPressOnAServerThatFailedLatelyHoldsIt(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		r.seed(lineage(t, "d", "good", "DE", "198.51.100.40"))
@@ -367,11 +369,11 @@ func TestAnUnpricedMemberDoesNotSetTheGap(t *testing.T) {
 		if got := r.server("eu"); got != "c" {
 			t.Fatalf("serving %s, want c", got)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "c")
 	})
 }
 
-func TestAPassWithNoSampleMovesOnceAndHoldsNothing(t *testing.T) {
+func TestAPassWithNoSampleMovesOnceAndHoldsIt(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		r.seed(lineage(t, "d", "good", "DE", "198.51.100.40"))
@@ -382,11 +384,11 @@ func TestAPassWithNoSampleMovesOnceAndHoldsNothing(t *testing.T) {
 		if got := r.server("eu"); got != "d" || len(r.switches()) != before+1 {
 			t.Fatalf("serving %s after %d switches, want d after one", got, len(r.switches())-before)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "d")
 	})
 }
 
-func TestAPickRankedFirstByClassHoldsNothing(t *testing.T) {
+func TestAPickRankedFirstByClassHoldsIt(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		r.frame(domain.WANUp, r.check("a", domain.Failed, 0), r.check("b", domain.Failed, 0))
@@ -396,7 +398,7 @@ func TestAPickRankedFirstByClassHoldsNothing(t *testing.T) {
 		if got := r.server("eu"); got != "c" {
 			t.Fatalf("serving %s, want c", got)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "c")
 	})
 }
 
@@ -408,14 +410,15 @@ func TestAPressOnTheSelectedServerPrefersItAndMovesNothing(t *testing.T) {
 		if got := r.server("eu"); got != "b" || len(r.switches()) != before {
 			t.Fatalf("a press on the server in use moved eu to %s", got)
 		}
-		wantPreferred(t, r.rig, "b", r.priceOf("b")-r.priceOf("a"))
+		wantPreferred(t, r.rig, "b")
 		if m := r.memory("eu"); pickState(m.Hand) == "queued" {
 			t.Errorf("the pick outlived its evaluate: %+v", m.Hand)
 		}
 	})
 }
 
-func TestAPressOnTheSelectedBestServerHoldsNothing(t *testing.T) {
+// The press that used to leave no gap, and so no hold and no chip to clear, holds its server like any.
+func TestAPressOnTheSelectedBestServerHoldsItAndMovesNothing(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		before := len(r.switches())
@@ -423,7 +426,11 @@ func TestAPressOnTheSelectedBestServerHoldsNothing(t *testing.T) {
 		if got := r.server("eu"); got != "a" || len(r.switches()) != before {
 			t.Fatalf("a press on the best server in use moved eu to %s", got)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "a")
+		want := `{"server":"a","endsAt":"` + r.clock.Add(holdFor).Format(time.RFC3339Nano) + `"}`
+		if got := r.preferredInView(); got != want {
+			t.Errorf("the view prefers %s, want %s", got, want)
+		}
 	})
 }
 
@@ -475,7 +482,7 @@ func TestAPressThatBeganBeforeALaterPressLandedMovesNothing(t *testing.T) {
 		if got := r.server("eu"); got != "c" {
 			t.Errorf("serving %s, want c, the later press", got)
 		}
-		wantPreferred(t, r.rig, "c", 0)
+		wantPreferred(t, r.rig, "c")
 	})
 }
 
@@ -497,7 +504,7 @@ func TestAPressThatBeganBeforeAClearMovesNothing(t *testing.T) {
 		if older.status != http.StatusPreconditionFailed || older.refusal(t) != RefusedStale {
 			t.Errorf("the press begun before Clear answered %d %s, want 412 stale", older.status, older.body)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "")
 	})
 }
 
@@ -534,7 +541,7 @@ func TestAClearThatClearedNothingLeavesAPressBegunBeforeItToMove(t *testing.T) {
 			if a := r.clear("b", shown, "stale-clear"); a.status != http.StatusOK {
 				t.Fatalf("a stale Clear answered %d %s", a.status, a.body)
 			}
-			wantPreferred(t, r.rig, "c", 0)
+			wantPreferred(t, r.rig, "c")
 			return sig
 		})
 		if again.status != http.StatusOK {
@@ -654,8 +661,9 @@ func TestAPickOntoAServerWhoseUDPStandsBrokenLeavesItForUDP(t *testing.T) {
 			r.clock = r.clock.Add(r.c.timings.FailureSpacing)
 		}
 		if got := r.server("eu"); got != "a" || r.lastReason() != "udpMove" {
-			t.Errorf("serving %s after %s, want a for broken UDP, which the boost doesn't hold back", got, r.lastReason())
+			t.Errorf("serving %s after %s, want a for broken UDP, which the hold doesn't hold back", got, r.lastReason())
 		}
+		wantPreferred(t, r.rig, "")
 	})
 }
 
@@ -730,14 +738,14 @@ func TestAPressReopensAClosedGroupInsideItsBackOff(t *testing.T) {
 	})
 }
 
-func TestAPickOnAClosedOwnerWhoseOthersAllFailHoldsNothing(t *testing.T) {
+func TestAPickOnAClosedOwnerWhoseOthersAllFailHoldsIt(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := closedRig(t, o)
 		r.passes("b", 20)
 		if got := r.server("eu"); got != "b" {
 			t.Fatalf("serving %s, want b", got)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "b")
 	})
 }
 
@@ -953,7 +961,7 @@ func TestClearMovesNothing(t *testing.T) {
 		if a := r.clear("c", r.preferred().endsAt(), "clear"); a.status != http.StatusOK {
 			t.Fatalf("Clear answered %d %s", a.status, a.body)
 		}
-		wantPreferred(t, r.rig, "", 0)
+		wantPreferred(t, r.rig, "")
 		if got := r.server("eu"); got != "c" || len(r.switches()) != before {
 			t.Errorf("Clear moved eu to %s", got)
 		}
@@ -994,7 +1002,7 @@ func TestAClearWithoutItsDeadlineIsRefused(t *testing.T) {
 		if a.status != http.StatusBadRequest || a.refusal(t) != RefusedBadQuery {
 			t.Errorf("a Clear with no endsAt answered %d %s", a.status, a.body)
 		}
-		wantPreferred(t, r.rig, "c", 0)
+		wantPreferred(t, r.rig, "c")
 	})
 }
 
@@ -1007,15 +1015,15 @@ func TestAClearAnExpiryAndAConsumedPickAreWritten(t *testing.T) {
 		cleared := newPreferRig(t, o)
 		cleared.passes("c", 30)
 		cleared.clear("c", cleared.preferred().endsAt(), "clear")
-		if p := storedBoost(stored(cleared).Hand); p != nil {
+		if p := storedHold(stored(cleared).Hand); p != nil {
 			t.Errorf("a Clear wasn't written: a restart prefers %+v", p)
 		}
 		expired := newPreferRig(t, o)
 		expired.passes("c", 30)
 		expired.reportApplied("eu")
-		expired.clock = expired.clock.Add(preferFor)
+		expired.clock = expired.clock.Add(holdFor)
 		expired.frame(domain.WANUp)
-		if p := storedBoost(stored(expired).Hand); p != nil {
+		if p := storedHold(stored(expired).Hand); p != nil {
 			t.Errorf("an expiry wasn't written: a restart prefers %+v", p)
 		}
 		consumed := newPreferRigOn(t, o, "b", slowB)
@@ -1035,7 +1043,7 @@ func TestAClearUnderAKeyThatClearedAnotherDeadlineIsRefused(t *testing.T) {
 		if a := r.clear("c", ends, "one-key"); a.status != http.StatusUnprocessableEntity || a.refusal(t) != RefusedKeyReused {
 			t.Errorf("a key sent again for another deadline answered %d %s", a.status, a.body)
 		}
-		wantPreferred(t, r.rig, "c", 0)
+		wantPreferred(t, r.rig, "c")
 	})
 }
 
@@ -1282,7 +1290,7 @@ func TestTheViewShowsThePreferenceUntilItsDeadlineAndNullAfter(t *testing.T) {
 		}
 		r.passes("c", 30)
 		r.reportApplied("eu")
-		ends := r.clock.Add(preferFor)
+		ends := r.clock.Add(holdFor)
 		want := `{"server":"c","endsAt":"` + ends.Format(time.RFC3339Nano) + `"}`
 		if got := r.preferredInView(); got != want {
 			t.Errorf("the view prefers %s, want %s", got, want)

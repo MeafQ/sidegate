@@ -866,7 +866,7 @@ func TestAPreferenceShowsThroughARule(t *testing.T) {
 		return r.app.Snapshot().BuiltIns[0].Preferred
 	}
 	m := r.c.state.owners[domain.AllOwner()]
-	m.Hand = handPick{at: heldPick{server: "e1", boost: boost{At: r.clock, Size: 5}}}
+	m.Hand = handPick{at: heldPick{server: "e1", hold: hold{At: r.clock}}}
 	r.c.state.owners[domain.AllOwner()] = m
 	if p := preferred(); p != nil {
 		t.Errorf("before the rule shows it the view prefers %+v", p)

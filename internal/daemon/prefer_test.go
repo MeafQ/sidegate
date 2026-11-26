@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"math"
 	"slices"
 	"testing"
 	"time"
@@ -98,10 +97,10 @@ func (r *rig) priceOf(id domain.LineageID) float64 {
 	return p
 }
 
-// prefers sets the owner's preference as a press would leave it.
-func (r *preferRig) prefers(id domain.LineageID, size float64) {
+// prefers holds id from now, as a press would leave it.
+func (r *preferRig) prefers(id domain.LineageID) {
 	m := r.memory("eu")
-	m.Hand.at = heldPick{server: id, boost: boost{At: r.clock, Size: size}}
+	m.Hand.at = heldPick{server: id, hold: hold{At: r.clock}}
 	r.setMemory("eu", m)
 }
 
@@ -112,33 +111,20 @@ func wantOrder(t *testing.T, got []domain.LineageID, want ...domain.LineageID) {
 	}
 }
 
-func TestTheBoostFadesSlowlyThenFasterToThreeQuartersAtTwelveHoursAndNothingAtADay(t *testing.T) {
-	p := boost{At: t0, Size: 20}
-	for _, c := range []struct {
-		after time.Duration
-		want  float64
-	}{
-		{-time.Hour, 20}, {0, 20}, {6 * time.Hour, 18.75}, {12 * time.Hour, 15}, {18 * time.Hour, 8.75}, {24 * time.Hour, 0}, {30 * time.Hour, 0},
-	} {
-		if got := p.left(t0.Add(c.after)); math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("after %s the boost is %.4f, want %.4f", c.after, got, c.want)
-		}
-	}
-	if got := p.endsAt(); !got.Equal(t0.Add(24 * time.Hour)) {
-		t.Errorf("a preference ends at %s, want a day after it began", got)
-	}
-}
-
-func TestThePreferredServerWinsAnExactTie(t *testing.T) {
+func TestTheHeldServerRanksFirstWhateverItsPrice(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		wantOrder(t, r.order(), "a", "b", "c")
-		r.prefers("b", r.priceOf("b")-r.priceOf("a"))
-		wantOrder(t, r.order(), "b", "a", "c")
+		r.prefers("c")
+		wantOrder(t, r.order(), "c", "a", "b")
+		r.clock = r.clock.Add(holdFor - time.Second)
+		wantOrder(t, r.order(), "c", "a", "b")
+		r.clock = r.clock.Add(time.Second)
+		wantOrder(t, r.order(), "a", "b", "c")
 	})
 }
 
-func TestAFreshPreferenceIsFirstWhateverItsGapRoundsTo(t *testing.T) {
+func TestAPressOnAServerPricedJustOverTheBestRanksItFirst(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := &preferRig{rig: newRig(t, t.TempDir()), o: o}
 		r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"), lineage(t, "b", "good", "DE", "198.51.100.20"))
@@ -151,7 +137,7 @@ func TestAFreshPreferenceIsFirstWhateverItsGapRoundsTo(t *testing.T) {
 		r.reportApplied("eu")
 		r.clock = r.clock.Add(time.Second)
 		r.passes("b", 500)
-		wantPreferred(t, r.rig, "b", 0)
+		wantPreferred(t, r.rig, "b")
 		wantOrder(t, r.order(), "b", "a")
 	})
 }
@@ -162,12 +148,12 @@ func TestARecoveringPickRanksUnderPassingOnes(t *testing.T) {
 		r.frame(domain.WANUp, r.check("c", domain.Failed, 0))
 		r.clock = r.clock.Add(time.Minute)
 		r.frame(domain.WANUp, r.check("c", domain.Succeeded, 30))
-		r.prefers("c", r.priceOf("c"))
+		r.prefers("c")
 		wantOrder(t, r.order(), "a", "b", "c")
 	})
 }
 
-func TestARecoveredPickRanksByItsBoostedPrice(t *testing.T) {
+func TestARecoveredPickRanksFirstUntilItsHoldEnds(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		r.frame(domain.WANUp, r.check("c", domain.Failed, 0))
@@ -175,17 +161,21 @@ func TestARecoveredPickRanksByItsBoostedPrice(t *testing.T) {
 			r.clock = r.clock.Add(recoverSpacing)
 			r.frame(domain.WANUp, r.check("c", domain.Succeeded, 30))
 		}
-		r.prefers("c", r.priceOf("c")-r.priceOf("a"))
+		r.prefers("c")
 		wantOrder(t, r.order(), "c", "a", "b")
 		r.clock = r.clock.Add(12 * time.Hour)
-		wantOrder(t, r.order(), "a", "c", "b")
+		wantOrder(t, r.order(), "c", "a", "b")
+		r.clock = r.clock.Add(12 * time.Hour)
+		if order := r.order(); order[0] == "c" {
+			t.Errorf("order %v: c still first once its hold ended", order)
+		}
 	})
 }
 
 func TestAKeptOutPreferredServerStillRanksLast(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
-		r.prefers("b", r.priceOf("b"))
+		r.prefers("b")
 		m := r.memory("eu")
 		m.KeepOut = map[domain.LineageID]time.Time{"b": r.clock.Add(keepOutFor)}
 		r.setMemory("eu", m)
@@ -193,15 +183,23 @@ func TestAKeptOutPreferredServerStillRanksLast(t *testing.T) {
 	})
 }
 
-func TestABoostPastItsServersPriceRanksItFirstAndAnUnpricedRivalUnderIt(t *testing.T) {
+func TestAHeldServerRanksFirstAndAnUnpricedRivalUnderIt(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		r.seed(lineage(t, "d", "good", "DE", "198.51.100.40"))
-		r.prefers("c", 10*r.priceOf("c"))
+		r.prefers("c")
 		wantOrder(t, r.order(), "c", "a", "b", "d")
 	})
 }
 
+func TestAnUnpricedHeldServerRanksFirst(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		r := newPreferRig(t, o)
+		r.seed(lineage(t, "d", "good", "DE", "198.51.100.40"))
+		r.prefers("d")
+		wantOrder(t, r.order(), "d", "a", "b", "c")
+	})
+}
 func TestAnOwnersRowFromBeforePreferLoads(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		dir := t.TempDir()

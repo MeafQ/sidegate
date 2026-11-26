@@ -6,58 +6,47 @@ import (
 	"sidegate/internal/domain"
 )
 
-// preferFor is how long a pick's boost lasts. It fades to nothing over it.
-const preferFor = 24 * time.Hour
+// holdFor is how long a pick holds its server against routine improvement.
+const holdFor = 24 * time.Hour
 
-// boost is what a pick takes off its server's price: Size at At, fading to nothing over preferFor. Size
-// is the gap the press's pass left its server behind the best member, in price's units, ms times the
-// factor: a boost that ties it for first.
-type boost struct {
-	At   time.Time
-	Size float64
+// hold is a pick's day on its server, begun At. While it lasts no comparison moves the owner off the
+// server; a failure still does at once. The zero hold is none.
+type hold struct {
+	At time.Time
 }
 
-// left is what is left of the boost: slowly at first and faster later, three quarters after 12 hours
-// (owner, 2026-11-12), and nothing at 24.
-func (b boost) left(now time.Time) float64 {
-	t := min(max(now.Sub(b.At), 0), preferFor).Hours() / preferFor.Hours()
-	return b.Size * (1 - t*t)
-}
+func (h hold) endsAt() time.Time { return h.At.Add(holdFor) }
 
-func (b boost) endsAt() time.Time { return b.At.Add(preferFor) }
+func (h hold) holds(now time.Time) bool { return !h.At.IsZero() && now.Before(h.endsAt()) }
 
-func (b boost) holds(now time.Time) bool { return now.Before(b.endsAt()) }
-
-func (b boost) same(o boost) bool { return b.At.Equal(o.At) && b.Size == o.Size }
-
-// preference is a boost that holds on one server, as a reader gets it.
+// preference is a hold that lasts on one server, as a reader gets it.
 type preference struct {
 	Server domain.LineageID
-	boost
+	hold
 }
 
 // pickAt is where an owner's pick by hand stands. nil is none.
 type pickAt interface{ pickAt() }
 
-// queuedPick is a press's move, committed with its answer, until the evaluate that makes it. Its boost is
-// on the move's lineage, zero when the press left no gap.
+// queuedPick is a press's move, committed with its answer, until the evaluate that makes it. Its hold is
+// on the move's lineage, zero once a Clear dropped it.
 type queuedPick struct {
-	move  domain.ServerRef
-	boost boost
+	move domain.ServerRef
+	hold hold
 }
 
-// heldPick is a pick the owner is on: the boost its server keeps while the owner serves it, until its day
+// heldPick is a pick the owner is on: the hold its server keeps while the owner serves it, until its day
 // ends.
 type heldPick struct {
 	server domain.LineageID
-	boost  boost
+	hold   hold
 }
 
 func (queuedPick) pickAt() {}
 func (heldPick) pickAt()   {}
 
 // handPick is an owner's pick by hand and the owner's last word: when the Test of its last press to land
-// began, or when its last Clear that cleared a boost landed. A press whose Test began before the last word
+// began, or when its last Clear that cleared a hold landed. A press whose Test began before the last word
 // moves nothing, so the last word stands. No press is out across a restart, so the last word lives in
 // memory only.
 type handPick struct {
@@ -67,15 +56,13 @@ type handPick struct {
 
 type pickEvent interface{ pickEvent() }
 
-// pressed is a press whose Test began at began landing on move. gap is the boost a new one would start
-// with, read only when the press keeps no boost.
+// pressed is a press whose Test began at began landing on move.
 type pressed struct {
 	move  domain.ServerRef
 	began time.Time
-	gap   func() float64
 }
 
-// cleared is a Clear of the boost the page showed on server, ending at endsAt.
+// cleared is a Clear of the hold the page showed on server, ending at endsAt.
 type cleared struct {
 	server domain.LineageID
 	endsAt time.Time
@@ -96,22 +83,20 @@ func (settledOn) pickEvent() {}
 func (choseAnew) pickEvent() {}
 func (restarted) pickEvent() {}
 
-// step is what ev leaves of the pick at now. A press on the server whose boost holds keeps its deadline,
-// and one on another starts its own gap. A Clear that names the boost holding ends it and is the last
-// word; one that names anything else changes nothing. An evaluate keeps a boost only on the server it
-// leaves the owner on, and only while its day lasts.
+// step is what ev leaves of the pick at now. Every press holds its server for a day: one on the server
+// whose hold lasts keeps its deadline, and one on another, or past the day, starts its own. A Clear that
+// names the hold that lasts ends it and is the last word; one that names anything else changes nothing.
+// An evaluate keeps a hold only on the server it leaves the owner on, and only while its day lasts.
 func (h handPick) step(now time.Time, ev pickEvent) handPick {
 	switch ev := ev.(type) {
 	case pressed:
-		var b boost
-		if p := h.boosted(now); p != nil && p.Server == ev.move.Lineage {
-			b = p.boost
-		} else if size := ev.gap(); size > 0 {
-			b = boost{At: now, Size: size}
+		d := hold{At: now}
+		if p := h.holding(now); p != nil && p.Server == ev.move.Lineage {
+			d = p.hold
 		}
-		return handPick{at: queuedPick{move: ev.move, boost: b}, said: ev.began}
+		return handPick{at: queuedPick{move: ev.move, hold: d}, said: ev.began}
 	case cleared:
-		if p := h.boosted(now); p == nil || p.Server != ev.server || !p.endsAt().Equal(ev.endsAt) {
+		if p := h.holding(now); p == nil || p.Server != ev.server || !p.endsAt().Equal(ev.endsAt) {
 			return h
 		}
 		h.said = now
@@ -125,11 +110,11 @@ func (h handPick) step(now time.Time, ev pickEvent) handPick {
 		switch at := h.at.(type) {
 		case queuedPick:
 			h.at = nil
-			if at.boost.Size > 0 && at.boost.holds(now) && serving && server.Lineage == at.move.Lineage {
-				h.at = heldPick{server: at.move.Lineage, boost: at.boost}
+			if at.hold.holds(now) && serving && server.Lineage == at.move.Lineage {
+				h.at = heldPick{server: at.move.Lineage, hold: at.hold}
 			}
 		case heldPick:
-			if !at.boost.holds(now) || !serving || server.Lineage != at.server {
+			if !at.hold.holds(now) || !serving || server.Lineage != at.server {
 				h.at = nil
 			}
 		}
@@ -139,21 +124,29 @@ func (h handPick) step(now time.Time, ev pickEvent) handPick {
 		h.said = time.Time{}
 		switch at := h.at.(type) {
 		case queuedPick:
-			at.boost.At = earliest(at.boost.At, now)
+			at.hold = at.hold.loaded(now)
 			h.at = at
 		case heldPick:
-			at.boost.At = earliest(at.boost.At, now)
-			h.at = at
+			if at.hold = at.hold.loaded(now); at.hold.At.IsZero() {
+				h.at = nil
+			} else {
+				h.at = at
+			}
 		}
 	}
 	return h
 }
 
-func earliest(a, b time.Time) time.Time {
-	if a.After(b) {
-		return b
+// loaded is the hold as a restart at now finds it: one begun in the future begins now, so it never lasts
+// past a day from now, and one whose day ran out while the daemon was down is none.
+func (h hold) loaded(now time.Time) hold {
+	if h.At.After(now) {
+		h.At = now
 	}
-	return a
+	if !h.holds(now) {
+		return hold{}
+	}
+	return h
 }
 
 // stale says a press whose Test began at began came before the owner's last word.
@@ -165,20 +158,26 @@ func (h handPick) queued() (domain.ServerRef, bool) {
 	return q.move, ok
 }
 
-// boosted is the boost while it holds at now, queued or held, and nil once its day is over, whether or
+// holding is the hold while it lasts at now, queued or held, and nil once its day is over, whether or
 // not an evaluate has ended it yet.
-func (h handPick) boosted(now time.Time) *preference {
+func (h handPick) holding(now time.Time) *preference {
 	switch at := h.at.(type) {
 	case queuedPick:
-		if at.boost.holds(now) {
-			return &preference{Server: at.move.Lineage, boost: at.boost}
+		if at.hold.holds(now) {
+			return &preference{Server: at.move.Lineage, hold: at.hold}
 		}
 	case heldPick:
-		if at.boost.holds(now) {
-			return &preference{Server: at.server, boost: at.boost}
+		if at.hold.holds(now) {
+			return &preference{Server: at.server, hold: at.hold}
 		}
 	}
 	return nil
+}
+
+// holds says the owner's pick holds server against routine improvement at now.
+func (h handPick) holds(server domain.LineageID, now time.Time) bool {
+	p := h.holding(now)
+	return p != nil && p.Server == server
 }
 
 // sameStored compares what state.db holds of two picks. The last word is memory only.
@@ -186,10 +185,10 @@ func (h handPick) sameStored(o handPick) bool {
 	switch a := h.at.(type) {
 	case queuedPick:
 		b, ok := o.at.(queuedPick)
-		return ok && a.move == b.move && a.boost.same(b.boost)
+		return ok && a.move == b.move && a.hold.At.Equal(b.hold.At)
 	case heldPick:
 		b, ok := o.at.(heldPick)
-		return ok && a.server == b.server && a.boost.same(b.boost)
+		return ok && a.server == b.server && a.hold.At.Equal(b.hold.At)
 	}
 	return o.at == nil
 }

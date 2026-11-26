@@ -379,31 +379,26 @@ func class(r record) int {
 }
 
 // order ranks a group's candidates: passed or never probed, then recovering, then failed, each by
-// price, and keep-out after all of them. Readiness orders here and excludes nobody. A preferred server's
-// price is lowered by what is left of its boost, and it wins an exact tie, so the boost's start ties it
-// for first. Class still comes first.
-func order(candidates []domain.Lineage, records map[domain.LineageID]record, keepOut map[domain.LineageID]time.Time, preferred *preference, at site, now time.Time) []domain.Lineage {
+// price, and keep-out after all of them. Readiness orders here and excludes nobody. held, the server an
+// owner's pick holds, comes first of its class whatever its price; class and keep-out still come first.
+func order(candidates []domain.Lineage, records map[domain.LineageID]record, keepOut map[domain.LineageID]time.Time, held domain.LineageID, at site, now time.Time) []domain.Lineage {
 	type ranked struct {
-		l         domain.Lineage
-		out       bool
-		class     int
-		unpriced  bool
-		price     float64
-		preferred bool
+		l        domain.Lineage
+		out      bool
+		class    int
+		held     bool
+		unpriced bool
+		price    float64
 	}
 	rows := make([]ranked, 0, len(candidates))
 	for _, l := range candidates {
 		r := records[l.ID]
 		p, priced := price(r, at, now)
-		mine := preferred != nil && preferred.Server == l.ID
-		if mine {
-			p -= preferred.left(now)
-		}
-		rows = append(rows, ranked{l, now.Before(keepOut[l.ID]), class(r), !priced, p, mine})
+		rows = append(rows, ranked{l, now.Before(keepOut[l.ID]), class(r), held != "" && l.ID == held, !priced, p})
 	}
 	slices.SortStableFunc(rows, func(a, b ranked) int {
-		return cmp.Or(compareBool(a.out, b.out), cmp.Compare(a.class, b.class), compareBool(a.unpriced, b.unpriced), cmp.Compare(a.price, b.price),
-			compareBool(!a.preferred, !b.preferred), cmp.Compare(a.l.ID, b.l.ID))
+		return cmp.Or(compareBool(a.out, b.out), cmp.Compare(a.class, b.class), compareBool(!a.held, !b.held), compareBool(a.unpriced, b.unpriced),
+			cmp.Compare(a.price, b.price), cmp.Compare(a.l.ID, b.l.ID))
 	})
 	out := make([]domain.Lineage, 0, len(rows))
 	for _, row := range rows {

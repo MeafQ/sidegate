@@ -29,7 +29,7 @@ var (
 	ErrTooLarge       = errors.New("Too large")
 	ErrTooManyEntries = errors.New("Too many entries")
 	ErrNoEntries      = errors.New("No domains or IPs")
-	ErrBinaryFormat   = errors.New("Binary rule-sets are not supported")
+	ErrBinaryFormat   = errors.New("Unsupported binary rule-set")
 )
 
 // Fault is why a line is no entry.
@@ -64,9 +64,10 @@ func (e LineError) Error() string {
 type Parsed = domain.RuleListSnapshot
 
 // Parse reads a list from plain text, Clash/Mihomo YAML, Surge/Shadowrocket, AdGuard, hosts, or a
-// sing-box JSON rule-set. Strict refuses the first line or rule that is no entry, as pasted text is
-// read; otherwise unsupported lines are skipped and counted, as a remote list is. Binary rule-sets
-// (.srs/.mrs/.dat) and empty lists are always refused.
+// sing-box JSON rule-set, and a remote list from a compiled sing-box .srs or Mihomo .mrs too. Strict
+// refuses the first line or rule that is no entry, as pasted text is read, and any binary; otherwise
+// unsupported lines and rules are skipped and counted, as a remote list is. Other binaries (.dat) and
+// empty lists are always refused.
 func Parse(text string, strict bool) (Parsed, error) {
 	limit := MaxRemoteBytes
 	if strict {
@@ -76,7 +77,10 @@ func Parse(text string, strict bool) (Parsed, error) {
 		return Parsed{}, ErrTooLarge
 	}
 	if isBinary(text) {
-		return Parsed{}, ErrBinaryFormat
+		if strict {
+			return Parsed{}, ErrBinaryFormat
+		}
+		return parseBinary(text)
 	}
 	body := strings.TrimPrefix(text, "\xef\xbb\xbf")
 	if strings.HasPrefix(strings.TrimSpace(body), "{") {
@@ -90,13 +94,10 @@ func isBinary(text string) bool {
 	if strings.IndexByte(text, 0) >= 0 {
 		return true
 	}
-	if strings.HasPrefix(text, "\x28\xb5\x2f\xfd") { // zstd magic (.mrs)
+	if strings.HasPrefix(text, zstdMagic) { // .mrs
 		return true
 	}
-	if len(text) >= 4 && text[:3] == "SRS" && text[3] >= 1 && text[3] <= 5 {
-		return true
-	}
-	return false
+	return len(text) >= 4 && text[:3] == srsMagic && text[3] >= 1 && text[3] <= 5
 }
 
 // stringList decodes a sing-box JSON field that may be a single string or an array of strings.
@@ -244,7 +245,7 @@ func parseJSON(body string, strict bool) (Parsed, error) {
 		}
 		for _, d := range r.DomainSuffix {
 			name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")
-			at, into, fault := named("domain:", name, dottedHost(name))
+			at, into, fault := named("domain:", name, hostname(name))
 			if err := add(at, into, fault); err != nil {
 				return Parsed{}, err
 			}
@@ -401,10 +402,11 @@ func canonical(entry string) (string, kind, Fault) {
 	if p, ok := prefix(entry); ok {
 		return checkIP(p)
 	}
+	if name, ok := strings.CutPrefix(entry, "+."); ok {
+		return named("domain:", name, hostname(name)) // A suffix by its syntax, so a single label is one.
+	}
 	name := entry
 	switch {
-	case strings.HasPrefix(entry, "+."):
-		name = entry[2:]
 	case strings.HasPrefix(entry, "*."):
 		name = entry[2:]
 	case strings.HasPrefix(entry, "."):
@@ -423,7 +425,7 @@ func canonicalComma(entry string) (string, kind, Fault) {
 	switch strings.TrimSpace(ruleType) {
 	case "domain-suffix", "host-suffix":
 		name := strings.TrimPrefix(val, ".")
-		return named("domain:", name, dottedHost(name))
+		return named("domain:", name, hostname(name))
 	case "domain", "host":
 		return named("full:", val, dottedHost(val))
 	case "ip-cidr":

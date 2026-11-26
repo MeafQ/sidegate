@@ -36,6 +36,15 @@ func TestParseReadsWhatTheCoreMatches(t *testing.T) {
 		{entry: "172.32.0.0/16", ip: "172.32.0.0/16"},
 		{entry: "100.128.0.0/9", ip: "100.128.0.0/9"},
 		{entry: "223.255.255.255", ip: "223.255.255.255/32"},
+		// A suffix by its syntax may be a single label.
+		{entry: "+.youtube", domain: "domain:youtube"},
+		{entry: "+.YANDEX", domain: "domain:yandex"},
+		{entry: "- '+.xbox'", domain: "domain:xbox"},
+		{entry: "DOMAIN-SUFFIX,psk", domain: "domain:psk"},
+		{entry: "DOMAIN-SUFFIX,.psk,DIRECT", domain: "domain:psk"},
+		{entry: "HOST-SUFFIX,xn--p1ai", domain: "domain:xn--p1ai"},
+		{entry: `{"version":2,"rules":[{"domain_suffix":"yandex"}]}`, domain: "domain:yandex"},
+		{entry: `{"version":2,"rules":[{"domain_suffix":[".xbox"]}]}`, domain: "domain:xbox"},
 	} {
 		for _, strict := range []bool{true, false} {
 			p, err := Parse(c.entry, strict)
@@ -83,6 +92,14 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		{"domain:*.example.com", Invalid},
 		{"full:", Invalid},
 		{"full:ru", Invalid},
+		{"youtube", Invalid},
+		{"- youtube", Invalid},
+		{"DOMAIN,youtube", Invalid},
+		{"+.", Invalid},
+		{"+.123", Invalid},
+		{"+.bad_label", Invalid},
+		{"+.-xbox", Invalid},
+		{"DOMAIN-SUFFIX,bad label", Invalid},
 		{"regexp:^ads", Invalid},
 		{"keyword:ads", Invalid},
 		{"geosite:netflix", Invalid},

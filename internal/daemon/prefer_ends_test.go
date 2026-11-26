@@ -38,17 +38,12 @@ func newPreferRigOn(t *testing.T, o preferOwner, first string, pings map[string]
 	return r
 }
 
-// pressed leaves the owner preferring id as a press on it does, its boost the gap the records give,
-// stored as a press stores it.
+// pressed leaves the owner holding id from now as a press on it does, stored as a press stores it.
 func (r *preferRig) pressed(id domain.LineageID) preference {
 	r.t.Helper()
 	m := r.memory("eu")
-	e := evaluation{now: r.clock, who: r.o.owner, pool: r.c.world.Pool(r.o.exit), memory: m, ev: r.c.evidence, t: r.c.timings}
-	p := preference{Server: id, boost: boost{At: r.clock, Size: e.gap(id)}}
-	if p.Size <= 0 {
-		r.t.Fatalf("a press on %s leaves no gap", id)
-	}
-	m.Hand.at = heldPick{server: id, boost: p.boost}
+	p := preference{Server: id, hold: hold{At: r.clock}}
+	m.Hand.at = heldPick{server: id, hold: p.hold}
 	if err := r.c.store.commit(context.Background(), transaction{Owners: map[domain.Owner]policyMemory{r.o.owner: m}}); err != nil {
 		r.t.Fatal(err)
 	}
@@ -56,7 +51,7 @@ func (r *preferRig) pressed(id domain.LineageID) preference {
 	return p
 }
 
-func (r *rig) preferred() *preference { return storedBoost(r.memory("eu").Hand) }
+func (r *rig) preferred() *preference { return storedHold(r.memory("eu").Hand) }
 
 // compareRound answers the comparison round that is open, or runs the next one, each participant
 // answering at its ping.
@@ -117,9 +112,11 @@ func (r *rig) lastReason() string {
 
 var slowB = map[string]int{"a": 10, "b": 40, "c": 50}
 
-// b, preferred with its gap of 30 ms on record, answers at 100 while a answers at 70: 30% and 30 ms faster,
-// which wins without the boost.
+// b, held, answers at 100 while a answers at 70: 30% and 30 ms faster, which wins without the hold.
 var aBeatsB = map[domain.LineageID]int{"a": 70, "b": 100, "c": 100}
+
+// a answers at 20 while b, held, answers at 400: severely slower, which wins without the hold.
+var aCrushesB = map[domain.LineageID]int{"a": 20, "b": 400, "c": 1000}
 
 func TestARivalTwentyPercentFasterLosesToAFreshPreference(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
@@ -137,16 +134,37 @@ func TestARivalTwentyPercentFasterLosesToAFreshPreference(t *testing.T) {
 	})
 }
 
-func TestTheSameRivalWinsOnceThePreferenceHasFaded(t *testing.T) {
+func TestARivalStillLosesToAHoldNearItsEnd(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		r.pressed("b")
 		r.clock = r.clock.Add(20 * time.Hour)
-		for range compareWins {
+		for range compareWins + 1 {
+			r.compareRound(aBeatsB)
+		}
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("moved to %s off a hold 20 hours old", got)
+		}
+	})
+}
+
+func TestTheSameRivalWinsOnceTheHoldEnds(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		r := newPreferRigOn(t, o, "b", slowB)
+		r.pressed("b")
+		for range compareWins - 1 {
+			r.compareRound(aBeatsB)
+		}
+		r.clock = r.clock.Add(holdFor)
+		r.compareRound(aBeatsB)
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("moved to %s on the first round after the hold: rounds it held count toward no streak", got)
+		}
+		for range compareWins - 1 {
 			r.compareRound(aBeatsB)
 		}
 		if got := r.server("eu"); got != "a" {
-			t.Fatalf("serving %s, want a once the boost faded", got)
+			t.Fatalf("serving %s, want a once the hold ended", got)
 		}
 		if got := r.lastReason(); got != "improvementMove" {
 			t.Errorf("the move reads %s", got)
@@ -157,18 +175,91 @@ func TestTheSameRivalWinsOnceThePreferenceHasFaded(t *testing.T) {
 	})
 }
 
-func TestASeverelySlowerPreferredServerLosesItsComparisonRounds(t *testing.T) {
+func TestASeverelySlowerHeldServerKeepsItsHold(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", map[string]int{"a": 20, "b": 1000, "c": 1000})
 		r.pressed("b")
+		for range compareWins + climbWins {
+			r.compareRound(aCrushesB)
+		}
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("serving %s, want b: a rival however much faster doesn't move a held server", got)
+		}
+		if s := r.memory("eu").Streaks; len(s) != 0 {
+			t.Errorf("rivals won rounds against a held server: %v", s)
+		}
+		wantPreferred(t, r.rig, "b")
+	})
+}
+
+func TestAClearResumesComparisonWithEmptyStreaks(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		r := newPreferRigOn(t, o, "b", slowB)
+		p := r.pressed("b")
 		for range compareWins {
-			r.compareRound(map[domain.LineageID]int{"a": 20, "b": 400, "c": 1000})
+			r.compareRound(aBeatsB)
 		}
-		if got := r.server("eu"); got != "a" {
-			t.Fatalf("serving %s, want a: b at 400 ms is 380 ms behind it, severely slower, which the boost doesn't hide", got)
+		before := len(r.switches())
+		if a := r.clear("b", p.endsAt(), "clear"); a.status != http.StatusOK {
+			t.Fatalf("Clear answered %d %s", a.status, a.body)
 		}
-		if got := r.lastReason(); got != "improvementMove" {
-			t.Errorf("the move reads %s", got)
+		if got := r.server("eu"); got != "b" || len(r.switches()) != before {
+			t.Fatalf("Clear moved eu to %s", got)
+		}
+		for range compareWins - 1 {
+			r.compareRound(aBeatsB)
+		}
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("moved to %s before a won %d rounds of its own after the Clear", got, compareWins)
+		}
+		r.compareRound(aBeatsB)
+		if got := r.server("eu"); got != "a" || r.lastReason() != "improvementMove" {
+			t.Errorf("serving %s after %s, want a by improvement once the Clear let it win", got, r.lastReason())
+		}
+	})
+}
+
+// A press on the server in use moves nothing, yet holds it as any press does, so the rounds a rival won
+// before it count for nothing once the hold is cleared.
+func TestAPressOnTheServerInUseStartsTheRivalsStreaksOver(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		r := newPreferRigOn(t, o, "b", slowB)
+		for range compareWins - 1 {
+			r.compareRound(aBeatsB)
+		}
+		if got := r.memory("eu").Streaks["a"]; got != compareWins-1 || r.server("eu") != "b" {
+			t.Fatalf("a won %d rounds serving %s before the press, want %d on b", got, r.server("eu"), compareWins-1)
+		}
+		r.passes("b", 100)
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("the press on b moved eu to %s", got)
+		}
+		if s := r.memory("eu").Streaks; len(s) != 0 {
+			t.Fatalf("the press on b left streaks %v", s)
+		}
+		p := r.preferred()
+		if p == nil || p.Server != "b" {
+			t.Fatalf("the press holds %+v, want b", p)
+		}
+		if a := r.clear("b", p.endsAt(), "clear"); a.status != http.StatusOK {
+			t.Fatalf("Clear answered %d %s", a.status, a.body)
+		}
+		r.compareRound(aBeatsB)
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("moved to %s on the first round after the Clear, on wins from before the press", got)
+		}
+		if got := r.memory("eu").Streaks["a"]; got != 1 {
+			t.Fatalf("a's streak is %d after one round since the Clear, want 1", got)
+		}
+		for range compareWins - 2 {
+			r.compareRound(aBeatsB)
+		}
+		if got := r.server("eu"); got != "b" {
+			t.Fatalf("moved to %s before a won %d rounds of its own after the Clear", got, compareWins)
+		}
+		r.compareRound(aBeatsB)
+		if got := r.server("eu"); got != "a" || r.lastReason() != "improvementMove" {
+			t.Errorf("serving %s after %s, want a by improvement once it won a full streak", got, r.lastReason())
 		}
 	})
 }
@@ -210,6 +301,16 @@ func TestAFailoverOffThePreferredServerIsAServerFailedMove(t *testing.T) {
 		if p := r.preferred(); p != nil {
 			t.Errorf("a failover off b kept its preference %+v", p)
 		}
+		for range recoverPasses {
+			r.clock = r.clock.Add(recoverSpacing)
+			r.frame(domain.WANUp, r.check("a", domain.Succeeded, 10), r.check("b", domain.Succeeded, 40), r.check("c", domain.Succeeded, 50))
+		}
+		if got := r.server("eu"); got != "a" {
+			t.Errorf("serving %s once b recovered, want a: the hold doesn't come back", got)
+		}
+		if p := r.preferred(); p != nil {
+			t.Errorf("b's recovery brought back its preference %+v", p)
+		}
 	})
 }
 
@@ -225,7 +326,7 @@ func TestAClosureEndsThePreferenceThoughLastServedStays(t *testing.T) {
 		if reason, down := m.Selection.Down(); !down || reason != domain.ConfirmedDead {
 			t.Fatalf("selection %+v, want closed", m.Selection)
 		}
-		if p := storedBoost(m.Hand); p != nil {
+		if p := storedHold(m.Hand); p != nil {
 			t.Errorf("a closure kept the preference %+v", p)
 		}
 		if m.LastServed.Lineage != "b" {
@@ -238,7 +339,7 @@ func TestAClosureEndsThePreferenceThoughLastServedStays(t *testing.T) {
 			r.frame(domain.WANUp, r.check("a", domain.Succeeded, 10), r.check("b", domain.Succeeded, 40), r.check("c", domain.Succeeded, 50))
 		}
 		if got := r.server("eu"); got != "a" {
-			t.Errorf("reopened on %s, want a, the best with no boost", got)
+			t.Errorf("reopened on %s, want a, the best with no hold", got)
 		}
 	})
 }
@@ -256,7 +357,7 @@ func TestTheLastSlotLeavingCarriesNoPreferenceToItsNewExit(t *testing.T) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		held := r.pressed("b")
 		m := r.memory("eu")
-		m.Hand.at = queuedPick{move: r.ref("b"), boost: held.boost}
+		m.Hand.at = queuedPick{move: r.ref("b"), hold: held.hold}
 		r.setMemory("eu", m)
 		r.setExit("eu", otherOwner(o))
 		r.settle()
@@ -306,7 +407,7 @@ func TestAPreferenceStaysWithTheSlotsThatRemain(t *testing.T) {
 			t.Errorf("eu's owner prefers %+v after home left, want %+v", p, was)
 		}
 		home, _ := ownerOf(r.c.state.slots["home"])
-		if p := storedBoost(r.c.state.owners[home].Hand); p != nil {
+		if p := storedHold(r.c.state.owners[home].Hand); p != nil {
 			t.Errorf("home took the preference %+v to its new Exit", p)
 		}
 	})
@@ -316,7 +417,7 @@ func TestAPreferenceEndsAtTwentyFourHoursWithoutARestart(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		r.pressed("b")
-		r.clock = r.clock.Add(preferFor - time.Second)
+		r.clock = r.clock.Add(holdFor - time.Second)
 		r.frame(domain.WANUp)
 		if r.preferred() == nil {
 			t.Fatal("the preference ended before its day was over")
@@ -328,7 +429,7 @@ func TestAPreferenceEndsAtTwentyFourHoursWithoutARestart(t *testing.T) {
 		}
 		r.close()
 		again := newRigAt(t, r.dir, r.clock)
-		if p := storedBoost(again.c.state.owners[o.owner].Hand); p != nil {
+		if p := storedHold(again.c.state.owners[o.owner].Hand); p != nil {
 			t.Errorf("the end wasn't stored: a restart prefers %+v", p)
 		}
 	})
@@ -340,7 +441,7 @@ func TestARestartResumesThePreferenceWhereItWas(t *testing.T) {
 		was := r.pressed("b")
 		r.close()
 		again := newRigAt(t, r.dir, r.clock.Add(time.Hour))
-		if p := storedBoost(again.c.state.owners[o.owner].Hand); p == nil || p.Server != was.Server || !p.At.Equal(was.At) || p.Size != was.Size {
+		if p := storedHold(again.c.state.owners[o.owner].Hand); p == nil || p.Server != was.Server || !p.At.Equal(was.At) {
 			t.Errorf("a restart prefers %+v, want %+v", p, was)
 		}
 	})
@@ -351,11 +452,9 @@ func TestAPreferenceThatExpiredWhileDownIsGone(t *testing.T) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		r.pressed("b")
 		r.close()
-		again := newRigAt(t, r.dir, r.clock.Add(preferFor+time.Hour))
-		again.c.evidence.epoch = "e1"
-		again.frame(domain.WANUp)
-		if p := storedBoost(again.c.state.owners[o.owner].Hand); p != nil {
-			t.Errorf("a preference whose day ran out while the daemon was down outlived the first evaluate: %+v", p)
+		again := newRigAt(t, r.dir, r.clock.Add(holdFor+time.Hour))
+		if p := storedHold(again.c.state.owners[o.owner].Hand); p != nil {
+			t.Errorf("a preference whose day ran out while the daemon was down loaded: %+v", p)
 		}
 	})
 }
@@ -367,18 +466,75 @@ func TestAPreferenceFromTheFutureIsClampedOnLoad(t *testing.T) {
 		r.close()
 		back := r.clock.Add(-time.Hour)
 		again := newRigAt(t, r.dir, back)
-		if p := storedBoost(again.c.state.owners[o.owner].Hand); p == nil || !p.At.Equal(back) {
+		if p := storedHold(again.c.state.owners[o.owner].Hand); p == nil || !p.At.Equal(back) {
 			t.Errorf("a clock gone back an hour loads the preference %+v, want it begun now", p)
 		}
+	})
+}
+
+// A restart that clamped a hold from a clock gone back stores it so, held or still queued with its move,
+// and a second restart once the clock is right again ends it no later than the first restart said.
+func TestAClampedHoldStaysClampedAcrossASecondRestart(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		for _, queued := range []bool{false, true} {
+			r := newPreferRigOn(t, o, "b", slowB)
+			if queued {
+				m := r.memory("eu")
+				m.Hand.at = queuedPick{move: r.ref("b"), hold: hold{At: r.clock}}
+				if err := r.c.store.commit(context.Background(), transaction{Owners: map[domain.Owner]policyMemory{o.owner: m}}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.pressed("b")
+			}
+			r.close()
+			back := r.clock.Add(-time.Hour)
+			first := newRigAt(t, r.dir, back)
+			first.close()
+			again := newRigAt(t, r.dir, r.clock)
+			h := again.c.state.owners[o.owner].Hand
+			if p := storedHold(h); p == nil || p.Server != "b" || !p.At.Equal(back) {
+				t.Errorf("queued %v: the second restart prefers %+v, want b begun at the first restart's %v", queued, p, back)
+			}
+			if want := map[bool]string{false: "held", true: "queued"}[queued]; pickState(h) != want {
+				t.Errorf("queued %v: the second restart finds the pick %s, want %s", queued, pickState(h), want)
+			}
+			again.close()
+		}
+	})
+}
+
+// A restart that found a hold's day over stores it gone, keeping a queued move, so no later restart on a
+// clock gone back finds it again.
+func TestAnEndedHoldStaysEndedAcrossASecondRestart(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		r := newPreferRigOn(t, o, "b", slowB)
+		m := r.memory("eu")
+		m.Hand.at = queuedPick{move: r.ref("b"), hold: hold{At: r.clock}}
+		if err := r.c.store.commit(context.Background(), transaction{Owners: map[domain.Owner]policyMemory{o.owner: m}}); err != nil {
+			t.Fatal(err)
+		}
+		r.close()
+		first := newRigAt(t, r.dir, r.clock.Add(holdFor+time.Hour))
+		first.close()
+		again := newRigAt(t, r.dir, r.clock.Add(time.Hour))
+		h := again.c.state.owners[o.owner].Hand
+		if p := storedHold(h); p != nil {
+			t.Errorf("the second restart, its clock gone back, found the ended hold %+v", p)
+		}
+		if move, ok := h.queued(); !ok || move != r.ref("b") {
+			t.Errorf("the second restart lost the queued move: %+v", h)
+		}
+		again.close()
 	})
 }
 
 func TestAReportPastAPreferencesEndRanksItWithoutItsTie(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", map[string]int{"a": 10, "b": 10, "c": 50})
-		r.prefers("b", 1)
+		r.prefers("b")
 		wantOrder(t, r.order(), "b", "a", "c")
-		r.clock = r.clock.Add(preferFor + time.Second)
+		r.clock = r.clock.Add(holdFor + time.Second)
 		if a, b := r.priceOf("a"), r.priceOf("b"); a != b {
 			t.Fatalf("a is priced %v and b %v, want a tie", a, b)
 		}
@@ -394,6 +550,38 @@ func TestAReportPastAPreferencesEndRanksItWithoutItsTie(t *testing.T) {
 			t.Error("no first choice, want a")
 		case *first != "a":
 			t.Errorf("first choice %s, want a", *first)
+		}
+	})
+}
+
+// A row written while a pick was a fading boost carries its size beside the day's start. It loads as the
+// hold that day began, and as nothing once the day is over.
+func TestARowFromTheFadingBoostLoadsAsItsHold(t *testing.T) {
+	eachOwner(t, func(t *testing.T, o preferOwner) {
+		for _, c := range []struct {
+			name  string
+			began time.Duration
+			holds bool
+		}{{"within its day", -time.Hour, true}, {"past its day", -holdFor - time.Minute, false}} {
+			t.Run(c.name, func(t *testing.T) {
+				r := newPreferRigOn(t, o, "b", slowB)
+				began := r.clock.Add(c.began)
+				b := refToWire(r.ref("b"))
+				row := `{"selection":{"server":{"l":"b","d":"` + b.Digest + `"}},"lastServed":{"l":"b","d":"` + b.Digest + `"},"leaveBy":"0001-01-01T00:00:00Z",` +
+					`"preferred":{"server":"b","at":"` + began.Format(time.RFC3339Nano) + `","size":12.5}}`
+				if _, err := r.c.store.writer.ExecContext(context.Background(), `UPDATE owners SET memory = ? WHERE id = ?`, row, o.owner.String()); err != nil {
+					t.Fatal(err)
+				}
+				r.close()
+				again := newRigAt(t, r.dir, r.clock)
+				p := storedHold(again.c.state.owners[o.owner].Hand)
+				switch {
+				case !c.holds && p != nil:
+					t.Errorf("a boost whose day is over loads as %+v", p)
+				case c.holds && (p == nil || p.Server != "b" || !p.At.Equal(began) || !p.endsAt().Equal(began.Add(24*time.Hour))):
+					t.Errorf("the boost loads as %+v, want b held from %s", p, began)
+				}
+			})
 		}
 	})
 }

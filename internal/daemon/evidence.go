@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"maps"
 	"slices"
 	"time"
 
@@ -97,17 +96,6 @@ func (ev *evidence) ingest(f signalFrame) {
 // withdrew its route, so it says nothing about the server.
 func (ev *evidence) admits(s domain.Signal) bool {
 	return s.Stamp.Epoch == "" || s.Stamp.Epoch == ev.epoch
-}
-
-// withRecord is the evidence with id's record replaced, for reading what a result would make of it
-// before it is heard.
-func (ev *evidence) withRecord(id domain.LineageID, r record) *evidence {
-	b := *ev.book
-	b.records = maps.Clone(b.records)
-	b.records[id] = r
-	out := *ev
-	out.book = &b
-	return &out
 }
 
 // rankBy follows the signal loop's ranking target, and says whether that changed what state.db keeps.

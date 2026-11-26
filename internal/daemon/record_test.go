@@ -75,10 +75,10 @@ func TestANeverUsedServerAgainstALongRecordWithOneIncident(t *testing.T) {
 		return r
 	}
 	pool := []domain.Lineage{lin("long"), lin("new")}
-	if got := order(pool, map[domain.LineageID]record{"long": long, "new": fresh(100)}, nil, nil, here, now); got[0].ID != "long" {
+	if got := order(pool, map[domain.LineageID]record{"long": long, "new": fresh(100)}, nil, "", here, now); got[0].ID != "long" {
 		t.Errorf("at the same ping the unknown server ranks first: %v", ids(got))
 	}
-	if got := order(pool, map[domain.LineageID]record{"long": long, "new": fresh(75)}, nil, nil, here, now); got[0].ID != "new" {
+	if got := order(pool, map[domain.LineageID]record{"long": long, "new": fresh(75)}, nil, "", here, now); got[0].ID != "new" {
 		t.Errorf("a quarter faster, the unknown server still ranks behind: %v", ids(got))
 	}
 }
@@ -88,7 +88,7 @@ func TestAFarAndANearServerWithTheSameHistoryKeepTheirPlaces(t *testing.T) {
 	history := observed(record{}, t0, now, time.Minute)
 	history, _ = history.charged(now.Add(-time.Hour))
 	records := map[domain.LineageID]record{"far": pinged(history, now, 250), "near": pinged(history, now, 40)}
-	if got := order([]domain.Lineage{lin("far"), lin("near")}, records, nil, nil, here, now); got[0].ID != "near" {
+	if got := order([]domain.Lineage{lin("far"), lin("near")}, records, nil, "", here, now); got[0].ID != "near" {
 		t.Errorf("the same history moved the far server ahead: %v", ids(got))
 	}
 	if f, n := score(records["far"], here, now), score(records["near"], here, now); math.Abs(f/n-250.0/40) > 1e-9 {
@@ -139,7 +139,7 @@ func TestTheOrderPutsRecoveringAndFailedServersBehindAndKeepOutLast(t *testing.T
 	left := pinged(record{}, now, 1)
 	records := map[domain.LineageID]record{"ok": ok, "healing": healing, "dead": dead, "left": left}
 	keepOut := map[domain.LineageID]time.Time{"left": now.Add(time.Minute)}
-	got := order([]domain.Lineage{lin("dead"), lin("left"), lin("healing"), lin("ok"), lin("unprobed")}, records, keepOut, nil, here, now)
+	got := order([]domain.Lineage{lin("dead"), lin("left"), lin("healing"), lin("ok"), lin("unprobed")}, records, keepOut, "", here, now)
 	if want := []domain.LineageID{"ok", "unprobed", "healing", "dead", "left"}; !slices.Equal(ids(got), want) {
 		t.Errorf("order %v, want %v", ids(got), want)
 	}

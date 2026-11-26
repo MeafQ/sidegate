@@ -655,6 +655,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 			return state, none, noGroups, noSplits, err
 		}
 	}
+	normalized := map[domain.Owner]policyMemory{}
 	if err := scanAll(ctx, s.writer, `SELECT id, memory FROM owners`, func(r *sql.Rows) error {
 		var key string
 		var body []byte
@@ -673,6 +674,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 			m.LeaveBy = leave
 		}
 		m.Backoff = m.Backoff.clamped(now, t)
+		stored := m.Hand
 		m.Hand = m.Hand.step(now, restarted{})
 		limit := now.Add(keepOutFor)
 		for l, until := range m.KeepOut {
@@ -680,10 +682,20 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 				m.KeepOut[l] = limit
 			}
 		}
+		if !m.Hand.sameStored(stored) {
+			normalized[owner] = m
+		}
 		state.owners[owner] = m
 		return nil
 	}); err != nil {
 		return state, none, noGroups, noSplits, err
+	}
+	// A hold the restart clamped or ended is stored as it now stands, so a later restart can't begin it
+	// again from the clock that was wrong.
+	if len(normalized) > 0 {
+		if err := s.commit(ctx, transaction{Owners: normalized}); err != nil {
+			return state, none, noGroups, noSplits, err
+		}
 	}
 	if state.records, err = readRecords(ctx, s.writer); err != nil {
 		return state, none, noGroups, noSplits, err
