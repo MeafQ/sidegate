@@ -10,7 +10,8 @@
   "skipped": 0,
   "usedBy": [
     {
-      "slot": "split",
+      "kind": "split",
+      "split": "sr-split",
       "rule": "r-community"
     }
   ]

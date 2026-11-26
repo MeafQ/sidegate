@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +68,7 @@ const ruleTables = `
 CREATE TABLE IF NOT EXISTS rule_lists(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS rule_list_fetch(list TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS rule_list_entries(list TEXT PRIMARY KEY, digest TEXT NOT NULL, domains BLOB NOT NULL, ips BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS split_routes(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS slot_rules(slot TEXT NOT NULL, pos INTEGER NOT NULL, id TEXT NOT NULL, list TEXT NOT NULL, exit BLOB NOT NULL,
 	PRIMARY KEY(slot, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS rule_routes(slot TEXT NOT NULL, rule TEXT NOT NULL, carries BLOB NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
@@ -150,9 +152,15 @@ type slotRow struct {
 	RoutingOp, RoutingClosed domain.EventID
 }
 
-// deleted is the row a delete leaves. Its closure is no owner's choice, and no owner follows it.
-func (r slotRow) deleted() slotRow {
-	r.Deleting, r.Selection = true, domain.Closed(domain.Deleting)
+// deleted is the row a delete leaves. Its closure is no owner's choice, and no owner follows it. It
+// holds a route for each rule it carried, so the routes it ends at teardown are its own whatever its split
+// route becomes meanwhile.
+func (r slotRow) deleted(splits map[domain.SplitRouteID]domain.SplitRoute) slotRow {
+	carried := map[domain.RuleID]routeState{}
+	for _, key := range r.ruleKeys(splits) {
+		carried[key.Rule] = r.Rules[key.Rule]
+	}
+	r.Deleting, r.Selection, r.Rules = true, domain.Closed(domain.Deleting), carried
 	return r
 }
 
@@ -187,28 +195,44 @@ func (r slotRow) withRoute(rule domain.RuleID, next routeState) slotRow {
 	return r
 }
 
-// keys is every route of the slot, its default first and then its rules in order.
-func (r slotRow) keys() []domain.RouteKey {
+// keys is every route of the slot, its default first and then its split route's rules in order. A slot
+// being deleted has the rules it carried when it was deleted.
+func (r slotRow) keys(splits map[domain.SplitRouteID]domain.SplitRoute) []domain.RouteKey {
 	keys := []domain.RouteKey{{Slot: r.Slot.ID}}
-	for _, rule := range r.Slot.Intent.Rules() {
-		keys = append(keys, domain.RouteKey{Slot: r.Slot.ID, Rule: rule.ID})
+	if r.Deleting {
+		for _, rule := range slices.Sorted(maps.Keys(r.Rules)) {
+			keys = append(keys, domain.RouteKey{Slot: r.Slot.ID, Rule: rule})
+		}
+		return keys
+	}
+	if sid, ok := r.Slot.Intent.Exit().Split(); ok {
+		for _, rule := range splits[sid].Rules {
+			keys = append(keys, domain.RouteKey{Slot: r.Slot.ID, Rule: rule.ID})
+		}
 	}
 	return keys
 }
 
 // ruled says the slot has rules, so one of its routes can be down while it stays open for the others.
-func (r slotRow) ruled() bool { return len(r.Slot.Intent.Rules()) > 0 }
+func (r slotRow) ruled(splits map[domain.SplitRouteID]domain.SplitRoute) bool {
+	sid, ok := r.Slot.Intent.Exit().Split()
+	return ok && len(splits[sid].Rules) > 0
+}
 
-// uses is every route of a live slot with the Exit it takes. A slot being deleted uses nothing.
-func (r slotRow) uses() []exitUse {
+// uses is every route of a live slot with the leaf Exit it takes. A slot being deleted uses nothing.
+func (r slotRow) uses(splits map[domain.SplitRouteID]domain.SplitRoute) []exitUse {
 	if r.Deleting {
 		return nil
 	}
-	uses := []exitUse{{Slot: r.Slot.ID, Exit: r.Slot.Intent.Exit()}}
-	for _, rule := range r.Slot.Intent.Rules() {
-		uses = append(uses, exitUse{Slot: r.Slot.ID, Rule: rule.ID, List: rule.List, Exit: rule.Exit})
+	if sid, ok := r.Slot.Intent.Exit().Split(); ok {
+		sr := splits[sid]
+		uses := []exitUse{{Slot: r.Slot.ID, Split: sid, Exit: sr.Default}}
+		for _, rule := range sr.Rules {
+			uses = append(uses, exitUse{Slot: r.Slot.ID, Split: sid, Rule: rule.ID, List: rule.List, Exit: rule.Exit})
+		}
+		return uses
 	}
-	return uses
+	return []exitUse{{Slot: r.Slot.ID, Exit: r.Slot.Intent.Exit()}}
 }
 
 // withClient binds the row to UniFi's client id, as a pass that found no route to it or found one, and
@@ -258,6 +282,8 @@ type transaction struct {
 	Collected      []domain.LineageID // Deleted servers whose rows and records go.
 	Groups         []domain.Group
 	DeletedGroups  []domain.GroupID
+	SplitRoutes    []domain.SplitRoute
+	DeletedSplits  []domain.SplitRouteID
 	RefreshEvents  []refreshEvent
 	Slots          []slotRow
 	DeletedSlots   []domain.SlotID
@@ -278,6 +304,9 @@ type transaction struct {
 	Settings       *Settings
 	Meta           map[string]uint64
 	DeletedMeta    []string
+	// LegacyRulesMigrated empties slot_rules, whose rows a boot migrated into split routes in this same
+	// commit, so no later boot migrates them again over what the owner has since chosen.
+	LegacyRulesMigrated bool
 	// OwesErase is set on a commit that forgets credentials. A deleted row stays in the file's free
 	// pages and in the WAL's older frames until erase rebuilds the file and empties the WAL.
 	OwesErase bool
@@ -377,16 +406,17 @@ func (s *store) migrate(ctx context.Context) error {
 // its own length from now. The world it returns is the catalogue, groups and Exits as stored, with nothing
 // refused yet, since only a running core can say that.
 func (s *store) recover(ctx context.Context, now time.Time, t timings) (durableState, world, error) {
-	state, catalogue, groups, err := s.load(ctx, now, t)
+	state, catalogue, groups, splits, err := s.load(ctx, now, t)
 	if err != nil {
 		return state, world{}, err
 	}
-	return state, newWorld(catalogue, groups, map[domain.ServerRef]bool{}, usesOf(state.slots)), nil
+	return state, newWorld(catalogue, groups, splits, map[domain.ServerRef]bool{}, usesOf(state.slots, splits)), nil
 }
 
-func (s *store) load(ctx context.Context, now time.Time, t timings) (durableState, domain.Catalogue, map[domain.GroupID]domain.Group, error) {
+func (s *store) load(ctx context.Context, now time.Time, t timings) (durableState, domain.Catalogue, map[domain.GroupID]domain.Group, map[domain.SplitRouteID]domain.SplitRoute, error) {
 	var none domain.Catalogue
 	noGroups := map[domain.GroupID]domain.Group{}
+	noSplits := map[domain.SplitRouteID]domain.SplitRoute{}
 	state := durableState{
 		sources:  map[domain.SourceID]domain.Source{},
 		fetches:  map[domain.SourceID]catalogue.FetchState{},
@@ -404,14 +434,14 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		"catalogue_revision": (*uint64)(&state.catalogueRevision), "settings_revision": &state.settingsRevision, acceptedKeyMeta: &state.acceptedKey, eraseOwedKey: &erasing}
 	rows, err := s.writer.QueryContext(ctx, `SELECT key, value FROM meta`)
 	if err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var key string
 		var value int64
 		if err := rows.Scan(&key, &value); err != nil {
-			return state, none, noGroups, err
+			return state, none, noGroups, noSplits, err
 		}
 		if p, ok := meta[key]; ok {
 			*p = uint64(value)
@@ -428,18 +458,18 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	switch err := s.writer.QueryRowContext(ctx, `SELECT body FROM settings WHERE id=1`).Scan(&body); {
 	case err == nil:
 		if err := json.Unmarshal(body, &state.settings); err != nil {
-			return state, none, noGroups, fmt.Errorf("settings: %w", err)
+			return state, none, noGroups, noSplits, fmt.Errorf("settings: %w", err)
 		}
 	case !errors.Is(err, sql.ErrNoRows):
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	switch err := s.writer.QueryRowContext(ctx, `SELECT body FROM ranking WHERE id=1`).Scan(&body); {
 	case err == nil:
 		if state.ranking, err = decodeRanking(body); err != nil {
-			return state, none, noGroups, fmt.Errorf("ranking: %w", err)
+			return state, none, noGroups, noSplits, fmt.Errorf("ranking: %w", err)
 		}
 	case !errors.Is(err, sql.ErrNoRows):
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 
 	if err := scanAll(ctx, s.writer, `SELECT ref, value FROM secrets`, func(r *sql.Rows) error {
@@ -450,7 +480,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.secrets[domain.SecretRef(ref)] = domain.NewSecret(value)
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	if err := scanAll(ctx, s.writer, `SELECT id, revision FROM retired`, func(r *sql.Rows) error {
 		var id string
@@ -461,7 +491,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.retired[id] = uint64(revision)
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	if err := scanAll(ctx, s.writer, `SELECT id, body FROM sources`, func(r *sql.Rows) error {
 		var id string
@@ -476,7 +506,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.sources[source.ID] = source
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	if err := scanAll(ctx, s.writer, `SELECT source, body FROM fetch_state`, func(r *sql.Rows) error {
 		var id string
@@ -491,7 +521,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.fetches[domain.SourceID(id)] = fs
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	var lineages []domain.Lineage
 	if err := scanAll(ctx, s.writer, `SELECT id, source, body FROM lineages`, func(r *sql.Rows) error {
@@ -507,7 +537,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		lineages = append(lineages, l)
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	// A deleted source's servers are orphaned here as well as by the delete, so one deleted by a build
 	// that kept their credentials loses them at the next start.
@@ -522,7 +552,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}
 	if len(orphans) > 0 {
 		if err := s.commit(ctx, transaction{Lineages: orphans, OwesErase: true}); err != nil {
-			return state, none, noGroups, err
+			return state, none, noGroups, noSplits, err
 		}
 	}
 	catalogue := domain.NewCatalogue(domain.CatalogueRevision(state.catalogueRevision), lineages)
@@ -541,15 +571,34 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		groups[g.ID] = g
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
+	}
+	splits := map[domain.SplitRouteID]domain.SplitRoute{}
+	if err := scanAll(ctx, s.writer, `SELECT id, revision, body FROM split_routes`, func(r *sql.Rows) error {
+		var id string
+		var revision int64
+		var body []byte
+		if err := r.Scan(&id, &revision, &body); err != nil {
+			return err
+		}
+		sr, err := decodeSplitRoute(domain.SplitRouteID(id), domain.SplitRouteRevision(revision), body)
+		if err != nil {
+			return fmt.Errorf("split route %s: %w", id, err)
+		}
+		splits[sr.ID] = sr
+		return nil
+	}); err != nil {
+		return state, none, noGroups, noSplits, err
 	}
 	if err := s.loadLists(ctx, &state); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
-	rules, routes, err := s.loadRules(ctx)
+	legacyRules, routes, err := s.loadRules(ctx)
 	if err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
+	var migratedSplits []domain.SplitRoute
+	var migratedSlots []slotRow
 	if err := scanAll(ctx, s.writer, `SELECT id, version, deleting, intent, allocation, carries, created FROM slots`, func(r *sql.Rows) error {
 		var id string
 		var version, deleting, created int64
@@ -563,27 +612,48 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		if row.Slot.Intent, err = decodeIntent(intent); err != nil {
 			return fmt.Errorf("slot %s intent: %w", id, err)
 		}
-		if held := rules[row.Slot.ID]; len(held) > 0 {
-			if row.Slot.Intent, err = domain.NewIntentWithRules(row.Slot.Intent.Name(), row.Slot.Intent.Exit(), held); err != nil {
-				return fmt.Errorf("slot %s rules: %w", id, err)
-			}
-			for _, rule := range held {
-				if !row.Deleting && state.lists[rule.List].Snapshot.Empty() {
-					return fmt.Errorf("slot %s rule %s names list %s, which has no entries", id, rule.ID, rule.List)
-				}
-			}
-			row.Rules = routes[row.Slot.ID]
-		}
 		if row.Slot.Allocation, err = decodeAllocation(allocation); err != nil {
 			return fmt.Errorf("slot %s allocation: %w", id, err)
 		}
 		if err := decodeCarries(carries, &row); err != nil {
 			return fmt.Errorf("slot %s: %w", id, err)
 		}
+		if held := legacyRules[row.Slot.ID]; len(held) > 0 && !row.Slot.Intent.Exit().IsSplit() {
+			sid := migratedSplitID(row.Slot.ID, splits)
+			sname := migratedSplitName(row.Slot.Intent.Name(), splits)
+			sr, err := domain.NewSplitRoute(sid, 1, sname, row.Slot.Intent.Exit(), held)
+			if err != nil {
+				return fmt.Errorf("migrate slot %s rules: %w", id, err)
+			}
+			splits[sr.ID] = sr
+			row.Slot.Intent, err = domain.NewIntent(row.Slot.Intent.Name(), domain.SplitExit(sr.ID))
+			if err != nil {
+				return fmt.Errorf("migrate slot %s intent: %w", id, err)
+			}
+			row.Rules = routes[row.Slot.ID]
+			migratedSplits = append(migratedSplits, sr)
+			migratedSlots = append(migratedSlots, row)
+		} else if sid, ok := row.Slot.Intent.Exit().Split(); ok {
+			sr, known := splits[sid]
+			if !row.Deleting && !known {
+				return fmt.Errorf("slot %s names split route %s, which is gone", id, sid)
+			}
+			for _, rule := range sr.Rules {
+				if !row.Deleting && state.lists[rule.List].Snapshot.Empty() {
+					return fmt.Errorf("slot %s rule %s names list %s, which has no entries", id, rule.ID, rule.List)
+				}
+			}
+			row.Rules = routes[row.Slot.ID]
+		}
 		state.slots[row.Slot.ID] = row
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
+	}
+	if len(legacyRules) > 0 {
+		if err := s.commit(ctx, transaction{SplitRoutes: migratedSplits, Slots: migratedSlots, LegacyRulesMigrated: true}); err != nil {
+			return state, none, noGroups, noSplits, err
+		}
 	}
 	if err := scanAll(ctx, s.writer, `SELECT id, memory FROM owners`, func(r *sql.Rows) error {
 		var key string
@@ -613,13 +683,13 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.owners[owner] = m
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	if state.records, err = readRecords(ctx, s.writer); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	if err := s.writer.QueryRowContext(ctx, `SELECT COALESCE(MAX(`+eventSequenceSQL+`), 0) FROM switch_events`).Scan(&state.lastEvent); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	owed := map[domain.EventID]domain.Switch{}
 	if err := scanAll(ctx, s.writer, `SELECT id, owner, intent, reason, requested_at, applied_at, body FROM switch_events
@@ -631,22 +701,58 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		owed[sw.ID] = sw
 		return nil
 	}); err != nil {
-		return state, none, noGroups, err
+		return state, none, noGroups, noSplits, err
 	}
 	err = scanAll(ctx, s.writer, `SELECT slot, '', event FROM pending
-		UNION ALL SELECT p.slot, p.rule, p.event FROM rule_pending p JOIN slot_rules r ON r.slot=p.slot AND r.id=p.rule JOIN slots s ON s.id=p.slot`, func(r *sql.Rows) error {
+		UNION ALL SELECT p.slot, p.rule, p.event FROM rule_pending p JOIN slots s ON s.id=p.slot`, func(r *sql.Rows) error {
 		var slot, rule, event string
 		if err := r.Scan(&slot, &rule, &event); err != nil {
 			return err
+		}
+		key := domain.RouteKey{Slot: domain.SlotID(slot), Rule: domain.RuleID(rule)}
+		if key.Rule != "" {
+			if !slices.Contains(state.slots[key.Slot].keys(splits), key) {
+				return nil
+			}
 		}
 		sw, ok := owed[domain.EventID(event)]
 		if !ok {
 			return fmt.Errorf("slot %s owes event %s, which is gone", slot, event)
 		}
-		state.pending[domain.RouteKey{Slot: domain.SlotID(slot), Rule: domain.RuleID(rule)}] = sw
+		state.pending[key] = sw
 		return nil
 	})
-	return state, catalogue, groups, err
+	return state, catalogue, groups, splits, err
+}
+
+func migratedSplitID(slot domain.SlotID, taken map[domain.SplitRouteID]domain.SplitRoute) domain.SplitRouteID {
+	base := "sr-" + string(slot)
+	if len(base) > 28 {
+		base = base[:28]
+	}
+	id := domain.SplitRouteID(base)
+	for n := 2; ; n++ {
+		if _, exists := taken[id]; !exists {
+			return id
+		}
+		id = domain.SplitRouteID(fmt.Sprintf("%s-%d", base, n))
+	}
+}
+
+func migratedSplitName(slotName string, taken map[domain.SplitRouteID]domain.SplitRoute) string {
+	used := map[string]bool{}
+	for _, sr := range taken {
+		used[nameKey(sr.Name)] = true
+	}
+	base := strings.TrimSpace(slotName)
+	if base == "" {
+		base = "Split route"
+	}
+	name := base
+	for n := 2; used[nameKey(name)]; n++ {
+		name = fmt.Sprintf("%s %d", base, n)
+	}
+	return name
 }
 
 // loadLists reads each rule list with its accepted entries and its fetches.
@@ -676,33 +782,40 @@ func (s *store) loadLists(ctx context.Context, state *durableState) error {
 	})
 }
 
-// loadRules reads each slot's rules in order, and what each carries.
+// loadRules reads any legacy slot_rules (for migration) and each slot's stored rule route states.
 func (s *store) loadRules(ctx context.Context) (map[domain.SlotID][]domain.SlotRule, map[domain.SlotID]map[domain.RuleID]routeState, error) {
 	rules, routes := map[domain.SlotID][]domain.SlotRule{}, map[domain.SlotID]map[domain.RuleID]routeState{}
-	err := scanAll(ctx, s.writer, `SELECT r.slot, r.id, r.list, r.exit, c.carries FROM slot_rules r
-		LEFT JOIN rule_routes c ON c.slot=r.slot AND c.rule=r.id ORDER BY r.slot, r.pos`, func(r *sql.Rows) error {
+	err := scanAll(ctx, s.writer, `SELECT slot, id, list, exit FROM slot_rules ORDER BY slot, pos`, func(r *sql.Rows) error {
 		var slot, id, list string
-		var exit, carries []byte
-		if err := r.Scan(&slot, &id, &list, &exit, &carries); err != nil {
+		var exit []byte
+		if err := r.Scan(&slot, &id, &list, &exit); err != nil {
 			return err
 		}
 		to, err := decodeExit(exit)
 		if err != nil {
 			return fmt.Errorf("slot %s rule %s: %w", slot, id, err)
 		}
-		key := domain.RouteKey{Slot: domain.SlotID(slot), Rule: domain.RuleID(id)}
-		rules[key.Slot] = append(rules[key.Slot], domain.SlotRule{ID: key.Rule, List: domain.RuleListID(list), Exit: to})
-		if carries == nil {
-			return nil
+		rules[domain.SlotID(slot)] = append(rules[domain.SlotID(slot)], domain.SlotRule{ID: domain.RuleID(id), List: domain.RuleListID(list), Exit: to})
+		return nil
+	})
+	if err != nil {
+		return rules, routes, err
+	}
+	err = scanAll(ctx, s.writer, `SELECT slot, rule, carries FROM rule_routes`, func(r *sql.Rows) error {
+		var slot, id string
+		var carries []byte
+		if err := r.Scan(&slot, &id, &carries); err != nil {
+			return err
 		}
 		route, err := decodeRoute(carries)
 		if err != nil {
 			return fmt.Errorf("slot %s rule %s: %w", slot, id, err)
 		}
-		if routes[key.Slot] == nil {
-			routes[key.Slot] = map[domain.RuleID]routeState{}
+		sid := domain.SlotID(slot)
+		if routes[sid] == nil {
+			routes[sid] = map[domain.RuleID]routeState{}
 		}
-		routes[key.Slot][key.Rule] = route
+		routes[sid][domain.RuleID(id)] = route
 		return nil
 	})
 	return rules, routes, err
@@ -778,6 +891,9 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	for key, value := range tx.Meta {
 		exec(`INSERT INTO meta VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, int64(value))
 	}
+	if tx.LegacyRulesMigrated {
+		exec(`DELETE FROM slot_rules`)
+	}
 	for _, key := range tx.DeletedMeta {
 		exec(`DELETE FROM meta WHERE key=?`, key)
 	}
@@ -842,6 +958,17 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	}
 	for _, id := range tx.DeletedGroups {
 		exec(`DELETE FROM groups WHERE id=?`, string(id))
+	}
+	for _, sr := range tx.SplitRoutes {
+		body, jerr := encodeSplitRoute(sr)
+		if jerr != nil {
+			return jerr
+		}
+		exec(`INSERT INTO split_routes VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body`,
+			string(sr.ID), int64(sr.Revision), body)
+	}
+	for _, id := range tx.DeletedSplits {
+		exec(`DELETE FROM split_routes WHERE id=?`, string(id))
 	}
 	for _, e := range tx.RefreshEvents {
 		diagnostics, jerr := json.Marshal(e.Diagnostics)
@@ -915,6 +1042,8 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 			} else {
 				exec(`DELETE FROM rule_pending WHERE slot=? AND rule=?`, string(l.Slot), string(l.Rule))
 			}
+		} else if l.Rule != "" {
+			exec(`DELETE FROM rule_pending WHERE slot=? AND rule=?`, string(l.Slot), string(l.Rule))
 		}
 		exec(`INSERT INTO landings(slot, rule, event, at) VALUES(?,?,?,?)`, string(l.Slot), string(l.Rule), event, l.At.UnixMilli())
 	}
@@ -974,25 +1103,18 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	return nil
 }
 
-// writeRules stores a slot's rules as its row has them. A rule the row dropped goes with what it carried
-// and the move it owed.
+// writeRules stores what each rule of a slot carries. Rules dropped from the slot leave rule_routes
+// here and rule_pending via endOf landings.
 func writeRules(row slotRow, exec func(string, ...any)) error {
 	slot := string(row.Slot.ID)
-	exec(`DELETE FROM slot_rules WHERE slot=?`, slot)
 	exec(`DELETE FROM rule_routes WHERE slot=?`, slot)
-	for pos, rule := range row.Slot.Intent.Rules() {
-		exit, err := encodeExit(rule.Exit)
+	for _, ruleID := range slices.Sorted(maps.Keys(row.Rules)) {
+		carries, err := encodeRoute(row.Rules[ruleID])
 		if err != nil {
 			return err
 		}
-		carries, err := encodeRoute(row.route(rule.ID))
-		if err != nil {
-			return err
-		}
-		exec(`INSERT INTO slot_rules VALUES(?,?,?,?,?)`, slot, pos, string(rule.ID), string(rule.List), exit)
-		exec(`INSERT INTO rule_routes VALUES(?,?,?)`, slot, string(rule.ID), carries)
+		exec(`INSERT INTO rule_routes VALUES(?,?,?)`, slot, string(ruleID), carries)
 	}
-	exec(`DELETE FROM rule_pending WHERE slot=?1 AND rule NOT IN (SELECT id FROM slot_rules WHERE slot=?1)`, slot)
 	return nil
 }
 
@@ -1085,7 +1207,7 @@ func (s *store) trimEvents(ctx context.Context, before time.Time) error {
 // a key: a group's picks, a slot's Exit and what it carries, its rules' and what they carry, an owner's memory, a switch's servers
 // and evidence, and a refresh's replaced servers. A lineage's own row isn't one: its config keys
 // borrow lineage IDs and name configs.
-var namingColumns = [][2]string{{"groups", "body"}, {"slots", "intent"}, {"slots", "carries"}, {"slot_rules", "exit"}, {"rule_routes", "carries"},
+var namingColumns = [][2]string{{"groups", "body"}, {"split_routes", "body"}, {"slots", "intent"}, {"slots", "carries"}, {"slot_rules", "exit"}, {"rule_routes", "carries"},
 	{"owners", "memory"}, {"switch_events", "body"}, {"refresh_events", "replaced"}}
 
 func (s *store) named(ctx context.Context, ids []domain.LineageID) (map[domain.LineageID]bool, error) {

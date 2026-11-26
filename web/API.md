@@ -9,7 +9,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | Method and path | Request | 2xx answer |
 |---|---|---|
 | `GET api/session` | | `Session`: the user, the CSRF token, the daemon's `version`, a tag such as `v0.1.0` or `dev-…` from a checkout, and `release`, the name of the release under `releases/` it runs from, `null` outside one |
-| `GET api/state` | | `View`: slots, sources, groups, rule lists and their revisions, and the built-in Exits |
+| `GET api/state` | | `View`: slots, sources, groups, split routes, rule lists and their revisions, and the built-in Exits |
 | `GET api/servers?limit=&cursor=&source=&country=` | | `ServerPage`: `next` is empty on the last page |
 | `GET api/analytics?from=&to=&bucket=&source=&lineage=` | `bucket` as `300s`; the last two repeat | `AnalyticsReport` |
 | `GET api/switches` | | `SwitchEvent[]` |
@@ -21,10 +21,12 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
-| `PUT api/slots/{id}` | `SlotInput`, with a precondition. An Exit is required, and so is `rules`, `[]` for none. See "Rules and rule lists" | `SlotView` |
+| `PUT api/slots/{id}` | `SlotInput`, with a precondition. An Exit is required (any leaf Exit or a split route). See "Rules and rule lists" | `SlotView` |
 | `DELETE api/slots/{id}` | no body | any 2xx. `409 referenced` while UniFi routes point at it, as of the daemon's last read of its VPN Client, which a restart keeps |
 | `POST api/slots/{id}/client/enable` | no body | `202`. `422` unless `unifi.client` is `disabled` |
 | `POST api/slots/{id}/client/recreate` | no body | `202`. `422` unless `unifi.client` is `deleted` |
+| `PUT api/split-routes/{id}` | `SplitRouteInput`, with a precondition. A default leaf Exit is required (never another split route), and so is `rules`. A replace may send `[]`; a create (`If-None-Match: *`) needs at least one rule, else `422 ruleMissing`. See "Rules and rule lists" | `SplitRouteView` |
+| `DELETE api/split-routes/{id}` | no body | any 2xx. `409 referenced` naming the slots |
 | `PUT api/sources/{id}` | `SourceInput`, with a precondition | `SourceView` |
 | `DELETE api/sources/{id}` | no body | any 2xx. `409 referenced` naming the routes, see below |
 | `POST api/sources/{id}/refresh` | no body, or `{ userAgent }`, no precondition | `202`. `422` on a pasted source. See "Saving a source" |
@@ -93,7 +95,7 @@ A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` a
 
 ## Revisions and preconditions
 
-A revision is a non-negative integer. At one id it counts up by one, also across a delete and a create at that id, so an old `If-Match` can never pass on a new item. A slot names it `version`. Sources, groups, rule lists and settings name it `revision`. The page reads it from the JSON of a 2xx, so a 2xx needs no `ETag`.
+A revision is a non-negative integer. At one id it counts up by one, also across a delete and a create at that id, so an old `If-Match` can never pass on a new item. A slot names it `version`. Sources, groups, split routes, rule lists and settings name it `revision`. The page reads it from the JSON of a 2xx, so a 2xx needs no `ETag`.
 
 A versioned PUT carries exactly one of these:
 
@@ -170,17 +172,18 @@ Every error from the daemon has this body, with `revision` only on a `412` and `
 | `badUserAgent` | A User-Agent that isn't one line of at most 200 characters |
 | `badRefresh` | A negative refresh interval, or a rule list's outside 15 minutes to 7 days |
 | `notHttps` | A source or rule list URL that isn't `https` |
-| `slotGone`, `groupGone`, `sourceGone`, `serverGone` | What the write names isn't there, or is a tombstone |
+| `slotGone`, `groupGone`, `sourceGone`, `splitRouteGone`, `serverGone` | What the write names isn't there, or is a tombstone |
 | `notTestable` | A Test of a server the core can't run, or that left its source |
 | `groupEmpty`, `sourceEmpty`, `builtInEmpty` | An Exit on a group or source no present server is in, or on All servers when no source has one the core runs |
 | `ruleListGone` | A rule, or a write or text read, names a list that isn't there |
 | `ruleListEmpty` | A rule on a list nothing was accepted of yet |
-| `duplicateRuleList` | Two rules of one slot on one list |
-| `tooManyRules` | More than 32 rules on one slot |
-| `rulesTooLarge` | Every slot's rules together are more than one rewrite of the core's routing carries, 2.75 MiB |
-| `tooManyEntries`, `noUsableEntries` | Pasted entries past 25,000, or none. Past 512 KiB of text they are `tooLarge` |
+| `duplicateRuleList` | Two rules of one split route on one list |
+| `tooManyRules` | More than 32 rules on one split route |
+| `tooManyEntries`, `noUsableEntries` | Entries past 250,000, or none. Past 512 KiB of pasted text or 8 MiB fetched they are `tooLarge` |
 | `badRuleEntry` | A pasted line that is no entry. `detail` names the line and why: `Invalid entry on line 3`, `Private IP range on line 2`, `IPv6 is not supported on line 1` |
-| `inUse` | A delete of a group, source or rule list a slot uses |
+| `unsupportedFormat` | A binary rule-set (`.mrs`, `.srs`) was pasted or fetched |
+| `fetchFailed` | A synchronous remote rule-list fetch on create or URL edit failed. `detail` names why (e.g. `HTTP 404`, `Request timed out`, `Connection failed`) |
+| `inUse` | A delete of a group, source, split route or rule list a slot or split route uses |
 | `routed` | A delete of a slot UniFi routes point at |
 | `sourcesGone` | A rule whose every source is gone |
 | `ownerIdle` | A press on a group or source no slot follows |
@@ -196,7 +199,7 @@ Every error from the daemon has this body, with `revision` only on a `412` and `
 | `lifecycleRunning` | An update while an install, upgrade or uninstall over SSH runs (`409`, kind `capacity`) |
 | `nameMissing`, `urlMissing`, `textMissing` | A name, a new source's URL or a new paste's text is empty |
 | `nameTaken` | A new slot's name, or the one a slot is renamed to, is another slot's or, as of the daemon's last read of UniFi, another UniFi network's, or a rule list's is another list's, in any casing (`422`) |
-| `ruleMissing` | A new group that could hold no server: no condition set, or box is ticked with nothing ticked |
+| `ruleMissing` | A new group that could hold no server: no condition set, or box is ticked with nothing ticked. A new split route with no rule |
 | `notRemote` | A refresh, or a URL read, of a pasted source |
 | `originFixed` | A source changed between a URL and pasted text |
 | `retentionRange` | Retention outside 1 to 365 days |
@@ -225,7 +228,7 @@ A refresh moves no `revision`, so a source's `PUT` is refused only by another ow
 
 ### Exits and switches
 
-An Exit is one server, one group, one source, `all`, `direct` or `block`. A source as an Exit is a group of every present server it lists, and `all`, All servers, a group of every present server any source lists. `builtIns` in `api/state` gives All servers as a group is given: `resolved`, `firstChoice`, `order`, `preferred` and `moves7d`. `direct` sends the slot's new connections to the WAN and `block` drops them, with the tunnel up, no change in UniFi and no restart of the core. Their status is `direct` and `block`, `downReason` is null, and `runtime.applied.kind` says so once the core has it. Moving a slot onto, off or between them is an Exit change: open connections close, and the switch reads `exitChanged`, to or from `direct` or `block`. A slot back from them with no server ready yet selects `down` with `noExit` until one is. An Exit naming a group that resolves to nothing, or a source with no present server, is `422`.
+An Exit is one server, one group, one source, `all`, `direct`, `block`, or (on a slot) a `split` route (`{ kind: "split", split }`). Nesting a split route inside another split route is `422 malformed`. A source as an Exit is a group of every present server it lists, and `all`, All servers, a group of every present server any source lists. `builtIns` in `api/state` gives All servers as a group is given: `resolved`, `firstChoice`, `order`, `preferred` and `moves7d`. `direct` sends the slot's new connections to the WAN and `block` drops them, with the tunnel up, no change in UniFi and no restart of the core. Their status is `direct` and `block`, `downReason` is null, and `runtime.applied.kind` says so once the core has it. Moving a slot onto, off or between them is an Exit change: open connections close, and the switch reads `exitChanged`, to or from `direct` or `block`. A slot back from them with no server ready yet selects `down` with `noExit` until one is. An Exit naming a group that resolves to nothing, or a source with no present server, is `422`.
 
 A slot's `status` is `serving`, `checking`, `failed`, `direct` or `block`. A slot on a server, group or source that no ready server serves yet, a new one or one back from Direct or Block, the write's own answer included, is `checking` while one of its servers has no check result yet, or one is ready and the election hasn't taken it. It is `failed` with `noUsableServer` once every one has a result and none is ready, and `failed` with the pool's own reason (`serverMissing`, `serverRefused`, `noUsableServer`) when it has no server it can use. A `checking` or `failed` slot names no `server`, and `checking` has a null `downReason`, so a slot's `downReason` is never `unselected` or `noExit`; those stay in a selection.
 
@@ -237,11 +240,11 @@ A `SwitchEvent` names its `owner`: a slot whose default route moved on its own, 
 
 ### Rules and rule lists
 
-A slot's `rules` come before its default Exit, first match first: each sends what a rule list matches to an Exit of its own. Each rule is a route with its own selection, failover, `pending` and flows, as the default is, and `SlotRuleView` gives it as `SlotView` gives the default. A rule's `id` is the client's or, left out, the daemon's, and outlives its edits and moves. A rule whose servers are all down while another route of its slot is up has its traffic dropped, and the slot's gate stays open; with every route down the gate closes, as a slot with no rules does. `applied` is what the core's readback shows the rule on. `listPending` says the core still holds the list as it was before its last change.
+A split route (`SplitRouteView`) is a named, reusable routing policy that holds ordered `rules` before a `default` leaf Exit, first match first: each rule sends what a rule list matches to an Exit of its own. Any number of slots may point their Exit at the same split route (`{ kind: "split", split }`), and `SlotView.rules` projects the live per-slot route state (`SlotRuleView`) for each rule, while the slot's top-level status reflects its `default` Exit. Each rule is a route with its own selection, failover, `pending` and flows, as the default is. A rule's `id` is the client's or, left out, the daemon's, and outlives its edits and moves. A rule whose servers are all down while another route of its slot is up has its traffic dropped, and the slot's gate stays open; with every route down the gate closes, as a slot with no rules does. `applied` is what the core's readback shows the rule on. `listPending` says the core still holds the list as it was before its last change.
 
-A rule added, removed, reordered or given another list ends the slot's open connections once the core reads back as saved, and so does a pasted list's edit that changes what it matches. An Exit's change ends them as any does. A remote list's refresh ends none.
+A rule added, removed, reordered or given another list ends open connections on every slot using that split route once the core reads back as saved, and so does a pasted list's edit that changes what it matches. Renaming a split route ends no connections. An Exit's change ends them as any does. A remote list's refresh ends none. `usedBy` on a group, source or rule list carries `{ kind: "slot", slot }` for direct slot uses and `{ kind: "split", split, rule }` (`rule: null` for `default`) for split route uses; `usedBy` on a split route lists the slot ids pointing at it.
 
-A rule list is a URL or pasted text, and can't change between them. `RuleListInput` is `{ name, origin }`, with `origin` either `{ kind: "remote", url, refreshEverySeconds, paused }` or `{ kind: "manual", text }`, and a null `url` or `text` leaves the stored one. `refreshEverySeconds` is 15 minutes to 7 days, and 0 is 6 hours. An entry is a domain, `domain:` or `full:` and one, or an IPv4 address or range, one a line. Pasted text is refused at its first line that is none. A fetched list skips such lines and counts them in `skipped`, and a fetch that fails, has no entry, or would take the slots' rules past 2.75 MiB (`rules_too_large`) leaves the list as it was last accepted. `RuleListView` carries counts only: the text and the URL, which can hold a token, have routes of their own. A new URL is fetched at once, and the list keeps what it had until that fetch is accepted.
+A rule list is a URL or pasted text, and can't change between them. `RuleListInput` is `{ name, origin }`, with `origin` either `{ kind: "remote", url, refreshEverySeconds, paused }` or `{ kind: "manual", text }`, and a null `url` or `text` leaves the stored one. `refreshEverySeconds` is 15 minutes to 7 days, and 0 is 6 hours. Entries may be plain domains/IPv4 CIDRs, Xray `domain:`/`full:`, Clash/Mihomo YAML (`payload:`, `- '…'`, `+.x`), Surge/Shadowrocket (`DOMAIN-SUFFIX,`, `DOMAIN,`, `HOST-SUFFIX,`, `HOST,`, `IP-CIDR,`), AdGuard (`||domain^`), hosts (`0.0.0.0`/`127.0.0.1`), or sing-box JSON `rule-set`. Binary rule-sets (`.mrs`/`.srs`) are refused (`unsupportedFormat`). Pasted text is refused at its first invalid entry; a fetched list skips unsupported lines and counts them in `skipped`. Creating a remote list or changing its URL fetches synchronously (15 s timeout) before committing, refusing a failed fetch (`fetchFailed`/`unsupportedFormat`/`noUsableEntries`/`tooLarge`/`tooManyEntries`) without storing a zero-entry list or touching the prior URL and snapshot. Subsequent scheduled or manual refreshes that fail keep the last accepted snapshot. `RuleListView` carries counts only: the text and the URL, which can hold a token, have routes of their own.
 
 ### Preferring a server
 
@@ -313,10 +316,10 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 
 ### What a slot uses
 
-One rule covers groups, sources and rule lists. A `DELETE` of a group a route uses is `409 referenced`, and so is a `DELETE` of a rule list a rule matches, and of a source when a route's Exit is the source, one of its servers, a group the delete would remove, or All servers when the delete would take the last server it would use. The message names the slots, each rule's with its list, and `usedBy` on each lists the routes before the delete is asked, as `{ slot, rule }` with a null `rule` for a slot's default: on a group, the routes whose Exit is the group; on a rule list, its rules; on a source, every route its delete would be refused for, so the page draws each as a row to repoint. A source's `resolved` is its present servers the core hasn't refused. A source's `removes` names the groups its delete would remove with it. Deleting a source leaves its servers as tombstones that keep their `label`, `name`, `country`, `protocol` and `transport`, so history still names them, and nothing they were reached by. The 2xx says the delete landed. What it removed leaves state.db's free space then, or, when a page read in progress or a full disk holds that up, within a minute of it clearing. A tombstone leaves `api/servers` once it was deleted longer ago than `analyticsRetentionDays`, with no result since, no sample analytics can still show, and nothing else still names it. It rewrites the groups that name it and removes one whose sources condition named only it, because an unset condition means any source, and one that is `"box": "ticked"` alone and loses all its ticks. A `PUT` of a group naming a source that is gone drops that source, and a rule left with none is `422`, so the owner chooses. An Exit naming a missing group or a tombstoned server is `422`.
+One rule covers groups, sources and rule lists. A `DELETE` of a group a route uses is `409 referenced`, and so is a `DELETE` of a rule list a rule matches, and of a source when a route's Exit is the source, one of its servers, a group the delete would remove, or All servers when the delete would take the last server it would use. The message names the slots, each rule's with its list, and `usedBy` on each lists the routes before the delete is asked, as a `UsageRef`, `{ "kind": "slot", "slot": "…" }` for a slot's leaf Exit or `{ "kind": "split", "split": "…", "rule": "…" }` for a split route's rule, with a null `rule` for its default: on a group, the routes whose Exit is the group; on a rule list, its rules; on a source, every route its delete would be refused for, so the page draws each as a row to repoint. A source's `resolved` is its present servers the core hasn't refused. A source's `removes` names the groups its delete would remove with it. Deleting a source leaves its servers as tombstones that keep their `label`, `name`, `country`, `protocol` and `transport`, so history still names them, and nothing they were reached by. The 2xx says the delete landed. What it removed leaves state.db's free space then, or, when a page read in progress or a full disk holds that up, within a minute of it clearing. A tombstone leaves `api/servers` once it was deleted longer ago than `analyticsRetentionDays`, with no result since, no sample analytics can still show, and nothing else still names it. It rewrites the groups that name it and removes one whose sources condition named only it, because an unset condition means any source, and one that is `"box": "ticked"` alone and loses all its ticks. A `PUT` of a group naming a source that is gone drops that source, and a rule left with none is `422`, so the owner chooses. An Exit naming a missing group or a tombstoned server is `422`.
 
 ## Events
 
-`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends nothing. `kind` says which reads went stale: `slot`, `switch`, `source`, `group`, `ruleList`, `builtIn`, `catalogue`, `settings` or `analytics`. An unknown kind, or `resync: true`, makes the page fetch everything again.
+`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends nothing. `kind` says which reads went stale: `slot`, `switch`, `source`, `group`, `ruleList`, `splitRoute`, `builtIn`, `catalogue`, `settings` or `analytics`. An unknown kind, or `resync: true`, makes the page fetch everything again.
 
 The page runs its own retry: every failure closes the stream, and a new one opens after a wait that doubles up to 30 s. After any failure it fetches everything again when the next connection opens, so it doesn't rely on `Last-Event-ID`.

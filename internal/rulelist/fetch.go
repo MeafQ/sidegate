@@ -132,6 +132,8 @@ func parseFailure(err error) catalogue.FailureCode {
 		return catalogue.FailTooLarge
 	case errors.Is(err, ErrTooManyEntries):
 		return catalogue.FailTooManyEntries
+	case errors.Is(err, ErrBinaryFormat):
+		return catalogue.FailUnknownFormat
 	}
 	return catalogue.FailNoUsableEntries
 }

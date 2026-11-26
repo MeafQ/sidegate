@@ -27,10 +27,17 @@ type tools struct{ lock *os.File }
 // run executes one gateway tool. Stdin carries secrets (WireGuard private keys)
 // and configs, so neither ever lands on disk or in argv.
 func (t tools) run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	return t.runEnv(ctx, nil, stdin, name, args...)
+}
+
+func (t tools) runEnv(ctx context.Context, extraEnv []string, stdin []byte, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	timer := []string{"-s", "KILL", strconv.Itoa(int(commandTimeout / time.Second)), name}
 	cmd := exec.CommandContext(ctx, "timeout", append(timer, args...)...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	if t.lock != nil {

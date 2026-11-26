@@ -329,7 +329,7 @@ func (c *controller) turnWindow() {
 // evaluations is each owner a route follows, as its policy reads it at now.
 func (c *controller) evaluations(now time.Time) []evaluation {
 	var owners []evaluation
-	for _, f := range followings(c.state.slots) {
+	for _, f := range followings(c.state.slots, c.world.splits) {
 		owners = append(owners, evaluation{now: now, who: f.owner, pool: c.world.Pool(f.exit), memory: c.state.owners[f.owner], ev: c.evidence, t: c.timings})
 	}
 	return owners
@@ -346,7 +346,7 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 		}
 	}
 	for _, row := range c.state.slots {
-		for _, key := range row.keys() {
+		for _, key := range row.keys(c.world.splits) {
 			route := row.route(key.Rule)
 			serving(route.Selection)
 			pinned[route.LastServed] = true

@@ -1217,7 +1217,7 @@ func TestOffVPN(t *testing.T) {
 	tm := defaultTimings()
 	slot := domain.SlotOwner("eu")
 	everyone := poolOf(lin("a"), lin("b"))
-	off := newWorld(domain.NewCatalogue(1, []domain.Lineage{lin("a"), lin("b")}), nil, nil, nil).Pool(domain.BlockExit())
+	off := newWorld(domain.NewCatalogue(1, []domain.Lineage{lin("a"), lin("b")}), nil, nil, nil, nil).Pool(domain.BlockExit())
 	wantBlocked := func(t *testing.T, d decision, reason domain.Reason) {
 		t.Helper()
 		if d.Switch == nil || !d.Switch.Selection.IsBlocked() || d.Switch.Reason != reason {

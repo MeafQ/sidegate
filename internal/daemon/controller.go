@@ -81,6 +81,7 @@ type App struct {
 	worker    *gateway.Worker
 	fetcher   *catalogue.Fetcher
 	lists     *rulelist.Fetcher
+	listFetch func(context.Context, rulelist.Request) rulelist.Refresh
 	manual    chan manualProbe
 	feed      eventFeed
 	page      fs.FS
@@ -230,7 +231,7 @@ func (a *App) Run(ctx context.Context) error {
 	start("signals", func() error { return a.loop.run(ctx, plans, a.manual, telemetry, frames) })
 	start("runtime", func() error { return a.worker.Run(ctx, goals, reports, telemetry) })
 	start("fetch", func() error { return fetching(ctx, jobs, results, a.fetcher.Fetch) })
-	start("rule lists", func() error { return fetching(ctx, listJobs, listResults, a.lists.Fetch) })
+	start("rule lists", func() error { return fetching(ctx, listJobs, listResults, a.fetchRuleList) })
 	start("http", func() error { return a.serveHTTP(ctx) })
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
@@ -251,6 +252,13 @@ func (a *App) Run(ctx context.Context) error {
 		first = err
 	}
 	return first
+}
+
+func (a *App) fetchRuleList(ctx context.Context, req rulelist.Request) rulelist.Refresh {
+	if a.listFetch != nil {
+		return a.listFetch(ctx, req)
+	}
+	return a.lists.Fetch(ctx, req)
 }
 
 // fetching answers each job in turn until ctx ends.
@@ -458,10 +466,11 @@ type durableState struct {
 	lastEvent         uint64 // The largest sequence a stored switch's ID ends in.
 }
 
-func retiredSlot(id domain.SlotID) string     { return "slot/" + string(id) }
-func retiredSource(id domain.SourceID) string { return "source/" + string(id) }
-func retiredGroup(id domain.GroupID) string   { return "group/" + string(id) }
-func retiredList(id domain.RuleListID) string { return "list/" + string(id) }
+func retiredSlot(id domain.SlotID) string        { return "slot/" + string(id) }
+func retiredSource(id domain.SourceID) string    { return "source/" + string(id) }
+func retiredGroup(id domain.GroupID) string      { return "group/" + string(id) }
+func retiredSplit(id domain.SplitRouteID) string { return "split/" + string(id) }
+func retiredList(id domain.RuleListID) string    { return "list/" + string(id) }
 
 type controller struct {
 	store     *store
@@ -516,6 +525,7 @@ type controller struct {
 	seenSlots    map[domain.SlotID]string
 	seenSubs     map[domain.SourceID]string
 	seenGroups   map[domain.GroupID]string
+	seenSplits   map[domain.SplitRouteID]string
 	seenLists    map[domain.RuleListID]string
 	seenBuiltIns string
 	seenServers  string
@@ -772,7 +782,7 @@ type routedSwitch struct {
 func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	var tx transaction
 	var events []routedSwitch
-	for _, f := range followings(c.state.slots) {
+	for _, f := range followings(c.state.slots, c.world.splits) {
 		before := c.state.owners[f.owner]
 		d := decide(now, f.owner, c.world.Pool(f.exit), before, c.evidence, c.timings)
 		m := d.Memory
@@ -940,7 +950,7 @@ func (c *controller) allowUntil(now time.Time, routes []domain.RouteKey, from do
 	_, fromServer := from.Server()
 	_, toServer := to.Server()
 	_, down := to.Down()
-	blocks := down && (fromServer || from.OffVPN()) && slices.ContainsFunc(routes, func(r domain.RouteKey) bool { return c.state.slots[r.Slot].ruled() })
+	blocks := down && (fromServer || from.OffVPN()) && slices.ContainsFunc(routes, func(r domain.RouteKey) bool { return c.state.slots[r.Slot].ruled(c.world.splits) })
 	if !blocks && !(fromServer && toServer) {
 		return time.Time{}
 	}
@@ -1052,7 +1062,7 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 			fmt.Fprintf(&key, "remove %s\n", id)
 			continue
 		}
-		operation := c.state.operationOf(row)
+		operation := c.state.operationOf(row, c.world.splits)
 		fmt.Fprintf(&key, "slot %s v%d op=%s routing=%s\n", id, row.Slot.Version, operation, row.RoutingOp)
 		target := gateway.SlotTarget{
 			Slot: row.Slot, Operation: operation, CloseOps: row.routingOwed(),
@@ -1061,7 +1071,7 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 				Client: c.state.secrets[row.Slot.Allocation.Keys.ClientPrivate],
 			},
 		}
-		for _, use := range row.uses() {
+		for _, use := range row.uses(c.world.splits) {
 			route, pending := row.route(use.Rule), c.state.pendingOf(use.route())
 			selection := route.Selection
 			if server, ok := selection.Server(); ok && !include(server) {
@@ -1070,7 +1080,7 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 			if use.Rule == "" && c.unplumbed(row) {
 				selection = domain.Closed(domain.PlumbingUnavailable)
 			}
-			passage := passageOf(selection, pending, route.LastServed, c.state.owners[use.owner()].LeaveBy, row.ruled())
+			passage := passageOf(selection, pending, route.LastServed, c.state.owners[use.owner()].LeaveBy, row.ruled(c.world.splits))
 			prior, until, allowed := passage.Allows(selection)
 			if allowed {
 				include(prior)
@@ -1106,7 +1116,7 @@ func (c *controller) unplumbed(row slotRow) bool {
 
 // closes says the plan closes the slot whole: it is unplumbed, or every one of its routes is down.
 func (c *controller) closes(row slotRow) bool {
-	return c.unplumbed(row) || !slices.ContainsFunc(row.keys(), func(key domain.RouteKey) bool {
+	return c.unplumbed(row) || !slices.ContainsFunc(row.keys(c.world.splits), func(key domain.RouteKey) bool {
 		_, down := row.route(key.Rule).Selection.Down()
 		return !down
 	})
@@ -1114,9 +1124,9 @@ func (c *controller) closes(row slotRow) bool {
 
 // operationOf names every move the slot's routes owe, which a report of the plan names back. A report
 // that names another is of a plan one of those moves has superseded.
-func (s *durableState) operationOf(row slotRow) domain.EventID {
+func (s *durableState) operationOf(row slotRow, splits map[domain.SplitRouteID]domain.SplitRoute) domain.EventID {
 	var owed []string
-	for _, key := range row.keys() {
+	for _, key := range row.keys(splits) {
 		if p, ok := s.pending[key]; ok {
 			owed = append(owed, string(p.ID))
 		}
@@ -1180,7 +1190,7 @@ func (c *controller) observation() (observationPlan, string) {
 		}
 	}
 	for _, row := range c.state.slots {
-		for _, route := range row.keys() {
+		for _, route := range row.keys(c.world.splits) {
 			server, serving := row.route(route.Rule).Selection.Server()
 			if !serving {
 				continue
@@ -1272,12 +1282,12 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		}
 		next := row.routingAcknowledged(s.FlowsClosed)
 		dirty := next.RoutingClosed != row.RoutingClosed
-		answers, closed := s.Operation == c.state.operationOf(row), c.closes(row)
+		answers, closed := s.Operation == c.state.operationOf(row, c.world.splits), c.closes(row)
 		owners := map[domain.RouteKey]domain.Owner{}
-		for _, use := range row.uses() {
+		for _, use := range row.uses(c.world.splits) {
 			owners[use.route()] = use.owner()
 		}
-		for _, key := range row.keys() {
+		for _, key := range row.keys(c.world.splits) {
 			was, applied := row.route(key.Rule), appliedOf(s, key.Rule)
 			route := was
 			if server, serving := applied.Server(); serving {
@@ -1326,7 +1336,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		if !row.Deleting {
 			// Made again before its removal was reported: the old one's traffic stopped before anything
 			// the new one has landed in this report.
-			for _, key := range row.keys() {
+			for _, key := range row.keys(c.world.splits) {
 				tx.Landings = append([]landing{endOf(key, now)}, tx.Landings...)
 			}
 			continue
@@ -1336,7 +1346,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 			tx.Retired = map[string]uint64{}
 		}
 		tx.Retired[retiredSlot(id)] = uint64(row.Slot.Version)
-		for _, key := range row.keys() {
+		for _, key := range row.keys(c.world.splits) {
 			tx.Landings = append(tx.Landings, endOf(key, now))
 		}
 		tx.DeletedSecrets = append(tx.DeletedSecrets, row.Slot.Allocation.Keys.HostPrivate, row.Slot.Allocation.Keys.ClientPrivate)
@@ -1358,7 +1368,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	}
 	for _, id := range tx.DeletedSlots {
 		c.state.retired[retiredSlot(id)] = tx.Retired[retiredSlot(id)]
-		for _, key := range c.state.slots[id].keys() {
+		for _, key := range c.state.slots[id].keys(c.world.splits) {
 			delete(c.state.pending, key)
 		}
 		delete(c.state.slots, id)
@@ -1593,7 +1603,7 @@ func (c *controller) erase(ctx context.Context, now time.Time) {
 // here from current observations, never stored.
 func (c *controller) publish(now time.Time) {
 	c.lastPub, c.behind = now, false
-	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{}, RuleLists: []RuleListView{},
+	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{}, SplitRoutes: []SplitRouteView{}, RuleLists: []RuleListView{},
 		WAN: wanNames[c.evidence.wan.State], VPNClients: c.vpnClients(), Core: coreView(c.last.Core)}
 	if !c.key.answered.IsZero() {
 		at := c.key.answered
@@ -1618,6 +1628,9 @@ func (c *controller) publish(now time.Time) {
 	}
 	for _, id := range slices.Sorted(mapKeys(c.world.groups)) {
 		view.Groups = append(view.Groups, groupView(c.world.groups[id], c.world, c.facts(domain.GroupOwner(id), domain.GroupExit(id), c.world, now, view.Slots)))
+	}
+	for _, id := range slices.Sorted(mapKeys(c.world.splits)) {
+		view.SplitRoutes = append(view.SplitRoutes, splitRouteView(c.world.splits[id], c.world))
 	}
 	lists := make(map[domain.RuleListID]domain.RuleList, len(c.state.lists))
 	for _, id := range slices.Sorted(mapKeys(c.state.lists)) {
@@ -1686,7 +1699,7 @@ func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory,
 		code := report.ErrorCode
 		view.Runtime.ErrorCode = &code
 	}
-	for _, use := range row.uses() {
+	for _, use := range row.uses(w.splits) {
 		selection := row.route(use.Rule).Selection
 		route := c.routeView(use, selection, owners[use.owner()], now, w)
 		_, pending := c.state.pending[use.route()]

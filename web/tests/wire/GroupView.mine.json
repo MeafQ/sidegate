@@ -29,11 +29,12 @@
   ],
   "usedBy": [
     {
-      "slot": "serving",
-      "rule": null
+      "kind": "slot",
+      "slot": "serving"
     },
     {
-      "slot": "split",
+      "kind": "split",
+      "split": "sr-split",
       "rule": "r-streaming"
     }
   ],

@@ -84,8 +84,10 @@ type pageDaemon struct {
 	// an address nothing listens on.
 	keyTries map[string]string
 	// releases is the releases address, and job the update job's unit.
-	releases *releaseServer
-	job      *fakeSystemd
+	releases        *releaseServer
+	job             *fakeSystemd
+	listFetch       func(context.Context, rulelist.Request) rulelist.Refresh
+	listFetchAnswer string
 }
 
 // fakeSyncer plays UniFi: each want gets a client at once, and routes the test names
@@ -138,7 +140,7 @@ func (h *pageDaemon) reset() {
 		h.app.Close()
 	}
 	h.token, h.log, h.entries = 1, nil, map[*http.Request]*logEntry{}
-	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.trimNames, h.unifi = 0, 0, 0, false, false, ""
+	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.trimNames, h.unifi, h.listFetch, h.listFetchAnswer = 0, 0, 0, false, false, "", nil, ""
 	dir, err := os.MkdirTemp("", "page-daemon-")
 	if err != nil {
 		h.t.Fatal(err)
@@ -434,20 +436,35 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 		}
 	})
 	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientReports, time.After) })
-	actor(func() {
-		fetching(ctx, listJobs, listResults, func(_ context.Context, job rulelist.Request) rulelist.Refresh {
-			snapshot, err := rulelist.Parse("example.com\n192.0.2.0/24", false)
-			if err != nil {
-				panic(err)
-			}
-			return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{CheckedAt: time.Now(), UpdatedAt: time.Now()}}
-		})
-	})
+	app.listFetch = h.fetchList
+	actor(func() { fetching(ctx, listJobs, listResults, h.fetchList) })
 	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
 	return func() {
 		cancel()
 		wg.Wait()
 	}
+}
+
+func (h *pageDaemon) fetchList(ctx context.Context, job rulelist.Request) rulelist.Refresh {
+	h.mu.Lock()
+	custom, answer := h.listFetch, h.listFetchAnswer
+	h.mu.Unlock()
+	if custom != nil {
+		return custom(ctx, job)
+	}
+	now := time.Now()
+	if answer != "" {
+		return rulelist.Refresh{
+			Basis:   job.Basis,
+			Outcome: catalogue.FetchFailed,
+			Next:    domain.RuleListFetchState{CheckedAt: now, Failures: job.State.Failures + 1, Failure: answer},
+		}
+	}
+	snapshot, err := rulelist.Parse("example.com\n192.0.2.0/24", false)
+	if err != nil {
+		panic(err)
+	}
+	return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{CheckedAt: now, UpdatedAt: now}}
 }
 
 // paused runs change with the controller stopped, for what no command can do.
@@ -691,6 +708,9 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 			case "unifi":
 				h.unifi = ""
 				json.Unmarshal(value, &h.unifi)
+			case "listFetchAnswer":
+				h.listFetchAnswer = ""
+				json.Unmarshal(value, &h.listFetchAnswer)
 			}
 		}
 		h.mu.Unlock()

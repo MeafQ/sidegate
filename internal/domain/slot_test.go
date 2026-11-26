@@ -139,30 +139,35 @@ func TestRuleAdmission(t *testing.T) {
 		{"no Exit", []SlotRule{{"a", "l1", Exit{}}}, false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			intent, err := NewIntentWithRules("EU", DirectExit(), c.rules)
+			sr, err := NewSplitRoute("sr", 1, "EU", DirectExit(), c.rules)
 			if (err == nil) != c.ok || c.is != nil && !errors.Is(err, c.is) {
 				t.Fatalf("err = %v", err)
 			}
-			if c.ok && !slices.Equal(intent.Rules(), c.rules) {
-				t.Fatalf("rules = %+v", intent.Rules())
+			if c.ok && !slices.Equal(sr.Rules, c.rules) {
+				t.Fatalf("rules = %+v", sr.Rules)
 			}
 		})
 	}
-	if intent, err := NewIntent("EU", DirectExit()); err != nil || len(intent.Rules()) != 0 {
-		t.Errorf("an intent with no rules = %+v, %v", intent, err)
+	if _, err := NewSplitRoute("sr", 1, "Nested", SplitExit("other"), nil); !errors.Is(err, ErrNestedSplitRoute) {
+		t.Errorf("nested default err = %v", err)
+	}
+	if _, err := NewSplitRoute("sr", 1, "Nested", DirectExit(), []SlotRule{{"a", "l1", SplitExit("other")}}); !errors.Is(err, ErrNestedSplitRoute) {
+		t.Errorf("nested rule err = %v", err)
+	}
+	if intent, err := NewIntent("EU", SplitExit("sr")); err != nil || intent.Exit().Kind() != "split" {
+		t.Errorf("split intent = %+v, %v", intent, err)
 	}
 }
 
 func TestAnIntentsRulesCantBeChangedBehindIt(t *testing.T) {
 	given := []SlotRule{{"a", "l1", DirectExit()}}
-	intent, err := NewIntentWithRules("EU", DirectExit(), given)
+	sr, err := NewSplitRoute("sr", 1, "EU", DirectExit(), given)
 	if err != nil {
 		t.Fatal(err)
 	}
 	given[0].Exit = BlockExit()
-	intent.Rules()[0].Exit = BlockExit()
-	if !intent.Rules()[0].Exit.Direct() {
-		t.Error("the intent's rule changed under it")
+	if !sr.Rules[0].Exit.Direct() {
+		t.Error("the split route's rule changed under it")
 	}
 }
 

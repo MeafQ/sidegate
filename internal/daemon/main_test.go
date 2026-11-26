@@ -70,6 +70,7 @@ case "$1 $2" in
     daemon=%q; if [ -e "$daemon" ]; then printf '%%s\n%%s' "$(readlink -f "$daemon")" "$(cat "$daemon")" >%q; else rm -f %q; fi;;
 "stop sidegated.service") rm -f %q;;
 "daemon-reload ") [ ! -e %q ] || exit 1; rm -rf %q; cp -R %q %q;;
+"show sidegated.service") [ -e %[9]q ] && echo MainPID=4343 || echo MainPID=0;;
 esac
 `, r.calls, filepath.Join(r.root, "core-pid"), filepath.Join(r.data, "current", bundleCore), filepath.Join(r.root, "proc"), refusedPath(r.data), r.calls, filepath.Join(r.root, "restart-fails"),
 		filepath.Join(r.data, "current", bundleDaemon), r.daemonRuns(), r.daemonRuns(), r.daemonRuns(), filepath.Join(r.root, "reload-fails"), r.loaded(), r.units, r.loaded(), filepath.Join(r.root, "core-flaps"))

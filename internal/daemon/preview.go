@@ -30,7 +30,7 @@ func (p *published) testRef(id domain.LineageID) (domain.ServerRef, bool) {
 		return l.Ref, true
 	}
 	for _, row := range p.slots {
-		for _, key := range row.keys() {
+		for _, key := range row.keys(p.world.splits) {
 			if server, serving := row.route(key.Rule).Selection.Server(); serving && server == l.Ref {
 				return l.Ref, true
 			}

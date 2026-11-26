@@ -133,7 +133,7 @@ func TestASourceExitIsAGroupOfWhatItKeeps(t *testing.T) {
 	r.setExit("eu", domain.SourceExit("good"))
 	r.settle()
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20))
-	o, _ := ownerOf(r.c.state.slots["two"])
+	o, _ := r.ownerOf("two")
 	if want := domain.SourceOwner("good"); o != want || r.server("two") != r.server("eu") || r.server("eu") == "" {
 		t.Fatalf("owner %v, servers %s and %s", o, r.server("eu"), r.server("two"))
 	}

@@ -64,6 +64,10 @@ func testCert(t *testing.T) (cert, key []string, pin string) {
 }
 
 func startXray(t *testing.T, config obj) *os.Process {
+	return startXrayEnv(t, config, nil)
+}
+
+func startXrayEnv(t *testing.T, config obj, extraEnv []string) *os.Process {
 	t.Helper()
 	dir := t.TempDir()
 	body, err := json.Marshal(config)
@@ -79,6 +83,9 @@ func startXray(t *testing.T, config obj) *os.Process {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(xrayBin(t), "run", "-c", path)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

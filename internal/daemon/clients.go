@@ -454,6 +454,19 @@ func (c *controller) noteChanges(view View, now time.Time) {
 			c.change("group", "", "")
 		}
 	}
+	splits := make(map[domain.SplitRouteID]string, len(view.SplitRoutes))
+	for _, sr := range view.SplitRoutes {
+		encoded, _ := json.Marshal(sr)
+		splits[sr.ID] = string(encoded)
+		if c.seenSplits != nil && c.seenSplits[sr.ID] != splits[sr.ID] {
+			c.change("splitRoute", "", "")
+		}
+	}
+	for id := range c.seenSplits {
+		if _, kept := splits[id]; !kept {
+			c.change("splitRoute", "", "")
+		}
+	}
 	lists := make(map[domain.RuleListID]string, len(view.RuleLists))
 	for _, l := range view.RuleLists {
 		encoded, _ := json.Marshal(l)
@@ -493,7 +506,7 @@ func (c *controller) noteChanges(view View, now time.Time) {
 		}
 		c.seenServers = key
 	}
-	c.seenSlots, c.seenSubs, c.seenGroups, c.seenLists = slots, sources, groups, lists
+	c.seenSlots, c.seenSubs, c.seenGroups, c.seenSplits, c.seenLists = slots, sources, groups, splits, lists
 	if c.state.settingsRevision != c.seenSettings {
 		c.seenSettings = c.state.settingsRevision
 		c.change("settings", "", "")

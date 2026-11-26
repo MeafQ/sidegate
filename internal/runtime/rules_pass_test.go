@@ -249,7 +249,7 @@ func TestALastOrFirstRuleCutsTheTCPListenerOver(t *testing.T) {
 		old, new string
 		rules    []string
 	}{
-		{"the first", nil, []RuleTarget{rule}, plain, sniffing, []string{"r.slot1.r1.d.aaaaaaaa", "r.slot1.r1.i.aaaaaaaa", "b.slot1", "b.slot2"}},
+		{"the first", nil, []RuleTarget{rule}, plain, sniffing, []string{"r.slot1.r1.d.aaaaaaaa00000000000000000000000000000000000000000000000000000000", "r.slot1.r1.i.aaaaaaaa00000000000000000000000000000000000000000000000000000000", "b.slot1", "b.slot2"}},
 		{"the last", []RuleTarget{rule}, nil, sniffing, plain, []string{"b.slot1", "b.slot2"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -352,7 +352,7 @@ func TestACutoverThatCantFinishLeavesOneListener(t *testing.T) {
 	t.Run("a daemon restarted after the rules and before the cutover", func(t *testing.T) {
 		r := newCoreRig(t)
 		p := r.ruled(1, onSrv, rule)
-		r.write("rules", "r.slot1.r1.d.aaaaaaaa\nr.slot1.r1.i.aaaaaaaa\nb.slot1\nb.slot2\n")
+		r.write("rules", "r.slot1.r1.d.aaaaaaaa00000000000000000000000000000000000000000000000000000000\nr.slot1.r1.i.aaaaaaaa00000000000000000000000000000000000000000000000000000000\nb.slot1\nb.slot2\n")
 		r.write("balancers", "b.slot1\nb.slot1.r1\nb.slot2\n")
 		report, err := r.pass(p)
 		if err != nil || slices.Contains(r.inbounds(), plain) || !slices.Contains(r.inbounds(), sniffing) {
@@ -414,7 +414,7 @@ func TestANewerListThatCantLandKeepsTheSlotOnItsLastOne(t *testing.T) {
 	if len(r.flagWrites()) != 0 {
 		t.Errorf("wrote links %v", r.flagWrites())
 	}
-	if !slices.Contains(r.rulesNow(), "r.slot1.r1.d.bbbbbbbb") {
+	if !slices.Contains(r.rulesNow(), "r.slot1.r1.d.bbbbbbbb00000000000000000000000000000000000000000000000000000000") {
 		t.Errorf("rules %v", r.rulesNow())
 	}
 }

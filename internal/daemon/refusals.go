@@ -6,6 +6,7 @@ import (
 	"regexp/syntax"
 	"strings"
 
+	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/rulelist"
 )
@@ -48,15 +49,17 @@ const (
 	RefusedRouted      Reason = "routed"
 	RefusedSourcesGone Reason = "sourcesGone"
 
-	// A slot's rules and the lists they match.
-	RefusedBuiltInEmpty   Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
-	RefusedRuleListGone   Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
-	RefusedRuleListEmpty  Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
-	RefusedDuplicateList  Reason = "duplicateRuleList" // Two rules of one slot on one list.
-	RefusedTooManyRules   Reason = "tooManyRules"
-	RefusedRulesTooLarge  Reason = "rulesTooLarge" // Every slot's rules together are more than the core takes.
-	RefusedTooManyEntries Reason = "tooManyEntries"
-	RefusedNoEntries      Reason = "noUsableEntries"
+	// A split route and the rule lists it matches.
+	RefusedBuiltInEmpty      Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
+	RefusedSplitRouteGone    Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
+	RefusedRuleListGone      Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
+	RefusedRuleListEmpty     Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
+	RefusedDuplicateList     Reason = "duplicateRuleList" // Two rules of one split route on one list.
+	RefusedTooManyRules      Reason = "tooManyRules"
+	RefusedTooManyEntries    Reason = "tooManyEntries"
+	RefusedNoEntries         Reason = "noUsableEntries"
+	RefusedUnsupportedFormat Reason = "unsupportedFormat" // Binary rule-set (.mrs/.srs) or unreadable archive.
+	RefusedFetchFailed       Reason = "fetchFailed"       // Synchronous remote rule-list fetch failed; Detail says why.
 	// A pasted line that is no entry. Its detail says which line and why.
 	RefusedBadEntry Reason = "badRuleEntry"
 
@@ -165,8 +168,53 @@ func entriesRefused(err error) *Answer {
 		return invalid(RefusedTooLarge, sentence(err))
 	case errors.Is(err, rulelist.ErrTooManyEntries):
 		return invalid(RefusedTooManyEntries, sentence(err))
+	case errors.Is(err, rulelist.ErrBinaryFormat):
+		return invalid(RefusedUnsupportedFormat, sentence(err))
 	}
 	return invalid(RefusedNoEntries, sentence(err))
+}
+
+// fetchRefused maps a synchronous remote rule-list fetch failure to a validation refusal without
+// ever quoting the URL, headers, or body.
+func fetchRefused(code catalogue.FailureCode) *Answer {
+	switch code {
+	case catalogue.FailTooLarge:
+		return invalid(RefusedTooLarge, "The rule list is too large.")
+	case catalogue.FailTooManyEntries:
+		return invalid(RefusedTooManyEntries, "The rule list has too many entries.")
+	case catalogue.FailNoUsableEntries:
+		return invalid(RefusedNoEntries, "No domains or IPv4 addresses were found.")
+	case catalogue.FailUnknownFormat:
+		return invalid(RefusedUnsupportedFormat, "Binary rule-sets (.mrs/.srs) are not supported.")
+	}
+	detail := fetchFailureDetail(code)
+	return answerOf(http.StatusUnprocessableEntity, errorBody{
+		Kind: string(KindValidation), Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail,
+	})
+}
+
+func fetchFailureDetail(code catalogue.FailureCode) string {
+	if status, ok := strings.CutPrefix(string(code), "http_"); ok {
+		return "HTTP " + status
+	}
+	switch code {
+	case catalogue.FailTimeout:
+		return "Request timed out"
+	case catalogue.FailNetwork:
+		return "Could not connect"
+	case catalogue.FailAddressBlocked:
+		return "Private address blocked"
+	case catalogue.FailRedirectRefused:
+		return "Redirect to plain HTTP refused"
+	case catalogue.FailTooManyRedirects:
+		return "Too many redirects"
+	case catalogue.FailBadEncoding:
+		return "Unsupported content encoding"
+	case catalogue.FailInvalidLocation:
+		return "Must start with https://"
+	default:
+		return "Fetch failed"
+	}
 }
 
 // patternCause is Go's parse error in the fewest words that say it. A code with no shorter words

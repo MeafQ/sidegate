@@ -223,7 +223,7 @@ func TestRequestsUnderOneKeyCommitOnce(t *testing.T) {
 	h, server := newPageDaemon(t)
 	var wg sync.WaitGroup
 	answers := make([]answer, 16)
-	body := `{"name":"Asia","exit":{"kind":"group","group":"all-aurora"},"rules":[]}`
+	body := `{"name":"Asia","exit":{"kind":"group","group":"all-aurora"}}`
 	for i := range answers {
 		wg.Add(1)
 		go func() {
@@ -1061,5 +1061,20 @@ func TestAPlainHTTPSourceIsRefusedInWordsThePageShows(t *testing.T) {
 	json.Unmarshal([]byte(got.body), &refusal)
 	if got.status != http.StatusUnprocessableEntity || refusal.Kind != "validation" || refusal.Reason != RefusedNotHTTPS {
 		t.Errorf("an http:// source answered %d %+v", got.status, refusal)
+	}
+}
+
+// If-Match names a revision only in both its quotes. Any other value names none, so it refuses as a
+// revision that isn't stored does.
+func TestIfMatchNamesARevisionOnlyInBothQuotes(t *testing.T) {
+	for header, want := range map[string]domain.IntentRevision{
+		`"12"`: 12, `"0"`: 0,
+		`"12`: noRevision, `12"`: noRevision, `12`: noRevision, `""`: noRevision, `"`: noRevision, `"1 2"`: noRevision, `W/"12"`: noRevision,
+	} {
+		r := httptest.NewRequest(http.MethodPut, "/api/slots/tv", nil)
+		r.Header.Set("If-Match", header)
+		if got, refused := precondition(r); refused != nil || got != want {
+			t.Errorf("If-Match %s names %d (refused %v), want %d", header, got, refused, want)
+		}
 	}
 }

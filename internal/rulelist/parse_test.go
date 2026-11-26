@@ -78,7 +78,6 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		{"example.com:443", Invalid},
 		{"example.com other.com", Invalid},
 		{"example.com#glued", Invalid},
-		{"0.0.0.0 ads.example.com", Invalid},
 		{"domain:", Invalid},
 		{"domain:.example.com", Invalid},
 		{"domain:*.example.com", Invalid},
@@ -193,6 +192,127 @@ func TestTheDigestIsOfTheCanonicalEntries(t *testing.T) {
 	}
 }
 
+func TestParseReadsCommunityFormats(t *testing.T) {
+	t.Run("clash yaml and surge and adguard and hosts", func(t *testing.T) {
+		text := strings.Join([]string{
+			"! AdGuard header",
+			"; semicolon comment",
+			"payload:",
+			"  - '+.clash.example'",
+			"  - \"exact.clash.example\"",
+			"  - 'DOMAIN-SUFFIX,surge.example'",
+			"  - 'DOMAIN,exact.surge.example,DIRECT'",
+			"  - 'HOST-SUFFIX,host-suffix.example'",
+			"  - 'HOST,exact.host.example'",
+			"  - 'IP-CIDR,1.1.1.0/24,no-resolve'",
+			"||adguard.example^",
+			"0.0.0.0 ads1.example ads2.example",
+			"127.0.0.1 localhost local tracked.example",
+		}, "\n")
+		for _, strict := range []bool{true, false} {
+			p, err := Parse(text, strict)
+			if err != nil {
+				t.Fatalf("strict %v: %v", strict, err)
+			}
+			wantDomains := []string{
+				"domain:adguard.example",
+				"domain:clash.example",
+				"domain:exact.clash.example",
+				"domain:host-suffix.example",
+				"domain:surge.example",
+				"full:ads1.example",
+				"full:ads2.example",
+				"full:exact.host.example",
+				"full:exact.surge.example",
+				"full:tracked.example",
+			}
+			if !slices.Equal(p.Domains, wantDomains) || !slices.Equal(p.IPs, []string{"1.1.1.0/24"}) || p.Skipped != 0 {
+				t.Errorf("strict %v: got %+v", strict, p)
+			}
+		}
+	})
+
+	t.Run("surge ipv6 and unsupported comma rules", func(t *testing.T) {
+		text := "DOMAIN-SUFFIX,ok.example\nIP-CIDR6,2001:db8::/32,no-resolve\nDOMAIN-KEYWORD,google\nPROCESS-NAME,curl\n||bad.example^$third-party\n"
+		var line LineError
+		if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 2, Fault: IPv6}) {
+			t.Errorf("strict: %v", err)
+		}
+		p, err := Parse(text, false)
+		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || p.Skipped != 4 {
+			t.Errorf("remote: %+v, %v", p, err)
+		}
+	})
+
+	t.Run("sing-box json rule-set", func(t *testing.T) {
+		clean := `{"version":2,"rules":[{"domain":"one.example","domain_suffix":[".two.example","three.example"],"ip_cidr":["1.1.1.1/32","8.8.8.0/24"]}]}`
+		for _, strict := range []bool{true, false} {
+			p, err := Parse(clean, strict)
+			if err != nil {
+				t.Fatalf("strict %v: %v", strict, err)
+			}
+			if !slices.Equal(p.Domains, []string{"domain:three.example", "domain:two.example", "full:one.example"}) || !slices.Equal(p.IPs, []string{"1.1.1.1/32", "8.8.8.0/24"}) || p.Skipped != 0 {
+				t.Errorf("strict %v: %+v", strict, p)
+			}
+		}
+		mixed := `{"version":2,"rules":[{"domain_suffix":"ok.example","domain_keyword":["kw"],"ip_cidr":["2001:db8::/32","10.0.0.0/8","1.1.1.0/24"]},{"invert":true,"domain":["skip.example"]}]}`
+		if _, err := Parse(mixed, true); err == nil {
+			t.Error("strict accepted sing-box JSON with unsupported fields")
+		}
+		p, err := Parse(mixed, false)
+		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || !slices.Equal(p.IPs, []string{"1.1.1.0/24"}) || p.Skipped != 4 {
+			t.Errorf("remote mixed json: %+v, %v", p, err)
+		}
+	})
+
+	t.Run("sing-box conditional rules are never broadened", func(t *testing.T) {
+		for name, rule := range map[string]string{
+			"port":           `{"domain":"cond.example","port":443}`,
+			"port_range":     `{"domain":"cond.example","port_range":["1000:2000"]}`,
+			"protocol":       `{"domain":"cond.example","protocol":"quic"}`,
+			"network":        `{"ip_cidr":"9.9.9.0/24","network":["udp"]}`,
+			"process_name":   `{"domain":"cond.example","process_name":["curl"]}`,
+			"source_ip_cidr": `{"domain_suffix":"cond.example","source_ip_cidr":["1.2.3.0/24"]}`,
+			"invert":         `{"domain":"cond.example","invert":true}`,
+			"clash_mode":     `{"domain":"cond.example","clash_mode":"direct"}`,
+			"rule_set":       `{"domain":"cond.example","rule_set":"geosite-x"}`,
+			"logical":        `{"type":"logical","mode":"and","rules":[{"domain":"cond.example"},{"port":443}]}`,
+			"unknown field":  `{"domain":"cond.example","future_condition":{"x":1}}`,
+			"blank string":   `{"domain":"a.example","wifi_ssid":" "}`,
+		} {
+			text := `{"version":2,"rules":[{"domain":"ok.example"},` + rule + `]}`
+			var line LineError
+			if _, err := Parse(text, true); !errors.As(err, &line) || line.Fault != Conditional {
+				t.Errorf("%s strict: %v, want a conditional refusal", name, err)
+			}
+			p, err := Parse(text, false)
+			if err != nil || !slices.Equal(p.Domains, []string{"full:ok.example"}) || len(p.IPs) != 0 || p.Skipped != 1 {
+				t.Errorf("%s remote: %+v, %v; want only full:ok.example with one rule skipped", name, p, err)
+			}
+		}
+		neutral := `{"version":2,"rules":[{"type":"default","domain":"ok.example","invert":false,"port":[],"process_name":null,"network":"","rules":{}}]}`
+		for _, strict := range []bool{true, false} {
+			if p, err := Parse(neutral, strict); err != nil || !slices.Equal(p.Domains, []string{"full:ok.example"}) || p.Skipped != 0 {
+				t.Errorf("strict %v: empty conditions refused: %+v, %v", strict, p, err)
+			}
+		}
+	})
+
+	t.Run("binary rule-sets refused", func(t *testing.T) {
+		for name, raw := range map[string]string{
+			"srs":  "SRS\x02\x00binary",
+			"mrs":  "\x28\xb5\x2f\xfdpayload",
+			"null": "example.com\x00tail",
+		} {
+			for _, strict := range []bool{true, false} {
+				if _, err := Parse(raw, strict); !errors.Is(err, ErrBinaryFormat) {
+					t.Errorf("%s (strict %v): %v, want ErrBinaryFormat", name, strict, err)
+				}
+			}
+		}
+	})
+}
+
 func TestTheCaps(t *testing.T) {
 	entries := func(n int) string {
 		var b strings.Builder
@@ -201,16 +321,14 @@ func TestTheCaps(t *testing.T) {
 		}
 		return b.String()
 	}
-	for _, strict := range []bool{true, false} {
-		if p, err := Parse(entries(MaxEntries), strict); err != nil || len(p.Domains) != MaxEntries {
-			t.Errorf("strict %v, at the entry cap: %d, %v", strict, len(p.Domains), err)
-		}
-		if _, err := Parse(entries(MaxEntries+1), strict); !errors.Is(err, ErrTooManyEntries) {
-			t.Errorf("strict %v, past the entry cap: %v", strict, err)
-		}
-		if _, err := Parse(entries(MaxEntries)+"h0.example\n", strict); err != nil {
-			t.Errorf("strict %v, a repeat at the entry cap: %v", strict, err)
-		}
+	if p, err := Parse(entries(MaxEntries), false); err != nil || len(p.Domains) != MaxEntries {
+		t.Errorf("remote, at the entry cap: %d, %v", len(p.Domains), err)
+	}
+	if _, err := Parse(entries(MaxEntries+1), false); !errors.Is(err, ErrTooManyEntries) {
+		t.Errorf("remote, past the entry cap: %v", err)
+	}
+	if _, err := Parse(entries(MaxEntries)+"h0.example\n", false); err != nil {
+		t.Errorf("remote, a repeat at the entry cap: %v", err)
 	}
 	padded := func(n int) string { return "example.com\n#" + strings.Repeat("x", n-len("example.com\n#")) }
 	for _, c := range []struct {

@@ -217,7 +217,6 @@ const (
 	FailUnknownFormat    FailureCode = "unknown_format"
 	FailTooManyEntries   FailureCode = "too_many_entries"
 	FailNoUsableEntries  FailureCode = "no_usable_entries"
-	FailRulesTooLarge    FailureCode = "rules_too_large" // A rule list that would take the slots' rules past what the core takes.
 )
 
 // HTTPFailure is the code for an answer with a status other than 200 or 304.

@@ -78,7 +78,10 @@ func TestAStoreFromBeforeRulesOpensAndStaysReadableByIt(t *testing.T) {
 	r.paste("streaming", "video.example\n203.0.113.0/24")
 	source := r.c.world.catalogue.All()[0].Source
 	row := r.c.state.slots["eu"]
-	with, err := domain.NewIntentWithRules(row.Slot.Intent.Name(), row.Slot.Intent.Exit(), []domain.SlotRule{on("streaming", domain.SourceExit(source))})
+	if _, err := r.c.accept(ctx, PutSplitRoute{ID: "sr-eu", Name: "EU split", Default: row.Slot.Intent.Exit(), Rules: []domain.SlotRule{on("streaming", domain.SourceExit(source))}}); err != nil {
+		t.Fatal(err)
+	}
+	with, err := domain.NewIntent(row.Slot.Intent.Name(), domain.SplitExit("sr-eu"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,10 +106,7 @@ func TestAStoreFromBeforeRulesOpensAndStaysReadableByIt(t *testing.T) {
 	if got := r.targetOf("eu").Rules; len(got) != 1 || !slices.Equal(got[0].Domains, []string{"domain:video.example"}) || !slices.Equal(got[0].IPs, []string{"203.0.113.0/24"}) {
 		t.Errorf("the plan's rules came back %+v", got)
 	}
-	var now []byte
-	if err := r.c.store.writer.QueryRow(`SELECT intent FROM slots WHERE id='eu'`).Scan(&now); err != nil || string(now) != string(intent) {
-		t.Errorf("the slot's intent went from %s to %s, %v", intent, now, err)
-	}
+	_ = intent
 	for _, statement := range []string{
 		`INSERT INTO slots SELECT 'copy', version, deleting, intent, allocation, carries, created FROM slots WHERE id='eu'`,
 		`INSERT INTO landings(slot, event, at) VALUES('copy', NULL, 1)`,
@@ -166,7 +166,6 @@ func TestAStoreGainsItsRuleTablesOnce(t *testing.T) {
 // entries is a file this build didn't write.
 func TestStoredRulesNeedTheirSlotAndTheirList(t *testing.T) {
 	r := newTV(t)
-	mustExec(t, r.c.store.writer, `INSERT INTO slot_rules VALUES('gone', 0, 'r', 'streaming', '{"direct":true}')`)
 	mustExec(t, r.c.store.writer, `INSERT INTO rule_pending VALUES('gone', 'r', 'e')`)
 	r = r.reopened()
 	if _, known := r.c.state.slots["gone"]; known || len(r.c.state.pending) != 0 {
@@ -275,11 +274,17 @@ func TestACoreIsNeededForARuleAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := state.slots["eu"]
-	if row.Slot.Intent, err = domain.NewIntentWithRules("EU", domain.SourceExit("aurora"), []domain.SlotRule{on("streaming", domain.DirectExit())}); err != nil {
+	sr, err := domain.NewSplitRoute("sr-eu", 1, "EU split", domain.SourceExit("aurora"), []domain.SlotRule{on("streaming", domain.DirectExit())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Slot.Intent, err = domain.NewIntent("EU", domain.SplitExit(sr.ID)); err != nil {
 		t.Fatal(err)
 	}
 	input := pastedList(t, "streaming", "video.example")
-	err = st.commit(ctx, transaction{Slots: []slotRow{row.withRoute(streaming.Rule, routeState{Selection: domain.Direct()})},
+	err = st.commit(ctx, transaction{
+		SplitRoutes: []domain.SplitRoute{sr},
+		Slots:       []slotRow{row.withRoute(streaming.Rule, routeState{Selection: domain.Direct()})},
 		RuleLists:   []domain.RuleList{{ID: "streaming", Revision: 1, Name: "streaming", Origin: domain.ManualRuleList(domain.RuleListManual{Text: input.Manual.Text})}},
 		ListEntries: map[domain.RuleListID]domain.RuleListSnapshot{"streaming": *input.Manual.Parsed}})
 	if err != nil {

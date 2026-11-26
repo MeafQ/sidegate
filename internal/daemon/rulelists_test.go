@@ -80,7 +80,7 @@ func TestAPastedRuleListOverHTTP(t *testing.T) {
 		{"IPv6", "2001:db8::/32\n", "IPv6 is not supported on line 1", RefusedBadEntry},
 		{"nothing", "\n# none\n", "", RefusedNoEntries},
 		{"too much text", "# " + strings.Repeat("x", rulelist.MaxManualBytes), "", RefusedTooLarge},
-		{"too many entries", manyEntries(rulelist.MaxEntries + 1), "", RefusedTooManyEntries},
+		{"binary rule-set", "SRS\x02\x00binary", "", RefusedUnsupportedFormat},
 	} {
 		body := wantReason(t, c.name, put("bad "+c.name, path, at(1), pastedBody("Streaming", c.text)), http.StatusUnprocessableEntity, c.reason)
 		if body.Detail != c.detail {
@@ -142,7 +142,7 @@ func listNow(t *testing.T, server *httptest.Server, id domain.RuleListID) (RuleL
 }
 
 func TestARemoteRuleListOverHTTP(t *testing.T) {
-	_, server := newPageDaemon(t)
+	h, server := newPageDaemon(t)
 	put := func(key, path string, headers map[string]string, body string) answer {
 		t.Helper()
 		return mutate(t, server.URL, http.MethodPut, path, key, headers, body)
@@ -164,29 +164,50 @@ func TestARemoteRuleListOverHTTP(t *testing.T) {
 	} {
 		wantReason(t, c.name, put("bad "+c.name, "api/rule-lists", creates, remote("R", c.rest)), http.StatusUnprocessableEntity, c.reason)
 	}
+	// A failing initial fetch is refused without creating a zero-entry list.
+	for _, c := range []struct {
+		name, code, detail string
+		reason             Reason
+	}{
+		{"binary", string(catalogue.FailUnknownFormat), "", RefusedUnsupportedFormat},
+		{"empty", string(catalogue.FailNoUsableEntries), "", RefusedNoEntries},
+		{"too large", string(catalogue.FailTooLarge), "", RefusedTooLarge},
+		{"too many entries", string(catalogue.FailTooManyEntries), "", RefusedTooManyEntries},
+		{"http 500", "http_500", "HTTP 500", RefusedFetchFailed},
+		{"timeout", string(catalogue.FailTimeout), "Request timed out", RefusedFetchFailed},
+	} {
+		h.mu.Lock()
+		h.listFetchAnswer = c.code
+		h.mu.Unlock()
+		body := wantReason(t, "sync create "+c.name, put("fail-create-"+c.name, "api/rule-lists", creates, remote("Broken", `"url":"https://lists.example/broken","refreshEverySeconds":3600`)), http.StatusUnprocessableEntity, c.reason)
+		if body.Detail != c.detail {
+			t.Errorf("sync create %s: detail %q, want %q", c.name, body.Detail, c.detail)
+		}
+	}
+	h.mu.Lock()
+	h.listFetchAnswer = ""
+	h.mu.Unlock()
+	if view := decodeAs[View](t, read(t, server.URL, "api/state")); len(view.RuleLists) != 0 {
+		t.Fatalf("failed creates stored %d lists", len(view.RuleLists))
+	}
+
 	secret := "https://lists.example/a?token=secret-token"
 	made := put("c1", "api/rule-lists", creates, remote("Community", `"url":"`+secret+`","refreshEverySeconds":21600,"paused":false`))
 	list := decodeAs[RuleListView](t, made)
 	if list.Origin.Kind != "remote" || list.Origin.RefreshEverySeconds != 21600 || list.Origin.Paused || strings.Contains(made.body, "secret-token") {
 		t.Fatalf("created %s", made.body)
 	}
+	if list.DomainCount != 1 || list.IPCount != 1 || list.Origin.Fetch.UpdatedAt == nil {
+		t.Fatalf("sync create did not populate snapshot immediately: %+v", list)
+	}
+	if again := put("c1", "api/rule-lists", creates, remote("Community", `"url":"`+secret+`","refreshEverySeconds":21600,"paused":false`)); again.body != made.body {
+		t.Errorf("replay answered %s, not %s", again.body, made.body)
+	}
 	path := "api/rule-lists/" + string(list.ID)
 	if got := decodeAs[struct{ URL string }](t, read(t, server.URL, path+"/url")); got.URL != secret {
 		t.Errorf("the URL came back %q", got.URL)
 	}
 	wantReason(t, "the text of a remote list", read(t, server.URL, path+"/text"), http.StatusNotFound, RefusedRuleListGone)
-	fetched := func(what string) {
-		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if l, _ := listNow(t, server, list.ID); l.DomainCount == 1 && l.IPCount == 1 && l.Origin.Fetch.UpdatedAt != nil {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: never fetched", what)
-			}
-		}
-	}
-	fetched("a new list")
 	if body := mutate(t, server.URL, http.MethodPost, path+"/refresh", "f1", nil, ""); body.status != http.StatusAccepted {
 		t.Errorf("refresh: %+v", body)
 	}
@@ -197,45 +218,95 @@ func TestARemoteRuleListOverHTTP(t *testing.T) {
 	if got := decodeAs[struct{ URL string }](t, read(t, server.URL, path+"/url")); got.URL != secret {
 		t.Errorf("a save with no URL left %q", got.URL)
 	}
-
-	slot := func(key string, headers map[string]string, rules string) answer {
-		t.Helper()
-		return put(key, "api/slots/tv", headers, `{"name":"Apple TV","exit":{"kind":"direct"}`+rules+`}`)
+	// Editing to a failing URL is refused and leaves the old URL, revision, and snapshot untouched.
+	h.mu.Lock()
+	h.listFetchAnswer = "http_404"
+	h.mu.Unlock()
+	if body := wantReason(t, "failing URL edit", put("e-fail", path, at(2), remote("Community", `"url":"https://lists.example/missing","refreshEverySeconds":3600,"paused":false`)), http.StatusUnprocessableEntity, RefusedFetchFailed); body.Detail != "HTTP 404" {
+		t.Errorf("failing URL edit detail %q", body.Detail)
 	}
-	wantReason(t, "no rules", slot("t1", creates, ``), http.StatusBadRequest, RefusedMalformed)
-	wantReason(t, "null rules", slot("t2", creates, `,"rules":null`), http.StatusBadRequest, RefusedMalformed)
+	if l, _ := listNow(t, server, list.ID); l.Revision != 2 || l.DomainCount != 1 || l.IPCount != 1 {
+		t.Errorf("failing URL edit changed list: %+v", l)
+	}
+	if got := decodeAs[struct{ URL string }](t, read(t, server.URL, path+"/url")); got.URL != secret {
+		t.Errorf("failing URL edit changed URL to %q", got.URL)
+	}
+	// Editing to a working URL commits the new snapshot immediately.
+	h.mu.Lock()
+	h.listFetchAnswer = ""
+	h.listFetch = func(_ context.Context, job rulelist.Request) rulelist.Refresh {
+		snap, err := rulelist.Parse("one.example\ntwo.example\nthree.example\n", false)
+		if err != nil {
+			panic(err)
+		}
+		now := time.Now()
+		return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snap, Next: domain.RuleListFetchState{CheckedAt: now, UpdatedAt: now}}
+	}
+	h.mu.Unlock()
+	moved := decodeAs[RuleListView](t, put("e-ok", path, at(2), remote("Community", `"url":"https://lists.example/new","refreshEverySeconds":3600,"paused":false`)))
+	if moved.Revision != 3 || moved.DomainCount != 3 || moved.IPCount != 0 {
+		t.Errorf("working URL edit left %+v", moved)
+	}
+	if got := decodeAs[struct{ URL string }](t, read(t, server.URL, path+"/url")); got.URL != "https://lists.example/new" {
+		t.Errorf("working URL edit left URL %q", got.URL)
+	}
+	h.mu.Lock()
+	h.listFetch = nil
+	h.mu.Unlock()
+
+	splitRoute := func(key string, headers map[string]string, rules string) answer {
+		t.Helper()
+		return put(key, "api/split-routes/home", headers, `{"name":"Home","default":{"kind":"direct"}`+rules+`}`)
+	}
+	wantReason(t, "no rules", splitRoute("t1", creates, ``), http.StatusBadRequest, RefusedMalformed)
+	wantReason(t, "null rules", splitRoute("t2", creates, `,"rules":null`), http.StatusBadRequest, RefusedMalformed)
+	wantReason(t, "empty rules on create", splitRoute("t2b", creates, `,"rules":[]`), http.StatusUnprocessableEntity, RefusedNoRule)
 	rule := func(id, exit string) string {
 		return fmt.Sprintf(`{%s"list":%q,"exit":%s}`, id, list.ID, exit)
 	}
-	wantReason(t, "a bad rule id", slot("t3", creates, `,"rules":[`+rule(`"id":"a/b",`, `{"kind":"all"}`)+`]`), http.StatusUnprocessableEntity, RefusedBadID)
-	wantReason(t, "one list twice", slot("t4", creates, `,"rules":[`+rule("", `{"kind":"all"}`)+`,`+rule("", `{"kind":"block"}`)+`]`), http.StatusUnprocessableEntity, RefusedDuplicateList)
+	wantReason(t, "a bad rule id", splitRoute("t3", creates, `,"rules":[`+rule(`"id":"a/b",`, `{"kind":"all"}`)+`]`), http.StatusUnprocessableEntity, RefusedBadID)
+	wantReason(t, "one list twice", splitRoute("t4", creates, `,"rules":[`+rule("", `{"kind":"all"}`)+`,`+rule("", `{"kind":"block"}`)+`]`), http.StatusUnprocessableEntity, RefusedDuplicateList)
 	var many []string
 	for i := range domain.MaxRules + 1 {
 		many = append(many, fmt.Sprintf(`{"list":"l%d","exit":{"kind":"direct"}}`, i))
 	}
-	wantReason(t, "too many rules", slot("t5", creates, `,"rules":[`+strings.Join(many, ",")+`]`), http.StatusUnprocessableEntity, RefusedTooManyRules)
-	wantReason(t, "a list that isn't there", slot("t6", creates, `,"rules":[{"list":"nowhere","exit":{"kind":"direct"}}]`), http.StatusUnprocessableEntity, RefusedRuleListGone)
-	tv := decodeAs[SlotView](t, slot("t7", creates, `,"rules":[`+rule("", `{"kind":"all"}`)+`]`))
-	if len(tv.Rules) != 1 || !domain.ValidID(string(tv.Rules[0].ID)) || tv.Rules[0].List != list.ID || tv.Rules[0].Exit.Kind != "all" {
+	wantReason(t, "too many rules", splitRoute("t5", creates, `,"rules":[`+strings.Join(many, ",")+`]`), http.StatusUnprocessableEntity, RefusedTooManyRules)
+	wantReason(t, "a list that isn't there", splitRoute("t6", creates, `,"rules":[{"list":"nowhere","exit":{"kind":"direct"}}]`), http.StatusUnprocessableEntity, RefusedRuleListGone)
+	wantReason(t, "nested split exit", splitRoute("t6b", creates, `,"rules":[`+rule("", `{"kind":"split","split":"other"}`)+`]`), http.StatusUnprocessableEntity, RefusedMalformed)
+	sr := decodeAs[SplitRouteView](t, splitRoute("t7", creates, `,"rules":[`+rule("", `{"kind":"all"}`)+`]`))
+	if len(sr.Rules) != 1 || !domain.ValidID(string(sr.Rules[0].ID)) || sr.Rules[0].List != list.ID || sr.Rules[0].Exit.Kind != "all" {
+		t.Fatalf("the split route answered %+v", sr.Rules)
+	}
+	tv := decodeAs[SlotView](t, put("t7s", "api/slots/tv", creates, `{"name":"Apple TV","exit":{"kind":"split","split":"home"}}`))
+	if len(tv.Rules) != 1 || tv.Rules[0].ID != sr.Rules[0].ID || tv.Rules[0].List != list.ID {
 		t.Fatalf("the slot answered %+v", tv.Rules)
 	}
-	kept := decodeAs[SlotView](t, slot("t8", at(tv.Version), `,"rules":[`+rule(`"id":"`+string(tv.Rules[0].ID)+`",`, `{"kind":"block"}`)+`]`))
-	if kept.Rules[0].ID != tv.Rules[0].ID || kept.Rules[0].Status != "block" {
-		t.Errorf("an edit left rule %+v, was %s", kept.Rules[0], tv.Rules[0].ID)
+	kept := decodeAs[SplitRouteView](t, splitRoute("t8", at(domain.IntentRevision(sr.Revision)), `,"rules":[`+rule(`"id":"`+string(sr.Rules[0].ID)+`",`, `{"kind":"block"}`)+`]`))
+	if kept.Rules[0].ID != sr.Rules[0].ID || kept.Rules[0].Exit.Kind != "block" {
+		t.Errorf("an edit left rule %+v, was %s", kept.Rules[0], sr.Rules[0].ID)
 	}
-	if l, _ := listNow(t, server, list.ID); len(l.UsedBy) != 1 || l.UsedBy[0].Slot != "tv" || l.UsedBy[0].Rule == nil || *l.UsedBy[0].Rule != tv.Rules[0].ID {
+	if l, _ := listNow(t, server, list.ID); len(l.UsedBy) != 1 || l.UsedBy[0].Kind != "split" || l.UsedBy[0].Split != "home" || l.UsedBy[0].Rule == nil || *l.UsedBy[0].Rule != sr.Rules[0].ID {
 		t.Errorf("the list is used by %+v", l.UsedBy)
 	}
 	body := wantReason(t, "a delete of a list a rule matches", mutate(t, server.URL, http.MethodDelete, path, "d1", nil, ""), http.StatusConflict, RefusedInUse)
-	if body.Kind != string(KindReferenced) || !strings.Contains(body.Message, "Apple TV (Community)") {
+	if body.Kind != string(KindReferenced) || !strings.Contains(body.Message, "Home (Community)") {
 		t.Errorf("refused as %+v", body)
 	}
-	decodeAs[SlotView](t, slot("t9", at(kept.Version), `,"rules":[]`))
+	// Deleting an in-use split route is refused until the slot leaves it.
+	srRef := wantReason(t, "a delete of an in-use split route", mutate(t, server.URL, http.MethodDelete, "api/split-routes/home", "ds1", nil, ""), http.StatusConflict, RefusedInUse)
+	if srRef.Kind != string(KindReferenced) || !strings.Contains(srRef.Message, "Apple TV") {
+		t.Errorf("split route delete refused as %+v", srRef)
+	}
+	decodeAs[SplitRouteView](t, splitRoute("t9", at(domain.IntentRevision(kept.Revision)), `,"rules":[]`))
 	if gone := mutate(t, server.URL, http.MethodDelete, path, "d2", nil, ""); gone.status/100 != 2 {
 		t.Errorf("delete: %+v", gone)
 	}
 	if _, listed := listNow(t, server, list.ID); listed {
 		t.Error("a deleted list is in the view")
+	}
+	decodeAs[SlotView](t, put("t10", "api/slots/tv", at(tv.Version), `{"name":"Apple TV","exit":{"kind":"direct"}}`))
+	if gone := mutate(t, server.URL, http.MethodDelete, "api/split-routes/home", "ds2", nil, ""); gone.status/100 != 2 {
+		t.Errorf("delete split route: %+v", gone)
 	}
 }
 
@@ -420,5 +491,74 @@ func TestRuleListAndBuiltInChangesAreEvents(t *testing.T) {
 	}
 	if got := kinds(func() {}); slices.Contains(got, "ruleList") || slices.Contains(got, "builtIn") {
 		t.Errorf("with nothing changed: %v", got)
+	}
+}
+
+// A write over HTTP reads its URL before it lands. One that skipped the read, since the list it saw
+// stood, finds it changed when the list went meanwhile, and makes no list without entries.
+func TestAWriteThatSkippedItsReadMakesNoList(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	snapshot, err := rulelist.Parse("one.example", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := func(url string, initial *RuleListInitial) RuleListInput {
+		return RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{URL: domain.NewSecret(url), RefreshEvery: time.Hour, ReadFirst: true, Initial: initial}}
+	}
+	ctx := context.Background()
+	if _, err := r.c.accept(ctx, PutRuleList{ID: "remote", Input: remote("https://lists.example/a", &RuleListInitial{Snapshot: snapshot, Fetch: domain.RuleListFetchState{UpdatedAt: r.clock}})}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.c.accept(ctx, PutRuleList{ID: "remote", Expected: 1, Input: remote("https://lists.example/b", nil)}); err == nil {
+		t.Fatal("a new URL that wasn't read landed")
+	} else {
+		r.wantRefused(err, KindStale, RefusedStale)
+	}
+	if _, err := r.c.accept(ctx, DeleteRuleList{ID: "remote"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.c.accept(ctx, PutRuleList{ID: "remote", Input: remote("https://lists.example/a", nil)})
+	if refusal := r.wantRefused(err, KindStale, RefusedStale); refusal.Revision != 1 {
+		t.Errorf("the refusal names revision %d, want the deleted list's 1", refusal.Revision)
+	}
+	if _, made := r.c.state.lists["remote"]; made {
+		t.Error("a create that never read its URL made a list")
+	}
+	if n := countRows(t, r, `SELECT count(*) FROM secrets WHERE ref LIKE 'list/%'`); n != 0 {
+		t.Errorf("%d URLs stored for a list that wasn't made", n)
+	}
+}
+
+// A new URL whose entries are the old ones skips its own count of lines, which the save says and
+// state keeps.
+func TestANewURLWithTheSameEntriesSaysWhatItSkipped(t *testing.T) {
+	h, server := newPageDaemon(t)
+	h.mu.Lock()
+	h.listFetch = func(_ context.Context, job rulelist.Request) rulelist.Refresh {
+		text := "one.example\n"
+		if strings.HasSuffix(job.Location.Reveal(), "/b") {
+			text += "not an entry\nneither is this\n"
+		}
+		snap, err := rulelist.Parse(text, false)
+		if err != nil {
+			panic(err)
+		}
+		now := time.Now()
+		return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snap, Next: domain.RuleListFetchState{CheckedAt: now, UpdatedAt: now}}
+	}
+	h.mu.Unlock()
+	remote := func(url string) string {
+		return `{"name":"Remote","origin":{"kind":"remote","url":"` + url + `","refreshEverySeconds":3600}}`
+	}
+	list := decodeAs[RuleListView](t, mutate(t, server.URL, http.MethodPut, "api/rule-lists", "c1", creates, remote("https://lists.example/a")))
+	if list.Skipped != 0 {
+		t.Fatalf("created %+v", list)
+	}
+	moved := decodeAs[RuleListView](t, mutate(t, server.URL, http.MethodPut, "api/rule-lists/"+string(list.ID), "e1", at(list.Revision), remote("https://lists.example/b")))
+	if moved.Skipped != 2 || moved.DomainCount != 1 {
+		t.Errorf("the save says %d skipped of %d domains, want 2 of 1", moved.Skipped, moved.DomainCount)
+	}
+	if l, _ := listNow(t, server, list.ID); l.Skipped != 2 {
+		t.Errorf("state says %d skipped, want 2", l.Skipped)
 	}
 }

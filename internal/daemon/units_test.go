@@ -92,6 +92,9 @@ func TestTheCoreUnitCarriesItsPaths(t *testing.T) {
 		if got, want := unitValues(unit, "StandardOutput"), []string{"append:" + strings.ReplaceAll(gateway.CoreLogPath(run), "%", "%%")}; !slices.Equal(got, want) {
 			t.Errorf("%s: the core logs to %q, want %q", name, got, want)
 		}
+		if got, want := unitCommand(t, unit, "Environment"), []string{"XRAY_LOCATION_ASSET=" + run + "/geo"}; !slices.Equal(got, want) {
+			t.Errorf("%s: the core asset env is %q, want %q", name, got, want)
+		}
 	}
 }
 

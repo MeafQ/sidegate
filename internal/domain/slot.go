@@ -61,12 +61,13 @@ type Slot struct {
 }
 
 // Exit is where a route's traffic goes: one server, one group, every server a source keeps, every
-// server any source keeps, the WAN, or nowhere. Exactly one is set, by constructor. The zero Exit is
-// none of them, and no intent holds it.
+// server any source keeps, a split route (for a slot's Exit), the WAN, or nowhere. Exactly one is
+// set, by constructor. The zero Exit is none of them, and no intent holds it.
 type Exit struct {
 	server  LineageID
 	group   GroupID
 	source  SourceID
+	split   SplitRouteID
 	builtIn BuiltInID
 	off     offVPN
 }
@@ -85,19 +86,22 @@ const (
 	dropped
 )
 
-func ServerExit(id LineageID) Exit { return Exit{server: id} }
-func GroupExit(id GroupID) Exit    { return Exit{group: id} }
-func SourceExit(id SourceID) Exit  { return Exit{source: id} }
-func AllExit() Exit                { return Exit{builtIn: BuiltInAll} }
-func DirectExit() Exit             { return Exit{off: toWAN} }
-func BlockExit() Exit              { return Exit{off: dropped} }
+func ServerExit(id LineageID) Exit   { return Exit{server: id} }
+func GroupExit(id GroupID) Exit      { return Exit{group: id} }
+func SourceExit(id SourceID) Exit    { return Exit{source: id} }
+func SplitExit(id SplitRouteID) Exit { return Exit{split: id} }
+func AllExit() Exit                  { return Exit{builtIn: BuiltInAll} }
+func DirectExit() Exit               { return Exit{off: toWAN} }
+func BlockExit() Exit                { return Exit{off: dropped} }
 
-func (e Exit) Server() (LineageID, bool) { return e.server, e.server != "" }
-func (e Exit) Group() (GroupID, bool)    { return e.group, e.group != "" }
-func (e Exit) Source() (SourceID, bool)  { return e.source, e.source != "" }
-func (e Exit) All() bool                 { return e.builtIn == BuiltInAll }
-func (e Exit) Direct() bool              { return e.off == toWAN }
-func (e Exit) Block() bool               { return e.off == dropped }
+func (e Exit) Server() (LineageID, bool)   { return e.server, e.server != "" }
+func (e Exit) Group() (GroupID, bool)      { return e.group, e.group != "" }
+func (e Exit) Source() (SourceID, bool)    { return e.source, e.source != "" }
+func (e Exit) Split() (SplitRouteID, bool) { return e.split, e.split != "" }
+func (e Exit) IsSplit() bool               { return e.split != "" }
+func (e Exit) All() bool                   { return e.builtIn == BuiltInAll }
+func (e Exit) Direct() bool                { return e.off == toWAN }
+func (e Exit) Block() bool                 { return e.off == dropped }
 
 // Kind names the Exit's arm as the page does.
 func (e Exit) Kind() string {
@@ -108,6 +112,8 @@ func (e Exit) Kind() string {
 		return "group"
 	case e.source != "":
 		return "source"
+	case e.split != "":
+		return "split"
 	case e.builtIn != "":
 		return string(e.builtIn)
 	case e.off == toWAN:
@@ -122,7 +128,7 @@ func (e Exit) OffVPN() (Selection, bool) { return Selection{off: e.off}, e.off !
 
 func (e Exit) valid() bool {
 	set := 0
-	for _, on := range []bool{e.server != "", e.group != "", e.source != "", e.builtIn != "", e.off != onVPN} {
+	for _, on := range []bool{e.server != "", e.group != "", e.source != "", e.split != "", e.builtIn != "", e.off != onVPN} {
 		if on {
 			set++
 		}
@@ -237,57 +243,35 @@ type SlotRule struct {
 	Exit Exit
 }
 
-// MaxRules is the most rules one slot takes.
+// MaxRules is the most rules one split route takes.
 const MaxRules = 32
 
 var (
-	ErrTooManyRules      = fmt.Errorf("a slot takes at most %d rules", MaxRules)
-	ErrDuplicateRuleList = errors.New("two rules of one slot name the same rule list")
+	ErrTooManyRules      = fmt.Errorf("a split route takes at most %d rules", MaxRules)
+	ErrDuplicateRuleList = errors.New("two rules of one split route name the same rule list")
 )
 
-// SlotIntent is what the owner chose: the default Exit, and the rules that come before it, first match
-// first. Only NewIntent and NewIntentWithRules build one, and the codec calls them.
+// SlotIntent is what the owner chose for one slot: its name and its Exit (which may be a SplitRoute).
+// Only NewIntent builds one, and the codec calls it.
 type SlotIntent struct {
-	name  string
-	exit  Exit
-	rules []SlotRule
+	name string
+	exit Exit
 }
 
 func NewIntent(name string, exit Exit) (SlotIntent, error) {
-	return NewIntentWithRules(name, exit, nil)
-}
-
-func NewIntentWithRules(name string, exit Exit, rules []SlotRule) (SlotIntent, error) {
 	switch {
 	case strings.TrimSpace(name) == "":
 		return SlotIntent{}, ErrNoName
 	case !exit.valid():
 		return SlotIntent{}, errExit
-	case len(rules) > MaxRules:
-		return SlotIntent{}, ErrTooManyRules
 	}
-	ids, lists := map[RuleID]bool{}, map[RuleListID]bool{}
-	for _, r := range rules {
-		switch {
-		case !ValidID(string(r.ID)) || ids[r.ID]:
-			return SlotIntent{}, fmt.Errorf("rule %q is malformed or repeated", r.ID)
-		case r.List == "":
-			return SlotIntent{}, fmt.Errorf("rule %s names no rule list", r.ID)
-		case lists[r.List]:
-			return SlotIntent{}, ErrDuplicateRuleList
-		case !r.Exit.valid():
-			return SlotIntent{}, errExit
-		}
-		ids[r.ID], lists[r.List] = true, true
-	}
-	return SlotIntent{name: name, exit: exit, rules: slices.Clone(rules)}, nil
+	return SlotIntent{name: name, exit: exit}, nil
 }
 
-var errExit = errors.New("an Exit is one server, group or source, all servers, Direct or Block")
+var errExit = errors.New("an Exit is one server, group, source or split route, all servers, Direct or Block")
 
-func (i SlotIntent) Name() string      { return i.name }
-func (i SlotIntent) Exit() Exit        { return i.exit }
-func (i SlotIntent) Rules() []SlotRule { return slices.Clone(i.rules) }
+func (i SlotIntent) Name() string { return i.name }
+func (i SlotIntent) Exit() Exit   { return i.exit }
 
 type DownReason uint8
 

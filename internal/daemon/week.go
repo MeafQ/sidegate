@@ -242,7 +242,7 @@ func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.T
 // the core or a read says reaches the owner through them alone.
 func (c *controller) shownOn(o domain.Owner, server domain.LineageID, slots []SlotView) bool {
 	return slices.ContainsFunc(slots, func(v SlotView) bool {
-		return slices.ContainsFunc(c.state.slots[v.ID].uses(), func(use exitUse) bool {
+		return slices.ContainsFunc(c.state.slots[v.ID].uses(c.world.splits), func(use exitUse) bool {
 			on, applied := v.routeApplied(use.Rule)
 			return use.owner() == o && applied && on == server
 		})

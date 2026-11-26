@@ -1,6 +1,6 @@
 {
-  "name": "S",
-  "exit": {
+  "name": "Home",
+  "default": {
     "kind": "direct"
   },
   "rules": [

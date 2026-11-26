@@ -134,6 +134,11 @@ func (p corePlan) empty() bool {
 	return len(p.Slots) == 0 && len(p.Probes) == 0 && len(p.Draining) == 0 && len(p.Waiting) == 0
 }
 
+// ruled says a slot of the plan routes by rules, whose assets the core loads from XRAY_LOCATION_ASSET.
+func (p corePlan) ruled() bool {
+	return slices.ContainsFunc(p.Slots, func(s coreSlot) bool { return len(s.Rules) > 0 })
+}
+
 // coreObservation is read back from the unit and the API; nothing in it is
 // copied from a plan.
 type coreObservation struct {
@@ -145,8 +150,10 @@ type coreObservation struct {
 	Applied      map[domain.SlotID]slotShown  // Slots whose readback serves every route exactly as planned.
 	Serving      map[domain.RouteKey][]string // Live outbounds the router picks now for a route's new TCP and UDP connections. A rule the core lacks has no entry.
 	Probes       []domain.ServerRef           // Probe routes whose user, rule, and outbound all exist.
-	Outdated     bool
+	Outdated     bool                         // The core isn't the pinned binary, or runs without the environment its unit gives it now.
 	Versions     CoreVersions
+
+	staleEnv bool // An older unit started it without XRAY_LOCATION_ASSET, so it can't load the rule assets.
 
 	state     unitState
 	checks    map[domain.SlotID]check
@@ -198,11 +205,16 @@ type xray struct {
 	tools
 	binary     string // DataDir/current/xray, the release's pinned core.
 	configPath string // RunDir/xray.json, rewritten after every applied change.
+	geoDir     string // RunDir/geo, content-addressed .dat rule assets for XRAY_LOCATION_ASSET.
 	proc       string // Where a running core's binary is found: /proc, so a core whose file is gone still answers.
 	api        coreAPI
 	judged     atomic.Pointer[verdicts]
 	learned    func() // Wakes a pass once a version read lands.
 	rendered   rendered
+
+	// envRestarted is set once this runtime restarted a core an older unit started, so a unit systemd
+	// still holds without the asset environment costs one restart, not one a pass.
+	envRestarted bool
 
 	mu       sync.Mutex
 	versions map[string]string // The one read of `xray version`, by pinned path or by core epoch; empty while it runs.
@@ -240,6 +252,7 @@ func newXray(options Options) *xray {
 	return &xray{
 		binary:     filepath.Join(options.DataDir, "current", "xray"),
 		configPath: filepath.Join(options.RunDir, "xray.json"),
+		geoDir:     filepath.Join(options.RunDir, "geo"),
 		proc:       "/proc",
 		api:        newCoreAPI(apiAddr),
 		learned:    func() {},
@@ -352,9 +365,10 @@ func balancerTag(route domain.RouteKey) string {
 }
 
 // ruleTag names the core's rule for one kind of entry of r's list. The core ANDs the kinds in one rule,
-// so each has its own. ListRule shows no matchers, so the tag holds the list's digest.
+// so each has its own. ListRule shows no matchers, so the tag holds the list's whole digest: two lists
+// whose digests share a prefix never read back as one.
 func ruleTag(slot domain.SlotID, r coreRule, kind string) string {
-	return "r." + string(slot) + "." + string(r.ID) + "." + kind + "." + r.Digest[:8]
+	return "r." + string(slot) + "." + string(r.ID) + "." + kind + "." + r.Digest
 }
 
 // ruleSlot is the slot a rule tag b.<slot> or r.<slot>.<rule>.<kind>.<digest> belongs to.
@@ -503,26 +517,6 @@ func renderInbounds(want corePlan) []obj {
 	})
 }
 
-// MaxRoutingBytes bounds what one routing rewrite carries, by RoutingWireEstimate. The core's API takes
-// 4 MiB, and the rest is for the probe rules.
-const MaxRoutingBytes = 2_883_584
-
-// RoutingWireEstimate bounds from above the bytes a rewrite of the slots' routing carries to the core.
-// The JSON of a domain is longer than its message, and that of an IPv4 prefix at most 8 bytes shorter.
-func RoutingWireEstimate(slots []SlotTarget) int {
-	var want corePlan
-	ips := 0
-	for _, t := range slots {
-		s := coreSlot{ID: t.Slot.ID, Selection: t.Selection}
-		for _, r := range t.Rules {
-			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: r.Selection})
-			ips += len(r.IPs)
-		}
-		want.Slots = append(want.Slots, s)
-	}
-	return len(marshal(renderRouting(want))) + 8*ips
-}
-
 // marshal is for what render builds of strings, numbers, slices and maps alone, which can't fail.
 func marshal(v any) []byte {
 	b, err := json.Marshal(v)
@@ -545,10 +539,10 @@ func renderRouting(want corePlan) obj {
 		for _, r := range s.Rules {
 			tag := balancerTag(domain.RouteKey{Slot: s.ID, Rule: r.ID})
 			if len(r.Domains) > 0 {
-				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "d"), "inboundTag": inbounds, "domain": r.Domains, "balancerTag": tag})
+				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "d"), "inboundTag": inbounds, "domain": []string{siteRef(r.Digest)}, "balancerTag": tag})
 			}
 			if len(r.IPs) > 0 {
-				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "i"), "inboundTag": inbounds, "ip": r.IPs, "balancerTag": tag})
+				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "i"), "inboundTag": inbounds, "ip": []string{ipRef(r.Digest)}, "balancerTag": tag})
 			}
 		}
 		tag := balancerTag(domain.RouteKey{Slot: s.ID})
@@ -1111,6 +1105,9 @@ func (x *xray) unit(ctx context.Context) (coreObservation, error) {
 	if target, err := os.Readlink(exe); err == nil {
 		obs.Outdated = readable && target != pinned
 	}
+	if x.geoDir != "" && LacksEnv(x.proc, obs.PID, assetEnv(x.geoDir)) {
+		obs.Outdated, obs.staleEnv = true, true
+	}
 	if obs.Epoch != "" {
 		obs.Versions.Running = x.version(ctx, "epoch "+string(obs.Epoch), exe)
 	}
@@ -1149,7 +1146,22 @@ const (
 	routingStep = "core replace routing"
 	// coreStartStep is the step a core start reports.
 	coreStartStep = "core start"
+	// coreRestartStep is the step a restart of a core an older unit started reports.
+	coreRestartStep = "core restart"
 )
+
+// assetEnv is the environment entry that points the core at the rule assets in geoDir.
+func assetEnv(geoDir string) string { return "XRAY_LOCATION_ASSET=" + geoDir }
+
+// CoreAssetEnv is the environment entry CoreUnit gives the core of a run dir.
+func CoreAssetEnv(runDir string) string { return assetEnv(filepath.Join(runDir, "geo")) }
+
+// LacksEnv says process pid's environment, as proc shows it, can be read and has no entry exactly
+// entry. One that can't be read says nothing.
+func LacksEnv(proc string, pid int, entry string) bool {
+	raw, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "environ"))
+	return err == nil && !slices.Contains(strings.Split(string(raw), "\x00"), entry)
+}
 
 func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -1229,6 +1241,7 @@ Description=sidegate proxy core (Xray)
 
 [Service]
 Type=simple
+Environment=%s
 ExecStart=:%s run -c %s
 ExecStopPost=:%s close-gates --run-dir %s
 Restart=on-failure
@@ -1237,7 +1250,8 @@ AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 StandardOutput=append:%s
 StandardError=inherit
-`, UnitWord(filepath.Join(current, "xray")), UnitWord(filepath.Join(options.RunDir, "xray.json")),
+`, UnitWord(CoreAssetEnv(options.RunDir)),
+		UnitWord(filepath.Join(current, "xray")), UnitWord(filepath.Join(options.RunDir, "xray.json")),
 		UnitWord(filepath.Join(current, "sidegated")), UnitWord(options.RunDir), UnitText(CoreLogPath(options.RunDir)))
 }
 

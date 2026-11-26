@@ -9,14 +9,12 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/rulelist"
-	gateway "sidegate/internal/runtime"
 )
 
 // ruleListState is one list: what the owner wrote, what was last accepted of it, and its fetches. Rules
@@ -55,6 +53,17 @@ type RuleListRemoteInput struct {
 	URL          domain.Secret // Empty keeps the stored one.
 	RefreshEvery time.Duration
 	Paused       bool
+	// Initial carries the snapshot and validators from a synchronous fetch before commit (HTTP create
+	// or URL change). Nil when the URL is unchanged or when a controller test drives fetches itself.
+	Initial *RuleListInitial
+	// ReadFirst says the URL is read before the write lands, as every write over HTTP is: a write that
+	// makes the list or gives it this URL without Initial was read against a list that has changed since.
+	ReadFirst bool
+}
+
+type RuleListInitial struct {
+	Snapshot domain.RuleListSnapshot
+	Fetch    domain.RuleListFetchState
 }
 
 // RuleListManualInput carries pasted text with what the handler parsed from it, so a large paste can't
@@ -105,7 +114,7 @@ func (cmd PutRuleList) answer(c *controller, s *stage) (int, any) {
 	list := c.state.lists[cmd.ID]
 	list.RuleList = s.tx.RuleLists[0]
 	if fetch, staged := s.tx.ListFetches[cmd.ID]; staged {
-		list.Fetch = fetch.RuleListFetchState
+		list.Fetch, list.Snapshot.Skipped = fetch.RuleListFetchState, fetch.Skipped
 	}
 	if snapshot, staged := s.tx.ListEntries[cmd.ID]; staged {
 		list.Snapshot = snapshot
@@ -182,7 +191,20 @@ func (cmd PutRuleList) perform(c *controller, s *stage) error {
 			remote.Location = listSecretRef(cmd.ID, in.Remote.URL)
 			if remote.Location != was {
 				secrets[remote.Location] = in.Remote.URL
-				fetchNow, next.Fetch = true, domain.RuleListFetchState{UpdatedAt: current.Fetch.UpdatedAt}
+				switch {
+				case in.Remote.Initial == nil && in.Remote.ReadFirst && exists:
+					return stale(uint64(current.Revision))
+				case in.Remote.Initial == nil && in.Remote.ReadFirst:
+					// The list the request saw was deleted since, so its URL was never read.
+					return stale(c.state.retired[retiredList(cmd.ID)])
+				case in.Remote.Initial != nil:
+					next.Snapshot, next.Fetch = in.Remote.Initial.Snapshot, in.Remote.Initial.Fetch
+					if exists && next.Snapshot.Digest != current.Snapshot.Digest {
+						c.reroute(s, c.world.slotsUsingList(cmd.ID))
+					}
+				default:
+					fetchNow, next.Fetch = true, domain.RuleListFetchState{UpdatedAt: current.Fetch.UpdatedAt}
+				}
 				if was != "" {
 					dropped = append(dropped, was)
 				}
@@ -193,10 +215,7 @@ func (cmd PutRuleList) perform(c *controller, s *stage) error {
 		next.Origin = domain.ManualRuleList(domain.RuleListManual{Text: in.Manual.Text})
 		next.Snapshot = *in.Manual.Parsed
 		if next.Snapshot.Digest != current.Snapshot.Digest {
-			if c.rulesTooLarge(c.state.slots, c.snapshotsWith(next)) {
-				return rulesTooLarge()
-			}
-			c.reroute(s, slotsOf(c.world.listUsedBy(cmd.ID)))
+			c.reroute(s, c.world.slotsUsingList(cmd.ID))
 		}
 	case !exists:
 		return refuse(KindValidation, RefusedNoText, "A new rule list needs text.")
@@ -205,6 +224,9 @@ func (cmd PutRuleList) perform(c *controller, s *stage) error {
 	switch {
 	case in.Remote != nil:
 		s.tx.ListFetches = map[domain.RuleListID]ruleListFetch{cmd.ID: next.stored()}
+		if in.Remote.Initial != nil && next.Snapshot.Digest != current.Snapshot.Digest {
+			s.tx.ListEntries = map[domain.RuleListID]domain.RuleListSnapshot{cmd.ID: next.Snapshot}
+		}
 	case in.Manual.Parsed != nil:
 		s.tx.ListEntries = map[domain.RuleListID]domain.RuleListSnapshot{cmd.ID: next.Snapshot}
 	}
@@ -324,10 +346,6 @@ func (c *controller) applyListRefresh(ctx context.Context, r rulelist.Refresh) e
 	next := list
 	if r.Outcome == catalogue.Updated {
 		next.Snapshot = r.Snapshot
-		if next.Snapshot.Digest != list.Snapshot.Digest && c.rulesTooLarge(c.state.slots, c.snapshotsWith(next)) {
-			r = r.Refuse(list.Fetch, catalogue.FailRulesTooLarge)
-			next.Snapshot = list.Snapshot
-		}
 	}
 	next.Fetch = r.Next
 	tx := transaction{ListFetches: map[domain.RuleListID]ruleListFetch{id: next.stored()}}
@@ -343,44 +361,8 @@ func (c *controller) applyListRefresh(ctx context.Context, r rulelist.Refresh) e
 	return nil
 }
 
-// snapshotsWith reads each list's entries, but next's as it is about to be.
-func (c *controller) snapshotsWith(next ruleListState) func(domain.RuleListID) domain.RuleListSnapshot {
-	return func(id domain.RuleListID) domain.RuleListSnapshot {
-		if id == next.ID {
-			return next.Snapshot
-		}
-		return c.state.lists[id].Snapshot
-	}
-}
-
 func (c *controller) snapshotOf(id domain.RuleListID) domain.RuleListSnapshot {
 	return c.state.lists[id].Snapshot
-}
-
-// rulesTooLarge says the rules of rows, on these entries, are more than one rewrite can carry to the core.
-// What each route is on is left out: it adds a few bytes a route, of the 1.25 MiB the cap leaves the core's
-// own limit. So a routing that was accepted never grows past the cap by itself, and a write that only
-// takes from it is always accepted.
-func (c *controller) rulesTooLarge(rows map[domain.SlotID]slotRow, entries func(domain.RuleListID) domain.RuleListSnapshot) bool {
-	var targets []gateway.SlotTarget
-	for _, id := range slices.Sorted(maps.Keys(rows)) {
-		row := rows[id]
-		target := gateway.SlotTarget{Slot: row.Slot}
-		for _, use := range row.uses() {
-			if use.Rule != "" {
-				list := entries(use.List)
-				target.Rules = append(target.Rules, gateway.RuleTarget{ID: use.Rule, ListDigest: list.Digest, Domains: list.Domains, IPs: list.IPs})
-			}
-		}
-		if !row.Deleting {
-			targets = append(targets, target)
-		}
-	}
-	return gateway.RoutingWireEstimate(targets) > gateway.MaxRoutingBytes
-}
-
-func rulesTooLarge() error {
-	return refuse(KindValidation, RefusedRulesTooLarge, "Routing rules exceed core limit.")
 }
 
 // RuleListView is schema.ts's RuleListView. A list's entries and its URL have routes of their own.
@@ -457,24 +439,112 @@ type ruleListOriginInputDTO struct {
 	Text                *string `json:"text"`
 }
 
-// parseCreateRuleList reads a create, whose id is the daemon's to make.
-func parseCreateRuleList(r *http.Request, body []byte) (Command, *Answer) {
-	expected, refused := precondition(r)
-	switch {
-	case refused != nil:
-		return nil, refused
-	case r.Header.Get("If-None-Match") != "*":
-		return nil, webRefusal(http.StatusPreconditionRequired, "validation", RefusedNoRevision, "Send If-None-Match: * to create.")
-	}
-	return parseRuleList(body, PutRuleList{Expected: expected, ID: newRuleListID()})
+// syncListFetchTimeout bounds a synchronous remote rule-list fetch before save, leaving plenty of
+// room inside the page's 30 s write timeout.
+const syncListFetchTimeout = 15 * time.Second
+
+// createRuleList and putRuleList decide remote fetches outside the controller under the request's
+// idempotency key, so a failing URL never creates a zero-entry list or breaks an existing snapshot.
+func (w *web) createRuleList() http.Handler {
+	return w.outside("create rule list", maxSourceBody, func(_ http.ResponseWriter, r *http.Request, body []byte) pageDecision {
+		decision := decided(w.tryRuleList(r, body, true))
+		if r.Context().Err() != nil {
+			return nil
+		}
+		return decision
+	})
 }
 
-func parsePutRuleList(r *http.Request, body []byte) (Command, *Answer) {
+func (w *web) putRuleList() http.Handler {
+	return w.outside("put rule list", maxSourceBody, func(_ http.ResponseWriter, r *http.Request, body []byte) pageDecision {
+		decision := decided(w.tryRuleList(r, body, false))
+		if r.Context().Err() != nil {
+			return nil
+		}
+		return decision
+	})
+}
+
+func (w *web) tryRuleList(r *http.Request, body []byte, create bool) (Command, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
 		return nil, refused
 	}
-	return parseRuleList(body, PutRuleList{Expected: replaceable(r, expected), ID: domain.RuleListID(r.PathValue("id"))})
+	var cmd PutRuleList
+	if create {
+		if r.Header.Get("If-None-Match") != "*" {
+			return nil, webRefusal(http.StatusPreconditionRequired, "validation", RefusedNoRevision, "Send If-None-Match: * to create.")
+		}
+		cmd = PutRuleList{Expected: expected, ID: newRuleListID()}
+	} else {
+		cmd = PutRuleList{Expected: replaceable(r, expected), ID: domain.RuleListID(r.PathValue("id"))}
+	}
+	parsed, refused := parseRuleList(body, cmd)
+	if refused != nil {
+		return nil, refused
+	}
+	cmd = parsed.(PutRuleList)
+	if strings.TrimSpace(cmd.Input.Name) == "" {
+		return nil, invalid(RefusedNoName, "A rule list needs a name.")
+	}
+	if cmd.Input.Remote == nil {
+		return cmd, nil
+	}
+	cmd.Input.Remote.ReadFirst = !cmd.Input.Remote.URL.IsZero()
+	pub := w.app.published.Load()
+	nameTaken := func(self domain.RuleListID) bool {
+		key := nameKey(cmd.Input.Name)
+		for other, l := range pub.lists {
+			if other != self && nameKey(l.Name) == key {
+				return true
+			}
+		}
+		return false
+	}
+	needFetch := false
+	creating := cmd.Expected == 0
+	if creating {
+		if !create {
+			if err := validateID(string(cmd.ID), "rule list"); err != nil {
+				return cmd, nil
+			}
+			if _, exists := pub.lists[cmd.ID]; exists {
+				return cmd, nil
+			}
+		}
+		if cmd.Input.Remote.URL.IsZero() {
+			return nil, invalid(RefusedNoURL, "A new rule list needs a URL.")
+		}
+		if nameTaken(cmd.ID) {
+			return nil, invalid(RefusedNameTaken, "That name is already in use.")
+		}
+		needFetch = true
+	} else {
+		cur, exists := pub.lists[cmd.ID]
+		if !exists || domain.IntentRevision(cur.Revision) != cmd.Expected {
+			return cmd, nil
+		}
+		curRemote, wasRemote := cur.Origin.Remote()
+		if !wasRemote || (nameKey(cur.Name) != nameKey(cmd.Input.Name) && nameTaken(cmd.ID)) {
+			return cmd, nil
+		}
+		if !cmd.Input.Remote.URL.IsZero() && listSecretRef(cmd.ID, cmd.Input.Remote.URL) != curRemote.Location {
+			needFetch = true
+		}
+	}
+	if needFetch {
+		fetchCtx, cancel := context.WithTimeout(r.Context(), syncListFetchTimeout)
+		defer cancel()
+		res := w.app.fetchRuleList(fetchCtx, rulelist.Request{Location: cmd.Input.Remote.URL})
+		if r.Context().Err() != nil {
+			return nil, nil
+		}
+		if res.Outcome != catalogue.Updated {
+			return nil, fetchRefused(catalogue.FailureCode(res.Next.Failure))
+		}
+		cmd.Input.Remote.Initial = &RuleListInitial{Snapshot: res.Snapshot, Fetch: res.Next}
+	}
+	return cmd, nil
 }
 
 func parseRuleList(body []byte, cmd PutRuleList) (Command, *Answer) {

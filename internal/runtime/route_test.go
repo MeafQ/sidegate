@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,10 +78,10 @@ func TestASlotsRulesComeInOrderBeforeItsDefault(t *testing.T) {
 		rules = append(rules, fmt.Sprintf("%s %v %v -> %s", r.RuleTag, r.Domain, r.IP, r.BalancerTag))
 	}
 	if want := []string{
-		"r.slot1.zeta.d.aabbccdd [domain:a.example full:b.example] [] -> b.slot1.zeta",
-		"r.slot1.zeta.i.aabbccdd [] [1.1.1.0/24] -> b.slot1.zeta",
-		"r.slot1.alpha.i.11223344 [] [8.8.8.8/32] -> b.slot1.alpha",
-		"r.slot1.mid.d.55667788 [domain:ru] [] -> b.slot1.mid",
+		"r.slot1.zeta.d.aabbccdd00000000000000000000000000000000000000000000000000000000 [" + siteRef(digestOf("aabbccdd")) + "] [] -> b.slot1.zeta",
+		"r.slot1.zeta.i.aabbccdd00000000000000000000000000000000000000000000000000000000 [] [" + ipRef(digestOf("aabbccdd")) + "] -> b.slot1.zeta",
+		"r.slot1.alpha.i.1122334400000000000000000000000000000000000000000000000000000000 [] [" + ipRef(digestOf("11223344")) + "] -> b.slot1.alpha",
+		"r.slot1.mid.d.5566778800000000000000000000000000000000000000000000000000000000 [" + siteRef(digestOf("55667788")) + "] [] -> b.slot1.mid",
 		"b.slot1 [] [] -> b.slot1",
 	}; !slices.Equal(rules, want) {
 		t.Errorf("rules\n%s\nwant\n%s", strings.Join(rules, "\n"), strings.Join(want, "\n"))
@@ -409,7 +410,7 @@ func TestAnAnswerRulesOutTheRouteItIsOf(t *testing.T) {
 		}
 		return l
 	}
-	d1, i1, d2, def := "r.slot1.r1.d.aabbccdd", "r.slot1.r1.i.aabbccdd", "r.slot1.r2.d.11223344", "b.slot1"
+	d1, i1, d2, def := "r.slot1.r1.d.aabbccdd00000000000000000000000000000000000000000000000000000000", "r.slot1.r1.i.aabbccdd00000000000000000000000000000000000000000000000000000000", "r.slot1.r2.d.1122334400000000000000000000000000000000000000000000000000000000", "b.slot1"
 	for _, c := range []struct {
 		name string
 		a    answer
@@ -431,12 +432,12 @@ func TestAnAnswerRulesOutTheRouteItIsOf(t *testing.T) {
 		{"its TCP not sniffing", inboundList{"s.slot1.tcp", "s.slot1.udp"}, true},
 		{"its TCP both ways", inboundList{"s.slot1.tcp", "s.slot1.tcp.s", "s.slot1.udp"}, true},
 		{"its rules", rules(d1, i1, d2, def), false},
-		{"its rules among others", rules("b.slot2", d1, i1, "r.slot2.r1.d.00000000", d2, def, "p.srv"), false},
+		{"its rules among others", rules("b.slot2", d1, i1, "r.slot2.r1.d.0000000000000000000000000000000000000000000000000000000000000000", d2, def, "p.srv"), false},
 		{"its rules in another order", rules(d2, d1, i1, def), true},
 		{"a rule gone", rules(d1, i1, def), true},
 		{"a rule's addresses gone", rules(d1, d2, def), true},
-		{"a rule more", rules(d1, i1, d2, "r.slot1.r3.d.aabbccdd", def), true},
-		{"another list", rules("r.slot1.r1.d.ffffffff", i1, d2, def), true},
+		{"a rule more", rules(d1, i1, d2, "r.slot1.r3.d.aabbccdd00000000000000000000000000000000000000000000000000000000", def), true},
+		{"another list", rules("r.slot1.r1.d.ffffffff00000000000000000000000000000000000000000000000000000000", i1, d2, def), true},
 		{"its default gone", rules(d1, i1, d2), true},
 		{"its default first", rules(def, d1, i1, d2), true},
 		{"a rule on an outbound", append(rules(i1, d2, def), routeRule{RuleTag: d1, Outbound: directTag}), true},
@@ -553,72 +554,52 @@ func TestAnUnchangedPlanRendersItsConfigOnce(t *testing.T) {
 	}
 }
 
-// The estimate is never under what the core's API is sent, which is each domain's and prefix's message
-// with the rule it is in.
-func TestTheRoutingEstimateBoundsTheWire(t *testing.T) {
-	target := func(domains, ips []string) []SlotTarget {
-		return []SlotTarget{ruledTarget(domain.Direct(), Passage{}, RuleTarget{ID: "r1", ListDigest: digestOf("aa"), Domains: domains, IPs: ips, Selection: domain.Blocked()})}
+// syncGeo writes content-addressed .dat files once per digest, and pruneGeo removes unreferenced ones.
+func TestSyncGeoWritesAndPrunesContentAddressedFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "geo")
+	x := &xray{geoDir: dir}
+	d1, d2 := digestOf("aabbccdd"), digestOf("11223344")
+	plan1 := corePlan{Slots: []coreSlot{
+		{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: d1, Domains: []string{"domain:a.example", "full:b.example"}, IPs: []string{"1.1.1.0/24"}}}},
+		{ID: "slot2", Rules: []coreRule{{ID: "r1", Digest: d1, Domains: []string{"domain:a.example", "full:b.example"}, IPs: []string{"1.1.1.0/24"}}}},
+	}}
+	if err := x.syncGeo(plan1); err != nil {
+		t.Fatal(err)
 	}
-	var domains, ips []string
-	for i := range 2000 {
-		domains = append(domains, fmt.Sprintf("full:h%d.example", i), fmt.Sprintf("domain:d%d", i))
-		ips = append(ips, fmt.Sprintf("8.%d.%d.0/24", i/256, i%256))
-	}
-	base := RoutingWireEstimate(target([]string{"domain:a"}, nil))
-	for name, c := range map[string]struct {
-		domains, ips []string
-		wire         int
-	}{
-		// A Domain is its type and value in a field of the rule: 2+2+2 bytes of tags and lengths, and the name.
-		"domains": {domains: domains, wire: func() (n int) {
-			for _, d := range domains {
-				_, name, _ := strings.Cut(d, ":")
-				n += 6 + len(name)
-			}
-			return n
-		}()},
-		"addresses": {ips: ips, wire: 14 * len(ips)},
-	} {
-		got := RoutingWireEstimate(target(c.domains, c.ips))
-		if got < c.wire {
-			t.Errorf("%s: estimate %d under the wire's %d", name, got, c.wire)
+	names := func() []string {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got > base+2*c.wire+1024 {
-			t.Errorf("%s: estimate %d is far over the wire's %d", name, got, c.wire)
+		var out []string
+		for _, e := range entries {
+			out = append(out, e.Name())
 		}
+		slices.Sort(out)
+		return out
 	}
-	slots := target(domains, ips)
-	json := len(marshal(renderRouting(corePlan{Slots: []coreSlot{{ID: "slot1", Selection: domain.Direct(), Rules: []coreRule{
-		{ID: "r1", Digest: digestOf("aa"), Domains: domains, IPs: ips, Selection: domain.Blocked()}}}}})))
-	if got := RoutingWireEstimate(slots); got != json+8*len(ips) {
-		t.Errorf("estimate %d, want the rewrite's JSON %d and 8 bytes for each of %d prefixes", got, json, len(ips))
+	want1 := []string{ipDat(d1), siteDat(d1)}
+	slices.Sort(want1)
+	if got := names(); !slices.Equal(got, want1) {
+		t.Fatalf("after first sync: %v, want %v", got, want1)
 	}
-	if got := RoutingWireEstimate(nil); got <= 0 || got > 100 {
-		t.Errorf("no slots estimate %d", got)
+	plan2 := corePlan{Slots: []coreSlot{
+		{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: d2, Domains: []string{"domain:c.example"}}}},
+	}}
+	if err := x.syncGeo(plan2); err != nil {
+		t.Fatal(err)
 	}
-	if MaxRoutingBytes != 2.75*(1<<20) {
-		t.Errorf("the cap is %d", MaxRoutingBytes)
+	if len(names()) != 3 {
+		t.Fatalf("before prune both digests should exist: %v", names())
 	}
-}
-
-// A list counts again in each slot that uses it, so a routing can pass the cap though every list is
-// within its own.
-func TestListsWithinTheirOwnCapCanPassTheRoutingsTogether(t *testing.T) {
-	var domains []string
-	for i := range 25_000 {
-		domains = append(domains, fmt.Sprintf("domain:host-%05d.example.com", i))
+	x.pruneGeo(plan2)
+	if got := names(); !slices.Equal(got, []string{siteDat(d2)}) {
+		t.Fatalf("after prune: %v, want [%s]", got, siteDat(d2))
 	}
-	var slots []SlotTarget
-	for i := range domain.MaxSlots {
-		target := workerTarget(workerSlot(domain.SlotID(fmt.Sprintf("slot%d", i)), uint8(i+1)), domain.Direct(), Passage{})
-		target.Rules = []RuleTarget{{ID: "r1", ListDigest: digestOf("aa"), Domains: domains, Selection: domain.Blocked()}}
-		slots = append(slots, target)
-	}
-	if got := RoutingWireEstimate(slots[:1]); got > MaxRoutingBytes {
-		t.Errorf("one full list estimates %d", got)
-	}
-	if got := RoutingWireEstimate(slots); got <= MaxRoutingBytes {
-		t.Errorf("a full list in every slot estimates %d", got)
+	x.pruneGeo(corePlan{})
+	if got := names(); len(got) != 0 {
+		t.Fatalf("after empty prune: %v", got)
 	}
 }
 
@@ -691,5 +672,29 @@ func TestAClosedSlotLandsItsDownRoutesOperations(t *testing.T) {
 	fresh, _ := closeRig(t)
 	if steps, _ := fresh.closeFlows(context.Background(), viewOn(fresh, core), Plan{slots: []SlotTarget{serving}}, corePlan{}, upLinks()); len(steps) != 0 {
 		t.Errorf("a down route of a slot that isn't closed landed on a link that is down: %v", steps)
+	}
+}
+
+// Two lists whose digests share a prefix have rules of their own in the core, so a core holding one's
+// rules never reads back as holding the other's.
+func TestARuleTagHoldsTheWholeDigest(t *testing.T) {
+	one, other := digestOf("aabbccdd"), "aabbccdd"+strings.Repeat("f", 56)
+	plan := coreSlot{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: other, Domains: []string{"domain:a.example"}}}}
+	held := coreSlot{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: one, Domains: []string{"domain:a.example"}}}}
+	if ruleTag("slot1", plan.Rules[0], "d") == ruleTag("slot1", held.Rules[0], "d") {
+		t.Fatal("two digests that share a prefix name one rule")
+	}
+	var own []routeRule
+	for _, l := range held.lists() {
+		for _, tag := range l.tags {
+			own = append(own, routeRule{RuleTag: tag})
+		}
+	}
+	own = append(own, unclaimed.rules("slot1")...)
+	if _, ok := held.held(own, nil); !ok {
+		t.Fatal("a core holding a list's own rules doesn't read back as holding it")
+	}
+	if _, ok := plan.held(own, nil); ok {
+		t.Error("a core holding one list's rules reads back as holding another whose digest shares their prefix")
 	}
 }

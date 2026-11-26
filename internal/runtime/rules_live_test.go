@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -36,16 +38,20 @@ func decision(t *testing.T, api coreAPI, inbound, domain string, addr string) st
 }
 
 // rulesCore starts a core with want's routing and no listener but its API.
-func rulesCore(t *testing.T, want corePlan) (coreAPI, netip.AddrPort) {
+func rulesCore(t *testing.T, want corePlan) (coreAPI, netip.AddrPort, string) {
 	t.Helper()
+	geoDir := filepath.Join(t.TempDir(), "geo")
+	if err := (&xray{geoDir: geoDir}).syncGeo(want); err != nil {
+		t.Fatal(err)
+	}
 	addr := netip.MustParseAddrPort(fmt.Sprintf("127.0.0.1:%d", freeTCPPort(t)))
 	outbounds := []obj{{"tag": blockTag, "protocol": "blackhole"}, directOutbound()}
 	for _, ref := range want.installed() {
 		outbounds = append(outbounds, obj{"tag": outboundTag(ref), "protocol": "freedom"})
 	}
-	startXray(t, obj{"log": obj{"loglevel": "warning"}, "api": obj{"tag": "api", "listen": addr.String(), "services": []string{"HandlerService", "RoutingService"}},
-		"outbounds": outbounds, "routing": renderRouting(want)})
-	return newCoreAPI(addr), addr
+	startXrayEnv(t, obj{"log": obj{"loglevel": "warning"}, "api": obj{"tag": "api", "listen": addr.String(), "services": []string{"HandlerService", "RoutingService"}},
+		"outbounds": outbounds, "routing": renderRouting(want)}, []string{"XRAY_LOCATION_ASSET=" + geoDir})
+	return newCoreAPI(addr), addr, geoDir
 }
 
 // The pinned core reads a slot's rules as the plan means them: the first that matches a name or an
@@ -66,12 +72,13 @@ func TestRulesRouteOnTheRealCoreLive(t *testing.T) {
 	hop := vlessHop(t, "root", "198.51.100.1", "")
 	hop.TLS.PinnedCertSHA256 = nil
 	want.Servers = map[domain.ServerRef]domain.Server{a: testServer(t, hop), b: testServer(t, hop)}
+	api, _, geoDir := rulesCore(t, want)
 	test := exec.Command(xrayBin(t), "run", "-test", "-config", "stdin:", "-format", "json")
+	test.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+geoDir)
 	test.Stdin = bytes.NewReader(must(render(want)))
 	if out, err := test.CombinedOutput(); err != nil {
 		t.Fatalf("the core refuses the config: %v: %s", err, out)
 	}
-	api, _ := rulesCore(t, want)
 	rules, err := api.listRules(context.Background())
 	if err != nil || !slices.Equal(rules, want.rules()) {
 		t.Fatalf("rules %v, want %v, error %v", rules, want.rules(), err)
@@ -113,37 +120,42 @@ func TestRulesRouteOnTheRealCoreLive(t *testing.T) {
 	}
 }
 
-// A routing at the cap fits the core's API and `xray api adrules` within the timeout this package gives it.
-func TestARoutingAtTheCapLandsLive(t *testing.T) {
+// Large .dat-backed lists shared across every slot bypass gRPC's 4 MiB message limit and land fast.
+func TestLargeSharedListsLandLive(t *testing.T) {
 	bin := xrayBin(t)
-	slots := func(entries int) []SlotTarget {
-		var out []SlotTarget
-		for i := range domain.MaxSlots {
-			target := workerTarget(workerSlot(domain.SlotID(fmt.Sprintf("slot%d", i)), uint8(i+1)), domain.Direct(), Passage{})
-			rule := RuleTarget{ID: "r1", ListDigest: digestOf("aa"), Selection: domain.Blocked()}
-			for n := range entries {
-				rule.Domains = append(rule.Domains, fmt.Sprintf("domain:h%d.s%d.ex", n, i))
-				rule.IPs = append(rule.IPs, fmt.Sprintf("8.%d.%d.%d/32", n>>16, n>>8&255, n&255))
-			}
-			target.Rules = []RuleTarget{rule}
-			out = append(out, target)
-		}
-		return out
+	var domains, ips []string
+	for n := range 50_000 {
+		domains = append(domains, fmt.Sprintf("domain:h%d.ex", n))
 	}
-	entries := 1000
-	for RoutingWireEstimate(slots(entries+250)) <= MaxRoutingBytes {
-		entries += 250
+	for n := range 10_000 {
+		ips = append(ips, fmt.Sprintf("8.%d.%d.0/24", n>>8&255, n&255))
 	}
-	want := (&Worker{}).corePlan(Plan{slots: slots(entries)}, time.Now(), nil)
-	api, addr := rulesCore(t, corePlan{})
+	var slots []SlotTarget
+	for i := range domain.MaxSlots {
+		target := workerTarget(workerSlot(domain.SlotID(fmt.Sprintf("slot%d", i)), uint8(i+1)), domain.Direct(), Passage{})
+		target.Rules = []RuleTarget{{ID: "r1", ListDigest: digestOf("aa"), Domains: domains, IPs: ips, Selection: domain.Blocked()}}
+		slots = append(slots, target)
+	}
+	want := (&Worker{}).corePlan(Plan{slots: slots}, time.Now(), nil)
+	api, addr, geoDir := rulesCore(t, corePlan{})
+	if err := (&xray{geoDir: geoDir}).syncGeo(want); err != nil {
+		t.Fatal(err)
+	}
 	began := time.Now()
 	cmd := exec.Command(bin, "api", "adrules", "--server="+addr.String(), rulesTimeout, "stdin:")
+	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+geoDir)
 	cmd.Stdin = bytes.NewReader(marshal(obj{"routing": renderRouting(want)}))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	t.Logf("%d entries, estimate %d, landed in %s", 2*entries*domain.MaxSlots, RoutingWireEstimate(slots(entries)), time.Since(began))
+	t.Logf("%d shared entries across %d slots landed in %s", len(domains)+len(ips), domain.MaxSlots, time.Since(began))
 	if rules, err := api.listRules(context.Background()); err != nil || !slices.Equal(rules, want.rules()) {
 		t.Fatalf("read back %d rules, error %v", len(rules), err)
+	}
+	if got := decision(t, api, "s.slot0.tcp.s", "h49999.ex", ""); got != blockTag {
+		t.Errorf("last domain went to %s, want %s", got, blockTag)
+	}
+	if got := decision(t, api, "s.slot7.tcp.s", "", "8.39.15.7"); got != blockTag {
+		t.Errorf("last CIDR on slot7 went to %s, want %s", got, blockTag)
 	}
 }

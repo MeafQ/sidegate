@@ -1116,6 +1116,7 @@ type switchBase struct {
 	takenOver bool   // They are one whose switch began, and goes on under this upgrade.
 	live      liveCore
 	running   liveCore
+	staleEnv  bool // The core runs without the environment its unit gives it now, so the switch restarts it.
 }
 
 // readSwitchBase reads what the journal and the core's process say. A journal a kill left once its switch
@@ -1153,11 +1154,14 @@ func readSwitchBase(ctx context.Context, dataDir, proc string, state installatio
 	case coreUnknown:
 		base.running = liveCore(currentCore(dataDir))
 	}
+	base.staleEnv = coreEnvStale(ctx, dataDir, proc)
 	return base, nil
 }
 
 // restartsCore says whether a release with core digest drops every slot's flows.
-func (b switchBase) restartsCore(digest string) bool { return digest != string(b.running) }
+func (b switchBase) restartsCore(digest string) bool {
+	return digest != string(b.running) || b.staleEnv
+}
 
 var saysCore = map[bool]string{true: "restarts the core", false: "keeps the core running"}
 
@@ -1236,6 +1240,10 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 			for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
 				errs = append(errs, remember(record.Units, filepath.Join(request.unitDir, name)))
 			}
+			if !takenOver {
+				// A copy of state.db only a switch under this record may put back.
+				errs = append(errs, removeIfPresent(journalState(dataDir)))
+			}
 			if err := errors.Join(errs...); err != nil {
 				return err
 			}
@@ -1274,6 +1282,17 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		_, err := runTool(ctx, "systemctl", "restart", daemonUnitName)
 		return err
 	}
+	// Each daemon starts on its own release's state.db: the candidate once the journal has a copy of what
+	// the prior release left, and the prior release on that copy again.
+	stopped := func(ctx context.Context, between func(context.Context, string) error) error {
+		if _, err := runTool(ctx, "systemctl", "stop", daemonUnitName); err != nil {
+			return err
+		}
+		if err := between(ctx, dataDir); err != nil {
+			return err
+		}
+		return restart(ctx)
+	}
 	answers := func(release string) func(context.Context) error {
 		return func(ctx context.Context) error { return waitAnswering(ctx, dataDir, release, request.answering) }
 	}
@@ -1288,12 +1307,14 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		lifecycleStep{fmt.Sprintf("make release %s current", plan.Release), func(context.Context) error { return setCurrent(dataDir, plan.Release) }},
 		lifecycleStep{"rewrite the units", func(ctx context.Context) error { return writeUnits(ctx, request) }},
 		lifecycleStep{"forget that nginx refused the hook, if it did, so the new daemon tries it again at once", func(context.Context) error { return removeIfPresent(refusedPath(dataDir)) }},
-		lifecycleStep{fmt.Sprintf("restart %s only. It adopts the running core and its gates, and puts the hook right", daemonUnitName), restart},
+		lifecycleStep{fmt.Sprintf("restart %s only, keeping a copy of state.db as release %s left it once it stops. It adopts the running core and its gates, and puts the hook right", daemonUnitName, prior), func(ctx context.Context) error {
+			return stopped(ctx, keepState)
+		}},
 		lifecycleStep{fmt.Sprintf("wait for release %s to answer on its socket", plan.Release), answers(plan.Release)},
 	)
-	sayCore := fmt.Sprintf("restart the core onto core %s if it runs another. None had to run before, so none is waited for", short(from.coreSHA))
+	sayCore := fmt.Sprintf("restart the core onto core %s if it runs another or lacks the environment its unit gives it now. None had to run before, so none is waited for", short(from.coreSHA))
 	if record.CoreRequired {
-		sayCore = fmt.Sprintf("restart the core onto core %s if it runs another, and wait for it to stay up %s, since it served before", short(from.coreSHA), request.steady.settle)
+		sayCore = fmt.Sprintf("restart the core onto core %s if it runs another or lacks the environment its unit gives it now, and wait for it to stay up %s, since it served before", short(from.coreSHA), request.steady.settle)
 	}
 	plan.steps = append(plan.steps, lifecycleStep{sayCore, func(ctx context.Context) error {
 		return switchCore(ctx, dataDir, request.proc, from.coreSHA, record.CoreRequired, newCore, request.steady)
@@ -1324,7 +1345,9 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		{fmt.Sprintf("put the core back on release %s's core: restart it if it runs another, start it if it was required and runs no more", prior), func(ctx context.Context) error {
 			return coreBack(ctx, dataDir, request.proc)
 		}},
-		{fmt.Sprintf("restart %s on release %s, whether or not it runs", daemonUnitName, prior), restart},
+		{fmt.Sprintf("restart %s on release %s, whether or not it runs, with state.db put back as it left it once it stops", daemonUnitName, prior), func(ctx context.Context) error {
+			return stopped(ctx, restoreState)
+		}},
 		{fmt.Sprintf("wait for release %s to answer on its socket", prior), answers(prior)},
 		{"wait for a core that was required to stay up", func(ctx context.Context) error {
 			return waitCoreBack(ctx, dataDir, request.proc, request.steady)
@@ -1547,14 +1570,23 @@ func tearDownRuntime(ctx context.Context, b Bootstrap) error {
 	}
 }
 
-// storedState reads state.db, and is empty where there is none.
+// storedState reads state.db, and is empty where there is none. It reads a copy: opening the file
+// itself would migrate it, and a switch keeps state.db as the release it replaces left it.
 func storedState(ctx context.Context, dataDir string) (durableState, world, error) {
 	if _, err := os.Stat(statePath(dataDir)); errors.Is(err, os.ErrNotExist) {
 		return durableState{}, world{}, nil
 	} else if err != nil {
 		return durableState{}, world{}, err
 	}
-	st, q, err := openStore(ctx, dataDir)
+	dir, err := os.MkdirTemp("", "sidegate-state-")
+	if err != nil {
+		return durableState{}, world{}, err
+	}
+	defer os.RemoveAll(dir)
+	if err := copyState(ctx, dataDir, statePath(dir)); err != nil {
+		return durableState{}, world{}, err
+	}
+	st, q, err := openStore(ctx, dir)
 	if err != nil {
 		return durableState{}, world{}, err
 	}

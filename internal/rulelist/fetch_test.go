@@ -95,6 +95,8 @@ func TestAFailedFetchKeepsTheLastValidatorsAndSaysWhy(t *testing.T) {
 	}{
 		{"an error status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }, "http_500"},
 		{"nothing usable", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("<html>\n10.0.0.1\n")) }, catalogue.FailNoUsableEntries},
+		{"binary srs", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("SRS\x02\x00binary")) }, catalogue.FailUnknownFormat},
+		{"binary mrs", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("\x28\xb5\x2f\xfdcompiled")) }, catalogue.FailUnknownFormat},
 		{"too large by its length", func(w http.ResponseWriter, _ *http.Request) {
 			w.Write(bytes.Repeat([]byte("#"), MaxRemoteBytes+1))
 		}, catalogue.FailTooLarge},
@@ -200,17 +202,16 @@ func TestDue(t *testing.T) {
 	}
 }
 
-// A list the whole routing has no room for is a failed fetch: the next one asks for the body again, not
-// whether it changed.
+// A refused refresh is a failed fetch: the next one asks for the body again, not whether it changed.
 func TestARefusedRefreshKeepsWhatItBeganFrom(t *testing.T) {
 	f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("ETag", `"v2"`)
 		w.Write([]byte("example.com\n"))
 	})
 	was := domain.RuleListFetchState{ETag: `"v1"`, UpdatedAt: t0.Add(-time.Hour), Failures: 1}
-	got := fetch(f, srv.URL, was).Refuse(was, "rules_too_large")
+	got := fetch(f, srv.URL, was).Refuse(was, catalogue.FailTimeout)
 	want := was
-	want.CheckedAt, want.Failures, want.Failure = t0, 2, "rules_too_large"
+	want.CheckedAt, want.Failures, want.Failure = t0, 2, string(catalogue.FailTimeout)
 	if got.Outcome != catalogue.FetchFailed || got.Next != want || !got.Snapshot.Empty() || got.Basis.List != "l1" {
 		t.Errorf("%+v", got)
 	}

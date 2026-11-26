@@ -1024,7 +1024,7 @@ func (w *Worker) repairCore(ctx context.Context, c *corePass, plan Plan, cp core
 	*core = after
 	report.Steps = append(report.Steps, steps...)
 	// A core that just started read its routing from the plan, which answers a rewrite.
-	started := slices.Contains(steps, coreStartStep)
+	started := slices.Contains(steps, coreStartStep) || slices.Contains(steps, coreRestartStep)
 	if started {
 		epoch = after.Epoch
 	}

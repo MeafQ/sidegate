@@ -245,8 +245,8 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
-	mux.Handle("PUT "+base+"api/rule-lists", w.mutation(maxSourceBody, parseCreateRuleList))
-	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.mutation(maxSourceBody, parsePutRuleList))
+	mux.Handle("PUT "+base+"api/rule-lists", w.createRuleList())
+	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.putRuleList())
 	write("DELETE "+base+"api/rule-lists/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteRuleList{ID: domain.RuleListID(r.PathValue("id"))}, nil
 	})
@@ -258,6 +258,10 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteGroup{ID: domain.GroupID(r.PathValue("id"))}, nil
 	})
 	write("PUT "+base+"api/groups/{id}/ticked/{server}", parseTickServer)
+	write("PUT "+base+"api/split-routes/{id}", parsePutSplitRoute)
+	write("DELETE "+base+"api/split-routes/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
+		return DeleteSplitRoute{ID: domain.SplitRouteID(r.PathValue("id"))}, nil
+	})
 	mux.Handle("POST "+base+"api/groups/preview", w.unkeyed(http.StatusOK, w.previewGroup))
 	read("api/update", w.update)
 	mux.Handle("POST "+base+"api/update/check", w.unkeyed(http.StatusOK, w.checkForUpdates))
@@ -793,9 +797,10 @@ func precondition(r *http.Request) (domain.IntentRevision, *Answer) {
 	case create != "" || match == "":
 		return 0, webRefusal(http.StatusPreconditionRequired, "validation", RefusedNoRevision, "Send If-Match, or If-None-Match: * to create.")
 	}
-	unquoted := strings.TrimSuffix(strings.TrimPrefix(match, `"`), `"`)
+	unquoted, opened := strings.CutPrefix(match, `"`)
+	unquoted, closed := strings.CutSuffix(unquoted, `"`)
 	revision, err := strconv.ParseUint(unquoted, 10, 64)
-	if err != nil || unquoted == match {
+	if err != nil || !opened || !closed {
 		return noRevision, nil
 	}
 	return domain.IntentRevision(revision), nil
@@ -861,9 +866,6 @@ func parsePutSlot(r *http.Request, body []byte) (Command, *Answer) {
 	var dto SlotInputDTO
 	if refused := decode(body, &dto); refused != nil {
 		return nil, refused
-	}
-	if dto.Rules == nil { // Absent and null both decode to nil; [] doesn't.
-		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "A slot's rules is a list, [] for none.")
 	}
 	intent, err := dto.admit()
 	if err != nil {

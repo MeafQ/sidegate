@@ -4,7 +4,8 @@
   "version": 1,
   "name": "split",
   "exit": {
-    "kind": "all"
+    "kind": "split",
+    "split": "sr-split"
   },
   "status": "checking",
   "downReason": null,
@@ -24,7 +25,7 @@
   },
   "unifi": {
     "name": "split",
-    "interface": "pxa7",
+    "interface": "pxa8",
     "known": true,
     "client": "present",
     "trouble": null

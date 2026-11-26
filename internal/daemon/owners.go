@@ -35,9 +35,9 @@ type following struct {
 
 // followings lists every owner a route follows, in key order. An owner nothing follows isn't here, so
 // it neither decides nor campaigns.
-func followings(rows map[domain.SlotID]slotRow) []following {
+func followings(rows map[domain.SlotID]slotRow, splits map[domain.SplitRouteID]domain.SplitRoute) []following {
 	byOwner := map[domain.Owner]*following{}
-	for _, use := range usesOf(rows) {
+	for _, use := range usesOf(rows, splits) {
 		o := use.owner()
 		f, ok := byOwner[o]
 		if !ok {
@@ -69,48 +69,68 @@ func (s *durableState) routeOf(route domain.RouteKey) routeState {
 	return s.slots[route.Slot].route(route.Rule)
 }
 
-// rehome keeps owners in step with one slot's next row, all of its routes at once. An owner a route now
-// follows starts from the route when nothing follows that owner yet: with the whole memory of the owner
-// it left, when nothing follows that one any more, or else with its selection and any deadline it was
-// leaving by or move it hasn't shown, so an edit never renews the one or drops the other. An owner the
-// slot leaves goes with its last route.
+// rehome keeps owners in step with one slot's next row, all of its routes at once.
 func (c *controller) rehome(s *stage, before, after slotRow, existed bool) {
+	beforeRows := c.state.slots
+	if !existed {
+		beforeRows = maps.Clone(c.state.slots)
+		delete(beforeRows, after.Slot.ID)
+	} else {
+		beforeRows = maps.Clone(c.state.slots)
+		beforeRows[after.Slot.ID] = before
+	}
+	afterRows := maps.Clone(c.state.slots)
+	afterRows[after.Slot.ID] = after
+	c.rehomeRows(s, beforeRows, afterRows, c.world.splits, c.world.splits, []domain.SlotID{after.Slot.ID})
+}
+
+// rehomeRows keeps owners in step with a transition from (beforeRows, beforeSplits) to (afterRows,
+// afterSplits) across the listed slots. An owner a route now follows starts from the route when nothing
+// follows that owner yet: with the whole memory of the owner it left, when nothing follows that one any
+// more, or else with its selection and any deadline it was leaving by or move it hasn't shown, so an
+// edit never renews the one or drops the other. An owner left with no routes goes.
+func (c *controller) rehomeRows(s *stage, beforeRows, afterRows map[domain.SlotID]slotRow, beforeSplits, afterSplits map[domain.SplitRouteID]domain.SplitRoute, changed []domain.SlotID) {
 	was := map[domain.RouteKey]exitUse{}
-	if existed {
-		for _, use := range before.uses() {
-			was[use.route()] = use
+	var wasList []exitUse
+	for _, id := range changed {
+		if b, ok := beforeRows[id]; ok {
+			for _, use := range b.uses(beforeSplits) {
+				was[use.route()] = use
+				wasList = append(wasList, use)
+			}
 		}
 	}
-	rows := maps.Clone(c.state.slots)
-	rows[after.Slot.ID] = after
 	followed := map[domain.Owner]bool{}
-	for _, f := range followings(rows) {
+	for _, f := range followings(afterRows, afterSplits) {
 		followed[f.owner] = true
 	}
 	inherited := map[domain.Owner]bool{}
-	for _, use := range after.uses() {
-		old, had := was[use.route()]
-		from, to := old.owner(), use.owner()
-		left := policyMemory{}
-		if had {
-			left = c.state.owners[from]
-		}
-		_, stands := c.state.owners[to]
-		_, begun := s.tx.Owners[to]
-		switch {
-		case had && from == to:
-			if old.Exit != use.Exit {
-				c.stageOwner(s, to, left.choiceChanged(s.now))
+	for _, id := range changed {
+		after := afterRows[id]
+		for _, use := range after.uses(afterSplits) {
+			old, had := was[use.route()]
+			from, to := old.owner(), use.owner()
+			left := policyMemory{}
+			if had {
+				left = c.state.owners[from]
 			}
-		case stands || begun:
-		case had && !followed[from] && !inherited[from]:
-			inherited[from] = true
-			c.stageOwner(s, to, left.choiceChanged(s.now))
-		default:
-			c.stageOwner(s, to, c.newOwner(after.route(use.Rule), left))
+			_, stands := c.state.owners[to]
+			_, begun := s.tx.Owners[to]
+			switch {
+			case had && from == to:
+				if old.Exit != use.Exit && !begun {
+					c.stageOwner(s, to, left.choiceChanged(s.now))
+				}
+			case stands || begun:
+			case had && !followed[from] && !inherited[from]:
+				inherited[from] = true
+				c.stageOwner(s, to, left.choiceChanged(s.now))
+			default:
+				c.stageOwner(s, to, c.newOwner(after.route(use.Rule), left))
+			}
 		}
 	}
-	for _, use := range was {
+	for _, use := range wasList {
 		from := use.owner()
 		if followed[from] || slices.Contains(s.tx.DeletedOwners, from) {
 			continue

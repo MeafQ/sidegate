@@ -41,6 +41,7 @@ func wireRig(t *testing.T) *rig {
 	r.putSlot("source", exitIntent(t, "Source", domain.SourceExit("s")))
 	r.putSlot("direct", exitIntent(t, "Direct", domain.DirectExit()))
 	r.putSlot("block", exitIntent(t, "Block", domain.BlockExit()))
+	r.putSlot("all", exitIntent(t, "All", domain.AllExit()))
 	r.putSlot("dead", exitIntent(t, "Dead", domain.ServerExit("d")))
 	r.paste("streaming", "video.example\nfull:cdn.example.net\n203.0.113.0/24")
 	r.paste("community", "news.example")
@@ -65,7 +66,7 @@ func wireRig(t *testing.T) *rig {
 	no := false
 	r.c.owned["serving"] = unifi.Owned{NetworkID: "n1", Slot: "serving", Name: "Serving", Enabled: &yes, Routes: []unifi.Route{{ID: "r1", Name: "To serving", Kind: unifi.TrafficRoute, Target: "n1", Enabled: true, KillSwitch: &yes}}}
 	r.c.owned["direct"] = unifi.Owned{NetworkID: "n2", Slot: "direct", Name: "Direct", Enabled: &no}
-	for _, id := range []domain.SlotID{"assigned", "source", "dead", "split"} {
+	for _, id := range []domain.SlotID{"assigned", "source", "all", "dead", "split"} {
 		r.c.owned[id] = unifi.Owned{Slot: id, Name: string(id)}
 	}
 	r.c.owned["gone"] = unifi.Owned{NetworkID: "n-kept", Slot: "gone", Name: "Kept", Enabled: &yes}
@@ -87,6 +88,9 @@ func wireSamples(t *testing.T) map[string]any {
 	}
 	for _, g := range view.Groups {
 		samples["GroupView."+string(g.ID)] = g
+	}
+	for _, sr := range view.SplitRoutes {
+		samples["SplitRouteView."+string(sr.ID)] = sr
 	}
 	for _, l := range view.RuleLists {
 		samples["RuleListView."+string(l.ID)] = l
@@ -124,7 +128,7 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["BuiltInExitView.preferred"] = allView(world, facts)
 	fetched := ruleListState{RuleList: domain.RuleList{ID: "remote", Revision: 2, Name: "Remote", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: 6 * time.Hour})},
 		Snapshot: domain.RuleListSnapshot{Digest: "d", Domains: []string{"domain:a.example"}, IPs: []string{"203.0.113.0/24"}, Skipped: 3},
-		Fetch:    domain.RuleListFetchState{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(catalogue.FailRulesTooLarge)}}
+		Fetch:    domain.RuleListFetchState{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(catalogue.FailTimeout)}}
 	samples["RuleListView.remote"] = ruleListView(fetched, world)
 	unfetched := ruleListState{RuleList: domain.RuleList{ID: "new", Revision: 1, Name: "New", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: time.Hour, Paused: true})}}
 	samples["RuleListView.unread"] = ruleListView(unfetched, world)
@@ -209,13 +213,14 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["VpnClients.unknown"] = vpnClientsDTO()
 	samples["VpnClients.known"] = VpnClients{Known: true, Limit: 8, Foreign: []ForeignClientDTO{{ID: "n", Name: "Theirs", Enabled: true}}}
 
-	samples["SlotInput.group"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}, Rules: []SlotRuleInputDTO{}}
-	samples["SlotInput.server"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}, Rules: []SlotRuleInputDTO{}}
-	samples["SlotInput.source"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}, Rules: []SlotRuleInputDTO{}}
-	samples["SlotInput.direct"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}, Rules: []SlotRuleInputDTO{}}
-	samples["SlotInput.block"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "block"}, Rules: []SlotRuleInputDTO{}}
-	samples["SlotInput.all"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "all"}, Rules: []SlotRuleInputDTO{}}
-	samples["SlotInput.rules"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}, Rules: []SlotRuleInputDTO{
+	samples["SlotInput.group"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}}
+	samples["SlotInput.server"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}}
+	samples["SlotInput.source"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}}
+	samples["SlotInput.split"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "split", Split: "sr-split"}}
+	samples["SlotInput.direct"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}}
+	samples["SlotInput.block"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "block"}}
+	samples["SlotInput.all"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "all"}}
+	samples["SplitRouteInput.rules"] = SplitRouteInputDTO{Name: "Home", Default: ExitDTO{Kind: "direct"}, Rules: []SlotRuleInputDTO{
 		{ID: "r1", List: "streaming", Exit: ExitDTO{Kind: "group", Group: "mine"}}, {List: "community", Exit: ExitDTO{Kind: "all"}}}}
 	samples["RuleListInput.remote"] = json.RawMessage(`{"name":"L","origin":{"kind":"remote","url":"https://lists.example/a","refreshEverySeconds":21600,"paused":false}}`)
 	samples["RuleListInput.keep"] = json.RawMessage(`{"name":"L","origin":{"kind":"remote","url":null,"refreshEverySeconds":3600,"paused":true}}`)
@@ -353,8 +358,40 @@ func TestWireInputsAdmit(t *testing.T) {
 				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			back := SlotInputDTO{Name: intent.Name(), Exit: exitDTO(intent.Exit()), Rules: []SlotRuleInputDTO{}}
-			for i, rule := range intent.Rules() {
+			back := SlotInputDTO{Name: intent.Name(), Exit: exitDTO(intent.Exit())}
+			if got := encodedSample(t, back); !bytes.Equal(got, body) {
+				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
+			}
+		case SplitRouteInputDTO:
+			var dto SplitRouteInputDTO
+			if refused := decode(body, &dto); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
+			}
+			def, err := dto.Default.admit()
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			var rules []domain.SlotRule
+			for _, r := range dto.Rules {
+				id := r.ID
+				if id == "" {
+					id = "tmp"
+				}
+				ex, err := r.Exit.admit()
+				if err != nil {
+					t.Errorf("%s: %v", name, err)
+					continue
+				}
+				rules = append(rules, domain.SlotRule{ID: id, List: r.List, Exit: ex})
+			}
+			sr, err := domain.NewSplitRoute("sr", 1, dto.Name, def, rules)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			back := SplitRouteInputDTO{Name: sr.Name, Default: exitDTO(sr.Default), Rules: []SlotRuleInputDTO{}}
+			for i, rule := range sr.Rules {
 				if dto.Rules[i].ID == "" {
 					rule.ID = ""
 				}
@@ -406,7 +443,7 @@ func TestWireInputsAdmit(t *testing.T) {
 
 func TestStateCodecRoundTrips(t *testing.T) {
 	for _, intent := range []domain.SlotIntent{exitIntent(t, "S", domain.ServerExit("a")), exitIntent(t, "G", domain.GroupExit("g")), exitIntent(t, "R", domain.SourceExit("s")),
-		exitIntent(t, "D", domain.DirectExit()), exitIntent(t, "B", domain.BlockExit())} {
+		exitIntent(t, "P", domain.SplitExit("sr")), exitIntent(t, "D", domain.DirectExit()), exitIntent(t, "B", domain.BlockExit())} {
 		body, err := encodeIntent(intent)
 		if err != nil {
 			t.Fatal(err)

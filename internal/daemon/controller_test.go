@@ -99,9 +99,18 @@ func newRigWith(t *testing.T, dir string, now time.Time, targets []probeTarget) 
 // defaultOf is a slot's default route.
 func defaultOf(slot domain.SlotID) domain.RouteKey { return domain.RouteKey{Slot: slot} }
 
-// ownerOf names who decides for a slot's default route.
+// ownerOf names who decides for a non-split slot's route.
 func ownerOf(row slotRow) (domain.Owner, bool) {
-	uses := row.uses()
+	uses := row.uses(nil)
+	if len(uses) == 0 {
+		return domain.Owner{}, false
+	}
+	return uses[0].owner(), true
+}
+
+// ownerOf names who decides for a slot's default route.
+func (r *rig) ownerOf(slot domain.SlotID) (domain.Owner, bool) {
+	uses := r.c.state.slots[slot].uses(r.c.world.splits)
 	if len(uses) == 0 {
 		return domain.Owner{}, false
 	}
@@ -109,12 +118,12 @@ func ownerOf(row slotRow) (domain.Owner, bool) {
 }
 
 func (r *rig) memory(slot domain.SlotID) policyMemory {
-	o, _ := ownerOf(r.c.state.slots[slot])
+	o, _ := r.ownerOf(slot)
 	return r.c.state.owners[o]
 }
 
 func (r *rig) setMemory(slot domain.SlotID, m policyMemory) {
-	o, _ := ownerOf(r.c.state.slots[slot])
+	o, _ := r.ownerOf(slot)
 	r.c.state.owners[o] = m
 }
 
@@ -251,7 +260,7 @@ func (r *rig) reportApplied(slots ...domain.SlotID) {
 
 // operation is what a slot's report would name: the pending switch, or each route's.
 func (r *rig) operation(slot domain.SlotID) domain.EventID {
-	return r.c.state.operationOf(r.c.state.slots[slot])
+	return r.c.state.operationOf(r.c.state.slots[slot], r.c.world.splits)
 }
 
 func exitIntent(t *testing.T, name string, exit domain.Exit) domain.SlotIntent {

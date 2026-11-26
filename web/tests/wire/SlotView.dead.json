@@ -25,7 +25,7 @@
   },
   "unifi": {
     "name": "Dead",
-    "interface": "pxa6",
+    "interface": "pxa7",
     "known": true,
     "client": "present",
     "trouble": null

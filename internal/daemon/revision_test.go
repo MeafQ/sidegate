@@ -107,19 +107,26 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			return PutRuleList{ID: "fetched", Input: RuleListInput{Name: "Fetched", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/a"), RefreshEvery: time.Hour}}}
 		}},
 		{name: "a rule list refreshed", command: func() Command { return RefreshRuleList{ID: "fetched"} }},
+		{name: "a split route created", command: func() Command {
+			return PutSplitRoute{ID: "sr-lab", Name: "Lab split", Default: domain.DirectExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
+		}},
 		{name: "a slot split", command: func() Command {
-			intent, err := domain.NewIntentWithRules("Lab", domain.DirectExit(), []domain.SlotRule{on("pasted", domain.AllExit())})
+			intent, err := domain.NewIntent("Lab", domain.SplitExit("sr-lab"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			return PutSlot{ID: "lab", Expected: slot("lab").Slot.Version, Intent: intent}
 		}},
 		{name: "a press on All servers", command: func() Command { return PreferServer{Owner: domain.AllOwner(), Signal: pass("b")} }},
+		{name: "a split route edited", command: func() Command {
+			return PutSplitRoute{ID: "sr-lab", Expected: 1, Name: "Lab split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
+		}},
 		{name: "a rule list edited", command: func() Command {
 			return PutRuleList{ID: "pasted", Expected: 1, Input: pastedList(t, "Pasted", "b.example")}
 		}},
 		{name: "a rule list deleted", command: func() Command { return DeleteRuleList{ID: "fetched"} }},
 		{name: "a slot deleted", command: func() Command { return DeleteSlot{ID: "lab", Expected: slot("lab").Slot.Version} }},
+		{name: "a split route deleted", command: func() Command { return DeleteSplitRoute{ID: "sr-lab", Expected: 2} }},
 		{name: "a key UniFi accepted", command: func() Command {
 			return PutUniFiKey{Key: domain.NewSecret("the-key"), Syncer: &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}}
 		}},

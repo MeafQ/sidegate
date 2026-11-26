@@ -277,12 +277,17 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 	var steps []string
 	if want.empty() {
 		if obs.state.stopped() {
+			c.x.pruneGeo(want)
 			return obs, nil, nil
 		}
 		if err := c.systemctl(ctx, "stop"); err != nil {
 			return obs, nil, err
 		}
+		c.x.pruneGeo(want)
 		return c.read(ctx, want), []string{"core stop"}, nil
+	}
+	if err := c.x.syncGeo(want); err != nil {
+		return obs, steps, err
 	}
 	config, err := c.x.config(want)
 	if err != nil {
@@ -303,6 +308,21 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 		rewrite = false // The core just read its routing from the plan.
+	} else if obs.staleEnv && want.ruled() && !c.x.envRestarted {
+		// An older unit started this core without the asset environment, so it can't load a rule's
+		// assets. One restart puts it on the unit systemd holds now.
+		if err := writeAtomic(c.x.configPath, config.config); err != nil {
+			return obs, nil, err
+		}
+		if err := c.systemctl(ctx, "restart"); err != nil {
+			return obs, nil, err
+		}
+		c.x.envRestarted = true
+		steps = append(steps, coreRestartStep)
+		if obs, err = c.awaitAPI(ctx, want); err != nil {
+			return obs, steps, err
+		}
+		rewrite = false
 	}
 
 	did, applyErr := c.hotApply(ctx, want, obs, rewrite)
@@ -318,6 +338,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 	}
+	c.x.pruneGeo(want)
 	return obs, steps, nil
 }
 
@@ -730,11 +751,15 @@ func (c *corePass) addConfig(ctx context.Context, scope wrote, command string, p
 	}
 	c.hearWrite(scope)
 	args := slices.Concat([]string{"api", command}, flags, []string{"--server=" + apiAddr.String()})
+	var env []string
 	if command == "adrules" {
 		args = append(args, rulesTimeout)
+		if c.x.geoDir != "" {
+			env = []string{assetEnv(c.x.geoDir)}
+		}
 	}
 	args = append(args, "stdin:")
-	_, err = c.x.run(ctx, body, c.x.binary, args...)
+	_, err = c.x.runEnv(ctx, env, body, c.x.binary, args...)
 	return err
 }
 

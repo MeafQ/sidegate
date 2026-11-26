@@ -21,31 +21,38 @@
   ],
   "usedBy": [
     {
-      "slot": "assigned",
+      "kind": "slot",
+      "slot": "all"
+    },
+    {
+      "kind": "slot",
+      "slot": "assigned"
+    },
+    {
+      "kind": "slot",
+      "slot": "dead"
+    },
+    {
+      "kind": "slot",
+      "slot": "serving"
+    },
+    {
+      "kind": "slot",
+      "slot": "source"
+    },
+    {
+      "kind": "split",
+      "split": "sr-split",
       "rule": null
     },
     {
-      "slot": "dead",
-      "rule": null
-    },
-    {
-      "slot": "serving",
-      "rule": null
-    },
-    {
-      "slot": "source",
-      "rule": null
-    },
-    {
-      "slot": "split",
-      "rule": null
-    },
-    {
-      "slot": "split",
+      "kind": "split",
+      "split": "sr-split",
       "rule": "r-streaming"
     },
     {
-      "slot": "split",
+      "kind": "split",
+      "split": "sr-split",
       "rule": "r-community"
     }
   ],

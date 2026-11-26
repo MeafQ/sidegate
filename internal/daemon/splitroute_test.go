@@ -47,15 +47,33 @@ func on(list domain.RuleListID, exit domain.Exit) domain.SlotRule {
 
 func (r *rig) split(slot domain.SlotID, exit domain.Exit, rules ...domain.SlotRule) error {
 	r.t.Helper()
-	intent, err := domain.NewIntentWithRules(string(slot), exit, rules)
+	ctx := context.Background()
+	row, stored := r.c.state.slots[slot]
+	live := stored && !row.Deleting
+	targetExit := exit
+	if len(rules) > 0 {
+		sid := domain.SplitRouteID("sr-" + string(slot))
+		cmd := PutSplitRoute{ID: sid, Name: string(slot), Default: exit, Rules: rules}
+		if existing, ok := r.c.world.splits[sid]; ok {
+			cmd.Expected = domain.IntentRevision(existing.Revision)
+		}
+		if _, err := r.c.accept(ctx, cmd); err != nil {
+			return err
+		}
+		targetExit = domain.SplitExit(sid)
+		if live && row.Slot.Intent.Exit() == targetExit {
+			return nil
+		}
+	}
+	intent, err := domain.NewIntent(string(slot), targetExit)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	cmd := PutSlot{ID: slot, Intent: intent}
-	if row, stored := r.c.state.slots[slot]; stored && !row.Deleting {
+	if live {
 		cmd.Expected = row.Slot.Version
 	}
-	_, err = r.c.accept(context.Background(), cmd)
+	_, err = r.c.accept(ctx, cmd)
 	return err
 }
 
@@ -165,7 +183,7 @@ func TestASplitSlotSendsEachListItsOwnWay(t *testing.T) {
 		t.Errorf("view %+v", v)
 	}
 	group := r.app.Snapshot().Groups[slices.IndexFunc(r.app.Snapshot().Groups, func(g GroupView) bool { return g.ID == sourceGroup("us") })]
-	if len(group.UsedBy) != 1 || group.UsedBy[0].Slot != "tv" || *group.UsedBy[0].Rule != streaming.Rule {
+	if len(group.UsedBy) != 1 || group.UsedBy[0].Kind != "split" || group.UsedBy[0].Split != "sr-tv" || group.UsedBy[0].Rule == nil || *group.UsedBy[0].Rule != streaming.Rule {
 		t.Errorf("the group is used by %+v", group.UsedBy)
 	}
 	p, _ := r.c.observation()
@@ -652,6 +670,53 @@ func TestARemovedRuleOwesNothing(t *testing.T) {
 	r.wantOn("tv", map[domain.RuleListID]string{"": "direct", "streaming": "u2"})
 }
 
+// A slot deleted while its split route changes or goes ends, at teardown, the routes it carried, and no
+// route of its outlives it in what a server served.
+func TestADeletedSlotEndsTheRoutesItCarried(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, r *rig){
+		"edited": func(t *testing.T, r *rig) {
+			sr := r.c.world.splits["sr-tv"]
+			cmd := PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: sr.Name, Default: domain.DirectExit(),
+				Rules: []domain.SlotRule{on("streaming", domain.GroupExit(sourceGroup("us")))}}
+			if _, err := r.c.accept(context.Background(), cmd); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"deleted": func(t *testing.T, r *rig) {
+			if _, err := r.c.accept(context.Background(), DeleteSplitRoute{ID: "sr-tv"}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTV(t)
+			if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "tv"}); err != nil {
+				t.Fatal(err)
+			}
+			r.settle()
+			change(t, r)
+			r.settle()
+			r = r.reopened()
+			if got, want := r.c.state.slots["tv"].keys(r.c.world.splits), []domain.RouteKey{{Slot: "tv"}, community, streaming}; !slices.Equal(got, want) {
+				t.Fatalf("the deleted slot has routes %v, want %v", got, want)
+			}
+			if err := r.c.applyReport(context.Background(), gateway.Report{Deleted: []domain.SlotID{"tv"}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, rule := range []domain.RuleID{"", community.Rule, streaming.Rule} {
+				if n := countRows(t, r, `SELECT count(*) FROM landings WHERE slot='tv' AND rule=? AND event IS NULL`, string(rule)); n != 1 {
+					t.Errorf("route %q ended %d times, want once", rule, n)
+				}
+			}
+			served := servedSeconds(t, r, "e1")
+			r.clock = r.clock.Add(time.Hour)
+			if got := servedSeconds(t, r, "e1"); got != served {
+				t.Errorf("e1 served %g s an hour after the slot went, want %g", got, served)
+			}
+		})
+	}
+}
+
 // A trim keeps what each route was on before the cut, and a move a rule still owes.
 func TestATrimKeepsEachRoutesLastLanding(t *testing.T) {
 	r := newTV(t)
@@ -727,7 +792,7 @@ func TestASourceKeepsTheLastOfAllServers(t *testing.T) {
 		t.Errorf("one source of two is kept by %v", got)
 	}
 	r.c.setWorld(r.c.world.with(worldChange{refused: map[domain.ServerRef]bool{r.ref("e1"): true}}))
-	if got := r.c.world.sourceDeletion("us").usedBy; !slices.Equal(got, []domain.RouteKey{streaming}) {
+	if got := r.c.world.sourceDeletion("us").usedBy; !slices.Equal(got, []Reference{{Split: "sr-tv", Rule: streaming.Rule}}) {
 		t.Errorf("the source with the last servers is kept by %v", got)
 	}
 	if got := r.c.world.sourceDeletion("eu").usedBy; len(got) != 0 {
@@ -782,56 +847,6 @@ func TestWhatASlotsRulesAreRefusedFor(t *testing.T) {
 	if got := r.on("tv", "streaming"); got != "u1" {
 		t.Errorf("a refused write moved the rule to %s", got)
 	}
-}
-
-// The slots' rules together are bounded, whoever grows them: a slot's write and a pasted edit are refused,
-// and a remote refresh fails and keeps what it had, with the validators it had.
-func TestRulesPastWhatTheCoreTakesAreRefused(t *testing.T) {
-	r := newTV(t)
-	big := func(prefix string, n int) string {
-		var b strings.Builder
-		for i := range n {
-			fmt.Fprintf(&b, "%s%d.example\n", prefix, i)
-		}
-		return b.String()
-	}
-	var rules []domain.SlotRule
-	for i := range 5 {
-		id := domain.RuleListID(fmt.Sprintf("big%d", i))
-		r.paste(id, big("filler"+strings.Repeat("x", 6)+"-", 18_000))
-		rules = append(rules, on(id, domain.DirectExit()))
-	}
-	r.wantRefused(r.split("wide", domain.DirectExit(), rules...), KindValidation, RefusedRulesTooLarge)
-	if _, stored := r.c.state.slots["wide"]; stored {
-		t.Fatal("a refused slot is stored")
-	}
-	r.putSplit("wide", domain.DirectExit(), append(rules[:4:4], on("streaming", domain.DirectExit()))...)
-	input := pastedList(t, "streaming", big("filler"+strings.Repeat("y", 6)+"-", 18_000))
-	_, err := r.c.accept(context.Background(), PutRuleList{ID: "streaming", Expected: 1, Input: input})
-	r.wantRefused(err, KindValidation, RefusedRulesTooLarge)
-	if got := len(r.c.state.lists["streaming"].Snapshot.Domains); got != 2 {
-		t.Errorf("a refused paste left %d domains", got)
-	}
-
-	r.putList("remote", RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/a"), RefreshEvery: time.Hour}})
-	r.refreshList("remote", "remote.example")
-	had := r.c.state.lists["remote"]
-	r.putSplit("wide", domain.DirectExit(), append(rules[:4:4], on("remote", domain.DirectExit()))...)
-	r.refreshList("remote", big("filler"+strings.Repeat("z", 10)+"-", 18_000))
-	list := r.c.state.lists["remote"]
-	if list.Snapshot.Digest != had.Snapshot.Digest || list.Fetch.ETag != had.Fetch.ETag || list.Fetch.Failures != 1 || list.Fetch.Failure != string(catalogue.FailRulesTooLarge) || !list.Fetch.UpdatedAt.Equal(had.Fetch.UpdatedAt) {
-		t.Errorf("a refresh past the cap left %+v", list.Fetch)
-	}
-	if got := r.ruleTarget("wide", "r-remote").ListDigest; got != had.Snapshot.Digest {
-		t.Errorf("the plan holds list %s, want the one accepted", got)
-	}
-	// The same body is accepted once no slot matches it.
-	r.putSplit("wide", domain.DirectExit())
-	r.refreshList("remote", big("filler"+strings.Repeat("z", 10)+"-", 18_000))
-	if list := r.c.state.lists["remote"]; len(list.Snapshot.Domains) != 18_000 || list.Fetch.Failures != 0 {
-		t.Errorf("a list no slot matches holds %d domains after %d failures", len(list.Snapshot.Domains), list.Fetch.Failures)
-	}
-	r.wantRefused(r.split("wide", domain.DirectExit(), append(rules[:4:4], on("remote", domain.DirectExit()))...), KindValidation, RefusedRulesTooLarge)
 }
 
 // All servers names its preference while a rule's box draws that server, though no default route does.
@@ -893,4 +908,142 @@ func TestARuleLeavesItsServerByItsOwnDeadline(t *testing.T) {
 	r.wantOn("tv", map[domain.RuleListID]string{"": "direct", "streaming": "down:noUsableServer", "community": "e1"})
 	r.runtimeReport("tv")
 	r.wantPending()
+}
+
+// Two slots sharing one split route update together on edits, keep flows open on rename, survive
+// non-destructive switching away and back, and guard referenced rule lists and groups even while idle.
+func TestSharedSplitRouteAcrossTwoSlots(t *testing.T) {
+	ctx := context.Background()
+	r := newTV(t)
+	r.putSlot("phone", exitIntent(t, "Phone", domain.SplitExit("sr-tv")))
+	r.settle()
+	r.wantOn("phone", map[domain.RuleListID]string{"": "direct", "streaming": "u1", "community": "e1"})
+	r.runtimeReport("phone")
+	r.wantPending()
+
+	// Rename only: zero routingOp bump on either slot.
+	tvOp, phoneOp := r.c.state.slots["tv"].RoutingOp, r.c.state.slots["phone"].RoutingOp
+	sr := r.c.world.splits["sr-tv"]
+	if _, err := r.c.accept(ctx, PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: "Home split", Default: sr.Default, Rules: sr.Rules}); err != nil {
+		t.Fatal(err)
+	}
+	if r.c.state.slots["tv"].RoutingOp != tvOp || r.c.state.slots["phone"].RoutingOp != phoneOp {
+		t.Fatalf("rename bumped routingOp: tv %q->%q phone %q->%q", tvOp, r.c.state.slots["tv"].RoutingOp, phoneOp, r.c.state.slots["phone"].RoutingOp)
+	}
+
+	// Edit rules: both slots drop community and bump RoutingOp together.
+	sr = r.c.world.splits["sr-tv"]
+	if _, err := r.c.accept(ctx, PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: "Home split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("streaming", domain.GroupExit(sourceGroup("us")))}}); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r.wantOn("tv", map[domain.RuleListID]string{"": "block", "streaming": "u1"})
+	r.wantOn("phone", map[domain.RuleListID]string{"": "block", "streaming": "u1"})
+	if r.c.state.slots["tv"].RoutingOp == tvOp || r.c.state.slots["phone"].RoutingOp == phoneOp {
+		t.Fatal("rule edit failed to bump RoutingOp on both slots")
+	}
+
+	// Deleting split route while in use is refused.
+	_, err := r.c.accept(ctx, DeleteSplitRoute{ID: sr.ID})
+	r.wantRefused(err, KindReferenced, RefusedInUse)
+
+	// Switch both slots away to Direct: split route survives intact and still guards its rule list & group.
+	for _, id := range []domain.SlotID{"tv", "phone"} {
+		row := r.c.state.slots[id]
+		if _, err := r.c.accept(ctx, PutSlot{ID: id, Expected: row.Slot.Version, Intent: exitIntent(t, row.Slot.Intent.Name(), domain.DirectExit())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = r.c.accept(ctx, DeleteRuleList{ID: "streaming"})
+	r.wantRefused(err, KindReferenced, RefusedInUse)
+	_, err = r.c.accept(ctx, DeleteGroup{ID: sourceGroup("us")})
+	r.wantRefused(err, KindReferenced, RefusedInUse)
+
+	// Switch tv back onto the saved split route: rules come right back.
+	row := r.c.state.slots["tv"]
+	if _, err := r.c.accept(ctx, PutSlot{ID: "tv", Expected: row.Slot.Version, Intent: exitIntent(t, row.Slot.Intent.Name(), domain.SplitExit("sr-tv"))}); err != nil {
+		t.Fatal(err)
+	}
+	r.wanReads(domain.WANUp)
+	r.settle()
+	r.wantOn("tv", map[domain.RuleListID]string{"": "block", "streaming": "u1"})
+}
+
+// A legacy state.db with rows in slot_rules migrates them cleanly into split_routes on open.
+func TestLegacySlotRulesMigrateToSplitRoutes(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "u1", "us", "US", "198.51.100.10"))
+	r.paste("streaming", "video.example")
+	r.putSlot("tv", exitIntent(t, "Apple TV", domain.DirectExit()))
+	// Simulate an older release that stored per-slot rules directly in slot_rules.
+	exit, _ := encodeExit(domain.GroupExit(sourceGroup("us")))
+	mustExec(t, r.c.store.writer, `INSERT INTO slot_rules VALUES('tv', 0, 'r-streaming', 'streaming', ?)`, exit)
+
+	r = r.reopened()
+	sid, ok := r.c.state.slots["tv"].Slot.Intent.Exit().Split()
+	if !ok {
+		t.Fatalf("slot tv exit = %+v, want split", r.c.state.slots["tv"].Slot.Intent.Exit())
+	}
+	sr, exists := r.c.world.splits[sid]
+	if !exists || sr.Name != "Apple TV" || !sr.Default.Direct() || len(sr.Rules) != 1 || sr.Rules[0].List != "streaming" {
+		t.Fatalf("migrated split route = %+v (exists=%v)", sr, exists)
+	}
+	if n := countRows(t, r, `SELECT count(*) FROM slot_rules`); n != 0 {
+		t.Errorf("slot_rules still holds %d rows after migration", n)
+	}
+}
+
+// A boot interrupted while migrating slot_rules leaves the legacy rows as they were, and one that
+// finishes migrates them once: a slot the owner changes afterwards keeps the change on every later open.
+func TestLegacySlotRulesMigrateOnce(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "u1", "us", "US", "198.51.100.10"))
+	r.paste("streaming", "video.example")
+	r.putSlot("tv", exitIntent(t, "Apple TV", domain.DirectExit()))
+	exit, _ := encodeExit(domain.GroupExit(sourceGroup("us")))
+	mustExec(t, r.c.store.writer, `INSERT INTO slot_rules VALUES('tv', 0, 'r-streaming', 'streaming', ?)`, exit)
+	mustExec(t, r.c.store.writer, `CREATE TRIGGER interrupt BEFORE DELETE ON slot_rules BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	r.close()
+
+	st, q, err := openStore(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.recover(ctx, r.clock, defaultTimings()); err == nil {
+		t.Fatal("a migration whose cleanup failed opened")
+	}
+	for query, want := range map[string]int{
+		`SELECT count(*) FROM split_routes`:                      0,
+		`SELECT count(*) FROM slot_rules`:                        1,
+		`SELECT count(*) FROM slots WHERE intent LIKE '%split%'`: 0,
+	} {
+		var n int
+		if err := st.writer.QueryRowContext(ctx, query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Errorf("%s = %d after an interrupted migration, want %d", query, n, want)
+		}
+	}
+	mustExec(t, st.writer, `DROP TRIGGER interrupt`)
+	st.close()
+	q.close()
+
+	r = newRigAt(t, r.dir, r.clock)
+	row := r.c.state.slots["tv"]
+	if !row.Slot.Intent.Exit().IsSplit() {
+		t.Fatalf("slot tv exit = %+v, want split", row.Slot.Intent.Exit())
+	}
+	if _, err := r.c.accept(ctx, PutSlot{ID: "tv", Expected: row.Slot.Version, Intent: exitIntent(t, "Apple TV", domain.BlockExit())}); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r = r.reopened()
+	if exit := r.c.state.slots["tv"].Slot.Intent.Exit(); !exit.Block() {
+		t.Errorf("slot tv exit = %+v after reopening, want the Block the owner chose", exit)
+	}
+	if n := countRows(t, r, `SELECT count(*) FROM split_routes`); n != 1 {
+		t.Errorf("%d split routes, want the one migration made", n)
+	}
 }

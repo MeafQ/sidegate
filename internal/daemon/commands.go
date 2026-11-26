@@ -150,12 +150,7 @@ func (cmd PutCheckForUpdates) request() domain.RequestID { return cmd.Request }
 
 func (cmd PutSlot) digest() string {
 	wire, _ := encodeIntent(cmd.Intent)
-	text := fmt.Sprintf("slot %s %d %s", cmd.ID, cmd.Expected, wire)
-	for _, rule := range cmd.Intent.Rules() {
-		exit, _ := encodeExit(rule.Exit)
-		text += fmt.Sprintf(" %s %s %s", rule.ID, rule.List, exit)
-	}
-	return text
+	return fmt.Sprintf("slot %s %d %s", cmd.ID, cmd.Expected, wire)
 }
 func (cmd DeleteSlot) digest() string   { return fmt.Sprintf("delslot %s %d", cmd.ID, cmd.Expected) }
 func (cmd DeleteSource) digest() string { return fmt.Sprintf("delsub %s %d", cmd.ID, cmd.Expected) }
@@ -260,9 +255,6 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 			return err
 		}
 	}
-	if err := c.admitRules(before, live, cmd.Intent.Rules()); err != nil {
-		return err
-	}
 	next := domain.IntentRevision(c.state.retired[retiredSlot(cmd.ID)]) + 1
 	switch {
 	case exists && row.Deleting:
@@ -270,7 +262,7 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		// still be taking it down.
 		next = row.Slot.Version + 1
 		row = row.remade()
-		c.endRoutes(s, before.ruleKeys())
+		c.endRoutes(s, before.ruleKeys(c.world.splits))
 	case exists:
 		next = row.Slot.Version + 1
 	default:
@@ -299,20 +291,17 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		row.CreatedAt = s.now
 	}
 	row.Slot.Intent, row.Slot.Version = cmd.Intent, next
-	if exists && !sameMatches(before.Slot.Intent, cmd.Intent) {
+	if exists && !sameSlotMatches(before.Slot.Intent, cmd.Intent, c.world.splits) {
 		row.RoutingOp = c.routingOp(cmd.ID, s.now)
 	}
 	if live {
-		row = c.dropRules(s, before, row)
+		row = c.dropRules(s, before, row, c.world.splits, c.world.splits)
 	}
 	rows := maps.Clone(c.state.slots)
 	rows[cmd.ID] = row
-	if row.ruled() && (!live || !sameMatches(before.Slot.Intent, cmd.Intent)) && c.rulesTooLarge(rows, c.snapshotOf) {
-		return rulesTooLarge()
-	}
 	c.rehome(s, before, row, live)
 	s.tx.Slots = append(s.tx.Slots, row)
-	if uses := usesOf(rows); !slices.Equal(uses, s.next.uses) {
+	if uses := usesOf(rows, c.world.splits); !slices.Equal(uses, s.next.uses) {
 		s.next = s.next.with(worldChange{uses: uses})
 	}
 	secrets := s.tx.Secrets
@@ -325,21 +314,34 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	return nil
 }
 
-// sameMatches says two intents' rules match the same, each in its place, whatever their Exits are.
-func sameMatches(a, b domain.SlotIntent) bool {
-	return slices.EqualFunc(a.Rules(), b.Rules(), func(x, y domain.SlotRule) bool { return x.ID == y.ID && x.List == y.List })
+// sameSlotMatches says two slot intents match the same rule lists in the same order.
+func sameSlotMatches(a, b domain.SlotIntent, splits map[domain.SplitRouteID]domain.SplitRoute) bool {
+	as, aSplit := a.Exit().Split()
+	bs, bSplit := b.Exit().Split()
+	if !aSplit && !bSplit {
+		return true
+	}
+	if aSplit != bSplit {
+		return false
+	}
+	if as == bs {
+		return true
+	}
+	return sameSplitMatches(splits[as], splits[bs])
 }
 
 // ruleKeys is each of the slot's rules' routes.
-func (r slotRow) ruleKeys() []domain.RouteKey { return r.keys()[1:] }
+func (r slotRow) ruleKeys(splits map[domain.SplitRouteID]domain.SplitRoute) []domain.RouteKey {
+	return r.keys(splits)[1:]
+}
 
 // dropRules is row without what its rules that before had and it hasn't carried. Their service ends now,
 // since no rule sends traffic their way once this lands.
-func (c *controller) dropRules(s *stage, before, row slotRow) slotRow {
+func (c *controller) dropRules(s *stage, before, row slotRow, beforeSplits, afterSplits map[domain.SplitRouteID]domain.SplitRoute) slotRow {
 	kept := map[domain.RuleID]routeState{}
 	var gone []domain.RouteKey
-	held := row.ruleKeys()
-	for _, key := range before.ruleKeys() {
+	held := row.ruleKeys(afterSplits)
+	for _, key := range before.ruleKeys(beforeSplits) {
 		if !slices.Contains(held, key) {
 			gone = append(gone, key)
 		} else if route, decided := before.Rules[key.Rule]; decided {
@@ -361,33 +363,6 @@ func (c *controller) endRoutes(s *stage, routes []domain.RouteKey) {
 			delete(c.state.pending, key)
 		}
 	})
-}
-
-// admitRules refuses a rule on a list that isn't there or was never read, and one pointed newly at an
-// Exit a slot can't be.
-func (c *controller) admitRules(before slotRow, live bool, rules []domain.SlotRule) error {
-	was := map[domain.RuleID]domain.SlotRule{}
-	if live {
-		for _, rule := range before.Slot.Intent.Rules() {
-			was[rule.ID] = rule
-		}
-	}
-	for _, rule := range rules {
-		list, known := c.state.lists[rule.List]
-		switch {
-		case !known:
-			return refuse(KindValidation, RefusedRuleListGone, "That rule list is gone.")
-		case list.Snapshot.Empty():
-			return refuse(KindValidation, RefusedRuleListEmpty, "Rule list has no entries loaded yet.")
-		}
-		if old, had := was[rule.ID]; had && old.Exit == rule.Exit {
-			continue
-		}
-		if err := admitExit(rule.Exit, c.world, c.state.sources); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // nameKey is what two names share when UniFi reads them as one.
@@ -418,10 +393,24 @@ func (m policyMemory) choiceChanged(now time.Time) policyMemory {
 	return m
 }
 
-// admitExit refuses what the owner can't newly point a slot at. A server is valid until it is a
-// tombstone, whatever group holds it. A group, a source or All servers with no server it would use
-// is refused, since a route on it could only close.
+// admitExit refuses what the owner can't newly point a slot at (including split routes).
 func admitExit(exit domain.Exit, w world, sources map[domain.SourceID]domain.Source) error {
+	if id, ok := exit.Split(); ok {
+		if _, known := w.splits[id]; !known {
+			return refuse(KindValidation, RefusedSplitRouteGone, "That split route is gone.")
+		}
+		return nil
+	}
+	return admitLeafExit(exit, w, sources)
+}
+
+// admitLeafExit refuses what the owner can't newly point a non-split route at. A server is valid until
+// it is a tombstone, whatever group holds it. A group, a source or All servers with no server it would
+// use is refused, since a route on it could only close.
+func admitLeafExit(exit domain.Exit, w world, sources map[domain.SourceID]domain.Source) error {
+	if exit.IsSplit() {
+		return refuse(KindValidation, RefusedMalformed, sentence(domain.ErrNestedSplitRoute))
+	}
 	if id, ok := exit.Group(); ok {
 		if _, known := w.groups[id]; !known {
 			return refuse(KindValidation, RefusedGroupGone, "That group is gone.")
@@ -470,12 +459,12 @@ func (cmd DeleteSlot) perform(c *controller, s *stage) error {
 		return refuse(KindReferenced, RefusedRouted, "UniFi routes still point at this slot. Remove them in UniFi first.")
 	}
 	before := row
-	row = row.deleted()
+	row = row.deleted(c.world.splits)
 	c.rehome(s, before, row, true)
 	s.tx.Slots = append(s.tx.Slots, row)
 	rows := maps.Clone(c.state.slots)
 	rows[cmd.ID] = row
-	s.next = s.next.with(worldChange{uses: usesOf(rows)})
+	s.next = s.next.with(worldChange{uses: usesOf(rows, c.world.splits)})
 	s.then(func() { c.state.slots[cmd.ID] = row })
 	return nil
 }
@@ -544,23 +533,29 @@ func (c *controller) storeSettings(s *stage, settings Settings) {
 	})
 }
 
-// refuseReferenced is one 409 for groups, sources and rule lists alike, naming the routes by what the
-// owner calls them.
-func (c *controller) refuseReferenced(what string, routes []domain.RouteKey, fix string) error {
-	names := make([]string, 0, len(routes))
-	for _, route := range routes {
-		names = append(names, c.routeName(route))
+// refuseReferenced is one 409 for groups, sources, split routes and rule lists alike, naming the
+// referencing slots or split routes by what the owner calls them.
+func (c *controller) refuseReferenced(what string, refs []Reference, fix string) error {
+	names := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		names = append(names, c.refName(ref))
 	}
 	return refuse(KindReferenced, RefusedInUse, fmt.Sprintf("%s is used by %s. %s", what, strings.Join(names, ", "), fix))
 }
 
-// routeName is a slot's name, with its rule's list.
-func (c *controller) routeName(route domain.RouteKey) string {
-	intent := c.state.slots[route.Slot].Slot.Intent
-	for _, rule := range intent.Rules() {
-		if rule.ID == route.Rule {
-			return fmt.Sprintf("%s (%s)", intent.Name(), c.state.lists[rule.List].Name)
+// refName is a slot's name, or a split route's name with its rule's list (or Default).
+func (c *controller) refName(ref Reference) string {
+	if ref.Slot != "" {
+		return c.state.slots[ref.Slot].Slot.Intent.Name()
+	}
+	sr := c.world.splits[ref.Split]
+	if ref.Rule == "" {
+		return fmt.Sprintf("%s (Default)", sr.Name)
+	}
+	for _, rule := range sr.Rules {
+		if rule.ID == ref.Rule {
+			return fmt.Sprintf("%s (%s)", sr.Name, c.state.lists[rule.List].Name)
 		}
 	}
-	return intent.Name()
+	return sr.Name
 }

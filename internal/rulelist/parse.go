@@ -5,6 +5,7 @@ package rulelist
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,8 +18,8 @@ import (
 
 const (
 	MaxManualBytes = 512 << 10
-	MaxRemoteBytes = 2 << 20
-	MaxEntries     = 25_000
+	MaxRemoteBytes = 8 << 20
+	MaxEntries     = 250_000
 
 	maxDomain = 253
 	maxLabel  = 63
@@ -28,6 +29,7 @@ var (
 	ErrTooLarge       = errors.New("Too large")
 	ErrTooManyEntries = errors.New("Too many entries")
 	ErrNoEntries      = errors.New("No domains or IPs")
+	ErrBinaryFormat   = errors.New("Binary rule-sets are not supported")
 )
 
 // Fault is why a line is no entry.
@@ -37,6 +39,7 @@ const (
 	Invalid Fault = iota + 1
 	Private
 	IPv6
+	Conditional // A sing-box rule matches only under a condition no entry carries.
 )
 
 // LineError is the first line a strict parse refuses. Its words are the page's.
@@ -51,6 +54,8 @@ func (e LineError) Error() string {
 		return fmt.Sprintf("Private IP range on line %d", e.Line)
 	case IPv6:
 		return fmt.Sprintf("IPv6 is not supported on line %d", e.Line)
+	case Conditional:
+		return fmt.Sprintf("Unsupported rule condition on line %d", e.Line)
 	}
 	return fmt.Sprintf("Invalid entry on line %d", e.Line)
 }
@@ -58,10 +63,10 @@ func (e LineError) Error() string {
 // Parsed is what a list's text holds.
 type Parsed = domain.RuleListSnapshot
 
-// Parse reads a list, one entry a line. A blank line or one that begins # or // says nothing, and so
-// does what follows a # after a blank. Strict refuses the first line that is no entry, as pasted text
-// is read. Otherwise such a line is skipped and counted, as a remote list is. Either way a list with no
-// entry is refused.
+// Parse reads a list from plain text, Clash/Mihomo YAML, Surge/Shadowrocket, AdGuard, hosts, or a
+// sing-box JSON rule-set. Strict refuses the first line or rule that is no entry, as pasted text is
+// read; otherwise unsupported lines are skipped and counted, as a remote list is. Binary rule-sets
+// (.srs/.mrs/.dat) and empty lists are always refused.
 func Parse(text string, strict bool) (Parsed, error) {
 	limit := MaxRemoteBytes
 	if strict {
@@ -70,12 +75,221 @@ func Parse(text string, strict bool) (Parsed, error) {
 	if len(text) > limit {
 		return Parsed{}, ErrTooLarge
 	}
+	if isBinary(text) {
+		return Parsed{}, ErrBinaryFormat
+	}
+	body := strings.TrimPrefix(text, "\xef\xbb\xbf")
+	if strings.HasPrefix(strings.TrimSpace(body), "{") {
+		return parseJSON(body, strict)
+	}
+	return parseLines(body, strict)
+}
+
+// isBinary catches compiled rule-sets (.srs, .mrs, .dat) and arbitrary binary files before line parsing.
+func isBinary(text string) bool {
+	if strings.IndexByte(text, 0) >= 0 {
+		return true
+	}
+	if strings.HasPrefix(text, "\x28\xb5\x2f\xfd") { // zstd magic (.mrs)
+		return true
+	}
+	if len(text) >= 4 && text[:3] == "SRS" && text[3] >= 1 && text[3] <= 5 {
+		return true
+	}
+	return false
+}
+
+// stringList decodes a sing-box JSON field that may be a single string or an array of strings.
+type stringList []string
+
+func (s *stringList) UnmarshalJSON(data []byte) error {
+	var one string
+	if err := json.Unmarshal(data, &one); err == nil {
+		*s = []string{one}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(data, &many); err != nil {
+		return err
+	}
+	*s = many
+	return nil
+}
+
+type singBoxRuleSet struct {
+	Version int                          `json:"version"`
+	Rules   []map[string]json.RawMessage `json:"rules"`
+}
+
+// singBoxRule is the part of a sing-box headless rule an entry can stand for. Its match fields are
+// alternatives, so dropping one narrows the rule; every other field is a condition joined to them, so
+// dropping one would broaden it.
+type singBoxRule struct {
+	Domain, DomainSuffix, IPCIDR stringList
+	unsupported                  int // Alternatives no entry stands for: domain_keyword, domain_regex.
+}
+
+// errConditional says a rule matches only under a condition no entry carries.
+var errConditional = errors.New("conditional rule")
+
+func decodeSingBoxRule(raw map[string]json.RawMessage) (singBoxRule, error) {
+	var r singBoxRule
+	for key, value := range raw {
+		var into *stringList
+		switch key {
+		case "domain":
+			into = &r.Domain
+		case "domain_suffix":
+			into = &r.DomainSuffix
+		case "ip_cidr":
+			into = &r.IPCIDR
+		case "domain_keyword", "domain_regex":
+			var alt stringList
+			if err := json.Unmarshal(value, &alt); err != nil {
+				return singBoxRule{}, err
+			}
+			r.unsupported += len(alt)
+			continue
+		case "type":
+			var t string
+			if err := json.Unmarshal(value, &t); err != nil || (t != "" && t != "default") {
+				return singBoxRule{}, errConditional
+			}
+			continue
+		default:
+			if !emptyJSON(value) {
+				return singBoxRule{}, errConditional
+			}
+			continue
+		}
+		if err := json.Unmarshal(value, into); err != nil {
+			return singBoxRule{}, err
+		}
+	}
+	return r, nil
+}
+
+// emptyJSON says a field holds no condition: null, false, "", [] or {}. A string of spaces is one.
+func emptyJSON(value json.RawMessage) bool {
+	var v any
+	if err := json.Unmarshal(value, &v); err != nil {
+		return false
+	}
+	switch v := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !v
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
+}
+
+func parseJSON(body string, strict bool) (Parsed, error) {
+	var rs singBoxRuleSet
+	if err := json.Unmarshal([]byte(body), &rs); err != nil {
+		if strict {
+			return Parsed{}, LineError{Line: 1, Fault: Invalid}
+		}
+		return Parsed{}, ErrNoEntries
+	}
+	domains, ips := map[string]bool{}, map[string]bool{}
+	skipped := 0
+	add := func(at string, into kind, fault Fault) error {
+		switch {
+		case fault != 0 && strict:
+			return LineError{Line: 1, Fault: fault}
+		case fault != 0:
+			skipped++
+			return nil
+		case into == anIP:
+			ips[at] = true
+		default:
+			domains[at] = true
+		}
+		if len(domains)+len(ips) > MaxEntries {
+			return ErrTooManyEntries
+		}
+		return nil
+	}
+	for _, raw := range rs.Rules {
+		r, err := decodeSingBoxRule(raw)
+		if err != nil {
+			if strict {
+				fault := Invalid
+				if errors.Is(err, errConditional) {
+					fault = Conditional
+				}
+				return Parsed{}, LineError{Line: 1, Fault: fault}
+			}
+			skipped++
+			continue
+		}
+		if r.unsupported > 0 {
+			if strict {
+				return Parsed{}, LineError{Line: 1, Fault: Invalid}
+			}
+			skipped += r.unsupported
+		}
+		for _, d := range r.Domain {
+			at, into, fault := named("full:", strings.ToLower(strings.TrimSpace(d)), dottedHost(strings.ToLower(strings.TrimSpace(d))))
+			if err := add(at, into, fault); err != nil {
+				return Parsed{}, err
+			}
+		}
+		for _, d := range r.DomainSuffix {
+			name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")
+			at, into, fault := named("domain:", name, dottedHost(name))
+			if err := add(at, into, fault); err != nil {
+				return Parsed{}, err
+			}
+		}
+		for _, c := range r.IPCIDR {
+			at, into, fault := parseIP(strings.ToLower(strings.TrimSpace(c)))
+			if err := add(at, into, fault); err != nil {
+				return Parsed{}, err
+			}
+		}
+	}
+	return finish(domains, ips, skipped)
+}
+
+func parseLines(body string, strict bool) (Parsed, error) {
 	domains, ips := map[string]bool{}, map[string]bool{}
 	skipped, n := 0, 0
-	for line := range strings.Lines(strings.TrimPrefix(text, "\xef\xbb\xbf")) {
+	for line := range strings.Lines(body) {
 		n++
 		entry := strings.TrimSpace(uncommented(line))
+		if entry == "" || strings.EqualFold(entry, "payload:") {
+			continue
+		}
+		entry = unwrapYAML(entry)
 		if entry == "" {
+			continue
+		}
+		if hosts, ok := hostsEntries(entry); ok {
+			for _, h := range hosts {
+				if isLoopbackHost(h) {
+					continue
+				}
+				at, _, fault := named("full:", h, dottedHost(h))
+				if fault != 0 {
+					if strict {
+						return Parsed{}, LineError{Line: n, Fault: fault}
+					}
+					skipped++
+					continue
+				}
+				domains[at] = true
+				if len(domains)+len(ips) > MaxEntries {
+					return Parsed{}, ErrTooManyEntries
+				}
+			}
 			continue
 		}
 		at, into, fault := canonical(entry)
@@ -94,6 +308,10 @@ func Parse(text string, strict bool) (Parsed, error) {
 			return Parsed{}, ErrTooManyEntries
 		}
 	}
+	return finish(domains, ips, skipped)
+}
+
+func finish(domains, ips map[string]bool, skipped int) (Parsed, error) {
 	if len(domains)+len(ips) == 0 {
 		return Parsed{}, ErrNoEntries
 	}
@@ -113,7 +331,8 @@ func digest(p Parsed) string {
 }
 
 func uncommented(line string) string {
-	if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "!") {
 		return ""
 	}
 	for i := 1; i < len(line); i++ {
@@ -124,6 +343,38 @@ func uncommented(line string) string {
 	return line
 }
 
+// unwrapYAML strips a Clash/Mihomo YAML list prefix ("- ") and matching surrounding quotes.
+func unwrapYAML(entry string) string {
+	if strings.HasPrefix(entry, "- ") || strings.HasPrefix(entry, "-\t") {
+		entry = strings.TrimSpace(entry[1:])
+	}
+	if len(entry) >= 2 && ((entry[0] == '\'' && entry[len(entry)-1] == '\'') || (entry[0] == '"' && entry[len(entry)-1] == '"')) {
+		entry = strings.TrimSpace(entry[1 : len(entry)-1])
+	}
+	return entry
+}
+
+// hostsEntries recognizes hosts-file lines ("0.0.0.0 example.com" or "127.0.0.1 a.com b.com").
+func hostsEntries(entry string) ([]string, bool) {
+	fields := strings.Fields(entry)
+	if len(fields) < 2 || (fields[0] != "0.0.0.0" && fields[0] != "127.0.0.1") {
+		return nil, false
+	}
+	out := make([]string, len(fields)-1)
+	for i, f := range fields[1:] {
+		out[i] = strings.ToLower(f)
+	}
+	return out, true
+}
+
+func isLoopbackHost(h string) bool {
+	switch h {
+	case "localhost", "localhost.localdomain", "broadcasthost", "local", "ip6-localhost", "ip6-loopback", "0.0.0.0":
+		return true
+	}
+	return false
+}
+
 type kind uint8
 
 const (
@@ -132,31 +383,87 @@ const (
 )
 
 // canonical is an entry in the form the core takes: "domain:" or "full:" and a name, or an IPv4 prefix.
-// A bare name matches its subdomains too, and needs a dot, so a word isn't one. Only an explicit
-// "domain:" may name a whole top-level domain.
+// Accepts plain domains, Xray prefixes, Clash/Surge comma rules, AdGuard ||domain^, and IPv4/CIDR.
 func canonical(entry string) (string, kind, Fault) {
 	entry = strings.ToLower(entry)
+	if strings.Contains(entry, ",") {
+		return canonicalComma(entry)
+	}
+	if name, ok := strings.CutPrefix(entry, "||"); ok {
+		return canonicalAdGuard(name)
+	}
 	if name, ok := strings.CutPrefix(entry, "domain:"); ok {
 		return named("domain:", name, hostname(name))
 	}
 	if name, ok := strings.CutPrefix(entry, "full:"); ok {
-		return named("full:", name, hostname(name) && strings.Contains(name, "."))
+		return named("full:", name, dottedHost(name))
 	}
 	if p, ok := prefix(entry); ok {
-		switch {
-		case !p.Addr().Is4():
-			return "", anIP, IPv6
-		case slices.ContainsFunc(unroutable, p.Overlaps):
-			return "", anIP, Private
-		}
-		return p.Masked().String(), anIP, 0
+		return checkIP(p)
 	}
-	name, wild := strings.CutPrefix(entry, "*.")
-	if !wild {
-		name = strings.TrimPrefix(entry, ".")
+	name := entry
+	switch {
+	case strings.HasPrefix(entry, "+."):
+		name = entry[2:]
+	case strings.HasPrefix(entry, "*."):
+		name = entry[2:]
+	case strings.HasPrefix(entry, "."):
+		name = entry[1:]
 	}
-	return named("domain:", name, hostname(name) && strings.Contains(name, "."))
+	return named("domain:", name, dottedHost(name))
 }
+
+func canonicalComma(entry string) (string, kind, Fault) {
+	ruleType, rest, ok := strings.Cut(entry, ",")
+	if !ok {
+		return "", aDomain, Invalid
+	}
+	val, _, _ := strings.Cut(rest, ",")
+	val = strings.TrimSpace(val)
+	switch strings.TrimSpace(ruleType) {
+	case "domain-suffix", "host-suffix":
+		name := strings.TrimPrefix(val, ".")
+		return named("domain:", name, dottedHost(name))
+	case "domain", "host":
+		return named("full:", val, dottedHost(val))
+	case "ip-cidr":
+		return parseIP(val)
+	case "ip-cidr6":
+		return "", anIP, IPv6
+	}
+	return "", aDomain, Invalid
+}
+
+func canonicalAdGuard(rest string) (string, kind, Fault) {
+	if strings.ContainsAny(rest, "$/*") {
+		return "", aDomain, Invalid
+	}
+	name := strings.TrimSuffix(rest, "^")
+	if strings.Contains(name, "^") {
+		return "", aDomain, Invalid
+	}
+	return named("domain:", name, dottedHost(name))
+}
+
+func parseIP(entry string) (string, kind, Fault) {
+	p, ok := prefix(entry)
+	if !ok {
+		return "", anIP, Invalid
+	}
+	return checkIP(p)
+}
+
+func checkIP(p netip.Prefix) (string, kind, Fault) {
+	switch {
+	case !p.Addr().Is4():
+		return "", anIP, IPv6
+	case slices.ContainsFunc(unroutable, p.Overlaps):
+		return "", anIP, Private
+	}
+	return p.Masked().String(), anIP, 0
+}
+
+func dottedHost(name string) bool { return hostname(name) && strings.Contains(name, ".") }
 
 func named(prefix, name string, ok bool) (string, kind, Fault) {
 	if !ok {

@@ -65,10 +65,11 @@ var phaseNames = map[gateway.Phase]string{gateway.Closed: "closed", gateway.Read
 
 // ExitDTO is schema.ts's Exit, one arm by Kind.
 type ExitDTO struct {
-	Kind   string           `json:"kind"`
-	Server domain.LineageID `json:"server,omitempty"`
-	Group  domain.GroupID   `json:"group,omitempty"`
-	Source domain.SourceID  `json:"source,omitempty"`
+	Kind   string              `json:"kind"`
+	Server domain.LineageID    `json:"server,omitempty"`
+	Group  domain.GroupID      `json:"group,omitempty"`
+	Source domain.SourceID     `json:"source,omitempty"`
+	Split  domain.SplitRouteID `json:"split,omitempty"`
 }
 
 func exitDTO(e domain.Exit) ExitDTO {
@@ -76,24 +77,24 @@ func exitDTO(e domain.Exit) ExitDTO {
 	dto.Server, _ = e.Server()
 	dto.Group, _ = e.Group()
 	dto.Source, _ = e.Source()
+	dto.Split, _ = e.Split()
 	return dto
 }
 
 // admit takes the arm Kind names, and refuses one carrying another arm's field.
 func (dto ExitDTO) admit() (domain.Exit, error) {
 	exit := map[string]domain.Exit{"server": domain.ServerExit(dto.Server), "group": domain.GroupExit(dto.Group), "source": domain.SourceExit(dto.Source),
-		"all": domain.AllExit(), "direct": domain.DirectExit(), "block": domain.BlockExit()}[dto.Kind]
+		"split": domain.SplitExit(dto.Split), "all": domain.AllExit(), "direct": domain.DirectExit(), "block": domain.BlockExit()}[dto.Kind]
 	if exitDTO(exit) != dto {
-		return domain.Exit{}, errors.New("an Exit is one server, group or source, all servers, Direct or Block")
+		return domain.Exit{}, errors.New("an Exit is one server, group, source or split route, all servers, Direct or Block")
 	}
 	return exit, nil
 }
 
-// SlotInputDTO is schema.ts's SlotInput. Rules is required: [] is none.
+// SlotInputDTO is schema.ts's SlotInput.
 type SlotInputDTO struct {
-	Name  string             `json:"name"`
-	Exit  ExitDTO            `json:"exit"`
-	Rules []SlotRuleInputDTO `json:"rules"`
+	Name string  `json:"name"`
+	Exit ExitDTO `json:"exit"`
 }
 
 // SlotRuleInputDTO is schema.ts's SlotRuleInput. A new rule leaves its id to the daemon.
@@ -108,20 +109,7 @@ func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
 	if err != nil {
 		return domain.SlotIntent{}, err
 	}
-	var rules []domain.SlotRule
-	for _, r := range dto.Rules {
-		rule := domain.SlotRule{ID: r.ID, List: r.List}
-		if rule.ID == "" {
-			rule.ID = newRuleID()
-		} else if err := validateID(string(rule.ID), "rule"); err != nil {
-			return domain.SlotIntent{}, err
-		}
-		if rule.Exit, err = r.Exit.admit(); err != nil {
-			return domain.SlotIntent{}, err
-		}
-		rules = append(rules, rule)
-	}
-	return domain.NewIntentWithRules(dto.Name, exit, rules)
+	return domain.NewIntent(dto.Name, exit)
 }
 
 // routeState is the one place a route's status word and down reason are computed. A route on a server,
@@ -345,22 +333,45 @@ func (r drawnRoute) on() *domain.LineageID {
 	return r.applied
 }
 
-// UsageRef is schema.ts's UsageRef: one route that uses something, with a null rule its slot's default.
+// UsageRef is schema.ts's UsageRef: either a direct slot (kind="slot") or a split route's default
+// (kind="split", rule=null) or rule (kind="split", rule=<id>).
 type UsageRef struct {
-	Slot domain.SlotID  `json:"slot"`
-	Rule *domain.RuleID `json:"rule"`
+	Kind  string              `json:"kind"`
+	Slot  domain.SlotID       `json:"slot,omitempty"`
+	Split domain.SplitRouteID `json:"split,omitempty"`
+	Rule  *domain.RuleID      `json:"rule,omitempty"`
 }
 
-func usageRefs(routes []domain.RouteKey) []UsageRef {
-	refs := make([]UsageRef, 0, len(routes))
-	for _, route := range routes {
-		ref := UsageRef{Slot: route.Slot}
-		if route.Rule != "" {
-			ref.Rule = ptrTo(route.Rule)
-		}
-		refs = append(refs, ref)
+// MarshalJSON writes split refs with an explicit null rule when targeting the split route's default,
+// matching schema.ts's strict discriminated union.
+func (u UsageRef) MarshalJSON() ([]byte, error) {
+	if u.Kind == "slot" {
+		return json.Marshal(struct {
+			Kind string        `json:"kind"`
+			Slot domain.SlotID `json:"slot"`
+		}{Kind: "slot", Slot: u.Slot})
 	}
-	return refs
+	return json.Marshal(struct {
+		Kind  string              `json:"kind"`
+		Split domain.SplitRouteID `json:"split"`
+		Rule  *domain.RuleID      `json:"rule"`
+	}{Kind: "split", Split: u.Split, Rule: u.Rule})
+}
+
+func usageRefs(refs []Reference) []UsageRef {
+	out := make([]UsageRef, 0, len(refs))
+	for _, r := range refs {
+		if r.Slot != "" {
+			out = append(out, UsageRef{Kind: "slot", Slot: r.Slot})
+			continue
+		}
+		ref := UsageRef{Kind: "split", Split: r.Split}
+		if r.Rule != "" {
+			ref.Rule = ptrTo(r.Rule)
+		}
+		out = append(out, ref)
+	}
+	return out
 }
 
 // BuiltInExitView is schema.ts's BuiltInExitView: an Exit the product defines.
@@ -657,6 +668,7 @@ type View struct {
 	Slots        []SlotView            `json:"slots"`
 	Sources      []SourceView          `json:"sources"`
 	Groups       []GroupView           `json:"groups"`
+	SplitRoutes  []SplitRouteView      `json:"splitRoutes"`
 	RuleLists    []RuleListView        `json:"ruleLists"`
 	BuiltIns     []BuiltInExitView     `json:"builtIns"`
 	WAN          string                `json:"wan"`
