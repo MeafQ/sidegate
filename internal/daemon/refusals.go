@@ -65,6 +65,7 @@ const (
 	RefusedSelectionNotSupported Reason = "selectionNotSupported" // Tags were picked of a URL or text that holds one list.
 	RefusedMissingTag            Reason = "missingTag"            // A picked tag isn't in the bundle; Detail names each.
 	RefusedBudgetExceeded        Reason = "budgetExceeded"        // The lists together would pass the room the routing has.
+	RefusedDeeplink              Reason = "deeplinkNotSupported"  // A happ:// or incy:// link, whose lists are pinned, where a profile's URL belongs.
 	// A pasted line that is no entry. Its detail says which line and why.
 	RefusedBadEntry Reason = "badRuleEntry"
 
@@ -173,8 +174,10 @@ func entriesRefused(err error) *Answer {
 		return invalid(RefusedTooLarge, sentence(err))
 	case errors.Is(err, rulelist.ErrTooManyEntries):
 		return invalid(RefusedTooManyEntries, sentence(err))
-	case errors.Is(err, rulelist.ErrBinaryFormat):
+	case errors.Is(err, rulelist.ErrBinaryFormat), errors.Is(err, rulelist.ErrAmbiguousJSON):
 		return invalid(RefusedUnsupportedFormat, sentence(err))
+	case errors.Is(err, rulelist.ErrDeeplinkNotSupported):
+		return deeplinkRefused()
 	}
 	return invalid(RefusedNoEntries, sentence(err))
 }
@@ -200,11 +203,17 @@ func fetchRefused(code catalogue.FailureCode, missing []string) *Answer {
 			Message: "Some picked tags aren't in the bundle.", Detail: strings.Join(missing, ", ")})
 	case catalogue.FailBudgetExceeded:
 		return invalid(RefusedBudgetExceeded, "The rule lists together would hold more than the gateway has room for.")
+	case catalogue.FailDeeplinkNotSupported:
+		return deeplinkRefused()
 	}
 	detail := fetchFailureDetail(code)
 	return answerOf(http.StatusUnprocessableEntity, errorBody{
 		Kind: string(KindValidation), Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail,
 	})
+}
+
+func deeplinkRefused() *Answer {
+	return invalid(RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
 }
 
 func fetchFailureDetail(code catalogue.FailureCode) string {

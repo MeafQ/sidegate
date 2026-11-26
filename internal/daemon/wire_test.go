@@ -143,6 +143,22 @@ func wireSamples(t *testing.T) map[string]any {
 		Tags: []rulelist.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "youtube", Domains: 120, Skipped: 9}}})
 	samples["RuleListInspection.geoip"] = inspectionView(rulelist.Inspection{Format: rulelist.FormatGeoIP,
 		Tags: []rulelist.TagInfo{{Name: "cn", IPs: 8000, Skipped: 1200}, {Name: "telegram", IPs: 10}}})
+	profiled := ruleListState{RuleList: domain.RuleList{ID: "profiled", Revision: 1, Name: "roscomvpn · Block sites", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: 24 * time.Hour,
+		Selection: &domain.RuleListSelection{Kind: domain.SelectProfileBucket, Bucket: domain.BlockSites}})},
+		Snapshot: domain.RuleListSnapshot{Digest: "p", Domains: []string{"domain:ads.example", "domain:torrent.example"}, Skipped: 4},
+		Fetch:    domain.RuleListFetchState{CheckedAt: at, UpdatedAt: at}}
+	samples["RuleListView.profile"] = ruleListView(profiled, world)
+	samples["RuleListInspection.profile"] = inspectionView(rulelist.Inspection{Format: rulelist.FormatProfile, Profile: &rulelist.ProfileInspection{
+		Name: "RoscomVPN", DefaultExit: domain.ActionProxy, RouteOrder: "block-proxy-direct", DomainStrategy: "IPIfNonMatch",
+		Fingerprint: "5f2b0c3a9d6e4f1b8a7c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a", Ignored: []string{"DnsHosts", "FakeDNS", "UseChunkFiles"},
+		Buckets: []rulelist.BucketInfo{
+			{Bucket: domain.BlockSites, Entries: rulelist.Counts{Domains: 743, Skipped: 12}},
+			{Bucket: domain.ProxySites, Entries: rulelist.Counts{Domains: 1210, Skipped: 3}, Missing: []string{"geosite:twitch-ads"}},
+			{Bucket: domain.DirectSites, Entries: rulelist.Counts{Domains: 50211, Skipped: 40}},
+			{Bucket: domain.DirectIP, Entries: rulelist.Counts{IPs: 9012, Skipped: 18}},
+		}}})
+	samples["ProfileImport.lists"] = ProfileImportView{Lists: []RuleListView{ruleListView(profiled, world)}}
+	samples["ProfileImport.splitRoute"] = ProfileImportView{Lists: []RuleListView{ruleListView(profiled, world)}, SplitRoute: ptr(splitRouteView(world.splits["sr-split"], world))}
 	samples["RuleListText.manual"] = RuleListText{Revision: 2, Text: "video.example\n"}
 
 	present, _ := world.catalogue.Lookup("a")
@@ -237,6 +253,12 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["RuleListInput.keep"] = json.RawMessage(`{"name":"L","origin":{"kind":"remote","url":null,"refreshEverySeconds":3600,"paused":true}}`)
 	samples["RuleListInput.manual"] = json.RawMessage(`{"name":"L","origin":{"kind":"manual","text":"video.example\n"}}`)
 	samples["RuleListInput.keepText"] = json.RawMessage(`{"name":"L","origin":{"kind":"manual","text":null}}`)
+	samples["RuleListInput.profileBucket"] = json.RawMessage(`{"name":"L","origin":{"kind":"remote","url":"https://lists.example/roscom.json","refreshEverySeconds":86400,"paused":false,"selection":{"kind":"profileBucket","bucket":"BlockSites"}}}`)
+	samples["ProfileImportInput.lists"] = ProfileImportDTO{URL: "https://lists.example/roscom.json", RefreshEverySeconds: 86400,
+		Lists: []ProfileImportListDTO{{Name: "roscomvpn · Block sites", Bucket: domain.BlockSites}, {Name: "roscomvpn · Proxy sites", Bucket: domain.ProxySites}}}
+	samples["ProfileImportInput.splitRoute"] = ProfileImportDTO{URL: "https://lists.example/roscom.json", RefreshEverySeconds: 86400,
+		Lists:      []ProfileImportListDTO{{Name: "roscomvpn · Block sites", Bucket: domain.BlockSites}, {Name: "roscomvpn · Proxy sites", Bucket: domain.ProxySites}},
+		SplitRoute: &ProfileImportSplitDTO{Name: "roscomvpn Default", ProxyExit: &ExitDTO{Kind: "all"}}}
 	samples["GroupInput.rule"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{"s"}}, Countries: AmongDTO[string]{Not: true, Values: []string{"DE"}},
 		Protocols: AmongDTO[string]{Values: []string{"vless"}}, Include: "a", Exclude: "b", Box: boxDTO(domain.BoxUnticked)}}
 	samples["GroupInput.list"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{}}, Countries: AmongDTO[string]{Values: []string{}},

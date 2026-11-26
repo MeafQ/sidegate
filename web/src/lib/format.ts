@@ -58,6 +58,7 @@ export const FAILURE_WORDS = {
   selection_not_supported: "Holds no tags",
   missing_tag: "Picked tag missing",
   budget_exceeded: "Too big for the gateway",
+  deeplink_not_supported: "Deeplink, not a profile URL",
 } as const satisfies Record<FailureCode, string>
 
 const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")

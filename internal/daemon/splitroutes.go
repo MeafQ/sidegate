@@ -92,16 +92,7 @@ func (cmd PutSplitRoute) perform(c *controller, s *stage) error {
 	}
 	sr, err := domain.NewSplitRoute(cmd.ID, rev, cmd.Name, cmd.Default, cmd.Rules)
 	if err != nil {
-		switch err {
-		case domain.ErrTooManyRules:
-			return refuse(KindValidation, RefusedTooManyRules, sentence(err))
-		case domain.ErrDuplicateRuleList:
-			return refuse(KindValidation, RefusedDuplicateList, sentence(err))
-		case domain.ErrNoName:
-			return refuse(KindValidation, RefusedNoName, sentence(err))
-		default:
-			return refuse(KindValidation, RefusedMalformed, sentence(err))
-		}
+		return splitRouteRefused(err)
 	}
 	if !exists || current.Default != sr.Default {
 		if err := admitLeafExit(sr.Default, c.world, c.state.sources); err != nil {
@@ -155,6 +146,19 @@ func (cmd PutSplitRoute) perform(c *controller, s *stage) error {
 	uses := usesOf(afterRows, nextSplits)
 	s.next = s.next.with(worldChange{splits: []domain.SplitRoute{sr}, uses: uses})
 	return nil
+}
+
+// splitRouteRefused is the refusal of what domain.NewSplitRoute refused.
+func splitRouteRefused(err error) error {
+	switch err {
+	case domain.ErrTooManyRules:
+		return refuse(KindValidation, RefusedTooManyRules, sentence(err))
+	case domain.ErrDuplicateRuleList:
+		return refuse(KindValidation, RefusedDuplicateList, sentence(err))
+	case domain.ErrNoName:
+		return refuse(KindValidation, RefusedNoName, sentence(err))
+	}
+	return refuse(KindValidation, RefusedMalformed, sentence(err))
 }
 
 // admitSplitRules refuses a rule on a list that isn't there or was never read, and one pointed newly at

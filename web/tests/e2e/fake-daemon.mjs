@@ -154,6 +154,8 @@ function patternCause(p) {
 const ZERO = { string: "", bool: false, int: 0, float: 0 }
 const goDecode = (shape, value) => {
   if (shape === "*string") return value === null || typeof value === "string" ? value : undefined
+  /* A pointer to an object the caller decodes on its own: here it is null, or left out. */
+  if (shape === "null") return value === null ? null : undefined
   if (typeof shape === "string") {
     if (value === null) return ZERO[shape]
     return typeof value === typeof ZERO[shape] && (shape !== "int" || Number.isInteger(value)) ? value : undefined
@@ -180,6 +182,8 @@ const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", me
 const EXIT = { kind: "string", server: "string", group: "string", source: "string", split: "string" }
 const SLOT = { name: "string", exit: EXIT }
 const SPLIT_ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
+const PROFILE_IMPORT = { url: "string", refreshEverySeconds: "float", paused: "bool", lists: [{ name: "string", bucket: "string" }], splitRoute: "null" }
+const PROFILE_SPLIT = { name: "string", proxyExit: "null" }
 const RULE_LIST = { name: "string", origin: { kind: "string", url: "*string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const SOURCE = { name: "string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const MEMBERS = { sources: AMONG, countries: AMONG, protocols: AMONG, include: "string", exclude: "string", box: "*string" }
@@ -210,6 +214,14 @@ const resolvedBy = (m, ticked, catalogue, reads) => matchedBy(m, catalogue, read
 /** The fake reads a pasted list as Go does for what the contract sends: a line with a scheme is a server. */
 const pasted = (text) => /:\/\//.test(text ?? "")
 
+/** Go's rulelist.IsDeeplink: a Happ or INCY deeplink, which pins the lists it names, and its refusal. */
+const isDeeplink = (text) => /^(happ|incy):\/\//i.test(String(text).replace(/^\uFEFF/, "").trim())
+const DEEPLINK = { status: 422, kind: "validation", reason: "deeplinkNotSupported", message: "A happ:// or incy:// link pins the lists it names, so it never refreshes. Use the routing profile's JSON URL instead." }
+/** Go's listURL: why a rule list's URL can't be fetched, or null. */
+const listUrlRefusal = (url) => (url === "" ? { status: 422, kind: "validation", reason: "urlMissing", message: "A rule list needs a URL." }
+  : isDeeplink(url) ? DEEPLINK
+  : /^https:\/\/[^/]/i.test(url) ? null : { status: 422, kind: "validation", reason: "notHttps", message: "The rule list URL must be an https address." })
+
 /** Go's caps on rules and rule lists. */
 const MAX_RULES = 32
 const MAX_ENTRIES = 25_000
@@ -227,6 +239,7 @@ const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](
 /** Go's rulelist.Parse of pasted text, for what the checks type: the domains and ranges it accepts, or its refusal. */
 function parseEntries(text) {
   if (Buffer.byteLength(text) > MAX_TEXT) return { refusal: { status: 422, kind: "validation", reason: "tooLarge", message: "Too large." } }
+  if (isDeeplink(text)) return { refusal: DEEPLINK }
   if (text.includes("\0") || text.startsWith("\x28\xb5\x2f\xfd") || (text.length >= 4 && text.startsWith("SRS") && text.charCodeAt(3) >= 1 && text.charCodeAt(3) <= 5)) {
     return { refusal: { status: 422, kind: "validation", reason: "unsupportedFormat", message: "Binary rule-sets (.mrs/.srs) are not supported. Use a text or JSON rule-set." } }
   }
@@ -263,15 +276,26 @@ export const ruleList = (id, name, text = "video.example\n", rest = {}) => {
 }
 
 /** A fetched rule list as Go sends it, `entries` domains of it accepted, and its URL beside. `tags` picks of a bundle at `url`. */
-export const remoteRuleList = (id, name, { entries = 14, ipCount = 0, skipped = 0, fetch = {}, refreshEverySeconds = 21_600, paused = false, tags = null, url = `https://lists.example/${id}`, ...rest } = {}) => ({
+export const remoteRuleList = (id, name, { entries = 14, ipCount = 0, skipped = 0, fetch = {}, refreshEverySeconds = 21_600, paused = false, tags = null, bucket = null, url = `https://lists.example/${id}`, ...rest } = {}) => ({
   id, revision: 1, name, domainCount: entries, ipCount, skipped, url,
-  origin: { kind: "remote", refreshEverySeconds, paused, selection: tags && { kind: "geoTags", tags }, fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, ...fetch }, dueAt: H(-5) }, ...rest,
+  origin: { kind: "remote", refreshEverySeconds, paused, selection: bucket ? { kind: "profileBucket", bucket } : tags && { kind: "geoTags", tags }, fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, ...fetch }, dueAt: H(-5) }, ...rest,
 })
 
 const tagCount = (name, domains, ips = 0, skipped = 0) => ({ name, domains, ips, skipped })
 /** What a geosite.dat and a geoip.dat hold, by their tags in order of name, as Go's inspection gives them. */
 export const GEOSITE = { format: "geosite", tags: [tagCount("category-ads-all", 6200, 0, 12), tagCount("google", 900), tagCount("netflix", 120), tagCount("youtube", 401, 0, 4)] }
 export const GEOIP = { format: "geoip", tags: [tagCount("cn", 0, 7400), tagCount("private", 0, 14), tagCount("telegram", 0, 22)] }
+/** A Happ or INCY routing profile as Go's inspection gives it, its buckets in the order they match. */
+const bucketInfo = (bucket, { domains = 0, ips = 0, skipped = 0, missing = [] } = {}) => ({
+  bucket, action: bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct", kind: bucket.endsWith("Ip") ? "ips" : "domains", domains, ips, skipped, missing,
+})
+export const PROFILE = {
+  name: "RoscomVPN", defaultExit: "proxy", routeOrder: "block-proxy-direct", domainStrategy: "IPIfNonMatch", fingerprint: "5f2b0c3a", ignored: ["DnsHosts", "FakeDNS", "UseChunkFiles"],
+  buckets: [bucketInfo("BlockSites", { domains: 743, skipped: 12 }), bucketInfo("ProxySites", { domains: 1210, skipped: 3 }), bucketInfo("DirectSites", { domains: 50_211, skipped: 40 }),
+    bucketInfo("DirectIp", { ips: 36_912 })],
+}
+export const profileBucket = bucketInfo
+const BUCKETS = ["BlockSites", "BlockIp", "ProxySites", "ProxyIp", "DirectSites", "DirectIp"]
 /** The bundle at a URL: one a test seeds for it, or a geosite.dat or geoip.dat by its file. Any other holds one list. */
 const bundleAt = (bundles, url) => {
   if (bundles.has(url)) return bundles.get(url)
@@ -282,11 +306,13 @@ const bundleAt = (bundles, url) => {
  * selection Go wouldn't decode. */
 function admitSelection(selection) {
   if (selection === null || selection === undefined) return { selection: null }
-  if (typeof selection !== "object" || Array.isArray(selection) || Object.keys(selection).some((k) => !["kind", "tags"].includes(k))) return undefined
-  const { kind = "", tags = [] } = selection
-  if (typeof kind !== "string" || (tags !== null && !Array.isArray(tags)) || (tags ?? []).some((t) => typeof t !== "string")) return undefined
+  if (typeof selection !== "object" || Array.isArray(selection) || Object.keys(selection).some((k) => !["kind", "tags", "bucket"].includes(k))) return undefined
+  const { kind = "", tags = [], bucket = "" } = selection
+  if (typeof kind !== "string" || typeof (bucket ?? "") !== "string" || (tags !== null && !Array.isArray(tags)) || (tags ?? []).some((t) => typeof t !== "string")) return undefined
   const refuse = (message) => ({ refusal: { status: 422, kind: "validation", reason: "badSelection", message } })
-  if (kind !== "geoTags") return refuse("A rule list picks tags of a bundle, or nothing.")
+  if (kind === "profileBucket" && (tags ?? []).length === 0 && BUCKETS.includes(bucket)) return { selection: { kind: "profileBucket", bucket } }
+  if (kind === "profileBucket") return refuse("A rule list picks one bucket of a routing profile, and no tags.")
+  if (kind !== "geoTags" || (bucket ?? "") !== "") return refuse("A rule list picks tags of a bundle, a bucket of a routing profile, or nothing.")
   const keys = new Set((tags ?? []).map((t) => t.trim().toLowerCase()))
   if ([...keys].some((k) => !/^[a-z0-9_.!-]{1,64}$/.test(k))) return refuse("A tag is letters, digits and - _ . ! only.")
   if (keys.size === 0 || keys.size > 64) return refuse("A rule list picks 1 to 64 tags.")
@@ -580,6 +606,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       listFetchCounts: { domainCount: 1, ipCount: 1, skipped: 0 },
       /** Bundles of tagged lists by URL, beside the geosite.dat and geoip.dat any URL names by its file. */
       listBundles: new Map(),
+      /** Routing profiles by URL, as Go's inspection gives each. */
+      listProfiles: new Map(),
       /** How long a fetch of a rule list's URL takes, an inspection's or a write's. */
       listFetchMs: 0,
       settings: { ...SETTINGS, revision: 5 },
@@ -1311,7 +1339,16 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     }
     const fetchList = async (url) => {
       if (s.listFetchMs) await new Promise((r) => setTimeout(r, s.listFetchMs))
-      return s.listFetchAnswer ? { code: s.listFetchAnswer } : { bundle: bundleAt(s.listBundles, url) }
+      if (s.listFetchAnswer) return { code: s.listFetchAnswer }
+      const profile = s.listProfiles.get(url) ?? null
+      return { profile, bundle: profile ? null : bundleAt(s.listBundles, url) }
+    }
+    /** What a bucket of a profile holds as a list, or Go's refusal of a list of it: a tag its bundle lacks, or nothing in it. */
+    const bucketOf = (profile, bucket) => {
+      const info = profile.buckets.find((b) => b.bucket === bucket)
+      if (info?.missing.length > 0) return { refusal: { status: 422, kind: "validation", reason: "missingTag", detail: info.missing.join(", "), message: "Some picked tags aren't in the bundle." } }
+      if (!info || info.domains + info.ips === 0) return { refusal: { status: 422, kind: "validation", reason: "noUsableEntries", message: "No domains or IPv4 addresses were found." } }
+      return { counts: { domainCount: info.domains, ipCount: info.ips, skipped: info.skipped } }
     }
     if (rel === "api/rule-lists/inspect" && req.method === "POST") {
       const { value, problem: unread } = parse()
@@ -1319,13 +1356,87 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const input = goDecode({ url: "*string", listId: "*string" }, value)
       if (!input) return fail(UNFORMED)
       if ((input.url === null) === (input.listId === null)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Inspect a URL or a rule list." })
-      if (input.url !== null && !/^https:\/\/[^/]/i.test(input.url)) return fail({ status: 422, kind: "validation", reason: input.url === "" ? "urlMissing" : "notHttps", message: "The rule list URL must be an https address." })
+      const unfit = input.url === null ? null : listUrlRefusal(input.url)
+      if (unfit) return fail(unfit)
       const stored = input.listId === null ? null : s.ruleLists.get(input.listId)
       if (input.listId !== null && stored?.origin.kind !== "remote") return fail({ status: 404, kind: "validation", reason: "notRemote", message: "That rule list has no URL." })
       const fetched = await fetchList(input.url ?? stored.url)
       if (fetched.code) return listFetchRefused(fetched.code)
       const { domainCount: domains, ipCount: ips, skipped } = s.listFetchCounts
+      if (fetched.profile) return json(200, { format: "profile", profile: fetched.profile })
       return json(200, fetched.bundle ?? { format: "single", entries: { domains, ips, skipped } })
+    }
+    /* As Go's importProfile: every check of what it names before the profile is read, the read, and then the commit's own. */
+    if (rel === "api/rule-lists/import-profile" && req.method === "POST") {
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const hasSplit = value !== null && typeof value === "object" && !Array.isArray(value) && value.splitRoute !== undefined && value.splitRoute !== null
+      const input = goDecode(PROFILE_IMPORT, hasSplit ? { ...value, splitRoute: null } : value)
+      const given = hasSplit && typeof value.splitRoute === "object" && !Array.isArray(value.splitRoute) ? value.splitRoute : undefined
+      const split = !hasSplit ? null : given && goDecode(PROFILE_SPLIT, { ...given, proxyExit: null })
+      const proxyExit = given?.proxyExit ?? null
+      if (!input || split === undefined || (proxyExit !== null && !goDecode(EXIT, proxyExit))) return fail(UNFORMED)
+      const refuse = (reason, message) => fail({ status: 422, kind: "validation", reason, message })
+      const unfit = listUrlRefusal(input.url)
+      if (unfit) return fail(unfit)
+      const every = input.refreshEverySeconds || 21_600
+      if (every < MIN_REFRESH || every > MAX_REFRESH) return refuse("badRefresh", "A rule list refreshes every 15 minutes to 7 days.")
+      const asked = input.lists ?? []
+      if (asked.length === 0 || asked.length > BUCKETS.length) return refuse("badSelection", `Import 1 to ${BUCKETS.length} buckets of a routing profile.`)
+      const taken = new Set([...s.ruleLists.values()].map((l) => l.name.trim().toLowerCase()))
+      const picked = new Set()
+      for (const l of asked) {
+        const key = l.name.trim().toLowerCase()
+        if (!BUCKETS.includes(l.bucket) || picked.has(l.bucket)) return refuse("badSelection", "Each bucket of a routing profile is imported once.")
+        if (key === "") return refuse("nameMissing", "A rule list needs a name.")
+        if (taken.has(key)) return refuse("nameTaken", "That name is already in use.")
+        taken.add(key)
+        picked.add(l.bucket)
+      }
+      if (split) {
+        if (!split.name.trim()) return refuse("nameMissing", "A split route needs a name.")
+        if (proxyExit && (badExit(proxyExit, true) || proxyExit.kind === "split")) return refuse("malformed", "A split route can't use another split route.")
+      }
+      const fetched = await fetchList(input.url)
+      if (fetched.code) return listFetchRefused(fetched.code)
+      const { profile } = fetched
+      if (!profile) return refuse("selectionNotSupported", "That URL holds one list, so it has no tags to pick.")
+      const missing = asked.flatMap((l) => profile.buckets.find((b) => b.bucket === l.bucket)?.missing ?? []).toSorted()
+      if (missing.length > 0) return fail({ status: 422, kind: "validation", reason: "missingTag", detail: [...new Set(missing)].join(", "), message: "Some picked tags aren't in the bundle." })
+      const read = new Map()
+      for (const l of asked) {
+        const of = bucketOf(profile, l.bucket)
+        if (of.refusal) return fail(of.refusal)
+        read.set(l.bucket, of.counts)
+      }
+      /* In the order the profile matches them, as its inspection lists them. */
+      const order = profile.buckets.map((b) => b.bucket).filter((b) => picked.has(b))
+      const byBucket = new Map(asked.map((l) => [l.bucket, l]))
+      const action = (bucket) => profile.buckets.find((b) => b.bucket === bucket).action
+      const exitOf = (a) => (a === "block" ? { kind: "block" } : a === "direct" ? { kind: "direct" } : proxyExit)
+      const made = order.map((bucket) => ({ id: `list-${++s.cursor}`, bucket, name: byBucket.get(bucket).name.trim() }))
+      let sr = null
+      if (split) {
+        const key = split.name.trim().toLowerCase()
+        if ([...s.splitRoutes.values()].some((other) => other.name.trim().toLowerCase() === key)) return refuse("nameTaken", "That name is already in use.")
+        const proxied = profile.defaultExit === "proxy" || order.some((b) => action(b) === "proxy")
+        /* As Go's: a proxy goes through servers, so no Exit, Direct, Block or a split route is refused. */
+        if (proxied && (!proxyExit || ["direct", "block", "split"].includes(proxyExit.kind))) return refuse("malformed", "The profile proxies traffic, so the split route needs a server to proxy it through.")
+        const refusedExit = proxied ? exitRefusal(proxyExit, false) : null
+        if (refusedExit) return fail(refusedExit)
+        const id = `sr-${++s.cursor}`
+        sr = { id, revision: (s.deletedAt.get(`split/${id}`) ?? 0) + 1, name: stored(split.name), default: exitOf(profile.defaultExit),
+          rules: made.map((l) => ({ id: `rule-${++s.cursor}`, list: l.id, exit: exitOf(action(l.bucket)) })) }
+      }
+      const synced = { checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null }
+      for (const l of made) {
+        s.ruleLists.set(l.id, { ...read.get(l.bucket), id: l.id, revision: 1, name: l.name, url: input.url,
+          origin: { kind: "remote", refreshEverySeconds: every, paused: input.paused, selection: { kind: "profileBucket", bucket: l.bucket }, fetch: synced, dueAt: now() } })
+      }
+      if (sr) s.splitRoutes.set(sr.id, sr)
+      refreshUsedBy()
+      emit("ruleList")
+      return json(200, { lists: made.map((l) => listOut(s.ruleLists.get(l.id))), splitRoute: sr && splitOut(sr) })
     }
     const listRoute = rel.match(/^api\/rule-lists(?:\/([^/]+))?$/)
     if (listRoute && req.method === "PUT") {
@@ -1346,6 +1457,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const remote = origin.kind === "remote"
       const every = origin.refreshEverySeconds || 21_600
       if (remote && (every < MIN_REFRESH || every > MAX_REFRESH)) return refuse("badRefresh", "A rule list refreshes every 15 minutes to 7 days.")
+      if (remote && origin.url !== null && isDeeplink(origin.url)) return fail(DEEPLINK)
       if (remote && origin.url !== null && !/^https:\/\/[^/]/i.test(origin.url)) return refuse("notHttps", "The rule list URL must be an https address.")
       if (picked.refusal) return fail(picked.refusal)
       if (!remote && picked.selection) return refuse("selectionNotSupported", "Pasted text has no tags to pick.")
@@ -1368,9 +1480,17 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         const url = origin.url ?? existing.url
         const fetched = await fetchList(url)
         if (fetched.code) return listFetchRefused(fetched.code)
-        const { bundle } = fetched
-        if (bundle && !selection) return refuse("selectionRequired", "That URL holds many tagged lists. Pick the tags to use.")
-        if (!bundle && selection) return refuse("selectionNotSupported", "That URL holds one list, so it has no tags to pick.")
+        const { bundle, profile } = fetched
+        const bucket = selection?.kind === "profileBucket" ? selection.bucket : null
+        if ((bundle || profile) && !selection) return refuse("selectionRequired", "That URL holds many tagged lists. Pick the tags to use.")
+        if (profile && !bucket) return refuse("selectionNotSupported", "That URL holds one list, so it has no tags to pick.")
+        if (!profile && bucket) return refuse("selectionNotSupported", "That URL holds one list, so it has no tags to pick.")
+        if (!bundle && !profile && selection) return refuse("selectionNotSupported", "That URL holds one list, so it has no tags to pick.")
+        if (profile) {
+          const read = bucketOf(profile, bucket)
+          if (read.refusal) return fail(read.refusal)
+          counts = read.counts
+        }
         if (bundle) {
           const missingTags = selection.tags.filter((t) => !bundle.tags.some((b) => b.name === t))
           if (missingTags.length > 0) return fail({ status: 422, kind: "validation", reason: "missingTag", detail: missingTags.join(", "), message: "Some picked tags aren't in the bundle." })
@@ -1498,6 +1618,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         emit("group")
       },
       ruleList: (id) => s.ruleLists.get(id),
+      ruleLists: () => [...s.ruleLists.values()],
       /** Another writer changes a rule list, or deletes it with `null`. */
       changeRuleList(id, patch) {
         const current = s.ruleLists.get(id)

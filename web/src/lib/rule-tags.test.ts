@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { filterTags, keptTags, looksLikeBundle, originWords, pickedEntries, selectionOf, suggestedName, toggled, withShown } from "./rule-tags.ts"
+import { filterTags, inspectsAtOnce, keptTags, originWords, pickedEntries, selectionOf, suggestedName, toggled, withShown } from "./rule-tags.ts"
 import { MAX_SELECTED_TAGS, RuleListInput, RuleListInspection, RuleListView, type RuleListBundle } from "./schema.ts"
 import { refusalWords, REFUSAL_WORDS } from "./troubles.ts"
 
@@ -8,13 +8,14 @@ const tag = (name: string, domains = 0, ips = 0, skipped = 0) => ({ name, domain
 const SITE: RuleListBundle = { format: "geosite", tags: [tag("google", 900), tag("netflix", 120, 0, 3), tag("youtube", 401)] }
 const many = (n: number) => Array.from({ length: n }, (_, i) => tag(`t${String(i).padStart(3, "0")}`, 1))
 
-describe("a bundle's URL", () => {
-  test("is known by its .dat file, whatever its query or casing, and nothing else is", () => {
-    assert.equal(looksLikeBundle("https://cdn.example/v2fly/geosite.dat"), true)
-    assert.equal(looksLikeBundle("https://cdn.example/GEOIP.DAT?token=x"), true)
-    assert.equal(looksLikeBundle("https://cdn.example/list.txt"), false)
-    assert.equal(looksLikeBundle("https://cdn.example/a?file=geosite.dat"), false, "a query naming a .dat is no bundle's file")
-    assert.equal(looksLikeBundle("geosite.dat"), false, "no URL")
+describe("a URL read at once", () => {
+  test("is known by its .dat or .json file, whatever its query or casing, and nothing else is", () => {
+    assert.equal(inspectsAtOnce("https://cdn.example/v2fly/geosite.dat"), true)
+    assert.equal(inspectsAtOnce("https://cdn.example/GEOIP.DAT?token=x"), true)
+    assert.equal(inspectsAtOnce("https://lists.example/RoscomVPN.JSON?t=1"), true, "a routing profile's file")
+    assert.equal(inspectsAtOnce("https://cdn.example/list.txt"), false)
+    assert.equal(inspectsAtOnce("https://cdn.example/a?file=geosite.dat"), false, "a query naming a .dat is no bundle's file")
+    assert.equal(inspectsAtOnce("geosite.dat"), false, "no URL")
   })
 })
 
@@ -36,6 +37,8 @@ describe("picking tags", () => {
     assert.deepEqual(keptTags(picked, { format: "geosite", tags: [tag("netflix", 120)] }), ["netflix"])
     assert.deepEqual(keptTags(["youtube"], { format: "geosite", tags: [tag("YouTube", 1)] }), ["youtube"], "by the tag's key")
     assert.deepEqual(keptTags(picked, { format: "single", entries: { domains: 3, ips: 0, skipped: 0 } }), [])
+    const profile = { name: "R", defaultExit: "direct", routeOrder: "block-proxy-direct", domainStrategy: "", fingerprint: "f", ignored: [], buckets: [] } as const
+    assert.deepEqual(keptTags(picked, { format: "profile", profile: { ...profile, ignored: [], buckets: [] } }), [], "a profile has buckets, no tags")
   })
   test("filters by any part of the name in any casing", () => {
     assert.deepEqual(filterTags(SITE.tags, " TUB ").map((t) => t.name), ["youtube"])
@@ -57,6 +60,9 @@ describe("picking tags", () => {
 describe("a list's origin under its name", () => {
   const remote = (tags: string[] | null) => ({ kind: "remote" as const, refreshEverySeconds: 3600, paused: false, selection: tags && { kind: "geoTags" as const, tags },
     fetch: { checkedAt: null, updatedAt: null, failures: 0, failureCode: null }, dueAt: "2026-11-04T12:00:00Z" })
+  test("names a profile's bucket by its words", () => {
+    assert.deepEqual(originWords({ ...remote(null), selection: { kind: "profileBucket", bucket: "ProxySites" } }), { words: "Remote · Proxy sites", title: null })
+  })
   test("names its tags while they fit, counts them past that, and gives every one in its title", () => {
     assert.deepEqual(originWords({ kind: "manual" }), { words: "Manual", title: null })
     assert.deepEqual(originWords(remote(null)), { words: "Remote", title: null })

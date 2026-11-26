@@ -314,7 +314,7 @@ func TestARemoteRuleListOverHTTP(t *testing.T) {
 func remoteRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t, t.TempDir())
-	r.c.listJobs = make(chan rulelist.Request, fetchCapacity)
+	r.c.listJobs = make(chan listJob, fetchCapacity)
 	r.wanReads(domain.WANUp)
 	r.putList("remote", RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/a"), RefreshEvery: time.Hour}})
 	return r
@@ -326,7 +326,10 @@ func (r *rig) fetched() (rulelist.Request, bool) {
 	r.settle()
 	select {
 	case job := <-r.c.listJobs:
-		return job, true
+		if job.list == nil {
+			r.t.Fatalf("a profile's fetch where a list's was due: %+v", job.profile.Members)
+		}
+		return *job.list, true
 	default:
 		return rulelist.Request{}, false
 	}
@@ -378,7 +381,7 @@ func TestARemoteListsFetches(t *testing.T) {
 	if back := r.c.state.lists["remote"]; back.Snapshot.Digest != list.Snapshot.Digest || back.Snapshot.Skipped != 2 || back.Fetch.Failures != 1 {
 		t.Errorf("a restart read back %+v", back)
 	}
-	r.c.listJobs = make(chan rulelist.Request, fetchCapacity)
+	r.c.listJobs = make(chan listJob, fetchCapacity)
 	r.clock = r.clock.Add(5 * time.Minute)
 	r.wanReads(domain.WANUp)
 	if _, retried := r.fetched(); !retried {
@@ -410,7 +413,7 @@ func TestAListsFetchThatSaysNothing(t *testing.T) {
 	r.putList("remote", RuleListInput{Name: "Renamed", Remote: &RuleListRemoteInput{RefreshEvery: time.Hour}})
 	snapshot, _ := rulelist.Parse("remote.example", false)
 	late := rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{CheckedAt: r.clock, UpdatedAt: r.clock}}
-	if err := r.c.applyListRefresh(context.Background(), late); err != nil {
+	if err := r.c.applyListRefreshes(context.Background(), []rulelist.Refresh{late}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.c.state.lists["remote"].Snapshot.Empty() {
@@ -424,7 +427,7 @@ func TestAListsFetchThatSaysNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	late.Basis = job.Basis
-	if err := r.c.applyListRefresh(context.Background(), late); err != nil {
+	if err := r.c.applyListRefreshes(context.Background(), []rulelist.Refresh{late}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.c.state.lists) != 0 {
@@ -816,7 +819,7 @@ func TestTheListsShareTheirRoom(t *testing.T) {
 		t.Errorf("a restart read back %+v", back.Fetch)
 	}
 	// Room a smaller list leaves is room another may take.
-	r.c.listJobs = make(chan rulelist.Request, fetchCapacity)
+	r.c.listJobs = make(chan listJob, fetchCapacity)
 	r.applyList(rulelist.Refresh{Outcome: catalogue.Updated, Snapshot: manyNames(10, 0), Next: domain.RuleListFetchState{ETag: `"o3"`, CheckedAt: r.clock, UpdatedAt: r.clock}}, "other")
 	if _, err := r.c.accept(ctx, cases["a paste that grows"]); err != nil {
 		t.Errorf("a paste once there is room: %v", err)

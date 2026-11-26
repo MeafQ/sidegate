@@ -116,6 +116,10 @@ func TestAFailedFetchKeepsTheLastValidatorsAndSaysWhy(t *testing.T) {
 			w.Header().Set("Content-Encoding", "br")
 			w.Write([]byte("x"))
 		}, catalogue.FailBadEncoding},
+		{"a corrupt DEFLATE block", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Write(append(gz("example.com\n")[:10:10], 0x07, 0, 0, 0, 0, 0, 0, 0, 0))
+		}, catalogue.FailBadEncoding},
 		{"a redirect to plain HTTP", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "http://example.com/list", http.StatusFound)
 		}, catalogue.FailRedirectRefused},
@@ -400,7 +404,7 @@ func TestACompiledRuleSetWaitsForTheGateBeforeItsBody(t *testing.T) {
 		f.heavy <- struct{}{} // Another decoding holds the gate.
 		done := make(chan error, 1)
 		go func() {
-			_, err := f.single(context.Background(), r)
+			_, _, err := f.single(context.Background(), r)
 			done <- err
 		}()
 		select {
@@ -419,7 +423,7 @@ func TestACompiledRuleSetWaitsForTheGateBeforeItsBody(t *testing.T) {
 	}
 	f.heavy <- struct{}{}
 	defer func() { <-f.heavy }()
-	if got, err := f.single(context.Background(), bufio.NewReader(strings.NewReader("example.com\n"))); err != nil || len(got.Domains) != 1 {
+	if got, _, err := f.single(context.Background(), bufio.NewReader(strings.NewReader("example.com\n"))); err != nil || len(got.Domains) != 1 {
 		t.Errorf("a text list beside a decoding: %+v, %v", got, err)
 	}
 }

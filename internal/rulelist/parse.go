@@ -3,6 +3,7 @@
 package rulelist
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,6 +32,9 @@ var (
 	ErrTooManyEntries = errors.New("Too many entries")
 	ErrNoEntries      = errors.New("No domains or IPs")
 	ErrBinaryFormat   = errors.New("Unsupported binary rule-set")
+	// ErrAmbiguousJSON is a JSON object that is both a sing-box rule-set and a routing profile, which
+	// no reader takes, so a paste and a fetch of it never read it as different things.
+	ErrAmbiguousJSON = errors.New("That JSON is both a sing-box rule-set and a routing profile")
 )
 
 // Fault is why a line is no entry.
@@ -67,8 +71,8 @@ type Parsed = domain.RuleListSnapshot
 // Parse reads a list from plain text, Clash/Mihomo YAML, Surge/Shadowrocket, AdGuard, hosts, or a
 // sing-box JSON rule-set, and a remote list from a compiled sing-box .srs or Mihomo .mrs too. Strict
 // refuses the first line or rule that is no entry, as pasted text is read, and any binary; otherwise
-// unsupported lines and rules are skipped and counted, as a remote list is. Other binaries (.dat) and
-// empty lists are always refused.
+// unsupported lines and rules are skipped and counted, as a remote list is. Other binaries (.dat),
+// Happ and INCY deeplinks, and empty lists are always refused.
 func Parse(text string, strict bool) (Parsed, error) {
 	return parse(context.Background(), text, strict)
 }
@@ -82,6 +86,9 @@ func parse(ctx context.Context, text string, strict bool) (Parsed, error) {
 	if len(text) > limit {
 		return Parsed{}, ErrTooLarge
 	}
+	if IsDeeplink(text) {
+		return Parsed{}, ErrDeeplinkNotSupported
+	}
 	if isBinary(text) {
 		if strict {
 			return Parsed{}, ErrBinaryFormat
@@ -90,6 +97,9 @@ func parse(ctx context.Context, text string, strict bool) (Parsed, error) {
 	}
 	body := strings.TrimPrefix(text, "\xef\xbb\xbf")
 	if strings.HasPrefix(strings.TrimSpace(body), "{") {
+		if shape, ok := shapeOf(body); ok && shape.ruleSet && shape.profile {
+			return Parsed{}, ErrAmbiguousJSON
+		}
 		return parseJSON(body, strict)
 	}
 	return parseLines(body, strict)
@@ -125,6 +135,48 @@ func (s *stringList) UnmarshalJSON(data []byte) error {
 	*s = many
 	return nil
 }
+
+// jsonShape is what a JSON object's top-level fields say it is: a sing-box rule-set, which holds
+// "rules" as an array, or a routing profile, which holds a bucket as one. Field names match whatever
+// their case, as both readers match them.
+type jsonShape struct{ ruleSet, profile bool }
+
+// jsonValue is one top-level field's value, scanned and never kept: whether it is an array.
+type jsonValue struct{ array bool }
+
+func (v *jsonValue) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimLeft(b, " \t\r\n")
+	v.array = len(b) > 0 && b[0] == '['
+	return nil
+}
+
+// shapeOf is the one test of which JSON format body is, which Parse and ParseProfile share. It scans
+// the object once and holds only its top-level field names, so a body of any size is told apart before
+// any of its values is decoded. ok is false when body is no JSON object.
+func shapeOf(body string) (shape jsonShape, ok bool) {
+	var fields map[string]jsonValue
+	if json.Unmarshal([]byte(body), &fields) != nil || fields == nil {
+		return jsonShape{}, false
+	}
+	for key, value := range fields {
+		if !value.array {
+			continue
+		}
+		lower := strings.ToLower(key)
+		shape.ruleSet = shape.ruleSet || lower == "rules"
+		shape.profile = shape.profile || bucketField[lower]
+	}
+	return shape, true
+}
+
+// bucketField names, lower case, every bucket field of a routing profile.
+var bucketField = func() map[string]bool {
+	m := map[string]bool{}
+	for _, b := range domain.ProfileBuckets {
+		m[strings.ToLower(string(b))] = true
+	}
+	return m
+}()
 
 type singBoxRuleSet struct {
 	Version int                          `json:"version"`

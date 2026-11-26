@@ -19,7 +19,7 @@ import { counted, countryName } from "@/lib/format"
 import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, noServers, UNRATED } from "@/lib/troubles"
-import type { BuiltInExitView, Exit, GroupView, LeafExit, RuleListView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
+import { isServerExit, type BuiltInExitView, type Exit, type GroupView, type LeafExit, type RuleListView, type ServerExit, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
 import { exitServers, exitWords, listName, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -372,8 +372,8 @@ function SplitOption({ splitRoute, chosen, troubled, groups, sources, servers, r
 
 /** What the Exit menu lists, for as long as it is on screen: a closed menu works out none of it, and one fading out keeps it. Its
  * reads are the menu's, so opening it reads nothing again. */
-function ExitOptions({ value, exclude, pick, close, groups, servers, sources, builtIns, splitRoutes, ruleLists, slots, allowSplit, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "exclude" | "groups" | "servers" | "sources" | "builtIns" | "list"> & {
-  splitRoutes: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; slots: readonly SlotView[]; allowSplit: boolean
+function ExitOptions({ value, exclude, pick, close, groups, servers, sources, builtIns, splitRoutes, ruleLists, slots, allowSplit, serverOnly, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "exclude" | "groups" | "servers" | "sources" | "builtIns" | "list"> & {
+  splitRoutes: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; slots: readonly SlotView[]; allowSplit: boolean; serverOnly: boolean
   pick: (exit: Exit) => void; close: () => void; search: string; cards: OptionCards; exits: Pick<ReturnType<typeof useStandings>, "rows" | "standings">; now: number
 }) {
   const { held, setHighlighted } = cards
@@ -397,7 +397,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   const drawn = capped ? matching.slice(0, MOST_SERVERS) : matching
   return (
     <>
-      <CommandGroup>
+      {!serverOnly && <CommandGroup>
         <CommandItem className={NO_TRAILING_CHECK} value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })}>
           <Lead chosen={value?.kind === "direct"}><GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
           <span className="flex-1">Direct</span>
@@ -406,7 +406,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
           <Lead chosen={value?.kind === "block"}><BanIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
           <span className="flex-1">Block</span>
         </CommandItem>
-      </CommandGroup>
+      </CommandGroup>}
       {splitRows.length > 0 && (
         <CommandGroup heading="Split routes">
           {splitRows.map((sr) => (
@@ -497,14 +497,16 @@ type ExitMenuProps = {
   className?: string
 } & (
   /** A slot's menu, which picks a split route too. */
-  | { allowSplit: true; onChange: (exit: Exit) => void }
+  | { allowSplit: true; serverOnly?: false; onChange: (exit: Exit) => void }
   /** A split route's rule or default, never another split route. */
-  | { allowSplit?: false; onChange: (exit: LeafExit) => void }
+  | { allowSplit?: false; serverOnly?: false; onChange: (exit: LeafExit) => void }
+  /** A proxy's Exit: through servers alone, never Direct, Block or a split route. */
+  | { allowSplit?: false; serverOnly: true; onChange: (exit: ServerExit) => void }
 )
 
-/** Assigns an Exit: a split route (on slots), a group, a source, All servers, one server, Direct or Block. */
+/** Assigns an Exit: a split route (on slots), a group, a source, All servers, one server, Direct or Block, which a proxy's menu leaves out. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, list, label, placeholder = "Select exit", exclude, invalid = false, busy = false, pending = false, align, factSide, className } = props
+  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, serverOnly = false, list, label, placeholder = "Select exit", exclude, invalid = false, busy = false, pending = false, align, factSide, className } = props
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const failed = failureOf(list)
@@ -522,6 +524,7 @@ export function ExitMenu(props: ExitMenuProps) {
     setSearch("")
     if (value !== null && sameExit(exit, value)) return
     if (props.allowSplit) props.onChange(exit)
+    else if (props.serverOnly) { if (isServerExit(exit)) props.onChange(exit) }
     else if (exit.kind !== "split") props.onChange(exit)
   }
   return (
@@ -543,7 +546,7 @@ export function ExitMenu(props: ExitMenuProps) {
       </PopoverTrigger>
       <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }} align={align} factSide={factSide}>
         {list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
-        <ExitOptions value={value} exclude={exclude} pick={pick} close={() => toggle(false)} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} list={list} search={search} cards={cards} exits={exits} now={now} />
+        <ExitOptions value={value} exclude={exclude} pick={pick} close={() => toggle(false)} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
       </MenuFrame>
     </Popover>
   )

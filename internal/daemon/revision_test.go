@@ -124,6 +124,11 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a rule list edited", command: func() Command {
 			return PutRuleList{ID: "pasted", Expected: 1, Input: pastedList(t, "Pasted", "b.example")}
 		}},
+		{name: "a profile imported", command: func() Command {
+			lists := importedLists(t, map[domain.ProfileBucket]string{domain.BlockSites: "ads.example", domain.DirectIP: "5.5.5.0/24"}, domain.BlockSites, domain.DirectIP)
+			return ImportProfile{URL: domain.NewSecret(profileURL), RefreshEvery: time.Hour, Lists: lists,
+				SplitRoute: &ImportedSplitRoute{ID: "sr-profile", Name: "Profile split", DefaultExit: domain.ActionDirect}}
+		}},
 		{name: "a rule list deleted", command: func() Command { return DeleteRuleList{ID: "fetched"} }},
 		{name: "a slot deleted", command: func() Command { return DeleteSlot{ID: "lab", Expected: slot("lab").Slot.Version} }},
 		{name: "a split route deleted", command: func() Command { return DeleteSplitRoute{ID: "sr-lab", Expected: 2} }},

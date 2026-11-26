@@ -279,6 +279,7 @@ contract("every route that reads a body answers one of another form as Go does",
     ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/split-routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
     ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", `api/groups/${AURORA}/ticked/l-ams`], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
     ["POST", "api/sources/aurora/refresh"], ["PUT", "api/rule-lists", create], ["PUT", "api/rule-lists/new", create], ["POST", "api/rule-lists/inspect"],
+    ["POST", "api/rule-lists/import-profile"],
   ]
   const bodies = [null, {}, [], 5, "x", true, { name: null }, { name: "x", exit: null }, { name: "x", origin: null }, { name: "x", origin: { kind: "manual" } }, { name: "x", origin: { kind: "other" } }, { members: null }, { ticked: null }]
   for (const [method, path, headers = {}] of routes) {
@@ -461,6 +462,45 @@ contract("an inspection reads a URL or a stored list's, and refuses one it can't
   assert.equal(await reason(inspect({ listId: "stream" }), 404), "notRemote", "a pasted list has no URL")
   assert.equal(await reason(inspect({ listId: "gone" }), 404), "notRemote", "nor does a list there is none of")
   await step(inspect({ url: "https://lists.example/a" }, { csrf: null }), { status: 403, kind: "csrf" })
+})
+
+contract("a routing profile's import refuses what it names before reading the profile, and a URL that holds none after, as a keyed write", async (step) => {
+  const BODY = { url: "https://lists.example/roscom", refreshEverySeconds: 86_400, paused: false, lists: [{ name: "R · Block sites", bucket: "BlockSites" }, { name: "R · Proxy sites", bucket: "ProxySites" }], splitRoute: null }
+  const send = (key, patch = {}, extra = {}) => ({ method: "POST", path: "api/rule-lists/import-profile", key, body: { ...BODY, ...patch }, ...extra })
+  const reason = async (request, status = 422) => {
+    const answer = await step(request, { status, kind: "validation" })
+    return answer.real.json.reason
+  }
+  await step(send("p-extra", { extra: 1 }), { status: 400, kind: "validation" })
+  await step(send("p-list-extra", { lists: [{ name: "R", bucket: "BlockSites", tags: [] }] }), { status: 400, kind: "validation" })
+  await step(send("p-split-extra", { splitRoute: { name: "R", proxyExit: null, default: null } }), { status: 400, kind: "validation" })
+  await step(send("p-exit-type", { splitRoute: { name: "R", proxyExit: "all" } }), { status: 400, kind: "validation" })
+  assert.equal(await reason(send("p-url", { url: "" })), "urlMissing")
+  for (const url of ["happ://routing/onadd/eyJOYW1lIjoiUiJ9", "INCY://routing/add/x"]) assert.equal(await reason(send(`p-${url}`, { url })), "deeplinkNotSupported", url)
+  assert.equal(await reason(send("p-http", { url: "http://lists.example/roscom.json" })), "notHttps")
+  assert.equal(await reason(send("p-fast", { refreshEverySeconds: 60 })), "badRefresh")
+  for (const [key, lists] of [["p-none", []], ["p-null", null], ["p-seven", Array.from({ length: 7 }, (_, i) => ({ name: `R${i}`, bucket: "BlockSites" }))],
+    ["p-bucket", [{ name: "R", bucket: "Nope" }]], ["p-twice", [{ name: "R1", bucket: "BlockIp" }, { name: "R2", bucket: "BlockIp" }]]]) {
+    assert.equal(await reason(send(key, { lists })), "badSelection", key)
+  }
+  assert.equal(await reason(send("p-unnamed", { lists: [{ name: "  ", bucket: "BlockSites" }] })), "nameMissing")
+  assert.equal(await reason(send("p-same", { lists: [{ name: "R", bucket: "BlockSites" }, { name: " r ", bucket: "DirectIp" }] })), "nameTaken", "two of its own lists share a name")
+  await step(makeList("stream", "p-list"), { status: 200, schema: RuleListView })
+  assert.equal(await reason(send("p-taken", { lists: [{ name: " STREAMING ", bucket: "BlockSites" }] })), "nameTaken", "a stored list holds the name")
+  assert.equal(await reason(send("p-split-unnamed", { splitRoute: { name: " ", proxyExit: null } })), "nameMissing")
+  assert.equal(await reason(send("p-split-nested", { splitRoute: { name: "R", proxyExit: { kind: "split", split: "home" } } })), "malformed")
+  assert.equal(await reason(send("p-split-arm", { splitRoute: { name: "R", proxyExit: { kind: "all", group: AURORA } } })), "malformed")
+  /* Direct or Block reads as an Exit, so it is the commit's to refuse, once the profile is read and found to proxy. */
+  for (const kind of ["direct", "block"]) assert.equal(await reason(send(`p-split-${kind}`, { splitRoute: { name: "R", proxyExit: { kind } } })), "selectionNotSupported", kind)
+  const plain = await step(send("p-plain", { splitRoute: { name: "R", proxyExit: { kind: "all" } } }), { status: 422, kind: "validation" })
+  assert.equal(plain.real.json.reason, "selectionNotSupported", "a URL that holds no profile is refused once it is read")
+  const again = await step(send("p-plain", { splitRoute: { name: "R", proxyExit: { kind: "all" } } }), { status: 422, kind: "validation" })
+  assert.deepEqual(again.real.json, plain.real.json, "a refusal replays under its key")
+  assert.equal(await reason(send("p-plain", { lists: [{ name: "Other", bucket: "DirectIp" }] })), "keyReused")
+  await step(send("p-csrf", {}, { csrf: null }), { status: 403, kind: "csrf" })
+  await step({ method: "POST", path: "api/rule-lists/import-profile", body: BODY }, { status: 400, kind: "validation" })
+  const state = await step({ path: "api/state" }, { status: 200, schema: View })
+  for (const [who, { json }] of Object.entries(state)) assert.deepEqual(json.ruleLists.map((l) => l.id), ["stream"], `${who}: no refusal made a list`)
 })
 
 contract("split routes: reusable entity with rules, shared across slots, no nesting, and what they use can't go", async (step) => {

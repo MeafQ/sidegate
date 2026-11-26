@@ -1,0 +1,55 @@
+{
+  "format": "profile",
+  "profile": {
+    "name": "RoscomVPN",
+    "defaultExit": "proxy",
+    "routeOrder": "block-proxy-direct",
+    "domainStrategy": "IPIfNonMatch",
+    "fingerprint": "5f2b0c3a9d6e4f1b8a7c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a",
+    "ignored": [
+      "DnsHosts",
+      "FakeDNS",
+      "UseChunkFiles"
+    ],
+    "buckets": [
+      {
+        "bucket": "BlockSites",
+        "action": "block",
+        "kind": "domains",
+        "domains": 743,
+        "ips": 0,
+        "skipped": 12,
+        "missing": []
+      },
+      {
+        "bucket": "ProxySites",
+        "action": "proxy",
+        "kind": "domains",
+        "domains": 1210,
+        "ips": 0,
+        "skipped": 3,
+        "missing": [
+          "geosite:twitch-ads"
+        ]
+      },
+      {
+        "bucket": "DirectSites",
+        "action": "direct",
+        "kind": "domains",
+        "domains": 50211,
+        "ips": 0,
+        "skipped": 40,
+        "missing": []
+      },
+      {
+        "bucket": "DirectIp",
+        "action": "direct",
+        "kind": "ips",
+        "domains": 0,
+        "ips": 9012,
+        "skipped": 18,
+        "missing": []
+      }
+    ]
+  }
+}

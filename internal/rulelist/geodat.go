@@ -261,6 +261,80 @@ func ParseGeoDat(ctx context.Context, r io.Reader, pick []string) (Parsed, error
 	return c.finish()
 }
 
+// collectGeoDat reads, in one pass through a bundle of format want, the tags each list picks of it into
+// that list's collector, and names the picked tags the bundle lacks. A tag two lists pick is read once
+// into both. A bundle of the other format is ErrBinaryFormat.
+func collectGeoDat[K comparable](ctx context.Context, r io.Reader, want Format, picks map[K][]string, into map[K]*collector) ([]string, error) {
+	takers := map[string][]K{}
+	for list, tags := range picks {
+		for _, tag := range tags {
+			takers[TagKey(tag)] = append(takers[TagKey(tag)], list)
+		}
+	}
+	found := map[string]bool{}
+	format, err := walkGeoDat(ctx, r, func(name string) geoVisitor {
+		lists := takers[name]
+		if len(lists) == 0 {
+			return skipTag{}
+		}
+		found[name] = true
+		each := make(fanout, len(lists))
+		for i, list := range lists {
+			each[i] = &tagCollector{c: into[list], prefixes: map[netip.Prefix]bool{}}
+		}
+		if len(each) == 1 {
+			return each[0]
+		}
+		return each
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case format != "" && format != want:
+		return nil, ErrBinaryFormat
+	}
+	var missing []string
+	for name := range takers {
+		if !found[name] {
+			missing = append(missing, name)
+		}
+	}
+	slices.Sort(missing)
+	return missing, nil
+}
+
+// fanout hands one tagged list's items to each list that picks it.
+type fanout []geoVisitor
+
+func (f fanout) wants() bool { return true }
+
+func (f fanout) site(kind uint64, value string) error {
+	for _, v := range f {
+		if err := v.site(kind, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f fanout) ip(addr []byte, bits uint64, ok bool) error {
+	for _, v := range f {
+		if err := v.ip(addr, bits, ok); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f fanout) end(inverse bool) error {
+	for _, v := range f {
+		if err := v.end(inverse); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // geoVisitor takes one tagged list's items as they are read. inverse comes last, since a GeoIP holds
 // it after its ranges.
 type geoVisitor interface {

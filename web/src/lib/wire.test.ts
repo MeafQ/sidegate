@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListInspection, RuleListText, RuleListView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ProfileImport, ProfileImportInput, ReplacedEvent, RuleListInput, RuleListInspection, RuleListText, RuleListView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
   SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
@@ -16,7 +16,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "enums.json").map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListInspection, RuleListText, RuleListView, ServerPage, Session, SettingsView,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ProfileImport, ProfileImportInput, ReplacedEvent, RuleListInput, RuleListInspection, RuleListText, RuleListView, ServerPage, Session, SettingsView,
   SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
@@ -87,7 +87,10 @@ test("every union arm has a sample", () => {
   arms(within("GroupView."), "kind", ["slot", "split"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
   arms(within("RuleListView."), "kind", ["remote", "manual"])
-  arms(within("RuleListInput."), "kind", ["remote", "manual"])
+  arms(within("RuleListInput."), "kind", ["remote", "manual", "profileBucket"])
+  arms(within("RuleListView."), "kind", ["geoTags", "profileBucket"])
+  arms(within("RuleListInspection."), "format", ["single", "geosite", "geoip", "profile"])
+  arms(within("RuleListInspection."), "action", ["block", "proxy", "direct"])
   arms(within("SwitchEvent."), "kind", ["up", "down", "slot", "group", "source", "builtin", "rule"])
   const unread = read("SourceView.unread.json") as { feed: unknown }
   assert.equal(unread.feed, null, "a source before its first parse has no feed")
@@ -119,7 +122,7 @@ test("every code Go sends has words of its own, and the page has none for a code
 test("every reason the daemon refuses for has the page's words, and the page has none for a reason it doesn't give", () => {
   const enums = read("enums.json") as Record<string, string[]>
   assert.deepEqual(Object.keys(REFUSAL_WORDS).toSorted(), enums.RefusalReason, "the page's refusal words and Go's reasons differ")
-  for (const [reason, words] of Object.entries(REFUSAL_WORDS)) assert.ok(words.split(" ").length <= 6 || reason === "notHttps", `${reason}: "${words}" is more than a few words`)
+  for (const [reason, words] of Object.entries(REFUSAL_WORDS)) assert.ok(words.split(" ").length <= 6 || ["notHttps", "deeplinkNotSupported"].includes(reason), `${reason}: "${words}" is more than a few words`)
   assert.equal(REFUSAL_WORDS.sourceEmpty, "No servers", "a source with no servers reads as its trouble does")
   assert.equal(refusalWords({ reason: "badPattern", detail: "missing closing ]", message: "Include pattern: …" }), "Missing closing ]", "a refused pattern says Go's cause")
   assert.equal(refusalWords({ reason: "badRuleEntry", detail: "Private IP range on line 2", message: "…" }), "Private IP range on line 2", "a refused entry says its line, as Go gives it")

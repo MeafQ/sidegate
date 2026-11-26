@@ -4,8 +4,8 @@ import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import type { OwnerExit } from "@/lib/slots"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListInspection, RuleListView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
-  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type RuleListId, type RuleListInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
+  ChangeEvent, GroupPreview, GroupView, ProbeResult, ProfileImport, RuleListInspection, RuleListView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
+  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type ProfileImportInput, type RuleListId, type RuleListInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -367,6 +367,9 @@ export const actions = {
   ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView, endMs: LIST_FETCH_MS }),
   /** One opening of Add rule list, on a control of its own as Add source's is. */
   addRuleList: (opening: string): Action<RuleListInput, RuleListView> => ({ control: control(`add-rule-list:${opening}`), method: "PUT", path: "api/rule-lists", creates: RULE_LISTS, body: whole, settles: "state", answer: RuleListView, endMs: LIST_FETCH_MS }),
+  /** One opening's import of a routing profile's picked buckets, as lists and, with a split route, its rules too, in one write. The daemon
+   * reads the profile and its bundles before it lands, so it waits LIST_FETCH_MS for an answer, and it makes every id itself. */
+  importProfile: (opening: string): Action<ProfileImportInput, ProfileImport> => ({ control: control(`import-profile:${opening}`), method: "POST", path: "api/rule-lists/import-profile", body: whole, settles: "state", answer: ProfileImport, endMs: LIST_FETCH_MS }),
   deleteRuleList: (id: RuleListId): Action<void, unknown, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-lists/${id}`, body: none, settles: "state", answer: accepted }),
   refreshRuleList: (id: RuleListId): Action<void, unknown> => ({ control: control(`refresh-rule-list:${id}`), method: "POST", path: `api/rule-lists/${id}/refresh`, body: none, settles: "state", answer: accepted }),
   tick: (group: GroupId, server: LineageId): Action<{ ticked: boolean }, GroupView> => ({

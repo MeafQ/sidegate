@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"cmp"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
@@ -224,6 +225,8 @@ const (
 	FailSelectionNotSupported FailureCode = "selection_not_supported"
 	FailMissingTag            FailureCode = "missing_tag"
 	FailBudgetExceeded        FailureCode = "budget_exceeded"
+	// A Happ or INCY deeplink, whose lists are pinned, where a routing profile's URL belongs.
+	FailDeeplinkNotSupported FailureCode = "deeplink_not_supported"
 )
 
 // HTTPFailure is the code for an answer with a status other than 200 or 304.
@@ -390,12 +393,14 @@ func OpenBody(resp *http.Response, compressed, decoded int64) (io.Reader, Failur
 	return &capReader{r: r, left: decoded}, ""
 }
 
-// BodyFailure is the code for a read of an OpenBody stream that failed.
+// BodyFailure is the code for a read of an OpenBody stream that failed. A gzip stream that its bytes
+// themselves break is the host's bad encoding, never the network's.
 func BodyFailure(err error) FailureCode {
 	switch {
 	case errors.Is(err, ErrTooLarge):
 		return FailTooLarge
-	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.Is(err, io.ErrUnexpectedEOF),
+		errors.As(err, new(flate.CorruptInputError)):
 		return FailBadEncoding
 	}
 	return TransportFailure(err)

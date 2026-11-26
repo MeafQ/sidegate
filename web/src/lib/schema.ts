@@ -30,14 +30,21 @@ const Time = z.iso.datetime({ offset: true })
 const Seconds = z.number().nonnegative()
 const Count = z.number().int().nonnegative()
 
-/** An Exit a split route's rule or default takes: anything but another split route. */
-const LEAF_EXITS = [
+/** An Exit through servers: a proxy's, never Direct, Block or a split route. */
+const SERVER_EXITS = [
   z.strictObject({ kind: z.literal("server"), server: LineageId }),
   z.strictObject({ kind: z.literal("group"), group: GroupId }),
   /** A whole subscription: the servers that pass its filter, failing over with its priority. */
   z.strictObject({ kind: z.literal("source"), source: SourceId }),
   /** All servers: every present server any source lists, failing over as a group's do. */
   z.strictObject({ kind: z.literal("all") }),
+] as const
+export const ServerExit = z.discriminatedUnion("kind", SERVER_EXITS)
+export type ServerExit = z.infer<typeof ServerExit>
+
+/** An Exit a split route's rule or default takes: anything but another split route. */
+const LEAF_EXITS = [
+  ...SERVER_EXITS,
   z.strictObject({ kind: z.literal("direct") }),
   z.strictObject({ kind: z.literal("block") }),
 ] as const
@@ -47,6 +54,9 @@ export type LeafExit = z.infer<typeof LeafExit>
 /** A slot's Exit: a leaf, or a named, reusable split-routing policy, never nested inside another split route. */
 export const Exit = z.discriminatedUnion("kind", [...LEAF_EXITS, z.strictObject({ kind: z.literal("split"), split: SplitRouteId })])
 export type Exit = z.infer<typeof Exit>
+
+/** Whether `exit` goes through servers. */
+export const isServerExit = (exit: Exit): exit is ServerExit => exit.kind !== "direct" && exit.kind !== "block" && exit.kind !== "split"
 
 /** One rule of a split route as sent. The daemon names a rule sent with no id, and an id outlives its rule's edits and moves. */
 export const SlotRuleInput = z.strictObject({ id: RuleId.optional(), list: RuleListId, exit: LeafExit })
@@ -259,7 +269,7 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
   "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
-  "selection_required", "selection_not_supported", "missing_tag", "budget_exceeded",
+  "selection_required", "selection_not_supported", "missing_tag", "budget_exceeded", "deeplink_not_supported",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
@@ -354,9 +364,19 @@ export type SourceView = z.infer<typeof SourceView>
 /** The most tags one rule list picks of a bundle, internal/domain's MaxSelectedTags. */
 export const MAX_SELECTED_TAGS = 64
 
-/** What a remote list picks of a URL that holds a bundle of tagged lists, a geosite.dat or geoip.dat: the union of its tags, each
- * in lower case, sorted and once each. Null for a URL that holds one list. */
-export const RuleListSelection = z.strictObject({ kind: z.literal("geoTags"), tags: z.array(z.string().min(1)).min(1).max(MAX_SELECTED_TAGS) }).nullable()
+/** A Happ or INCY routing profile's six lists, by the field that holds each, internal/domain's ProfileBuckets. */
+export const ProfileBucket = z.enum(["BlockSites", "BlockIp", "ProxySites", "ProxyIp", "DirectSites", "DirectIp"])
+export type ProfileBucket = z.infer<typeof ProfileBucket>
+/** What a profile does with what a bucket matches, and with what none does. */
+export const ProfileAction = z.enum(["block", "proxy", "direct"])
+export type ProfileAction = z.infer<typeof ProfileAction>
+
+/** What a remote list picks of a URL that holds many lists: the union of tags of a geosite.dat or geoip.dat, each in lower case, sorted
+ * and once each, or one bucket of a routing profile. Null for a URL that holds one list. */
+export const RuleListSelection = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("geoTags"), tags: z.array(z.string().min(1)).min(1).max(MAX_SELECTED_TAGS) }),
+  z.strictObject({ kind: z.literal("profileBucket"), bucket: ProfileBucket }),
+]).nullable()
 export type RuleListSelection = z.infer<typeof RuleListSelection>
 
 /** A rule list's counts. Its text and its URL, which can hold a token, have routes of their own. */
@@ -392,18 +412,49 @@ const RuleListCounts = z.strictObject({ domains: Count, ips: Count, skipped: Cou
 export const RuleListTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count })
 export type RuleListTag = z.infer<typeof RuleListTag>
 
-/** POST /api/rule-lists/inspect, `{ url }` or `{ listId }`: what a URL holds before a list is made of it. One list's counts, or a
- * bundle's tags with each one's counts. */
+/** One bucket of a routing profile as a list would hold it. `missing` names the tags of it its bundle lacks, which a list of it
+ * can't be made with. */
+export const ProfileBucketInfo = z.strictObject({
+  bucket: ProfileBucket, action: ProfileAction, kind: z.enum(["domains", "ips"]), domains: Count, ips: Count, skipped: Count, missing: z.array(z.string()),
+})
+export type ProfileBucketInfo = z.infer<typeof ProfileBucketInfo>
+
+/** What a routing profile says, its bundles' URLs left out: where what no bucket matches goes, and each bucket that names something,
+ * in the order they match. `ignored` names the fields present and never applied. */
+export const ProfileInspection = z.strictObject({
+  name: z.string(), defaultExit: ProfileAction, routeOrder: z.string(), domainStrategy: z.string(), fingerprint: z.string(), ignored: z.array(z.string()),
+  buckets: z.array(ProfileBucketInfo),
+})
+export type ProfileInspection = z.infer<typeof ProfileInspection>
+
+/** POST /api/rule-lists/inspect, `{ url }` or `{ listId }`: what a URL holds before a list is made of it. One list's counts, a
+ * bundle's tags with each one's counts, or a routing profile's buckets. */
 export const RuleListInspection = z.discriminatedUnion("format", [
   z.strictObject({ format: z.literal("single"), entries: RuleListCounts }),
   z.strictObject({ format: z.enum(["geosite", "geoip"]), tags: z.array(RuleListTag).default([]) }),
+  z.strictObject({ format: z.literal("profile"), profile: ProfileInspection }),
 ])
 export type RuleListInspection = z.infer<typeof RuleListInspection>
 export type RuleListBundle = Extract<RuleListInspection, { format: "geosite" | "geoip" }>
 
+/** POST /api/rule-lists/import-profile: a list of each bucket picked of a routing profile, all of one fetch, and with `splitRoute` a
+ * split route matching them in the profile's order, its proxied rules and default to `proxyExit`, in one commit or none. */
+export const ProfileImportInput = z.strictObject({
+  url: z.url(),
+  refreshEverySeconds: Seconds,
+  paused: z.boolean(),
+  lists: z.array(z.strictObject({ name: z.string().min(1), bucket: ProfileBucket })).min(1).max(ProfileBucket.options.length),
+  splitRoute: z.strictObject({ name: z.string().min(1), proxyExit: ServerExit.nullable() }).nullable(),
+})
+export type ProfileImportInput = z.infer<typeof ProfileImportInput>
+
 /** GET /api/rule-lists/{id}/text: a pasted list's text and the revision it is of, so an editor saves against what it shows. */
 export const RuleListText = z.strictObject({ revision: Count, text: z.string() })
 export type RuleListText = z.infer<typeof RuleListText>
+
+/** What an import made: its lists in the order they match, and its split route, null when it made none. */
+export const ProfileImport = z.strictObject({ lists: z.array(RuleListView), splitRoute: SplitRouteView.nullable() })
+export type ProfileImport = z.infer<typeof ProfileImport>
 
 /** An Exit the product defines, as a group is given. */
 export const BuiltInExitView = z.strictObject({

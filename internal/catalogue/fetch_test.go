@@ -228,6 +228,11 @@ func TestFetchGuards(t *testing.T) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Write(gz.Bytes())
 	})
+	// A whole answer, its gzip header sound and its first DEFLATE block of the reserved type 3.
+	mux.HandleFunc("/corrupt-gzip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(append(gz.Bytes()[:10:10], 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+	})
 	mux.HandleFunc("/loop", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/loop", http.StatusFound) })
 	mux.HandleFunc("/ftp", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "ftp://files.example.net/source", http.StatusFound)
@@ -250,6 +255,7 @@ func TestFetchGuards(t *testing.T) {
 	}{
 		{"decoded size", srv.URL + "/big", FailTooLarge, small},
 		{"gzip expansion", srv.URL + "/gzip", FailTooLarge, small},
+		{"corrupt DEFLATE block", srv.URL + "/corrupt-gzip", FailBadEncoding, testFetcher(t, Limits{})},
 		{"redirect loop", srv.URL + "/loop", FailTooManyRedirects, testFetcher(t, Limits{})},
 		{"redirect off the web", srv.URL + "/ftp", FailRedirectRefused, testFetcher(t, Limits{})},
 		{"redirect to plain HTTP", srv.URL + "/plain", FailRedirectRefused, testFetcher(t, Limits{})},

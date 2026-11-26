@@ -475,7 +475,7 @@ func (r *rig) refreshList(id domain.RuleListID, text string) {
 func (r *rig) applyList(refresh rulelist.Refresh, id domain.RuleListID) {
 	r.t.Helper()
 	refresh.Basis = rulelist.Basis{List: id, Revision: r.c.state.lists[id].Revision}
-	if err := r.c.applyListRefresh(context.Background(), refresh); err != nil {
+	if err := r.c.applyListRefreshes(context.Background(), []rulelist.Refresh{refresh}); err != nil {
 		r.t.Fatal(err)
 	}
 }

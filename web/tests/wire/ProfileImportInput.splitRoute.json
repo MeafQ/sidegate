@@ -1,0 +1,21 @@
+{
+  "url": "https://lists.example/roscom.json",
+  "refreshEverySeconds": 86400,
+  "paused": false,
+  "lists": [
+    {
+      "name": "roscomvpn · Block sites",
+      "bucket": "BlockSites"
+    },
+    {
+      "name": "roscomvpn · Proxy sites",
+      "bucket": "ProxySites"
+    }
+  ],
+  "splitRoute": {
+    "name": "roscomvpn Default",
+    "proxyExit": {
+      "kind": "all"
+    }
+  }
+}

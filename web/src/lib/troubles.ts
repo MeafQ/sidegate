@@ -1,5 +1,6 @@
 import { counted, DAY, noSize, REASON_WORDS, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, serverStanding, type Rating } from "./health.ts"
+import { DEEPLINK_WORDS } from "./rule-text.ts"
 import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
 
 /** Amber or red. */
@@ -159,6 +160,7 @@ export const REFUSAL_WORDS = {
   selectionNotSupported: "This URL has no tags",
   missingTag: "Tag not in the bundle",
   budgetExceeded: "Lists too big for the gateway",
+  deeplinkNotSupported: DEEPLINK_WORDS,
   inUse: "In use",
   routed: CLIENT_TROUBLES.routed.words,
   sourcesGone: "Sources gone",

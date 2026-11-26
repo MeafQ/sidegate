@@ -70,25 +70,26 @@ const (
 // writes only through Execute.
 type App struct {
 	*Queries
-	bootstrap   Bootstrap
-	lock        *os.File
-	commands    chan envelope
-	view        atomic.Pointer[View]
-	published   atomic.Pointer[published]
-	control     *controller
-	loop        *signalLoop
-	writer      *metrics.Writer
-	worker      *gateway.Worker
-	fetcher     *catalogue.Fetcher
-	lists       *rulelist.Fetcher
-	listFetch   func(context.Context, rulelist.Request) rulelist.Refresh
-	listInspect func(context.Context, domain.Secret) (rulelist.Inspection, catalogue.FailureCode)
-	manual      chan manualProbe
-	feed        eventFeed
-	page        fs.FS
-	proof       []byte // Nil until the installer writes one, and then nobody is vouched for.
-	updates     *updater
-	release     *string
+	bootstrap    Bootstrap
+	lock         *os.File
+	commands     chan envelope
+	view         atomic.Pointer[View]
+	published    atomic.Pointer[published]
+	control      *controller
+	loop         *signalLoop
+	writer       *metrics.Writer
+	worker       *gateway.Worker
+	fetcher      *catalogue.Fetcher
+	lists        *rulelist.Fetcher
+	listFetch    func(context.Context, rulelist.Request) rulelist.Refresh
+	listInspect  func(context.Context, domain.Secret) (rulelist.Inspection, catalogue.FailureCode)
+	profileFetch func(context.Context, rulelist.ProfileRequest) rulelist.ProfileRefresh
+	manual       chan manualProbe
+	feed         eventFeed
+	page         fs.FS
+	proof        []byte // Nil until the installer writes one, and then nobody is vouched for.
+	updates      *updater
+	release      *string
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -207,8 +208,8 @@ func (a *App) Run(ctx context.Context) error {
 	frames := make(chan signalFrame, 64)
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
-	listJobs := make(chan rulelist.Request, fetchCapacity)
-	listResults := make(chan rulelist.Refresh, fetchCapacity)
+	listJobs := make(chan listJob, fetchCapacity)
+	listResults := make(chan []rulelist.Refresh, fetchCapacity)
 	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, plans, jobs, listJobs
 
 	errs := make(chan error, 8)
@@ -232,7 +233,7 @@ func (a *App) Run(ctx context.Context) error {
 	start("signals", func() error { return a.loop.run(ctx, plans, a.manual, telemetry, frames) })
 	start("runtime", func() error { return a.worker.Run(ctx, goals, reports, telemetry) })
 	start("fetch", func() error { return fetching(ctx, jobs, results, a.fetcher.Fetch) })
-	start("rule lists", func() error { return fetching(ctx, listJobs, listResults, a.fetchRuleList) })
+	start("rule lists", func() error { return fetching(ctx, listJobs, listResults, a.fetchListJob) })
 	start("http", func() error { return a.serveHTTP(ctx) })
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
@@ -260,6 +261,28 @@ func (a *App) fetchRuleList(ctx context.Context, req rulelist.Request) rulelist.
 		return a.listFetch(ctx, req)
 	}
 	return a.lists.Fetch(ctx, req)
+}
+
+func (a *App) fetchProfile(ctx context.Context, req rulelist.ProfileRequest) rulelist.ProfileRefresh {
+	if a.profileFetch != nil {
+		return a.profileFetch(ctx, req)
+	}
+	return a.lists.FetchProfileBuckets(ctx, req)
+}
+
+// listJob is one fetch the rule-list worker makes: one list's, or one profile's for every list that
+// picks a bucket of it.
+type listJob struct {
+	list    *rulelist.Request
+	profile *rulelist.ProfileRequest
+}
+
+// fetchListJob is a job's refreshes, one per list it fetched for.
+func (a *App) fetchListJob(ctx context.Context, job listJob) []rulelist.Refresh {
+	if job.profile != nil {
+		return a.fetchProfile(ctx, *job.profile).Lists
+	}
+	return []rulelist.Refresh{a.fetchRuleList(ctx, *job.list)}
 }
 
 func (a *App) inspectRuleList(ctx context.Context, location domain.Secret) (rulelist.Inspection, catalogue.FailureCode) {
@@ -498,9 +521,13 @@ type controller struct {
 	goals     chan gateway.Plan
 	plans     chan observationPlan
 	fetchJobs chan catalogue.Request
-	listJobs  chan rulelist.Request
+	listJobs  chan listJob
 	now       func() time.Time
 	newKeys   func() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
+
+	// profileFlights is, by a profile's URL, the one fetch of it in flight, so two never read one
+	// policy at once.
+	profileFlights map[string]*profileFlight
 
 	evidence   *evidence
 	last       gateway.Report
@@ -548,7 +575,7 @@ type controller struct {
 
 func newController(st *store, state durableState, recovered world, app *App, targets []probeTarget) *controller {
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue[domain.SourceID](), listQueue: catalogue.NewQueue[domain.RuleListID](), now: time.Now,
+		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue[domain.SourceID](), listQueue: catalogue.NewQueue[domain.RuleListID](), profileFlights: map[string]*profileFlight{}, now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -614,7 +641,7 @@ func (c *controller) due(source domain.Source, fs catalogue.FetchState) time.Tim
 	return fs.Due(source.ID, remote)
 }
 
-func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh, lists <-chan rulelist.Refresh,
+func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh, lists <-chan []rulelist.Refresh,
 	frames <-chan signalFrame, reports <-chan gateway.Report) error {
 	tick := time.NewTicker(evaluateEvery)
 	defer tick.Stop()
@@ -634,7 +661,7 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 		case r := <-refreshes:
 			err = c.applyRefresh(ctx, r)
 		case r := <-lists:
-			err = c.applyListRefresh(ctx, r)
+			err = c.applyListRefreshes(ctx, r)
 		case f := <-frames:
 			c.ingest(f)
 		case r := <-reports:

@@ -92,8 +92,13 @@ func (f *Fetcher) decoding(ctx context.Context) (func(), error) {
 	}
 }
 
-// Fetch never returns the location, a header, or body text in any outcome.
+// Fetch never returns the location, a header, or body text in any outcome. A list that picks a
+// profile's bucket is fetched as FetchProfileBuckets fetches a profile for it alone.
 func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
+	if sel := req.Selection; sel != nil && sel.Kind == domain.SelectProfileBucket {
+		member := ProfileMember{Basis: req.Basis, Bucket: sel.Bucket, State: req.State}
+		return f.FetchProfileBuckets(ctx, ProfileRequest{Location: req.Location, Members: []ProfileMember{member}}).Lists[0]
+	}
 	now := f.now()
 	fail := func(resp *http.Response, code catalogue.FailureCode) Refresh {
 		return Refresh{Basis: req.Basis, Outcome: catalogue.FetchFailed, Next: failed(req.State, resp, code, now)}
@@ -111,21 +116,25 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 		}
 		return Refresh{Basis: req.Basis, Outcome: catalogue.Unchanged, Next: unchanged(req.State, resp, now)}
 	}
-	body, bundle, code := open(resp)
+	body, bundle, code := open(resp, limits)
 	if code != "" {
 		return fail(resp, code)
 	}
 	var snapshot Parsed
+	var profile *Profile
 	var err error
 	switch {
 	case bundle && req.Selection == nil:
 		return fail(resp, catalogue.FailSelectionRequired)
-	case bundle:
+	case bundle && req.Selection.Kind == domain.SelectGeoTags:
 		snapshot, err = f.heavily(ctx, func() (Parsed, error) { return ParseGeoDat(ctx, body, req.Selection.Tags) })
 	case req.Selection != nil:
-		return fail(resp, catalogue.FailSelectionNotSupported)
+		return fail(resp, catalogue.FailSelectionNotSupported) // Tags of no bundle.
 	default:
-		snapshot, err = f.single(ctx, body)
+		snapshot, profile, err = f.single(ctx, body)
+		if err == nil && profile != nil {
+			return fail(resp, catalogue.FailSelectionRequired) // A profile's buckets are picked one a list.
+		}
 	}
 	if err != nil {
 		out := fail(resp, readFailure(err))
@@ -142,13 +151,17 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 // Counts is what one list gives.
 type Counts struct{ Domains, IPs, Skipped int }
 
-// Inspection is what a URL holds, before anything is picked of it: one list's counts, or a bundle's
-// tags.
+// Inspection is what a URL holds, before anything is picked of it: one list's counts, a bundle's tags,
+// or a routing profile's buckets.
 type Inspection struct {
 	Format  Format
 	Entries Counts
 	Tags    []TagInfo
+	Profile *ProfileInspection
 }
+
+// FormatProfile is a Happ or INCY routing profile.
+const FormatProfile Format = "profile"
 
 // Inspect reads what location holds, on no validator, and never returns the location, a header, or
 // body text.
@@ -163,7 +176,7 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 	if resp.StatusCode != http.StatusOK {
 		return Inspection{}, catalogue.FailUnexpected304
 	}
-	body, isBundle, code := open(resp)
+	body, isBundle, code := open(resp, limits)
 	if code != "" {
 		return Inspection{}, code
 	}
@@ -182,9 +195,16 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 		}
 		return Inspection{Format: bundle.Format, Tags: bundle.Tags}, ""
 	}
-	snapshot, err := f.single(ctx, body)
+	snapshot, profile, err := f.single(ctx, body)
 	if err != nil {
 		return Inspection{}, readFailure(err)
+	}
+	if profile != nil {
+		found, err := f.inspectProfile(ctx, *profile)
+		if err != nil {
+			return Inspection{}, readFailure(err)
+		}
+		return Inspection{Format: FormatProfile, Profile: &found}, ""
 	}
 	return Inspection{Format: FormatSingle, Entries: Counts{Domains: len(snapshot.Domains), IPs: len(snapshot.IPs), Skipped: snapshot.Skipped}}, ""
 }
@@ -221,8 +241,9 @@ func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.
 	return resp, catalogue.HTTPFailure(resp.StatusCode)
 }
 
-// open is a 200's body as a stream, and whether it begins a bundle.
-func open(resp *http.Response) (*bufio.Reader, bool, catalogue.FailureCode) {
+// open is a 200's body as a stream, and whether it begins a bundle. The stream fails ErrTooLarge
+// past limits, having read no more than one byte past them.
+func open(resp *http.Response, limits catalogue.Limits) (*bufio.Reader, bool, catalogue.FailureCode) {
 	r, code := catalogue.OpenBody(resp, limits.CompressedBytes, limits.DecodedBytes)
 	if code != "" {
 		return nil, false, code
@@ -235,26 +256,53 @@ func open(resp *http.Response) (*bufio.Reader, bool, catalogue.FailureCode) {
 	return body, IsGeoDat(head, len(head) < headBytes), ""
 }
 
-// single reads one list whole, within MaxRemoteBytes. A compiled rule-set, known by its first bytes,
-// is read and decoded through the heavy gate, so one waiting for it holds none of its body.
-func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, error) {
+// single reads a body that is no bundle whole, within MaxRemoteBytes: one list, or a routing profile,
+// whose buckets are read of it later. A compiled rule-set, known by its first bytes, is read and
+// decoded through the heavy gate, so one waiting for it holds none of its body.
+func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, *Profile, error) {
 	head, _ := body.Peek(len(zstdMagic))
 	if compiledHead(head) {
-		return f.heavily(ctx, func() (Parsed, error) { return readList(ctx, body) })
+		p, err := f.heavily(ctx, func() (Parsed, error) { return readList(ctx, body) })
+		return p, nil, err
 	}
-	return readList(ctx, body)
+	raw, err := readAll(body)
+	if err != nil {
+		return Parsed{}, nil, err
+	}
+	profile, err := ParseProfile(raw)
+	switch {
+	case err == nil:
+		return Parsed{}, &profile, ctx.Err()
+	case !errors.Is(err, ErrNotProfile):
+		return Parsed{}, nil, err
+	}
+	p, err := parseList(ctx, raw)
+	return p, nil, err
+}
+
+// readAll reads a body within MaxRemoteBytes.
+func readAll(body io.Reader) (string, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, MaxRemoteBytes+1))
+	switch {
+	case err != nil:
+		return "", err
+	case len(raw) > MaxRemoteBytes:
+		return "", ErrTooLarge
+	}
+	return string(raw), nil
 }
 
 // readList reads and parses one list, failing as ctx does even once it is read.
 func readList(ctx context.Context, body io.Reader) (Parsed, error) {
-	raw, err := io.ReadAll(io.LimitReader(body, MaxRemoteBytes+1))
-	switch {
-	case err != nil:
+	raw, err := readAll(body)
+	if err != nil {
 		return Parsed{}, err
-	case len(raw) > MaxRemoteBytes:
-		return Parsed{}, ErrTooLarge
 	}
-	p, err := parse(ctx, string(raw), false)
+	return parseList(ctx, raw)
+}
+
+func parseList(ctx context.Context, raw string) (Parsed, error) {
+	p, err := parse(ctx, raw, false)
 	if err != nil {
 		return Parsed{}, err
 	}
@@ -285,9 +333,14 @@ func (f *Fetcher) heavily(ctx context.Context, decode func() (Parsed, error)) (P
 // readFailure is the code for a body that wasn't read into a list: one the list's reader refused, or
 // the stream's own failure.
 func readFailure(err error) catalogue.FailureCode {
+	if code, ok := errors.AsType[codeError](err); ok {
+		return catalogue.FailureCode(code)
+	}
 	switch {
 	case errors.Is(err, ErrTooLarge), errors.Is(err, ErrTooManyEntries), errors.Is(err, ErrTooManyTags),
-		errors.Is(err, ErrBinaryFormat), errors.Is(err, ErrNoEntries), errors.Is(err, ErrMissingTag):
+		errors.Is(err, ErrBinaryFormat), errors.Is(err, ErrNoEntries), errors.Is(err, ErrMissingTag),
+		errors.Is(err, ErrDeeplinkNotSupported), errors.Is(err, ErrNestedNotBundle), errors.Is(err, ErrTooManyNested),
+		errors.Is(err, ErrAmbiguousJSON), errors.Is(err, ErrSharedBundleURL):
 		return parseFailure(err)
 	}
 	return catalogue.BodyFailure(err)
@@ -307,8 +360,11 @@ func parseFailure(err error) catalogue.FailureCode {
 		return catalogue.FailTooManyEntries
 	case errors.Is(err, ErrMissingTag):
 		return catalogue.FailMissingTag
-	case errors.Is(err, ErrBinaryFormat):
+	case errors.Is(err, ErrBinaryFormat), errors.Is(err, ErrNestedNotBundle), errors.Is(err, ErrTooManyNested),
+		errors.Is(err, ErrAmbiguousJSON), errors.Is(err, ErrSharedBundleURL):
 		return catalogue.FailUnknownFormat
+	case errors.Is(err, ErrDeeplinkNotSupported):
+		return catalogue.FailDeeplinkNotSupported
 	}
 	return catalogue.FailNoUsableEntries
 }

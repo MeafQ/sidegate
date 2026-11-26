@@ -19,6 +19,7 @@ import { ago, compact, counted, refreshWords, spanOf, spanWords } from "@/lib/fo
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import type { RuleListId, RuleListView, View } from "@/lib/schema"
 import { splitRouteAt } from "@/lib/slots"
+import { bucketLabel } from "@/lib/rule-profile"
 import { originWords } from "@/lib/rule-tags"
 import { fetchedOf, listFailing } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
@@ -61,8 +62,9 @@ function NameStatus({ list, refresh, slots }: { list: RuleListView; refresh: Lis
     )
   }
   const when = !refresh ? "Manual" : refresh.remote.fetch.updatedAt ? `Updated ${ago(refresh.remote.fetch.updatedAt, now)}` : null
-  const tags = refresh?.remote.selection?.tags.length ? counted(refresh.remote.selection.tags.length, "tag") : null
-  const meta = [tags, when, used].filter(Boolean).join(" · ")
+  const selection = refresh?.remote.selection ?? null
+  const picks = selection?.kind === "profileBucket" ? bucketLabel(selection.bucket) : selection?.kind === "geoTags" ? counted(selection.tags.length, "tag") : null
+  const meta = [picks, when, used].filter(Boolean).join(" · ")
   return (
     <>
       {kindLabel}

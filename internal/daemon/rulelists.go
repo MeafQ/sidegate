@@ -107,7 +107,7 @@ func (cmd PutRuleList) digest() string {
 	if r := cmd.Input.Remote; r != nil {
 		text += fmt.Sprintf(" remote %s %d %v", r.URL.Reveal(), r.RefreshEvery, r.Paused)
 		if sel := r.Selection; sel != nil {
-			text += fmt.Sprintf(" pick %s %s", sel.Kind, strings.Join(sel.Tags, ","))
+			text += fmt.Sprintf(" pick %s %s %s", sel.Kind, strings.Join(sel.Tags, ","), sel.Bucket)
 		}
 	}
 	if m := cmd.Input.Manual; m != nil {
@@ -326,7 +326,8 @@ func (cmd RefreshRuleList) perform(c *controller, s *stage) error {
 	return nil
 }
 
-// startListFetches hands out the rule lists that are due.
+// startListFetches hands out the rule lists that are due. A list that picks a profile's bucket is
+// fetched with every other that picks one of the same URL.
 func (c *controller) startListFetches(now time.Time) {
 	free := cap(c.listJobs) - len(c.listJobs)
 	if free <= 0 {
@@ -340,44 +341,180 @@ func (c *controller) startListFetches(now time.Time) {
 			c.listQueue.Finished(id)
 			continue
 		}
-		c.listJobs <- rulelist.Request{Basis: rulelist.Basis{List: id, Revision: list.Revision}, Location: c.state.secrets[remote.Location], Selection: remote.Selection, State: list.Fetch}
+		location := c.state.secrets[remote.Location]
+		if profileBucket(remote) {
+			key := location.Reveal()
+			if flight, busy := c.profileFlights[key]; busy {
+				// Its profile is read already: it stays in flight, due at once, until that read settles,
+				// and is then read with the rest of the profile's lists.
+				c.listQueue.Set(id, now)
+				flight.waiting = append(flight.waiting, id)
+				continue
+			}
+			job := c.profileJob(id, location, now)
+			flight := &profileFlight{}
+			for _, m := range job.Members {
+				flight.members = append(flight.members, m.Basis.List)
+			}
+			c.profileFlights[key] = flight
+			c.listJobs <- listJob{profile: job}
+			continue
+		}
+		c.listJobs <- listJob{list: &rulelist.Request{Basis: rulelist.Basis{List: id, Revision: list.Revision}, Location: location, Selection: remote.Selection, State: list.Fetch}}
 	}
 }
 
-// applyListRefresh commits a fetch's snapshot with its next fetch state, so a crash never keeps a
-// validator whose body was not accepted. A refresh of a deleted list or an older revision is dropped,
-// and one that would take the slots' rules past what the core takes is a failure that keeps the list as
-// it was. A failure the WAN explains leaves the fetch state alone and tries again soon, as a source's
-// does. It ends no flows: a list its host changed isn't the owner's change.
-func (c *controller) applyListRefresh(ctx context.Context, r rulelist.Refresh) error {
-	id := r.Basis.List
-	defer c.listQueue.Finished(id)
-	list, ok := c.state.lists[id]
-	if !ok || list.Revision != r.Basis.Revision {
-		return nil
+// profileFlight is one fetch of a profile in flight: the lists it reads, and those due meanwhile,
+// which wait for it to settle.
+type profileFlight struct {
+	members []domain.RuleListID
+	waiting []domain.RuleListID
+}
+
+// landProfile ends the fetch of a profile that read refreshes' lists, if one did, and hands back the
+// lists that waited for it, each due as it was set.
+func (c *controller) landProfile(refreshes []rulelist.Refresh) {
+	if len(refreshes) == 0 {
+		return
 	}
+	for key, flight := range c.profileFlights {
+		if !slices.Contains(flight.members, refreshes[0].Basis.List) {
+			continue
+		}
+		delete(c.profileFlights, key)
+		for _, id := range flight.waiting {
+			c.listQueue.Finished(id)
+		}
+		return
+	}
+}
+
+// wanFailure says a fetch failed for want of any answer, which a WAN outage explains. An answer the
+// host gave, or a body read and refused, is the host's whatever the WAN did.
+func wanFailure(r rulelist.Refresh) bool {
+	switch catalogue.FailureCode(r.Next.Failure) {
+	case catalogue.FailTimeout, catalogue.FailNetwork:
+		return r.Outcome == catalogue.FetchFailed
+	}
+	return false
+}
+
+// wanRetry is when a list whose fetch the WAN failed is tried again: soon, unless it is paused, which
+// only the owner's press fetches.
+func (l ruleListState) wanRetry(now time.Time) time.Time {
+	if l.paused() {
+		return catalogue.Never
+	}
+	return now.Add(time.Minute)
+}
+
+func (l ruleListState) paused() bool {
+	remote, ok := l.Origin.Remote()
+	return ok && remote.Paused
+}
+
+func profileBucket(remote domain.RuleListRemote) bool {
+	return remote.Selection != nil && remote.Selection.Kind == domain.SelectProfileBucket
+}
+
+// profileJob is one read of due's profile for every list that picks a bucket of it at the same URL:
+// due, and each other not paused and not in flight, which it claims. They all move to what that one
+// read says, together.
+func (c *controller) profileJob(due domain.RuleListID, location domain.Secret, now time.Time) *rulelist.ProfileRequest {
+	req := &rulelist.ProfileRequest{Location: location}
+	for _, id := range slices.Sorted(maps.Keys(c.state.lists)) {
+		list := c.state.lists[id]
+		remote, ok := list.Origin.Remote()
+		if !ok || !profileBucket(remote) || c.state.secrets[remote.Location].Reveal() != location.Reveal() {
+			continue
+		}
+		if id != due && (remote.Paused || !c.listQueue.Claim(id, now)) {
+			continue
+		}
+		req.Members = append(req.Members, rulelist.ProfileMember{Basis: rulelist.Basis{List: id, Revision: list.Revision}, Bucket: remote.Selection.Bucket, State: list.Fetch})
+	}
+	return req
+}
+
+// applyListRefreshes commits one job's refreshes, every list's snapshot with its next fetch state, in
+// one commit, so a crash never keeps a validator whose body was not accepted and lists read of one
+// profile never stand apart: a name that moves from one bucket to another is never in neither. A job
+// with a list deleted or at another revision since is dropped, and the rest of its lists are read
+// again at once, but a paused one, which keeps what its press read. Snapshots that would take the slots' rules past what the core takes are failures
+// that keep every list as it was. A failure for want of an answer, while the WAN was down, leaves the
+// fetch states alone and tries again soon, as a source's does, but never a paused list; a failure of
+// what the host answered is the host's, and is kept. It ends no flows: a list its host changed isn't
+// the owner's change. Lists that waited for the job's profile are handed back once it has settled.
+func (c *controller) applyListRefreshes(ctx context.Context, refreshes []rulelist.Refresh) error {
+	for _, r := range refreshes {
+		defer c.listQueue.Finished(r.Basis.List)
+	}
+	defer c.landProfile(refreshes)
 	now := c.now()
-	if r.Outcome == catalogue.FetchFailed && !c.evidence.wan.upThroughout(c.listQueue.Since(id)) {
-		c.listQueue.Set(id, now.Add(time.Minute))
+	live := make([]rulelist.Refresh, 0, len(refreshes))
+	for _, r := range refreshes {
+		if list, ok := c.state.lists[r.Basis.List]; ok && list.Revision == r.Basis.Revision {
+			live = append(live, r)
+		}
+	}
+	if len(live) < len(refreshes) {
+		// A paused list is read with others only when pressed, and stands apart from them anyway: what
+		// its read said is kept, as it would be alone. The rest are read again at once.
+		kept := live[:0]
+		for _, r := range live {
+			if c.state.lists[r.Basis.List].paused() {
+				kept = append(kept, r)
+				continue
+			}
+			c.listQueue.Set(r.Basis.List, now)
+		}
+		live = kept
+	}
+	if len(live) == 0 {
 		return nil
 	}
-	if r.Outcome == catalogue.Updated && !c.admits(id, r.Snapshot) {
-		r = r.Refuse(list.Fetch, catalogue.FailBudgetExceeded)
+	if slices.ContainsFunc(live, wanFailure) && !c.evidence.wan.upThroughout(c.listQueue.Since(live[0].Basis.List)) {
+		for _, r := range live {
+			c.listQueue.Set(r.Basis.List, c.state.lists[r.Basis.List].wanRetry(now))
+		}
+		return nil
 	}
-	next := list
-	if r.Outcome == catalogue.Updated {
-		next.Snapshot = r.Snapshot
+	candidates := map[domain.RuleListID]domain.RuleListSnapshot{}
+	for _, r := range live {
+		if r.Outcome == catalogue.Updated {
+			candidates[r.Basis.List] = r.Snapshot
+		}
 	}
-	next.Fetch = r.Next
-	tx := transaction{ListFetches: map[domain.RuleListID]ruleListFetch{id: next.stored()}}
-	if next.Snapshot.Digest != list.Snapshot.Digest {
-		tx.ListEntries = map[domain.RuleListID]domain.RuleListSnapshot{id: next.Snapshot}
+	if len(candidates) > 0 && !c.admitsAll(candidates) {
+		for i, r := range live {
+			if r.Outcome == catalogue.Updated {
+				live[i] = r.Refuse(c.state.lists[r.Basis.List].Fetch, catalogue.FailBudgetExceeded)
+			}
+		}
+	}
+	tx := transaction{ListFetches: map[domain.RuleListID]ruleListFetch{}, ListEntries: map[domain.RuleListID]domain.RuleListSnapshot{}}
+	next := map[domain.RuleListID]ruleListState{}
+	for _, r := range live {
+		id := r.Basis.List
+		list := c.state.lists[id]
+		n := list
+		if r.Outcome == catalogue.Updated {
+			n.Snapshot = r.Snapshot
+		}
+		n.Fetch = r.Next
+		tx.ListFetches[id] = n.stored()
+		if n.Snapshot.Digest != list.Snapshot.Digest {
+			tx.ListEntries[id] = n.Snapshot
+		}
+		next[id] = n
 	}
 	if err := c.store.commit(ctx, tx); err != nil {
 		return err
 	}
-	c.state.lists[id] = next
-	c.listQueue.Set(id, next.due())
+	for id, n := range next {
+		c.state.lists[id] = n
+		c.listQueue.Set(id, n.due())
+	}
 	c.publish(now)
 	return nil
 }
@@ -391,12 +528,22 @@ const (
 
 // admits says the lists, with candidate as id's snapshot, stay within the room they share.
 func (c *controller) admits(id domain.RuleListID, candidate domain.RuleListSnapshot) bool {
-	entries, bytes := snapshotSize(candidate)
-	for other, l := range c.state.lists {
-		if other != id {
+	return c.admitsAll(map[domain.RuleListID]domain.RuleListSnapshot{id: candidate})
+}
+
+// admitsAll says the lists, with each candidate as its list's snapshot, a new list's too, stay within
+// the room they share.
+func (c *controller) admitsAll(candidates map[domain.RuleListID]domain.RuleListSnapshot) bool {
+	entries, bytes := 0, 0
+	for id, l := range c.state.lists {
+		if _, replaced := candidates[id]; !replaced {
 			e, b := snapshotSize(l.Snapshot)
 			entries, bytes = entries+e, bytes+b
 		}
+	}
+	for _, s := range candidates {
+		e, b := snapshotSize(s)
+		entries, bytes = entries+e, bytes+b
 	}
 	return entries <= MaxTotalRuleEntries && bytes <= MaxTotalRuleBytes
 }
@@ -446,25 +593,31 @@ type RuleListRemoteDTO struct {
 	DueAt               time.Time             `json:"dueAt"`
 }
 
-// RuleListSelectionDTO is schema.ts's RuleListSelection: the tags picked of a bundle, null for a URL
-// that holds one list.
+// RuleListSelectionDTO is schema.ts's RuleListSelection: the tags picked of a bundle, or the bucket
+// picked of a routing profile, and null for a URL that holds one list.
 type RuleListSelectionDTO struct {
-	Kind domain.RuleListSelectionKind `json:"kind"`
-	Tags []string                     `json:"tags"`
+	Kind   domain.RuleListSelectionKind `json:"kind"`
+	Tags   []string                     `json:"tags,omitempty"`
+	Bucket domain.ProfileBucket         `json:"bucket,omitempty"`
 }
 
 func pickedDTO(s *domain.RuleListSelection) *RuleListSelectionDTO {
 	if s == nil {
 		return nil
 	}
-	return &RuleListSelectionDTO{Kind: s.Kind, Tags: s.Tags}
+	return &RuleListSelectionDTO{Kind: s.Kind, Tags: s.Tags, Bucket: s.Bucket}
 }
 
-// admit is the selection a write may store: a known kind and 1 to domain.MaxSelectedTags valid tags,
-// each matched as Xray does, sorted and once each.
+// admit is the selection a write may store: 1 to domain.MaxSelectedTags valid tags of a bundle, each
+// matched as Xray does, sorted and once each, or one of a profile's buckets.
 func (dto RuleListSelectionDTO) admit() (*domain.RuleListSelection, *Answer) {
-	if dto.Kind != domain.SelectGeoTags {
-		return nil, invalid(RefusedBadSelection, "A rule list picks tags of a bundle, or nothing.")
+	switch {
+	case dto.Kind == domain.SelectProfileBucket && len(dto.Tags) == 0 && dto.Bucket.Valid():
+		return &domain.RuleListSelection{Kind: domain.SelectProfileBucket, Bucket: dto.Bucket}, nil
+	case dto.Kind == domain.SelectProfileBucket:
+		return nil, invalid(RefusedBadSelection, "A rule list picks one bucket of a routing profile, and no tags.")
+	case dto.Kind != domain.SelectGeoTags || dto.Bucket != "":
+		return nil, invalid(RefusedBadSelection, "A rule list picks tags of a bundle, a bucket of a routing profile, or nothing.")
 	}
 	seen := map[string]bool{}
 	for _, tag := range dto.Tags {
@@ -682,12 +835,9 @@ func parseRuleList(body []byte, cmd PutRuleList) (Command, *Answer) {
 }
 
 func (dto ruleListOriginInputDTO) remote() (*RuleListRemoteInput, *Answer) {
-	every := time.Duration(dto.RefreshEverySeconds * float64(time.Second))
-	if every == 0 {
-		every = catalogue.DefaultRefresh
-	}
-	if every < catalogue.MinRefresh || every > catalogue.MaxRefresh {
-		return nil, invalid(RefusedBadRefresh, "A rule list refreshes every 15 minutes to 7 days.")
+	every, refused := refreshEvery(dto.RefreshEverySeconds)
+	if refused != nil {
+		return nil, refused
 	}
 	input := &RuleListRemoteInput{RefreshEvery: every, Paused: dto.Paused}
 	if dto.URL != nil {
@@ -707,12 +857,26 @@ func (dto ruleListOriginInputDTO) remote() (*RuleListRemoteInput, *Answer) {
 	return input, nil
 }
 
+// refreshEvery is a remote list's interval as a write sends it, 0 for the default.
+func refreshEvery(seconds float64) (time.Duration, *Answer) {
+	every := time.Duration(seconds * float64(time.Second))
+	if every == 0 {
+		every = catalogue.DefaultRefresh
+	}
+	if every < catalogue.MinRefresh || every > catalogue.MaxRefresh {
+		return 0, invalid(RefusedBadRefresh, "A rule list refreshes every 15 minutes to 7 days.")
+	}
+	return every, nil
+}
+
 // listURL is a rule list's URL as a write or an inspection sends it.
 func listURL(raw string) (domain.Secret, *Answer) {
 	u, err := url.Parse(raw)
 	switch {
 	case raw == "":
 		return domain.Secret{}, invalid(RefusedNoURL, "A rule list needs a URL.")
+	case rulelist.IsDeeplink(raw):
+		return domain.Secret{}, deeplinkRefused()
 	case err != nil || !catalogue.SourceURL(u) || u.Hostname() == "":
 		return domain.Secret{}, invalid(RefusedNotHTTPS, "The rule list URL must be an https address.")
 	}
@@ -720,11 +884,36 @@ func listURL(raw string) (domain.Secret, *Answer) {
 }
 
 // RuleListInspection is schema.ts's RuleListInspection: what a URL holds before a list is made of it.
-// Entries is set for one list and Tags for a bundle.
+// Entries is set for one list, Tags for a bundle, and Profile for a routing profile.
 type RuleListInspection struct {
 	Format  rulelist.Format       `json:"format"`
 	Entries *RuleListCountsDTO    `json:"entries,omitempty"`
 	Tags    []RuleListTagCountDTO `json:"tags,omitempty"`
+	Profile *ProfileInspectionDTO `json:"profile,omitempty"`
+}
+
+// ProfileInspectionDTO is schema.ts's ProfileInspection: what a routing profile says, its bundles'
+// URLs left out, and each bucket that names something, in the order they match.
+type ProfileInspectionDTO struct {
+	Name           string               `json:"name"`
+	DefaultExit    domain.ProfileAction `json:"defaultExit"`
+	RouteOrder     string               `json:"routeOrder"`
+	DomainStrategy string               `json:"domainStrategy"`
+	Fingerprint    string               `json:"fingerprint"`
+	Ignored        []string             `json:"ignored"`
+	Buckets        []ProfileBucketDTO   `json:"buckets"`
+}
+
+// ProfileBucketDTO is one bucket as a list would hold it. Missing names the tags of it its bundle
+// lacks, which a list of it can't be made with.
+type ProfileBucketDTO struct {
+	Bucket  domain.ProfileBucket `json:"bucket"`
+	Action  domain.ProfileAction `json:"action"`
+	Kind    domain.BucketKind    `json:"kind"`
+	Domains int                  `json:"domains"`
+	IPs     int                  `json:"ips"`
+	Skipped int                  `json:"skipped"`
+	Missing []string             `json:"missing"`
 }
 
 type RuleListCountsDTO struct {
@@ -787,6 +976,15 @@ func inspectionView(found rulelist.Inspection) RuleListInspection {
 	}
 	for _, t := range found.Tags {
 		out.Tags = append(out.Tags, RuleListTagCountDTO{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: t.Skipped})
+	}
+	if p := found.Profile; p != nil {
+		dto := &ProfileInspectionDTO{Name: p.Name, DefaultExit: p.DefaultExit, RouteOrder: p.RouteOrder, DomainStrategy: p.DomainStrategy,
+			Fingerprint: p.Fingerprint, Ignored: append([]string{}, p.Ignored...), Buckets: make([]ProfileBucketDTO, 0, len(p.Buckets))}
+		for _, b := range p.Buckets {
+			dto.Buckets = append(dto.Buckets, ProfileBucketDTO{Bucket: b.Bucket, Action: b.Bucket.Action(), Kind: b.Bucket.Kind(),
+				Domains: b.Entries.Domains, IPs: b.Entries.IPs, Skipped: b.Entries.Skipped, Missing: append([]string{}, b.Missing...)})
+		}
+		out.Profile = dto
 	}
 	return out
 }

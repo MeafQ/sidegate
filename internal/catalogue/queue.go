@@ -79,6 +79,19 @@ func (q *Queue[ID]) Next(now time.Time, capacity int) (due []ID, wakeAt time.Tim
 	return due, wakeAt
 }
 
+// Claim marks id in flight beside another Next handed out, whose fetch carries it too, unless it is in
+// flight already, and says whether it did. Its deadline waits for Finished, as Next's do.
+func (q *Queue[ID]) Claim(id ID, now time.Time) bool {
+	if _, ok := q.inFlight[id]; ok {
+		return false
+	}
+	if i, ok := q.positions[id]; ok {
+		heap.Remove(&q.due, i)
+	}
+	q.inFlight[id] = flight{since: now}
+	return true
+}
+
 // Since is when Next handed out id's fetch in flight, and the zero time when none is.
 func (q *Queue[ID]) Since(id ID) time.Time { return q.inFlight[id].since }
 

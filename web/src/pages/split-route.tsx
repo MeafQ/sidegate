@@ -22,14 +22,16 @@ import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
 import { Quiet, SlotDot } from "@/components/status"
 import { OpenMenus } from "@/components/switch-menu"
+import { say } from "@/components/toast"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
+import type { InsertedRule } from "@/lib/rule-profile"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import type { Exit, LeafExit, RuleId, RuleListId, ServerView, SlotRuleInput, SlotView, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, listName, ownerOf, routeLine, ruleRoute, sameExit, splitRouteAt, toRuleInput, type ExitSegment, type OwnerUsage, type Route } from "@/lib/slots"
 import { noServers, splitRouteRefusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
-import type { Form } from "@/lib/write"
+import type { ControlKey, Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -53,6 +55,33 @@ const MATCHING: readonly Line[] = [
 ]
 
 const complete = (rule: DraftRule): rule is DraftRule & { list: RuleListId; exit: LeafExit } => rule.list !== null && rule.exit !== null
+
+/** The rules with an import's in place of the one whose New rule list made them, `to`, or after the rest while that rule is gone. The
+ * first takes that rule's place and keeps its key, with the import's own Exit: a proxied list's is the owner's to pick, never the
+ * Exit the rule had. Null when they no longer fit the cap: the draft then keeps every rule it has. */
+function withInserted(rules: readonly DraftRule[], to: string | null, made: readonly InsertedRule[]): DraftRule[] | null {
+  const at = to === null ? -1 : rules.findIndex((r) => r.localKey === to)
+  if (rules.length - (at >= 0 ? 1 : 0) + made.length > MOST_RULES) return null
+  const fresh = made.map((r, i): DraftRule => (i === 0 && at >= 0 ? { ...rules[at], list: r.list, exit: r.exit } : { localKey: newId(), id: null, list: r.list, exit: r.exit }))
+  return at >= 0 ? rules.toSpliced(at, 1, ...fresh) : [...rules, ...fresh]
+}
+
+/** Says an import's lists were made but not inserted, as the split route is full. */
+const NO_ROOM = "split-route:no-room" as ControlKey
+const sayNoRoom = (made: readonly InsertedRule[]) => say({
+  id: NO_ROOM, mark: "danger", what: `${counted(made.length, "list")} added to Rule lists`,
+  why: `This split route is at its ${MOST_RULES}-rule limit, so they weren't inserted.`, muted: null, button: null, stays: true,
+}, () => {})
+
+/** How many rules a New rule list may insert: what the cap leaves, and the place of the rule it fills. */
+const roomFor = (rules: readonly DraftRule[], to: string | null) => MOST_RULES - rules.length + (to === null ? 0 : 1)
+
+/** Where focus goes once an import's rules stand: the first whose Exit is still to pick, or else the first. */
+const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]): Focus | null => {
+  const fresh = rules.filter((r) => !before.includes(r))
+  const to = fresh.find((r) => r.exit === null) ?? fresh[0]
+  return to ? { key: to.localKey, part: "exit" } : null
+}
 const ruleInputs = (rules: readonly DraftRule[]): SlotRuleInput[] => rules.filter(complete).map(toRuleInput)
 
 /** Whether another split route already holds `name`, in any casing. */
@@ -324,6 +353,14 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       changeRule(adding.to, { list: id })
     }
   }
+  const insertRules = (made: readonly InsertedRule[]) => {
+    if (!adding) return
+    const next = withInserted(rules, adding.to, made)
+    if (next === null) return sayNoRoom(made)
+    const to = insertedFocus(next, rules)
+    if (to) focus(to)
+    editRules(next)
+  }
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     (form.dirty || saving) && currentLocation.pathname !== nextLocation.pathname)
@@ -440,7 +477,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
         </AlertDialogContent>
       </AlertDialog>
 
-      {adding && <AddRuleList key={adding.opening} opening={adding.opening} onAdded={madeList} onClose={() => setAdding(null)} />}
+      {adding && <AddRuleList key={adding.opening} opening={adding.opening} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)} onClose={() => setAdding(null)} />}
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
     </div>
   )
@@ -507,6 +544,14 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
       focus({ key: adding.to, part: "exit" })
       changeRule(adding.to, { list: id })
     }
+  }
+  const insertRules = (made: readonly InsertedRule[]) => {
+    if (!adding) return
+    const next = withInserted(rules, adding.to, made)
+    if (next === null) return sayNoRoom(made)
+    const to = insertedFocus(next, rules)
+    if (to) focus(to)
+    form.edit({ rules: next })
   }
 
   const typed = typing ?? name
@@ -608,7 +653,7 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
         </AlertDialogContent>
       </AlertDialog>
 
-      {adding && <AddRuleList key={adding.opening} opening={adding.opening} onAdded={madeList} onClose={() => setAdding(null)} />}
+      {adding && <AddRuleList key={adding.opening} opening={adding.opening} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)} onClose={() => setAdding(null)} />}
     </div>
   )
 }
