@@ -1,23 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
-import { hashKey, queryOptions, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
+import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
-import { keys } from "@/lib/keys"
+import { keys, STALE_BY_KIND } from "@/lib/keys"
 import { AnalyticsReport, RefreshEvent, ReplacedEvent, RuleListText, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type Members, type RuleListId, type SourceId } from "@/lib/schema"
-
-/** Which reads a change makes stale. An unknown kind, or a resync, refreshes everything. */
-const STALE_BY_KIND: Record<string, QueryKey[]> = {
-  slot: [keys.state],
-  group: [keys.state],
-  ruleList: [keys.state],
-  builtIn: [keys.state],
-  switch: [keys.switches, keys.state],
-  source: [keys.state, keys.servers, keys.anyRefreshes],
-  catalogue: [keys.servers, keys.replaced],
-  settings: [keys.settings],
-  /* New measurements: charts, and the Ping and health each server shows. */
-  analytics: [["analytics"], keys.servers],
-}
 
 /** Whether what the page shows is the daemon's now: connected, or disconnected since the feed first failed. A
  * disconnected page knows whether the feed is back, and is connected again once a read of the state lands after that. */

@@ -1,6 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
-import { Link, useNavigate, useSearchParams } from "react-router"
-import { ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, PencilIcon, PlusIcon, SplitIcon, Trash2Icon, XIcon } from "lucide-react"
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { Link } from "react-router"
+import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleXIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -12,7 +12,6 @@ import { OpenMenus } from "@/components/switch-menu"
 import { useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
-import { RoutingSheet, RULES_PARAM, useOpenRules } from "@/components/routing-sheet"
 import { UnifiCard } from "@/components/app-shell"
 import { Spinner } from "@/components/ui/spinner"
 import { Tip } from "@/components/card"
@@ -21,11 +20,11 @@ import { actions, UNIFI_SETTINGS, type SlotEdit, type SlotWay } from "@/lib/api"
 import { counted, ms } from "@/lib/format"
 import { rate } from "@/lib/health"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
-import type { ClientTrouble, Exit, RuleId, ServerView, SlotInput, SlotRuleView, SlotView, View } from "@/lib/schema"
+import type { ClientTrouble, Exit, ServerView, SlotInput, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, drawnServer, exitWords, isNameTaken, listName, nextSlotName, ruleRoute, slotLine, toRuleInput, type LineFacts } from "@/lib/slots"
+import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, slotDefaultExit, slotLine, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -150,64 +149,46 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
 }
 
 /** The reasons the daemon refuses a picked Exit for (`admitExit` in internal/daemon/commands.go): each is about the Exit, not the slot. */
-const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "builtInEmpty", "serverGone"])
-
-/** The reasons the daemon refuses a slot's rules for (`admitRules`, and what its rules add up to): each is about a rule's list. */
-const RULE_REFUSALS: ReadonlySet<string> = new Set(["ruleListGone", "ruleListEmpty", "duplicateRuleList", "tooManyRules", "rulesTooLarge"])
+const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "splitRouteGone", "builtInEmpty", "serverGone"])
 
 /** What a refusal of `exit` names when it is the Exit's own: the Exit and its page. Any other is about the slot. */
 const refusedExit = (reason: string, exit: Exit, view: View | undefined, servers: Map<ServerView["id"], ServerView>) =>
-  EXIT_REFUSALS.has(reason) ? { what: exitWords(exit, view?.groups ?? [], view?.sources ?? [], servers), open: routeOf(exit) } : undefined
+  EXIT_REFUSALS.has(reason) ? { what: exitWords(exit, view?.groups ?? [], view?.sources ?? [], servers, view?.splitRoutes), open: routeOf(exit) } : undefined
 
 /** What of a slot is out on its one control: what its write changes, or its delete; null while nothing is. */
 type SlotOut = SlotEdit["edit"] | "remove" | null
 
 /** A slot as its PUT sends it. */
-const inputOf = (slot: SlotView): SlotInput => ({ name: slot.name, exit: slot.exit, rules: slot.rules.map(toRuleInput) })
+const inputOf = (slot: SlotView): SlotInput => ({ name: slot.name, exit: slot.exit })
 
-/** `mine`, over what is stored now: what `edit` changed of it, and everything else as stored. A rule's edit finds its rule by its id,
- * wherever it stands now. */
-function rebuilt(edit: Exclude<SlotEdit["edit"], "rules">, mine: SlotInput, now: SlotView): SlotInput {
+/** `mine`, over what is stored now: what `edit` changed of it, and everything else as stored. */
+function rebuilt(edit: SlotEdit["edit"], mine: SlotInput, now: SlotView): SlotInput {
   const stored = inputOf(now)
-  if (edit === "exit") return { ...stored, exit: mine.exit }
-  if (edit === "name") return { ...stored, name: mine.name }
-  const kept = mine.rules.find((r) => r.id === edit.rule)
-  return { ...stored, rules: stored.rules.flatMap((r) => (r.id !== edit.rule ? [r] : kept ? [{ ...r, exit: kept.exit }] : [])) }
+  return edit === "exit" ? { ...stored, exit: mine.exit } : { ...stored, name: mine.name }
 }
 
 /** A slot's one write, its PUT, as its tile and a delete dialog's blocker row press it, each a way of its own: the reader's change over
  * the slot as the page shows it. A conflict names what is stored now and rebuilds the reader's change over it, so Keep mine keeps
- * whatever the other writer changed beside it, another route of the slot included. */
+ * whatever the other writer changed beside it. */
 export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], ServerView>, way: Extract<SlotWay, "tile" | "repoint">) {
   const write = useControl(actions.slot(slot.id), way)
   const view = useView().data
-  const press = (input: SlotInput, edit: Exclude<SlotEdit["edit"], "rules">, shows?: (refusal: Refusal) => boolean) => {
-    const rule = typeof edit === "object" ? edit.rule : null
-    const ruleOf = (of: SlotInput) => of.rules.find((r) => r.id === rule)
+  const press = (input: SlotInput, edit: SlotEdit["edit"], shows?: (refusal: Refusal) => boolean) => {
     return write.press({ input, edit }, {
       what: slot.name,
       shows,
       precondition: { kind: "replace", revision: slot.version },
-      refused: (refusal) => {
-        if (edit === "name") return undefined
-        const list = RULE_REFUSALS.has(refusal.reason) ? slot.rules.find((r) => r.id === rule)?.list : undefined
-        if (list !== undefined) return { what: listName(list, view?.ruleLists ?? []), open: "/rule-lists" }
-        const exit = edit === "exit" ? input.exit : ruleOf(input)?.exit
-        return exit && refusedExit(refusal.reason, exit, view, servers)
-      },
+      refused: (refusal) => (edit === "name" ? undefined : refusedExit(refusal.reason, input.exit, view, servers)),
       conflict: (data) => {
-        const { slots, groups, sources, ruleLists } = data as View
+        const { slots, groups, sources, splitRoutes } = data as View
         const now = slots.find((s) => s.id === slot.id)
         if (!now) return null
-        const words = (exit: Exit) => exitWords(exit, groups, sources, servers)
+        const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
         const stored = inputOf(now)
-        const [theirs, mine] = [ruleOf(stored), ruleOf(input)]
-        /* The other writer removed the rule, so nothing of it is left to point elsewhere. */
-        if (rule !== null && !theirs) return { kind: "agreed" }
         return {
           kind: "control",
-          theirs: edit === "exit" ? words(stored.exit) : edit === "name" ? stored.name : theirs ? `${listName(theirs.list, ruleLists)} → ${words(theirs.exit)}` : "",
-          mine: edit === "exit" ? words(input.exit) : edit === "name" ? input.name : mine ? words(mine.exit) : "Remove rule",
+          theirs: edit === "exit" ? words(stored.exit) : stored.name,
+          mine: edit === "exit" ? words(input.exit) : input.name,
           again: { pressed: { input: rebuilt(edit, input, now), edit }, precondition: { kind: "replace", revision: now.version } },
         }
       },
@@ -223,8 +204,6 @@ export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], Serv
     pick: (exit: Exit) => press({ ...stored, exit }, "exit"),
     /* A refused name is its field's to draw while `draws` says the field can, and otherwise its toast's. */
     rename: (name: string, draws: () => boolean) => press({ ...stored, name }, "name", (refusal) => NAME_REFUSALS.has(refusal.reason) && draws()),
-    pickRule: (rule: RuleId, exit: Exit) => press({ ...stored, rules: stored.rules.map((r) => (r.id === rule ? { ...r, exit } : r)) }, { kind: "rule", rule }),
-    removeRule: (rule: RuleId) => press({ ...stored, rules: stored.rules.filter((r) => r.id !== rule) }, { kind: "rule", rule }),
   }
 }
 
@@ -264,18 +243,17 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   )
 }
 
-/** A control's tap area on a phone, past its own edges: the icons of a tile's header, and its routing bar. */
+/** A control's tap area on a phone, past its own edges: the icons of a tile's header. */
 const ICON_TARGET = "relative after:absolute max-sm:after:-inset-y-1.5 max-sm:after:-inset-x-1"
-const BAR_TARGET = "relative after:absolute max-sm:after:-inset-y-1.5 max-sm:after:inset-x-0"
 
-/** The most rules the bar's card lists. */
+/** The most rules the split button's hover card lists and the status row draws as individual dots. */
 const MOST_RULES = 6
+const MOST_DOTS = 8
 
-/** What a rule's traffic does now, after its Exit in the bar's card: its server's ping, or what stands in its way. Direct and Block say
- * it by their names. */
-function RuleNow({ slot, rule, servers }: { slot: SlotView; rule: SlotRuleView; servers: Map<ServerView["id"], ServerView> }) {
-  const on = drawnServer(ruleRoute(slot, rule))
-  switch (rule.status) {
+/** What a rule's traffic does now, after its Exit in the hover card: its server's ping, or what stands in its way. */
+function RuleNow({ route, servers }: { route: Route; servers: Map<ServerView["id"], ServerView> }) {
+  const on = drawnServer(route)
+  switch (route.status) {
     case "failed": return <Toned tone="bad">Offline</Toned>
     case "checking": return <Quiet>Checking</Quiet>
     case "serving": return <Quiet className="tabular-nums">{ms((on && servers.get(on)?.health.pingP50Ms) ?? null)}</Quiet>
@@ -283,51 +261,107 @@ function RuleNow({ slot, rule, servers }: { slot: SlotView; rule: SlotRuleView; 
   }
 }
 
-/** A slot's split-routing footer bar on its tile, always present so every tile keeps the same height and split routing is discoverable.
- * With rules, shows the count and worst trouble over a hover card of what each rule does; with none, invites adding rules. */
-function RulesBar({ slot, view, servers }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView> }) {
-  const openRules = useOpenRules()
-  const { rules } = slot
-  const split = rules.length > 0
-  const having = (holds: (rule: SlotRuleView) => boolean) => rules.filter(holds).length
-  const failed = having((r) => r.status === "failed")
-  const bad = having((r) => {
-    const on = drawnServer(ruleRoute(slot, r))
-    const server = on && servers.get(on)
-    return r.status === "serving" && server ? rate(server).rating === "bad" : false
-  })
-  const button = (
-    <Button type="button" variant="ghost" data-slot="rules-bar" aria-label={split ? undefined : `Split routing for ${slot.name}`} onClick={() => openRules(slot.id)}
-      className={cn("-mx-1.5 h-6 w-[calc(100%+0.75rem)] min-w-0 justify-start gap-1.5 px-1.5 font-normal", BAR_TARGET)}>
-      <SplitIcon className="text-muted-foreground size-3.5" aria-hidden />
-      {split ? <span>{counted(rules.length, "rule")}</span> : <Quiet>Split routing</Quiet>}
-      <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        {split && (failed > 0 ? <Toned tone="bad">{counted(failed, "rule")} offline</Toned>
-          : bad > 0 ? <Toned tone="bad">{bad} failing</Toned>
-          : having((r) => r.pending) > 0 ? <Quiet>Switching…</Quiet>
-          : having((r) => r.status === "checking") > 0 ? <Quiet>Checking…</Quiet> : null)}
-        <ChevronRightIcon className="text-muted-foreground -mr-[3px] size-3" aria-hidden />
-      </span>
-    </Button>
-  )
-  if (!split) return button
-  const lines = [
-    ...rules.slice(0, MOST_RULES).map((rule) => {
-      const [list, exit] = [listName(rule.list, view.ruleLists), exitWords(rule.exit, view.groups, view.sources, servers)]
-      return { words: `${list} → ${exit}`, drawn: <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1">{list}<Quiet> → </Quiet>{exit}</span><RuleNow slot={slot} rule={rule} servers={servers} /></span> }
-    }),
-    ...(rules.length > MOST_RULES ? [{ words: `+ ${rules.length - MOST_RULES} more`, drawn: <Quiet>+ {rules.length - MOST_RULES} more</Quiet> }] : []),
-  ]
-  return <Tip lines={lines}>{button}</Tip>
+const ROUTE_DOT_RATING = { good: "bg-success", unstable: "bg-warning", bad: "bg-destructive", none: "bg-muted-foreground/40" } as const
+
+function routeDotClass(route: Route, servers: Map<ServerView["id"], ServerView>): { colour: string; pulse: boolean } {
+  switch (route.status) {
+    case "failed": return { colour: "bg-destructive", pulse: false }
+    case "checking": return { colour: "bg-muted-foreground/40", pulse: true }
+    case "direct": case "block": return { colour: "bg-muted-foreground", pulse: route.pending }
+    case "serving": {
+      const on = drawnServer(route)
+      const server = on ? servers.get(on) : undefined
+      return { colour: server ? ROUTE_DOT_RATING[rate(server).rating] : "bg-success", pulse: route.pending }
+    }
+  }
 }
 
-/** A slot's tile. Every tile uses the same 4-row layout so heights stay identical whether split routing has rules or not. */
+/** Visual indicator for one route in a split-routed tile's Row 3 strip: Ban for Block, Globe for Direct, a red ✕ for an offline
+ * exit, status dot for other proxy exits. */
+function RouteGlyph({ route, servers }: { route: Route; servers: Map<ServerView["id"], ServerView> }) {
+  if (route.status === "failed") return <CircleXIcon className="text-destructive size-3 shrink-0" aria-hidden />
+  if (route.status === "block") return <BanIcon className={cn("text-muted-foreground size-3 shrink-0", route.pending && "motion-safe:animate-pulse")} aria-hidden />
+  if (route.status === "direct") return <GlobeIcon className={cn("text-muted-foreground size-3 shrink-0", route.pending && "motion-safe:animate-pulse")} aria-hidden />
+  const d = routeDotClass(route, servers)
+  return <span className={cn("size-2 shrink-0 rounded-full", d.colour, d.pulse && "motion-safe:animate-pulse")} aria-hidden />
+}
+
+/** Row 3 on a split-routed tile: VPN Client troubles first, otherwise compact route-type glyph strip with live rules hover card,
+ * concise text only on trouble or activity, and link opening the split route's page. */
+function SplitState({ slot, view, servers, list, out, rename }: {
+  slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void
+}) {
+  const splitId = slot.exit.kind === "split" ? slot.exit.split : null
+  const client = clientLine(slot, view.unifiTrouble)
+  const quiet = client === null && unestablished(slot)
+  const connecting = useConnectingGrace(slot.createdAt, quiet)
+  if (out === "exit") return <Pending words="Switching…" />
+  if (client !== null || quiet || connecting || splitId === null) {
+    const resolved = { ...slot, exit: slotDefaultExit(slot, view.splitRoutes) }
+    return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} rename={rename} />
+  }
+  const routes = routesOf(slot, view.splitRoutes)
+  const defRoute = routes[0]
+  const ruleRoutes = routes.slice(1)
+  const failedRules = ruleRoutes.filter((r) => r.status === "failed").length
+  const defaultFailed = slot.status === "failed"
+  const bad = routes.filter((r) => {
+    const on = drawnServer(r)
+    const server = on && servers.get(on)
+    return r.status === "serving" && server ? rate(server).rating === "bad" : false
+  }).length
+  const pending = routes.some((r) => r.pending)
+  const checking = routes.some((r) => r.status === "checking")
+  const extra = Math.max(0, ruleRoutes.length - MOST_DOTS)
+  const shownRules = ruleRoutes.slice(0, MOST_DOTS)
+  const note = defaultFailed && failedRules === ruleRoutes.length ? <Toned tone="bad" className="truncate">All exits offline</Toned>
+    : failedRules > 0 && defaultFailed ? <Toned tone="bad" className="truncate">{counted(failedRules + 1, "exit")} offline</Toned>
+    : failedRules > 0 ? <Toned tone="bad" className="truncate">{counted(failedRules, "rule")} offline</Toned>
+    : defaultFailed ? <Toned tone="bad" className="truncate">Default offline</Toned>
+    : bad > 0 ? <Toned tone="bad" className="truncate">{bad} failing</Toned>
+    : pending ? <Quiet className="truncate">Switching…</Quiet>
+    : checking ? <Quiet className="truncate">Checking…</Quiet>
+    : null
+  const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
+  const lines = () => [
+    ...slot.rules.slice(0, MOST_RULES).map((rule) => {
+      const [listLabel, exitLabel] = [listName(rule.list, view.ruleLists), exitWords(rule.exit, view.groups, view.sources, servers)]
+      return {
+        words: `${listLabel} → ${exitLabel}`,
+        drawn: <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1">{listLabel}<Quiet> → </Quiet>{exitLabel}</span><RuleNow route={ruleRoute(slot, rule)} servers={servers} /></span>,
+      }
+    }),
+    ...(slot.rules.length > MOST_RULES ? [{ words: `+ ${slot.rules.length - MOST_RULES} more`, drawn: <Quiet>+ {slot.rules.length - MOST_RULES} more</Quiet> }] : []),
+    {
+      words: `Everything else → ${defExitWords}`,
+      drawn: <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1"><Quiet>Everything else → </Quiet>{defExitWords}</span><RuleNow route={defRoute} servers={servers} /></span>,
+    },
+  ]
+  return (
+    <Tip lines={lines}>
+      <Link to={splitRouteAt(splitId)} state={{ inApp: true }} data-slot="split-state"
+        aria-label={`Routing status for ${slot.name}`}
+        className="hover:bg-muted/50 focus-visible:ring-ring/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none focus-visible:ring-2">
+        <span className="flex shrink-0 items-center gap-1" aria-hidden>
+          {shownRules.map((r, i) => <RouteGlyph key={slot.rules[i]?.id ?? i} route={r} servers={servers} />)}
+          {extra > 0 && <Quiet className="text-[11px] tabular-nums">+{extra}</Quiet>}
+          {shownRules.length > 0 && <span className="bg-border mx-0.5 h-2.5 w-px" />}
+          <RouteGlyph route={defRoute} servers={servers} />
+        </span>
+        {note && <span className="ml-auto min-w-0 truncate text-right">{note}</span>}
+        <ChevronRightIcon className={cn("text-muted-foreground size-3.5 shrink-0", !note && "ml-auto")} aria-hidden />
+      </Link>
+    </Tip>
+  )
+}
+
+/** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
   const rename = useRename(slot, view, write)
   const errorId = useId()
   const client = useControl(actions.enableClient(slot.id))
-  const split = slot.rules.length > 0
+  const split = slot.exit.kind === "split"
   return (
     <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       <div className="flex h-6 items-center gap-2">
@@ -341,10 +375,12 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         )}
       </div>
       {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
-      <ExitMenu value={write.shown.exit} onChange={write.pick} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-        label={`Exit of ${slot.name}`} prefix={split ? "Default" : undefined} className="w-full" />
-      <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5"><SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} /></div>
-      <RulesBar slot={slot} view={view} servers={servers} />
+      <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+        label={`Exit of ${slot.name}`} className="w-full" />
+      <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5">
+        {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />
+          : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />}
+      </div>
     </Card>
   )
 }
@@ -389,7 +425,7 @@ const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.p
 type AddingSlot = { readonly offered: string; readonly name: string; readonly exit: Exit; readonly pressedAt: number | null }
 
 /** Add makes a VPN Client on the gateway, so a press of it writes nothing: the box becomes the new slot's card, in its place, and
- * the card's Create makes it. The card goes with its slot's landing, with Cancel, × and Escape, and with the box, when UniFi's
+ * the card's Create makes it. The card goes with its slot's landing, with Cancel and Escape, and with the box, when UniFi's
  * trouble takes its place or no VPN Client is left free. Gone, it leaves the keys on the box, unless something else has them. */
 function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   /* Each Create makes a slot at an id of its own, the store's, so one after a create that landed is a second slot, never a 412. */
@@ -428,7 +464,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
     const { exit } = adding
     if (creating || taken || name === "") return
     setAdding({ ...adding, pressedAt: add.landings })
-    add.press({ name, exit, rules: [] }, {
+    add.press({ name, exit }, {
       what: name, precondition: { kind: "create" }, refused: (refusal) => refusedExit(refusal.reason, exit, view, servers),
       shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && held.current,
     })
@@ -436,10 +472,10 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
   return <NewSlotCard adding={adding} creating={creating} taken={taken} error={taken ? NAME_TAKEN : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
 }
 
-/** The new slot's card, in a tile's shape: its name ready to type over where the tile has its name, the `+` in its dot's place, its
- * Exit, and Cancel and Create on its line. A name another VPN Client has is ringed with the reason under it, and Create takes no
- * press. One the daemon refused is too, until the next edit, but Create asks again. Enter in the name creates nothing: Add leaves the
- * keys there, so its second Enter would make a slot. While its create is out the card takes no edit and stays. */
+/** The new slot's card, in a tile's shape: a muted dot in the status dot's place, its name ready to type over where the tile has its
+ * name, its Exit, and Cancel and Create on its line. A name another VPN Client has is ringed with the reason under it, and Create
+ * takes no press. One the daemon refused is too, until the next edit, but Create asks again. Enter in the name creates nothing: Add
+ * leaves the keys there, so its second Enter would make a slot. While its create is out the card takes no edit and stays. */
 function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, view, servers, list }: {
   adding: AddingSlot; creating: boolean; taken: boolean; error: string | null; edit: (patch: Pick<AddingSlot, "name"> | Pick<AddingSlot, "exit">) => void; cancel: () => void; create: () => void
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>
@@ -455,13 +491,12 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
   return (
     <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label="New slot" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <div className="flex h-6 items-center gap-2">
-        <PlusIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+        <RatingMark rating="none" />
         <Input autoFocus aria-label="New slot name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
-        <Button type="button" size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel new slot" title="Cancel" disabled={creating} onClick={cancel}><XIcon className="size-3.5" /></Button>
       </div>
       {error !== null && <FieldError id={errorId}>{error}</FieldError>}
-      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new slot" className="w-full" />
-      <div className="mt-auto flex min-h-6 items-center justify-end gap-1.5">
+      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new slot" className="w-full" />
+      <div className="flex min-h-6 items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="outline" disabled={creating} onClick={cancel}>Cancel</Button>
         <Button type="button" size="sm" disabled={creating || taken || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
           {creating && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create
@@ -471,29 +506,20 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
   )
 }
 
-/** The board, and over it the rules of the slot its address names. An address whose slot the view doesn't have is the board's own. */
+/** The board of VPN Clients. */
 export function Board({ data }: { data: View }) {
   const list = useRead(serversRead)
   const servers = useServerIndex()
-  const [search] = useSearchParams()
-  const navigate = useNavigate()
   const board = boardBoxes(data.slots, data.vpnClients)
-  const asked = search.get(RULES_PARAM)
-  const routed = asked === null ? undefined : data.slots.find((s) => s.id === asked)
-  const gone = asked !== null && routed === undefined
-  useEffect(() => { if (gone) void navigate("/", { replace: true }) }, [gone, navigate])
   return (
-    <>
-      <OpenMenus>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" role="list" aria-label="VPN Clients">
-          {board.boxes.map((box) => box.kind === "slot"
-            ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />
-            : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}
-          {(!data.vpnClients.known || board.free > 0) && <AddBox view={data} servers={servers} list={list} />}
-        </div>
-      </OpenMenus>
-      {routed && <RoutingSheet key={routed.id} slot={routed} view={data} servers={servers} list={list} />}
-    </>
+    <OpenMenus>
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" role="list" aria-label="VPN Clients">
+        {board.boxes.map((box) => box.kind === "slot"
+          ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />
+          : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}
+        {(!data.vpnClients.known || board.free > 0) && <AddBox view={data} servers={servers} list={list} />}
+      </div>
+    </OpenMenus>
   )
 }
 

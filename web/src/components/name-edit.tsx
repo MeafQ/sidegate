@@ -71,10 +71,12 @@ export function useNaming(open: string | null) {
  * a click on it renames. While the rename is out (`pending`) the name shows what was sent and the spinner stands in the
  * pencil's place. While another write of its control is out (`waits`) the pencil takes no press and doesn't spin. A name the
  * page refuses (`refuse`) keeps the field open, ringed, with the reason under it: Enter and leaving the field don't take it, and
- * the × beside it, as Esc does, puts the old name back. */
-export function NameEdit({ shown, start, placeholder, refuse, pending = false, waits = false, startNaming = false, lines, onFinish }: {
+ * the × beside it, as Esc does, puts the old name back. `onDraft` hears the text as it is typed, from the pencil's press on, and null
+ * once the field closes, after `onFinish`. */
+export function NameEdit({ shown, start, placeholder, refuse, pending = false, waits = false, startNaming = false, lines, onFinish, onDraft }: {
   shown: string; start: string; placeholder?: string; refuse?: (text: string) => string | null; pending?: boolean; waits?: boolean; startNaming?: boolean; lines?: number
   onFinish: (name: string | null) => void
+  onDraft?: (text: string | null) => void
 }) {
   const { naming, start: begin, type, finish: close } = useNaming(startNaming ? start : null)
   /* Focused once its effects run, not as it mounts, so a closing sheet's focus trap, which ends in the same commit, can't take
@@ -86,9 +88,14 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   const finish = (keep: boolean) => {
     if (keep && refused !== null) return
     const named = close(keep)
-    if (named !== undefined) onFinish(named)
+    if (named === undefined) return
+    onFinish(named)
+    onDraft?.(null)
   }
-  const rename = () => begin(start)
+  const rename = () => {
+    begin(start)
+    onDraft?.(start)
+  }
   if (naming.kind === "showing" && lines) return <LongName name={shown} lines={lines} pending={pending} waits={waits} onRename={rename} />
   if (naming.kind === "showing") {
     return (
@@ -105,7 +112,7 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
       <span className="flex min-w-0 items-center gap-1">
         <Input ref={field} aria-label={`Name of ${shown}`} className="h-6 w-48 px-1.5 text-sm font-semibold" value={naming.text} placeholder={placeholder}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? "name-refused" : undefined}
-          onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)} onBlur={() => finish(true)}
+          onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }} onBlur={() => finish(true)}
           onKeyDown={(e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false) }} />
         {refused !== null && (
           <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"

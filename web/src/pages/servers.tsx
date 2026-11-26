@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
 import { ClipboardPasteIcon, CheckIcon, FlagIcon, ListFilterIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon, SquareCheckIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -30,10 +30,10 @@ import { skippedOf } from "@/lib/feed"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { feedOrder } from "@/lib/outbound"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
-import { useNow } from "@/lib/clock"
+import { useCoarseNow } from "@/lib/clock"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { Protocol, type Box as BoxCondition, type Exit, type GroupView, type Members, type ServerView, type SlotView, type SourceId, type SourceView, type View } from "@/lib/schema"
-import { exitWords, routesOf, usageName } from "@/lib/slots"
+import { defaultRoute, exitWords, routesOf, usageName } from "@/lib/slots"
 import { groupState } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -59,17 +59,18 @@ const isExit = (row: Exitable, exit: Exit) =>
   row.kind === "source" ? exit.kind === "source" && exit.source === row.source.id : exit.kind === "group" && exit.group === row.group.id
 
 /** The servers routes are on right now through this source or group. */
-const inUseThrough = (row: Exitable, slots: SlotView[]) => new Set(slots.flatMap(routesOf).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
+const inUseThrough = (row: Exitable, slots: SlotView[], splitRoutes: View["splitRoutes"]) =>
+  new Set(slots.flatMap((slot) => routesOf(slot, splitRoutes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
 /** Which routes a server carries, and through what: a slot by its name, and a rule by its slot's and its list's. Group or source
  * membership alone isn't use. On `here`'s own tab, a route whose Exit is `here` needs no "via". */
 function carrying(server: ServerView, slots: SlotView[], view: View, here?: Exitable): string[] {
-  return slots.flatMap((slot) => [slot, ...slot.rules.map((rule) => ({ ...rule, name: usageName({ slot, rule }, view.ruleLists) }))]).flatMap(({ exit, appliedServer, name }) => {
+  return slots.flatMap((slot) => [{ ...defaultRoute(slot, view.splitRoutes), name: slot.name }, ...slot.rules.map((rule) => ({ ...rule, name: usageName({ slot, rule }, view.ruleLists) }))]).flatMap(({ exit, appliedServer, name }) => {
     if (exit.kind === "server") return exit.server === server.id ? [name] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
     if (gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit))) return [name]
-    return [`${name} via ${exitWords(exit, view.groups, view.sources, new Map())}`]
+    return [`${name} via ${exitWords(exit, view.groups, view.sources, new Map(), view.splitRoutes)}`]
   })
 }
 
@@ -378,16 +379,16 @@ const COLUMNS: Column[] = [
   { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7", head: "px-1", cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28",
-    render: (s, r) => draw(SOURCE, s.source, r) },
-  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[60.5rem]/main:hidden", width: "w-36",
+  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-40 @min-[70rem]/main:w-44",
+    cell: "text-muted-foreground", render: (s, r) => draw(SOURCE, s.source, r) },
+  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-36",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-28 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. */
   { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-24 @max-[51.5rem]/main:w-16", head: "text-right",
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
-  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36",
+  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36", head: "pl-6", cell: "pl-6",
     render: (_, r) => r.uses || <Quiet>—</Quiet> },
   { key: "test", label: "Test", hide: "@max-[29.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]
@@ -561,7 +562,7 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const lineFields = columns.flatMap(fieldsOf)
 
   const uses = useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, here)])), [pool, view, here])
-  const words = search.trim().toLowerCase()
+  const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
     /* Each word narrows further. */
     const each = words.split(/\s+/).filter(Boolean)
@@ -579,15 +580,26 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
   const others = members.length === 0 ? 0 : matched.length - members.length
   const shown = others === 0 || showOthers ? matched : members
 
-  const now = useNow()
+  /* Mount large tables progressively (60 rows immediately, then +120/frame) so opening 400+ servers paints without stalling the main thread. */
+  const INITIAL_ROWS = 60
+  const BATCH_ROWS = 120
+  const [mounted, setMounted] = useState(INITIAL_ROWS)
+  useEffect(() => {
+    if (mounted >= shown.length) return
+    const raf = requestAnimationFrame(() => startTransition(() => setMounted((n) => Math.min(shown.length, n + BATCH_ROWS))))
+    return () => cancelAnimationFrame(raf)
+  }, [mounted, shown.length])
+  const visible = shown.length > mounted ? shown.slice(0, mounted) : shown
+
+  const now = useCoarseNow()
   /* A tick in a group that held none shows the others still, so the rows it was one of stay where they are. */
   const tick = useLatest(box && ((s: ServerView) => {
     if (folds && members.length === 0) setShowOthers(true)
     box.tick(s)
   }))
-  const active = here && inUseThrough(here, view.slots)
+  const active = here && inUseThrough(here, view.slots, view.splitRoutes)
   const grouped = useMemo(() => ofSource && groupsByHome(pool), [ofSource, pool])
-  const sections = useMemo<Section[] | null>(() => (grouped && source && shown.length > 0 ? sectionsOf(shown, source) : null), [grouped, source, shown])
+  const sections = useMemo<Section[] | null>(() => (grouped && source && visible.length > 0 ? sectionsOf(visible, source) : null), [grouped, source, visible])
   const headed = useMemo(() => new Set(grouped && source ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [s.heading.key as string] : [])) : []), [grouped, source, pool])
   const unheaded = skipped ? [...skipped.loose, ...[...skipped.byConfig].flatMap(([key, entries]) => (headed.has(key) ? [] : entries))] : []
   const row = (server: ServerView) => {
@@ -638,7 +650,7 @@ function ServerBrowser({ pool, list, box, view, order, source, here, filters, sk
               {section.rows.map(row)}
             </TableBody>
           )) : (
-            <TableBody>{shown.map(row)}</TableBody>
+            <TableBody>{visible.map(row)}</TableBody>
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}

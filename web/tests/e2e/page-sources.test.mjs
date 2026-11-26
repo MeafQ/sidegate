@@ -1422,11 +1422,11 @@ describe("a source's page", () => {
 })
 
 describe("adding a source", () => {
-  test("17. Add offers Source and Group, and Add source is one field that names no kind: a URL shows a link and Advanced, share links a list and their count, other text the list alone", async () => {
+  test("17. Add offers Source, Group and Split route, and Add source is one field that names no kind: a URL shows a link and Advanced, share links a list and their count, other text the list alone", async () => {
     const { page, close } = await open("servers")
     try {
       await nav(page).getByRole("button", { name: "Add", exact: true }).click()
-      assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Source", "Group"])
+      assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Source", "Group", "Split route"])
       await page.getByRole("menuitem", { name: "Source", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Add source" })
       const field = dialog.getByLabel("Source", { exact: true })

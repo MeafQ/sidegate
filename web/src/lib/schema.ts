@@ -8,6 +8,7 @@ export const SourceId = z.string().min(1).brand<"SourceId">()
 export const LineageId = z.string().min(1).brand<"LineageId">()
 export const SlotId = z.string().min(1).brand<"SlotId">()
 export const GroupId = z.string().min(1).brand<"GroupId">()
+export const SplitRouteId = z.string().min(1).brand<"SplitRouteId">()
 export const RuleListId = z.string().min(1).brand<"RuleListId">()
 export const RuleId = z.string().min(1).brand<"RuleId">()
 /** An Exit the product defines. */
@@ -18,6 +19,7 @@ export type SourceId = z.infer<typeof SourceId>
 export type LineageId = z.infer<typeof LineageId>
 export type SlotId = z.infer<typeof SlotId>
 export type GroupId = z.infer<typeof GroupId>
+export type SplitRouteId = z.infer<typeof SplitRouteId>
 export type RuleListId = z.infer<typeof RuleListId>
 export type RuleId = z.infer<typeof RuleId>
 export type BuiltInId = z.infer<typeof BuiltInId>
@@ -28,7 +30,8 @@ const Time = z.iso.datetime({ offset: true })
 const Seconds = z.number().nonnegative()
 const Count = z.number().int().nonnegative()
 
-export const Exit = z.discriminatedUnion("kind", [
+/** An Exit a split route's rule or default takes: anything but another split route. */
+const LEAF_EXITS = [
   z.strictObject({ kind: z.literal("server"), server: LineageId }),
   z.strictObject({ kind: z.literal("group"), group: GroupId }),
   /** A whole subscription: the servers that pass its filter, failing over with its priority. */
@@ -37,22 +40,49 @@ export const Exit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("all") }),
   z.strictObject({ kind: z.literal("direct") }),
   z.strictObject({ kind: z.literal("block") }),
-])
+] as const
+export const LeafExit = z.discriminatedUnion("kind", LEAF_EXITS)
+export type LeafExit = z.infer<typeof LeafExit>
+
+/** A slot's Exit: a leaf, or a named, reusable split-routing policy, never nested inside another split route. */
+export const Exit = z.discriminatedUnion("kind", [...LEAF_EXITS, z.strictObject({ kind: z.literal("split"), split: SplitRouteId })])
 export type Exit = z.infer<typeof Exit>
 
-/** One rule of a slot as sent. The daemon names a rule sent with no id, and an id outlives its rule's edits and moves. */
-export const SlotRuleInput = z.strictObject({ id: RuleId.optional(), list: RuleListId, exit: Exit })
+/** One rule of a split route as sent. The daemon names a rule sent with no id, and an id outlives its rule's edits and moves. */
+export const SlotRuleInput = z.strictObject({ id: RuleId.optional(), list: RuleListId, exit: LeafExit })
 export type SlotRuleInput = z.infer<typeof SlotRuleInput>
 
-/** PUT /api/slots/{id}. Its rules come before its Exit, first match first. */
-export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit, rules: z.array(SlotRuleInput) })
+/** PUT /api/slots/{id}. */
+export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit })
 export type SlotInput = z.infer<typeof SlotInput>
-/** A slot's write as the page presses it: what it sends, and which part of it the reader changed. A `rule` is one rule's Exit, or
- * the rule itself where the input no longer has it. */
-export type SlotEdit = { readonly input: SlotInput; readonly edit: "exit" | "name" | "rules" | { readonly kind: "rule"; readonly rule: RuleId } }
+/** A slot's write as the page presses it: what it sends, and which part of it the reader changed. */
+export type SlotEdit = { readonly input: SlotInput; readonly edit: "exit" | "name" }
 
-/** One route that uses something: a slot's rule, or with a null rule its default Exit. */
-export const UsageRef = z.strictObject({ slot: SlotId, rule: RuleId.nullable() })
+/** One rule of a stored split route. */
+export const SplitRuleView = z.strictObject({ id: RuleId, list: RuleListId, exit: LeafExit })
+export type SplitRuleView = z.infer<typeof SplitRuleView>
+
+/** PUT /api/split-routes/{id}. Rules come before default, first match first. */
+export const SplitRouteInput = z.strictObject({ name: z.string().min(1), default: LeafExit, rules: z.array(SlotRuleInput) })
+export type SplitRouteInput = z.infer<typeof SplitRouteInput>
+
+/** A named, reusable split-routing policy in View.splitRoutes. */
+export const SplitRouteView = z.strictObject({
+  id: SplitRouteId,
+  revision: Count,
+  name: z.string(),
+  default: LeafExit,
+  rules: z.array(SplitRuleView),
+  /** Slots currently pointing at this split route. */
+  usedBy: z.array(SlotId),
+})
+export type SplitRouteView = z.infer<typeof SplitRouteView>
+
+/** What references a group, source or rule list: a direct slot, or a split route's default (rule: null) or rule. */
+export const UsageRef = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("slot"), slot: SlotId }),
+  z.strictObject({ kind: z.literal("split"), split: SplitRouteId, rule: RuleId.nullable() }),
+])
 export type UsageRef = z.infer<typeof UsageRef>
 
 export const Verdict = z.enum(["unknown", "succeeded", "failed"])
@@ -115,7 +145,7 @@ const RouteDown = DownReason.exclude(["unselected", "deleting", "noExit"]).nulla
 export const SlotRuleView = z.strictObject({
   id: RuleId,
   list: RuleListId,
-  exit: Exit,
+  exit: LeafExit,
   status: RouteStatus,
   downReason: RouteDown,
   server: LineageId.nullable(),
@@ -228,7 +258,7 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 /** Why a refresh failed: a code, or an answer's HTTP status other than 200 or 304. */
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
-  "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries", "rules_too_large",
+  "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
@@ -387,6 +417,7 @@ export const View = z.strictObject({
   slots: z.array(SlotView),
   sources: z.array(SourceView),
   groups: z.array(GroupView),
+  splitRoutes: z.array(SplitRouteView),
   ruleLists: z.array(RuleListView),
   builtIns: z.array(BuiltInExitView),
   wan: WanState,

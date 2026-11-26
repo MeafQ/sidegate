@@ -40,6 +40,17 @@ describe("the fake daemon's source, as Go sends it", () => {
     })
     assert.equal(res.status, 400, await res.clone().text())
   })
+
+  test("refuses a split route with a rule id twice as malformed, as Go does", async () => {
+    const { csrf } = (await (await fetch(`${daemon.url}api/session`)).json()) as { csrf: string }
+    const rule = (list: string) => ({ id: "r1", list, exit: { kind: "block" } })
+    const res = await fetch(`${daemon.url}api/split-routes/home`, {
+      method: "PUT", headers: { "Content-Type": "application/json", "If-None-Match": "*", "X-Sidegate-Csrf": csrf, "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ name: "Home", default: { kind: "direct" }, rules: [rule("ads"), rule("us")] }),
+    })
+    assert.equal(res.status, 422)
+    assert.equal(((await res.json()) as { reason: string }).reason, "malformed")
+  })
 })
 
 describe("the fake daemon's reference feed", () => {

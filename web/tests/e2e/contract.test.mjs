@@ -7,14 +7,14 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, GroupPreview, GroupView, RefreshEvent, RuleListText, RuleListView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, GroupPreview, GroupView, RefreshEvent, RuleListText, RuleListView, ServerPage, Session, SettingsView, SlotView, SourceView, SplitRouteView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
 const FIRST_PORT = Number(process.env.E2E_PORT ?? 5461) + 8
 const AURORA = "all-aurora"
-const POOL = { name: "Asia", exit: { kind: "group", group: AURORA }, rules: [] }
+const POOL = { name: "Asia", exit: { kind: "group", group: AURORA } }
 const among = (...values) => ({ not: false, values })
 const RULE = { sources: among("aurora"), countries: among(), protocols: among(), include: "", exclude: "", box: null }
 /** A hand-picked group's rule: box is ticked, alone. */
@@ -276,7 +276,7 @@ contract("every route that reads a body answers one of another form as Go does",
   const create = { "If-None-Match": "*" }
   const routes = [
     ["PUT", "api/settings", { "If-Match": '"5"' }], ["PUT", "api/settings/check-for-updates"], ["POST", "api/update/check"], ["POST", "api/update"], ["PUT", "api/unifi/key"],
-    ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
+    ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/split-routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
     ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", `api/groups/${AURORA}/ticked/l-ams`], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
     ["POST", "api/sources/aurora/refresh"], ["PUT", "api/rule-lists", create], ["PUT", "api/rule-lists/new", create],
   ]
@@ -350,7 +350,7 @@ contract("a slot's Exit must be usable when it is chosen", async (step) => {
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const answer of [state.fake, state.real]) {
     const aurora = answer.json.sources.find((x) => x.id === "aurora")
-    assert.deepEqual([aurora.usedBy, aurora.removes], [[{ slot: "eu", rule: null }, { slot: "new", rule: null }], [AURORA]], "every route the delete is refused for, by the source or a group it removes, and that group")
+    assert.deepEqual([aurora.usedBy, aurora.removes], [[{ kind: "slot", slot: "eu" }, { kind: "slot", slot: "new" }], [AURORA]], "every route the delete is refused for, by the source or a group it removes, and that group")
   }
   await step({ method: "DELETE", path: "api/sources/aurora", key: "x-del" }, { status: 409, kind: "referenced" })
 })
@@ -416,7 +416,7 @@ contract("a pasted line that is no entry is refused by its line, and text with n
   const refused = [
     ["example.com\n10.0.0.1\n", "badRuleEntry", "Private IP range on line 2"], ["# c\n\nnot a host\n", "badRuleEntry", "Invalid entry on line 3"], ["::1\n", "badRuleEntry", "IPv6 is not supported on line 1"],
     ["localhost\n", "badRuleEntry", "Invalid entry on line 1"], ["http://video.example\n", "badRuleEntry", "Invalid entry on line 1"], ["1.1.1.1/33\n", "badRuleEntry", "Invalid entry on line 1"],
-    ["", "noUsableEntries"], ["# nothing\n// more\n", "noUsableEntries"], [Array.from({ length: 25_001 }, (_, i) => `a${i}.example`).join("\n"), "tooManyEntries"],
+    ["", "noUsableEntries"], ["# nothing\n// more\n", "noUsableEntries"], ["SRS\x02\x00binary", "unsupportedFormat"], ["#" + "x".repeat(512 * 1024), "tooLarge"],
   ]
   for (const [i, [text, reason, detail]] of refused.entries()) {
     const answer = await step(makeList("bad", `b-${i}`, { name: "Bad", origin: { kind: "manual", text } }), { status: 422, kind: "validation" })
@@ -443,38 +443,54 @@ contract("a fetched rule list's URL is its own read, and its refresh is asked fo
   await step({ method: "POST", path: "api/rule-lists/gone/refresh", key: "f-refresh-gone" }, { status: 404, kind: "validation" })
 })
 
-contract("a slot's rules: required, each on a list of its own, at an Exit that can be used, and what they use can't go", async (step) => {
-  const eu = (key, rules, revision, rest = {}) => write("api/slots/eu", key, { body: { name: "EU", exit: { kind: "direct" }, rules, ...rest }, headers: { "If-Match": `"${revision}"` } })
+contract("split routes: reusable entity with rules, shared across slots, no nesting, and what they use can't go", async (step) => {
+  const srPut = (id, key, body, headers) => write(`api/split-routes/${id}`, key, { body, headers })
+  const create = { "If-None-Match": "*" }
   const reason = async (request, status = 422) => (await step(request, { status, kind: "validation" })).real.json.reason
-  assert.equal(await reason(write("api/slots/eu", "u-none", { body: { name: "EU", exit: { kind: "direct" } }, headers: { "If-Match": '"3"' } }), 400), "malformed")
-  assert.equal(await reason(eu("u-null", null, 3), 400), "malformed")
+  assert.equal(await reason(srPut("home", "u-none", { name: "Home", default: { kind: "direct" } }, create), 400), "malformed")
+  assert.equal(await reason(srPut("home", "u-null", { name: "Home", default: { kind: "direct" }, rules: null }, create), 400), "malformed")
+  assert.equal(await reason(srPut("home", "u-empty", { name: "Home", default: { kind: "direct" }, rules: [] }, create)), "ruleMissing")
   await step(makeList("stream", "u-list"), { status: 200 })
   await step(makeList("ads", "u-ads", { name: "Ads", origin: { kind: "manual", text: "ads.example" } }), { status: 200 })
   const on = (list, exit = { kind: "all" }, rest = {}) => ({ list, exit, ...rest })
-  assert.equal(await reason(eu("u-gone", [on("nothing")], 3)), "ruleListGone")
-  assert.equal(await reason(eu("u-twice", [on("stream"), on("stream", { kind: "block" })], 3)), "duplicateRuleList")
-  assert.equal(await reason(eu("u-many", Array.from({ length: 33 }, (_, i) => on(`l${i}`)), 3)), "tooManyRules")
-  assert.equal(await reason(eu("u-exit", [on("stream", { kind: "group", group: "nobody" })], 3)), "groupGone")
-  assert.equal(await reason(eu("u-arm", [on("stream", { kind: "all", group: AURORA })], 3)), "malformed")
-  assert.equal(await reason(eu("u-id", [on("stream", { kind: "all" }, { id: "a/b" })], 3)), "badId")
-  const saved = await step(eu("u-save", [on("stream", { kind: "group", group: AURORA }, { id: "r1" }), on("ads", { kind: "block" })], 3), { status: 200, schema: SlotView })
+  const body = (rules, def = { kind: "direct" }) => ({ name: "Home", default: def, rules })
+  assert.equal(await reason(srPut("home", "u-gone", body([on("nothing")]), create)), "ruleListGone")
+  assert.equal(await reason(srPut("home", "u-twice", body([on("stream"), on("stream", { kind: "block" })]), create)), "duplicateRuleList")
+  assert.equal(await reason(srPut("home", "u-many", body(Array.from({ length: 33 }, (_, i) => on(`l${i}`))), create)), "tooManyRules")
+  assert.equal(await reason(srPut("home", "u-exit", body([on("stream", { kind: "group", group: "nobody" })]), create)), "groupGone")
+  assert.equal(await reason(srPut("home", "u-arm", body([on("stream", { kind: "all", group: AURORA })]), create)), "malformed")
+  assert.equal(await reason(srPut("home", "u-id", body([on("stream", { kind: "all" }, { id: "a/b" })]), create)), "badId")
+  assert.equal(await reason(srPut("home", "u-id-twice", body([on("stream", { kind: "all" }, { id: "r1" }), on("ads", { kind: "block" }, { id: "r1" })]), create)), "malformed")
+  assert.equal(await reason(srPut("home", "u-nest-def", body([on("stream", { kind: "block" })], { kind: "split", split: "other" }), create)), "malformed")
+  assert.equal(await reason(srPut("home", "u-nest-rule", body([on("stream", { kind: "split", split: "other" })]), create)), "malformed")
+  const saved = await step(srPut("home", "u-save", body([on("stream", { kind: "group", group: AURORA }, { id: "r1" }), on("ads", { kind: "block" })]), create), { status: 200, schema: SplitRouteView })
   for (const { json } of [saved.fake, saved.real]) {
     assert.deepEqual(json.rules.map((r) => [r.list, r.exit.kind]), [["stream", "group"], ["ads", "block"]])
     assert.equal(json.rules[0].id, "r1", "a client's id stays")
     assert.match(json.rules[1].id, /^[a-zA-Z0-9_-]{1,32}$/, "a rule sent with none is named")
+    assert.deepEqual(json.usedBy, [])
   }
+  assert.equal(await reason(srPut("dup", "u-dupname", { name: " HOME ", default: { kind: "direct" }, rules: [on("ads", { kind: "block" })] }, create)), "nameTaken")
+  await step(write("api/slots/eu", "u-point", { body: { name: "EU", exit: { kind: "split", split: "home" } }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const [who, { json }] of Object.entries(state)) {
-    const rule = { slot: "eu", rule: "r1" }
+    const rule = { kind: "split", split: "home", rule: "r1" }
     assert.deepEqual(json.groups.find((g) => g.id === AURORA).usedBy, [rule], who)
     assert.deepEqual(json.ruleLists.find((l) => l.id === "stream").usedBy, [rule], who)
     assert.deepEqual(json.sources.find((x) => x.id === "aurora").usedBy, [rule], who)
+    assert.deepEqual(json.splitRoutes.find((sr) => sr.id === "home").usedBy, ["eu"], who)
+    assert.deepEqual(json.slots.find((s) => s.id === "eu").rules.map((r) => [r.list, r.exit.kind]), [["stream", "group"], ["ads", "block"]], who)
   }
+  await step({ method: "DELETE", path: "api/split-routes/home", key: "u-del-split-busy" }, { status: 409, kind: "referenced" })
   await step({ method: "DELETE", path: "api/rule-lists/stream", key: "u-del-list" }, { status: 409, kind: "referenced" })
   await step({ method: "DELETE", path: `api/groups/${AURORA}`, key: "u-del-group" }, { status: 409, kind: "referenced" })
-  const version = saved.real.json.version
-  await step(eu("u-clear", [], version), { status: 200, schema: SlotView })
+  await step(write("api/slots/eu", "u-unpoint", { body: { name: "EU", exit: { kind: "direct" } }, headers: { "If-Match": '"4"' } }), { status: 200, schema: SlotView })
+  await step(srPut("home", "u-clear", body([]), { "If-Match": '"1"' }), { status: 200, schema: SplitRouteView })
   await step({ method: "DELETE", path: "api/rule-lists/stream", key: "u-del-list-2" }, { status: 200 })
+  await step({ method: "DELETE", path: "api/split-routes/home", key: "u-del-split" }, { status: 200 })
+  await step({ method: "DELETE", path: "api/split-routes/home", key: "u-del-split-2" }, { status: 404, kind: "validation" })
+  const reborn = await step(srPut("home", "u-reborn", body([on("ads", { kind: "block" })]), create), { status: 200, schema: SplitRouteView })
+  assert.equal(reborn.real.json.revision, 3, "an id's revisions carry on past a delete")
 })
 
 contract("All servers is an Exit while a source has a server, pressed as a group is, and keeps the source whose last servers it would use", async (step) => {
@@ -486,7 +502,7 @@ contract("All servers is an Exit while a source has a server, pressed as a group
     assert.deepEqual(json.sources[0].resolved.toSorted(), all.resolved.toSorted(), who)
   }
   await step({ method: "POST", path: "api/built-ins/all/preferred/l-fra", key: "a-idle" }, { status: 422, kind: "validation" })
-  await step(write(path, "a-all", { body: { name: "EU", exit: { kind: "all" }, rules: [] }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
+  await step(write(path, "a-all", { body: { name: "EU", exit: { kind: "all" } }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   const pressed = await step({ method: "POST", path: "api/built-ins/all/preferred/l-fra", key: "a-press" }, { status: 200, schema: ProbeResult })
   for (const [who, answer] of Object.entries(pressed)) assert.equal(answer.after.slots.find((s) => s.id === "eu").server, "l-fra", who)
   await step({ method: "POST", path: "api/built-ins/all/preferred/l-none", key: "a-none" }, { status: 404, kind: "validation" })
@@ -536,10 +552,10 @@ contract("one referential rule: what a slot uses can't go, and the refusal says 
   await step({ method: "DELETE", path: `api/groups/${AURORA}`, key: "r-group" }, { status: 409, kind: "referenced" })
   const body = { name: "Mine", members: PICKED, ticked: ["l-ams"] }
   await step(write("api/groups/mine", "r-mine", { body, headers: { "If-None-Match": "*" } }), { status: 200, schema: GroupView })
-  const moved = { name: "EU", exit: { kind: "group", group: "mine" }, rules: [] }
+  const moved = { name: "EU", exit: { kind: "group", group: "mine" } }
   await step(write("api/slots/eu", "r-move", { body: moved, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   await step({ method: "DELETE", path: "api/groups/mine", key: "r-used" }, { status: 409, kind: "referenced" })
-  const assigned = { name: "EU", exit: { kind: "server", server: "l-ams" }, rules: [] }
+  const assigned = { name: "EU", exit: { kind: "server", server: "l-ams" } }
   await step(write("api/slots/eu", "r-assign", { body: assigned, headers: { "If-Match": '"4"' } }), { status: 200, schema: SlotView })
   await step({ method: "DELETE", path: "api/sources/aurora", key: "r-server" }, { status: 409, kind: "referenced" })
 })
@@ -576,7 +592,7 @@ contract("a create's tick must name a server the gateway still has, and a missin
   for (const d of Object.values(daemons)) d.missServer("l-par")
   const missing = await step(write("api/groups/away", "m-away", { body: { name: "Away", members: PICKED, ticked: ["l-ams", "l-par"] }, headers: { "If-None-Match": "*" } }), { status: 200, schema: GroupView })
   for (const [who, answer] of Object.entries(missing)) assert.deepEqual([answer.json.ticked, answer.json.resolved], [["l-ams", "l-par"], ["l-ams"]], `${who}: a missing server's tick is kept and holds no member`)
-  await step(write("api/slots/eu", "m-direct", { body: { name: "EU", exit: { kind: "direct" }, rules: [] }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
+  await step(write("api/slots/eu", "m-direct", { body: { name: "EU", exit: { kind: "direct" } }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   await step({ method: "DELETE", path: "api/sources/aurora", key: "m-source" }, { status: 200 })
   const gone = await step(write("api/groups/late", "m-late", { body: { name: "Late", members: PICKED, ticked: ["l-ams"] }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "validation" })
   assert.equal(gone.real.json.reason, "serverGone", "a deleted source's server is a tombstone")
@@ -600,7 +616,7 @@ contract("a group's routes read any JSON body as Go decodes it, before the revis
 
 contract("deleting a source empties what a surviving group held of it", async (step) => {
   await step(write("api/groups/de", "e-de", { body: { name: "DE", members: { ...RULE, sources: among(), countries: among("DE") }, ticked: [] }, headers: { "If-None-Match": "*" } }), { status: 200, schema: GroupView })
-  await step(write("api/slots/eu", "e-direct", { body: { name: "EU", exit: { kind: "direct" }, rules: [] }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
+  await step(write("api/slots/eu", "e-direct", { body: { name: "EU", exit: { kind: "direct" } }, headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   await step({ method: "DELETE", path: "api/sources/aurora", key: "e-source" }, { status: 200 })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const [who, answer] of Object.entries(state)) {

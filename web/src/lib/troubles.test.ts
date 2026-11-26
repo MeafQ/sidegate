@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { groupState, lastWorked, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { groupState, lastWorked, refusalWords, splitRouteRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -388,5 +388,16 @@ describe("UniFi's standing", () => {
     assert.deepEqual(unifiStanding({ unifiTrouble: "notAnswering", unifi: { acceptedAt: at } }), { kind: "trouble", trouble: "notAnswering", lastWorked: at })
     assert.deepEqual(unifiStanding({ unifiTrouble: null, unifi: { acceptedAt: at } }), { kind: "answered", at })
     assert.deepEqual(unifiStanding({ unifiTrouble: null, unifi: { acceptedAt: null } }), { kind: "unanswered" })
+  })
+})
+
+describe("a split route's refusal", () => {
+  const refusal = (reason: string) => ({ reason, detail: null, message: `daemon says ${reason}` })
+  test("asks for a rule where a group's asks for a filter or servers", () => {
+    assert.equal(splitRouteRefusalWords(refusal("ruleMissing")), "Add at least one rule")
+    assert.equal(refusalWords(refusal("ruleMissing")), "Add a filter or select servers")
+  })
+  test("says every other reason as any refusal does", () => {
+    for (const reason of ["nameTaken", "ruleListGone", "unknownReason"]) assert.equal(splitRouteRefusalWords(refusal(reason)), refusalWords(refusal(reason)))
   })
 })

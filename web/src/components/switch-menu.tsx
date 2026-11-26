@@ -19,7 +19,7 @@ import { REASON_WORDS, wearsOff } from "@/lib/format"
 import { testWords } from "@/lib/health"
 import { useControls } from "@/lib/use-write"
 import type { Phase } from "@/lib/write"
-import type { LineageId, Preferred, ProbeResult, RuleListView, ServerView, SlotView, SourceView } from "@/lib/schema"
+import type { LineageId, Preferred, ProbeResult, RuleListView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** The refusals about the owner, not the server picked: their toast names the group or source. */
@@ -87,11 +87,11 @@ export function pressedServer({ phase, way }: { phase: Phase; way: string | null
  * owner's pick, the box says so on a line of its own under the server, which keeps its room unseen while the owner's menu is
  * open, and from a press on the pick until the box lands. While the words show, a press on them is a press on the line, and the
  * line's card stands under them. */
-export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, ruleLists, servers, sources, shows, lastKnown = false, moving = false, align, factSide, children }: {
+export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, splitRoutes, ruleLists, servers, sources, shows, lastKnown = false, moving = false, align, factSide, children }: {
   route: Route; menuKey: string
   /** How this line's neighbours are named, so one's open menu lights this line. */
   keyOf?: (usage: OwnerUsage) => string
-  owner: Owner; slots: readonly SlotView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; shows: string
+  owner: Owner; slots: readonly SlotView[]; splitRoutes?: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; shows: string
   /** The line shows the server the box draws from the daemon's word alone, which its name and its card say. */
   lastKnown?: boolean
   /** The slot is switching, by the daemon's view or a press of its owner's: `children` is the server it is going to, or its
@@ -108,7 +108,7 @@ export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, rul
   const [openMenu, setOpenMenu] = useOpenMenu()
   const open = openMenu === menuKey
   const setOpen = (on: boolean) => setOpenMenu((at) => (on ? menuKey : at === menuKey ? null : at))
-  const ownerOpen = openMenu !== null && ownerUsages(owner.exit, slots).some((usage) => keyOf(usage) === openMenu)
+  const ownerOpen = openMenu !== null && ownerUsages(owner.exit, slots, splitRoutes).some((usage) => keyOf(usage) === openMenu)
   const pick = useHeldPick(owner.view.preferred, now)
   const onThePick = pick !== null && onPick(route, pick)
   /* From a press on the pick until the box lands, the words keep their room unseen, so no box moves at the press or at a failure;
@@ -180,7 +180,7 @@ export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, rul
             </Button>
           </PopoverTrigger>
         </Tip>
-        <SwitchMenu key={opened} open={open} owner={owner} slots={slots} ruleLists={ruleLists} servers={servers} sources={sources} pick={pick} clearing={clearing} result={drawn} now={now} align={align} factSide={factSide} onPick={choose} onClear={clear} onClose={() => setOpen(false)} />
+        <SwitchMenu key={opened} open={open} owner={owner} slots={slots} splitRoutes={splitRoutes} ruleLists={ruleLists} servers={servers} sources={sources} pick={pick} clearing={clearing} result={drawn} now={now} align={align} factSide={factSide} onPick={choose} onClear={clear} onClose={() => setOpen(false)} />
       </Popover>
       {/* The line's label, as wide as the line: a press on it is the line's and the pointer on it lights the line's ground, but
         * only the line opens its card. The words under the name's first letter: past the line's 1px border, the flag and its gap. */}
@@ -198,13 +198,13 @@ export function SwitchLine({ route, menuKey, keyOf = usageKey, owner, slots, rul
  * so its menu ends in the way to every server. The row the slots are on has the
  * violet dot and takes no press. After a failed Test that row's Ping cell is the Test's for its minute, with its reason under the
  * server's name. The pick, while it holds, is a chip on its row's foot, whose × is Clear. */
-function SwitchMenu({ open, owner, slots, ruleLists, servers, sources, pick, clearing, result, now, align, factSide, onPick, onClear, onClose }: {
-  open: boolean; owner: Owner; slots: readonly SlotView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]
+function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sources, pick, clearing, result, now, align, factSide, onPick, onClear, onClose }: {
+  open: boolean; owner: Owner; slots: readonly SlotView[]; splitRoutes?: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]
   pick: Preferred | null; clearing: boolean; result: ProbeResult | null; now: number; align?: "start" | "end"; factSide?: "left" | "right"; onPick: (server: LineageId) => void; onClear: (pick: Preferred) => void; onClose: () => void
 }) {
   const [search, setSearch] = useState("")
   const cards = useOptionCards()
-  const usages = ownerUsages(owner.exit, slots).map((usage) => ({ usage, route: usageRoute(usage) }))
+  const usages = ownerUsages(owner.exit, slots, splitRoutes).map((usage) => ({ usage, route: usageRoute(usage, splitRoutes) }))
   const followers = slotNames(usages.map((u) => u.usage))
   /* The violet mark says what the runtime reports in use. A row is kept, and the pick's chip stands on it, on what the boxes draw,
    * a last known server included. */

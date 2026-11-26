@@ -41,8 +41,8 @@ export function useConnectingGrace(createdAt: string, unestablished: boolean): b
   return grace !== null
 }
 
-/** Where a refused Exit is fixed, when it has a page: a group's or a source's tab. */
-export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group" ? `/groups/${exit.group}` : exit.kind === "source" ? `/sources/${exit.source}` : undefined)
+/** Where a refused Exit is fixed, when it has a page: a group's, source's or split route's tab. */
+export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group" ? `/groups/${exit.group}` : exit.kind === "source" ? `/sources/${exit.source}` : exit.kind === "split" ? `/split-routes/${exit.split}` : undefined)
 
 /** What a route's line reads beside the route. `picking`: an Exit pick of it is out. */
 export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>): (route: Route, picking?: boolean) => RouteFacts {
@@ -78,7 +78,7 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
 }) {
   const owner = ownerOf(route.exit, view)
   const line = (shows: string, words: ReactNode, { lastKnown = false, moving = false } = {}) => (owner
-    ? <SwitchLine route={route} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} ruleLists={view.ruleLists} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving} align={align} factSide={factSide}>{words}</SwitchLine>
+    ? <SwitchLine route={route} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving} align={align} factSide={factSide}>{words}</SwitchLine>
     : words)
   switch (state.kind) {
     case "picking": return <Pending words="Switching…" />

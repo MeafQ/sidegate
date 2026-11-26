@@ -1,7 +1,13 @@
 import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
-import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, Preferred, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, UnifiTrouble, VpnClients } from "./schema.ts"
+import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, Preferred, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, SplitRouteView, UnifiTrouble, VpnClients } from "./schema.ts"
 import { noServers, WORSE, type Trouble } from "./troubles.ts"
+
+/** The address of a new split route before its Create: apart from every stored one's, which can be at any id, "new" too. */
+export const NEW_SPLIT_ROUTE = "/split-route/new"
+
+/** The address of a stored split route. */
+export const splitRouteAt = (id: string) => `/split-routes/${id}`
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =
@@ -55,7 +61,7 @@ export type Route = Pick<SlotView, "exit" | "status" | "downReason" | "server" |
 export const ruleRoute = (slot: Pick<SlotView, "runtime">, rule: SlotRuleView): Route => ({ ...rule, runtime: slot.runtime })
 
 /** Every route of a slot, its default first. */
-export const routesOf = (slot: SlotView): Route[] => [slot, ...slot.rules.map((rule) => ruleRoute(slot, rule))]
+export const routesOf = (slot: SlotView, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Route[] => [defaultRoute(slot, splitRoutes), ...slot.rules.map((rule) => ruleRoute(slot, rule))]
 
 /** A rule as its slot's PUT sends it. */
 export const toRuleInput = ({ id, list, exit }: Pick<SlotRuleView, "list" | "exit"> & { id?: SlotRuleView["id"] | null }): SlotRuleInput => ({ ...(id && { id }), list, exit })
@@ -197,15 +203,25 @@ export function exitServers(servers: Iterable<ServerView>): ServerView[] {
 /** The built-in Exit's name, the same whatever the view holds. */
 export const ALL_SERVERS = "All servers"
 
-/** An Exit in words: the group's name or the server's label. While the servers are unread a server has no words: its place is
- * Pending. */
-export function exitWords(exit: Exit, groups: Pick<GroupView, "id" | "name">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>): string {
+/** The effective leaf Exit of a slot's default route: the split route's default when on a split route, else the slot's own Exit. */
+export function slotDefaultExit(slot: Pick<SlotView, "exit">, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Exit {
+  const { exit } = slot
+  return exit.kind === "split" ? splitRoutes?.find((s) => s.id === exit.split)?.default ?? exit : exit
+}
+
+/** A slot's default route with its resolved leaf Exit. */
+export const defaultRoute = (slot: SlotView, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Route =>
+  (slot.exit.kind === "split" ? { ...slot, exit: slotDefaultExit(slot, splitRoutes) } : slot)
+
+/** An Exit in words: the group's, source's or split route's name, or the server's label. */
+export function exitWords(exit: Exit, groups: Pick<GroupView, "id" | "name">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>, splitRoutes?: readonly Pick<SplitRouteView, "id" | "name">[]): string {
   switch (exit.kind) {
     case "direct": return "Direct"
     case "block": return "Block"
     case "all": return ALL_SERVERS
     case "group": return groups.find((g) => g.id === exit.group)?.name ?? "Removed group"
     case "source": return sources.find((x) => x.id === exit.source)?.name ?? "Removed source"
+    case "split": return splitRoutes?.find((s) => s.id === exit.split)?.name ?? "Removed split route"
     case "server": return servers.get(exit.server)?.label ?? "Unknown server"
   }
 }
@@ -218,7 +234,7 @@ function allows(exit: Exit, id: ServerView["id"], groups: Pick<GroupView, "id" |
     case "group": return groups.find((g) => g.id === exit.group)?.resolved.includes(id) ?? false
     case "source": return (servers.get(id)?.source ?? exit.source) === exit.source
     case "all": return true
-    case "direct": case "block": return false
+    case "direct": case "block": case "split": return false
   }
 }
 
@@ -271,13 +287,13 @@ export const isOwner = (exit: Exit): exit is OwnerExit => exit.kind === "group" 
  * a route of it. */
 export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "order" | "preferred"> }
 
-/** The owner a route's Exit names, or null for a server, Direct, Block, or an owner gone from the view. */
+/** The owner a route's Exit names, or null for a server, split route, Direct, Block, or an owner gone from the view. */
 export function ownerOf(exit: Exit, { groups, sources, builtIns }: { groups: readonly GroupView[]; sources: readonly SourceView[]; builtIns: readonly BuiltInExitView[] }): Owner | null {
   switch (exit.kind) {
     case "group": { const view = groups.find((g) => g.id === exit.group); return view ? { exit, view } : null }
     case "source": { const view = sources.find((x) => x.id === exit.source); return view ? { exit, view } : null }
     case "all": { const view = builtIns.find((b) => b.id === "all"); return view ? { exit, view } : null }
-    case "server": case "direct": case "block": return null
+    case "server": case "split": case "direct": case "block": return null
   }
 }
 
@@ -286,13 +302,13 @@ export type OwnerUsage = { slot: SlotView; rule?: SlotRuleView }
 
 /** The routes whose Exit is `owner`, in the board's order, a slot's default before its rules, whether serving, landing or closed:
  * every route a press moves. */
-export const ownerUsages = (owner: OwnerExit, slots: readonly SlotView[]): OwnerUsage[] => onBoard(slots).flatMap((slot) => [
-  ...(sameExit(slot.exit, owner) ? [{ slot }] : []),
+export const ownerUsages = (owner: OwnerExit, slots: readonly SlotView[], splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): OwnerUsage[] => onBoard(slots).flatMap((slot) => [
+  ...(sameExit(slotDefaultExit(slot, splitRoutes), owner) ? [{ slot }] : []),
   ...slot.rules.flatMap((rule) => (sameExit(rule.exit, owner) ? [{ slot, rule }] : [])),
 ])
 
 /** A usage as a route. */
-export const usageRoute = ({ slot, rule }: OwnerUsage): Route => (rule ? ruleRoute(slot, rule) : slot)
+export const usageRoute = ({ slot, rule }: OwnerUsage, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Route => (rule ? ruleRoute(slot, rule) : defaultRoute(slot, splitRoutes))
 
 /** A rule list's name, or what stands for one the view no longer has. */
 export const listName = (id: RuleListId, lists: readonly { readonly id: RuleListId; readonly name: string }[]): string => lists.find((l) => l.id === id)?.name ?? "Removed list"

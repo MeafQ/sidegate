@@ -16,7 +16,7 @@ import { ago, counted, DEFAULT_REFRESH, listFailureWords, refreshWords } from "@
 import { useRuleListText, useRuleListUrl, useView } from "@/lib/queries"
 import type { RuleListId, RuleListInput, RuleListView, View } from "@/lib/schema"
 import { countEntries, readRuleText } from "@/lib/rule-text"
-import { listed, slotNames } from "@/lib/slots"
+import { listed } from "@/lib/slots"
 import { refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
@@ -33,9 +33,12 @@ const fieldWords = (refusal: Refusal) => (refusal.reason === "nameTaken" ? NAME_
 /** How often a list is fetched, as a number always: a rule list has no provider's interval to follow. */
 const everyOf = ({ seconds, paused }: Refresh): Refresh => ({ seconds: seconds || DEFAULT_REFRESH, paused })
 
-/** What a list and every slot's rules together may hold. */
+/** Supported rule-list formats and per-list limits. */
 const Limits = () => (
-  <Fact lines={[{ name: "Per list", words: "25,000 entries" }, { name: "All slots", words: "2.75 MiB combined" }]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1">
+  <Fact lines={[
+    { name: "Limit", words: "250,000 entries" },
+    { name: "Formats", words: "Plain, Clash/Mihomo YAML, Surge, AdGuard, hosts, sing-box JSON" },
+  ]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1">
     <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
     <span>Format &amp; limits</span>
   </Fact>
@@ -71,7 +74,7 @@ const BLANK_ADD: AddDraft = { name: "", text: "", refresh: { seconds: DEFAULT_RE
 /** The field each of the daemon's refusals of an add is about. */
 const ADD_FIELDS: Partial<Record<keyof typeof REFUSAL_WORDS, keyof AddDraft>> = {
   nameMissing: "name", nameTaken: "name", badRefresh: "refresh",
-  textMissing: "text", urlMissing: "text", notHttps: "text", badRuleEntry: "text", noUsableEntries: "text", tooManyEntries: "text", tooLarge: "text",
+  textMissing: "text", urlMissing: "text", notHttps: "text", badRuleEntry: "text", noUsableEntries: "text", tooManyEntries: "text", tooLarge: "text", unsupportedFormat: "text", fetchFailed: "text",
 }
 
 function addBody({ name, text, refresh }: AddDraft): RuleListInput {
@@ -172,7 +175,7 @@ function listForm(list: RuleListView, text: { text: string; revision: number } |
     },
     print: printList,
     shows: () => true,
-    fieldOf: (reason, changed) => (reason === "nameTaken" || reason === "nameMissing" ? "name" : changed.size === 1 ? [...changed][0] : kind === "manual" ? "text" : "url"),
+    fieldOf: (reason, changed) => (reason === "nameTaken" || reason === "nameMissing" ? "name" : reason === "badRefresh" ? "refresh" : changed.size === 1 ? [...changed][0] : kind === "manual" ? "text" : "url"),
     resentWhy: "changed since this Save",
   }
 }
@@ -232,7 +235,7 @@ export function EditRuleList({ list, view, onClose }: { list: RuleListView; view
   }
   const close = () => { form.discard(); onClose() }
   const failed: FailedRead | null = text === undefined && textRead.isError ? { error: textRead.error, retry: () => void textRead.refetch(), retrying: textRead.isFetching } : null
-  const usedBy = slotNames(list.usedBy.flatMap((use) => view.slots.filter((s) => s.id === use.slot).map((slot) => ({ slot }))))
+  const usedBy = [...new Set(list.usedBy.flatMap((use) => (use.kind === "split" ? view.splitRoutes.filter((sr) => sr.id === use.split).map((sr) => sr.name) : [])))]
   const textError = refusedAt("text")
   return (
     <SettingsDialog title="Edit rule list" description={list.name} held={form.sending && form.way === "save"} onClose={close} className="sm:max-w-lg">

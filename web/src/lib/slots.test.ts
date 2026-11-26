@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, Exit, GroupView, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import type { BuiltInExitView, GroupView, LeafExit, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
 import { appliedOn, boardBoxes, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -373,10 +373,11 @@ describe("isNameTaken", () => {
 })
 
 describe("exitWords", () => {
-  test("says a group or subscription is gone and a server unknown, and doesn't claim that while servers are unread", () => {
+  test("says a group, subscription or split route is gone and a server unknown, and doesn't claim that while servers are unread", () => {
     const id = "x" as ServerView["id"]
     assert.equal(exitWords({ kind: "group", group: "g" as GroupView["id"] }, [], [], new Map()), "Removed group")
     assert.equal(exitWords({ kind: "source", source: "s" as SourceView["id"] }, [], [], new Map()), "Removed source")
+    assert.equal(exitWords({ kind: "split", split: "sr" as never }, [], [], new Map()), "Removed split route")
     assert.equal(exitWords({ kind: "server", server: id }, [], [], new Map()), "Unknown server")
   })
   test("names what it finds", () => {
@@ -384,6 +385,7 @@ describe("exitWords", () => {
     assert.equal(exitWords({ kind: "block" }, [], [], new Map()), "Block")
     assert.equal(exitWords({ kind: "all" }, [], [], new Map()), "All servers")
     assert.equal(exitWords({ kind: "source", source: "s" as SourceView["id"] }, [], [{ id: "s" as SourceView["id"], name: "Aurora" }], new Map()), "Aurora")
+    assert.equal(exitWords({ kind: "split", split: "sr" as never }, [], [], new Map(), [{ id: "sr" as never, name: "Home split" }]), "Home split")
   })
 })
 
@@ -484,7 +486,7 @@ describe("a subscription's expiry, as the list and the source's heading say it",
 })
 
 describe("a press on an owner's servers", () => {
-  const FAST = { kind: "group", group: "fast" } as SlotView["exit"]
+  const FAST = { kind: "group", group: "fast" } as LeafExit
   const on = (id: string, minute: number, exit: SlotView["exit"], server: string | null): SlotView => ({ ...slot(id, minute), exit, appliedServer: server as SlotView["appliedServer"] })
 
   test("a press names and moves every slot whose Exit is the owner, in the board's order, whether serving, landing or closed", () => {
@@ -497,7 +499,7 @@ describe("a press on an owner's servers", () => {
 
   test("and every rule on it, a slot's default before its rules, each by its slot and its list, and each slot once by name", () => {
     const lists = [{ id: "us" as RuleListId, name: "US streaming" }]
-    const rule = (id: string, list: string, exit: Exit): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], list: list as RuleListId, exit })
+    const rule = (id: string, list: string, exit: LeafExit): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], list: list as RuleListId, exit })
     const tv = { ...on("Apple TV", 1, FAST, "fra"), rules: [rule("r1", "us", FAST), rule("r2", "gone", FAST), rule("r3", "us", { kind: "all" })] }
     const home = { ...on("Home", 2, { kind: "direct" }, null), rules: [rule("r4", "us", FAST)] }
     const usages = ownerUsages(FAST as never, [home, tv])

@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { ActionCard, Fact, type Line } from "@/components/card"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useStandings, worstOf } from "@/components/nav"
+import { splitRouteAt } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
@@ -111,7 +112,7 @@ export const useAdd = () => useOutletContext<Shell>().add
 /** Makes a group through the shell's one maker, for Save as group. */
 export const useNewGroup = () => useOutletContext<Shell>().newGroup
 
-const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/rule-lists$/, "Rule lists"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
+const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/split-routes?\//, "Split route"], [/^\/rule-lists$/, "Rule lists"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
 export function AppShell() {
@@ -135,8 +136,9 @@ export function AppShell() {
     else scroller.current?.scrollTo({ top: 0 })
   }, [pathname, hash])
   const { rows, standings } = useStandings()
-  /* An address that names no source or group the view holds is no page, as an address the page doesn't have. */
-  const named = !view.data || !/^\/(sources|groups)\//.test(pathname) || pathname === NEW_GROUP || rows.some((r) => r.to === pathname)
+  /* An address that names no source, group or split route the view holds is no page, as an address the page doesn't have. */
+  const named = !view.data || !/^\/(sources|groups|split-routes)\//.test(pathname) || pathname === NEW_GROUP
+    || rows.some((r) => r.to === pathname) || view.data.splitRoutes.some((sr) => splitRouteAt(sr.id) === pathname)
   const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]) || "Not found"
   const worst = worstOf(standings)
   const nav = (reveal: typeof worst) => <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} reveal={reveal} /></div>

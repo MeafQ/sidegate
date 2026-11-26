@@ -96,7 +96,7 @@ export const cardLines = (stability: Stability): Line[] => [
  * its level and its card. Its tap area is 28px tall and takes no more of the row than the mark. */
 export function StabilityCell({ stability, className }: { stability: Stability; className?: string }) {
   return (
-    <Fact lines={cardLines(stability)} label={stability.heard} side="left" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
+    <Fact lines={() => cardLines(stability)} label={stability.heard} side="left" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
       <StabilityMark stability={stability} />
     </Fact>
   )

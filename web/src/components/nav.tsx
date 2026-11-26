@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, ServerIcon, SettingsIcon } from "lucide-react"
+import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, ServerIcon, SettingsIcon, SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
+import { NEW_SPLIT_ROUTE, splitRouteAt } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
@@ -17,7 +18,7 @@ import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
 import { groupState, listsFailing, noServers, standingOf, UNRATED, weekOf, type Dot, type Trouble } from "@/lib/troubles"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
-import type { AnalyticsBucket, BuiltInExitView, Exit, GroupView, ServerView, SourceView } from "@/lib/schema"
+import type { AnalyticsBucket, BuiltInExitView, Exit, GroupView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a slot can point at and holds servers: a whole subscription, or a set picked across them. */
@@ -186,7 +187,22 @@ function useFadedEdges() {
   return { ref, mask: `linear-gradient(to bottom, ${top}, ${bottom})`, clear }
 }
 
-/** The whole app's list: the dashboard, then every source and group, then the pages about the daemon itself. `reveal` opens it at
+/** Troubles of a split route in the sidebar: an offline exit on a slot using it, or an exit whose pool has no servers. */
+export function splitRouteTroubles(sr: SplitRouteView, view: { slots: readonly SlotView[]; builtIns: readonly BuiltInExitView[] }, standings: Map<string, Standing>, servers: Map<ServerView["id"], ServerView> | null): Trouble[] {
+  const using = view.slots.filter((s) => s.exit.kind === "split" && s.exit.split === sr.id)
+  if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
+    return [{ kind: "servers", tone: "bad", words: "Exit offline" }]
+  }
+  if (servers) {
+    const exits: Exit[] = [sr.default, ...sr.rules.map((r) => r.exit)]
+    if (exits.some((e) => { const t = exitTroubles(e, standings, view.builtIns, servers); return t !== null && noServers(t) })) {
+      return [{ kind: "empty", tone: "bad", words: "No servers" }]
+    }
+  }
+  return []
+}
+
+/** The whole app's list: the dashboard, then every source, group and split route, then the pages about the daemon itself. `reveal` opens it at
  * the first entry whose dot has that colour, as the Menu button's dot promises. */
 export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rating | null }) {
   const { pathname } = useLocation()
@@ -194,12 +210,12 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
   const view = useView()
   const offered = useOffered()
   const viewFailed = useRead(stateRead).state === "failed"
-  const { all, rows, standings, list: servers } = useStandings()
+  const { all, rows, standings, index, list: servers } = useStandings()
   const listFailed = failureOf(servers)
   /* Until the server list lands every count waits alike, and once its read failed none does. */
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
-  /* Opened only once the menu has closed, since an open menu holds focus and the new group's name needs it. */
-  const draftGroup = useRef(false)
+  /* Opened only once the menu has closed, since an open menu holds focus and the new draft's name needs it. */
+  const draftTo = useRef<string | null>(null)
   const { ref: list, mask, clear } = useFadedEdges()
   const read = view.data !== undefined
   /* An entry's dot is its own once the server list is read. Until then, and while that read has failed, the list opens at its
@@ -210,6 +226,8 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
   }, [revealed, read, list])
   const sources = rows.filter((r) => r.kind === "source")
   const groups = rows.filter((r) => r.kind === "group")
+  const splitRoutes = view.data?.splitRoutes ?? []
+  const draftActive = pathname === NEW_GROUP || pathname === NEW_SPLIT_ROUTE
   const section = (title: string, list: Exitable[]) => list.length > 0 && (
     <div className="flex flex-col gap-0.5">
       <Quiet className="px-2 pb-1">{title}</Quiet>
@@ -217,7 +235,7 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
         const { dot, troubles } = standings.get(row.id) ?? { dot: UNRATED, troubles: [] }
         /* "No servers" already says the count. */
         const count = dot.kind === "first" && servers.state !== "failed" ? "pending" : noServers(troubles) ? undefined : listed(row.members.length)
-        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={<GroupDot state={dot} />} troubles={troubles} rating={dot.rating} />
+        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={<span className="inline-flex size-3.5 shrink-0 items-center justify-center"><GroupDot state={dot} /></span>} troubles={troubles} rating={dot.rating} />
       })}
     </div>
   )
@@ -239,14 +257,26 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
                 aside={listFailed && <FailedMark failed={listFailed} what="All servers" className="px-1.5" />} />
               {section("Sources", sources)}
               {section("Groups", groups)}
-              {/* A new group's draft has no entry of its own until it is saved, so Add stands for it. */}
+              {splitRoutes.length > 0 && (
+                <div className="flex flex-col gap-0.5">
+                  <Quiet className="px-2 pb-1">Split routes</Quiet>
+                  {splitRoutes.map((sr) => {
+                    const to = splitRouteAt(sr.id)
+                    const troubles = splitRouteTroubles(sr, view.data, standings, servers.state === "read" ? index : null)
+                    const rating = troubles.length > 0 ? "bad" : undefined
+                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<SplitIcon className={cn(rating === "bad" && "text-destructive")} />} troubles={troubles} rating={rating} />
+                  })}
+                </div>
+              )}
+              {/* A new group's or split route's draft has no entry of its own until it is saved, so Add stands for it. */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" aria-current={pathname === NEW_GROUP ? "page" : undefined} className={cn("w-full", pathname === NEW_GROUP && "border-transparent bg-muted dark:bg-muted")}><PlusIcon />Add<ChevronDownIcon /></Button>
+                  <Button variant="outline" aria-current={draftActive ? "page" : undefined} className={cn("w-full", draftActive && "border-transparent bg-muted dark:bg-muted")}><PlusIcon />Add<ChevronDownIcon /></Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftGroup.current) { e.preventDefault(); navigate(NEW_GROUP) } draftGroup.current = false }}>
+                <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftTo.current) { e.preventDefault(); navigate(draftTo.current, { state: { inApp: true } }) } draftTo.current = null }}>
                   <DropdownMenuItem onSelect={onAdd}><PlusIcon />Source</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { draftGroup.current = true }}><LayersIcon />Group</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><LayersIcon />Group</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { draftTo.current = NEW_SPLIT_ROUTE }}><SplitIcon />Split route</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </>

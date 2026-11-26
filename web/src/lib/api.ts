@@ -4,8 +4,8 @@ import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import type { OwnerExit } from "@/lib/slots"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListView, Session, SettingsView, SlotView, SourceView, UpdateView,
-  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type RuleListId, type RuleListInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
+  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type RuleListId, type RuleListInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -308,6 +308,7 @@ function ownerControl(owner: OwnerExit): ControlKey {
 const SLOTS = { listed: (data: ReadData) => (data as View).slots }
 const SOURCES = { listed: (data: ReadData) => (data as View).sources }
 const GROUPS = { listed: (data: ReadData) => (data as View).groups }
+const SPLIT_ROUTES = { listed: (data: ReadData) => (data as View).splitRoutes }
 const RULE_LISTS = { listed: (data: ReadData) => (data as View).ruleLists }
 /** Which making of source `id` the view lists: two at one id were made at different times. One stored before the daemon kept the
  * time is the one made before any it keeps. */
@@ -316,12 +317,11 @@ const sourceMade = (id: SourceId) => (data: ReadData) => {
   return source === undefined ? null : (source.addedAt ?? "")
 }
 
-/** The ways into a slot's one write: its tile, its routing sheet's Save, a delete dialog's blocker row, and Delete. */
-const SLOT_WAYS = ["tile", "sheet", "repoint", "delete"] as const
+/** The ways into a slot's one write: its tile, a delete dialog's blocker row, and Delete. */
+const SLOT_WAYS = ["tile", "repoint", "delete"] as const
 export type SlotWay = (typeof SLOT_WAYS)[number]
-/** The ways into a source's, a group's or a rule list's one write: the heading's rename, the settings' or the rule's Save, and
- * Delete. A rule list has no rename of its own. */
-const ITEM_WAYS = ["rename", "save", "delete"] as const
+/** The ways into a source's, group's, split route's or rule list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
+const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
 /** The ways into a source's one refresh: the heading's Refresh, the Retry in its card, or the Refresh or Retry in the table's place. */
 const REFRESH_WAYS = ["heading", "card", "block"] as const
@@ -353,6 +353,10 @@ export const actions = {
   createGroup: (opening: string): Action<GroupCreate, GroupView> => ({ control: control(`new-group:${opening}`), method: "PUT", path: "api/groups", creates: GROUPS, body: whole, settles: "state", answer: GroupView }),
   /** Save as group: a new group at once, on one control so a second waits for the first. */
   newGroup: { control: control("group:new"), method: "PUT", path: "api/groups", creates: GROUPS, body: whole<GroupCreate>, settles: "state", answer: GroupView } satisfies Action<GroupCreate, GroupView>,
+  /** A stored split route's settings and rename. */
+  splitRoute: (id: SplitRouteId): Action<SplitRouteInput, SplitRouteView, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/split-routes/${id}`, body: whole, settles: "state", answer: SplitRouteView }),
+  deleteSplitRoute: (id: SplitRouteId): Action<void, unknown, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/split-routes/${id}`, body: none, settles: "state", answer: accepted }),
+  createSplitRoute: (opening: string): Action<SplitRouteInput, SplitRouteView> => ({ control: control(`new-split-route:${opening}`), method: "PUT", path: "api/split-routes", creates: SPLIT_ROUTES, body: whole, settles: "state", answer: SplitRouteView }),
   /** A stored rule list's settings. */
   ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView }),
   /** One opening of Add rule list, on a control of its own as Add source's is. */

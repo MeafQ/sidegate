@@ -144,14 +144,16 @@ export const REFUSAL_WORDS = {
   groupEmpty: NO_SERVERS,
   sourceEmpty: NO_SERVERS,
   builtInEmpty: NO_SERVERS,
+  splitRouteGone: "Split route gone",
   ruleListGone: "Rule list gone",
   ruleListEmpty: "Rule list not loaded yet",
-  duplicateRuleList: "List already used in this slot",
-  tooManyRules: "At most 32 rules per slot",
-  rulesTooLarge: "Routing rules exceed core limit",
-  tooManyEntries: "At most 25,000 entries",
+  duplicateRuleList: "List already used in this route",
+  tooManyRules: "At most 32 rules per route",
+  tooManyEntries: "At most 250,000 entries",
   noUsableEntries: "No domains or IPs",
   badRuleEntry: "Invalid entry",
+  unsupportedFormat: "Binary rule-sets (.mrs/.srs) not supported",
+  fetchFailed: "Fetch failed",
   inUse: "In use",
   routed: CLIENT_TROUBLES.routed.words,
   sourcesGone: "Sources gone",
@@ -186,9 +188,13 @@ export const REFUSAL_WORDS = {
  * own message for a reason the page doesn't know. */
 export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string }): string {
   if (refusal.reason === "badPattern" && refusal.detail) return refusal.detail.charAt(0).toUpperCase() + refusal.detail.slice(1)
-  if (refusal.reason === "badRuleEntry" && refusal.detail) return refusal.detail
+  if ((refusal.reason === "badRuleEntry" || refusal.reason === "fetchFailed") && refusal.detail) return refusal.detail
   return Object.hasOwn(REFUSAL_WORDS, refusal.reason) ? REFUSAL_WORDS[refusal.reason as keyof typeof REFUSAL_WORDS] : refusal.message
 }
+
+/** What a split route's refusal says: a split route has no filter or servers, so a missing rule asks for a rule. */
+export const splitRouteRefusalWords = (refusal: Parameters<typeof refusalWords>[0]): string =>
+  (refusal.reason === "ruleMissing" ? "Add at least one rule" : refusalWords(refusal))
 
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */
 export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)

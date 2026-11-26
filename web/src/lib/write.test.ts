@@ -285,12 +285,12 @@ describe("the table of orderings", () => {
     const w = world((d) => d.items.set("api/slots/eu", { revision: 4, value: { name: "EU", exit: { kind: "group", group: "fast-eu" } } }))
     const slot = actions.slot("eu" as SlotId)
     const mine = { kind: "group", group: "steady" as GroupId } as const
-    w.press(slot, { input: { name: "EU", exit: mine, rules: [] }, edit: "exit" }, {
+    w.press(slot, { input: { name: "EU", exit: mine }, edit: "exit" }, {
       what: "EU", precondition: { kind: "replace", revision: 4 },
       conflict: (data): Conflicted<SlotEdit> | null => {
         const stored = viewOf(data)?.items["api/slots/eu"]
         if (!stored) return null
-        return { kind: "control", theirs: String((stored.value.exit as { group: string }).group), mine: "steady", again: { pressed: { input: { name: String(stored.value.name), exit: mine, rules: [] }, edit: "exit" }, precondition: { kind: "replace", revision: stored.revision } } }
+        return { kind: "control", theirs: String((stored.value.exit as { group: string }).group), mine: "steady", again: { pressed: { input: { name: String(stored.value.name), exit: mine }, edit: "exit" }, precondition: { kind: "replace", revision: stored.revision } } }
       },
     })
     w.daemon.other("api/slots/eu", { name: "Europe", exit: { kind: "group", group: "acme" } })
@@ -304,7 +304,7 @@ describe("the table of orderings", () => {
     assert.deepEqual(w.sent[1].write.precondition, { kind: "replace", revision: 5 })
     await w.land(1)
     await w.read()
-    assert.deepEqual(viewOf(w.cached())?.items["api/slots/eu"]?.value, { name: "Europe", exit: mine, rules: [] })
+    assert.deepEqual(viewOf(w.cached())?.items["api/slots/eu"]?.value, { name: "Europe", exit: mine })
   })
 
   test("a form's conflict: an untouched field shows the stored value, the toast names the touched field that moved with no button, and Save sends the edits over the new revision", async () => {
@@ -346,20 +346,20 @@ describe("the table of orderings", () => {
     type D = { name: string; exit: string }
     const slot = actions.slot("eu" as SlotId)
     const PATH = "api/slots/eu"
-    const form = (w: ReturnType<typeof world>): Form<D, SlotEdit, unknown, "sheet"> => {
+    const form = (w: ReturnType<typeof world>): Form<D, SlotEdit, unknown, "repoint"> => {
       const stored: Form<D, SlotEdit, unknown>["stored"] = (data) => {
         const item = viewOf(data)?.items[PATH]
         return item ? { value: { name: String(item.value.name), exit: String(item.value.exit) }, revision: item.revision } : null
       }
       return {
-        action: slot as Form<D, SlotEdit, unknown, "sheet">["action"], way: "sheet", what: "EU", blank: { name: "", exit: "" }, stored, pinRevision: stored(w.cached(), null)?.revision,
-        body: (shown) => ({ input: shown as never, edit: "rules" }), print: (field, value) => `${field} ${value}`, shows: () => false,
+        action: slot as Form<D, SlotEdit, unknown, "repoint">["action"], way: "repoint", what: "EU", blank: { name: "", exit: "" }, stored, pinRevision: stored(w.cached(), null)?.revision,
+        body: (shown) => ({ input: shown as never, edit: "exit" }), print: (field, value) => `${field} ${value}`, shows: () => false,
       }
     }
     /** The page draws the form, then edits or saves it. */
     const on = (w: ReturnType<typeof world>) => ({
       view: () => w.writes.form(form(w)),
-      edit: (patch: Partial<D>) => { w.writes.form(form(w)); w.writes.edit(slot, "sheet", patch, form(w).pinRevision) },
+      edit: (patch: Partial<D>) => { w.writes.form(form(w)); w.writes.edit(slot, "repoint", patch, form(w).pinRevision) },
       save: () => { w.writes.form(form(w)); w.writes.pressForm(form(w)) },
     })
     const seeded = () => world((d) => d.items.set(PATH, { revision: 4, value: { name: "EU", exit: "fast" } }))
@@ -432,7 +432,7 @@ describe("the table of orderings", () => {
       sheet.edit({ exit: "direct" })
       w.daemon.other(PATH, { exit: "theirs" })
       await w.read()
-      w.writes.discard(slot.control, "sheet")
+      w.writes.discard(slot.control, "repoint")
       assert.equal(sheet.view().dirty, false)
       sheet.edit({ exit: "block" })
       sheet.save()
@@ -1329,8 +1329,8 @@ describe("the cases from the reviews of rows 1 and 2", () => {
     const eu = actions.slot("eu" as SlotId)
     const lab = actions.slot("lab" as SlotId)
     const exit = { kind: "group", group: "empty" as GroupId } as const
-    w.press(eu, { input: { name: "EU", exit, rules: [] }, edit: "exit" }, { what: "EU", precondition: { kind: "replace", revision: 1 } })
-    w.press(lab, { input: { name: "Lab", exit, rules: [] }, edit: "exit" }, { what: "Lab", precondition: { kind: "replace", revision: 1 } })
+    w.press(eu, { input: { name: "EU", exit }, edit: "exit" }, { what: "EU", precondition: { kind: "replace", revision: 1 } })
+    w.press(lab, { input: { name: "Lab", exit }, edit: "exit" }, { what: "Lab", precondition: { kind: "replace", revision: 1 } })
     await w.land(0)
     assert.equal(isPending(w.writes.shown(eu.control).phase), false)
     assert.equal(isPending(w.writes.shown(lab.control).phase), true)
@@ -1979,12 +1979,12 @@ describe("random runs", () => {
           if (box === null) {
             const stored = viewOf(w.cached())?.items[slot.path]
             const exit = { kind: "group", group: r.pick(exits) as GroupId } as const
-            w.press(slot, { input: { name: "EU", exit, rules: [] }, edit: "exit" }, {
+            w.press(slot, { input: { name: "EU", exit }, edit: "exit" }, {
               what: "EU", precondition: stored ? { kind: "replace", revision: stored.revision } : { kind: "create" },
               conflict: (data) => {
                 const now = viewOf(data)?.items[slot.path]
                 if (!now) return null
-                return { kind: "control", theirs: String((now.value.exit as { group: string }).group), mine: exit.group, again: { pressed: { input: { name: String(now.value.name), exit, rules: [] }, edit: "exit" as const }, precondition: { kind: "replace", revision: now.revision } } }
+                return { kind: "control", theirs: String((now.value.exit as { group: string }).group), mine: exit.group, again: { pressed: { input: { name: String(now.value.name), exit }, edit: "exit" as const }, precondition: { kind: "replace", revision: now.revision } } }
               },
             })
           } else {

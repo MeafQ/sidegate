@@ -54,7 +54,6 @@ export const FAILURE_WORDS = {
   unknown_format: "Unknown format",
   too_many_entries: "Too many entries",
   no_usable_entries: "No usable servers",
-  rules_too_large: "Routing rules exceed core limit",
 } as const satisfies Record<FailureCode, string>
 
 const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")

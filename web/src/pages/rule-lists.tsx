@@ -12,13 +12,13 @@ import { DeleteDialog } from "@/components/delete-dialog"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshButton, RefreshTrouble, useListRefresh, type ListRefresh } from "@/components/rule-list"
 import { AddRuleList, EditRuleList } from "@/components/rule-list-dialog"
-import { rulesAt } from "@/components/routing-sheet"
 import { Quiet } from "@/components/status"
 import { actions, newId } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, refreshWords, spanOf, spanWords } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import type { RuleListId, RuleListView, View } from "@/lib/schema"
+import { splitRouteAt } from "@/lib/slots"
 import { fetchedOf, listFailing } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -127,23 +127,23 @@ function Updated({ list, refresh }: { list: RuleListView; refresh: ListRefresh |
 
 function ListRow({ list, view, onEdit, onDelete }: { list: RuleListView; view: View; onEdit: () => void; onDelete: () => void }) {
   const refresh = useListRefresh(list)
-  const slots = view.slots.filter((slot) => list.usedBy.some((use) => use.slot === slot.id))
+  const splits = view.splitRoutes.filter((sr) => list.usedBy.some((use) => use.kind === "split" && use.split === sr.id))
   const firstFetch = fetchedOf(list.origin) === "first"
   const icon = "text-muted-foreground hover:text-foreground"
   return (
     <TableRow data-control={`${actions.ruleList(list.id).control} ${actions.refreshRuleList(list.id).control}`} className="sm:h-11">
       <TableCell className="max-w-0 py-2">
-        <span className="flex min-w-0 flex-col items-start gap-0.5"><span className="max-w-full truncate font-medium" title={list.name}>{list.name}</span><NameStatus list={list} refresh={refresh} slots={slots} /></span>
+        <span className="flex min-w-0 flex-col items-start gap-0.5"><span className="max-w-full truncate font-medium" title={list.name}>{list.name}</span><NameStatus list={list} refresh={refresh} slots={splits} /></span>
       </TableCell>
       <TableCell className="py-2 pl-3"><Entries list={list} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><Updated list={list} refresh={refresh} /></TableCell>
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}>
-        {slots.length === 0 ? <Quiet>—</Quiet> : (
+        {splits.length === 0 ? <Quiet>—</Quiet> : (
           <span className="flex flex-wrap items-baseline">
-            {slots.map((slot, i) => (
-              <span key={slot.id} className="inline-flex max-w-full items-baseline">
-                <Link to={rulesAt(slot.id)} state={{ inApp: true }} className="max-w-full truncate underline-offset-4 hover:underline">{slot.name}</Link>
-                {i < slots.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
+            {splits.map((sr, i) => (
+              <span key={sr.id} className="inline-flex max-w-full items-baseline">
+                <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="max-w-full truncate underline-offset-4 hover:underline">{sr.name}</Link>
+                {i < splits.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
               </span>
             ))}
           </span>

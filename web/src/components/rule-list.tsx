@@ -7,7 +7,7 @@ import { ActionCard } from "@/components/card"
 import { actions } from "@/lib/api"
 import { listFailureWords } from "@/lib/format"
 import type { RuleListView } from "@/lib/schema"
-import { fetchedOf, REFRESH_FAILING } from "@/lib/troubles"
+import { REFRESH_FAILING } from "@/lib/troubles"
 import { isPending, useControls } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
 
@@ -42,7 +42,7 @@ export const RefreshButton = ({ name, refresh: { running, go }, disabled = false
 
 /** A failing refresh, amber, whose card holds why and Retry: one that never worked has nothing to match. */
 export function RefreshTrouble({ refresh, inline = false }: { refresh: ListRefresh; inline?: boolean }) {
-  const words = failingWords(refresh)
+  const words = failingWords()
   const { failureCode } = refresh.remote.fetch
   const why = failureCode ? listFailureWords(failureCode) : "Failed"
   return (
@@ -55,4 +55,4 @@ export function RefreshTrouble({ refresh, inline = false }: { refresh: ListRefre
   )
 }
 
-export const failingWords = ({ remote }: ListRefresh) => (fetchedOf(remote) === "never" ? "Initial fetch failed" : REFRESH_FAILING)
+export const failingWords = () => REFRESH_FAILING

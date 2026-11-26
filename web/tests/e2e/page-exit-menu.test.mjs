@@ -167,6 +167,17 @@ describe("the Exit menu", () => {
       assert.doesNotMatch(words, /Score/)
       assert.doesNotMatch(words, /Up 7d/)
       assert.ok(words.includes("EDGE-Amsterdam"), "every server its source lists is offered")
+      const [before, after] = await list.locator('[data-value="server:l-ams"]').evaluate((o) => {
+        const name = o.querySelector("[data-slot=option-name]")
+        const quiet = name.nextElementSibling
+        const walker = document.createTreeWalker(quiet, NodeFilter.SHOW_TEXT)
+        const chars = []
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) for (let i = 0; i < node.length; i++) chars.push([node, i])
+        const at = (n) => { const r = document.createRange(); r.setStart(...chars[n]); r.setEnd(chars[n][0], chars[n][1] + 1); return r.getBoundingClientRect() }
+        const dot = chars.findIndex(([node, i]) => node.data[i] === "·")
+        return [at(dot).left - name.getBoundingClientRect().right, at(dot + 2).left - at(dot).right]
+      })
+      assert.ok(before > 1 && Math.abs(before - after) <= 1, `the dot between a server's name and its source has a space each side: ${before} before, ${after} after`)
       const all = list.getByRole("option", { name: /All Aurora/ })
       assert.match(await all.innerText(), /9 \/ 13 ms/, "a group's row has its first choice's ping")
       assert.match(await all.innerText(), /9 \/ 13 ms\s*Stability 4 of 4\. No failure in the last 7 days\. Seen working 7 days\.$/, "and its first choice's stability")
@@ -176,7 +187,7 @@ describe("the Exit menu", () => {
       await list.getByText("Frankfurt").click()
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "the assignment")
       assert.equal(put.ifMatch, '"3"')
-      assert.deepEqual(JSON.parse(put.body), { name: "EU", exit: { kind: "server", server: "l-fra" }, rules: [] })
+      assert.deepEqual(JSON.parse(put.body), { name: "EU", exit: { kind: "server", server: "l-fra" } })
       await until(async () => /Frankfurt/.test(await menu.innerText()), "the box's new Exit")
     } finally {
       await close()

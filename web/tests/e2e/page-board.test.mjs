@@ -111,7 +111,7 @@ describe("the board", () => {
       await addCreated(page)
       const put = await until(() => daemon.log().find((r) => r.method === "PUT" && r.path.includes("api/slots/")), "the create")
       assert.equal(put.ifNoneMatch, "*")
-      assert.deepEqual(JSON.parse(put.body), { name: "Slot 1", exit: { kind: "block" }, rules: [] }, "a new slot has no Exit yet")
+      assert.deepEqual(JSON.parse(put.body), { name: "Slot 1", exit: { kind: "block" } }, "a new slot has no Exit yet")
       await tile(page, "Slot 1").waitFor()
     } finally {
       await close()
@@ -156,13 +156,13 @@ describe("the board", () => {
       assert.equal(await nameField(page).inputValue(), "Slot 1", "the name the slot would get")
       assert.equal(await nameField(page).evaluate((el) => el === document.activeElement && getSelection().toString() === el.value), true, "the keys in its name, all of it selected")
       assert.equal((await exitField(page).innerText()).trim(), "Block")
-      assert.deepEqual(await newSlot(page).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)), ["Cancel new slot", "Cancel", "Create"])
+      assert.deepEqual(await newSlot(page).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)), ["Cancel", "Create"])
       await page.waitForTimeout(300)
       assert.equal(creates().length, 0, "the press of Add wrote nothing")
       const release = await heldWrite(page)
       await createSlot(page).click()
       await until(async () => (await createSlot(page).getAttribute("aria-busy")) === "true", "Create spins while the create is out")
-      for (const name of ["Cancel new slot", "Cancel", "Create"]) assert.equal(await newSlot(page).getByRole("button", { name, exact: true }).isDisabled(), true, `${name} takes no press`)
+      for (const name of ["Cancel", "Create"]) assert.equal(await newSlot(page).getByRole("button", { name, exact: true }).isDisabled(), true, `${name} takes no press`)
       assert.equal(await nameField(page).getAttribute("readonly"), "", "nor the name an edit")
       await page.keyboard.press("Escape")
       await nameField(page).press("Escape")
@@ -175,7 +175,7 @@ describe("the board", () => {
       await tile(page, "Slot 1").waitFor()
       await newSlot(page).waitFor({ state: "detached" })
       assert.equal(creates().length, 1, "one slot made")
-      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Slot 1", exit: { kind: "block" }, rules: [] })
+      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Slot 1", exit: { kind: "block" } })
       await addSlot(page).click()
       assert.equal(await nameField(page).inputValue(), "Slot 2", "the next press names the next slot")
     } finally {
@@ -202,7 +202,7 @@ describe("the board", () => {
       await createSlot(page).press("Enter")
       await tile(page, "Office").waitFor()
       await newSlot(page).waitFor({ state: "detached" })
-      assert.deepEqual(creates().map((r) => JSON.parse(r.body)), [{ name: "Office", exit: { kind: "group", group: "all-aurora" }, rules: [] }])
+      assert.deepEqual(creates().map((r) => JSON.parse(r.body)), [{ name: "Office", exit: { kind: "group", group: "all-aurora" } }])
     } finally {
       await close()
     }
@@ -324,7 +324,6 @@ describe("the board", () => {
   const pressCancel = (page) => newSlot(page).getByRole("button", { name: "Cancel", exact: true }).click()
   for (const [engine, way, act] of [
     ["chromium", "Cancel", pressCancel], ["webkit", "Cancel", pressCancel],
-    ["chromium", "×", (page) => newSlot(page).getByRole("button", { name: "Cancel new slot" }).click()],
     ["chromium", "Escape", (page) => page.keyboard.press("Escape")],
   ]) {
     test(`19. in ${engine}, ${way} drops the new slot's card, writes nothing and gives the keys back to Add, which opens it fresh`, async () => {
@@ -368,7 +367,7 @@ describe("the board", () => {
       assert.equal(creates().length, 0, "and made no slot")
       await held()
       assert.equal(creates().length, 0, "nor did Enter held in the name")
-      for (const stop of ["Cancel new slot", "Exit of new slot", "Cancel", "Create"]) {
+      for (const stop of ["Exit of new slot", "Cancel", "Create"]) {
         await page.keyboard.press("Tab")
         const at = await page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent)
         assert.equal(at, stop)
@@ -622,7 +621,7 @@ describe("the board", () => {
       await until(() => daemon.slot("eu").exit.server === "l-fra", "Keep mine stores the pick")
       const [first, again] = requests("PUT", "api/slots/eu")
       assert.notEqual(again.idempotencyKey, first.idempotencyKey, "a new write under a new key")
-      assert.deepEqual(JSON.parse(again.body), { name: "Theirs", exit: { kind: "server", server: "l-fra" }, rules: [] }, "the pick over what is stored now, the other writer's name kept")
+      assert.deepEqual(JSON.parse(again.body), { name: "Theirs", exit: { kind: "server", server: "l-fra" } }, "the pick over what is stored now, the other writer's name kept")
       assert.equal(daemon.slot("eu").name, "Theirs")
       await said.waitFor({ state: "detached" })
     } finally {
@@ -652,7 +651,7 @@ describe("the board", () => {
       await name.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "the rename")
       assert.equal(put.ifMatch, '"3"')
-      assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" }, rules: [] })
+      assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" } })
       await tile(page, "Europe").waitFor()
     } finally {
       await close()

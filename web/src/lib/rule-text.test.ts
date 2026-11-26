@@ -12,8 +12,9 @@ describe("Add rule list's one field", () => {
     assert.deepEqual(readRuleText("https://"), { kind: "pasted", entries: 1 })
   })
   test("counts the lines that say something", () => {
-    assert.deepEqual(readRuleText("# video\nexample.com\r\n\n// more\n1.1.1.1/32"), { kind: "pasted", entries: 2 })
+    assert.deepEqual(readRuleText("# video\n! adguard\n; semi\npayload:\nexample.com\r\n\n// more\n1.1.1.1/32"), { kind: "pasted", entries: 2 })
     assert.equal(countEntries("# nothing"), 0)
     assert.deepEqual(readRuleText("\n # nothing\n"), { kind: "empty" })
+    assert.deepEqual(readRuleText('{"version":2,"rules":[{"domain_suffix":["a.com","b.com"],"ip_cidr":"1.1.1.0/24"}]}'), { kind: "pasted", entries: 3 })
   })
 })

@@ -4,7 +4,7 @@ import { test } from "node:test"
 import type { z } from "zod"
 import {
   AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
-  SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
+  SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
@@ -17,7 +17,7 @@ const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "enu
 
 const SCHEMAS: Record<string, z.ZodType> = {
   AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, ServerPage, Session, SettingsView,
-  SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, UpdateView, View, VpnClients,
+  SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
 test("every sample parses with its schema and comes back whole", () => {
@@ -53,12 +53,24 @@ const within = (prefix: string) => {
   return seen
 }
 
-test("a slot's write says its rules, and a rule's id is its own to leave out", () => {
-  assert.equal(SlotInput.safeParse({ name: "S", exit: { kind: "direct" } }).success, false, "rules are required")
-  const rules = (read("SlotInput.rules.json") as { rules: { id?: string }[] }).rules
+test("a split route's write carries its rules, and a rule's id is its own to leave out", () => {
+  assert.equal(SplitRouteInput.safeParse({ name: "Home", default: { kind: "direct" } }).success, false, "rules are required")
+  const rules = (read("SplitRouteInput.rules.json") as { rules: { id?: string }[] }).rules
   assert.deepEqual(rules.map((r) => "id" in r), [true, false])
   const { exit } = read("SlotView.split.json") as { exit: unknown }
-  assert.deepEqual(exit, { kind: "all" })
+  assert.deepEqual(exit, { kind: "split", split: "sr-split" })
+})
+
+test("a split route's default and rules never hold another split route, though a slot's Exit can", () => {
+  const nested = { kind: "split", split: "sr-other" }
+  const input = read("SplitRouteInput.rules.json") as { rules: object[] }
+  const view = read("SplitRouteView.sr-split.json") as { rules: object[] }
+  for (const [name, schema, sample] of [["SplitRouteInput", SplitRouteInput, input], ["SplitRouteView", SplitRouteView, view]] as const) {
+    assert.equal(schema.safeParse(sample).success, true, `${name} parses as sampled`)
+    assert.equal(schema.safeParse({ ...sample, default: nested }).success, false, `${name} refuses a nested default`)
+    assert.equal(schema.safeParse({ ...sample, rules: sample.rules.map((r) => ({ ...r, exit: nested })) }).success, false, `${name} refuses a nested rule`)
+  }
+  assert.equal(SlotInput.safeParse({ name: "TV", exit: nested }).success, true)
 })
 
 test("every union arm has a sample", () => {
@@ -66,10 +78,13 @@ test("every union arm has a sample", () => {
     for (const arm of want) assert.ok(seen.get(key)?.has(arm), `no sample has ${key} ${arm}`)
   }
   const slots = within("SlotView.")
-  arms(slots, "kind", ["server", "group", "source", "all", "direct", "block", "up", "down"])
+  arms(slots, "kind", ["server", "group", "source", "split", "all", "direct", "block", "up", "down"])
   arms(slots, "status", ["serving", "checking", "failed", "direct", "block"])
   arms(slots, "client", ["present", "disabled", "deleted"])
-  arms(within("SlotInput."), "kind", ["server", "group", "source", "all", "direct", "block"])
+  arms(within("SlotInput."), "kind", ["server", "group", "source", "split", "all", "direct", "block"])
+  arms(within("SplitRouteView."), "kind", ["all", "group", "server", "block"])
+  arms(within("SplitRouteInput."), "kind", ["direct", "group", "all"])
+  arms(within("GroupView."), "kind", ["slot", "split"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
   arms(within("RuleListView."), "kind", ["remote", "manual"])
   arms(within("RuleListInput."), "kind", ["remote", "manual"])

@@ -1,8 +1,8 @@
-// The page end to end against the fake daemon: rule lists, a slot's rules, All servers, and how sure Stability is.
+// The page end to end against the fake daemon: rule lists, first-class split routes, All servers, and how sure Stability is.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, remoteRuleList, ruleList, ruleView, server, slotView } from "./fake-daemon.mjs"
-import { BASE, board, card, daemon, dot, nav, open, opened, requests, rowOf, rule, servePage, shownWords, tile, toast, toneOf, until } from "./page-harness.mjs"
+import { groupView, remoteRuleList, ruleList, ruleView, server, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { BASE, board, card, daemon, dot, nav, open, opened, readsAnswered, requests, rowOf, rule, servePage, shownWords, tile, toast, toneOf, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -11,21 +11,23 @@ const US = ruleList("us", "US streaming", "video.example\n1.1.1.1/32\n")
 const COMMUNITY = remoteRuleList("community", "Community", { entries: 1500 })
 const ADS = ruleList("ads", "Ads", "ads.example\n")
 const seedLists = (...lists) => daemon.set({ ruleLists: new Map(lists.map((l) => [l.id, l])) })
-/** Apple TV on Direct, with `rules`, beside EU on All Aurora. */
-const seedTv = (rules = [], patch = {}) => {
+
+/** Seeds Apple TV pointing at split route `sr-tv` ("Home"), beside EU on All Aurora. */
+const seedSplit = (rules = [], { def = { kind: "direct" }, name = "Home", slotPatch = {}, attach = true } = {}) => {
   seedLists(US, COMMUNITY, ADS)
-  const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "direct" }, rules }), createdAt: new Date(Date.now() + 60_000).toISOString(), ...patch }
-  daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
+  const srRules = rules.map(({ id, list, exit }) => ({ id, list, exit }))
+  const sr = splitRouteView("sr-tv", 1, { name, default: def, rules: srRules }, attach ? ["tv"] : [])
+  const splits = new Map([["sr-tv", sr]])
+  const tvInput = attach ? { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: def, rules } : { name: "Apple TV", exit: def }
+  const tv = { ...slotView("tv", 1, tvInput, splits), createdAt: new Date(Date.now() + 60_000).toISOString(), ...slotPatch }
+  daemon.set({ splitRoutes: splits, slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
 }
 /** The second source, whose servers join Aurora's. */
 const addSecondSource = () => daemon.addAcme()
 
-const sheet = (page) => page.getByRole("dialog", { name: "Apple TV", exact: true })
-const ruleAt = (page, n) => sheet(page).getByRole("listitem", { name: `Rule ${n}`, exact: true })
-const openRules = async (page) => {
-  await tile(page, "Apple TV").locator("[data-slot=rules-bar]").or(tile(page, "Apple TV").getByRole("button", { name: "Split routing for Apple TV" })).click()
-  await sheet(page).waitFor()
-}
+const main = (page) => page.locator("[data-slot=main]")
+const ruleAt = (page, n) => main(page).getByRole("listitem", { name: `Rule ${n}`, exact: true })
+const splitLine = (page) => tile(page, "Apple TV").locator("[data-slot=split-state]")
 const pickList = async (page, n, name) => {
   await ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` }).click()
   await opened(page).getByRole("option").filter({ hasText: name }).click()
@@ -34,15 +36,15 @@ const pickExit = async (page, n, name) => {
   await ruleAt(page, n).getByRole("combobox", { name: `Exit of rule ${n}` }).click()
   await opened(page).getByRole("option").filter({ hasText: name }).first().click()
 }
-/** A menu that a pick closed has gone, so the next key is the sheet's. */
-const menuGone = (page) => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
-const save = (page) => sheet(page).getByRole("button", { name: "Save", exact: true })
-const puts = (id = "tv") => requests("PUT", `api/slots/${id}`)
-const sent = (n = -1, id = "tv") => JSON.parse(puts(id).at(n).body)
+const save = (page) => main(page).getByRole("button", { name: "Save", exact: true })
+const createBtn = (page) => main(page).getByRole("button", { name: "Create", exact: true })
+const srPuts = (id = "sr-tv") => requests("PUT", `api/split-routes/${id}`)
+const srSent = (n = -1, id = "sr-tv") => JSON.parse(srPuts(id).at(n).body)
+const slotPuts = (id = "tv") => requests("PUT", `api/slots/${id}`)
+const slotSent = (n = -1, id = "tv") => JSON.parse(slotPuts(id).at(n).body)
 const lists = (page) => page.getByRole("table", { name: "Rule lists" })
 const listRow = (page, name) => lists(page).getByRole("row").filter({ hasText: name })
 const dialog = (page, name) => page.getByRole("dialog", { name, exact: true })
-const bar = (page) => tile(page, "Apple TV").locator("[data-slot=rules-bar]")
 const discards = (page) => page.getByRole("alertdialog", { name: "Discard changes?" })
 
 describe("rule lists", () => {
@@ -80,7 +82,7 @@ describe("rule lists", () => {
     }
   })
 
-  test("an add of a URL offers how often to fetch it, and its row waits for its first fetch, then says what came", async () => {
+  test("an add of a URL fetches before saving, refuses broken or binary URLs without storing a list, and shows populated entries immediately on success", async () => {
     seedLists(US)
     const { page, close } = await open("rule-lists")
     try {
@@ -93,20 +95,29 @@ describe("rule lists", () => {
       assert.equal(await add.getByRole("radiogroup", { name: "Refresh" }).count(), 0)
       await text.fill("http://lists.example/a")
       await add.getByText("Must start with https://", { exact: true }).waitFor()
-      await text.fill("https://lists.example/a")
+      await text.fill("https://lists.example/broken")
       await add.getByRole("img", { name: "URL" }).waitFor()
       assert.equal(await add.getByRole("radio", { name: "6h" }).getAttribute("aria-checked"), "true", "six hours unless another is picked")
       await add.getByRole("radio", { name: "12h" }).click()
+      daemon.set({ listFetchAnswer: "http_404" })
       await add.getByRole("button", { name: "Add", exact: true }).click()
+      await add.getByText("HTTP 404", { exact: true }).waitFor()
+      assert.equal(await listRow(page, "Community").count(), 0, "a failing URL creates no zero-entry list")
+      daemon.set({ listFetchAnswer: "unknown_format" })
+      await text.fill("https://lists.example/rules.mrs")
+      await add.getByRole("button", { name: "Add", exact: true }).click()
+      await add.getByText("Binary rule-sets (.mrs/.srs) not supported", { exact: true }).waitFor()
+      daemon.set({ listFetchAnswer: null, listFetchCounts: { domainCount: 1500, ipCount: 40, skipped: 2000 } })
+      await text.fill("https://lists.example/a")
+      await add.getByRole("button", { name: "Add", exact: true }).click()
+      await add.waitFor({ state: "detached" })
       const row = listRow(page, "Community")
-      await row.getByLabel("Fetching…").first().waitFor()
-      const { id, origin } = [...(await fetch(`${daemon.url}api/state`).then((r) => r.json())).ruleLists].find((l) => l.name === "Community")
-      assert.equal(origin.refreshEverySeconds, 43_200)
-      daemon.fetchedList(id, { domainCount: 1500, ipCount: 40, skipped: 2000 })
       await row.getByText("1.5k", { exact: true }).waitFor()
       assert.ok((await row.innerText()).includes("2k skipped"), "most of it skipped is said beside it")
-      daemon.fetchedList(id, { failureCode: "rules_too_large" })
-      await row.getByRole("button", { name: "Refresh failing: Routing rules exceed core limit" }).first().waitFor()
+      const { id, origin } = [...(await fetch(`${daemon.url}api/state`).then((r) => r.json())).ruleLists].find((l) => l.name === "Community")
+      assert.equal(origin.refreshEverySeconds, 43_200)
+      daemon.fetchedList(id, { failureCode: "timeout" })
+      await row.getByRole("button", { name: "Refresh failing: Timeout" }).first().waitFor()
       assert.equal(await toneOf(nav(page).getByText("Refresh failing", { exact: true })), "warn", "the list's entry says it")
       await page.setViewportSize({ width: 390, height: 844 })
       assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).locator(".bg-warning, .bg-destructive").count(), 0, "and the Menu button's dot leaves it out")
@@ -138,13 +149,14 @@ describe("rule lists", () => {
     }
   })
 
-  test("a pasted list's edit loads its text, says which slots it reconnects, and is refused over another tab's save until it has been told of it", async () => {
-    seedTv([ruleView("r1", "us", GROUP)])
+  test("a pasted list's edit loads its text, says which split routes use it, and is refused over another tab's save until it has been told of it", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
     const { page, close } = await open("rule-lists")
     try {
+      await listRow(page, "US streaming").getByRole("link", { name: "Home", exact: true }).waitFor()
       await page.getByRole("button", { name: "Edit US streaming" }).click()
       const edit = dialog(page, "Edit rule list")
-      await edit.getByText("Used by Apple TV · Saving reconnects active connections", { exact: true }).waitFor()
+      await edit.getByText("Used by Home · Saving reconnects active connections", { exact: true }).waitFor()
       const text = edit.getByRole("textbox", { name: "Entries" })
       await until(async () => (await text.inputValue()) === "video.example\n1.1.1.1/32\n", "the list's text")
       const press = edit.getByRole("button", { name: "Save", exact: true })
@@ -192,19 +204,19 @@ describe("rule lists", () => {
     }
   })
 
-  test("a list a rule matches on is deleted once its rule is removed there, and its slot keeps its others", async () => {
-    seedTv([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
+  test("a list a split route matches on is deleted once its rule is removed there, and the split route keeps its others", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
     const { page, close } = await open("rule-lists")
     try {
       await page.getByRole("button", { name: "Delete US streaming" }).click()
       const doomed = page.getByRole("alertdialog", { name: "Delete US streaming?" })
       const remove = doomed.getByRole("button", { name: "Delete", exact: true })
       assert.equal(await remove.isDisabled(), true)
-      await doomed.getByText("Used by 1 rule. Removing a rule saves immediately and reconnects active connections.", { exact: true }).waitFor()
-      assert.equal(await shownWords(doomed.getByRole("listitem")), "Apple TV · US streaming Remove rule")
+      await doomed.getByText("Used by 1 rule. Removing a rule saves immediately.", { exact: true }).waitFor()
+      assert.equal(await shownWords(doomed.getByRole("listitem")), "Home · US streaming Remove rule")
       await doomed.getByRole("button", { name: "Remove rule" }).click()
       await until(() => remove.isEnabled(), "Delete enables in place")
-      assert.deepEqual(sent().rules, [{ id: "r2", list: "ads", exit: { kind: "block" } }])
+      assert.deepEqual(srSent().rules, [{ id: "r2", list: "ads", exit: { kind: "block" } }])
       await remove.click()
       await doomed.waitFor({ state: "detached" })
       assert.equal(daemon.ruleList("us"), undefined)
@@ -214,303 +226,349 @@ describe("rule lists", () => {
     }
   })
 
-  test("removing a rule over a slot another tab changed says what is stored, and Keep mine removes that rule alone", async () => {
-    seedTv([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
+  test("removing a rule over a split route another tab changed says what is stored, and Keep mine removes that rule alone", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
     const { page, close } = await open("rule-lists")
     try {
       await page.getByRole("button", { name: "Delete US streaming" }).click()
       const doomed = page.getByRole("alertdialog", { name: "Delete US streaming?" })
       await doomed.getByRole("button", { name: "Remove rule" }).waitFor()
-      const theirs = [ruleView("r1", "us", { kind: "block" }), ruleView("r2", "ads", { kind: "direct" })]
-      daemon.changeSlot("tv", { name: "Television", rules: theirs }, { announce: false })
+      const theirs = [{ id: "r1", list: "us", exit: { kind: "block" } }, { id: "r2", list: "ads", exit: { kind: "direct" } }]
+      daemon.changeSplitRoute("sr-tv", { name: "Living Room", rules: theirs }, { announce: false })
       await doomed.getByRole("button", { name: "Remove rule" }).click()
       await toast(page, "changed to US streaming → Block").getByRole("button", { name: "Keep mine" }).click()
-      await until(() => puts().some((r) => r.status === 200), "Keep mine is taken")
-      assert.deepEqual(sent(), { name: "Television", exit: { kind: "direct" }, rules: [{ id: "r2", list: "ads", exit: { kind: "direct" } }] })
+      await until(() => srPuts().some((r) => r.status === 200), "Keep mine is taken")
+      assert.deepEqual(srSent(), { name: "Living Room", default: { kind: "direct" }, rules: [{ id: "r2", list: "ads", exit: { kind: "direct" } }] })
     } finally {
       await close()
     }
   })
 })
 
-describe("a slot's rules", () => {
-  test("from its tile's icon to a saved order: each rule's list and Exit, no list twice, sent with no id of the page's, and the tile's bar over the default", async () => {
-    seedTv()
+describe("split routes", () => {
+  test("create from the sidebar's Add → Split route, assign on a slot via ExitMenu, share on another slot, and hover Row 3 for live breakdown", async () => {
+    seedLists(US, COMMUNITY, ADS)
+    const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "direct" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
     const { page, close } = await open("")
     try {
-      await tile(page, "Apple TV").getByRole("button", { name: "Split routing for Apple TV" }).click()
-      await until(() => new URL(page.url()).search === "?rules=tv", "its own address")
-      await sheet(page).getByText("No routing rules", { exact: true }).waitFor()
-      await sheet(page).getByText("Traffic follows the default exit.", { exact: true }).waitFor()
-      await sheet(page).getByRole("button", { name: "Close", exact: true }).last().waitFor()
-      await sheet(page).getByRole("button", { name: "Add rule" }).click()
+      await tile(page, "Apple TV").getByRole("combobox", { name: "Exit of Apple TV" }).click()
+      await opened(page).getByRole("option", { name: /^Direct/ }).waitFor()
+      assert.equal(await opened(page).getByText("New split route…").count(), 0, "the Exit menu only picks: no New split route… footer")
+      assert.equal(await opened(page).locator("[data-slot=menu-footer]").count(), 0)
+      await page.keyboard.press("Escape")
+      await nav(page).getByRole("button", { name: "Add" }).click()
+      await page.getByRole("menuitem", { name: "Split route" }).click()
+      await page.waitForURL(/\/split-route\/new$/)
+      await main(page).getByText("Everything else", { exact: true }).waitFor()
+      const nameField = main(page).getByRole("textbox", { name: "Name of New split route" })
+      await nameField.fill("Home")
+      await nameField.press("Enter")
       const picker = ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" })
-      assert.equal(await picker.evaluate((el) => el === document.activeElement), true, "its list is next")
-      assert.deepEqual([await picker.innerText(), await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText()], ["Select rule list", "Select exit"])
-      assert.equal(await save(page).isDisabled(), true)
+      assert.equal(await picker.getAttribute("aria-invalid"), null, "untouched incomplete picker stays neutral, reserving red for failures")
+      assert.equal(await createBtn(page).isDisabled(), true)
       await pickList(page, 1, "US streaming")
       await pickExit(page, 1, "All Aurora")
-      await sheet(page).getByText(/^Unsaved changes/).waitFor()
-      await sheet(page).getByText("Applies when no rule matches", { exact: true }).waitFor()
-      await sheet(page).getByRole("button", { name: "Add rule" }).click()
+      await main(page).getByRole("button", { name: "Add rule" }).click()
       await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).click()
       const taken = opened(page).getByRole("option").filter({ hasText: "US streaming" })
       assert.equal(await taken.getAttribute("aria-disabled"), "true")
       assert.match(await taken.innerText(), /Used/)
+      const order = await opened(page).getByRole("option").evaluateAll((els) => els.map((el) => el.getAttribute("aria-disabled") === "true" && /Used/.test(el.textContent)))
+      assert.deepEqual(order, [...order.filter((u) => !u), ...order.filter((u) => u)], "lists another rule holds come after those that can be picked")
       await opened(page).getByRole("option").filter({ hasText: "Ads" }).click()
-      assert.equal(await save(page).isDisabled(), true, "a rule with no Exit holds Save back")
+      assert.equal(await createBtn(page).isDisabled(), true, "incomplete rule 2 holds Create back")
       await pickExit(page, 2, "Block")
       await ruleAt(page, 2).getByRole("button", { name: "Move rule 2, Ads up" }).click()
       const down = ruleAt(page, 1).getByRole("button", { name: "Move rule 1, Ads down" })
-      assert.equal(await down.evaluate((el) => el === document.activeElement), true, "at the top the focus goes to the arrow that still moves")
-      await save(page).click()
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      assert.deepEqual(sent(), { name: "Apple TV", exit: { kind: "direct" }, rules: [{ list: "ads", exit: { kind: "block" } }, { list: "us", exit: GROUP }] })
-      assert.equal(puts()[0].ifMatch, '"1"')
-      await ruleAt(page, 1).getByText("Traffic dropped", { exact: true }).waitFor()
-      await ruleAt(page, 2).getByRole("button", { name: /^Server of All Aurora/ }).waitFor()
-      await sheet(page).getByText("Direct to WAN", { exact: true }).waitFor()
-      await sheet(page).getByRole("button", { name: "Close", exact: true }).last().click()
-      await sheet(page).waitFor({ state: "detached" })
-      assert.equal(new URL(page.url()).search, "")
-      assert.equal(await shownWords(bar(page)), "2 rules")
+      assert.equal(await down.evaluate((el) => el === document.activeElement), true, "at the top focus moves to the arrow that still moves")
+      await createBtn(page).click()
+      await page.waitForURL(/\/split-routes\//)
+      const createdId = new URL(page.url()).pathname.split("/").at(-1)
+      assert.deepEqual(srSent(-1, createdId), { name: "Home", default: { kind: "direct" }, rules: [{ list: "ads", exit: { kind: "block" } }, { list: "us", exit: GROUP }] })
+      await nav(page).getByRole("link", { name: /^Home/ }).waitFor()
+
+      await nav(page).getByRole("link", { name: "Dashboard", exact: true }).click()
+      await tile(page, "Apple TV").getByRole("combobox", { name: "Exit of Apple TV" }).click()
+      await opened(page).getByRole("option").filter({ hasText: "Home" }).click()
+      await until(() => daemon.slot("tv").exit.kind === "split", "Apple TV points at Home")
+      assert.deepEqual(slotSent(-1, "tv"), { name: "Apple TV", exit: { kind: "split", split: createdId } })
+      assert.equal(await shownWords(tile(page, "Apple TV").getByRole("combobox", { name: "Exit of Apple TV" })), "Home")
       await dot(tile(page, "Apple TV"), "Serving (1 rule)").waitFor()
-      assert.equal(await tile(page, "Apple TV").getByRole("button", { name: /^Split routing/ }).count(), 0)
-      await tile(page, "Apple TV").getByText("Default ·", { exact: true }).waitFor()
-      await bar(page).hover()
-      await until(async () => /Ads → Block\s+US streaming → All Aurora\s+15 ms/.test((await card(page).innerText().catch(() => "")).replaceAll("\n", " ")), "the bar's card")
+      await splitLine(page).hover()
+      await until(async () => /Ads → Block\s+US streaming → All Aurora\s+15 ms\s+Everything else → Direct/.test((await card(page).innerText().catch(() => "")).replaceAll("\n", " ")), "Row 3 hover card")
+
+      // Share the same split route on EU too
+      await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).click()
+      await opened(page).getByRole("option").filter({ hasText: "Home" }).click()
+      await until(() => daemon.slot("eu").exit.kind === "split", "EU shares Home")
+      await splitLine(page).click()
+      await page.waitForURL(new RegExp(`/split-routes/${createdId}$`))
+      await main(page).getByRole("heading", { name: "Home" }).waitFor()
+      await main(page).getByRole("link", { name: /EU/ }).waitFor()
+      await main(page).getByRole("link", { name: /Apple TV/ }).waitFor()
     } finally {
       await close()
     }
   })
 
-  test("a second Save follows the first with no conflict, its new rule keeping the id the daemon gave it", async () => {
-    seedTv()
-    const { page, close } = await open("?rules=tv")
+  test("editing an existing split route saves in place, keeps rule ids across Saves, and forbids nesting split routes inside rules", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
     try {
-      await sheet(page).getByRole("button", { name: "Add rule" }).click()
-      await pickList(page, 1, "Ads")
+      assert.equal(await save(page).count(), 0, "footer hidden while clean")
+      await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).click()
+      assert.equal(await opened(page).getByText("Split routes", { exact: true }).count(), 0, "split routes cannot be nested")
+      await opened(page).getByRole("option", { name: "Direct", exact: true }).click()
+      await main(page).getByText("Saving reconnects connections", { exact: true }).waitFor()
+      await save(page).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.deepEqual(srSent().rules, [{ id: "r1", list: "ads", exit: { kind: "direct" } }])
+      await main(page).getByRole("button", { name: "Add rule" }).click()
+      await pickList(page, 2, "US streaming")
+      await pickExit(page, 2, "All Aurora")
+      await save(page).click()
+      await save(page).waitFor({ state: "detached" })
+      const addedId = daemon.splitRoute("sr-tv").rules[1].id
+      await pickExit(page, 2, "Block")
+      await save(page).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.equal(srSent().rules[1].id, addedId, "second Save keeps the daemon-assigned rule id")
+      assert.deepEqual(srPuts().map((r) => [r.ifMatch, r.status]), [['"1"', 200], ['"2"', 200], ['"3"', 200]])
+    } finally {
+      await close()
+    }
+  })
+
+  test("unsaved edits ask before leaving, Discard puts them back, and putting an edit back by hand leaves nothing to save", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await pickExit(page, 1, "Direct")
+      await save(page).waitFor()
       await pickExit(page, 1, "Block")
-      await save(page).click()
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      const { id } = daemon.slot("tv").rules[0]
+      await save(page).waitFor({ state: "detached" })
       await pickExit(page, 1, "Direct")
-      await save(page).click()
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      assert.deepEqual(sent().rules, [{ id, list: "ads", exit: { kind: "direct" } }])
-      assert.deepEqual(puts().map((r) => [r.ifMatch, r.status]), [['"1"', 200], ['"2"', 200]])
-    } finally {
-      await close()
-    }
-  })
-
-  test("unsaved rules ask before they are left by Escape, the Back button and a link, and Discard in the sheet puts them back and stays", async () => {
-    seedTv([ruleView("r1", "ads", { kind: "block" })])
-    const { page, close } = await open("")
-    try {
-      await openRules(page)
-      await pickExit(page, 1, "Direct")
-      await menuGone(page)
-      await page.keyboard.press("Escape")
+      await nav(page).getByRole("link", { name: "Dashboard", exact: true }).click()
       await discards(page).getByRole("button", { name: "Keep editing" }).click()
       await discards(page).waitFor({ state: "detached" })
-      await sheet(page).getByText(/^Unsaved changes/).waitFor()
-      await page.goBack()
-      await discards(page).getByRole("button", { name: "Keep editing" }).click()
-      await until(() => new URL(page.url()).search === "?rules=tv", "Back is undone")
-      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText(), "Direct")
-      await sheet(page).getByRole("link", { name: "Manage rule lists" }).click()
-      await discards(page).getByRole("button", { name: "Keep editing" }).click()
-      await sheet(page).getByRole("button", { name: "Discard", exact: true }).click()
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText(), "Block", "put back in place")
-      assert.equal(await discards(page).count(), 0)
+      assert.equal(new URL(page.url()).pathname, `${BASE}split-routes/sr-tv`)
+      await main(page).getByRole("button", { name: "Discard", exact: true }).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText(), "Block")
       await pickExit(page, 1, "Direct")
-      await page.goBack()
+      await nav(page).getByRole("link", { name: "Dashboard", exact: true }).click()
       await discards(page).getByRole("button", { name: "Discard", exact: true }).click()
-      await sheet(page).waitFor({ state: "detached" })
-      assert.equal(new URL(page.url()).search, "")
-      assert.equal(puts().length, 0, "nothing was sent")
+      await board(page).waitFor()
+      assert.equal(srPuts().length, 0)
     } finally {
       await close()
     }
   })
 
-  test("an edit put back by hand is nothing to save, so what another tab saves next shows as it comes", async () => {
-    seedTv([ruleView("r1", "ads", { kind: "block" })])
-    const { page, close } = await open("?rules=tv")
-    try {
-      await pickExit(page, 1, "Direct")
-      await sheet(page).getByText(/^Unsaved changes/).waitFor()
-      await pickExit(page, 1, "Block")
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      daemon.changeSlot("tv", { rules: [ruleView("r1", "ads", { kind: "direct" })] })
-      await until(async () => (await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText()) === "Direct", "the other tab's")
-      assert.equal(await sheet(page).getByText(/^Unsaved changes/).count(), 0)
-    } finally {
-      await close()
-    }
-  })
-
-  test("while another write of the slot is out its rules take no edit, and the sheet closes as ever", async () => {
-    seedTv([ruleView("r1", "ads", { kind: "block" })])
-    const { page, close } = await open("")
-    try {
-      let release
-      const held = new Promise((done) => { release = done })
-      await page.route("**/api/slots/tv", async (route) => { await held; await route.continue() })
-      await tile(page, "Apple TV").getByRole("combobox", { name: "Exit of Apple TV" }).click()
-      await opened(page).getByRole("option", { name: "Block", exact: true }).click()
-      await openRules(page)
-      assert.equal(await sheet(page).getByRole("button", { name: "Remove rule 1, Ads" }).isDisabled(), true)
-      assert.equal(await sheet(page).getByText(/^Unsaved changes/).count(), 0, "it isn't the sheet's")
-      await sheet(page).getByRole("button", { name: "Close", exact: true }).last().click()
-      await sheet(page).waitFor({ state: "detached" })
-      release()
-    } finally {
-      await close()
-    }
-  })
-
-  test("removing a rule moves the focus to its neighbour's Remove, and from the last to Add rule", async () => {
-    seedTv([ruleView("r1", "ads", { kind: "block" }), ruleView("r2", "us", { kind: "direct" })])
-    const { page, close } = await open("?rules=tv")
+  test("removing a rule moves focus to its neighbour's Remove and then to Add rule", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" }), ruleView("r2", "us", { kind: "direct" })])
+    const { page, close } = await open("split-routes/sr-tv")
     try {
       const focused = (locator) => until(() => locator.evaluate((el) => el === document.activeElement), "the focus")
       await ruleAt(page, 1).getByRole("button", { name: "Remove rule 1, Ads" }).click()
       await focused(ruleAt(page, 1).getByRole("button", { name: "Remove rule 1, US streaming" }))
       await page.keyboard.press("Enter")
-      await focused(sheet(page).getByRole("button", { name: "Add rule" }))
+      await focused(main(page).getByRole("button", { name: "Add rule" }))
       await save(page).click()
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      assert.deepEqual(sent().rules, [])
+      await save(page).waitFor({ state: "detached" })
+      assert.deepEqual(srSent().rules, [])
     } finally {
       await close()
     }
   })
 
-  test("while its Save is out nothing is edited and nothing leaves", async () => {
-    seedTv([ruleView("r1", "ads", { kind: "block" })])
+  test("a Save over another tab's is a conflict that keeps the edits, and the next Save lands over it", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await pickExit(page, 1, "Direct")
+      daemon.changeSplitRoute("sr-tv", { name: "Living Room", default: { kind: "block" } }, { announce: false })
+      await save(page).click()
+      await toast(page, "changed in another tab").waitFor()
+      await main(page).getByRole("heading", { name: "Living Room" }).waitFor()
+      await save(page).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.deepEqual(srSent(), { name: "Living Room", default: { kind: "block" }, rules: [{ id: "r1", list: "ads", exit: { kind: "direct" } }] })
+      assert.deepEqual(srPuts().map((r) => [r.ifMatch, r.status]), [['"1"', 412], ['"2"', 200]])
+    } finally {
+      await close()
+    }
+  })
+
+  test("a Save over another tab's announced change is a conflict: the edit stays, and the rule the other tab added is never dropped unseen", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await pickExit(page, 1, "Direct")
+      const reads = requests("GET", "api/state").length
+      daemon.changeSplitRoute("sr-tv", { rules: [{ id: "r1", list: "ads", exit: { kind: "block" } }, { id: "r2", list: "us", exit: GROUP }] })
+      await until(() => requests("GET", "api/state").length > reads, "the page reads what the other tab saved")
+      await readsAnswered(page, "api/state")
+      await save(page).click()
+      const said = toast(page, "changed in another tab")
+      await said.waitFor()
+      assert.deepEqual(srPuts().map((r) => [r.ifMatch, r.status]), [['"1"', 412]], "the Save names the revision the edit began over")
+      assert.deepEqual(daemon.splitRoute("sr-tv").rules.map((r) => r.id), ["r1", "r2"], "the other tab's rule stands")
+      assert.match((await said.innerText()).replace(/\s+/g, " "), /2 rules/, "the toast says what is stored")
+      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText(), "Direct", "the edit stays")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rename over another tab's rename made while the field was open is a conflict naming both, and Keep mine renames over it", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await main(page).getByRole("button", { name: "Rename Home" }).click()
+      daemon.changeSplitRoute("sr-tv", { name: "Living Room" })
+      const field = main(page).getByRole("textbox", { name: "Name of Living Room" })
+      await field.waitFor()
+      await field.fill("Den")
+      await field.press("Enter")
+      const said = toast(page, "changed to")
+      await said.waitFor()
+      assert.match((await said.innerText()).replace(/\s+/g, " "), /changed to Living Room Your value: Den/)
+      assert.deepEqual(srPuts().map((r) => [r.ifMatch, r.status]), [['"1"', 412]])
+      assert.equal(daemon.splitRoute("sr-tv").name, "Living Room", "the other tab's name stands until Keep mine")
+      await said.getByRole("button", { name: "Keep mine" }).click()
+      await until(() => daemon.splitRoute("sr-tv").name === "Den", "Keep mine renames over what is stored")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rename over another tab's change to the rules alone lands over it", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await main(page).getByRole("button", { name: "Rename Home" }).click()
+      const reads = requests("GET", "api/state").length
+      daemon.changeSplitRoute("sr-tv", { default: { kind: "block" } })
+      await until(() => requests("GET", "api/state").length > reads, "the page reads what the other tab saved")
+      await readsAnswered(page, "api/state")
+      const field = main(page).getByRole("textbox", { name: "Name of Home" })
+      await field.fill("Den")
+      await field.press("Enter")
+      await until(() => daemon.splitRoute("sr-tv").name === "Den", "the rename lands")
+      assert.deepEqual(srPuts().map((r) => [r.ifMatch, r.status]), [['"2"', 200]])
+      assert.deepEqual(daemon.splitRoute("sr-tv").default, { kind: "block" }, "and keeps the other tab's change")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a new split route's name as typed, before Enter, is what Create, leaving and Back go by", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
     const { page, close } = await open("")
     try {
-      await openRules(page)
-      await pickExit(page, 1, "Direct")
-      let release
-      const held = new Promise((done) => { release = done })
-      await page.route("**/api/slots/tv", async (route) => { await held; await route.continue() })
-      await save(page).click()
-      await until(async () => (await save(page).getAttribute("aria-busy")) === "true", "Save is out")
-      await page.keyboard.press("Escape")
-      await page.goBack()
-      await page.waitForTimeout(200)
-      assert.equal(await discards(page).count(), 0, "nothing is asked of a Save that is out")
-      assert.equal(await sheet(page).isVisible(), true)
-      assert.equal(new URL(page.url()).search, "?rules=tv")
-      for (const name of ["Remove rule 1, Ads", "Discard"]) assert.equal(await sheet(page).getByRole("button", { name, exact: true }).isDisabled(), true, name)
-      assert.equal(await sheet(page).getByRole("button", { name: "Close", exact: true }).isDisabled(), true)
-      release()
-      await sheet(page).getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-    } finally {
-      await close()
-    }
-  })
-
-  test("a Save over another tab's is a conflict that keeps the edits, and the next Save lands over it with the other tab's name", async () => {
-    seedTv([ruleView("r1", "ads", { kind: "block" })])
-    const { page, close } = await open("?rules=tv")
-    try {
-      await pickExit(page, 1, "Direct")
-      daemon.changeSlot("tv", { name: "Television", exit: { kind: "block" } })
-      const renamed = page.getByRole("dialog", { name: "Television", exact: true })
-      await renamed.waitFor()
-      const press = renamed.getByRole("button", { name: "Save", exact: true })
-      await press.click()
-      await toast(page, "changed in another tab").waitFor()
-      const [at, over] = [await press.boundingBox(), await toast(page, "changed in another tab").boundingBox()]
-      assert.ok(at.y + at.height <= over.y, "Save stands clear of the toast, which stays until it is pressed or dismissed")
-      assert.deepEqual([daemon.slot("tv").rules[0].exit.kind, daemon.slot("tv").exit.kind], ["block", "block"])
-      await press.click()
-      await renamed.getByText(/^Unsaved changes/).waitFor({ state: "detached" })
-      assert.deepEqual(sent(), { name: "Television", exit: { kind: "block" }, rules: [{ id: "r1", list: "ads", exit: { kind: "direct" } }] })
-      assert.deepEqual(puts().map((r) => [r.ifMatch, r.status]), [['"1"', 412], ['"2"', 200]])
-    } finally {
-      await close()
-    }
-  })
-
-  test("what the daemon refuses of the rules stands in the sheet, and the edits stay", async () => {
-    seedTv()
-    daemon.set({ rulesTooLarge: true })
-    const { page, close } = await open("?rules=tv")
-    try {
-      await sheet(page).getByRole("button", { name: "Add rule" }).click()
-      await pickList(page, 1, "Ads")
+      await nav(page).getByRole("button", { name: "Add" }).click()
+      await page.getByRole("menuitem", { name: "Split route" }).click()
+      await page.waitForURL(/\/split-route\/new$/)
+      await pickList(page, 1, "US streaming")
       await pickExit(page, 1, "Block")
-      await save(page).click()
-      await sheet(page).getByRole("alert").filter({ hasText: "Routing rules exceed core limit" }).waitFor()
-      assert.equal(await toast(page, "").count(), 0)
-      await ruleAt(page, 1).waitFor()
+      assert.equal(await createBtn(page).isEnabled(), true, "the free name can be created")
+      await main(page).getByRole("button", { name: "Rename New split route" }).click()
+      const field = main(page).getByRole("textbox", { name: "Name of New split route" })
+      await field.fill("home")
+      await main(page).getByText("Name in use", { exact: true }).waitFor()
+      assert.equal(await createBtn(page).isDisabled(), true, "a name in use, as typed, holds Create back")
+      await field.fill(" ")
+      assert.equal(await createBtn(page).isDisabled(), true, "and so does a blank one")
+      await field.fill("Den")
+      await page.goBack()
+      const asks = page.getByRole("alertdialog", { name: "Discard Den?" })
+      await asks.waitFor()
+      await asks.getByRole("button", { name: "Cancel" }).click()
+      await asks.waitFor({ state: "detached" })
+      assert.equal(new URL(page.url()).pathname, `${BASE}split-route/new`, "Back asks before it drops a typed name")
+      await createBtn(page).click()
+      await page.waitForURL(/\/split-routes\//)
+      const createdId = new URL(page.url()).pathname.split("/").at(-1)
+      assert.equal(srSent(-1, createdId).name, "Den", "Create sends the name typed")
     } finally {
       await close()
     }
   })
 
-  test("a list made from a rule's picker is that rule's, and a rule on one still being fetched, or whose first fetch failed, can't be saved", async () => {
-    seedTv()
-    const { page, close } = await open("?rules=tv")
+  test("a split route stored at id new opens at its own address, apart from a new split route's", async () => {
+    seedLists(US, COMMUNITY, ADS)
+    daemon.set({ splitRoutes: new Map([["new", splitRouteView("new", 1, { name: "Stored new", default: { kind: "direct" }, rules: [{ id: "r1", list: "ads", exit: { kind: "block" } }] }, [])]]) })
+    const { page, close } = await open("split-routes/new")
     try {
-      await sheet(page).getByRole("button", { name: "Add rule" }).click()
-      await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
+      await main(page).getByRole("heading", { name: "Stored new" }).waitFor()
+      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText(), "Block")
+      await page.goto(`${daemon.url}split-route/new`)
+      await main(page).getByRole("textbox", { name: "Name of New split route" }).waitFor()
+      await page.goto(`${daemon.url}split-routes/nothing`)
+      await main(page).getByText(/not found/i).first().waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("deleting a split route lists every slot using it, repoints them inline, and deletes it once unused", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await main(page).getByRole("button", { name: "Delete Home" }).click()
+      const doomed = page.getByRole("alertdialog", { name: "Delete Home?" })
+      const remove = doomed.getByRole("button", { name: "Delete", exact: true })
+      assert.equal(await remove.isDisabled(), true)
+      const exit = doomed.getByRole("combobox", { name: "Exit of Apple TV" })
+      assert.equal(await shownWords(exit), "Choose new exit")
+      await exit.click()
+      assert.equal(await opened(page).locator('[data-value="split:sr-tv"]').count(), 0, "doomed split route omitted")
+      await opened(page).getByRole("option", { name: "Direct", exact: true }).click()
+      await until(() => remove.isEnabled(), "Delete enables")
+      await remove.click()
+      await until(() => daemon.splitRoute("sr-tv") === undefined, "split route deleted")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a remote list made from a rule's picker fetches synchronously, refuses bad URLs in the dialog, and enables Save immediately on success", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await main(page).getByRole("button", { name: "Add rule" }).click()
+      await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
       const add = dialog(page, "Add rule list")
       await add.getByRole("textbox", { name: "Name" }).fill("Fresh")
       await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh")
+      daemon.set({ listFetchAnswer: "timeout" })
+      await add.getByRole("button", { name: "Add", exact: true }).click()
+      await add.getByText("Request timed out", { exact: true }).waitFor()
+      daemon.set({ listFetchAnswer: null })
+      await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh-ok")
       await add.getByRole("button", { name: "Add", exact: true }).click()
       await add.waitFor({ state: "detached" })
-      await until(async () => (await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).innerText()) === "Fresh", "the rule has it")
-      await ruleAt(page, 1).getByText("Fetching list…").waitFor()
-      await pickExit(page, 1, "Block")
-      assert.equal(await save(page).isDisabled(), true)
-      const { id } = (await fetch(`${daemon.url}api/state`).then((r) => r.json())).ruleLists.find((l) => l.name === "Fresh")
-      daemon.fetchedList(id, { failureCode: "timeout" })
-      await ruleAt(page, 1).getByText("Initial fetch failed", { exact: true }).waitFor()
-      await ruleAt(page, 1).getByRole("button", { name: "Retry" }).click()
-      await until(() => requests("POST", `api/rule-lists/${id}/refresh`).length === 1, "Retry asks")
-      daemon.fetchedList(id, { domainCount: 3 })
-      await until(() => save(page).isEnabled(), "Save enables once the list has entries")
+      await until(async () => (await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).innerText()) === "Fresh", "the rule has it")
+      await pickExit(page, 2, "Block")
+      await until(() => save(page).isEnabled(), "Save is immediately enabled after sync fetch")
     } finally {
       await close()
     }
   })
 
-  test("with no list at all the empty sheet makes the first, and its rule waits for its Exit", async () => {
-    seedTv()
-    seedLists()
-    const { page, close } = await open("?rules=tv")
-    try {
-      await sheet(page).getByRole("button", { name: "Create rule list" }).click()
-      const add = dialog(page, "Add rule list")
-      await add.getByRole("textbox", { name: "Name" }).fill("First")
-      await add.getByRole("textbox", { name: "URL or entries" }).fill("first.example")
-      await add.getByRole("button", { name: "Add", exact: true }).click()
-      await add.waitFor({ state: "detached" })
-      const exit = ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" })
-      await until(() => exit.evaluate((el) => el === document.activeElement), "its Exit is next")
-      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).innerText(), "First")
-    } finally {
-      await close()
-    }
-  })
-
-  test("each rule says what it does now, and nothing of it while anything is unsaved", async () => {
+  test("each rule says what it does now without redundant captions, and keeps faults visible while unsaved", async () => {
     const down = { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, applied: { kind: "down", reason: "confirmedDead" } }
-    seedTv([
-      ruleView("r1", "us", { kind: "server", server: "l-fra" }, { listPending: true }), ruleView("r2", "community", GROUP, down),
+    seedSplit([
+      ruleView("r1", "us", { kind: "server", server: "l-fra" }, { listPending: true }),
+      ruleView("r2", "community", GROUP, down),
       ruleView("r3", "ads", { kind: "block" }, { pending: true, applied: { kind: "down", reason: "unselected" } }),
     ])
-    const { page, close } = await open("?rules=tv")
+    const { page, close } = await open("split-routes/sr-tv")
     try {
-      assert.equal((await shownWords(ruleAt(page, 1).locator("[data-slot=rule-line]"))), "No failover 9 / 13 ms · Update pending")
+      assert.equal(await shownWords(ruleAt(page, 1).locator("[data-slot=rule-line]")), "9 / 13 ms · Update pending")
       await ruleAt(page, 2).getByRole("button", { name: "Server of All Aurora: No server up · traffic blocked" }).waitFor()
       await ruleAt(page, 3).getByText("Applying…").waitFor()
       daemon.changeRule("tv", "r3", { pending: false, applied: { kind: "down", reason: "unselected" } })
@@ -518,101 +576,75 @@ describe("a slot's rules", () => {
       daemon.changeRule("tv", "r2", { ...down, status: "checking", downReason: null })
       await ruleAt(page, 2).getByLabel("Checking servers…").first().waitFor()
       await pickExit(page, 3, "Direct")
-      assert.equal(await shownWords(ruleAt(page, 1).locator("[data-slot=rule-line]")), "No failover")
+      assert.equal(await ruleAt(page, 1).locator("[data-slot=rule-line]").count(), 0)
       assert.equal(await ruleAt(page, 2).locator("[data-slot=rule-line]").count(), 0)
     } finally {
       await close()
     }
   })
 
-  test("the tile's bar says the worst of its rules, offline before failing before moving before checked", async () => {
+  test("the split tile's status row shows route glyphs and worst trouble: offline before failing before moving before checked", async () => {
     const on = (id, list, rest) => ruleView(id, list, GROUP, rest)
-    seedTv([on("r1", "us"), on("r2", "community"), on("r3", "ads")])
+    seedSplit([on("r1", "us"), on("r2", "community"), on("r3", "ads")])
     daemon.set({ catalogue: daemon.catalogue().map((s) => (s.id === "l-ams" ? { ...s, health: { ...s.health, verdict: "failed" } } : s)) })
     const { page, close } = await open("")
     try {
-      const words = async () => shownWords(bar(page))
-      await until(async () => (await words()) === "3 rules 3 failing", "servers that fail")
+      const words = async () => shownWords(splitLine(page))
+      await until(async () => (await words()) === "3 failing", "servers that fail")
       daemon.changeRule("tv", "r1", { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null })
-      await until(async () => (await words()) === "3 rules 1 rule offline", "a rule offline")
-      assert.equal(await toneOf(bar(page).getByText("1 rule offline", { exact: true })), "bad")
+      await until(async () => (await words()) === "1 rule offline", "a rule offline")
+      assert.equal(await toneOf(splitLine(page).getByText("1 rule offline", { exact: true })), "bad")
       await dot(tile(page, "Apple TV"), "Direct · 1 rule offline").waitFor()
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { status: "serving", downReason: null, server: "l-fra", appliedServer: "l-ams", pending: true })
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { appliedServer: "l-fra" })
-      await until(async () => (await words()) === "3 rules Switching…", "moving")
+      await until(async () => (await words()) === "Switching…", "moving")
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { status: "checking", server: null, appliedServer: null, pending: false })
-      await until(async () => (await words()) === "3 rules Checking…", "checked")
+      await until(async () => (await words()) === "Checking…", "checked")
     } finally {
       await close()
     }
   })
 
-  test("the sheet's warning is the whole slot's: its VPN Client, and every route offline with the tunnel closed", async () => {
-    const dead = { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null }
-    seedTv([ruleView("r1", "us", GROUP, dead)], { exit: GROUP, ...dead, runtime: { phase: "closed", applied: { kind: "down", reason: "confirmedDead" }, networkId: "n1", networkEstablished: false, errorCode: null } })
-    const { page, close } = await open("?rules=tv")
+  test("how matching works expands inline from the header info icon with a row each, and mobile fits 360px with no sideways scroll", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv", { width: 360 })
     try {
-      const warning = sheet(page).locator("[data-slot=routing-warning]")
-      await until(async () => (await warning.innerText()) === "All exits offline — VPN Client closed (UniFi fallback applies)", "closed")
-      daemon.changeSlot("tv", { unifi: { ...daemon.slot("tv").unifi, client: "disabled" } })
-      daemon.set({ slots: new Map(daemon.slots().map((s) => [s.id, s.id === "tv" ? { ...s, unifi: { ...s.unifi, client: "disabled" } } : s])) })
-      daemon.changeRule("tv", "r1", {})
-      await until(async () => (await warning.innerText()) === "VPN Client disabled", "its VPN Client first")
-    } finally {
-      await close()
-    }
-  })
-
-  test("how matching works expands inline with a row each", async () => {
-    seedTv()
-    const { page, close } = await open("?rules=tv")
-    try {
-      await sheet(page).getByText("First matching rule wins", { exact: true }).waitFor()
-      const toggle = sheet(page).getByRole("button", { name: /^How matching works/ })
+      const toggle = main(page).getByRole("button", { name: "How matching works", exact: true })
       await toggle.click()
-      const panel = sheet(page).locator("[data-slot=matching-help]")
+      const panel = main(page).locator("[data-slot=matching-help]")
       await panel.waitFor()
       assert.equal(await panel.locator("[data-slot=row]").count(), 4, "four rows")
       const shown = await panel.innerText()
       for (const words of ["Order", "Domains & UDP", "Offline exits", "Reconnects"]) assert.ok(shown.includes(words), words)
+      const scrolls = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+      assert.equal(scrolls, false, "no horizontal overflow at 360px")
+      const remove = ruleAt(page, 1).getByRole("button", { name: "Remove rule 1, US streaming" })
+      const hit = await remove.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const at = (x, y) => el.contains(document.elementFromPoint(x, y))
+        const reach = (dx, dy) => { let n = 0; while (n < 30 && at(box.x + box.width / 2 + dx * (n + 1), box.y + box.height / 2 + dy * (n + 1))) n++; return n }
+        return { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 }
+      })
+      assert.ok(hit.width >= 36 && hit.height >= 36, `Remove's hit area ${hit.width}×${hit.height}`)
     } finally {
       await close()
     }
   })
 
-  test("an address whose slot isn't there is the board's, and on a phone the sheet is the screen's width with no sideways scroll", async () => {
-    seedTv([ruleView("r1", "us", GROUP)])
-    const { page, close } = await open("?rules=gone", { width: 360 })
-    try {
-      await until(() => new URL(page.url()).search === "", "the board's own address")
-      await openRules(page)
-      await until(async () => { const box = await sheet(page).boundingBox(); return box.x === 0 && box.width === 360 }, "the sheet is the screen's width")
-      const inner = await ruleAt(page, 1).boundingBox()
-      assert.ok(inner.x >= 0 && inner.x + inner.width <= 360, JSON.stringify(inner))
-      const button = await ruleAt(page, 1).getByRole("button", { name: "Remove rule 1, US streaming" }).boundingBox()
-      assert.ok(button.width >= 36 && button.height >= 36, `${button.width}×${button.height}`)
-      daemon.changeSlot("tv", null)
-      await sheet(page).waitFor({ state: "detached" })
-      await until(() => new URL(page.url()).search === "", "gone with its slot")
-    } finally {
-      await close()
-    }
-  })
-
-  test("a group that a rule is on is deleted once the rule is pointed elsewhere there", async () => {
+  test("a group that a split route's rule is on is deleted once the rule is pointed elsewhere there", async () => {
     daemon.set({ groups: new Map([...daemon.groups().map((g) => [g.id, g]), ["de", groupView("de", 1, { name: "Germany", members: rule([], ["DE"]) })]]) })
-    seedTv([ruleView("r1", "us", { kind: "group", group: "de" })])
-    daemon.changeSlot("tv", {})
+    seedSplit([ruleView("r1", "us", { kind: "group", group: "de" })])
+    daemon.changeSplitRoute("sr-tv", {})
     const { page, close } = await open("groups/de")
     try {
       await page.getByRole("button", { name: "Delete Germany" }).click()
       const doomed = page.getByRole("alertdialog", { name: "Delete Germany?" })
-      const exit = doomed.getByRole("combobox", { name: "Exit of Apple TV (US streaming)" })
+      const exit = doomed.getByRole("combobox", { name: "Exit of Home (US streaming)" })
       assert.equal(await shownWords(exit), "Choose new exit")
       await exit.click()
       await opened(page).getByRole("option", { name: "Block", exact: true }).click()
       await until(() => doomed.getByRole("button", { name: "Delete", exact: true }).isEnabled(), "Delete enables")
-      assert.deepEqual(sent(), { name: "Apple TV", exit: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] })
+      assert.deepEqual(srSent(), { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] })
       await doomed.getByRole("button", { name: "Delete", exact: true }).click()
       await until(() => daemon.group("de") === undefined, "the group goes")
     } finally {
@@ -620,15 +652,49 @@ describe("a slot's rules", () => {
     }
   })
 
-  test("a source with a server a rule is on lists that rule, and a move names the rule in Events", async () => {
-    seedTv([ruleView("r1", "us", { kind: "server", server: "l-fra" })])
+  test("a source's delete offers no replacement it takes with it: the source, its servers, the groups it removes, or All servers it empties", async () => {
+    addSecondSource()
+    seedSplit([ruleView("r1", "us", { kind: "server", server: "l-fra" })])
+    daemon.changeSplitRoute("sr-tv", {})
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
+      const exit = usedBy.getByRole("combobox", { name: "Exit of Home (US streaming)" })
+      await exit.click()
+      await opened(page).locator('[data-value^="server:"]').first().waitFor()
+      const values = await opened(page).locator("[cmdk-item]").evaluateAll((els) => els.map((el) => el.getAttribute("data-value")))
+      const aurora = new Set(daemon.catalogue().filter((l) => l.source === "aurora").map((l) => `server:${l.id}`))
+      assert.deepEqual(values.filter((v) => aurora.has(v) || v === "source:aurora" || v === "group:all-aurora"), [], "nothing the delete takes is offered")
+      assert.ok(values.includes("source:acme") && values.includes("all") && values.some((v) => v.startsWith("server:")), `what stays is offered: ${values}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a source's delete that empties All servers offers no All servers in its place", async () => {
+    seedSplit([ruleView("r1", "us", { kind: "all" })])
+    daemon.changeSplitRoute("sr-tv", {})
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      await page.getByRole("alertdialog").getByRole("combobox", { name: "Exit of Home (US streaming)" }).click()
+      await opened(page).getByRole("option", { name: "Block", exact: true }).waitFor()
+      assert.equal(await opened(page).locator('[data-value="all"]').count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a source with a server a split route's rule is on lists that split route, and a move names the rule in Events", async () => {
+    seedSplit([ruleView("r1", "us", { kind: "server", server: "l-fra" })])
     const moved = (id, owner, slots) => ({ id, owner, slots, intent: 1, from: { kind: "direct" }, to: { kind: "up", server: "l-fra" }, reason: "failureMove", evidence: [], requestedAt: new Date().toISOString(), appliedAt: new Date().toISOString() })
     daemon.set({ switches: [moved("e1", { kind: "rule", slot: "tv", rule: "r1" }, ["tv"]), moved("e2", { kind: "rule", slot: "tv", rule: "old" }, ["tv"]), moved("e3", { kind: "builtin", builtin: "all" }, ["eu", "tv"])] })
     const { page, close } = await open("sources/aurora")
     try {
       await page.getByRole("button", { name: "Delete Aurora" }).click()
       const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
-      await usedBy.getByRole("combobox", { name: "Exit of Apple TV (US streaming)" }).waitFor()
+      await usedBy.getByRole("combobox", { name: "Exit of Home (US streaming)" }).waitFor()
       await usedBy.getByRole("combobox", { name: "Exit of EU", exact: true }).waitFor()
       await page.goto(`${daemon.url}events`)
       for (const words of ["Apple TV (US streaming)", "Apple TV (Removed rule)", "EU and Apple TV"]) await page.getByText(words, { exact: true }).waitFor()
@@ -670,13 +736,13 @@ describe("All servers", () => {
 
   test("picked, its line opens every server, ends in View servers, and a press moves the slots on it by hand", async () => {
     addSecondSource()
-    seedTv([ruleView("r1", "us", { kind: "all" })], { exit: { kind: "all" }, ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "all" }, rules: [] }), rules: [ruleView("r1", "us", { kind: "all" })] })
+    seedSplit([ruleView("r1", "us", { kind: "all" })], { def: { kind: "all" } })
     const { page, close } = await open("")
     try {
       await exitMenu(page)
       await all(page).click()
       await until(() => daemon.slot("eu").exit.kind === "all", "EU is on All servers")
-      assert.deepEqual(sent(-1, "eu"), { name: "EU", exit: { kind: "all" }, rules: [] })
+      assert.deepEqual(slotSent(-1, "eu"), { name: "EU", exit: { kind: "all" } })
       const line = tile(page, "EU").getByRole("button", { name: /^Server of All servers/ })
       await line.click()
       assert.match((await opened(page).locator("[cmdk-group-heading]").innerText()).replace(/\s+/g, " "), /^All servers · EU and Apple TV/, "each slot once")
@@ -720,7 +786,7 @@ describe("All servers", () => {
       await page.getByRole("button", { name: "Delete Aurora" }).click()
       const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
       assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "All servers")
-      assert.match(await shownWords(usedBy.getByRole("listitem")), /^EU · Default/)
+      assert.match(await shownWords(usedBy.getByRole("listitem")), /^EU\b/)
     } finally {
       await close()
     }

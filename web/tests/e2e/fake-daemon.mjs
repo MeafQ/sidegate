@@ -177,8 +177,9 @@ const goDecode = (shape, value) => {
 const AMONG = { not: "bool", values: ["string"] }
 const UNFORMED = { status: 400, kind: "validation", reason: "malformed", message: "That request isn't in the expected form." }
 const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", message: "This build takes no updates." }
-const EXIT = { kind: "string", server: "string", group: "string", source: "string" }
-const SLOT = { name: "string", exit: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
+const EXIT = { kind: "string", server: "string", group: "string", source: "string", split: "string" }
+const SLOT = { name: "string", exit: EXIT }
+const SPLIT_ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
 const RULE_LIST = { name: "string", origin: { kind: "string", url: "*string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const SOURCE = { name: "string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const MEMBERS = { sources: AMONG, countries: AMONG, protocols: AMONG, include: "string", exclude: "string", box: "*string" }
@@ -226,6 +227,9 @@ const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](
 /** Go's rulelist.Parse of pasted text, for what the checks type: the domains and ranges it accepts, or its refusal. */
 function parseEntries(text) {
   if (Buffer.byteLength(text) > MAX_TEXT) return { refusal: { status: 422, kind: "validation", reason: "tooLarge", message: "Too large." } }
+  if (text.includes("\0") || text.startsWith("\x28\xb5\x2f\xfd") || (text.length >= 4 && text.startsWith("SRS") && text.charCodeAt(3) >= 1 && text.charCodeAt(3) <= 5)) {
+    return { refusal: { status: 422, kind: "validation", reason: "unsupportedFormat", message: "Binary rule-sets (.mrs/.srs) are not supported. Use a text or JSON rule-set." } }
+  }
   const [domains, ips] = [new Set(), new Set()]
   for (const [i, raw] of text.split("\n").entries()) {
     const line = raw.trim()
@@ -264,35 +268,52 @@ export const remoteRuleList = (id, name, { entries = 14, ipCount = 0, skipped = 
   origin: { kind: "remote", refreshEverySeconds, paused, fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, ...fetch }, dueAt: H(-5) }, ...rest,
 })
 
-/** Stands in for Go's Exit admission: one arm, and only that arm's field. */
-const EXIT_FIELDS = { server: ["server"], group: ["group"], source: ["source"], all: [], direct: [], block: [] }
-const badExit = (exit) => !exit || !EXIT_FIELDS[exit.kind] || Object.keys(exit).some((k) => k !== "kind" && !EXIT_FIELDS[exit.kind].includes(k)) || EXIT_FIELDS[exit.kind].some((k) => !exit[k])
+/** Stands in for Go's Exit admission: one arm, and only that arm's field. Split exits are allowed on slots only. */
+const LEAF_EXIT_FIELDS = { server: ["server"], group: ["group"], source: ["source"], all: [], direct: [], block: [] }
+const SLOT_EXIT_FIELDS = { ...LEAF_EXIT_FIELDS, split: ["split"] }
+const badExit = (exit, allowSplit = false) => {
+  const fields = allowSplit ? SLOT_EXIT_FIELDS : LEAF_EXIT_FIELDS
+  return !exit || !fields[exit.kind] || Object.keys(exit).some((k) => k !== "kind" && !fields[exit.kind].includes(k)) || fields[exit.kind].some((k) => !exit[k])
+}
 
-const running = ({ exit }) => (exit.kind === "direct"
+const running = (exit) => (exit.kind === "direct"
   ? { status: "direct", downReason: null, server: null, appliedServer: null, applied: { kind: "direct" } }
   : exit.kind === "block" ? { status: "block", downReason: null, server: null, appliedServer: null, applied: { kind: "block" } }
   : { status: "serving", downReason: null, server: exit.server ?? "l-ams", appliedServer: exit.server ?? "l-ams", applied: { kind: "up", server: exit.server ?? "l-ams" } })
 
 /** One rule of a slot as Go sends it, running on its Exit: `rest` changes any of it. */
-export const ruleView = (id, list, exit, rest = {}) => ({ id, list, exit, ...running({ exit }), leavingBy: null, pending: false, listPending: false, ...rest })
+export const ruleView = (id, list, exit, rest = {}) => ({ id, list, exit, ...running(exit), leavingBy: null, pending: false, listPending: false, ...rest })
 
-/** A slot running on what was asked of it, its rules as the input has them or, given `status`, as they stand. */
-export const slotView = (id, version, input) => {
-  const { applied, ...now } = running(input)
-  const rules = (input.rules ?? []).map((r) => (r.status ? r : ruleView(r.id, r.list, r.exit)))
+/** A split route as Go sends it. */
+export const splitRouteView = (id, revision, input, usedBy = []) => ({
+  id, revision, name: input.name, default: input.default,
+  rules: (input.rules ?? []).map((r) => ({ id: r.id, list: r.list, exit: r.exit })),
+  usedBy,
+})
+
+/** A slot running on what was asked of it. When `exit.kind === "split"`, its default status and rules come from `splitRoutes` (or `input.default`/`input.rules`). */
+export const slotView = (id, version, input, splitRoutes = undefined) => {
+  const sr = input.exit?.kind === "split" ? splitRoutes?.get(input.exit.split) : undefined
+  const leafExit = input.default ?? sr?.default ?? input.exit
+  const { applied, ...now } = running(leafExit)
+  const rawRules = input.rules ?? sr?.rules ?? []
+  const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.list, r.exit)))
   return {
-    id, version, createdAt: new Date().toISOString(), ...input, ...now, rules, leavingBy: null, pending: false,
+    id, version, createdAt: new Date().toISOString(), name: input.name, exit: input.exit, ...now, rules, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
     unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"],
   }
 }
 
-/** A slot's routes: its default, and each rule with the runtime it runs in. */
-const routesOf = (slot) => [{ ...slot, rule: null }, ...slot.rules.map((r) => ({ ...r, rule: r.id, runtime: slot.runtime }))]
+/** A slot's routes: its default (resolved to leaf exit when on a split route), and each rule with the runtime it runs in. */
+const routesOf = (slot, splitRoutes = undefined) => {
+  const defExit = slot.exit.kind === "split" ? splitRoutes?.get(slot.exit.split)?.default ?? slot.exit : slot.exit
+  return [{ ...slot, exit: defExit, rule: null }, ...slot.rules.map((r) => ({ ...r, rule: r.id, runtime: slot.runtime }))]
+}
 
 /** A slot after a change: what UniFi holds for it stays, as it does on the gateway. */
-const revised = (existing, id, version, input) => {
-  const next = slotView(id, version, input)
+const revised = (existing, id, version, input, splitRoutes = undefined) => {
+  const next = slotView(id, version, input, splitRoutes)
   if (existing) next.createdAt = existing.createdAt
   return existing ? { ...next, runtime: { ...existing.runtime, applied: next.runtime.applied }, unifi: { ...existing.unifi, name: input.name } } : next
 }
@@ -316,8 +337,8 @@ const ordered = (sub, catalogue) => {
 /** The default catalogue: by score Frankfurt, Amsterdam, Paris, so a group's order is neither config nor name order. */
 const auroraServers = () => [server("l-ams", "Amsterdam", "NL", 15), server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)]
 
-/** A route that uses something, or a slot's default by the slot's id. */
-const asUsage = (use) => (typeof use === "string" ? { slot: use, rule: null } : use)
+/** A route that uses something, or a direct slot by the slot's id. */
+const asUsage = (use) => (typeof use === "string" ? { kind: "slot", slot: use } : use)
 
 /** A group as Go sends it, over `catalogue`: `resolved` what its rule holds there with its `ticked`, `order` those by rank,
  * `firstChoice` rank 1. */
@@ -520,6 +541,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       catalogue,
       slots: new Map([["eu", slotView("eu", 3, slotInput("EU"))]]),
       groups: new Map([[AURORA_GROUP, auroraGroup(["eu"])]]),
+      splitRoutes: new Map(),
       writes: new Map(),
       deletedAt: new Map(),
       sources: new Map([["aurora", ordered(source(1), catalogue)]]),
@@ -529,7 +551,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** All servers' own: the server picked by hand, and its forced moves. */
       builtIn: { preferred: null, moves7d: 0 },
       /** Whether the slots' rules are more than the core takes, so a slot's write with rules is refused. */
-      rulesTooLarge: false,
+      listFetchAnswer: null,
+      listFetchCounts: { domainCount: 1, ipCount: 1, skipped: 0 },
       settings: { ...SETTINGS, revision: 5 },
       referenced: new Set(),
       switches: [],
@@ -577,8 +600,33 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   }
   reset()
 
-  /** The routes that hold, each slot's default before its rules, as Go's usedWhere lists them. */
-  const usedWhere = (holds) => [...s.slots.values()].flatMap((slot) => routesOf(slot).filter(holds).map(({ rule }) => ({ slot: slot.id, rule })))
+  /** The direct slots and split routes whose exits or rules hold, in Go's world.referencing order. */
+  const usedWhere = (holds) => {
+    const out = []
+    for (const slot of [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
+      if (slot.exit.kind !== "split" && holds({ exit: slot.exit, list: null })) out.push({ kind: "slot", slot: slot.id })
+    }
+    for (const sr of [...s.splitRoutes.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
+      if (holds({ exit: sr.default, list: null })) out.push({ kind: "split", split: sr.id, rule: null })
+      for (const r of sr.rules) {
+        if (holds({ exit: r.exit, list: r.list })) out.push({ kind: "split", split: sr.id, rule: r.id })
+      }
+    }
+    return out
+  }
+  const splitUsedBy = (id) => [...s.slots.values()].filter((slot) => slot.exit.kind === "split" && slot.exit.split === id).map((slot) => slot.id).toSorted(bytewise)
+  const leafExitOf = (exit) => (exit?.kind === "split" ? s.splitRoutes.get(exit.split)?.default ?? { kind: "direct" } : exit)
+  const syncSlotToSplit = (slot, sr) => {
+    const was = new Map((slot.rules ?? []).map((r) => [r.id, r]))
+    const rules = sr.rules.map((r) => {
+      const old = was.get(r.id)
+      if (old && JSON.stringify(old.exit) === JSON.stringify(r.exit)) return { ...old, list: r.list }
+      const next = ruleView(r.id, r.list, r.exit)
+      return s.holdReadback ? { ...next, appliedServer: old?.appliedServer ?? null, applied: old?.applied ?? { kind: "down", reason: "unselected" }, pending: true } : next
+    })
+    const { applied, ...now } = running(sr.default)
+    return { ...slot, ...now, rules, runtime: { ...slot.runtime, applied } }
+  }
   /** What All servers resolves to, as Go's world has it. */
   const allServers = () => s.catalogue.filter((l) => l.presence === "present" && l.supported && s.sources.has(l.source)).map((l) => l.id)
 
@@ -601,11 +649,12 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       || (exit?.kind === "server" && serversGo.includes(exit.server)) || (exit?.kind === "all" && emptiesAll))
     return { serversGo, goes, using }
   }
-  /** Go's routeName: a slot's name, with its rule's list. */
-  const routeNames = (routes) => routes.map(({ slot: id, rule }) => {
-    const slot = s.slots.get(id)
-    const list = rule && slot?.rules.find((r) => r.id === rule)?.list
-    return list ? `${slot.name} (${s.ruleLists.get(list)?.name ?? ""})` : slot?.name ?? id
+  /** Go's refName: a slot's name, or a split route's name with its rule's list. */
+  const routeNames = (routes) => routes.map((ref) => {
+    if (ref.kind === "slot") return s.slots.get(ref.slot)?.name ?? ref.slot
+    const sr = s.splitRoutes.get(ref.split)
+    const list = ref.rule && sr?.rules.find((r) => r.id === ref.rule)?.list
+    return list ? `${sr.name} (${s.ruleLists.get(list)?.name ?? ""})` : sr?.name ?? ref.split
   }).join(", ")
   /* As Go's: a preference is named only while a box of its owner draws that server applied: a serving slot whose move isn't
    * pending, on the server it reports. */
@@ -641,11 +690,12 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   /* The server a box draws, as slots.ts's drawnServer reads it: the runtime's, or after a pass that vouched for none, the slot's. */
   const drawn = (slot) => slot.appliedServer ?? (slot.runtime.phase === "unknown" && !slot.pending ? slot.server : null)
   const shownPreferred = (follows, preferred) =>
-    preferred && [...s.slots.values()].flatMap(routesOf).some((slot) => follows(slot.exit) && slot.status === "serving" && !slot.pending && drawn(slot) === slot.server && drawn(slot) === preferred.server) ? preferred : null
+    preferred && [...s.slots.values()].flatMap((slot) => routesOf(slot, s.splitRoutes)).some((slot) => follows(slot.exit) && slot.status === "serving" && !slot.pending && drawn(slot) === slot.server && drawn(slot) === preferred.server) ? preferred : null
   const sourceView = (sub) => {
     const { goes, using } = deletionOf(sub.id)
     return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id), preferred: shownPreferred((e) => e.kind === "source" && e.source === sub.id, sub.preferred ?? null) }
   }
+  const splitOut = (sr) => ({ ...sr, usedBy: splitUsedBy(sr.id) })
   const listOut = ({ text: _text, url: _url, ...list }) => ({ ...list, usedBy: usedWhere((r) => r.list === list.id) })
   const builtInOut = () => {
     const resolved = allServers()
@@ -667,6 +717,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
 
   const view = () => ({
     revision: s.revision, generatedAt: now(), slots: [...s.slots.values()], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
+    splitRoutes: [...s.splitRoutes.values()].map(splitOut).toSorted((a, b) => bytewise(a.id, b.id)),
     ruleLists: [...s.ruleLists.values()].map(listOut).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
     /* A row a test writes without a trouble has none. */
@@ -877,8 +928,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       req.on("close", () => sse.delete(res))
       return
     }
-    /** As Go's admitExit: why a route can't be pointed at an Exit, or null. */
-    const exitRefusal = (exit) => {
+    /** As Go's admitExit / admitLeafExit: why a route can't be pointed at an Exit, or null. */
+    const exitRefusal = (exit, allowSplit = false) => {
       const refused = (reason, message) => ({ status: 422, kind: "validation", reason, message })
       switch (exit.kind) {
         case "group": {
@@ -887,6 +938,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         }
         case "source": return !s.sources.has(exit.source) ? refused("sourceGone", "That source is gone.")
           : s.catalogue.some((l) => l.source === exit.source && l.presence === "present") ? null : refused("sourceEmpty", "That source has no servers now.")
+        case "split": return !allowSplit ? refused("malformed", "A split route can't use another split route.")
+          : s.splitRoutes.has(exit.split) ? null : refused("splitRouteGone", "That split route is gone.")
         case "all": return allServers().length === 0 ? refused("builtInEmpty", "No source has a server now.") : null
         case "server": return s.catalogue.some((l) => l.id === exit.server) ? null : refused("serverGone", "That server is gone.")
         default: return null
@@ -896,38 +949,19 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     if (slotRoute && req.method === "PUT") {
       const id = decodeURIComponent(slotRoute[1])
       const existing = s.slots.get(id)
-      const problem = precondition(req, existing, "slotGone")
-      if (problem) return fail(problem)
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
       const { value: input, problem: unread } = parse()
       if (unread) return fail(unread)
       if (!goDecode(SLOT, input)) return fail(UNFORMED)
-      if (!input?.rules) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A slot's rules is a list, [] for none." })
-      if ([input, ...input.rules].some((r) => badExit(r?.exit)) || input.rules.some((r) => !r.list)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, all servers, Direct or Block." })
+      if (badExit(input?.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, split route, all servers, Direct or Block." })
+      const problem = precondition(req, existing, "slotGone")
+      if (problem) return fail(problem)
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
-      if (input.rules.some((r) => r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id))) return fail({ status: 422, kind: "validation", reason: "badId", message: "A rule ID is 1 to 32 letters, digits, dashes and underscores." })
-      if (input.rules.length > MAX_RULES) return fail({ status: 422, kind: "validation", reason: "tooManyRules", message: "A slot takes at most 32 rules." })
-      if (new Set(input.rules.map((r) => r.list)).size < input.rules.length) return fail({ status: 422, kind: "validation", reason: "duplicateRuleList", message: "Two rules are on one list." })
       const exitChanged = JSON.stringify(existing?.exit) !== JSON.stringify(input.exit)
-      const refusedExit = exitChanged ? exitRefusal(input.exit) : null
+      const refusedExit = exitChanged ? exitRefusal(input.exit, true) : null
       if (refusedExit) return fail(refusedExit)
-      const was = new Map((existing?.rules ?? []).map((r) => [r.id, r]))
-      for (const rule of input.rules) {
-        const on = s.ruleLists.get(rule.list)
-        if (!on) return fail({ status: 422, kind: "validation", reason: "ruleListGone", message: "That rule list is gone." })
-        if (on.domainCount + on.ipCount === 0) return fail({ status: 422, kind: "validation", reason: "ruleListEmpty", message: "Rule list has no entries loaded yet." })
-        const refused = JSON.stringify(was.get(rule.id)?.exit) !== JSON.stringify(rule.exit) ? exitRefusal(rule.exit) : null
-        if (refused) return fail(refused)
-      }
-      if (s.rulesTooLarge && input.rules.length > 0) return fail({ status: 422, kind: "validation", reason: "rulesTooLarge", message: "Routing rules exceed core limit." })
-      /* A rule whose Exit stays runs on as it did; another runs at once on its new one, or while held waits for its readback. */
-      const rules = input.rules.map((r) => {
-        const id = r.id || `rule-${++s.cursor}`
-        const old = was.get(id)
-        if (old && JSON.stringify(old.exit) === JSON.stringify(r.exit)) return { ...old, list: r.list }
-        const next = ruleView(id, r.list, r.exit)
-        return s.holdReadback ? { ...next, appliedServer: old?.appliedServer ?? null, applied: old?.applied ?? { kind: "down", reason: "unselected" }, pending: true } : next
-      })
-      const made = revised(existing, id, (existing?.version ?? s.deletedAt.get(id) ?? 0) + 1, { ...input, rules, name: stored(input.name) })
+      const made = revised(existing, id, (existing?.version ?? s.deletedAt.get(id) ?? 0) + 1, { ...input, name: stored(input.name) }, s.splitRoutes)
       /* Held, the runtime hasn't shown the move yet: it still reports what it had, and the move is pending. */
       const next = s.holdReadback && existing && exitChanged
         ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
@@ -937,7 +971,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       emit("slot", { slot: id })
       /* As Go's: the write answers before policy elects, so a slot coming onto the VPN reads checking in its answer, with
        * the runtime still on what it had. */
-      const onVpn = (exit) => exit && exit.kind !== "direct" && exit.kind !== "block"
+      const onVpn = (exit) => {
+        const leaf = leafExitOf(exit)
+        return leaf && leaf.kind !== "direct" && leaf.kind !== "block"
+      }
       const applied = existing?.runtime.applied ?? { kind: "down", reason: "unselected" }
       return json(200, onVpn(input.exit) && !onVpn(existing?.exit)
         ? { ...next, status: "checking", server: null, appliedServer: existing?.appliedServer ?? null, runtime: { ...next.runtime, applied } }
@@ -952,6 +989,70 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       s.slots.delete(id)
       refreshUsedBy()
       emit("slot", { slot: id })
+      return json(200, {})
+    }
+    const splitRoute = rel.match(/^api\/split-routes\/([^/]+)$/)
+    if (splitRoute && req.method === "PUT") {
+      const id = decodeURIComponent(splitRoute[1])
+      const existing = s.splitRoutes.get(id)
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      const { value: input, problem: unread } = parse()
+      if (unread) return fail(unread)
+      if (!goDecode(SPLIT_ROUTE, input)) return fail(UNFORMED)
+      if (!input?.rules) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A split route's rules is a list, [] for none." })
+      if (badExit(input.default, false)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, all servers, Direct or Block." })
+      const ruleIds = new Set()
+      for (const r of input.rules) {
+        if (r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id)) return fail({ status: 422, kind: "validation", reason: "badId", message: "A rule ID is 1 to 32 letters, digits, dashes and underscores." })
+        if (r.id && ruleIds.has(r.id)) return fail({ status: 422, kind: "validation", reason: "malformed", message: `rule "${r.id}" is malformed or repeated` })
+        if (r.id) ruleIds.add(r.id)
+        if (badExit(r.exit, false)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, all servers, Direct or Block." })
+      }
+      const problem = precondition(req, existing, "splitRouteGone")
+      if (problem) return fail(problem)
+      if (!existing && !/^[a-zA-Z0-9_-]{1,32}$/.test(id)) return fail({ status: 422, kind: "validation", reason: "badId", message: "A split route ID is 1 to 32 letters, digits, dashes and underscores." })
+      if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A split route needs a name." })
+      const nameKey = input.name.trim().toLowerCase()
+      if ([...s.splitRoutes.values()].some((sr) => sr.id !== id && sr.name.trim().toLowerCase() === nameKey)) return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "That name is already in use." })
+      if (!existing && input.rules.length === 0) return fail({ status: 422, kind: "validation", reason: "ruleMissing", message: "A new split route needs at least one rule." })
+      if (input.rules.length > MAX_RULES) return fail({ status: 422, kind: "validation", reason: "tooManyRules", message: "A split route takes at most 32 rules." })
+      if (input.rules.some((r) => !r.list)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Each rule needs a rule list." })
+      if (new Set(input.rules.map((r) => r.list)).size < input.rules.length) return fail({ status: 422, kind: "validation", reason: "duplicateRuleList", message: "Two rules are on one list." })
+      const defaultChanged = !existing || JSON.stringify(existing.default) !== JSON.stringify(input.default)
+      const refusedDef = defaultChanged ? exitRefusal(input.default, false) : null
+      if (refusedDef) return fail(refusedDef)
+      const was = new Map((existing?.rules ?? []).map((r) => [r.id, r]))
+      const rules = []
+      for (const r of input.rules) {
+        const on = s.ruleLists.get(r.list)
+        if (!on) return fail({ status: 422, kind: "validation", reason: "ruleListGone", message: "That rule list is gone." })
+        if (on.domainCount + on.ipCount === 0) return fail({ status: 422, kind: "validation", reason: "ruleListEmpty", message: "Rule list has no entries loaded yet." })
+        const rid = r.id || `rule-${++s.cursor}`
+        const refused = JSON.stringify(was.get(rid)?.exit) !== JSON.stringify(r.exit) ? exitRefusal(r.exit, false) : null
+        if (refused) return fail(refused)
+        rules.push({ id: rid, list: r.list, exit: r.exit })
+      }
+      const rev = (existing?.revision ?? s.deletedAt.get(`split/${id}`) ?? 0) + 1
+      const sr = { id, revision: rev, name: stored(input.name), default: input.default, rules }
+      s.splitRoutes.set(id, sr)
+      for (const [sid, slot] of s.slots) {
+        if (slot.exit.kind === "split" && slot.exit.split === id) s.slots.set(sid, syncSlotToSplit(slot, sr))
+      }
+      refreshUsedBy()
+      emit("splitRoute")
+      return json(200, splitOut(sr))
+    }
+    if (splitRoute && req.method === "DELETE") {
+      const id = decodeURIComponent(splitRoute[1])
+      const existing = s.splitRoutes.get(id)
+      if (!existing) return fail({ status: 404, kind: "validation", reason: "splitRouteGone", message: "That split route is gone." })
+      const used = splitUsedBy(id)
+      if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This split route is used by ${routeNames(used.map((slot) => ({ kind: "slot", slot })))}. Change their Exit first.` })
+      s.deletedAt.set(`split/${id}`, existing.revision)
+      s.splitRoutes.delete(id)
+      refreshUsedBy()
+      emit("splitRoute")
       return json(200, {})
     }
     const groupRoute = rel.match(/^api\/groups\/([^/]+)$/)
@@ -1137,7 +1238,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!known) return fail({ status: 404, kind: "validation", reason: "notTestable", message: "The core can't run that server, or it left its source." })
       const owner = store.get(id)
       if (!owner) return gone()
-      const slots = [...s.slots.values()].filter((slot) => routesOf(slot).some(follows))
+      const slots = [...s.slots.values()].filter((slot) => routesOf(slot, s.splitRoutes).some(follows))
       if (slots.length === 0) return fail({ status: 422, kind: "validation", reason: "ownerIdle", message: "No slot uses it." })
       const members = kind === "groups" ? owner.resolved : kind === "built-ins" ? allServers() : s.catalogue.filter((l) => l.source === id && l.presence === "present").map((l) => l.id)
       if (!members.includes(server)) {
@@ -1160,7 +1261,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
           const applied = { kind: "up", server }
           const moved = landed ? { status: "serving", downReason: null, server, appliedServer: server } : { server, pending: true }
           const rules = now.rules.map((r) => (follows(r) ? { ...r, ...moved, ...(landed && { applied }) } : r))
-          s.slots.set(slot.id, follows(now) ? { ...now, ...moved, rules, ...(landed && { runtime: { ...now.runtime, applied } }) } : { ...now, rules })
+          const defFollows = follows({ exit: leafExitOf(now.exit) })
+          s.slots.set(slot.id, defFollows ? { ...now, ...moved, rules, ...(landed && { runtime: { ...now.runtime, applied } }) } : { ...now, rules })
         }
         emit("slot")
       }
@@ -1199,10 +1301,20 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!existing && remote && origin.url === null) return refuse("urlMissing", "A new rule list needs a URL.")
       if (!existing && !remote && origin.text === null) return refuse("textMissing", "A new rule list needs text.")
       const revision = (existing?.revision ?? s.deletedAt.get(`list/${id}`) ?? 0) + 1
-      const unread_ = { checkedAt: null, updatedAt: existing?.origin.fetch?.updatedAt ?? null, failures: 0, failureCode: null }
+      const urlChanged = remote && origin.url !== null && origin.url !== existing?.url
+      if (urlChanged && s.listFetchAnswer) {
+        const code = s.listFetchAnswer
+        const detail = code.startsWith("http_") ? `HTTP ${code.slice(5)}` : code === "timeout" ? "Request timed out" : code === "network" ? "Connection failed" : undefined
+        const reason = code === "unknown_format" ? "unsupportedFormat"
+          : code === "no_usable_entries" ? "noUsableEntries"
+          : code === "too_large" ? "tooLarge"
+          : code === "too_many_entries" ? "tooManyEntries" : "fetchFailed"
+        return fail({ status: 422, kind: "validation", reason, ...(detail ? { detail } : {}), message: detail ?? "Could not fetch the rule list." })
+      }
+      const synced = { checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null }
       const next = remote
-        ? { ...(existing ?? { domainCount: 0, ipCount: 0, skipped: 0 }), id, revision, name, url: origin.url ?? existing.url,
-          origin: { kind: "remote", refreshEverySeconds: every, paused: origin.paused, fetch: origin.url === null || origin.url === existing?.url ? existing.origin.fetch : unread_, dueAt: now() } }
+        ? { ...(existing ?? {}), ...(urlChanged ? s.listFetchCounts : {}), id, revision, name, url: origin.url ?? existing.url,
+          origin: { kind: "remote", refreshEverySeconds: every, paused: origin.paused, fetch: urlChanged ? synced : existing.origin.fetch, dueAt: now() } }
         : { ...(existing ?? { skipped: 0 }), ...parsed, id, revision, name, origin: { kind: "manual" }, text: origin.text ?? existing.text }
       s.ruleLists.set(id, next)
       emit("ruleList")
@@ -1269,16 +1381,35 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** The runtime shows a held move: what the slot is on is now applied. */
       readback(id) {
         const current = s.slots.get(id)
-        const { applied } = running(current)
-        const rules = current.rules.map((r) => (r.pending ? { ...r, appliedServer: r.server, pending: false, applied: running(r).applied } : r))
+        const { applied } = running(leafExitOf(current.exit))
+        const rules = current.rules.map((r) => (r.pending ? { ...r, appliedServer: r.server, pending: false, applied: running(r.exit).applied } : r))
         s.slots.set(id, { ...current, rules, appliedServer: current.server, pending: false, runtime: { ...current.runtime, applied } })
         emit("slot", { slot: id })
       },
       /** Another writer renames a slot. */
       renameSlot(id, name) {
         const current = s.slots.get(id)
-        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, rules: current.rules }))
+        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, rules: current.rules }, s.splitRoutes))
         emit("slot", { slot: id })
+      },
+      splitRoute: (id) => s.splitRoutes.get(id),
+      splitRoutes: () => [...s.splitRoutes.values()],
+      /** Another writer changes a split route, or deletes it with `null`. `announce` false is a change the page hasn't heard of yet. */
+      changeSplitRoute(id, patch, { announce = true } = {}) {
+        const current = s.splitRoutes.get(id)
+        if (patch === null) {
+          s.deletedAt.set(`split/${id}`, current.revision)
+          s.splitRoutes.delete(id)
+        } else {
+          const next = { ...current, ...patch, revision: current.revision + 1 }
+          s.splitRoutes.set(id, next)
+          for (const [sid, slot] of s.slots) {
+            if (slot.exit.kind === "split" && slot.exit.split === id) s.slots.set(sid, syncSlotToSplit(slot, next))
+          }
+        }
+        refreshUsedBy()
+        if (announce) emit("splitRoute")
+        else s.revision++
       },
       /** Another writer deletes a slot. Its id's revisions carry on if it is ever created again. */
       deleteSlot(id) {

@@ -2,7 +2,7 @@
 
 `sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It turns proxy subscriptions and server lists into standard UniFi WireGuard VPN Clients, keeping routing inside UniFi's Policy Table while Xray carries traffic and the daemon handles health checks, failover, analytics, and the embedded web UI.
 
-A **slot** maps 1-to-1 to a UniFi VPN Client. Its default **Exit** — plus optional ordered per-slot split-route rules — chooses where traffic goes: a server, a group, a source, **All servers**, **Direct** (WAN), or **Block**.
+A **slot** maps 1-to-1 to a UniFi VPN Client. Its **Exit** chooses where traffic goes: a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **split route** (ordered rule-list matches plus an Everything else default exit, shareable across multiple slots).
 
 ## Data path
 
@@ -22,7 +22,7 @@ UniFi Policy Table
 - **Traffic interception.** `sidegate-*` iptables chains mark `pxaN` traffic as `NOTRACK` and forward TCP/UDP to Xray via `TPROXY`. UDP 443 is dropped so QUIC clients fall back cleanly to TCP.
 - **Leak prevention.** An `iif pxaN unreachable` policy rule catches any packet not intercepted by `TPROXY`, so an iptables flush fails closed instead of leaking to WAN.
 - **Return traffic.** Xray replies directly to the VPN Client's tunnel IP; UniFi's standard masquerade rule handles return routing to LAN clients.
-- **Xray routing.** Each slot gets dedicated TCP/UDP inbounds, per-rule balancers evaluated top to bottom (matching TLS/HTTP hostnames on TCP and IPv4 CIDRs on TCP/UDP with `routeOnly` sniffing), and a default balancer locked to its active server. **Direct** and **Block** route to Xray's `freedom` (blocking private/loopback targets) and `blackhole` outbounds so the tunnel stays up.
+- **Xray routing.** Each slot gets dedicated TCP/UDP inbounds, per-rule balancers evaluated top to bottom (matching TLS/HTTP hostnames on TCP and IPv4 CIDRs on TCP/UDP with `routeOnly` sniffing, compiled to content-addressed `.dat` files under `/run/sidegate/geo` and shared across slots via `XRAY_LOCATION_ASSET`), and a default balancer locked to its active server. **Direct** and **Block** route to Xray's `freedom` (blocking private/loopback targets) and `blackhole` outbounds so the tunnel stays up.
 - **Scope.** IPv4 only.
 
 ## Fail-closed gates
@@ -42,9 +42,9 @@ Server switches are hitless: add new outbound → switch balancer override → r
 | Package | Responsibility |
 |---|---|
 | `cmd/sidegated` | CLI entry points: `serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall` |
-| `internal/domain` | Validated domain types (servers, groups, sources, slots, rule lists, selections) |
+| `internal/domain` | Validated domain types (servers, groups, sources, slots, split routes, rule lists, selections) |
 | `internal/catalogue` | Subscription fetching (HTTPS-only with SSRF guards), feed parsing, and server lineage matching across renames |
-| `internal/rulelist` | Manual and remote rule list parsing, SSRF-safe fetching, caching, and Xray rule compilation |
+| `internal/rulelist` | Manual and remote rule list parsing (plain/Xray, Clash YAML, Surge, sing-box JSON, AdGuard, hosts), SSRF-safe synchronous fetch-before-save, caching, and canonical rule compilation |
 | `internal/runtime` | The single Worker actor managing Xray, WireGuard links, `iptables`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client (manages only sidegate-owned VPN Clients; reads routes to guard deletions) |
 | `internal/metrics` | `metrics.db` storage: batched samples, rollups, retention |
@@ -86,7 +86,7 @@ See [web/API.md](../web/API.md) for the HTTP API reference.
 - **Release layout:** Releases live in `/data/sidegate/releases/<id>/` and Xray binaries in `cores/<digest>/`. The `current` symlink switches atomically. Updates that keep the same Xray version restart only `sidegated`, leaving active connections untouched.
 - **Plan-then-apply:** All CLI lifecycle commands dry-run by default and require `--yes` to apply, serialized by `/run/sidegate-lifecycle.lock`.
 - **Detached updater:** Clicking **Update** launches a one-shot `sidegate-update` systemd job that outlives the daemon restart, verifies download size and SHA-256, and runs the new bundle's `sidegated upgrade`.
-- **Rollback journal:** Before switching `current`, `upgrade` records the previous symlink, units, and binary snapshot under `/data/sidegate/rollback/`. If the new daemon fails to respond or a required Xray core won't stay up, the updater restores the previous release automatically.
+- **Rollback journal:** Before switching `current`, `upgrade` records the previous symlink, units, binary snapshot, and a pre-migration `state.db` copy under `/data/sidegate/rollback/`. If the new daemon fails to respond or a required Xray core won't stay up, the updater restores the previous release and state automatically.
 - **Crash recovery:** `sidegated.service` runs `rollback/sidegated recover` in `ExecStartPre`, so a power loss or kill mid-upgrade automatically rolls back on the next boot or service restart.
 
 ## Unverified on systemd 257

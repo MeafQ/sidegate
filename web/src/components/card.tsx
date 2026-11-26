@@ -233,6 +233,9 @@ function CardContent({ scope, lines, side = "bottom", level = false, className, 
   )
 }
 
+export type Lines = readonly Line[] | (() => readonly Line[])
+const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "function" ? lines() : lines)
+
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard
@@ -240,7 +243,7 @@ const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefine
  * run of words and elements goes in one element. `asChild` draws it as the one control it holds, as a chip's word is drawn, named
  * by `label`. */
 export function Fact({ lines, className, label, side, beside, level, held, onKeyDown, disabled, asChild = false, children }: {
-  lines: readonly Line[]; className?: string; label?: string; side?: Side; beside?: Beside
+  lines: Lines; className?: string; label?: string; side?: Side; beside?: Beside
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
   onKeyDown?: (e: KeyboardEvent) => void
@@ -258,10 +261,10 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
       {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
         <button type="button" {...own} className={cn("focus-visible:ring-ring/50 flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2", className)}>
           {children}
-          {!label && <span className="sr-only">. {spoken(lines)}</span>}
+          {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
       )}
-      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={lines} side={side} level={level} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} level={level} {...contentProps} />}
     </>
   )
 }
@@ -271,28 +274,28 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
  * says itself when it stands. That content sets its own width, and the card is as wide as it and no wider than the screen less
  * 32px. `beside` and `level` place its card as they place a fact's (`Fact`). */
 export function Tip({ lines, opens = "button", held, side, beside, level, card, children }: {
-  lines: readonly Line[]; opens?: "button" | "hover"; held?: Held; side?: Side; beside?: Beside; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
+  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; beside?: Beside; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
   children: ReactElement<{ onClick?: (e: MouseEvent) => void }>
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard(opens, held)
   const action = children.props.onClick
-  const at = { trigger, beside, onOpenChange: setOpen, lines, side, level, ...contentProps }
+  const at = { trigger, beside, onOpenChange: setOpen, side, level, ...contentProps }
   return (
     <>
       <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>
-      {card ? card((content) => <OpenCard {...at} aria-hidden className="max-w-[calc(100vw-2rem)]">{content}</OpenCard>) : open && <OpenCard {...at} />}
+      {card ? card((content) => <OpenCard {...at} lines={resolveLines(lines)} aria-hidden className="max-w-[calc(100vw-2rem)]">{content}</OpenCard>) : open && <OpenCard {...at} lines={resolveLines(lines)} />}
     </>
   )
 }
 
 /** A fact in a list's option, whose click picks the option. The list holds whether its card is open, since the keyboard's
  * highlight, not focus, opens it, and only one option's card is open at a time. */
-export function OptionFact({ lines, className, side, beside, children, ...held }: { lines: readonly Line[]; className?: string; side?: Side; beside?: Beside; children: ReactNode } & Held) {
+export function OptionFact({ lines, className, side, beside, children, ...held }: { lines: Lines; className?: string; side?: Side; beside?: Beside; children: ReactNode } & Held) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard("option", held)
   return (
     <>
       <span {...triggerProps} className={className}>{children}</span>
-      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={lines} side={side} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} {...contentProps} />}
     </>
   )
 }
