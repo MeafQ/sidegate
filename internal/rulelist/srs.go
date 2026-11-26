@@ -2,6 +2,7 @@ package rulelist
 
 import (
 	"compress/zlib"
+	"context"
 	"net/netip"
 	"strings"
 )
@@ -71,19 +72,22 @@ func (r srsRule) unsupported() int {
 	return n
 }
 
-func decodeSRS(text string) (Parsed, error) {
+func decodeSRS(ctx context.Context, text string) (Parsed, error) {
 	zr, err := zlib.NewReader(strings.NewReader(text[len(srsMagic)+1:]))
 	if err != nil {
 		return Parsed{}, ErrBinaryFormat
 	}
 	defer zr.Close()
-	raw, err := readCapped(zr)
+	raw, err := readCapped(ctx, zr)
 	if err != nil {
 		return Parsed{}, err
 	}
 	w := &wire{b: raw}
-	c := newCollector()
+	c := newCollector(ctx)
 	for n := w.uvarint(); n > 0 && w.err == nil; n-- {
+		if err := c.tick(); err != nil {
+			return Parsed{}, err
+		}
 		r, ok := w.srsRule(0)
 		if w.err != nil {
 			break

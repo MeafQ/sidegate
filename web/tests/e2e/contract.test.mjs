@@ -55,7 +55,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update"].includes(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/rule-lists/inspect"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -278,7 +278,7 @@ contract("every route that reads a body answers one of another form as Go does",
     ["PUT", "api/settings", { "If-Match": '"5"' }], ["PUT", "api/settings/check-for-updates"], ["POST", "api/update/check"], ["POST", "api/update"], ["PUT", "api/unifi/key"],
     ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/split-routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
     ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", `api/groups/${AURORA}/ticked/l-ams`], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
-    ["POST", "api/sources/aurora/refresh"], ["PUT", "api/rule-lists", create], ["PUT", "api/rule-lists/new", create],
+    ["POST", "api/sources/aurora/refresh"], ["PUT", "api/rule-lists", create], ["PUT", "api/rule-lists/new", create], ["POST", "api/rule-lists/inspect"],
   ]
   const bodies = [null, {}, [], 5, "x", true, { name: null }, { name: "x", exit: null }, { name: "x", origin: null }, { name: "x", origin: { kind: "manual" } }, { name: "x", origin: { kind: "other" } }, { members: null }, { ticked: null }]
   for (const [method, path, headers = {}] of routes) {
@@ -441,6 +441,26 @@ contract("a fetched rule list's URL is its own read, and its refresh is asked fo
   assert.deepEqual((await step({ path: `${path}/url` }, { status: 200 })).real.json, { url: "https://lists.example/s3cr3t" }, "null leaves the stored URL")
   await step({ method: "POST", path: `${path}/refresh`, key: "f-refresh" }, { status: 202 })
   await step({ method: "POST", path: "api/rule-lists/gone/refresh", key: "f-refresh-gone" }, { status: 404, kind: "validation" })
+})
+
+contract("an inspection reads a URL or a stored list's, and refuses one it can't read before fetching it", async (step) => {
+  const inspect = (body, extra = {}) => ({ method: "POST", path: "api/rule-lists/inspect", body, ...extra })
+  const reason = async (request, status) => {
+    const answer = await step(request, { status, kind: "validation" })
+    for (const { revision } of [answer.fake, answer.real]) assert.equal(revision, null, "an inspection carries no Sidegate-Revision")
+    return answer.real.json.reason
+  }
+  assert.equal(await reason(inspect({}), 422), "malformed")
+  assert.equal(await reason(inspect({ url: "https://lists.example/a", listId: "stream" }), 422), "malformed")
+  assert.equal(await reason(inspect({ url: null, listId: null }), 422), "malformed")
+  assert.equal(await reason(inspect({ url: "" }), 422), "urlMissing")
+  for (const url of ["http://lists.example/geosite.dat", "ftp://lists.example/a", "https://", "lists.example/a"]) assert.equal(await reason(inspect({ url }), 422), "notHttps", url)
+  await step(inspect({ url: 5 }), { status: 400, kind: "validation" })
+  await step(inspect({ url: "https://lists.example/a", extra: 1 }), { status: 400, kind: "validation" })
+  await step(makeList("stream", "i-list"), { status: 200, schema: RuleListView })
+  assert.equal(await reason(inspect({ listId: "stream" }), 404), "notRemote", "a pasted list has no URL")
+  assert.equal(await reason(inspect({ listId: "gone" }), 404), "notRemote", "nor does a list there is none of")
+  await step(inspect({ url: "https://lists.example/a" }, { csrf: null }), { status: 403, kind: "csrf" })
 })
 
 contract("split routes: reusable entity with rules, shared across slots, no nesting, and what they use can't go", async (step) => {

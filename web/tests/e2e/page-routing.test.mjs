@@ -106,7 +106,7 @@ describe("rule lists", () => {
       daemon.set({ listFetchAnswer: "unknown_format" })
       await text.fill("https://lists.example/rules.mrs")
       await add.getByRole("button", { name: "Add", exact: true }).click()
-      await add.getByText("Binary rule-sets (.mrs/.srs) not supported", { exact: true }).waitFor()
+      await add.getByText("Not a readable rule list", { exact: true }).waitFor()
       daemon.set({ listFetchAnswer: null, listFetchCounts: { domainCount: 1500, ipCount: 40, skipped: 2000 } })
       await text.fill("https://lists.example/a")
       await add.getByRole("button", { name: "Add", exact: true }).click()
@@ -198,7 +198,7 @@ describe("rule lists", () => {
       await edit.getByRole("radio", { name: "Off" }).click()
       await edit.getByRole("button", { name: "Save", exact: true }).click()
       await edit.waitFor({ state: "detached" })
-      assert.deepEqual(JSON.parse(requests("PUT", "api/rule-lists/community")[0].body), { name: "Community", origin: { kind: "remote", url: null, refreshEverySeconds: 21_600, paused: true } })
+      assert.deepEqual(JSON.parse(requests("PUT", "api/rule-lists/community")[0].body), { name: "Community", origin: { kind: "remote", url: null, refreshEverySeconds: 21_600, paused: true, selection: null } })
     } finally {
       await close()
     }

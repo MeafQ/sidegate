@@ -4,7 +4,7 @@ import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import type { OwnerExit } from "@/lib/slots"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
+  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListInspection, RuleListView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
   type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type RuleListId, type RuleListInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
 } from "@/lib/schema"
 
@@ -21,6 +21,8 @@ export function newId(): string {
  * and the change feed. A write's response means durable acceptance, not applied readiness: what follows arrives through `events`. */
 export interface Api {
   previewGroup(members: Members, signal?: AbortSignal): Promise<GroupPreview>
+  /** What a URL holds, one the owner typed or a stored list's, which the daemon reads and never sends back. Stores nothing. */
+  inspectRuleList(target: { url: string } | { listId: RuleListId }, signal?: AbortSignal): Promise<RuleListInspection>
   /** Ends when the check did. `auto` is the page's own, which the daemon keeps to once a day and to its setting. */
   checkForUpdate(auto: boolean): Promise<UpdateView>
   /** One press of Update, sent once: what became of it is read from api/update. */
@@ -62,6 +64,9 @@ const REVISION_HEADER = "Sidegate-Revision"
 const NO_ANSWER = "Gateway not answering"
 /** A check answers in 15 s at most, and 20 s leaves its way there and back. */
 const CHECK_MS = 20_000
+/** A rule list's fetch before its write or an inspection ends in 45 s at most, rulelist.FetchTimeout, a multi-MB bundle's download
+ * and decoding with it. 60 s leaves its way there and back. */
+export const LIST_FETCH_MS = 60_000
 /** A reason the page doesn't know, or none, is worded by the message. */
 const ErrorBody = z.object({ kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional() })
 const MISMATCH = "Bad answer from the gateway: page and daemon may differ in version"
@@ -237,6 +242,7 @@ function liveApi(): Api & {
     session,
     read,
     previewGroup: (members, signal) => unkeyed(GroupPreview, "api/groups/preview", { members }, signal),
+    inspectRuleList: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(RuleListInspection, "api/rule-lists/inspect", target, limited), signal),
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
@@ -357,10 +363,10 @@ export const actions = {
   splitRoute: (id: SplitRouteId): Action<SplitRouteInput, SplitRouteView, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/split-routes/${id}`, body: whole, settles: "state", answer: SplitRouteView }),
   deleteSplitRoute: (id: SplitRouteId): Action<void, unknown, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/split-routes/${id}`, body: none, settles: "state", answer: accepted }),
   createSplitRoute: (opening: string): Action<SplitRouteInput, SplitRouteView> => ({ control: control(`new-split-route:${opening}`), method: "PUT", path: "api/split-routes", creates: SPLIT_ROUTES, body: whole, settles: "state", answer: SplitRouteView }),
-  /** A stored rule list's settings. */
-  ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView }),
+  /** A stored rule list's settings. A new URL or selection is fetched before the write lands, so it waits LIST_FETCH_MS for an answer. */
+  ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView, endMs: LIST_FETCH_MS }),
   /** One opening of Add rule list, on a control of its own as Add source's is. */
-  addRuleList: (opening: string): Action<RuleListInput, RuleListView> => ({ control: control(`add-rule-list:${opening}`), method: "PUT", path: "api/rule-lists", creates: RULE_LISTS, body: whole, settles: "state", answer: RuleListView }),
+  addRuleList: (opening: string): Action<RuleListInput, RuleListView> => ({ control: control(`add-rule-list:${opening}`), method: "PUT", path: "api/rule-lists", creates: RULE_LISTS, body: whole, settles: "state", answer: RuleListView, endMs: LIST_FETCH_MS }),
   deleteRuleList: (id: RuleListId): Action<void, unknown, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-lists/${id}`, body: none, settles: "state", answer: accepted }),
   refreshRuleList: (id: RuleListId): Action<void, unknown> => ({ control: control(`refresh-rule-list:${id}`), method: "POST", path: `api/rule-lists/${id}/refresh`, body: none, settles: "state", answer: accepted }),
   tick: (group: GroupId, server: LineageId): Action<{ ticked: boolean }, GroupView> => ({

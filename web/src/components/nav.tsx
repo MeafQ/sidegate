@@ -99,12 +99,12 @@ type Count = number | "pending" | "failed"
  * as a failed read's mark is. `offered` is the release a newer one's mark names there. */
 function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string }) {
   const item = (
-    <Item asChild size="xs" data-rating={rating} className={cn("hover:bg-sidebar-accent/70 scroll-mt-6", at && "bg-sidebar-accent font-medium")}>
+    <Item asChild size="xs" data-rating={rating} className={cn("hover:bg-sidebar-accent/70 scroll-mt-6", at && "bg-sidebar-accent")}>
       <Link to={to} aria-current={at ? "page" : undefined}>
         {media && <ItemMedia className="h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5">{media}</ItemMedia>}
         <ItemContent className="min-w-0 gap-1">
           <ItemTitle className="w-full min-w-0 justify-between gap-2 font-normal">
-            <span className="truncate">{label}</span>
+            <span className={cn("truncate", at && "font-medium")}>{label}</span>
             {aside ? <span aria-hidden className="size-3.5 shrink-0" /> : count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
             {offered !== undefined && <UpdateMark version={offered} />}
           </ItemTitle>

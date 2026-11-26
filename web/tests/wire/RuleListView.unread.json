@@ -6,6 +6,7 @@
     "kind": "remote",
     "refreshEverySeconds": 3600,
     "paused": true,
+    "selection": null,
     "fetch": {
       "checkedAt": null,
       "updatedAt": null,

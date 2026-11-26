@@ -133,7 +133,7 @@ export function startWrites(io: WritesIo): Writes {
         at(SLOW_MS, () => ({ kind: "slow", of }))
         timers.set(control, [
           ...SCHEDULE_MS.map((ms, i) => at(ms, () => ({ kind: "timer", of, n: i + 1, at: stamp() }))),
-          at(END_MS, () => ({ kind: "timer", of, n: 6, at: stamp() })),
+          at(subject.action.endMs ?? END_MS, () => ({ kind: "timer", of, n: 6, at: stamp() })),
         ])
         return
       }
@@ -484,11 +484,12 @@ export function startWrites(io: WritesIo): Writes {
         conflict: (data) => formConflict(draft?.base as typeof stored ?? stored, storedOf(form, data), sent, edits.keys(), form.print),
       }, edits)
     },
-    edit: (action, way, patch, pin) => {
+    edit: (action, way, patch, pin, release = []) => {
       const control = action.control
       const at = stamp()
       const draft = drafts.get(control)
       const touched = new Map(draft?.touched)
+      for (const field of release) touched.delete(field)
       for (const [field, value] of Object.entries(patch)) touched.set(field, { value, at })
       drafts.set(control, { touched, since: draft?.since ?? at, way: draft?.way ?? way, creation: draft?.creation ?? makingFor(action as Action<unknown, unknown>), base: draft ? draft.base : pinned(control, pin) })
       keepOn(control, way, (last) => ({ ...last, refusal: null }))
@@ -613,7 +614,8 @@ export function useUnsaved(dirty: boolean): void {
 
 /** A form: touched fields over what is stored now, and its Save. */
 export function useForm<D extends object, B, R, W extends string = string>(form: Form<D, B, R, W>): FormView<D, W> & {
-  readonly edit: (patch: Partial<D>) => void
+  /** `release` names fields that go back to what is stored, as an untouched field reads it. */
+  readonly edit: (patch: Partial<D>, release?: readonly (keyof D & string)[]) => void
   readonly discard: () => void
   readonly press: () => void
   readonly retry: () => void
@@ -625,7 +627,7 @@ export function useForm<D extends object, B, R, W extends string = string>(form:
   useEffect(() => writes.mount(control, way), [writes, control, way])
   return {
     ...writes.form(form),
-    edit: (patch) => writes.edit(form.action, way, patch as Record<string, unknown>, form.pinRevision),
+    edit: (patch, release) => writes.edit(form.action, way, patch as Record<string, unknown>, form.pinRevision, release),
     discard: () => writes.discard(control, way),
     press: () => writes.pressForm(form),
     retry: () => writes.retry(control, way),

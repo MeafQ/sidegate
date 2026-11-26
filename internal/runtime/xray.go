@@ -203,10 +203,11 @@ var (
 // needs no bookkeeping that could be lost.
 type xray struct {
 	tools
-	binary     string // DataDir/current/xray, the release's pinned core.
-	configPath string // RunDir/xray.json, rewritten after every applied change.
-	geoDir     string // RunDir/geo, content-addressed .dat rule assets for XRAY_LOCATION_ASSET.
-	proc       string // Where a running core's binary is found: /proc, so a core whose file is gone still answers.
+	binary     string                             // DataDir/current/xray, the release's pinned core.
+	configPath string                             // RunDir/xray.json, rewritten after every applied change.
+	geoDir     string                             // RunDir/geo, content-addressed .dat rule assets for XRAY_LOCATION_ASSET.
+	freeSpace  func(dir string) (diskSpace, bool) // The space free beside dir, and false where unknown. Nil is diskFree.
+	proc       string                             // Where a running core's binary is found: /proc, so a core whose file is gone still answers.
 	api        coreAPI
 	judged     atomic.Pointer[verdicts]
 	learned    func() // Wakes a pass once a version read lands.

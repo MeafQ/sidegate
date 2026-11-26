@@ -51,6 +51,10 @@ describe("a source's skipped entries", () => {
     assert.deepEqual(reasons("unsupported_protocol", "wireguard", "other", ""), ["Unsupported protocol (wireguard)", "Unsupported protocol", "Unsupported protocol"])
     assert.deepEqual(reasons("insecure_tls", "allowInsecure"), ["Insecure TLS"])
   })
+  test("a malformed entry names the field it failed on, and is only Malformed with none", () => {
+    const reasons = (...fields: string[]) => skippedOf({ feed: null, diagnostics: fields.map((field) => ({ entry: 1, code: "malformed_entry" as const, field })) }).loose.map((s) => s.reason)
+    assert.deepEqual(reasons("shortId", ""), ["Malformed (shortId)", "Malformed"])
+  })
   test("before a feed is read, every diagnostic is loose", () => {
     assert.deepEqual(skippedOf({ feed: null, diagnostics: [{ entry: 3, code: "unresolved_dialer", field: "dialerProxy" }] }).loose, [{ config: null, name: "Entry 3", reason: "Unusable dialer" }])
   })

@@ -1,0 +1,17 @@
+{
+  "format": "geoip",
+  "tags": [
+    {
+      "name": "cn",
+      "domains": 0,
+      "ips": 8000,
+      "skipped": 1200
+    },
+    {
+      "name": "telegram",
+      "domains": 0,
+      "ips": 10,
+      "skipped": 0
+    }
+  ]
+}

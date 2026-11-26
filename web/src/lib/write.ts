@@ -36,6 +36,8 @@ export type Action<B, R, W extends string = string> = {
   readonly settles: ReadName | "none"
   /** Parses a 2xx body. A body that doesn't parse is version skew and reads as `unknown`: it may have landed. */
   readonly answer: ZodType<R>
+  /** When a write with no answer ends, from its first send, where the daemon may take longer than END_MS to answer. */
+  readonly endMs?: number
   /** A yes that did nothing, in words: a press whose Test failed or couldn't run moved nothing. The toast says it, wherever the
    * reader is, once the write settles. Null: the yes did what was pressed. A method, so an action stands as one of any answer. */
   failed?(answer: R): Failed | null
@@ -731,8 +733,9 @@ export type Writes = {
   readonly press: <B, W extends string>(action: Action<B, unknown, W>, pressed: B, how: PressHow<B, NoInfer<W>>) => string | null
   readonly form: <D extends object, B, R, W extends string>(form: Form<D, B, R, W>) => FormView<D, W>
   readonly pressForm: <D extends object, B, R, W extends string>(form: Form<D, B, R, W>) => void
-  /** An edit of the form that is `way` into the action's control, over what it shows at revision `pin`, where the form pins one. */
-  readonly edit: <B, W extends string>(action: Action<B, unknown, W>, way: NoInfer<W> | null, patch: Record<string, unknown>, pin?: number) => void
+  /** An edit of the form that is `way` into the action's control, over what it shows at revision `pin`, where the form pins one.
+   * Each field `release` names is untouched by it, so it reads what is stored again, whatever another writer stores there. */
+  readonly edit: <B, W extends string>(action: Action<B, unknown, W>, way: NoInfer<W> | null, patch: Record<string, unknown>, pin?: number, release?: readonly string[]) => void
   /** Whether a reload of the page would lose something of the reader's: a draft that differs from what is stored, a write out or
    * kept for its Retry, or typing a component holds. */
   readonly unsaved: () => boolean

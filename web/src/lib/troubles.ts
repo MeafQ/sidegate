@@ -152,8 +152,13 @@ export const REFUSAL_WORDS = {
   tooManyEntries: "At most 250,000 entries",
   noUsableEntries: "No domains or IPs",
   badRuleEntry: "Invalid entry",
-  unsupportedFormat: "Binary rule-sets (.mrs/.srs) not supported",
+  unsupportedFormat: "Not a readable rule list",
   fetchFailed: "Fetch failed",
+  badSelection: "Invalid tag selection",
+  selectionRequired: "Pick tags from this bundle",
+  selectionNotSupported: "This URL has no tags",
+  missingTag: "Tag not in the bundle",
+  budgetExceeded: "Lists too big for the gateway",
   inUse: "In use",
   routed: CLIENT_TROUBLES.routed.words,
   sourcesGone: "Sources gone",
@@ -184,11 +189,12 @@ export const REFUSAL_WORDS = {
   notAnswering: UNIFI_TROUBLES.notAnswering.words,
 } as const
 
-/** What a refusal says: its reason's words, a refused pattern's cause or a refused rule entry's line as Go gives it, or the daemon's
- * own message for a reason the page doesn't know. */
+/** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a
+ * bundle lacks, or the daemon's own message for a reason the page doesn't know. */
 export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string }): string {
   if (refusal.reason === "badPattern" && refusal.detail) return refusal.detail.charAt(0).toUpperCase() + refusal.detail.slice(1)
   if ((refusal.reason === "badRuleEntry" || refusal.reason === "fetchFailed") && refusal.detail) return refusal.detail
+  if (refusal.reason === "missingTag" && refusal.detail) return `Not in the bundle: ${refusal.detail}`
   return Object.hasOwn(REFUSAL_WORDS, refusal.reason) ? REFUSAL_WORDS[refusal.reason as keyof typeof REFUSAL_WORDS] : refusal.message
 }
 

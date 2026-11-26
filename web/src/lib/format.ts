@@ -54,6 +54,10 @@ export const FAILURE_WORDS = {
   unknown_format: "Unknown format",
   too_many_entries: "Too many entries",
   no_usable_entries: "No usable servers",
+  selection_required: "Tags not picked",
+  selection_not_supported: "Holds no tags",
+  missing_tag: "Picked tag missing",
+  budget_exceeded: "Too big for the gateway",
 } as const satisfies Record<FailureCode, string>
 
 const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")

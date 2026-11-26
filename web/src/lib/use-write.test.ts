@@ -216,6 +216,18 @@ describe("a form's draft", () => {
     assert.deepEqual(writes.form(settings).shown, { analyticsRetentionDays: 30 })
   })
 
+  test("a released field reads what is stored again, whatever another writer stores there since", async () => {
+    const { p, writes } = fresh()
+    const release = writes.mount(control, null)
+    writes.edit(settings.action, null, { analyticsRetentionDays: 60 })
+    writes.edit(settings.action, null, {}, undefined, ["analyticsRetentionDays"])
+    assert.equal(writes.form(settings).dirty, false)
+    assert.equal(writes.form(settings).touched.size, 0)
+    p.qc.setQueryData(["settings"], { analyticsRetentionDays: 90, revision: 6 })
+    assert.deepEqual(writes.form(settings).shown, { analyticsRetentionDays: 90 })
+    release()
+  })
+
   test("a form released and opened again in one task, as StrictMode does, keeps its draft", async () => {
     const { writes } = fresh()
     const release = writes.mount(control, null)

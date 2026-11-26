@@ -44,6 +44,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `POST api/rule-lists/{id}/refresh` | no body | `202`. `422` on a pasted list |
 | `GET api/rule-lists/{id}/text` | | `{ revision, text }`, a pasted list's text and the revision it is of. `404` for a fetched list |
 | `GET api/rule-lists/{id}/url` | | `{ url }`, for the list's editor. `404` for a pasted list |
+| `POST api/rule-lists/inspect` | `{ url }` or `{ listId }`, CSRF only | `RuleListInspection`. See "Rules and rule lists" |
 | `POST api/groups/preview` | `{ members }`, CSRF only | `GroupPreview` |
 | `POST api/servers/{id}/probe` | no body | `ProbeResult`. `404` for a server with no route |
 | `GET api/events` | | server-sent events, see below |
@@ -89,7 +90,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 ### Routes that take the CSRF check only
 
-A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. None of the three carries `Sidegate-Revision`.
+A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/rule-lists/inspect` is the same. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. None of the four carries `Sidegate-Revision`.
 
 `PUT api/sources/{id}`, `PUT api/rule-lists` and `PUT api/rule-lists/{id}` accept up to 1 MiB, because pasted text is big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
@@ -181,8 +182,13 @@ Every error from the daemon has this body, with `revision` only on a `412` and `
 | `tooManyRules` | More than 32 rules on one split route |
 | `tooManyEntries`, `noUsableEntries` | Entries past 250,000, or none. Past 512 KiB of pasted text or 8 MiB fetched they are `tooLarge` |
 | `badRuleEntry` | A pasted line that is no entry. `detail` names the line and why: `Invalid entry on line 3`, `Private IP range on line 2`, `IPv6 is not supported on line 1` |
-| `unsupportedFormat` | A binary rule-set (`.mrs`, `.srs`) was pasted or fetched |
+| `unsupportedFormat` | A file the gateway can't read as a rule list: an unknown binary, an archive, or a compiled rule-set it can't follow |
 | `fetchFailed` | A synchronous remote rule-list fetch on create or URL edit failed. `detail` names why (e.g. `HTTP 404`, `Request timed out`, `Connection failed`) |
+| `badSelection` | A selection of an unknown kind, or of no tags, more than 64, or a tag that isn't letters, digits and `-_.!` |
+| `selectionRequired` | The URL holds a bundle of tagged lists and the write picked none |
+| `selectionNotSupported` | Tags were picked of a URL, or pasted text, that holds one list |
+| `missingTag` | A picked tag isn't in the bundle. `detail` names each, `youtube, netflix` |
+| `budgetExceeded` | The rule lists together would hold more than the gateway has room for |
 | `inUse` | A delete of a group, source, split route or rule list a slot or split route uses |
 | `routed` | A delete of a slot UniFi routes point at |
 | `sourcesGone` | A rule whose every source is gone |
@@ -200,7 +206,7 @@ Every error from the daemon has this body, with `revision` only on a `412` and `
 | `nameMissing`, `urlMissing`, `textMissing` | A name, a new source's URL or a new paste's text is empty |
 | `nameTaken` | A new slot's name, or the one a slot is renamed to, is another slot's or, as of the daemon's last read of UniFi, another UniFi network's, or a rule list's is another list's, in any casing (`422`) |
 | `ruleMissing` | A new group that could hold no server: no condition set, or box is ticked with nothing ticked. A new split route with no rule |
-| `notRemote` | A refresh, or a URL read, of a pasted source |
+| `notRemote` | A refresh, a URL read or an inspection of a pasted source or rule list |
 | `originFixed` | A source changed between a URL and pasted text |
 | `retentionRange` | Retention outside 1 to 365 days |
 | `keyRefused`, `notAnswering` | UniFi refused the API key sent, or didn't answer its try (`422`) |
@@ -244,7 +250,9 @@ A split route (`SplitRouteView`) is a named, reusable routing policy that holds 
 
 A rule added, removed, reordered or given another list ends open connections on every slot using that split route once the core reads back as saved, and so does a pasted list's edit that changes what it matches. Renaming a split route ends no connections. An Exit's change ends them as any does. A remote list's refresh ends none. `usedBy` on a group, source or rule list carries `{ kind: "slot", slot }` for direct slot uses and `{ kind: "split", split, rule }` (`rule: null` for `default`) for split route uses; `usedBy` on a split route lists the slot ids pointing at it.
 
-A rule list is a URL or pasted text, and can't change between them. `RuleListInput` is `{ name, origin }`, with `origin` either `{ kind: "remote", url, refreshEverySeconds, paused }` or `{ kind: "manual", text }`, and a null `url` or `text` leaves the stored one. `refreshEverySeconds` is 15 minutes to 7 days, and 0 is 6 hours. Entries may be plain domains/IPv4 CIDRs, Xray `domain:`/`full:`, Clash/Mihomo YAML (`payload:`, `- '…'`, `+.x`), Surge/Shadowrocket (`DOMAIN-SUFFIX,`, `DOMAIN,`, `HOST-SUFFIX,`, `HOST,`, `IP-CIDR,`), AdGuard (`||domain^`), hosts (`0.0.0.0`/`127.0.0.1`), or sing-box JSON `rule-set`. Binary rule-sets (`.mrs`/`.srs`) are refused (`unsupportedFormat`). Pasted text is refused at its first invalid entry; a fetched list skips unsupported lines and counts them in `skipped`. Creating a remote list or changing its URL fetches synchronously (15 s timeout) before committing, refusing a failed fetch (`fetchFailed`/`unsupportedFormat`/`noUsableEntries`/`tooLarge`/`tooManyEntries`) without storing a zero-entry list or touching the prior URL and snapshot. Subsequent scheduled or manual refreshes that fail keep the last accepted snapshot. `RuleListView` carries counts only: the text and the URL, which can hold a token, have routes of their own.
+A rule list is a URL or pasted text, and can't change between them. `RuleListInput` is `{ name, origin }`, with `origin` either `{ kind: "remote", url, refreshEverySeconds, paused, selection }` or `{ kind: "manual", text }`, and a null `url` or `text` leaves the stored one. `refreshEverySeconds` is 15 minutes to 7 days, and 0 is 6 hours. Entries may be plain domains/IPv4 CIDRs, Xray `domain:`/`full:`, Clash/Mihomo YAML (`payload:`, `- '…'`, `+.x`) or its compiled `.mrs`, Surge/Shadowrocket (`DOMAIN-SUFFIX,`, `DOMAIN,`, `HOST-SUFFIX,`, `HOST,`, `IP-CIDR,`), AdGuard (`||domain^`), hosts (`0.0.0.0`/`127.0.0.1`), or sing-box JSON `rule-set` or its compiled `.srs`. A file the gateway can't read is refused (`unsupportedFormat`). Pasted text is refused at its first invalid entry; a fetched list skips unsupported lines and counts them in `skipped`. Creating a remote list, or changing its URL or its selection, fetches synchronously (up to 45 s, a bundle's download and decoding with it) before committing, refusing a failed fetch (`fetchFailed`/`unsupportedFormat`/`noUsableEntries`/`tooLarge`/`tooManyEntries`/`selectionRequired`/`selectionNotSupported`/`missingTag`/`budgetExceeded`) without storing a zero-entry list or touching the prior URL and snapshot. The page waits 60 s for such a write's answer. Subsequent scheduled or manual refreshes that fail keep the last accepted snapshot; one whose bundle lost a picked tag fails with `missing_tag`. `RuleListView` carries counts only: the text and the URL, which can hold a token, have routes of their own. A remote list's `selection` is in its view.
+
+A URL can hold a bundle of tagged lists, Xray's `geosite.dat` (domains) or `geoip.dat` (IPv4 ranges), up to 32 MiB. A list of one picks tags of it: `selection` is `{ kind: "geoTags", tags }`, 1 to 64 tags, each stored in lower case, sorted and once each, and the list is their union. `selection` is `null` for a URL that holds one list, and a write that leaves it out sends `null`: it is the whole of it, so a Save that keeps the tags sends them again. `POST api/rule-lists/inspect` reads a URL before a list is made of it, with the same fetch and bound, and stores nothing: `{ url }` reads one the owner typed, and `{ listId }` a stored list's, whose URL never comes back this way (`404 notRemote` for a pasted list). Its answer is `RuleListInspection`: `{ format: "single", entries: { domains, ips, skipped } }` for one list, or `{ format: "geosite" | "geoip", tags: [{ name, domains, ips, skipped }] }` for a bundle, its tags in order of name. The page waits 60 s for it.
 
 ### Preferring a server
 

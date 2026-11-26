@@ -15,10 +15,11 @@ import { AddRuleList, EditRuleList } from "@/components/rule-list-dialog"
 import { Quiet } from "@/components/status"
 import { actions, newId } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { ago, compact, refreshWords, spanOf, spanWords } from "@/lib/format"
+import { ago, compact, counted, refreshWords, spanOf, spanWords } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import type { RuleListId, RuleListView, View } from "@/lib/schema"
 import { splitRouteAt } from "@/lib/slots"
+import { originWords } from "@/lib/rule-tags"
 import { fetchedOf, listFailing } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -30,7 +31,8 @@ const NARROW = "@min-[36rem]/main:hidden"
 function NameStatus({ list, refresh, slots }: { list: RuleListView; refresh: ListRefresh | null; slots: readonly { name: string }[] }) {
   const now = useNow()
   const used = slots.length > 0 ? `Used by ${slots.map((s) => s.name).join(", ")}` : null
-  const kindLabel = <span className={cn("text-muted-foreground text-[11px] leading-tight", WIDE)}>{refresh ? "Remote" : "Manual"}</span>
+  const origin = originWords(list.origin)
+  const kindLabel = <span className={cn("text-muted-foreground max-w-full truncate text-[11px] leading-tight", WIDE)} title={origin.title ?? undefined}>{origin.words}</span>
   if (refresh?.running || (refresh && fetchedOf(list.origin) === "first")) {
     const label = refresh.running ? "Refreshing…" : "Fetching…"
     return (
@@ -59,7 +61,8 @@ function NameStatus({ list, refresh, slots }: { list: RuleListView; refresh: Lis
     )
   }
   const when = !refresh ? "Manual" : refresh.remote.fetch.updatedAt ? `Updated ${ago(refresh.remote.fetch.updatedAt, now)}` : null
-  const meta = [when, used].filter(Boolean).join(" · ")
+  const tags = refresh?.remote.selection?.tags.length ? counted(refresh.remote.selection.tags.length, "tag") : null
+  const meta = [tags, when, used].filter(Boolean).join(" · ")
   return (
     <>
       {kindLabel}
@@ -71,7 +74,7 @@ function NameStatus({ list, refresh, slots }: { list: RuleListView; refresh: Lis
 /** How many entries a list matches. Skipped lines are no entries, and are said beside them once they are most of the list. */
 function Entries({ list }: { list: RuleListView }) {
   const fetched = fetchedOf(list.origin)
-  if (fetched === "first" || fetched === "never") return <Quiet>—</Quiet>
+  if (fetched === "first" || fetched === "never") return <Quiet className="block text-right">—</Quiet>
   const { domainCount, ipCount, skipped } = list
   const entries = domainCount + ipCount
   const lines: Line[] = [
@@ -79,7 +82,7 @@ function Entries({ list }: { list: RuleListView }) {
     ...(skipped > 0 ? [{ name: "Skipped", words: `${skipped.toLocaleString("en-US")} (unsupported syntax or comments)` }] : []),
   ]
   return (
-    <Fact lines={lines} className="-my-1.5 w-fit flex-col items-start justify-center sm:flex-row sm:items-center sm:gap-1 tabular-nums">
+    <Fact lines={lines} className="-my-1.5 ml-auto w-fit flex-col items-end justify-center tabular-nums sm:flex-row sm:items-center sm:gap-1">
       <span>{compact(entries)}</span>
       {skipped > entries && (
         <>
@@ -135,7 +138,7 @@ function ListRow({ list, view, onEdit, onDelete }: { list: RuleListView; view: V
       <TableCell className="max-w-0 py-2">
         <span className="flex min-w-0 flex-col items-start gap-0.5"><span className="max-w-full truncate font-medium" title={list.name}>{list.name}</span><NameStatus list={list} refresh={refresh} slots={splits} /></span>
       </TableCell>
-      <TableCell className="py-2 pl-3"><Entries list={list} /></TableCell>
+      <TableCell className="py-2 pr-4 pl-3 text-right"><Entries list={list} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><Updated list={list} refresh={refresh} /></TableCell>
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}>
         {splits.length === 0 ? <Quiet>—</Quiet> : (
@@ -182,7 +185,7 @@ function ListTable({ line, children }: { line?: ReactNode; children?: ReactNode 
         <TableHeader>
           <TableRow>
             <TableHead className="w-auto">Name</TableHead>
-            <TableHead className="w-44 pl-3 @max-[36rem]/main:w-26">Entries</TableHead>
+            <TableHead className="w-44 pr-4 pl-3 text-right @max-[36rem]/main:w-26">Entries</TableHead>
             <TableHead className={cn("w-56", WIDE)}>Updated</TableHead>
             <TableHead className={cn("w-40", WIDE)}>Used by</TableHead>
             <TableHead className={cn("w-24", WIDE)}><span className="sr-only">Actions</span></TableHead>

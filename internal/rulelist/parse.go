@@ -3,6 +3,7 @@
 package rulelist
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,11 @@ type Parsed = domain.RuleListSnapshot
 // unsupported lines and rules are skipped and counted, as a remote list is. Other binaries (.dat) and
 // empty lists are always refused.
 func Parse(text string, strict bool) (Parsed, error) {
+	return parse(context.Background(), text, strict)
+}
+
+// parse is Parse, a compiled rule-set's decoding stopping once ctx is done.
+func parse(ctx context.Context, text string, strict bool) (Parsed, error) {
 	limit := MaxRemoteBytes
 	if strict {
 		limit = MaxManualBytes
@@ -80,7 +86,7 @@ func Parse(text string, strict bool) (Parsed, error) {
 		if strict {
 			return Parsed{}, ErrBinaryFormat
 		}
-		return parseBinary(text)
+		return parseBinary(ctx, text)
 	}
 	body := strings.TrimPrefix(text, "\xef\xbb\xbf")
 	if strings.HasPrefix(strings.TrimSpace(body), "{") {
@@ -95,6 +101,9 @@ func isBinary(text string) bool {
 		return true
 	}
 	if strings.HasPrefix(text, zstdMagic) { // .mrs
+		return true
+	}
+	if IsGeoDat([]byte(text[:min(len(text), headBytes)]), len(text) <= headBytes) {
 		return true
 	}
 	return len(text) >= 4 && text[:3] == srsMagic && text[3] >= 1 && text[3] <= 5

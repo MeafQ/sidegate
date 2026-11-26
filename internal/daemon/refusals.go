@@ -50,16 +50,21 @@ const (
 	RefusedSourcesGone Reason = "sourcesGone"
 
 	// A split route and the rule lists it matches.
-	RefusedBuiltInEmpty      Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
-	RefusedSplitRouteGone    Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
-	RefusedRuleListGone      Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
-	RefusedRuleListEmpty     Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
-	RefusedDuplicateList     Reason = "duplicateRuleList" // Two rules of one split route on one list.
-	RefusedTooManyRules      Reason = "tooManyRules"
-	RefusedTooManyEntries    Reason = "tooManyEntries"
-	RefusedNoEntries         Reason = "noUsableEntries"
-	RefusedUnsupportedFormat Reason = "unsupportedFormat" // Binary rule-set (.mrs/.srs) or unreadable archive.
-	RefusedFetchFailed       Reason = "fetchFailed"       // Synchronous remote rule-list fetch failed; Detail says why.
+	RefusedBuiltInEmpty          Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
+	RefusedSplitRouteGone        Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
+	RefusedRuleListGone          Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
+	RefusedRuleListEmpty         Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
+	RefusedDuplicateList         Reason = "duplicateRuleList" // Two rules of one split route on one list.
+	RefusedTooManyRules          Reason = "tooManyRules"
+	RefusedTooManyEntries        Reason = "tooManyEntries"
+	RefusedNoEntries             Reason = "noUsableEntries"
+	RefusedUnsupportedFormat     Reason = "unsupportedFormat"     // Binary rule-set (.mrs/.srs) or unreadable archive.
+	RefusedFetchFailed           Reason = "fetchFailed"           // Synchronous remote rule-list fetch failed; Detail says why.
+	RefusedBadSelection          Reason = "badSelection"          // A selection of an unknown kind, or of no, too many, or malformed tags.
+	RefusedSelectionRequired     Reason = "selectionRequired"     // The URL holds a bundle of tagged lists and nothing was picked.
+	RefusedSelectionNotSupported Reason = "selectionNotSupported" // Tags were picked of a URL or text that holds one list.
+	RefusedMissingTag            Reason = "missingTag"            // A picked tag isn't in the bundle; Detail names each.
+	RefusedBudgetExceeded        Reason = "budgetExceeded"        // The lists together would pass the room the routing has.
 	// A pasted line that is no entry. Its detail says which line and why.
 	RefusedBadEntry Reason = "badRuleEntry"
 
@@ -175,8 +180,8 @@ func entriesRefused(err error) *Answer {
 }
 
 // fetchRefused maps a synchronous remote rule-list fetch failure to a validation refusal without
-// ever quoting the URL, headers, or body.
-func fetchRefused(code catalogue.FailureCode) *Answer {
+// ever quoting the URL, headers, or body. missing names the picked tags a bundle lacked.
+func fetchRefused(code catalogue.FailureCode, missing []string) *Answer {
 	switch code {
 	case catalogue.FailTooLarge:
 		return invalid(RefusedTooLarge, "The rule list is too large.")
@@ -185,7 +190,16 @@ func fetchRefused(code catalogue.FailureCode) *Answer {
 	case catalogue.FailNoUsableEntries:
 		return invalid(RefusedNoEntries, "No domains or IPv4 addresses were found.")
 	case catalogue.FailUnknownFormat:
-		return invalid(RefusedUnsupportedFormat, "Binary rule-sets (.mrs/.srs) are not supported.")
+		return invalid(RefusedUnsupportedFormat, "That file isn't a rule list the gateway can read.")
+	case catalogue.FailSelectionRequired:
+		return invalid(RefusedSelectionRequired, "That URL holds many tagged lists. Pick the tags to use.")
+	case catalogue.FailSelectionNotSupported:
+		return invalid(RefusedSelectionNotSupported, "That URL holds one list, so it has no tags to pick.")
+	case catalogue.FailMissingTag:
+		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedMissingTag,
+			Message: "Some picked tags aren't in the bundle.", Detail: strings.Join(missing, ", ")})
+	case catalogue.FailBudgetExceeded:
+		return invalid(RefusedBudgetExceeded, "The rule lists together would hold more than the gateway has room for.")
 	}
 	detail := fetchFailureDetail(code)
 	return answerOf(http.StatusUnprocessableEntity, errorBody{

@@ -217,6 +217,13 @@ const (
 	FailUnknownFormat    FailureCode = "unknown_format"
 	FailTooManyEntries   FailureCode = "too_many_entries"
 	FailNoUsableEntries  FailureCode = "no_usable_entries"
+
+	// A rule list's own: a bundle of tagged lists fetched with no tags picked, tags picked of a URL that
+	// holds one list, a picked tag the bundle lacks, and a list the whole routing has no room for.
+	FailSelectionRequired     FailureCode = "selection_required"
+	FailSelectionNotSupported FailureCode = "selection_not_supported"
+	FailMissingTag            FailureCode = "missing_tag"
+	FailBudgetExceeded        FailureCode = "budget_exceeded"
 )
 
 // HTTPFailure is the code for an answer with a status other than 200 or 304.
@@ -351,6 +358,20 @@ func (f *Fetcher) ParseText(text string) (Document, error) {
 
 // ReadBody reads a body whose encoding is none or gzip, within a bound on each side of the decoding.
 func ReadBody(resp *http.Response, compressed, decoded int64) ([]byte, FailureCode) {
+	r, code := OpenBody(resp, compressed, decoded)
+	if code != "" {
+		return nil, code
+	}
+	body, err := io.ReadAll(r)
+	if err != nil {
+		return nil, BodyFailure(err)
+	}
+	return body, ""
+}
+
+// OpenBody is a body whose encoding is none or gzip as a stream, within a bound on each side of the
+// decoding: a read past either fails with ErrTooLarge, which BodyFailure names.
+func OpenBody(resp *http.Response, compressed, decoded int64) (io.Reader, FailureCode) {
 	if resp.ContentLength > compressed {
 		return nil, FailTooLarge
 	}
@@ -366,16 +387,18 @@ func ReadBody(resp *http.Response, compressed, decoded int64) ([]byte, FailureCo
 	default:
 		return nil, FailBadEncoding
 	}
-	body, err := io.ReadAll(&capReader{r: r, left: decoded})
+	return &capReader{r: r, left: decoded}, ""
+}
+
+// BodyFailure is the code for a read of an OpenBody stream that failed.
+func BodyFailure(err error) FailureCode {
 	switch {
 	case errors.Is(err, ErrTooLarge):
-		return nil, FailTooLarge
+		return FailTooLarge
 	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.Is(err, io.ErrUnexpectedEOF):
-		return nil, FailBadEncoding
-	case err != nil:
-		return nil, TransportFailure(err)
+		return FailBadEncoding
 	}
-	return body, ""
+	return TransportFailure(err)
 }
 
 // capReader fails with ErrTooLarge instead of truncating.
@@ -443,9 +466,11 @@ func SourceURL(u *url.URL) bool {
 	return u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
-// checkRedirect allows a bounded chain of redirects that stay on HTTPS. Leaving the
+// checkRedirect allows a bounded chain of redirects that stay on HTTPS. Every hop drops the
+// Referer net/http sets, which would carry the secret location's path and query. Leaving the
 // origin drops device headers and validators, which belong to the first origin only.
 func (w *web) checkRedirect(req *http.Request, via []*http.Request) error {
+	req.Header.Del("Referer")
 	if len(via) > w.redirects {
 		return errTooManyRedirects
 	}

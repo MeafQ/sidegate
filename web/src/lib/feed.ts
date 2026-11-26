@@ -3,8 +3,10 @@ import type { CountrySource, DiagnosticCode, LineageId, SourceView } from "./sch
 
 export const COUNTRY_SOURCE_WORDS: Record<CountrySource, string> = { rule: "From a rule", tagFlag: "From the tag's flag", configFlag: "From the config's flag", unknown: "Unknown" }
 
+/** Why an entry was refused, with the field it failed on where that says more: an unsupported option or protocol, other than a protocol
+ * that is only other, and a malformed entry's. */
 const skipReason = (code: DiagnosticCode, field: string) =>
-  field && (code === "unsupported_option" || (code === "unsupported_protocol" && field !== "other"))
+  field && (code === "unsupported_option" || code === "malformed_entry" || (code === "unsupported_protocol" && field !== "other"))
     ? `${DIAGNOSTIC_WORDS[code]} (${field})`
     : DIAGNOSTIC_WORDS[code]
 

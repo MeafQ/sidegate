@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,11 +55,14 @@ type RuleListRemoteInput struct {
 	URL          domain.Secret // Empty keeps the stored one.
 	RefreshEvery time.Duration
 	Paused       bool
-	// Initial carries the snapshot and validators from a synchronous fetch before commit (HTTP create
-	// or URL change). Nil when the URL is unchanged or when a controller test drives fetches itself.
+	Selection    *domain.RuleListSelection // Normalized, and nil for a URL that holds one list.
+	// Initial carries the snapshot and validators from a synchronous fetch before commit (HTTP create,
+	// or a change of URL or selection). Nil when neither changed or when a controller test drives
+	// fetches itself.
 	Initial *RuleListInitial
 	// ReadFirst says the URL is read before the write lands, as every write over HTTP is: a write that
-	// makes the list or gives it this URL without Initial was read against a list that has changed since.
+	// makes the list or gives it this URL or selection without Initial was read against a list that has
+	// changed since.
 	ReadFirst bool
 }
 
@@ -101,6 +106,9 @@ func (cmd PutRuleList) digest() string {
 	text := fmt.Sprintf("list %s %d %s", cmd.ID, cmd.Expected, cmd.Input.Name)
 	if r := cmd.Input.Remote; r != nil {
 		text += fmt.Sprintf(" remote %s %d %v", r.URL.Reveal(), r.RefreshEvery, r.Paused)
+		if sel := r.Selection; sel != nil {
+			text += fmt.Sprintf(" pick %s %s", sel.Kind, strings.Join(sel.Tags, ","))
+		}
 	}
 	if m := cmd.Input.Manual; m != nil {
 		text += " manual " + m.Text
@@ -144,8 +152,9 @@ func listSecretRef(id domain.RuleListID, value domain.Secret) domain.SecretRef {
 func listGone() error { return refuse(KindNotFound, RefusedRuleListGone, "That rule list is gone.") }
 
 // perform stores a list, and what was pasted of one. Pasted text that changes what a rule matches ends
-// the flows of every slot with that rule. A new URL is fetched at once, on no validator of the old one,
-// and the list keeps what it last held until that fetch is accepted.
+// the flows of every slot with that rule. A new URL or selection is fetched at once, on no validator of
+// the old one, and the list keeps what it last held until that fetch is accepted. A snapshot the
+// routing has no room for is refused.
 func (cmd PutRuleList) perform(c *controller, s *stage) error {
 	current, exists := c.state.lists[cmd.ID]
 	in := cmd.Input
@@ -186,32 +195,41 @@ func (cmd PutRuleList) perform(c *controller, s *stage) error {
 		if !exists && in.Remote.URL.IsZero() {
 			return refuse(KindValidation, RefusedNoURL, "A new rule list needs a URL.")
 		}
-		remote.RefreshEvery, remote.Paused = in.Remote.RefreshEvery, in.Remote.Paused
-		if was := remote.Location; !in.Remote.URL.IsZero() {
+		was := remote
+		remote.RefreshEvery, remote.Paused, remote.Selection = in.Remote.RefreshEvery, in.Remote.Paused, in.Remote.Selection
+		if !in.Remote.URL.IsZero() {
 			remote.Location = listSecretRef(cmd.ID, in.Remote.URL)
-			if remote.Location != was {
-				secrets[remote.Location] = in.Remote.URL
-				switch {
-				case in.Remote.Initial == nil && in.Remote.ReadFirst && exists:
-					return stale(uint64(current.Revision))
-				case in.Remote.Initial == nil && in.Remote.ReadFirst:
-					// The list the request saw was deleted since, so its URL was never read.
-					return stale(c.state.retired[retiredList(cmd.ID)])
-				case in.Remote.Initial != nil:
-					next.Snapshot, next.Fetch = in.Remote.Initial.Snapshot, in.Remote.Initial.Fetch
-					if exists && next.Snapshot.Digest != current.Snapshot.Digest {
-						c.reroute(s, c.world.slotsUsingList(cmd.ID))
-					}
-				default:
-					fetchNow, next.Fetch = true, domain.RuleListFetchState{UpdatedAt: current.Fetch.UpdatedAt}
+		}
+		if remote.Location != was.Location {
+			secrets[remote.Location] = in.Remote.URL
+			if was.Location != "" {
+				dropped = append(dropped, was.Location)
+			}
+		}
+		if remote.Location != was.Location || !remote.Selection.Equal(was.Selection) {
+			switch {
+			case in.Remote.Initial == nil && in.Remote.ReadFirst && exists:
+				return stale(uint64(current.Revision))
+			case in.Remote.Initial == nil && in.Remote.ReadFirst:
+				// The list the request saw was deleted since, so its URL was never read.
+				return stale(c.state.retired[retiredList(cmd.ID)])
+			case in.Remote.Initial != nil:
+				if !c.admits(cmd.ID, in.Remote.Initial.Snapshot) {
+					return overBudget()
 				}
-				if was != "" {
-					dropped = append(dropped, was)
+				next.Snapshot, next.Fetch = in.Remote.Initial.Snapshot, in.Remote.Initial.Fetch
+				if exists && next.Snapshot.Digest != current.Snapshot.Digest {
+					c.reroute(s, c.world.slotsUsingList(cmd.ID))
 				}
+			default:
+				fetchNow, next.Fetch = true, domain.RuleListFetchState{UpdatedAt: current.Fetch.UpdatedAt}
 			}
 		}
 		next.Origin = domain.RemoteRuleList(remote)
 	case in.Manual.Parsed != nil:
+		if !c.admits(cmd.ID, *in.Manual.Parsed) {
+			return overBudget()
+		}
 		next.Origin = domain.ManualRuleList(domain.RuleListManual{Text: in.Manual.Text})
 		next.Snapshot = *in.Manual.Parsed
 		if next.Snapshot.Digest != current.Snapshot.Digest {
@@ -322,7 +340,7 @@ func (c *controller) startListFetches(now time.Time) {
 			c.listQueue.Finished(id)
 			continue
 		}
-		c.listJobs <- rulelist.Request{Basis: rulelist.Basis{List: id, Revision: list.Revision}, Location: c.state.secrets[remote.Location], State: list.Fetch}
+		c.listJobs <- rulelist.Request{Basis: rulelist.Basis{List: id, Revision: list.Revision}, Location: c.state.secrets[remote.Location], Selection: remote.Selection, State: list.Fetch}
 	}
 }
 
@@ -343,6 +361,9 @@ func (c *controller) applyListRefresh(ctx context.Context, r rulelist.Refresh) e
 		c.listQueue.Set(id, now.Add(time.Minute))
 		return nil
 	}
+	if r.Outcome == catalogue.Updated && !c.admits(id, r.Snapshot) {
+		r = r.Refuse(list.Fetch, catalogue.FailBudgetExceeded)
+	}
 	next := list
 	if r.Outcome == catalogue.Updated {
 		next.Snapshot = r.Snapshot
@@ -359,6 +380,40 @@ func (c *controller) applyListRefresh(ctx context.Context, r rulelist.Refresh) e
 	c.listQueue.Set(id, next.due())
 	c.publish(now)
 	return nil
+}
+
+// The room every list's snapshot shares, beside rulelist.MaxEntries for each: entries, and the bytes
+// they take as the core is given them.
+const (
+	MaxTotalRuleEntries = 500_000
+	MaxTotalRuleBytes   = 32 << 20
+)
+
+// admits says the lists, with candidate as id's snapshot, stay within the room they share.
+func (c *controller) admits(id domain.RuleListID, candidate domain.RuleListSnapshot) bool {
+	entries, bytes := snapshotSize(candidate)
+	for other, l := range c.state.lists {
+		if other != id {
+			e, b := snapshotSize(l.Snapshot)
+			entries, bytes = entries+e, bytes+b
+		}
+	}
+	return entries <= MaxTotalRuleEntries && bytes <= MaxTotalRuleBytes
+}
+
+// snapshotSize is a snapshot's entries and their bytes, one line each.
+func snapshotSize(s domain.RuleListSnapshot) (entries, bytes int) {
+	for _, e := range s.Domains {
+		bytes += len(e) + 1
+	}
+	for _, e := range s.IPs {
+		bytes += len(e) + 1
+	}
+	return len(s.Domains) + len(s.IPs), bytes
+}
+
+func overBudget() error {
+	return refuse(KindValidation, RefusedBudgetExceeded, "The rule lists together would hold more than the gateway has room for.")
 }
 
 func (c *controller) snapshotOf(id domain.RuleListID) domain.RuleListSnapshot {
@@ -384,17 +439,52 @@ type RuleListOriginDTO struct {
 }
 
 type RuleListRemoteDTO struct {
-	RefreshEverySeconds float64   `json:"refreshEverySeconds"`
-	Paused              bool      `json:"paused"`
-	Fetch               FetchDTO  `json:"fetch"`
-	DueAt               time.Time `json:"dueAt"`
+	RefreshEverySeconds float64               `json:"refreshEverySeconds"`
+	Paused              bool                  `json:"paused"`
+	Selection           *RuleListSelectionDTO `json:"selection"`
+	Fetch               FetchDTO              `json:"fetch"`
+	DueAt               time.Time             `json:"dueAt"`
+}
+
+// RuleListSelectionDTO is schema.ts's RuleListSelection: the tags picked of a bundle, null for a URL
+// that holds one list.
+type RuleListSelectionDTO struct {
+	Kind domain.RuleListSelectionKind `json:"kind"`
+	Tags []string                     `json:"tags"`
+}
+
+func pickedDTO(s *domain.RuleListSelection) *RuleListSelectionDTO {
+	if s == nil {
+		return nil
+	}
+	return &RuleListSelectionDTO{Kind: s.Kind, Tags: s.Tags}
+}
+
+// admit is the selection a write may store: a known kind and 1 to domain.MaxSelectedTags valid tags,
+// each matched as Xray does, sorted and once each.
+func (dto RuleListSelectionDTO) admit() (*domain.RuleListSelection, *Answer) {
+	if dto.Kind != domain.SelectGeoTags {
+		return nil, invalid(RefusedBadSelection, "A rule list picks tags of a bundle, or nothing.")
+	}
+	seen := map[string]bool{}
+	for _, tag := range dto.Tags {
+		key := rulelist.TagKey(tag)
+		if !rulelist.ValidTag(key) {
+			return nil, invalid(RefusedBadSelection, "A tag is letters, digits and - _ . ! only.")
+		}
+		seen[key] = true
+	}
+	if len(seen) == 0 || len(seen) > domain.MaxSelectedTags {
+		return nil, invalid(RefusedBadSelection, fmt.Sprintf("A rule list picks 1 to %d tags.", domain.MaxSelectedTags))
+	}
+	return &domain.RuleListSelection{Kind: domain.SelectGeoTags, Tags: slices.Sorted(maps.Keys(seen))}, nil
 }
 
 func ruleListView(l ruleListState, w world) RuleListView {
 	view := RuleListView{ID: l.ID, Revision: l.Revision, Name: l.Name, Origin: RuleListOriginDTO{Kind: "manual"},
 		DomainCount: len(l.Snapshot.Domains), IPCount: len(l.Snapshot.IPs), Skipped: l.Snapshot.Skipped, UsedBy: usageRefs(w.listUsedBy(l.ID))}
 	if remote, ok := l.Origin.Remote(); ok {
-		view.Origin = RuleListOriginDTO{Kind: "remote", RuleListRemoteDTO: &RuleListRemoteDTO{RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused,
+		view.Origin = RuleListOriginDTO{Kind: "remote", RuleListRemoteDTO: &RuleListRemoteDTO{RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, Selection: pickedDTO(remote.Selection),
 			Fetch: fetchDTO(l.Fetch.CheckedAt, l.Fetch.UpdatedAt, l.Fetch.Failures, catalogue.FailureCode(l.Fetch.Failure)), DueAt: l.due()}}
 	}
 	return view
@@ -430,18 +520,21 @@ type ruleListInputDTO struct {
 	Origin ruleListOriginInputDTO `json:"origin"`
 }
 
-// ruleListOriginInputDTO is either arm of the input's origin, by Kind. A null URL or text leaves the stored one.
+// ruleListOriginInputDTO is either arm of the input's origin, by Kind. A null URL or text leaves the
+// stored one. A remote list's selection is the whole of it, null for none, so a write that keeps it
+// sends it again.
 type ruleListOriginInputDTO struct {
-	Kind                string  `json:"kind"`
-	URL                 *string `json:"url"`
-	RefreshEverySeconds float64 `json:"refreshEverySeconds"`
-	Paused              bool    `json:"paused"`
-	Text                *string `json:"text"`
+	Kind                string                `json:"kind"`
+	URL                 *string               `json:"url"`
+	RefreshEverySeconds float64               `json:"refreshEverySeconds"`
+	Paused              bool                  `json:"paused"`
+	Selection           *RuleListSelectionDTO `json:"selection"`
+	Text                *string               `json:"text"`
 }
 
-// syncListFetchTimeout bounds a synchronous remote rule-list fetch before save, leaving plenty of
-// room inside the page's 30 s write timeout.
-const syncListFetchTimeout = 15 * time.Second
+// syncListFetchTimeout bounds a synchronous remote rule-list fetch before save: a bundle's download and
+// decoding, and its wait for the heavy gate. The page gives a rule-list write longer than this.
+const syncListFetchTimeout = rulelist.FetchTimeout
 
 // createRuleList and putRuleList decide remote fetches outside the controller under the request's
 // idempotency key, so a failing URL never creates a zero-entry list or breaks an existing snapshot.
@@ -490,7 +583,7 @@ func (w *web) tryRuleList(r *http.Request, body []byte, create bool) (Command, *
 	if cmd.Input.Remote == nil {
 		return cmd, nil
 	}
-	cmd.Input.Remote.ReadFirst = !cmd.Input.Remote.URL.IsZero()
+	cmd.Input.Remote.ReadFirst = true
 	pub := w.app.published.Load()
 	nameTaken := func(self domain.RuleListID) bool {
 		key := nameKey(cmd.Input.Name)
@@ -502,6 +595,7 @@ func (w *web) tryRuleList(r *http.Request, body []byte, create bool) (Command, *
 		return false
 	}
 	needFetch := false
+	location := cmd.Input.Remote.URL
 	creating := cmd.Expected == 0
 	if creating {
 		if !create {
@@ -528,19 +622,28 @@ func (w *web) tryRuleList(r *http.Request, body []byte, create bool) (Command, *
 		if !wasRemote || (nameKey(cur.Name) != nameKey(cmd.Input.Name) && nameTaken(cmd.ID)) {
 			return cmd, nil
 		}
-		if !cmd.Input.Remote.URL.IsZero() && listSecretRef(cmd.ID, cmd.Input.Remote.URL) != curRemote.Location {
+		switch {
+		case !location.IsZero() && listSecretRef(cmd.ID, location) != curRemote.Location:
 			needFetch = true
+		case !cmd.Input.Remote.Selection.Equal(curRemote.Selection):
+			// The same URL with other tags picked: read it again on no validator.
+			stored, err := w.app.Queries.state.secret(r.Context(), curRemote.Location)
+			if err != nil {
+				log.Printf("put rule list: %v", err)
+				return nil, unavailable()
+			}
+			location, needFetch = domain.NewSecret(stored), true
 		}
 	}
 	if needFetch {
 		fetchCtx, cancel := context.WithTimeout(r.Context(), syncListFetchTimeout)
 		defer cancel()
-		res := w.app.fetchRuleList(fetchCtx, rulelist.Request{Location: cmd.Input.Remote.URL})
+		res := w.app.fetchRuleList(fetchCtx, rulelist.Request{Location: location, Selection: cmd.Input.Remote.Selection})
 		if r.Context().Err() != nil {
 			return nil, nil
 		}
 		if res.Outcome != catalogue.Updated {
-			return nil, fetchRefused(catalogue.FailureCode(res.Next.Failure))
+			return nil, fetchRefused(catalogue.FailureCode(res.Next.Failure), res.Missing)
 		}
 		cmd.Input.Remote.Initial = &RuleListInitial{Snapshot: res.Snapshot, Fetch: res.Next}
 	}
@@ -561,6 +664,9 @@ func parseRuleList(body []byte, cmd PutRuleList) (Command, *Answer) {
 		}
 		cmd.Input.Remote = remote
 	case "manual":
+		if dto.Origin.Selection != nil {
+			return nil, invalid(RefusedSelectionNotSupported, "Pasted text has no tags to pick.")
+		}
 		cmd.Input.Manual = &RuleListManualInput{}
 		if text := dto.Origin.Text; text != nil {
 			parsed, err := rulelist.Parse(*text, true)
@@ -585,14 +691,102 @@ func (dto ruleListOriginInputDTO) remote() (*RuleListRemoteInput, *Answer) {
 	}
 	input := &RuleListRemoteInput{RefreshEvery: every, Paused: dto.Paused}
 	if dto.URL != nil {
-		u, err := url.Parse(*dto.URL)
-		switch {
-		case *dto.URL == "":
-			return nil, invalid(RefusedNoURL, "A rule list needs a URL.")
-		case err != nil || !catalogue.SourceURL(u) || u.Hostname() == "":
-			return nil, invalid(RefusedNotHTTPS, "The rule list URL must be an https address.")
+		location, refused := listURL(*dto.URL)
+		if refused != nil {
+			return nil, refused
 		}
-		input.URL = domain.NewSecret(*dto.URL)
+		input.URL = location
+	}
+	if dto.Selection != nil {
+		selection, refused := dto.Selection.admit()
+		if refused != nil {
+			return nil, refused
+		}
+		input.Selection = selection
 	}
 	return input, nil
+}
+
+// listURL is a rule list's URL as a write or an inspection sends it.
+func listURL(raw string) (domain.Secret, *Answer) {
+	u, err := url.Parse(raw)
+	switch {
+	case raw == "":
+		return domain.Secret{}, invalid(RefusedNoURL, "A rule list needs a URL.")
+	case err != nil || !catalogue.SourceURL(u) || u.Hostname() == "":
+		return domain.Secret{}, invalid(RefusedNotHTTPS, "The rule list URL must be an https address.")
+	}
+	return domain.NewSecret(raw), nil
+}
+
+// RuleListInspection is schema.ts's RuleListInspection: what a URL holds before a list is made of it.
+// Entries is set for one list and Tags for a bundle.
+type RuleListInspection struct {
+	Format  rulelist.Format       `json:"format"`
+	Entries *RuleListCountsDTO    `json:"entries,omitempty"`
+	Tags    []RuleListTagCountDTO `json:"tags,omitempty"`
+}
+
+type RuleListCountsDTO struct {
+	Domains int `json:"domains"`
+	IPs     int `json:"ips"`
+	Skipped int `json:"skipped"`
+}
+
+type RuleListTagCountDTO struct {
+	Name    string `json:"name"`
+	Domains int    `json:"domains"`
+	IPs     int    `json:"ips"`
+	Skipped int    `json:"skipped"`
+}
+
+// inspectRuleList reads what a URL holds: one the owner typed, or a stored list's, which never
+// reaches the page this way. It writes nothing.
+func (w *web) inspectRuleList(r *http.Request, body []byte) (any, *Answer) {
+	var dto struct {
+		URL    *string            `json:"url"`
+		ListID *domain.RuleListID `json:"listId"`
+	}
+	if refused := decode(body, &dto); refused != nil {
+		return nil, refused
+	}
+	var location domain.Secret
+	switch {
+	case (dto.URL == nil) == (dto.ListID == nil):
+		return nil, invalid(RefusedMalformed, "Inspect a URL or a rule list.")
+	case dto.URL != nil:
+		var refused *Answer
+		if location, refused = listURL(*dto.URL); refused != nil {
+			return nil, refused
+		}
+	default:
+		remote, ok := w.app.published.Load().lists[*dto.ListID].Origin.Remote()
+		if !ok {
+			return nil, webRefusal(http.StatusNotFound, "validation", RefusedNotRemote, "That rule list has no URL.")
+		}
+		stored, err := w.app.Queries.state.secret(r.Context(), remote.Location)
+		if err != nil {
+			log.Printf("inspect rule list: %v", err)
+			return nil, unavailable()
+		}
+		location = domain.NewSecret(stored)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), syncListFetchTimeout)
+	defer cancel()
+	found, code := w.app.inspectRuleList(ctx, location)
+	if code != "" {
+		return nil, fetchRefused(code, nil)
+	}
+	return inspectionView(found), nil
+}
+
+func inspectionView(found rulelist.Inspection) RuleListInspection {
+	out := RuleListInspection{Format: found.Format}
+	if found.Format == rulelist.FormatSingle {
+		out.Entries = &RuleListCountsDTO{Domains: found.Entries.Domains, IPs: found.Entries.IPs, Skipped: found.Entries.Skipped}
+	}
+	for _, t := range found.Tags {
+		out.Tags = append(out.Tags, RuleListTagCountDTO{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: t.Skipped})
+	}
+	return out
 }

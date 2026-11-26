@@ -246,6 +246,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
 	mux.Handle("PUT "+base+"api/rule-lists", w.createRuleList())
+	mux.Handle("POST "+base+"api/rule-lists/inspect", w.unkeyed(http.StatusOK, w.inspectRuleList))
 	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.putRuleList())
 	write("DELETE "+base+"api/rule-lists/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteRuleList{ID: domain.RuleListID(r.PathValue("id"))}, nil

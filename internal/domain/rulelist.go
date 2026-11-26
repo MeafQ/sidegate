@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 type RuleListID string
 type RuleListRevision uint64
@@ -14,11 +17,37 @@ type RuleList struct {
 	Origin   RuleListOrigin
 }
 
-// RuleListRemote is a list fetched from a URL on a schedule.
+// RuleListRemote is a list fetched from a URL on a schedule. Selection is what is picked of a URL that
+// holds many lists, and nil for one that holds one.
 type RuleListRemote struct {
 	Location     SecretRef // The URL can hold a token, so it never appears in public DTOs.
 	RefreshEvery time.Duration
 	Paused       bool
+	Selection    *RuleListSelection
+}
+
+// RuleListSelectionKind is how a selection picks.
+type RuleListSelectionKind string
+
+// SelectGeoTags picks tags of a geosite.dat or geoip.dat bundle, and unions them.
+const SelectGeoTags RuleListSelectionKind = "geoTags"
+
+// MaxSelectedTags bounds the tags one list picks.
+const MaxSelectedTags = 64
+
+// RuleListSelection picks lists of a bundle. For SelectGeoTags, Tags are the tag names, each in the
+// lower case they are matched by, sorted and without repeats.
+type RuleListSelection struct {
+	Kind RuleListSelectionKind
+	Tags []string
+}
+
+// Equal says a and b pick the same, nil being no selection.
+func (a *RuleListSelection) Equal(b *RuleListSelection) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Kind == b.Kind && slices.Equal(a.Tags, b.Tags)
 }
 
 // RuleListManual is a list the owner pasted. The text holds no credential, so the page reads it back.

@@ -562,3 +562,277 @@ func TestANewURLWithTheSameEntriesSaysWhatItSkipped(t *testing.T) {
 		t.Errorf("state says %d skipped, want 2", l.Skipped)
 	}
 }
+
+func geoTags(tags ...string) *domain.RuleListSelection {
+	return &domain.RuleListSelection{Kind: domain.SelectGeoTags, Tags: tags}
+}
+
+// What is picked of a bundle is stored with the list, and a row from before selections had none.
+func TestASelectionIsStored(t *testing.T) {
+	r := remoteRig(t)
+	r.putList("remote", RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{RefreshEvery: time.Hour, Selection: geoTags("xbox", "youtube")}})
+	r = r.reopened()
+	remote, _ := r.c.state.lists["remote"].Origin.Remote()
+	if !remote.Selection.Equal(geoTags("xbox", "youtube")) {
+		t.Errorf("read back %+v", remote.Selection)
+	}
+	old, err := decodeRuleList("old", 1, []byte(`{"name":"Old","remote":{"Location":"list/old/url/ab","RefreshEvery":3600000000000,"Paused":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote, ok := old.Origin.Remote(); !ok || remote.Selection != nil || remote.Location != "list/old/url/ab" {
+		t.Errorf("a row from before selections read back %+v", remote)
+	}
+}
+
+// Picking other tags of the same URL is a new list: it is fetched at once on no validator, and asks
+// for its tags.
+func TestPickingOtherTagsFetchesAfresh(t *testing.T) {
+	r := remoteRig(t)
+	r.fetched()
+	r.refreshList("remote", "remote.example")
+	if r.c.state.lists["remote"].Fetch.ETag == "" {
+		t.Fatal("no validator to drop")
+	}
+	r.putList("remote", RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{RefreshEvery: time.Hour, Selection: geoTags("youtube")}})
+	job, due := r.fetched()
+	if !due || job.State.ETag != "" || job.State.LastModified != "" || !job.Selection.Equal(geoTags("youtube")) || job.Location.Reveal() != "https://lists.example/a" {
+		t.Fatalf("the fetch of the new selection: %+v %+v, %t", job.State, job.Selection, due)
+	}
+	if f := r.c.state.lists["remote"].Fetch; f.ETag != "" || f.UpdatedAt.IsZero() {
+		t.Errorf("the list kept %+v", f)
+	}
+	if len(r.c.state.lists["remote"].Snapshot.Domains) != 1 {
+		t.Error("the list dropped what it held before the new tags were read")
+	}
+	r.refreshList("remote", "youtube.com")
+	r.putList("remote", RuleListInput{Name: "Renamed", Remote: &RuleListRemoteInput{RefreshEvery: time.Hour, Selection: geoTags("youtube")}})
+	if _, due := r.fetched(); due {
+		t.Error("a write that kept the tags fetched again")
+	}
+}
+
+func TestASelectionOverHTTP(t *testing.T) {
+	h, server := newPageDaemon(t)
+	var asked []rulelist.Request
+	failWith := ""
+	h.mu.Lock()
+	h.listFetch = func(_ context.Context, job rulelist.Request) rulelist.Refresh {
+		h.mu.Lock()
+		asked = append(asked, job)
+		code := failWith
+		h.mu.Unlock()
+		now := time.Now()
+		if code != "" {
+			out := rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.FetchFailed, Next: domain.RuleListFetchState{CheckedAt: now, Failures: 1, Failure: code}}
+			if code == string(catalogue.FailMissingTag) {
+				out.Missing = []string{"nope"}
+			}
+			return out
+		}
+		snap, _ := rulelist.Parse("youtube.com\n", false)
+		return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snap, Next: domain.RuleListFetchState{ETag: `"b1"`, CheckedAt: now, UpdatedAt: now}}
+	}
+	h.mu.Unlock()
+	put := func(key, path string, headers map[string]string, origin string) answer {
+		t.Helper()
+		return mutate(t, server.URL, http.MethodPut, path, key, headers, `{"name":"Video","origin":`+origin+`}`)
+	}
+	remote := func(url, selection string) string {
+		return `{"kind":"remote","url":` + url + `,"refreshEverySeconds":3600,"selection":` + selection + `}`
+	}
+	var many []string
+	for i := range domain.MaxSelectedTags + 1 {
+		many = append(many, fmt.Sprintf(`"t%d"`, i))
+	}
+	for name, c := range map[string]struct {
+		origin string
+		reason Reason
+	}{
+		"an unknown kind":   {remote(`"https://lists.example/geosite.dat"`, `{"kind":"profileBucket","tags":["a"]}`), RefusedBadSelection},
+		"no tags":           {remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":[]}`), RefusedBadSelection},
+		"blank tags":        {remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":[" "]}`), RefusedBadSelection},
+		"a tag with spaces": {remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":["a b"]}`), RefusedBadSelection},
+		"an attribute":      {remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":["google@ads"]}`), RefusedBadSelection},
+		"too many tags":     {remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":[`+strings.Join(many, ",")+`]}`), RefusedBadSelection},
+		"tags of a paste":   {`{"kind":"manual","text":"a.example","selection":{"kind":"geoTags","tags":["a"]}}`, RefusedSelectionNotSupported},
+	} {
+		wantReason(t, name, put("bad "+name, "api/rule-lists", creates, c.origin), http.StatusUnprocessableEntity, c.reason)
+	}
+	for code, reason := range map[catalogue.FailureCode]Reason{
+		catalogue.FailSelectionRequired: RefusedSelectionRequired, catalogue.FailSelectionNotSupported: RefusedSelectionNotSupported,
+		catalogue.FailMissingTag: RefusedMissingTag, catalogue.FailUnknownFormat: RefusedUnsupportedFormat,
+	} {
+		h.mu.Lock()
+		failWith = string(code)
+		h.mu.Unlock()
+		body := wantReason(t, string(code), put("fail "+string(code), "api/rule-lists", creates, remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":["youtube","nope"]}`)), http.StatusUnprocessableEntity, reason)
+		if code == catalogue.FailMissingTag && body.Detail != "nope" {
+			t.Errorf("a missing tag's detail %q", body.Detail)
+		}
+	}
+	h.mu.Lock()
+	failWith, asked = "", nil
+	h.mu.Unlock()
+	made := decodeAs[RuleListView](t, put("c1", "api/rule-lists", creates, remote(`"https://lists.example/geosite.dat"`, `{"kind":"geoTags","tags":["YouTube","xbox","youtube "]}`)))
+	if sel := made.Origin.Selection; sel == nil || sel.Kind != domain.SelectGeoTags || !slices.Equal(sel.Tags, []string{"xbox", "youtube"}) || made.DomainCount != 1 {
+		t.Fatalf("created %+v", made.Origin.Selection)
+	}
+	if len(asked) != 1 || !asked[0].Selection.Equal(geoTags("xbox", "youtube")) {
+		t.Fatalf("fetched %+v", asked)
+	}
+	path := "api/rule-lists/" + string(made.ID)
+	// Other tags of the stored URL are read before the write lands, on no validator.
+	h.mu.Lock()
+	asked = nil
+	h.mu.Unlock()
+	moved := decodeAs[RuleListView](t, put("e1", path, at(made.Revision), remote(`null`, `{"kind":"geoTags","tags":["google"]}`)))
+	if moved.Revision != made.Revision+1 || !slices.Equal(moved.Origin.Selection.Tags, []string{"google"}) {
+		t.Errorf("moved %+v", moved)
+	}
+	if len(asked) != 1 || asked[0].Location.Reveal() != "https://lists.example/geosite.dat" || asked[0].State != (domain.RuleListFetchState{}) || !asked[0].Selection.Equal(geoTags("google")) {
+		t.Errorf("the new tags were fetched as %+v", asked)
+	}
+	// A failing read of the new tags leaves the list as it was.
+	h.mu.Lock()
+	failWith, asked = string(catalogue.FailMissingTag), nil
+	h.mu.Unlock()
+	wantReason(t, "a tag the stored URL lacks", put("e2", path, at(moved.Revision), remote(`null`, `{"kind":"geoTags","tags":["nope"]}`)), http.StatusUnprocessableEntity, RefusedMissingTag)
+	if l, _ := listNow(t, server, made.ID); l.Revision != moved.Revision || !slices.Equal(l.Origin.Selection.Tags, []string{"google"}) {
+		t.Errorf("a refused write changed the list: %+v", l)
+	}
+	// A write that keeps the tags reads nothing.
+	h.mu.Lock()
+	failWith, asked = "", nil
+	h.mu.Unlock()
+	decodeAs[RuleListView](t, put("e3", path, at(moved.Revision), remote(`null`, `{"kind":"geoTags","tags":["Google"]}`)))
+	if len(asked) != 0 {
+		t.Errorf("a write that kept the tags fetched %+v", asked)
+	}
+}
+
+func TestAnInspectionOverHTTP(t *testing.T) {
+	h, server := newPageDaemon(t)
+	inspect := func(key, body string) answer {
+		t.Helper()
+		return mutate(t, server.URL, http.MethodPost, "api/rule-lists/inspect", key, nil, body)
+	}
+	// The real fetcher: HTTPS only, and no private address.
+	wantReason(t, "plain HTTP", inspect("i1", `{"url":"http://lists.example/geosite.dat"}`), http.StatusUnprocessableEntity, RefusedNotHTTPS)
+	if body := wantReason(t, "loopback", inspect("i2", `{"url":"https://127.0.0.1:1/geosite.dat"}`), http.StatusUnprocessableEntity, RefusedFetchFailed); body.Detail != "Private address blocked" {
+		t.Errorf("loopback detail %q", body.Detail)
+	}
+	wantReason(t, "neither", inspect("i3", `{}`), http.StatusUnprocessableEntity, RefusedMalformed)
+	wantReason(t, "both", inspect("i4", `{"url":"https://lists.example/a","listId":"x"}`), http.StatusUnprocessableEntity, RefusedMalformed)
+	wantReason(t, "a list that isn't there", inspect("i5", `{"listId":"nowhere"}`), http.StatusNotFound, RefusedNotRemote)
+
+	var asked []string
+	app, _ := h.current()
+	app.listInspect = func(_ context.Context, location domain.Secret) (rulelist.Inspection, catalogue.FailureCode) {
+		asked = append(asked, location.Reveal())
+		switch {
+		case strings.HasSuffix(location.Reveal(), ".dat"):
+			return rulelist.Inspection{Format: rulelist.FormatGeoSite, Tags: []rulelist.TagInfo{{Name: "xbox", Domains: 2}, {Name: "youtube", Domains: 312, Skipped: 1}}}, ""
+		case strings.HasSuffix(location.Reveal(), "/huge"):
+			return rulelist.Inspection{}, catalogue.FailTooLarge
+		}
+		return rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 100, IPs: 20, Skipped: 2}}, ""
+	}
+	if got := inspect("i6", `{"url":"https://lists.example/geosite.dat"}`); got.status != http.StatusOK ||
+		got.body != `{"format":"geosite","tags":[{"name":"xbox","domains":2,"ips":0,"skipped":0},{"name":"youtube","domains":312,"ips":0,"skipped":1}]}` {
+		t.Errorf("a bundle: %d %s", got.status, got.body)
+	}
+	if got := inspect("i7", `{"url":"https://lists.example/list.txt"}`); got.body != `{"format":"single","entries":{"domains":100,"ips":20,"skipped":2}}` {
+		t.Errorf("one list: %s", got.body)
+	}
+	wantReason(t, "too large", inspect("i8", `{"url":"https://lists.example/huge"}`), http.StatusUnprocessableEntity, RefusedTooLarge)
+	// A stored list is inspected by its URL, which never reaches the page.
+	secret := "https://lists.example/geosite.dat?token=secret-token"
+	made := decodeAs[RuleListView](t, mutate(t, server.URL, http.MethodPut, "api/rule-lists", "c1", creates, `{"name":"R","origin":{"kind":"remote","url":"`+secret+`","refreshEverySeconds":3600}}`))
+	asked = nil
+	got := inspect("i9", `{"listId":"`+string(made.ID)+`"}`)
+	if got.status != http.StatusOK || strings.Contains(got.body, "secret-token") || !slices.Equal(asked, []string{secret}) {
+		t.Errorf("a stored list: %d %s, asked %v", got.status, got.body, asked)
+	}
+	pasted := decodeAs[RuleListView](t, mutate(t, server.URL, http.MethodPut, "api/rule-lists", "c2", creates, pastedBody("P", "a.example")))
+	wantReason(t, "a pasted list", inspect("i10", `{"listId":"`+string(pasted.ID)+`"}`), http.StatusNotFound, RefusedNotRemote)
+}
+
+// manyNames is a snapshot of n names, each width bytes as stored.
+func manyNames(n, width int) domain.RuleListSnapshot {
+	s := domain.RuleListSnapshot{Digest: fmt.Sprintf("many-%d-%d", n, width), Domains: make([]string, n)}
+	for i := range s.Domains {
+		name := fmt.Sprintf("full:h%d.", i)
+		s.Domains[i] = name + strings.Repeat("a", max(width-1-len(name)-len(".example"), 0)) + ".example"
+	}
+	return s
+}
+
+// The lists share the room the routing has: a write or a refresh that would take them past it is
+// refused, and a refused refresh keeps what the list held and the validators it was read on.
+func TestTheListsShareTheirRoom(t *testing.T) {
+	r := remoteRig(t)
+	accept := func(id domain.RuleListID, snapshot domain.RuleListSnapshot, etag string) {
+		t.Helper()
+		r.applyList(rulelist.Refresh{Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{ETag: etag, CheckedAt: r.clock, UpdatedAt: r.clock}}, id)
+	}
+	r.fetched()
+	accept("remote", manyNames(rulelist.MaxEntries, 0), `"r1"`)
+	r.putList("other", RuleListInput{Name: "Other", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/b"), RefreshEvery: time.Hour}})
+	accept("other", manyNames(MaxTotalRuleEntries-rulelist.MaxEntries-1, 0), `"o1"`)
+	r.paste("pasted", "one.example")
+	if total, _ := snapshotSize(r.c.state.lists["pasted"].Snapshot); total != 1 {
+		t.Fatal("the paste wasn't taken")
+	}
+	ctx := context.Background()
+	two, _ := rulelist.Parse("one.example\ntwo.example", true)
+	cases := map[string]PutRuleList{
+		"a paste that grows": {ID: "pasted", Expected: domain.IntentRevision(r.c.state.lists["pasted"].Revision), Input: RuleListInput{Name: "pasted", Manual: &RuleListManualInput{Text: "one.example\ntwo.example", Parsed: &two}}},
+		"a new paste":        {ID: "new", Input: pastedList(t, "new", "new.example")},
+		"a new URL":          {ID: "new", Input: RuleListInput{Name: "new", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/c"), RefreshEvery: time.Hour, ReadFirst: true, Initial: &RuleListInitial{Snapshot: two}}}},
+		"other tags": {ID: "other", Expected: domain.IntentRevision(r.c.state.lists["other"].Revision), Input: RuleListInput{Name: "Other", Remote: &RuleListRemoteInput{
+			RefreshEvery: time.Hour, ReadFirst: true, Selection: geoTags("a"), Initial: &RuleListInitial{Snapshot: manyNames(MaxTotalRuleEntries-rulelist.MaxEntries+1, 0)}}}},
+	}
+	for name, cmd := range cases {
+		_, err := r.c.accept(ctx, cmd)
+		r.wantRefused(err, KindValidation, RefusedBudgetExceeded)
+		if name == "a new paste" || name == "a new URL" {
+			if _, made := r.c.state.lists["new"]; made {
+				t.Errorf("%s made a list", name)
+			}
+		}
+	}
+	// A refresh past the room keeps the list as it was and its validators, and says why.
+	r.clock = r.clock.Add(2 * time.Hour)
+	r.wanReads(domain.WANUp)
+	was := r.c.state.lists["other"]
+	accept("other", manyNames(MaxTotalRuleEntries-rulelist.MaxEntries+1, 0), `"o2"`)
+	after := r.c.state.lists["other"]
+	if after.Snapshot.Digest != was.Snapshot.Digest || after.Fetch.ETag != `"o1"` || after.Fetch.Failure != string(catalogue.FailBudgetExceeded) || after.Fetch.Failures != 1 {
+		t.Errorf("a refresh past the room left %+v", after.Fetch)
+	}
+	r = r.reopened()
+	if back := r.c.state.lists["other"]; back.Snapshot.Digest != was.Snapshot.Digest || back.Fetch.ETag != `"o1"` {
+		t.Errorf("a restart read back %+v", back.Fetch)
+	}
+	// Room a smaller list leaves is room another may take.
+	r.c.listJobs = make(chan rulelist.Request, fetchCapacity)
+	r.applyList(rulelist.Refresh{Outcome: catalogue.Updated, Snapshot: manyNames(10, 0), Next: domain.RuleListFetchState{ETag: `"o3"`, CheckedAt: r.clock, UpdatedAt: r.clock}}, "other")
+	if _, err := r.c.accept(ctx, cases["a paste that grows"]); err != nil {
+		t.Errorf("a paste once there is room: %v", err)
+	}
+}
+
+// The room is in bytes too, as the core is given the names.
+func TestTheListsShareTheirBytes(t *testing.T) {
+	r := remoteRig(t)
+	r.fetched()
+	big := manyNames(120_000, 250) // 30 MB.
+	r.applyList(rulelist.Refresh{Outcome: catalogue.Updated, Snapshot: big, Next: domain.RuleListFetchState{CheckedAt: r.clock, UpdatedAt: r.clock}}, "remote")
+	if entries, bytes := snapshotSize(r.c.state.lists["remote"].Snapshot); entries != 120_000 || bytes != 120_000*250 {
+		t.Fatalf("accepted %d entries in %d bytes", entries, bytes)
+	}
+	_, err := r.c.accept(context.Background(), PutRuleList{ID: "more", Input: RuleListInput{Name: "More", Remote: &RuleListRemoteInput{
+		URL: domain.NewSecret("https://lists.example/more"), RefreshEvery: time.Hour, ReadFirst: true, Initial: &RuleListInitial{Snapshot: manyNames(15_000, 250)}}}})
+	r.wantRefused(err, KindValidation, RefusedBudgetExceeded)
+}

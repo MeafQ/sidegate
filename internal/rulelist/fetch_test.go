@@ -1,14 +1,17 @@
 package rulelist
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,5 +217,209 @@ func TestARefusedRefreshKeepsWhatItBeganFrom(t *testing.T) {
 	want.CheckedAt, want.Failures, want.Failure = t0, 2, string(catalogue.FailTimeout)
 	if got.Outcome != catalogue.FetchFailed || got.Next != want || !got.Snapshot.Empty() || got.Basis.List != "l1" {
 		t.Errorf("%+v", got)
+	}
+}
+
+func picking(tags ...string) *domain.RuleListSelection {
+	return &domain.RuleListSelection{Kind: domain.SelectGeoTags, Tags: tags}
+}
+
+func fetchPicked(f *Fetcher, location string, selection *domain.RuleListSelection) Refresh {
+	return f.Fetch(context.Background(), Request{Basis: Basis{List: "l1", Revision: 3}, Location: domain.NewSecret(location), Selection: selection})
+}
+
+// A bundle is read for the tags picked of it, and a URL is a bundle or one list whatever it is named.
+func TestABundleIsFetchedForItsPickedTags(t *testing.T) {
+	body := sites()
+	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"b1"`)
+		switch r.URL.Path {
+		case "/list.txt":
+			w.Write([]byte("example.com\n"))
+			return
+		case "/cut.dat":
+			w.Write(body[:40])
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		gz.Write(body)
+		gz.Close()
+	})
+	got := fetchPicked(f, srv.URL+"/geosite.dat", picking("youtube", "xbox"))
+	if got.Outcome != catalogue.Updated || len(got.Snapshot.Domains) != 5 || got.Next.ETag != `"b1"` {
+		t.Fatalf("%+v", got)
+	}
+	for name, c := range map[string]struct {
+		path      string
+		selection *domain.RuleListSelection
+		want      catalogue.FailureCode
+		missing   []string
+	}{
+		"a bundle with nothing picked": {"/geosite.dat", nil, catalogue.FailSelectionRequired, nil},
+		"tags of one list":             {"/list.txt", picking("youtube"), catalogue.FailSelectionNotSupported, nil},
+		"a tag it lacks":               {"/geosite.dat", picking("youtube", "nope"), catalogue.FailMissingTag, []string{"nope"}},
+		"a bundle cut short":           {"/cut.dat", picking("youtube"), catalogue.FailUnknownFormat, nil},
+	} {
+		got := fetchPicked(f, srv.URL+c.path, c.selection)
+		if got.Outcome != catalogue.FetchFailed || got.Next.Failure != string(c.want) || !slices.Equal(got.Missing, c.missing) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// A bundle streams within MaxBundleBytes, and one list is still held to MaxRemoteBytes.
+func TestABundleMayBeLargerThanOneList(t *testing.T) {
+	pad := func(n int64) []byte {
+		b, _ := io.ReadAll(padded("pad", n))
+		return b
+	}
+	large := bundleOf(sites(), pad(12<<20), pad(12<<20)) // 24 MiB.
+	huge := bundleOf(large, pad(10<<20))                 // 34 MiB.
+	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/large":
+			w.Write(large)
+		case "/huge":
+			w.Write(huge)
+		}
+	})
+	if got := fetchPicked(f, srv.URL+"/large", picking("xbox")); got.Outcome != catalogue.Updated {
+		t.Errorf("a 24 MiB bundle: %+v", got.Next)
+	}
+	if got := fetchPicked(f, srv.URL+"/huge", picking("xbox")); got.Next.Failure != string(catalogue.FailTooLarge) {
+		t.Errorf("a 34 MiB bundle: %+v", got.Next)
+	}
+}
+
+func TestAnInspectionSaysWhatAURLHolds(t *testing.T) {
+	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" || r.Header.Get("User-Agent") != UserAgent {
+			t.Errorf("inspected with %v", r.Header)
+		}
+		switch r.URL.Path {
+		case "/geoip.dat":
+			w.Write(ips())
+		case "/list":
+			w.Write([]byte("example.com\n1.1.1.1\n10.0.0.1\n"))
+		case "/empty.dat":
+			w.Write(pbLen(1, pbLen(3, []byte("hash")))) // A tagged list with no name.
+		case "/names.dat":
+			w.Write(bundleOf(pbLen(1, pbLen(1, []byte("CN"))), pbLen(1, pbLen(1, []byte("US")))))
+		case "/separated":
+			w.Write([]byte("\n#\n" + strings.Repeat("-", 40) + "\nexample.com\n"))
+		case "/short-comment":
+			w.Write([]byte("# ---\nexample.com\n"))
+		case "/blank-comment":
+			w.Write([]byte("\n# comment\nexample.com\nexample.org\n"))
+		case "/dotted.dat":
+			w.Write(dottedEmpty)
+		case "/geosite.dat":
+			w.Write(sites())
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	inspect := func(path string) (Inspection, catalogue.FailureCode) {
+		return f.Inspect(context.Background(), domain.NewSecret(srv.URL+path))
+	}
+	if got, code := inspect("/geoip.dat"); code != "" || got.Format != FormatGeoIP || len(got.Tags) != 3 || got.Tags[0] != (TagInfo{Name: "cn", IPs: 2, Skipped: 3}) {
+		t.Errorf("a bundle: %+v %s", got, code)
+	}
+	if got, code := inspect("/list"); code != "" || got.Format != FormatSingle || got.Entries != (Counts{Domains: 1, IPs: 1, Skipped: 1}) || got.Tags != nil {
+		t.Errorf("one list: %+v %s", got, code)
+	}
+	if got, code := inspect("/names.dat"); code != catalogue.FailNoUsableEntries || got.Format != "" {
+		t.Errorf("a bundle of names alone: %+v %s", got, code)
+	}
+	for path, domains := range map[string]int{"/separated": 1, "/short-comment": 1, "/blank-comment": 2} {
+		if got, code := inspect(path); code != "" || got.Format != FormatSingle || got.Entries.Domains != domains {
+			t.Errorf("%s, a list opening with a comment: %+v %s", path, got, code)
+		}
+	}
+	if got, code := inspect("/dotted.dat"); code != catalogue.FailNoUsableEntries || got.Format != "" {
+		t.Errorf("an empty tag named by 32 dotted bytes: %+v %s", got, code)
+	}
+	if got, code := inspect("/geosite.dat"); code != "" || got.Format != FormatGeoSite || len(got.Tags) != 3 {
+		t.Errorf("a bundle of sites: %+v %s", got, code)
+	}
+	if _, code := inspect("/missing"); code != "http_404" {
+		t.Errorf("a missing URL: %s", code)
+	}
+	if _, code := f.Inspect(context.Background(), domain.NewSecret("http://example.com/geosite.dat")); code != catalogue.FailInvalidLocation {
+		t.Errorf("plain HTTP: %s", code)
+	}
+}
+
+// One heavy decoding runs at a time, an inspection's or a fetch's: a second waits for the first, and
+// gives up when its caller does.
+func TestBundlesDecodeOneAtATime(t *testing.T) {
+	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) { w.Write(sites()) })
+	f.heavy <- struct{}{} // Another decoding holds the gate.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, code := f.Inspect(ctx, domain.NewSecret(srv.URL)); code != catalogue.FailTimeout {
+		t.Errorf("an inspection beside another decoding: %s", code)
+	}
+	if got := f.Fetch(ctx, Request{Location: domain.NewSecret(srv.URL), Selection: picking("xbox")}); got.Next.Failure != string(catalogue.FailTimeout) {
+		t.Errorf("a fetch beside another decoding: %+v", got.Next)
+	}
+	done := make(chan Refresh)
+	go func() { done <- fetchPicked(f, srv.URL, picking("xbox")) }()
+	select {
+	case got := <-done:
+		t.Fatalf("a decoding ran beside another: %+v", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-f.heavy
+	if got := <-done; got.Outcome != catalogue.Updated {
+		t.Errorf("once the gate is free: %+v", got.Next)
+	}
+}
+
+// counting is a body that counts what was read of it.
+type counting struct {
+	r    io.Reader
+	read atomic.Int64
+}
+
+func (c *counting) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	c.read.Add(int64(n))
+	return n, err
+}
+
+// A compiled rule-set waits for the heavy gate before its body is read, so one waiting holds none of
+// it. A text list never waits.
+func TestACompiledRuleSetWaitsForTheGateBeforeItsBody(t *testing.T) {
+	f := NewFetcher()
+	for name, prefix := range map[string]string{"srs": "SRS\x03", "mrs": zstdMagic} {
+		body := &counting{r: io.MultiReader(strings.NewReader(prefix), zeros(MaxRemoteBytes-int64(len(prefix))))}
+		r := bufio.NewReaderSize(body, headBytes)
+		r.Peek(headBytes)     // As open does.
+		f.heavy <- struct{}{} // Another decoding holds the gate.
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.single(context.Background(), r)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("%s: decoded beside another: %v", name, err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		if got := body.read.Load(); got > headBytes {
+			t.Errorf("%s: read %d bytes while waiting for the gate", name, got)
+		}
+		<-f.heavy
+		<-done
+		if got := body.read.Load(); got != MaxRemoteBytes {
+			t.Errorf("%s: read %d bytes once through the gate", name, got)
+		}
+	}
+	f.heavy <- struct{}{}
+	defer func() { <-f.heavy }()
+	if got, err := f.single(context.Background(), bufio.NewReader(strings.NewReader("example.com\n"))); err != nil || len(got.Domains) != 1 {
+		t.Errorf("a text list beside a decoding: %+v, %v", got, err)
 	}
 }

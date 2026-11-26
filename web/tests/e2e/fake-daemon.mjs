@@ -262,11 +262,36 @@ export const ruleList = (id, name, text = "video.example\n", rest = {}) => {
   return { id, revision: 1, name, origin: { kind: "manual" }, domainCount, ipCount, skipped: 0, text, ...rest }
 }
 
-/** A fetched rule list as Go sends it, `entries` domains of it accepted, and its URL beside. */
-export const remoteRuleList = (id, name, { entries = 14, ipCount = 0, skipped = 0, fetch = {}, refreshEverySeconds = 21_600, paused = false, ...rest } = {}) => ({
-  id, revision: 1, name, domainCount: entries, ipCount, skipped, url: `https://lists.example/${id}`,
-  origin: { kind: "remote", refreshEverySeconds, paused, fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, ...fetch }, dueAt: H(-5) }, ...rest,
+/** A fetched rule list as Go sends it, `entries` domains of it accepted, and its URL beside. `tags` picks of a bundle at `url`. */
+export const remoteRuleList = (id, name, { entries = 14, ipCount = 0, skipped = 0, fetch = {}, refreshEverySeconds = 21_600, paused = false, tags = null, url = `https://lists.example/${id}`, ...rest } = {}) => ({
+  id, revision: 1, name, domainCount: entries, ipCount, skipped, url,
+  origin: { kind: "remote", refreshEverySeconds, paused, selection: tags && { kind: "geoTags", tags }, fetch: { checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, ...fetch }, dueAt: H(-5) }, ...rest,
 })
+
+const tagCount = (name, domains, ips = 0, skipped = 0) => ({ name, domains, ips, skipped })
+/** What a geosite.dat and a geoip.dat hold, by their tags in order of name, as Go's inspection gives them. */
+export const GEOSITE = { format: "geosite", tags: [tagCount("category-ads-all", 6200, 0, 12), tagCount("google", 900), tagCount("netflix", 120), tagCount("youtube", 401, 0, 4)] }
+export const GEOIP = { format: "geoip", tags: [tagCount("cn", 0, 7400), tagCount("private", 0, 14), tagCount("telegram", 0, 22)] }
+/** The bundle at a URL: one a test seeds for it, or a geosite.dat or geoip.dat by its file. Any other holds one list. */
+const bundleAt = (bundles, url) => {
+  if (bundles.has(url)) return bundles.get(url)
+  const file = URL.canParse(url) ? new URL(url).pathname.toLowerCase() : ""
+  return file.endsWith("/geosite.dat") ? GEOSITE : file.endsWith("/geoip.dat") ? GEOIP : null
+}
+/** Go's RuleListSelectionDTO.admit: a known kind and 1 to 64 valid tags, each in lower case, sorted and once each. Undefined is a
+ * selection Go wouldn't decode. */
+function admitSelection(selection) {
+  if (selection === null || selection === undefined) return { selection: null }
+  if (typeof selection !== "object" || Array.isArray(selection) || Object.keys(selection).some((k) => !["kind", "tags"].includes(k))) return undefined
+  const { kind = "", tags = [] } = selection
+  if (typeof kind !== "string" || (tags !== null && !Array.isArray(tags)) || (tags ?? []).some((t) => typeof t !== "string")) return undefined
+  const refuse = (message) => ({ refusal: { status: 422, kind: "validation", reason: "badSelection", message } })
+  if (kind !== "geoTags") return refuse("A rule list picks tags of a bundle, or nothing.")
+  const keys = new Set((tags ?? []).map((t) => t.trim().toLowerCase()))
+  if ([...keys].some((k) => !/^[a-z0-9_.!-]{1,64}$/.test(k))) return refuse("A tag is letters, digits and - _ . ! only.")
+  if (keys.size === 0 || keys.size > 64) return refuse("A rule list picks 1 to 64 tags.")
+  return { selection: { kind: "geoTags", tags: [...keys].toSorted() } }
+}
 
 /** Stands in for Go's Exit admission: one arm, and only that arm's field. Split exits are allowed on slots only. */
 const LEAF_EXIT_FIELDS = { server: ["server"], group: ["group"], source: ["source"], all: [], direct: [], block: [] }
@@ -515,7 +540,7 @@ export function unifiLogin(token, req, res) {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/rule-lists/inspect"]
 
 const RELEASE = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 /** Go's releaseVersion.above. */
@@ -553,6 +578,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** Whether the slots' rules are more than the core takes, so a slot's write with rules is refused. */
       listFetchAnswer: null,
       listFetchCounts: { domainCount: 1, ipCount: 1, skipped: 0 },
+      /** Bundles of tagged lists by URL, beside the geosite.dat and geoip.dat any URL names by its file. */
+      listBundles: new Map(),
+      /** How long a fetch of a rule list's URL takes, an inspection's or a write's. */
+      listFetchMs: 0,
       settings: { ...SETTINGS, revision: 5 },
       referenced: new Set(),
       switches: [],
@@ -1271,6 +1300,33 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     }
     /* As Go's: a create at an id the daemon makes, or at the client's; a replace that keeps what a null leaves out; and a list
      * that stays what it is, fetched or pasted. */
+    /* A rule list's URL as Go fetches it before a write lands or for an inspection: a code a test seeds, a bundle, or one list. */
+    const listFetchRefused = (code) => {
+      const detail = code.startsWith("http_") ? `HTTP ${code.slice(5)}` : code === "timeout" ? "Request timed out" : code === "network" ? "Connection failed" : undefined
+      const reason = code === "unknown_format" ? "unsupportedFormat"
+        : code === "no_usable_entries" ? "noUsableEntries"
+        : code === "too_large" ? "tooLarge"
+        : code === "too_many_entries" ? "tooManyEntries" : "fetchFailed"
+      return fail({ status: 422, kind: "validation", reason, ...(detail ? { detail } : {}), message: detail ?? "Could not fetch the rule list." })
+    }
+    const fetchList = async (url) => {
+      if (s.listFetchMs) await new Promise((r) => setTimeout(r, s.listFetchMs))
+      return s.listFetchAnswer ? { code: s.listFetchAnswer } : { bundle: bundleAt(s.listBundles, url) }
+    }
+    if (rel === "api/rule-lists/inspect" && req.method === "POST") {
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const input = goDecode({ url: "*string", listId: "*string" }, value)
+      if (!input) return fail(UNFORMED)
+      if ((input.url === null) === (input.listId === null)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Inspect a URL or a rule list." })
+      if (input.url !== null && !/^https:\/\/[^/]/i.test(input.url)) return fail({ status: 422, kind: "validation", reason: input.url === "" ? "urlMissing" : "notHttps", message: "The rule list URL must be an https address." })
+      const stored = input.listId === null ? null : s.ruleLists.get(input.listId)
+      if (input.listId !== null && stored?.origin.kind !== "remote") return fail({ status: 404, kind: "validation", reason: "notRemote", message: "That rule list has no URL." })
+      const fetched = await fetchList(input.url ?? stored.url)
+      if (fetched.code) return listFetchRefused(fetched.code)
+      const { domainCount: domains, ipCount: ips, skipped } = s.listFetchCounts
+      return json(200, fetched.bundle ?? { format: "single", entries: { domains, ips, skipped } })
+    }
     const listRoute = rel.match(/^api\/rule-lists(?:\/([^/]+))?$/)
     if (listRoute && req.method === "PUT") {
       const given = listRoute[1] === undefined ? null : decodeURIComponent(listRoute[1])
@@ -1281,7 +1337,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (missing) return fail(missing)
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
-      const input = goDecode(RULE_LIST, value)
+      const picked = admitSelection(value?.origin?.selection)
+      const input = picked && goDecode(RULE_LIST, value?.origin && typeof value.origin === "object" ? { ...value, origin: Object.fromEntries(Object.entries(value.origin).filter(([k]) => k !== "selection")) } : value)
       if (!input) return fail(UNFORMED)
       const { origin } = input
       const refuse = (reason, message) => fail({ status: 422, kind: "validation", reason, message })
@@ -1290,6 +1347,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const every = origin.refreshEverySeconds || 21_600
       if (remote && (every < MIN_REFRESH || every > MAX_REFRESH)) return refuse("badRefresh", "A rule list refreshes every 15 minutes to 7 days.")
       if (remote && origin.url !== null && !/^https:\/\/[^/]/i.test(origin.url)) return refuse("notHttps", "The rule list URL must be an https address.")
+      if (picked.refusal) return fail(picked.refusal)
+      if (!remote && picked.selection) return refuse("selectionNotSupported", "Pasted text has no tags to pick.")
       const parsed = !remote && origin.text !== null ? parseEntries(origin.text) : null
       if (parsed?.refusal) return fail(parsed.refusal)
       const problem = precondition(req, existing, "ruleListGone")
@@ -1302,19 +1361,27 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!existing && !remote && origin.text === null) return refuse("textMissing", "A new rule list needs text.")
       const revision = (existing?.revision ?? s.deletedAt.get(`list/${id}`) ?? 0) + 1
       const urlChanged = remote && origin.url !== null && origin.url !== existing?.url
-      if (urlChanged && s.listFetchAnswer) {
-        const code = s.listFetchAnswer
-        const detail = code.startsWith("http_") ? `HTTP ${code.slice(5)}` : code === "timeout" ? "Request timed out" : code === "network" ? "Connection failed" : undefined
-        const reason = code === "unknown_format" ? "unsupportedFormat"
-          : code === "no_usable_entries" ? "noUsableEntries"
-          : code === "too_large" ? "tooLarge"
-          : code === "too_many_entries" ? "tooManyEntries" : "fetchFailed"
-        return fail({ status: 422, kind: "validation", reason, ...(detail ? { detail } : {}), message: detail ?? "Could not fetch the rule list." })
+      const selection = picked.selection
+      const refetch = urlChanged || (remote && JSON.stringify(selection) !== JSON.stringify(existing?.origin.selection ?? null))
+      let counts = s.listFetchCounts
+      if (refetch) {
+        const url = origin.url ?? existing.url
+        const fetched = await fetchList(url)
+        if (fetched.code) return listFetchRefused(fetched.code)
+        const { bundle } = fetched
+        if (bundle && !selection) return refuse("selectionRequired", "That URL holds many tagged lists. Pick the tags to use.")
+        if (!bundle && selection) return refuse("selectionNotSupported", "That URL holds one list, so it has no tags to pick.")
+        if (bundle) {
+          const missingTags = selection.tags.filter((t) => !bundle.tags.some((b) => b.name === t))
+          if (missingTags.length > 0) return fail({ status: 422, kind: "validation", reason: "missingTag", detail: missingTags.join(", "), message: "Some picked tags aren't in the bundle." })
+          const of = bundle.tags.filter((b) => selection.tags.includes(b.name))
+          counts = { domainCount: of.reduce((n, b) => n + b.domains, 0), ipCount: of.reduce((n, b) => n + b.ips, 0), skipped: of.reduce((n, b) => n + b.skipped, 0) }
+        }
       }
       const synced = { checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null }
       const next = remote
-        ? { ...(existing ?? {}), ...(urlChanged ? s.listFetchCounts : {}), id, revision, name, url: origin.url ?? existing.url,
-          origin: { kind: "remote", refreshEverySeconds: every, paused: origin.paused, fetch: urlChanged ? synced : existing.origin.fetch, dueAt: now() } }
+        ? { ...(existing ?? {}), ...(refetch ? counts : {}), id, revision, name, url: origin.url ?? existing.url,
+          origin: { kind: "remote", refreshEverySeconds: every, paused: origin.paused, selection, fetch: refetch ? synced : existing.origin.fetch, dueAt: now() } }
         : { ...(existing ?? { skipped: 0 }), ...parsed, id, revision, name, origin: { kind: "manual" }, text: origin.text ?? existing.text }
       s.ruleLists.set(id, next)
       emit("ruleList")

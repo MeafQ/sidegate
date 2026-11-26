@@ -1,6 +1,7 @@
 package rulelist
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 
@@ -20,14 +21,14 @@ const (
 	mrsMaxWindow = 8 << 20
 )
 
-func decodeMRS(text string) (Parsed, error) {
+func decodeMRS(ctx context.Context, text string) (Parsed, error) {
 	zr, err := zstd.NewReader(strings.NewReader(text), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true),
 		zstd.WithDecoderMaxWindow(mrsMaxWindow), zstd.WithDecoderMaxMemory(maxDecodedBinary))
 	if err != nil {
 		return Parsed{}, ErrBinaryFormat
 	}
 	defer zr.Close()
-	raw, err := readCapped(zr)
+	raw, err := readCapped(ctx, zr)
 	if err != nil {
 		return Parsed{}, err
 	}
@@ -41,7 +42,7 @@ func decodeMRS(text string) (Parsed, error) {
 	if w.byte() != 1 || w.err != nil {
 		return Parsed{}, ErrBinaryFormat
 	}
-	c := newCollector()
+	c := newCollector(ctx)
 	switch behavior {
 	case mrsDomain:
 		t := trie{leaves: w.words(w.u64()), labelBitmap: w.words(w.u64()), labels: w.take(w.u64())}

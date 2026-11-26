@@ -70,24 +70,25 @@ const (
 // writes only through Execute.
 type App struct {
 	*Queries
-	bootstrap Bootstrap
-	lock      *os.File
-	commands  chan envelope
-	view      atomic.Pointer[View]
-	published atomic.Pointer[published]
-	control   *controller
-	loop      *signalLoop
-	writer    *metrics.Writer
-	worker    *gateway.Worker
-	fetcher   *catalogue.Fetcher
-	lists     *rulelist.Fetcher
-	listFetch func(context.Context, rulelist.Request) rulelist.Refresh
-	manual    chan manualProbe
-	feed      eventFeed
-	page      fs.FS
-	proof     []byte // Nil until the installer writes one, and then nobody is vouched for.
-	updates   *updater
-	release   *string
+	bootstrap   Bootstrap
+	lock        *os.File
+	commands    chan envelope
+	view        atomic.Pointer[View]
+	published   atomic.Pointer[published]
+	control     *controller
+	loop        *signalLoop
+	writer      *metrics.Writer
+	worker      *gateway.Worker
+	fetcher     *catalogue.Fetcher
+	lists       *rulelist.Fetcher
+	listFetch   func(context.Context, rulelist.Request) rulelist.Refresh
+	listInspect func(context.Context, domain.Secret) (rulelist.Inspection, catalogue.FailureCode)
+	manual      chan manualProbe
+	feed        eventFeed
+	page        fs.FS
+	proof       []byte // Nil until the installer writes one, and then nobody is vouched for.
+	updates     *updater
+	release     *string
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -259,6 +260,13 @@ func (a *App) fetchRuleList(ctx context.Context, req rulelist.Request) rulelist.
 		return a.listFetch(ctx, req)
 	}
 	return a.lists.Fetch(ctx, req)
+}
+
+func (a *App) inspectRuleList(ctx context.Context, location domain.Secret) (rulelist.Inspection, catalogue.FailureCode) {
+	if a.listInspect != nil {
+		return a.listInspect(ctx, location)
+	}
+	return a.lists.Inspect(ctx, location)
 }
 
 // fetching answers each job in turn until ctx ends.

@@ -1,6 +1,7 @@
 package rulelist
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -15,8 +16,9 @@ import (
 // bomb can't hold the gateway's memory.
 const maxDecodedBinary = 32 << 20
 
-// maxKeys bounds the domain keys one rule-set may store before folding. A list within MaxEntries holds
-// at most three keys per entry: x, the names below it, and its one-level wildcard.
+// maxKeys bounds the distinct domain keys one rule-set may store before folding. A list within
+// MaxEntries holds at most three keys per entry: x, the names below it, and its one-level wildcard. A
+// key repeated counts once.
 const maxKeys = 3 * MaxEntries
 
 // maxDepth bounds a trie path: the longest name and a two-byte marker.
@@ -25,67 +27,100 @@ const maxDepth = maxDomain + 2
 // maxLogicalDepth bounds how deeply a sing-box logical rule nests.
 const maxLogicalDepth = 8
 
-// parseBinary reads a compiled rule-set: sing-box .srs or Mihomo .mrs. Any other binary, and a
-// rule-set its reader can't follow, is ErrBinaryFormat.
-func parseBinary(text string) (Parsed, error) {
+// parseBinary reads a compiled rule-set: sing-box .srs or Mihomo .mrs, until ctx is done. Any other
+// binary, and a rule-set its reader can't follow, is ErrBinaryFormat.
+func parseBinary(ctx context.Context, text string) (Parsed, error) {
 	switch {
 	case isSRS(text):
-		return decodeSRS(text)
+		return decodeSRS(ctx, text)
 	case strings.HasPrefix(text, zstdMagic):
-		return decodeMRS(text)
+		return decodeMRS(ctx, text)
 	}
 	return Parsed{}, ErrBinaryFormat
 }
 
+// compiledHead says head, the start of a body, begins a compiled rule-set, whose decoding is heavy.
+func compiledHead(head []byte) bool {
+	return strings.HasPrefix(string(head), srsMagic) || strings.HasPrefix(string(head), zstdMagic)
+}
+
 // readCapped reads all of r, refusing more than maxDecodedBinary as ErrTooLarge and a corrupt stream as
-// ErrBinaryFormat. Too much read wins over a fault met with it, and a zstd frame that declares more than
-// the cap is too large too, though its decoder refuses it before reading any.
-func readCapped(r io.Reader) ([]byte, error) {
-	b, err := io.ReadAll(io.LimitReader(r, maxDecodedBinary+1))
+// ErrBinaryFormat, and stopping once ctx is done. Too much read wins over a fault met with it, and a
+// zstd frame that declares more than the cap is too large too, though its decoder refuses it before
+// reading any.
+func readCapped(ctx context.Context, r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(ctxReader{ctx: ctx, r: r}, maxDecodedBinary+1))
 	switch {
 	case len(b) > maxDecodedBinary, errors.Is(err, zstd.ErrDecoderSizeExceeded):
 		return nil, ErrTooLarge
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
 	case err != nil:
 		return nil, ErrBinaryFormat
 	}
 	return b, nil
 }
 
-// collector gathers a compiled rule-set's entries. Domains wait for the end, where a name stored both
-// exact and as the names below it folds into one suffix before anything counts against MaxEntries.
+// ctxReader fails once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(b []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(b)
+}
+
+// collector gathers a compiled rule-set's or a bundle's entries. Domains wait for the end, where a name
+// stored both exact and as the names below it folds into one suffix before anything counts against
+// MaxEntries. It stops once ctx is done.
 type collector struct {
 	suffixes, below, exact map[string]bool
 	ips                    map[string]bool
 	keys, skipped          int
+	ctx                    context.Context
+	ticks                  int
 }
 
-func newCollector() *collector {
-	return &collector{suffixes: map[string]bool{}, below: map[string]bool{}, exact: map[string]bool{}, ips: map[string]bool{}}
+func newCollector(ctx context.Context) *collector {
+	return &collector{suffixes: map[string]bool{}, below: map[string]bool{}, exact: map[string]bool{}, ips: map[string]bool{}, ctx: ctx}
+}
+
+// tick is ctx's error, looked at once in a while.
+func (c *collector) tick() error {
+	if c.ticks++; c.ticks&(1<<12-1) == 0 {
+		return c.ctx.Err()
+	}
+	return nil
 }
 
 func (c *collector) key() error {
 	if c.keys++; c.keys > maxKeys {
 		return ErrTooManyEntries
 	}
-	return nil
+	return c.tick()
+}
+
+// store adds name to set, counting it as a key only the first time.
+func (c *collector) store(set map[string]bool, name string) error {
+	name = strings.ToLower(name)
+	if set[name] {
+		return c.tick()
+	}
+	set[name] = true
+	return c.key()
 }
 
 // suffix is name and every name below it.
-func (c *collector) suffix(name string) error {
-	c.suffixes[strings.ToLower(name)] = true
-	return c.key()
-}
+func (c *collector) suffix(name string) error { return c.store(c.suffixes, name) }
 
 // under is every name below name but not name itself. It stands as a suffix only beside name exact.
-func (c *collector) under(name string) error {
-	c.below[strings.ToLower(name)] = true
-	return c.key()
-}
+func (c *collector) under(name string) error { return c.store(c.below, name) }
 
-func (c *collector) full(name string) error {
-	c.exact[strings.ToLower(name)] = true
-	return c.key()
-}
+func (c *collector) full(name string) error { return c.store(c.exact, name) }
 
 // unmatched is a key no entry stands for without matching more than it does.
 func (c *collector) unmatched() error {
@@ -99,21 +134,37 @@ func (c *collector) unmatched() error {
 func (c *collector) ipRange(from, to netip.Addr) error {
 	if !from.Is4() || !to.Is4() || to.Less(from) {
 		c.skipped++
-		return nil
+		return c.tick()
 	}
-	public, trimmed := routable(uint64(ipv4(from)), uint64(ipv4(to)))
+	prefixes, trimmed := publicCover(uint64(ipv4(from)), uint64(ipv4(to)))
 	if trimmed {
 		c.skipped++
 	}
-	for _, r := range public {
-		for _, p := range coverRange(addr4(r[0]), addr4(r[1])) {
-			c.ips[p.String()] = true
-			if len(c.ips) > MaxEntries {
-				return ErrTooManyEntries
-			}
+	for _, p := range prefixes {
+		if err := c.prefix(p); err != nil {
+			return err
 		}
 	}
-	return nil
+	return c.tick()
+}
+
+// prefix adds one public IPv4 prefix.
+func (c *collector) prefix(p netip.Prefix) error {
+	c.ips[p.String()] = true
+	if len(c.ips) > MaxEntries {
+		return ErrTooManyEntries
+	}
+	return c.tick()
+}
+
+// publicCover is the least IPv4 prefixes covering the public addresses lo through hi, and whether
+// unroutable ones were taken out.
+func publicCover(lo, hi uint64) (prefixes []netip.Prefix, trimmed bool) {
+	public, trimmed := routable(lo, hi)
+	for _, r := range public {
+		prefixes = append(prefixes, coverRange(addr4(r[0]), addr4(r[1]))...)
+	}
+	return prefixes, trimmed
 }
 
 // routable is lo through hi less every unroutable range, and whether that took anything out.
@@ -169,7 +220,14 @@ func (c *collector) finish() (Parsed, error) {
 	if len(domains)+len(c.ips) > MaxEntries {
 		return Parsed{}, ErrTooManyEntries
 	}
-	return finish(domains, c.ips, c.skipped)
+	p, err := finish(domains, c.ips, c.skipped)
+	if err != nil {
+		return Parsed{}, err
+	}
+	if err := c.ctx.Err(); err != nil { // Looked at once the entries are sorted and hashed, as that takes time too.
+		return Parsed{}, err
+	}
+	return p, nil
 }
 
 // coverRange is the least list of IPv4 prefixes whose union is from through to, both IPv4 and in order.

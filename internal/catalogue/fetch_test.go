@@ -316,6 +316,36 @@ func TestFetchCrossOriginRedirectDropsDeviceHeaders(t *testing.T) {
 	}
 }
 
+// A redirect never carries the secret location as a Referer, on the same origin or off it.
+func TestFetchRedirectsSendNoReferer(t *testing.T) {
+	target := &recorder{handle: func(w http.ResponseWriter, r *http.Request, call int) {
+		w.Write(fixture(t, "marzban.b64"))
+	}}
+	other := httptest.NewTLSServer(target)
+	defer other.Close()
+	var hop http.Header
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hop":
+			hop = r.Header.Clone()
+			http.Redirect(w, r, other.URL+"/moved", http.StatusFound)
+		default:
+			http.Redirect(w, r, "/hop", http.StatusFound)
+		}
+	}))
+	defer origin.Close()
+	r := fetch(t, testFetcher(t, Limits{}), origin.URL+"/sub/secret-token?key=hunter2", "", FetchState{})
+	if r.Outcome != Updated {
+		t.Fatalf("outcome %v, status %+v", r.Outcome, r.Next.Status())
+	}
+	if hop == nil || hop.Get("Referer") != "" {
+		t.Fatalf("same-origin hop headers = %v, want no Referer", hop)
+	}
+	if h := target.seen(0); h.Get("Referer") != "" {
+		t.Fatalf("cross-origin Referer = %q", h.Get("Referer"))
+	}
+}
+
 func failed(prev FetchState, status int, at time.Time) FetchState {
 	return advance(prev, &http.Response{StatusCode: status, Header: http.Header{}}, nil, HTTPFailure(status), at)
 }

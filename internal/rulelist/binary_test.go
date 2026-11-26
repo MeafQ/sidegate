@@ -3,6 +3,7 @@ package rulelist
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -404,7 +405,7 @@ func TestARepeatedSingBoxItemReplacesTheEarlierOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := readCapped(zr)
+	raw, err := readCapped(context.Background(), zr)
 	if err != nil {
 		t.Fatal(err)
 	}

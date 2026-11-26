@@ -259,6 +259,7 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
   "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
+  "selection_required", "selection_not_supported", "missing_tag", "budget_exceeded",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
@@ -350,13 +351,21 @@ export const SourceView = z.strictObject({
 })
 export type SourceView = z.infer<typeof SourceView>
 
+/** The most tags one rule list picks of a bundle, internal/domain's MaxSelectedTags. */
+export const MAX_SELECTED_TAGS = 64
+
+/** What a remote list picks of a URL that holds a bundle of tagged lists, a geosite.dat or geoip.dat: the union of its tags, each
+ * in lower case, sorted and once each. Null for a URL that holds one list. */
+export const RuleListSelection = z.strictObject({ kind: z.literal("geoTags"), tags: z.array(z.string().min(1)).min(1).max(MAX_SELECTED_TAGS) }).nullable()
+export type RuleListSelection = z.infer<typeof RuleListSelection>
+
 /** A rule list's counts. Its text and its URL, which can hold a token, have routes of their own. */
 export const RuleListView = z.strictObject({
   id: RuleListId,
   revision: Count,
   name: z.string(),
   origin: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("remote"), refreshEverySeconds: Seconds, paused: z.boolean(), fetch: Fetch, dueAt: Time }),
+    z.strictObject({ kind: z.literal("remote"), refreshEverySeconds: Seconds, paused: z.boolean(), selection: RuleListSelection, fetch: Fetch, dueAt: Time }),
     z.strictObject({ kind: z.literal("manual") }),
   ]),
   domainCount: Count,
@@ -368,15 +377,29 @@ export const RuleListView = z.strictObject({
 })
 export type RuleListView = z.infer<typeof RuleListView>
 
-/** PUT /api/rule-lists/{id}. A null URL or text keeps what is stored, and a list can't change between the two. */
+/** PUT /api/rule-lists/{id}. A null URL or text keeps what is stored, and a list can't change between the two. A remote list's
+ * `selection` is the whole of it, so a write that keeps it sends it again: left out, it is null. */
 export const RuleListInput = z.strictObject({
   name: z.string().min(1),
   origin: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("remote"), url: z.url().nullable(), refreshEverySeconds: Seconds, paused: z.boolean() }),
+    z.strictObject({ kind: z.literal("remote"), url: z.url().nullable(), refreshEverySeconds: Seconds, paused: z.boolean(), selection: RuleListSelection.optional() }),
     z.strictObject({ kind: z.literal("manual"), text: z.string().nullable() }),
   ]),
 })
 export type RuleListInput = z.infer<typeof RuleListInput>
+
+const RuleListCounts = z.strictObject({ domains: Count, ips: Count, skipped: Count })
+export const RuleListTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count })
+export type RuleListTag = z.infer<typeof RuleListTag>
+
+/** POST /api/rule-lists/inspect, `{ url }` or `{ listId }`: what a URL holds before a list is made of it. One list's counts, or a
+ * bundle's tags with each one's counts. */
+export const RuleListInspection = z.discriminatedUnion("format", [
+  z.strictObject({ format: z.literal("single"), entries: RuleListCounts }),
+  z.strictObject({ format: z.enum(["geosite", "geoip"]), tags: z.array(RuleListTag).default([]) }),
+])
+export type RuleListInspection = z.infer<typeof RuleListInspection>
+export type RuleListBundle = Extract<RuleListInspection, { format: "geosite" | "geoip" }>
 
 /** GET /api/rule-lists/{id}/text: a pasted list's text and the revision it is of, so an editor saves against what it shows. */
 export const RuleListText = z.strictObject({ revision: Count, text: z.string() })

@@ -20,6 +20,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/metrics"
+	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
@@ -132,6 +133,16 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["RuleListView.remote"] = ruleListView(fetched, world)
 	unfetched := ruleListState{RuleList: domain.RuleList{ID: "new", Revision: 1, Name: "New", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: time.Hour, Paused: true})}}
 	samples["RuleListView.unread"] = ruleListView(unfetched, world)
+	bundle := ruleListState{RuleList: domain.RuleList{ID: "bundle", Revision: 4, Name: "Streaming", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "ref", RefreshEvery: 24 * time.Hour,
+		Selection: &domain.RuleListSelection{Kind: domain.SelectGeoTags, Tags: []string{"netflix", "youtube"}}})},
+		Snapshot: domain.RuleListSnapshot{Digest: "g", Domains: []string{"domain:netflix.com", "domain:youtube.com"}, Skipped: 12},
+		Fetch:    domain.RuleListFetchState{CheckedAt: at, UpdatedAt: at}}
+	samples["RuleListView.selection"] = ruleListView(bundle, world)
+	samples["RuleListInspection.single"] = inspectionView(rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 2, IPs: 1, Skipped: 1}})
+	samples["RuleListInspection.geosite"] = inspectionView(rulelist.Inspection{Format: rulelist.FormatGeoSite,
+		Tags: []rulelist.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "youtube", Domains: 120, Skipped: 9}}})
+	samples["RuleListInspection.geoip"] = inspectionView(rulelist.Inspection{Format: rulelist.FormatGeoIP,
+		Tags: []rulelist.TagInfo{{Name: "cn", IPs: 8000, Skipped: 1200}, {Name: "telegram", IPs: 10}}})
 	samples["RuleListText.manual"] = RuleListText{Revision: 2, Text: "video.example\n"}
 
 	present, _ := world.catalogue.Lookup("a")
