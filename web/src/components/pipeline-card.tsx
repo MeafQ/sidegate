@@ -1,7 +1,11 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from "react"
-import { AlertCircleIcon, AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, GripVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { useRef, type ReactNode } from "react"
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core"
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
+import { CSS } from "@dnd-kit/utilities"
+import { AlertCircleIcon, AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ExitMenu } from "@/components/exit-menu"
 import { ListPicker } from "@/components/list-picker"
 import { exitTroubles, useStandings } from "@/components/nav"
@@ -29,12 +33,12 @@ export const patched = (rule: DraftRule, patch: Partial<DraftRule>): DraftRule =
 
 export const complete = (rule: DraftRule): rule is DraftRule & { list: RuleListId; exit: LeafExit } => rule.list !== null && rule.exit !== null
 
-/** What to focus once the pipeline has drawn what a press did: a control of the rule at a key, or Add rule. */
-export type Focus = { readonly key: string; readonly part: "up" | "down" | "remove" | "list" | "exit" } | "add"
+/** What to focus once the pipeline has drawn what a press did: a control of the rule at a key, or Add rule. `remove` is whichever of
+ * Remove and the phone's ⋯ the screen shows. */
+export type Focus = { readonly key: string; readonly part: "drag" | "actions" | "remove" | "list" | "exit" } | "add"
 
-/** A rule dragged by its grip: where it was, where it goes as the pointer stands, the pointer's travel, and each rule's middle as the
- * drag began, which the dragged rule's middle passes to take another's place. */
-type Drag = { readonly from: number; readonly to: number; readonly startY: number; readonly dy: number; readonly mids: readonly number[] }
+/** The control a rule was moved by: its grip, or its phone ⋯ menu. */
+export type MovedBy = "drag" | "actions"
 
 /** What the card's add row says and does. */
 export type AddRow = { words: string; disabled: boolean; onPress: () => void }
@@ -42,24 +46,17 @@ export type AddRow = { words: string; disabled: boolean; onPress: () => void }
 /** Rule list → Exit, stacked on a phone. On a wider screen the two share the row, with the arrow between them. */
 const PAIR = "grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-start sm:gap-1.5"
 const ARROW = <span className="hidden h-7 items-center sm:flex" aria-hidden><ArrowRightIcon className="text-muted-foreground/60 size-3.5 shrink-0" /></span>
-/* A phone's selectors and a rule's own buttons are 40px tall to tap, and 28px on a wider screen. */
-const TAP = "h-10 sm:h-7"
-const TRAIL = "size-10 sm:size-7"
-/* A rule on a phone is a bar of its number, grip, ↑ ↓ and Remove over its rule list and its Exit, which take the card's whole width.
- * Wider, the number and grip are its rail, and ↑ ↓ and Remove come after its Exit, Everything else keeping their width empty so every
- * Exit ends at one right edge. The rule's own box is `contents` on a phone, so its parts are the rule's grid cells. */
-const RULE = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] sm:flex"
-const RULE_BODY = "contents sm:flex sm:min-w-0 sm:flex-1 sm:items-start sm:gap-1.5 sm:p-2.5"
-const RULE_RAIL = "max-sm:col-start-1 max-sm:row-start-1 max-sm:w-auto max-sm:flex-row max-sm:justify-start max-sm:gap-1 max-sm:self-center max-sm:border-r-0 max-sm:bg-transparent max-sm:py-1 max-sm:pl-2.5"
-const RULE_PAIR = "max-sm:col-span-3 max-sm:row-start-2 max-sm:px-2 max-sm:pb-2"
-const TRAILING = "flex shrink-0 items-center gap-1 max-sm:gap-2 max-sm:col-start-3 max-sm:row-start-1 max-sm:pt-1 max-sm:pr-2 sm:self-center"
-const TRAILING_WIDTH = { moves: "w-22", alone: "w-7" } as const
+/* A rule on a phone is a bar of its grip, number and ⋯ over its rule list and its Exit, which take the card's whole width. Wider, the
+ * grip and number start the row and Remove ends it, Everything else keeping their places so every Exit ends at one right edge. */
+const RULE = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-2 p-2 sm:flex sm:items-start sm:p-2.5"
+/** The row's start: a rule's grip and number, Everything else's ↳, one width on every row. */
+const GUTTER = "flex h-7 shrink-0 items-center gap-0.5 sm:w-10"
+const RULE_PAIR = "max-sm:col-span-3 max-sm:row-start-2"
+const TRAILING = "flex shrink-0 items-center max-sm:col-start-3 max-sm:row-start-1"
 /* On a phone the live segment beside an Exit is as wide as what it says, so a ping is never cut. */
 const SEGMENT_FITS = "max-sm:[&>:not([role=combobox])]:w-auto max-sm:[&>:not([role=combobox])]:min-w-20"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
-const MOVE = "text-muted-foreground hover:text-foreground"
-const APART = "max-sm:rounded-md! max-sm:border!"
 
 /** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes. */
 export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onEditList, onInsertAll, menuKey, keyOf }: {
@@ -81,8 +78,8 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   /** The row between the rules and Everything else: Add rule, or the limit it is at. */
   add: AddRow
   onChangeRule: (key: string, patch: Partial<DraftRule>) => void
-  /** A rule from its place to another, by its ↑ ↓ or dragged by its grip. */
-  onMoveRule: (from: number, to: number) => void
+  /** A rule from its place to another, dragged by its grip or by its phone menu's Move up and Move down. */
+  onMoveRule: (from: number, to: number, by: MovedBy) => void
   onRemoveRule: (i: number) => void
   onChangeDefault: (exit: LeafExit) => void
   onNewList: (ruleKey: string, text: string) => void
@@ -107,40 +104,37 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     exitSegment(exit, { empty: exit !== null && emptyOwner(exit), line: live && routeLine(live, factsOf(live)), locked: dirty })
   /* A Direct or Block being applied spins in its Exit's chevron. */
   const applying = (live: Route | null) => live !== null && live.pending && (live.exit.kind === "direct" || live.exit.kind === "block")
-  const railBase = "bg-muted/25 flex w-8 shrink-0 flex-col items-center justify-center border-r select-none"
   const defUnchanged = splitRoute !== null && defaultExit !== null && sameExit(splitRoute.default, defaultExit)
   const defRoute = activeSlot ? defaultRoute(activeSlot, view.splitRoutes) : null
   const defBlocked = (defUnchanged && defRoute?.status === "failed") || (defaultExit !== null && emptyOwner(defaultExit))
   const moves = rules.length > 1
-  /* A rule's grip drags it: the pointer is held to the grip, the rule follows it, and a line says where it lands on release. */
-  const ruleRows = useRef<HTMLOListElement>(null)
-  const [drag, setDrag] = useState<Drag | null>(null)
-  const grab = (i: number, e: PointerEvent<HTMLElement>) => {
-    if (locked || !moves || e.button !== 0 || ruleRows.current === null) return
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    const mids = [...ruleRows.current.children].map((el) => { const box = el.getBoundingClientRect(); return box.top + box.height / 2 })
-    setDrag({ from: i, to: i, startY: e.clientY, dy: 0, mids })
+  /* A rule's grip drags it, the rules it passes making way as it goes, and keys it: Space or Enter picks it up, ↑ ↓ carry it, Space
+   * or Enter drops it, Escape puts it back. */
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const at = (id: UniqueIdentifier) => rules.findIndex((r) => r.localKey === id)
+  const dropped = ({ active, over }: DragEndEvent) => {
+    const [from, to] = [at(active.id), over ? at(over.id) : -1]
+    if (!locked && from >= 0 && to >= 0 && from !== to) onMoveRule(from, to, "drag")
   }
-  const pull = (e: PointerEvent<HTMLElement>) => setDrag((d) => {
-    if (d === null) return d
-    const dy = e.clientY - d.startY
-    return { ...d, dy, to: d.mids.filter((mid, j) => j !== d.from && mid < d.mids[d.from] + dy).length }
-  })
-  const drop = () => {
-    if (drag !== null && drag.to !== drag.from && !locked) onMoveRule(drag.from, drag.to)
-    setDrag(null)
+  /* What a screen reader hears of a drag, by the rules' numbers rather than their keys. */
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up rule ${at(active.id) + 1}.`,
+    onDragOver: ({ active, over }) => (over ? `Rule ${at(active.id) + 1} is over place ${at(over.id) + 1} of ${rules.length}.` : `Rule ${at(active.id) + 1} is over no place.`),
+    onDragEnd: ({ active, over }) => (over ? `Rule ${at(active.id) + 1} dropped at place ${at(over.id) + 1}.` : `Rule ${at(active.id) + 1} dropped.`),
+    onDragCancel: ({ active }) => `Rule ${at(active.id) + 1} put back.`,
   }
-  /* The gap the dragged rule lands in, by the rules' places as they stand: before rule `gap`, or after the last. */
-  const gap = drag === null || drag.to === drag.from ? null : drag.to < drag.from ? drag.to : drag.to + 1
   const defLive = liveOf(defRoute, defUnchanged)
   const defSegment = segmentOf(defaultExit, defLive)
   const defaultMenu = {
     value: defaultExit, busy: locked, pending: applying(defLive), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
-    label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", factSide: "left", className: cn("min-w-0 flex-1", TAP),
+    label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", className: "min-w-0 flex-1",
   } as const
   /* Exit's column: a phone stacks an Exit under its rule list or Everything else, after a ↳ that says where the match goes; wider,
-   * the rail shows Everything else's ↳. The live route's segment joins the Exit's end, so every row is one line. The group
+   * the gutter shows Everything else's ↳. The live route's segment joins the Exit's end, so every row is one line. The group
    * stands with no segment too, so a change to Block or Direct keeps the Exit's control, and its focus, where it was. */
   const exitColumn = (field: string | undefined, menu: ReactNode, segment: ExitSegment, drawn: ReactNode) => (
     <div className="flex min-w-0 items-center gap-1.5" data-field={field}>
@@ -151,98 +145,127 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   return (
     <div className="divide-y overflow-hidden rounded-lg border">
       {rules.length > 0 && (
-        <ol ref={ruleRows} aria-label="Rules" className="divide-y">
-          {rules.map((rule, i) => {
-            const n = i + 1
-            const stored = splitRoute?.rules.find((r) => r.id === rule.id)
-            const live = activeSlot?.rules.find((r) => r.id === rule.id)
-            const named = rule.list === null ? `rule ${n}` : `rule ${n}, ${listName(rule.list, view.ruleLists)}`
-            const unchanged = stored !== undefined && stored.list === rule.list && rule.exit !== null && sameExit(stored.exit, rule.exit)
-            const incomplete = rule.list === null || rule.exit === null
-            const blocked = !incomplete && ((unchanged && live?.status === "failed") || (rule.exit !== null && emptyOwner(rule.exit)))
-            const route = incomplete ? null : liveOf(activeSlot && live ? ruleRoute(activeSlot, live) : null, unchanged)
-            const segment = segmentOf(rule.exit, route)
-            const amber = flagIncomplete && incomplete
-            /* One ExitMenu either way, so a rule whose list changes keeps its Exit's control. */
-            const exitMenu = {
-              value: rule.exit, busy: locked, pending: applying(route), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
-              label: `Exit of rule ${n}`, align: "end", factSide: "left", className: cn("min-w-0 flex-1", TAP),
-            } as const
-            const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
-            const ruleList = rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list)
-            const trouble = ruleList ? listTrouble(ruleList, sourceOf(ruleList, view.ruleSources)) : null
-            return (
-              <li key={rule.localKey} data-rule={rule.localKey} aria-label={`Rule ${n}`}
-                className={cn(RULE, blocked && FAILED_TINT, drag?.from === i && "bg-background ring-ring/40 z-10 shadow-md ring-1",
-                  gap === i && "before:bg-primary before:absolute before:inset-x-0 before:-top-px before:z-20 before:h-0.5",
-                  gap === rules.length && i === rules.length - 1 && "after:bg-primary after:absolute after:inset-x-0 after:-bottom-px after:z-20 after:h-0.5")}
-                style={drag?.from === i ? { transform: `translateY(${drag.dy}px)` } : undefined}>
-                <div aria-hidden title={moves && !locked ? "Drag to reorder" : undefined}
-                  className={cn(railBase, "gap-0.5", RULE_RAIL, moves && !locked && "cursor-grab touch-none", drag?.from === i && "cursor-grabbing")}
-                  onPointerDown={(e) => grab(i, e)} onPointerMove={drag?.from === i ? pull : undefined} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
-                  {moves && <GripVerticalIcon className={cn("text-muted-foreground/70 size-3.5", locked && "opacity-35")} />}
-                  <span className={cn("text-[11px] leading-none font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}><span className="sm:hidden">Rule </span>{n}</span>
-                </div>
-                <div className={RULE_BODY}>
-                  <div className={cn(PAIR, RULE_PAIR)}>
-                    <div className="flex min-w-0 flex-col gap-1">
-                      <div className="flex min-w-0 items-center gap-1.5" data-field="list">
-                        <ButtonGroup className="w-full min-w-0 flex-1">
-                          <ListPicker value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("min-w-0 flex-1", TAP)}
-                            onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
-                          {ruleList !== undefined && <EditSegment list={ruleList} trouble={trouble} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
-                        </ButtonGroup>
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dropped} accessibility={{ announcements }}>
+          <SortableContext items={rules.map((r) => r.localKey)} strategy={verticalListSortingStrategy}>
+            <ol aria-label="Rules" className="divide-y">
+              {rules.map((rule, i) => {
+                const n = i + 1
+                const stored = splitRoute?.rules.find((r) => r.id === rule.id)
+                const live = activeSlot?.rules.find((r) => r.id === rule.id)
+                const named = rule.list === null ? `rule ${n}` : `rule ${n}, ${listName(rule.list, view.ruleLists)}`
+                const unchanged = stored !== undefined && stored.list === rule.list && rule.exit !== null && sameExit(stored.exit, rule.exit)
+                const incomplete = rule.list === null || rule.exit === null
+                const blocked = !incomplete && ((unchanged && live?.status === "failed") || (rule.exit !== null && emptyOwner(rule.exit)))
+                const route = incomplete ? null : liveOf(activeSlot && live ? ruleRoute(activeSlot, live) : null, unchanged)
+                const segment = segmentOf(rule.exit, route)
+                /* One ExitMenu either way, so a rule whose list changes keeps its Exit's control. */
+                const exitMenu = {
+                  value: rule.exit, busy: locked, pending: applying(route), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
+                  label: `Exit of rule ${n}`, align: "end", className: "min-w-0 flex-1",
+                } as const
+                const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
+                const ruleList = rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list)
+                const trouble = ruleList ? listTrouble(ruleList, sourceOf(ruleList, view.ruleSources)) : null
+                return (
+                  <SortableRuleRow key={rule.localKey} rule={rule} n={n} named={named} still={locked || !moves} amber={flagIncomplete && incomplete} className={cn(blocked && FAILED_TINT)}>
+                    <div className={cn(PAIR, RULE_PAIR)}>
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <div className="flex min-w-0 items-center gap-1.5" data-field="list">
+                          <ButtonGroup className="w-full min-w-0 flex-1">
+                            <ListPicker value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked} className="min-w-0 flex-1"
+                              onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
+                            {ruleList !== undefined && <EditSegment list={ruleList} trouble={trouble} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
+                          </ButtonGroup>
+                        </div>
+                        {trouble !== null && <RuleTrouble trouble={trouble} />}
                       </div>
-                      {trouble !== null && <RuleTrouble trouble={trouble} />}
+                      {ARROW}
+                      {exitColumn("exit",
+                        rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />,
+                        segment, <RouteSegment segment={segment} route={route} menuKey={menuKey(rule.localKey)} keyOf={keyOf} view={view} servers={servers} />)}
                     </div>
-                    {ARROW}
-                    {exitColumn("exit",
-                      rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />,
-                      segment, <RouteSegment segment={segment} route={route} menuKey={menuKey(rule.localKey)} keyOf={keyOf} view={view} servers={servers} />)}
-                  </div>
-                  <div className={TRAILING}>
-                    {moves && (
-                      /* On a phone ↑ and ↓ stand 8px apart, each in a frame of its own, as Remove stands from them. */
-                      <ButtonGroup className="max-sm:gap-2">
-                        <Button type="button" data-part="up" variant="outline" size="icon" className={cn(MOVE, TRAIL, APART)} aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, i - 1)}>
-                          <ChevronUpIcon aria-hidden />
-                        </Button>
-                        <Button type="button" data-part="down" variant="outline" size="icon" className={cn(MOVE, TRAIL, APART)} aria-label={`Move ${named} down`} title="Move down" disabled={locked || i === rules.length - 1} onClick={() => onMoveRule(i, i + 1)}>
-                          <ChevronDownIcon aria-hidden />
-                        </Button>
-                      </ButtonGroup>
-                    )}
-                    <Button type="button" data-part="remove" variant="ghost" size="icon" className={cn("text-muted-foreground hover:text-destructive", TRAIL)} aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
-                      <Trash2Icon className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            )
-          })}
-        </ol>
+                    <div className={TRAILING}>
+                      <Button type="button" data-part="remove" variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive max-sm:hidden" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
+                        <Trash2Icon />
+                      </Button>
+                      <RuleActions named={named} locked={locked} first={i === 0} last={i === rules.length - 1}
+                        onMove={(by) => onMoveRule(i, i + by, "actions")} onRemove={() => onRemoveRule(i)} />
+                    </div>
+                  </SortableRuleRow>
+                )
+              })}
+            </ol>
+          </SortableContext>
+        </DndContext>
       )}
-      <button type="button" data-add-rule disabled={add.disabled} onClick={add.onPress} className="group/add flex w-full p-2 text-xs outline-none disabled:pointer-events-none disabled:opacity-50 sm:p-2.5">
-        <span className={cn(TAP, "border-foreground/25 text-foreground/75 flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed px-2.5 font-medium transition-colors group-hover/add:border-foreground/45 group-hover/add:bg-muted/50 group-hover/add:text-foreground group-focus-visible/add:border-ring group-focus-visible/add:ring-ring/30 group-focus-visible/add:ring-2")}>
-          <PlusIcon className="size-3.5 shrink-0" aria-hidden /><span>{add.words}</span>
+      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="h-9 w-full justify-center gap-1.5 rounded-none text-muted-foreground hover:text-foreground">
+        <PlusIcon aria-hidden />{add.words}
+      </Button>
+      <section aria-label="Default" className={cn("bg-muted/20 flex items-start gap-1.5 p-2 sm:p-2.5", defBlocked && FAILED_TINT)}>
+        <span aria-hidden className={cn(GUTTER, "max-sm:hidden")}>
+          <span className="flex size-6 items-center justify-center"><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
         </span>
-      </button>
-      <section aria-label="Default" className={cn("bg-muted/20 flex", defBlocked && FAILED_TINT)}>
-        <div className={cn(railBase, "max-sm:hidden")}>
-          <CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden />
+        <div className={PAIR}>
+          <span className={cn("flex items-center text-xs sm:h-7 sm:px-2", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
+          {ARROW}
+          {exitColumn(undefined,
+            defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />,
+            defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
         </div>
-        <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
-          <div className={PAIR}>
-            <span className={cn("flex items-center text-xs sm:h-7 sm:px-2", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
-            {ARROW}
-            {exitColumn(undefined,
-              defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />,
-              defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
-          </div>
-          <span aria-hidden className={cn("shrink-0 max-sm:hidden", TRAILING_WIDTH[moves ? "moves" : "alone"])} />
-        </div>
+        <span aria-hidden className="shrink-0 max-sm:hidden sm:w-7" />
       </section>
     </div>
+  )
+}
+
+/** A rule's row, which its grip drags. It moves only up and down, at its own height, and the rules it passes make way for it as it
+ * goes. `still`: the grip stands but drags nothing, while the rule is the only one or the page is saving. */
+function SortableRuleRow({ rule, n, named, still, amber, className, children }: {
+  rule: DraftRule; n: number; named: string; still: boolean; amber: boolean; className?: string; children: ReactNode
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.localKey, disabled: still })
+  return (
+    <li ref={setNodeRef} data-rule={rule.localKey} aria-label={`Rule ${n}`} style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
+      className={cn(RULE, className, isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}>
+      <div className={cn(GUTTER, "max-sm:col-start-1 max-sm:row-start-1")}>
+        <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon-sm" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title="Drag to reorder" disabled={still}
+          className={cn("text-muted-foreground hover:text-foreground", still ? "cursor-default" : "cursor-grab touch-none active:cursor-grabbing")}>
+          <GripVerticalIcon aria-hidden />
+        </Button>
+        <span className={cn("min-w-3.5 text-[11px] leading-none font-medium tabular-nums select-none sm:text-center", amber ? "text-warning" : "text-muted-foreground")}><span className="sm:hidden">Rule </span>{n}</span>
+      </div>
+      {children}
+    </li>
+  )
+}
+
+/** A phone's one press for a rule's own actions, so moving one never needs a drag. What an item does waits for the menu to close, so
+ * the focus it then moves to is not taken back by the menu on its way out. */
+function RuleActions({ named, locked, first, last, onMove, onRemove }: {
+  named: string; locked: boolean; first: boolean; last: boolean; onMove: (by: -1 | 1) => void; onRemove: () => void
+}) {
+  const chosen = useRef<"up" | "down" | "remove" | null>(null)
+  const afterClose = (e: Event) => {
+    const was = chosen.current
+    chosen.current = null
+    if (was === null) return
+    e.preventDefault()
+    if (was === "remove") onRemove()
+    else onMove(was === "up" ? -1 : 1)
+  }
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground sm:hidden" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
+        <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />Move up</DropdownMenuItem>
+        <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />Move down</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />Remove</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -278,7 +301,7 @@ function EditSegment({ list, trouble, pending, disabled, onEdit }: { list: RuleL
     : ["quiet", PencilIcon, `Edit ${list.name}`] as const
   const Icon = icon
   return (
-    <Button type="button" variant="outline" size="icon" data-part="edit-list" className={cn("size-10 shrink-0 sm:size-7", SEGMENT_TONES[tone])} aria-label={`Edit ${list.name}`} title={title} disabled={disabled}
+    <Button type="button" variant="outline" size="icon" data-part="edit-list" className={cn("shrink-0", SEGMENT_TONES[tone])} aria-label={`Edit ${list.name}`} title={title} disabled={disabled}
       onClick={() => onEdit(list.id)}>
       <Icon aria-hidden className="size-3.5" />
     </Button>

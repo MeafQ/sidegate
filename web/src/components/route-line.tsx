@@ -80,14 +80,14 @@ export const LastActive = ({ label }: { label: string }) => (
  * owner's servers, and is Switching to while it moves: one control from a press to its landing. Its offline pool says how many of
  * its servers are online, and its pin still opens them, so a pick can bring one back; an empty one says No servers and opens its
  * page. On one server the line's end is the server's ping and stability, where a pool's pin is. */
-export function RouteState({ route, line: state, menuKey, keyOf, view, servers, list, align, factSide }: {
+export function RouteState({ route, line: state, menuKey, keyOf, view, servers, list, align }: {
   route: Route; line: RouteLine; menuKey: string; keyOf?: (usage: OwnerUsage) => string; view: View; servers: Servers; list: Read<unknown>
-  align?: "start" | "end"; factSide?: "left" | "right"
+  align?: "start" | "end"
 }) {
   const now = useNow()
   const owner = ownerOf(route.exit, view)
   const line = (shows: string, words: ReactNode, { lastKnown = false, moving = false } = {}) => (owner
-    ? <SwitchLine menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving} align={align} factSide={factSide}>{words}</SwitchLine>
+    ? <SwitchLine menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving} align={align}>{words}</SwitchLine>
     : words)
   switch (state.kind) {
     case "picking": return <Pending words="Switching…" />
@@ -141,7 +141,7 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
 }
 
 /** The segment beside a rule's Exit, one width on every rule so the Exits end at one edge: a phone's, then a wider screen's. */
-const SEGMENT = "h-10 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:h-7 sm:w-[7.75rem]"
+const SEGMENT = "h-7 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:w-[7.75rem]"
 /** A read-only segment: muted ground and no hover, apart from the controls beside it. */
 const READ_ONLY = "bg-muted/50 dark:bg-muted/30"
 const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
@@ -200,7 +200,7 @@ export function RouteSegment({ segment, route, menuKey, keyOf, view, servers }: 
       }
       return (
         <SwitchLine segment={{ className: SEGMENT }} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources}
-          shows={shows} lastKnown={line.kind === "on" && line.lastKnown} moving={line.kind === "switching"} align="end" factSide="left">
+          shows={shows} lastKnown={line.kind === "on" && line.lastKnown} moving={line.kind === "switching"} align="end">
           {content}
         </SwitchLine>
       )

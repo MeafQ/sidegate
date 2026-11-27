@@ -740,7 +740,7 @@ describe("a subscription's URL", () => {
 })
 
 describe("a split route's rule lists", () => {
-  test("Add rule is a dashed row as tall as a rule's, and says so at the 32-rule limit", async () => {
+  test("Add rule is a plain ghost row across the card, and says so at the 32-rule limit", async () => {
     const many = Array.from({ length: 32 }, (_, i) => ruleList(`l${i}`, `List ${String(i).padStart(2, "0")}`, `site${i}.example\n`))
     seed(...many)
     seedSplit([ruleView("r0", "l0", { kind: "block" })])
@@ -748,8 +748,9 @@ describe("a split route's rule lists", () => {
     try {
       const row = main(page).locator("button[data-add-rule]")
       await row.getByText("Add rule", { exact: true }).waitFor()
-      assert.equal(await row.evaluate((el) => el.clientHeight), await ruleAt(page, 1).evaluate((el) => el.clientHeight), "as tall as a rule")
-      assert.match(await row.locator("span.border-dashed").getAttribute("class"), /border-dashed/)
+      assert.equal(await row.getAttribute("data-variant"), "ghost", "the stock ghost Button")
+      assert.equal(await row.evaluate((el) => el.matches(".border-dashed") || el.querySelector(".border-dashed") !== null), false, "no dashed frame")
+      assert.equal(await row.evaluate((el) => el.getBoundingClientRect().height), 36)
       daemon.changeSplitRoute("sr-tv", { rules: many.map((l, i) => ({ id: `r${i}`, list: l.id, exit: { kind: "block" } })) })
       await row.getByText("32-rule limit reached", { exact: true }).waitFor()
       assert.equal(await row.isDisabled(), true)

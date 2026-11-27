@@ -7,7 +7,7 @@ import { FieldError } from "@/components/ui/field"
 import { AddRuleList } from "@/components/add-rule-list-dialog"
 import { Rows, type Line } from "@/components/card"
 import { EditRuleList } from "@/components/edit-rule-list-dialog"
-import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus } from "@/components/pipeline-card"
+import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus, type MovedBy } from "@/components/pipeline-card"
 import { NoAnswer } from "@/components/source-details"
 import { say } from "@/components/toast"
 import { newId } from "@/lib/api"
@@ -63,6 +63,13 @@ const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]
 const addRow = (out: boolean, count: number, rule: () => void): AddRow =>
   count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule } : { words: "Add rule", disabled: out, onPress: rule }
 
+/** Where each part of a rule is found. Remove is the phone's ⋯ where the screen hides it. */
+const PART: Record<Exclude<Focus, "add">["part"], string> = {
+  drag: "[data-part=drag]", actions: "[data-part=actions]", remove: "[data-part=remove], [data-part=actions]", list: "[data-field=list] button", exit: "[data-field=exit] button",
+}
+/** Whether the screen draws `el`, which a hidden one at its width is not. */
+const shown = (el: HTMLElement) => el.getClientRects().length > 0
+
 /** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. A press that takes its own
  * control away, as Discard takes its bar, leaves the focus on Add rule, or else the editor's first control that takes it, never on
  * the body. */
@@ -81,7 +88,7 @@ function usePipelineFocus(container: HTMLElement | null) {
     if (to === null || !container) return
     const card = to === "add" ? null : container.querySelector<HTMLElement>(`[data-rule="${CSS.escape(to.key)}"]`)
     const at = to === "add" ? container.querySelector<HTMLElement>("[data-add-rule]")
-      : card?.querySelector<HTMLElement>(to.part === "list" || to.part === "exit" ? `[data-field=${to.part}] button` : `[data-part=${to.part}]`)
+      : [...card?.querySelectorAll<HTMLElement>(PART[to.part]) ?? []].find(shown)
     if (!at) return
     focus.current = null
     card?.scrollIntoView({ block: "nearest" })
@@ -135,12 +142,10 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
     focus({ key: rule.localKey, part: "list" })
     onRules([...rules, rule])
   }
-  /* A moved rule keeps the focus on its arrow the way it went, or on the other once it is at that end. */
-  const moveRule = (from: number, to: number) => {
+  /* A moved rule keeps the focus on what moved it: its grip, or its phone ⋯. */
+  const moveRule = (from: number, to: number, by: MovedBy) => {
     if (to === from || to < 0 || to >= rules.length) return
-    const up = to < from
-    const end = up ? to === 0 : to === rules.length - 1
-    focus({ key: rules[from].localKey, part: up === end ? "down" : "up" })
+    focus({ key: rules[from].localKey, part: by })
     onRules(rules.toSpliced(from, 1).toSpliced(to, 0, rules[from]))
   }
   const removeRule = (i: number) => {

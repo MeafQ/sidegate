@@ -46,6 +46,13 @@ const lists = (page) => page.getByRole("table", { name: "Rule lists" })
 const listRow = (page, name) => lists(page).getByRole("row").filter({ hasText: name })
 const dialog = (page, name) => page.getByRole("dialog", { name, exact: true })
 const discards = (page) => page.getByRole("alertdialog", { name: "Discard changes?" })
+/** Presses `key` and waits two frames: a rule picked up by its grip measures the rules it can pass a frame after. */
+const press = async (page, key) => {
+  await page.keyboard.press(key)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+}
+/** An item of the rule's ⋯ menu that is open, not one still closing. */
+const menuItem = (page, name) => page.locator("[role=menu][data-state=open]").getByRole("menuitem", { name, exact: true })
 
 describe("rule lists", () => {
   test("the list's entry opens the page, empty with its one action, and an add of pasted entries stays on it, named of its first entry, its refused line named as the daemon names it", async () => {
@@ -290,9 +297,13 @@ describe("split routes", () => {
       await opened(page).getByRole("option").filter({ hasText: "Ads" }).click()
       assert.equal(await createBtn(page).isDisabled(), true, "incomplete rule 2 holds Create back")
       await pickExit(page, 2, "Block")
-      await ruleAt(page, 2).getByRole("button", { name: "Move rule 2, Ads up" }).click()
-      const down = ruleAt(page, 1).getByRole("button", { name: "Move rule 1, Ads down" })
-      assert.equal(await down.evaluate((el) => el === document.activeElement), true, "at the top focus moves to the arrow that still moves")
+      /* The grip keys a rule: Space picks it up, ↑ carries it, Space drops it, and the focus stays on its grip. */
+      await ruleAt(page, 2).getByRole("button", { name: "Reorder rule 2, Ads" }).focus()
+      await press(page, "Space")
+      await press(page, "ArrowUp")
+      await press(page, "Space")
+      const grip = ruleAt(page, 1).getByRole("button", { name: "Reorder rule 1, Ads" })
+      await until(() => grip.evaluate((el) => el === document.activeElement), "the moved rule's grip keeps the focus")
       await createBtn(page).click()
       await page.waitForURL(/\/split-routes\//)
       const createdId = new URL(page.url()).pathname.split("/").at(-1)
@@ -423,7 +434,7 @@ describe("split routes", () => {
     }
   })
 
-  test("on a phone a rename keeps the heading's buttons on its row, and Used by's slot is underlined at rest and 40px to a finger", async () => {
+  test("on a phone a rename keeps the heading's buttons on its row, and Used by's slot is underlined at rest", async () => {
     seedSplit()
     const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
     try {
@@ -439,13 +450,12 @@ describe("split routes", () => {
       await page.keyboard.press("Escape")
       const slot = main(page).locator("[data-slot=used-by]").getByRole("link", { name: /Apple TV/ })
       assert.equal(await slot.evaluate((el) => getComputedStyle(el.querySelector("span:last-child")).textDecorationLine), "underline")
-      assert.ok((await slot.evaluate((el) => el.getBoundingClientRect().height)) >= 40, "40px to a finger")
     } finally {
       await close()
     }
   })
 
-  test("on a 360px phone a rule's server and its group's pinned server stand 40px tall, as tall as the Exit beside them", async () => {
+  test("on a 360px phone a rule's server and its group's pinned server stand on the Exit's line, nothing scrolling sideways", async () => {
     seedSplit([ruleView("r1", "us", { kind: "server", server: "l-fra" }), ruleView("r2", "ads", GROUP)])
     const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
     try {
@@ -455,7 +465,6 @@ describe("split routes", () => {
         /* The segment is the Exit's neighbour in its button group. */
         const [e, segment] = await exit.evaluate((el) => [el.getBoundingClientRect().toJSON(), el.nextElementSibling?.getBoundingClientRect().toJSON() ?? null])
         assert.ok(segment, `rule ${n}: a segment beside its Exit`)
-        assert.deepEqual([e.height, segment.height], [40, 40], `rule ${n}: the Exit and its segment`)
         assert.equal(Math.round(segment.top), Math.round(e.top), `rule ${n}: on the Exit's line`)
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
@@ -479,35 +488,101 @@ describe("split routes", () => {
     }
   })
 
-  test("a rule dragged by its grip lands where the line says, and its ↑ ↓ beside Remove are 28px to press, 40px on a phone, 8px apart in frames of their own", async () => {
+  test("a rule dragged by its grip moves the rules it passes as it goes and lands where it is dropped, its grip keeping the focus, with no ↑ ↓ beside Remove", async () => {
     seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" }), ruleView("r3", "community", { kind: "direct" })])
     const { page, close } = await open("split-routes/sr-tv")
     try {
       const names = () => Promise.all([1, 2, 3].map((n) => ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` }).innerText()))
       await until(async () => (await names()).join() === "US streaming,Ads,Community", "the rules")
-      const up = await ruleAt(page, 2).getByRole("button", { name: "Move rule 2, Ads up" }).boundingBox()
-      assert.deepEqual([up.width, up.height], [28, 28])
-      const grip = await ruleAt(page, 1).locator("[title='Drag to reorder']").boundingBox()
-      const last = await ruleAt(page, 3).boundingBox()
-      assert.ok(grip.height >= last.height - 1, "the grip is the rule's height")
-      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+      assert.equal(await main(page).getByRole("button", { name: /^Move rule/ }).count(), 0, "no ↑ ↓ on a wide screen")
+      assert.equal(await ruleAt(page, 2).getByRole("button", { name: "Remove rule 2, Ads" }).isVisible(), true)
+      assert.equal(await ruleAt(page, 2).getByRole("button", { name: "Actions for rule 2, Ads" }).isVisible(), false, "the ⋯ is a phone's")
+      const grip = ruleAt(page, 1).getByRole("button", { name: "Reorder rule 1, US streaming" })
+      assert.equal(await grip.getAttribute("title"), "Drag to reorder")
+      const [g, second, last] = [await grip.boundingBox(), await ruleAt(page, 2).boundingBox(), await ruleAt(page, 3).boundingBox()]
+      await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2)
       await page.mouse.down()
-      await page.mouse.move(grip.x + grip.width / 2, last.y + last.height - 4, { steps: 8 })
-      assert.equal(await main(page).locator("li[data-rule].after\\:bg-primary").count(), 1, "a line after the last rule says where it lands")
+      await page.mouse.move(g.x + g.width / 2, last.y + last.height - 4, { steps: 12 })
+      await until(async () => (await ruleAt(page, 2).boundingBox()).y < second.y - 10, "the rule passed makes way as the drag goes")
+      assert.match(await ruleAt(page, 1).getAttribute("class"), /shadow-md/, "the dragged rule stands above the rest")
+      assert.equal(Math.round((await ruleAt(page, 1).boundingBox()).x), Math.round(second.x), "it moves only up and down")
       await page.mouse.up()
-      await until(async () => (await names()).join() === "Ads,Community,US streaming", "dragged after the last")
+      await until(async () => (await names()).join() === "Ads,Community,US streaming", "dropped after the last")
+      const moved = ruleAt(page, 3).getByRole("button", { name: "Reorder rule 3, US streaming" })
+      await until(() => moved.evaluate((el) => el === document.activeElement), "the moved rule's grip keeps the focus")
+      await press(page, "Space")
+      await press(page, "ArrowUp")
+      await press(page, "ArrowUp")
+      await press(page, "Space")
+      await until(async () => (await names()).join() === "US streaming,Ads,Community", "carried back to the top by its keys")
+      await until(() => ruleAt(page, 1).getByRole("button", { name: "Reorder rule 1, US streaming" }).evaluate((el) => el === document.activeElement), "its grip keeps the focus")
+      await press(page, "Space")
+      await press(page, "ArrowDown")
+      await press(page, "Escape")
+      await until(async () => (await names()).join() === "US streaming,Ads,Community", "Escape puts it back")
+      await press(page, "Space")
+      await press(page, "ArrowDown")
+      await press(page, "Enter")
+      await until(async () => (await names()).join() === "Ads,US streaming,Community", "Enter drops it too")
       await save(page).click()
       await save(page).waitFor({ state: "detached" })
-      assert.deepEqual(srSent().rules.map((r) => r.list), ["ads", "community", "us"])
+      assert.deepEqual(srSent().rules.map((r) => r.list), ["ads", "us", "community"])
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a 360px phone a rule's ⋯ moves it up and down, its focus back on the ⋯, and removes it", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" }), ruleView("r3", "community", { kind: "direct" })])
+    const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
+    try {
+      const names = () => Promise.all([1, 2, 3].map((n) => ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` }).innerText()))
+      await until(async () => (await names()).join() === "US streaming,Ads,Community", "the rules")
+      assert.equal(await main(page).getByRole("button", { name: /^Move rule/ }).count(), 0, "no ↑ ↓ on a phone either")
+      assert.equal(await ruleAt(page, 2).getByRole("button", { name: "Remove rule 2, Ads" }).isVisible(), false, "Remove is in the ⋯")
+      assert.equal(await ruleAt(page, 2).getByRole("button", { name: "Reorder rule 2, Ads" }).isVisible(), true, "the grip stands")
+      await ruleAt(page, 1).getByRole("button", { name: "Actions for rule 1, US streaming" }).click()
+      assert.deepEqual(await Promise.all(["Move up", "Move down", "Remove"].map((name) => menuItem(page, name).getAttribute("aria-disabled"))), ["true", null, null], "the first rule moves only down")
+      await page.keyboard.press("Escape")
+      await ruleAt(page, 2).getByRole("button", { name: "Actions for rule 2, Ads" }).click()
+      await menuItem(page, "Move up").click()
+      await until(async () => (await names()).join() === "Ads,US streaming,Community", "moved up")
+      const actions = (n, name) => ruleAt(page, n).getByRole("button", { name: `Actions for rule ${n}, ${name}` })
+      await until(() => actions(1, "Ads").evaluate((el) => el === document.activeElement), "the focus back on the moved rule's ⋯")
+      await page.keyboard.press("Enter")
+      await menuItem(page, "Move down").click()
+      await until(async () => (await names()).join() === "US streaming,Ads,Community", "moved down")
+      await until(() => actions(2, "Ads").evaluate((el) => el === document.activeElement), "the focus on the ⋯ again")
+      await page.keyboard.press("Enter")
+      await menuItem(page, "Remove").click()
+      await until(async () => (await main(page).getByRole("listitem").count()) === 2, "removed")
+      await until(() => actions(2, "Community").evaluate((el) => el === document.activeElement), "the focus on its neighbour's ⋯")
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rule's grip stands while it is the only one, and drags nothing, as its ⋯ moves it nowhere", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      const grip = ruleAt(page, 1).getByRole("button", { name: "Reorder rule 1, US streaming" })
+      await grip.waitFor()
+      assert.equal(await grip.isDisabled(), true, "a lone rule's grip drags nothing")
+      const before = await grip.boundingBox()
+      await main(page).getByRole("button", { name: "Add rule", exact: true }).click()
+      const first = grip
+      await until(async () => !(await first.isDisabled()), "two rules, and the grip drags")
+      const after = await first.boundingBox()
+      assert.deepEqual([after.x, after.y, after.width], [before.x, before.y, before.width], "the grip never moves as a second rule comes")
       await page.setViewportSize({ width: 360, height: 800 })
-      const tapped = () => Promise.all(["Move rule 2, Community up", "Move rule 2, Community down", "Remove rule 2, Community"].map((name) => ruleAt(page, 2).getByRole("button", { name }).evaluate((el) => {
-        const [r, s] = [el.getBoundingClientRect(), getComputedStyle(el)]
-        return { left: r.left, right: r.right, width: r.width, height: r.height, edge: s.borderLeftWidth, corners: [s.borderTopLeftRadius, s.borderTopRightRadius] }
-      })))
-      await until(async () => (await tapped()).every((b) => b.width === 40 && b.height === 40), "40px on a phone")
-      const [rise, fall, drop] = await tapped()
-      assert.ok(fall.left - rise.right >= 8 && drop.left - fall.right >= 8, `↑ ${fall.left - rise.right}px from ↓, ↓ ${drop.left - fall.right}px from Remove`)
-      for (const [name, b] of [["↑", rise], ["↓", fall]]) assert.ok(b.edge === "1px" && b.corners.every((c) => c !== "0px"), `${name} in a frame of its own`)
+      await main(page).getByRole("listitem").nth(1).getByRole("button", { name: "Actions for rule 2" }).click()
+      await menuItem(page, "Remove").click()
+      await until(() => first.isDisabled(), "alone again, and still")
+      assert.equal(await first.isVisible(), true, "the grip stands on a phone")
+      await ruleAt(page, 1).getByRole("button", { name: "Actions for rule 1, US streaming" }).click()
+      assert.deepEqual(await Promise.all(["Move up", "Move down"].map((name) => menuItem(page, name).getAttribute("aria-disabled"))), ["true", "true"])
     } finally {
       await close()
     }
@@ -539,6 +614,18 @@ describe("split routes", () => {
       await save(page).click()
       await save(page).waitFor({ state: "detached" })
       assert.deepEqual(srSent().rules, [])
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone the last rule's ⋯ Remove moves focus to Add rule", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
+    try {
+      await ruleAt(page, 1).getByRole("button", { name: "Actions for rule 1, Ads" }).click()
+      await menuItem(page, "Remove").click()
+      await until(() => main(page).getByRole("button", { name: "Add rule" }).evaluate((el) => el === document.activeElement), "Add rule has the focus")
     } finally {
       await close()
     }
@@ -843,14 +930,8 @@ describe("split routes", () => {
       for (const words of ["Order", "Domains & UDP", "Offline exits", "Reconnects"]) assert.ok(shown.includes(words), words)
       const scrolls = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       assert.equal(scrolls, false, "no horizontal overflow at 360px")
-      const remove = ruleAt(page, 1).getByRole("button", { name: "Remove rule 1, US streaming" })
-      const hit = await remove.evaluate((el) => {
-        const box = el.getBoundingClientRect()
-        const at = (x, y) => el.contains(document.elementFromPoint(x, y))
-        const reach = (dx, dy) => { let n = 0; while (n < 30 && at(box.x + box.width / 2 + dx * (n + 1), box.y + box.height / 2 + dy * (n + 1))) n++; return n }
-        return { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 }
-      })
-      assert.ok(hit.width >= 36 && hit.height >= 36, `Remove's hit area ${hit.width}×${hit.height}`)
+      assert.equal(await ruleAt(page, 1).getByRole("button", { name: "Remove rule 1, US streaming" }).isVisible(), false, "Remove is in the rule's ⋯ on a phone")
+      assert.equal(await ruleAt(page, 1).getByRole("button", { name: "Actions for rule 1, US streaming" }).isVisible(), true)
     } finally {
       await close()
     }

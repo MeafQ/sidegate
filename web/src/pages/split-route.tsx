@@ -47,7 +47,7 @@ const nameControl = (box: HTMLElement | null) => box?.querySelector<HTMLElement>
 
 /* The heading's row never wraps: a name being typed narrows its field, so the buttons after it keep their place on a phone. */
 const HEADING = "flex min-w-0 flex-nowrap items-start justify-between gap-2"
-const TITLE = "flex min-h-7 min-w-0 flex-1 items-center gap-2 max-sm:min-h-10"
+const TITLE = "flex min-h-7 min-w-0 flex-1 items-center gap-2"
 
 /** Editor for an existing stored split route at /split-routes/:id. */
 function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: SplitRouteView; view: View; servers: Servers; list: Read<unknown> }) {
@@ -150,7 +150,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             {usedBy.map(({ slot, reverts }, i) => (
               <span key={slot.id} className="inline-flex items-center gap-1.5">
                 {i > 0 && <span aria-hidden>·</span>}
-                <Link to="/" className="group/link text-foreground inline-flex items-center gap-1.5 max-sm:-my-3 max-sm:min-h-10" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
+                <Link to="/" className="group/link text-foreground inline-flex items-center gap-1.5" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
                   <SlotDot slot={slot} servers={servers} />
                   <span className="decoration-foreground/50 group-hover/link:decoration-foreground pb-0.5 underline underline-offset-2">{slot.name}</span>
                 </Link>
