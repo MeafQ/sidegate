@@ -172,7 +172,7 @@ export function SettingsDialog({ title, description, held, dirty = false, onClos
           <AlertDialogContent onCloseAutoFocus={backToField}>
             <AlertDialogHeader className="place-items-start text-left">
               <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
-              <AlertDialogDescription>What you typed or picked here is lost.</AlertDialogDescription>
+              <AlertDialogDescription>What you typed or picked here will be lost.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="flex-col sm:flex-row">
               <AlertDialogCancel>Keep editing</AlertDialogCancel>

@@ -120,7 +120,7 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
-  test("a row's Refresh, Edit and Delete are 28px, its Used by links keep their underline, Add list and Create split route are quiet, and on a phone every press is 40px", async () => {
+  test("a row's Refresh, Edit and Delete are 28px, its Used by links keep their underline, Add list and Create split route are in full ink, and on a phone every press is 40px", async () => {
     seed(US, bundle(), profile(), COMMUNITY)
     seedSplit([ruleView("r1", "us", { kind: "block" }), ruleView("r2", "streaming", { kind: "direct" }), ruleView("r3", "p-block", { kind: "block" }), ruleView("r4", "community", { kind: "block" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })
@@ -132,7 +132,18 @@ describe("Rule lists, grouped by their source", () => {
       for (const name of ["Refresh Community", "Edit Community", "Delete Community", "Refresh geosite.dat", "Edit Streaming", "Delete Streaming", "Edit Block sites"]) {
         assert.deepEqual(await size(page.getByRole("button", { name, exact: true })), [28, 28], `${name} is 28px`)
       }
-      for (const name of ["Add list", "Create split route"]) assert.equal(await lists(page).getByRole("button", { name }).getAttribute("data-variant"), "ghost", `${name} gives the row's name the lead`)
+      for (const name of ["Add list", "Create split route"]) {
+        const lead = lists(page).getByRole("button", { name })
+        assert.equal(await lead.getAttribute("data-variant"), "outline", `${name} is an outline button`)
+        const [ink, foreground] = await lead.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(document.body).color])
+        assert.equal(ink, foreground, `${name} is in full ink, never the grey of a disabled Save`)
+      }
+      /* A single-digit count is a 28px press too. */
+      assert.deepEqual(await size(listRow(page, "US streaming").getByRole("button", { name: /^2\b/ })), [28, 28], "Entries of 2 is 28px")
+      /* Create split route stands on the profile's name line, so its address under it is whole. */
+      const address = rows(page).filter({ hasText: "Profile · 3 lists" }).locator(`[title="${PROFILE_URL}"]`)
+      assert.equal(await address.textContent(), "lists.example/roscomvpn.json")
+      assert.deepEqual(await address.locator("span").first().evaluate((el) => [el.scrollWidth <= el.clientWidth, el.clientWidth > 0]), [true, true], "the address's host is not cut")
       /* The cut that keeps a long name to its cell hides what is past its box, so the underline has room inside it. */
       const underline = (link) => link.locator("span").evaluate((el) => { const s = getComputedStyle(el); return [s.overflow, s.textDecorationLine, s.textUnderlineOffset, s.paddingBottom] })
       const used = lists(page).getByRole("link", { name: "Home" })
@@ -155,7 +166,7 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
-  test("a failing source's row is amber in a scan, its words reading 4.8:1 on it in either theme, and a header that fails is too", async () => {
+  test("a failing source's row is amber in a scan, its words reading 5:1 on it in either theme, and a header that fails is too", async () => {
     for (const theme of ["light", "dark"]) {
       daemon.reset()
       seed(US, profile(), COMMUNITY)
@@ -164,13 +175,13 @@ describe("Rule lists, grouped by their source", () => {
       try {
         const failing = listRow(page, "Community")
         await failing.getByRole("button", { name: "Refresh failing: Timeout" }).waitFor()
-        assert.match(await failing.getAttribute("class"), /bg-warning\/\[0\.06\]/, `${theme}: the failing row is tinted`)
-        assert.doesNotMatch(await listRow(page, "US streaming").getAttribute("class"), /bg-warning/, `${theme}: a fine row is not`)
+        assert.match(await failing.getAttribute("class"), /bg-amber-500\/\[0\.11\].*dark:bg-warning\/\[0\.10\]/, `${theme}: the failing row is tinted`)
+        assert.doesNotMatch(await listRow(page, "US streaming").getAttribute("class"), /bg-warning|bg-amber/, `${theme}: a fine row is not`)
         const ground = (row) => row.evaluate((el) => getComputedStyle(el).backgroundColor)
         assert.notEqual(await ground(failing), await ground(listRow(page, "US streaming")), `${theme}: its ground is its own`)
         const ratios = await failing.evaluate(wordsContrast)
         assert.ok(ratios.length >= 4, `${theme}: its words are read: ${JSON.stringify(ratios)}`)
-        assert.deepEqual(ratios.filter(([, r]) => r < 4.8), [], `${theme}: every word of the failing row reads 4.8:1`)
+        assert.deepEqual(ratios.filter(([, r]) => r < 5), [], `${theme}: every word of the failing row reads 5:1: ${JSON.stringify(ratios)}`)
       } finally {
         await close()
       }
@@ -182,7 +193,7 @@ describe("Rule lists, grouped by their source", () => {
     try {
       const header = rows(page).filter({ hasText: "Profile · 3 lists" })
       await header.getByRole("button", { name: /^Refresh failing/ }).waitFor()
-      assert.match(await header.getAttribute("class"), /bg-warning\/\[0\.06\]/, "a failing profile's header is amber, not its muted tint")
+      assert.match(await header.getAttribute("class"), /bg-amber-500\/\[0\.11\]/, "a failing profile's header is amber, not its muted tint")
       assert.doesNotMatch(await header.getAttribute("class"), /bg-muted\/45/)
     } finally {
       await close()
@@ -207,9 +218,9 @@ describe("Rule lists, grouped by their source", () => {
       assert.equal(await page.getByRole("menuitem", { name: "Create split route" }).count(), 0, "its menu leaves it to the button")
       await page.keyboard.press("Escape")
       await page.setViewportSize({ width: 1280, height: 900 })
-      await until(async () => (await make.count()) === 1 && (await make.getAttribute("data-variant")) === "ghost", "wider, the row's own quiet one is the only one")
+      await until(async () => (await make.count()) === 1 && (await make.getAttribute("data-variant")) === "outline" && (await make.getAttribute("data-size")) === "default", "wider, the row's own is the only one")
       await page.setViewportSize({ width: 360, height: 900 })
-      await until(async () => (await make.getAttribute("data-variant")) === "outline", "narrow again, the phone's")
+      await until(async () => (await make.getAttribute("data-size")) === "sm", "narrow again, the phone's")
       await make.click()
       await until(() => fromProfileOf(page) === "roscom", "one press opens a new split route of the profile")
     } finally {

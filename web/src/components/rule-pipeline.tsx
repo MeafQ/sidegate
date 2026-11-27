@@ -63,9 +63,19 @@ const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]
 const addRow = (out: boolean, count: number, rule: () => void): AddRow =>
   count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule } : { words: "Add rule", disabled: out, onPress: rule }
 
-/** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. */
+/** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. A press that takes its own
+ * control away, as Discard takes its bar, leaves the focus on Add rule, or else the editor's first control that takes it, never on
+ * the body. */
 function usePipelineFocus(container: HTMLElement | null) {
   const focus = useRef<Focus | null>(null)
+  /* The control of the container last focused, null once the focus went elsewhere. */
+  const last = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!container) return
+    const heard = (e: FocusEvent) => { last.current = e.target instanceof HTMLElement && container.contains(e.target) ? e.target : null }
+    document.addEventListener("focusin", heard)
+    return () => document.removeEventListener("focusin", heard)
+  }, [container])
   useLayoutEffect(() => {
     const to = focus.current
     if (to === null || !container) return
@@ -76,6 +86,14 @@ function usePipelineFocus(container: HTMLElement | null) {
     focus.current = null
     card?.scrollIntoView({ block: "nearest" })
     at.focus({ preventScroll: card !== null })
+  })
+  /* After the press's own target, so it takes the focus first. */
+  useLayoutEffect(() => {
+    const gone = last.current
+    if (!container || gone === null || gone.isConnected || document.activeElement !== document.body) return
+    last.current = null
+    const to = [container.querySelector<HTMLElement>("[data-add-rule]"), ...container.querySelectorAll<HTMLElement>(FIELD)].find(usable)
+    to?.focus({ preventScroll: true })
   })
   return (to: Focus) => { focus.current = to }
 }

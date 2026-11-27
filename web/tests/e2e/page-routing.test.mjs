@@ -381,6 +381,24 @@ describe("split routes", () => {
     }
   })
 
+  test("Discard of an Add rule puts the rules back in place and leaves the focus on Add rule, not the body", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      const add = main(page).getByRole("button", { name: "Add rule", exact: true })
+      await add.click()
+      await ruleAt(page, 2).waitFor()
+      await main(page).getByRole("button", { name: "Discard", exact: true }).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.equal(await ruleAt(page, 2).count(), 0, "the added rule is gone")
+      assert.equal(new URL(page.url()).pathname, `${BASE}split-routes/sr-tv`, "Discard stays on the split route")
+      assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), "BODY", "the focus is not dropped to the body")
+      assert.equal(await add.evaluate((el) => el === document.activeElement), true, "Add rule has the focus")
+    } finally {
+      await close()
+    }
+  })
+
   test("a new split route's leave called off goes back to the control last in, never Create, and Discard focuses the page it goes to", async () => {
     seedSplit()
     const { page, close } = await open("rule-lists")

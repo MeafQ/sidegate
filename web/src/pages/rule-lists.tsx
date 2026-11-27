@@ -36,8 +36,9 @@ const ICON = "text-muted-foreground hover:text-foreground"
 const SLOT = "size-7"
 /* On a phone a fact's press is 40px tall, and its line keeps its height. */
 const PHONE_FACT = "max-sm:-my-3 max-sm:min-h-10 max-sm:min-w-10"
-/** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan. */
-const FAILING = "bg-warning/[0.06] hover:bg-warning/[0.10] has-aria-expanded:bg-warning/[0.10] dark:bg-warning/[0.08] dark:hover:bg-warning/[0.12] dark:has-aria-expanded:bg-warning/[0.12]"
+/** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan, from a muted
+ * header under it too. */
+const FAILING = "bg-amber-500/[0.11] hover:bg-amber-500/[0.16] has-aria-expanded:bg-amber-500/[0.16] dark:bg-warning/[0.10] dark:hover:bg-warning/[0.15] dark:has-aria-expanded:bg-warning/[0.15]"
 
 /** A source's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
 function Address({ source }: { source: RuleSourceView }) {
@@ -62,7 +63,7 @@ function Entries({ counts, source }: { counts: Counts; source: RuleSourceView | 
     ...(skipped > 0 ? [{ name: "Skipped", words: `${skipped.toLocaleString("en-US")} (unsupported syntax or comments)` }] : []),
   ]
   return (
-    <Fact lines={lines} className="-my-1.5 ml-auto w-fit flex-col items-end justify-center tabular-nums max-sm:min-h-10 max-sm:min-w-10 sm:flex-row sm:items-center sm:gap-1">
+    <Fact lines={lines} className="-my-1.5 ml-auto w-fit min-w-7 flex-col items-end justify-center tabular-nums max-sm:min-h-10 max-sm:min-w-10 sm:flex-row sm:items-center sm:justify-end sm:gap-1">
       <span>{compact(entries)}</span>
       {skipped > entries && (
         <span className={cn("inline-flex items-center gap-0.5 whitespace-pre", WIDE)}>
@@ -213,8 +214,9 @@ const KIND_WORDS = { bundle: "Bundle", profile: "Profile" } as const
 const summed = (lists: readonly RuleListView[]): Counts =>
   ({ domainCount: lists.reduce((n, l) => n + l.domainCount, 0), ipCount: lists.reduce((n, l) => n + l.ipCount, 0), skipped: lists.reduce((n, l) => n + l.skipped, 0) })
 
-/* Add list and Create split route say their words where the row has room, and are their icon alone where it hasn't. */
-const LEAD = "text-muted-foreground hover:text-foreground font-normal @max-[60rem]/main:w-7 @max-[60rem]/main:px-0"
+/* Add list and Create split route say their words where the row has room, and are their icon alone where it hasn't, in full ink
+ * either way, so neither reads as disabled. */
+const LEAD = "font-normal @max-[60rem]/main:w-7 @max-[60rem]/main:px-0"
 const LEAD_WORDS = "@max-[60rem]/main:sr-only"
 const NO_SPLIT = "No list of this profile has entries to match yet"
 
@@ -232,8 +234,8 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   const remove = () => opener.deleteSource(source.id)
   const canSplit = kind === "profile" && profileLists(source, lists).length > 0
   const lead = kind === "bundle"
-    ? <Button variant="ghost" className={LEAD} title="Add list" onClick={() => opener.addTo(source)}><ListPlusIcon aria-hidden /><span className={LEAD_WORDS}>Add list</span></Button>
-    : <Button variant="ghost" className={LEAD} title={canSplit ? "Create split route" : NO_SPLIT} disabled={!canSplit} onClick={() => opener.split(source.id)}><SplitIcon aria-hidden /><span className={LEAD_WORDS}>Create split route</span></Button>
+    ? <Button variant="outline" className={LEAD} title="Add list" onClick={() => opener.addTo(source)}><ListPlusIcon aria-hidden /><span className={LEAD_WORDS}>Add list</span></Button>
+    : <Button variant="outline" className={LEAD} title={canSplit ? "Create split route" : NO_SPLIT} disabled={!canSplit} onClick={() => opener.split(source.id)}><SplitIcon aria-hidden /><span className={LEAD_WORDS}>Create split route</span></Button>
   /* On a phone a profile's Create split route is a button under its name, one press as it is wider; the menu says why there is none. */
   const leadItem = kind === "bundle"
     ? <DropdownMenuItem onSelect={() => opener.addTo(source)}><ListPlusIcon />Add list</DropdownMenuItem>
@@ -243,8 +245,9 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
     <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
       className={cn("sm:h-11", sourceFailing(source) ? FAILING : "bg-muted/45 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/40 dark:has-aria-expanded:bg-muted/40")}>
       <TableCell className="max-w-0 py-2 pl-1">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          {/* The lead stands on the name's line, so the address under them has the cell's width. */}
+          <span className="flex w-full min-w-0 items-center gap-2">
             <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
               className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent max-sm:-my-1.5 max-sm:min-h-10">
               <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
@@ -253,18 +256,18 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
                 <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
               ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
             </button>
-            <Subtitle className="pl-7"><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
-            <span className={cn("pl-7 text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
-            <UsedByLine lists={lists} view={view} className="pl-7" />
-            {canSplit && (
-              <span className={cn("pt-1 pl-7", NARROW)}>
-                <Button variant="outline" size="sm" className="text-muted-foreground hover:text-foreground font-normal max-sm:min-h-10" onClick={() => opener.split(source.id)}>
-                  <SplitIcon aria-hidden />Create split route
-                </Button>
-              </span>
-            )}
+            <span className={cn("-my-0.5 ml-auto shrink-0", WIDE)}>{lead}</span>
           </span>
-          <span className={cn("shrink-0", WIDE)}>{lead}</span>
+          <Subtitle className="pl-7"><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
+          <span className={cn("pl-7 text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
+          <UsedByLine lists={lists} view={view} className="pl-7" />
+          {canSplit && (
+            <span className={cn("pt-1 pl-7", NARROW)}>
+              <Button variant="outline" size="sm" className="font-normal max-sm:min-h-10" onClick={() => opener.split(source.id)}>
+                <SplitIcon aria-hidden />Create split route
+              </Button>
+            </span>
+          )}
         </span>
       </TableCell>
       <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={summed(lists)} source={source} /></TableCell>
