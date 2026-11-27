@@ -849,6 +849,9 @@ describe("the list's page and the pointer", () => {
         assert.notEqual(hovered, rest, `${theme}: the hovered entry answers`)
         assert.notEqual(hovered, open_, `${theme}: and is not the open page's fill`)
         assert.equal(await here.locator("span.font-medium").count(), 1, `${theme}: the open page's name in medium weight`)
+        const violet = await page.evaluate(() => ["var(--primary)", "color-mix(in oklch, var(--primary) 86%, black)"].map((bg) => { const probe = document.body.appendChild(Object.assign(document.createElement("i"), { style: `background-color: ${bg}` })); const got = getComputedStyle(probe).backgroundColor; probe.remove(); return got }))
+        await nav(page).getByRole("link", { name: /^All servers/ }).hover()
+        assert.ok(!violet.includes(await fill(nav(page).getByRole("link", { name: /^All servers/ }))), `${theme}: a hovered entry takes no primary fill`)
       } finally {
         await close()
       }

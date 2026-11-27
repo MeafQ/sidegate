@@ -302,14 +302,14 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
 function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: (hold: HoldSeconds) => void; all: boolean; onClose: () => void }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex min-w-0 items-center gap-2 px-1.5 py-0.5 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs">
         <Quiet className="shrink-0">Pin for</Quiet>
         <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Pin for" value={String(hold)} className="grid shrink-0 auto-cols-fr grid-flow-col"
           onValueChange={(value) => { const seconds = HOLD_SECONDS.find((s) => String(s) === value); if (seconds) onHold(seconds) }}>
           {/* The arrows choose the length they reach, as a radio group's do. */}
           {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, "px-3 tabular-nums")} onKeyDown={stepHold} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
         </ToggleGroup>
-        <Quiet className="min-w-0 truncate" title={`Pick a server · pins for ${holdWords(hold)}`}>Pick a server · pins for {holdWords(hold)}</Quiet>
+        <Quiet className="min-w-0">Pick a server · pins for {holdWords(hold)}</Quiet>
       </div>
       {all && (
         <div className="-mx-1 mt-1 border-t px-1 pt-1">

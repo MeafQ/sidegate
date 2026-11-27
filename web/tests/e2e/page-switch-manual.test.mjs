@@ -58,6 +58,8 @@ describe("a pin on a group's or a source's server", () => {
       const cut = band(page).locator(".truncate").first()
       assert.equal(await cut.evaluate((el) => el.scrollWidth <= el.clientWidth), true, "the band's server name is whole")
       assert.match(await band(page).innerText(), /^Auto\s*·\s*Netherlands · proxy\s*\d+ ms\s*Pin 24h$/, "the typical ping alone")
+      const hint = menu(page).locator("[data-slot=menu-footer]").getByText("Pick a server · pins for 24h", { exact: true })
+      assert.equal(await hint.evaluate((el) => { const [r, f] = [el.getBoundingClientRect(), el.closest("[data-slot=menu-footer]").getBoundingClientRect()]; return el.scrollWidth <= el.clientWidth && r.height < 2 * parseFloat(getComputedStyle(el).lineHeight) && r.right <= f.right + 0.5 && r.left >= f.left - 0.5 }), true, "the footer's hint is whole, on one line")
       await closeMenu(page)
       prefer("group", AURORA, "l-ams")
       await until(async () => (await pinned(page)).length === 2, "the pin held")

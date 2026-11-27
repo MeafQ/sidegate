@@ -192,7 +192,7 @@
    reads as a press: the muted surface, with the muted words at full strength, 4.5:1 on it. A press that is out (`aria-busy`) keeps
    its ink, the Ink-Stays Rule's, since it is acting, not off. An outline or ghost button keeps the stock half strength, its own ink
    with it, as a control waiting on another's write stands. Unlayered, so it overrides the stock `disabled:opacity-50`. */
-button:is([data-variant="default"], [data-variant="destructive"], [data-variant="secondary"])[data-size]:not([data-slot="toggle-group-item"], [aria-busy="true"]):disabled {
+button:is([data-variant="default"], [data-variant="destructive"], [data-variant="secondary"])[data-size]:not([data-slot="toggle-group-item"], [data-slot="item"], [aria-busy="true"]):disabled {
   opacity: 1;
   color: var(--muted-foreground);
   background-color: color-mix(in oklch, var(--muted) 70%, var(--background));
@@ -201,11 +201,11 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
 }
 /* A press shows while it is held, in both themes: a filled button goes darker and sinks under a faint inner shadow, an outline,
    secondary or ghost button takes a fill plainly stronger than its hover. A control that can't act shows none. */
-:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active {
+:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):active {
   background-color: color-mix(in oklch, var(--primary) 72%, black);
   box-shadow: inset 0 1px 2px oklch(0 0 0 / 25%);
 }
-.dark :is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active {
+.dark :is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):active {
   background-color: color-mix(in oklch, var(--primary) 75%, black);
 }
 :is(button, a):is([data-variant="outline"], [data-variant="ghost"]):not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active,
@@ -225,7 +225,7 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   border-color: color-mix(in oklch, var(--foreground) 30%, transparent);
 }
 /* A filled primary under the pointer goes darker in both themes, never paler, and darker again while pressed (above). */
-:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
+:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
   background-color: color-mix(in oklch, var(--primary) 86%, black);
 }
 /* A chosen choice is a violet tint (CHOSEN), which deepens under the pointer and again while pressed, in both themes, its ink
