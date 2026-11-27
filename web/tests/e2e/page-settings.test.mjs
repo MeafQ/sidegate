@@ -183,6 +183,52 @@ describe("Settings", () => {
     }
   })
 
+  test("17. a Save with nothing to save is the muted ground and the muted words at full strength, in either theme, never the primary at half", async () => {
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("settings", { theme })
+      try {
+        await settingsRead(page)
+        const drawn = await settingsSave(page).evaluate((el) => {
+          const probe = document.createElement("span")
+          probe.style.cssText = "background-color: var(--muted); color: var(--muted-foreground)"
+          document.body.append(probe)
+          const want = getComputedStyle(probe)
+          const got = getComputedStyle(el)
+          const out = { disabled: el.disabled, opacity: got.opacity, ground: got.backgroundColor === want.backgroundColor, ink: got.color === want.color }
+          probe.remove()
+          return out
+        })
+        assert.deepEqual(drawn, { disabled: true, opacity: "1", ground: true, ink: true }, theme)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. on a phone every control of Settings is 40 px tall, an icon button 40 px square, and Check for updates' words tick its box from a 40 px line", async () => {
+    const { page, close } = await open("settings", { width: 360, touch: true })
+    try {
+      await settingsRead(page)
+      const main = page.locator("[data-slot=main]")
+      const size = async (el) => { const box = await el.boundingBox(); return [box.width, box.height] }
+      for (const [what, el] of [["Save", settingsSave(page)], ["30d", retention(page, "30d")], ["the key's field", main.locator("[data-slot=input-group]")]]) {
+        assert.equal((await size(el))[1], 40, what)
+      }
+      for (const [what, el] of [["Open UniFi", main.getByRole("link", { name: "Open UniFi" })], ["WAN", page.getByRole("button", { name: /^WAN / })], ["Theme", page.getByRole("button", { name: "Theme" })]]) {
+        assert.deepEqual(await size(el), [40, 40], what)
+      }
+      const words = main.locator("label", { hasText: "Check for updates" })
+      assert.equal((await size(words))[1], 40)
+      const box = page.getByRole("checkbox", { name: "Check for updates" })
+      const was = await box.isChecked()
+      await words.tap()
+      await until(async () => (await box.isChecked()) !== was, "a tap on the words ticks the box")
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing runs off the side")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Retention sits flush beside Save: each choice as wide as the others and as tall as Save, on its line, its pick in Save's primary", async () => {
     const { page, close } = await open("settings")
     try {
@@ -192,8 +238,15 @@ describe("Settings", () => {
       assert.equal(choices.length, 4)
       assert.ok(choices.every((c) => Math.abs(c.width - choices[0].width) < 0.5), `equal widths: ${choices.map((c) => c.width)}`)
       assert.ok(choices.every((c) => c.height === save.height && c.top === save.top), "as tall as Save, on its line")
-      const ground = (el) => getComputedStyle(el).backgroundColor
-      assert.equal(await retention(page, "30d").evaluate(ground), await settingsSave(page).evaluate(ground), "the pick in Save's primary")
+      /* Read as drawn once the fills' transitions have ended. */
+      const ground = async (el) => {
+        await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+        return getComputedStyle(el).backgroundColor
+      }
+      /* Save takes its primary once there is something to save; the pointer leaves, so neither is hovered. */
+      await retention(page, "7d").click()
+      await page.mouse.move(0, 0)
+      assert.equal(await retention(page, "7d").evaluate(ground), await settingsSave(page).evaluate(ground), "the pick in Save's primary")
     } finally {
       await close()
     }
@@ -325,7 +378,7 @@ describe("Updates", () => {
         const size = await updateButton(page).boundingBox()
         const room = await line(page).boundingBox()
         if (width < 768) {
-          assert.deepEqual([size.height, size.width], [44, room.width], "a line of its own, 44 px tall")
+          assert.deepEqual([size.height, size.width], [40, room.width], "a line of its own, 40 px tall, as every control on a phone")
           const menu = page.getByRole("button", { name: "Menu, update to v0.2.0" })
           const [disc, dot] = await menu.evaluate((b) => ["svg[role=img]", "span.size-1\\.5"].map((q) => b.querySelector(q).getBoundingClientRect().toJSON()))
           assert.ok(dot.bottom <= disc.top || dot.left >= disc.right, `the dot and the mark don't meet: ${JSON.stringify([dot, disc])}`)

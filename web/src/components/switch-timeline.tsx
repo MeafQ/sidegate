@@ -33,13 +33,17 @@ const RESULT: Record<Verdict, { rating: ServerRating; words: string }> = {
 /** What names a server: the server list, the sources, and the list's read. */
 type Names = { servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; list: Read<unknown> }
 
+/** A side of a move. A server's name keeps its room and its source's name after it gives way first, so a narrow line cuts
+ * "· Acme" before "Netherlands". */
 function SelectionWords({ selection, names }: { selection: Selection; names: Names }) {
   if (selection.kind === "down") return <Quiet>{downWords(selection.reason)}</Quiet>
   if (selection.kind === "direct") return <span>Direct</span>
   if (selection.kind === "block") return <span>Block</span>
+  const source = names.sources.find((s) => s.id === names.servers.get(selection.server)?.source)
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2">
-      <ServerName id={selection.server} {...names} />
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <span className="inline-flex max-w-full min-w-0 shrink-0"><ServerName id={selection.server} {...names} withProvider={false} /></span>
+      {source && <span className="text-muted-foreground min-w-0 truncate">· {source.name}</span>}
     </span>
   )
 }
@@ -89,12 +93,16 @@ function Result({ signal, hidden }: { signal: Signal; hidden: readonly Optional[
   return <Fact lines={lines} label={words} className="-my-1.5 justify-center">{drawn}</Fact>
 }
 
-/** When an event happened, "5m ago", whose card says the exact time, for the keys and a tap as for a pointer. It stands over a
- * row's own press, and keeps the row's line height. */
+/** When an event happened, "5m ago", dotted under as words with more to them, whose card says the exact time, for the keys and a
+ * tap as for a pointer. Its card opens with its focus, and Enter or Space opens it too and never shuts it, so a key's press always
+ * shows the time. It stands over a row's own press, and keeps the row's line height, 40px tall to a finger on a phone. */
 function When({ at }: { at: string }) {
   const said = ago(at)
+  const [open, setOpen] = useState(false)
   return (
-    <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} className="text-muted-foreground relative -my-1 min-h-0 shrink-0 justify-center py-1 tabular-nums">
+    <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
+      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums underline decoration-muted-foreground/45 decoration-dotted underline-offset-4 max-sm:-my-1.5 max-sm:min-h-10">
       {said}
     </Fact>
   )
@@ -158,7 +166,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
         {/* The trigger holds only the reason; its ::after stretches over the row so a click anywhere opens it, and the
             time sits above that layer, so a press on it opens its own card. */}
-        <div className={cn("relative flex w-full min-w-0 items-start gap-3 rounded-md px-3 py-2", opens && "hover:bg-muted/50 has-[[data-slot=row-press]:focus-visible]:ring-ring/50 has-[[data-slot=row-press]:focus-visible]:ring-2")}>
+        <div className={cn("relative flex w-full min-w-0 items-start gap-3 rounded-md px-3 py-2 max-sm:min-h-10", opens && "hover:bg-muted/50 has-[[data-slot=row-press]:focus-visible]:ring-ring/50 has-[[data-slot=row-press]:focus-visible]:ring-2")}>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-x-2">
               {opens ? (

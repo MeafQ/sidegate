@@ -672,7 +672,7 @@ describe("the board", () => {
       const pencil = box.getByRole("button", { name: "Rename EU" })
       for (const [typed, out] of [["home", () => name.press("Escape")], [" OFFICE ", () => cancel.click()]]) {
         await pencil.click()
-        assert.equal(await cancel.count(), 0, "no × on a name that can be saved")
+        assert.equal(await cancel.count(), 1, "the × stands beside every name being typed, for a hand with no Esc")
         await name.fill(typed)
         assert.equal(await error.innerText(), "Name taken", typed)
         assert.equal(await name.getAttribute("aria-invalid"), "true", `${typed}: ringed`)
@@ -693,6 +693,44 @@ describe("the board", () => {
       await tile(page, "eu").waitFor()
     } finally {
       await close()
+    }
+  })
+
+  test("17. an empty name keeps the tile's field open with A name is required. under it; Esc, Enter and the field's ✓ and × each give the focus back to Rename", async () => {
+    for (const width of [1280, 360]) {
+      daemon.reset()
+      const { page, close } = await open("", { width, touch: width < 640 })
+      try {
+        const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"))
+        const named = (name) => tile(page, name)
+        const field = (name) => named(name).getByRole("textbox", { name: `Name of ${name}` })
+        await named("EU").getByRole("button", { name: "Rename EU" }).click()
+        await field("EU").fill("  ")
+        await field("EU").press("Enter")
+        await page.mouse.click(5, 300)
+        assert.equal(await named("EU").getByRole("alert").innerText(), "A name is required.", `${width} px`)
+        assert.equal(await field("EU").inputValue(), "  ", `${width} px: Enter and leaving keep it open`)
+        const sizes = await named("EU").evaluate((t) => ["Save name", "Cancel"].map((n) => t.querySelector(`button[aria-label="${n}"]`).getBoundingClientRect().height))
+        assert.deepEqual(sizes, width < 640 ? [40, 40] : [24, 24], `${width} px: its ✓ and ×`)
+        await field("EU").press("Escape")
+        await until(async () => (await focused()) === "Rename EU", `${width} px: Esc gives the focus back`)
+        await page.keyboard.press("Enter")
+        await field("EU").fill("Europe")
+        await field("EU").press("Enter")
+        await named("Europe").waitFor()
+        await until(async () => (await focused()) === "Rename Europe", `${width} px: Enter gives the focus back`)
+        await page.keyboard.press("Enter")
+        await field("Europe").fill("EU")
+        await named("Europe").getByRole("button", { name: "Save name" }).click()
+        await named("EU").waitFor()
+        await until(async () => (await focused()) === "Rename EU", `${width} px: the ✓ saves and gives the focus back`)
+        await page.keyboard.press("Enter")
+        await named("EU").getByRole("button", { name: "Cancel", exact: true }).click()
+        await until(async () => (await focused()) === "Rename EU", `${width} px: the × gives the focus back`)
+        assert.equal(requests("PUT", "api/slots/eu").length, 2, "Europe, then EU")
+      } finally {
+        await close()
+      }
     }
   })
 
@@ -1259,9 +1297,9 @@ describe("the board", () => {
       await lineIs(box, "(Checking servers…)")
       assert.doesNotMatch(await box.locator("[data-slot=slot-line]").innerHTML(), /text-(warning|destructive)/, "nothing is wrong yet")
       const colour = await dot(box, "Checking").getAttribute("class")
-      assert.match(colour, /bg-muted-foreground\/40/)
+      assert.match(colour, /border-muted-foreground\/40/, "a faint ring, not a dot, so it reads apart from green by its shape")
       assert.match(colour, /animate-pulse/, "it is under way")
-      assert.doesNotMatch(colour, /bg-(warning|destructive|success)/)
+      assert.doesNotMatch(colour, /bg-/, "unfilled")
       assert.doesNotMatch(await box.innerText(), /No available server|Failed/)
     } finally {
       await close()

@@ -41,13 +41,15 @@ function UnifiHeading({ view }: { view: View | undefined }) {
   const trouble = standing?.kind === "trouble" ? UNIFI_TROUBLES[standing.trouble] : null
   const lastWorked = standing?.kind === "trouble" ? standing.lastWorked : null
   return (
-    <div className="flex h-6 items-center gap-2">
+    <div className="flex min-h-6 items-center gap-2">
       <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
       <CardTitle>UniFi</CardTitle>
       {trouble && (lastWorked
         ? <Fact lines={[{ name: "Last worked", words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
-      <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground ml-auto shrink-0" aria-label="Open UniFi" title="Open in UniFi"><ExternalLinkIcon className="size-3.5" aria-hidden /></a>
+      <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
+        <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi" title="Open in UniFi"><ExternalLinkIcon aria-hidden /></a>
+      </Button>
     </div>
   )
 }
@@ -216,13 +218,14 @@ function CheckForUpdatesBox() {
   const stored = settings.state === "read" ? settings.data.checkForUpdates : null
   const on = write.sent?.checkForUpdates ?? stored ?? false
   return (
-    <Field orientation="horizontal" className="gap-2">
+    <Field orientation="horizontal" className="gap-2 max-sm:min-h-10">
       {settings.state === "failed"
         ? <FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" />
         : <Checkbox id={CHECK_FIELD} checked={on} disabled={stored === null} aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined}
             data-control={actions.checkForUpdates.control} className={cn(busy && write.slow && "opacity-50")}
             onCheckedChange={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }} />}
-      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>
+      {/* The label ticks the box too, so on a phone it is the line's full 40px. */}
+      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal max-sm:min-h-10 max-sm:flex-1 max-sm:items-center">Check for updates</FieldLabel>
     </Field>
   )
 }

@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
-import { PencilIcon, XIcon } from "lucide-react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -41,6 +41,24 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
   )
 }
 
+/** What a name field says of an empty name where nothing stands in for one. */
+export const NAME_REQUIRED = "A name is required."
+
+/** The ✓ and × beside a name's field, or the × alone without `onSave`. A press on either keeps the focus in the field, so its blur
+ * doesn't finish first. A ✓ that can't save, its name refused, says so and leaves the field open. On a phone each is 40px to a
+ * finger and takes only the field's 24px of the line, so the line keeps its height. */
+export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean; onSave?: () => void; onCancel: () => void }) {
+  const keep = (e: { preventDefault: () => void }) => e.preventDefault()
+  return (
+    <>
+      {onSave && <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground shrink-0 max-sm:-my-2 aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
+        aria-label="Save name" title="Save" aria-disabled={refused || undefined} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>}
+      <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0 max-sm:-my-2" aria-label="Cancel" title="Cancel"
+        onPointerDown={keep} onClick={onCancel}><XIcon className="size-3.5" /></Button>
+    </>
+  )
+}
+
 /** A name edited in place: shown, or being named with the text typed over what it began as. */
 type Naming = { readonly kind: "showing" } | { readonly kind: "naming"; readonly text: string; readonly from: string }
 const SHOWING: Naming = { kind: "showing" }
@@ -71,9 +89,12 @@ export function useNaming(open: string | null) {
  * a click on it renames. While the rename is out (`pending`) the name shows what was sent and the spinner stands in the
  * pencil's place. While another write of its control is out (`waits`) the pencil takes no press and doesn't spin. A name the
  * page refuses (`refuse`) keeps the field open, ringed, with the reason under it: Enter and leaving the field don't take it, and
- * the × beside it, as Esc does, puts the old name back. `onDraft` hears the text as it is typed, from the pencil's press on, and null
- * once the field closes, after `onFinish`. Closed from its keys or its ×, the field gives the focus back to the name's pencil, which
- * stays a stop while its rename is out, so the keys stay where they were. */
+ * Cancel, as Esc does, puts the old name back. An empty name is refused so too, unless a `placeholder` says what an empty one
+ * stands for. Beside the field its ✓ saves as Enter does and its × cancels, for a hand with no keys; a new item's name
+ * (`startNaming`) has its page's own Save and Cancel, so its field has only the refused name's ×. `onDraft` hears the text as
+ * it is typed, from the pencil's press on, and null once the field closes, after `onFinish`. Closed from its keys or its buttons,
+ * the field gives the focus back to the name's pencil, which stays a stop while its rename is out, so the keys stay where they
+ * were. */
 export function NameEdit({ shown, start, placeholder, refuse, pending = false, waits = false, startNaming = false, lines, onFinish, onDraft }: {
   shown: string; start: string; placeholder?: string; refuse?: (text: string) => string | null; pending?: boolean; waits?: boolean; startNaming?: boolean; lines?: number
   onFinish: (name: string | null) => void
@@ -92,7 +113,9 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
     else if (refocus.current) pencil.current?.focus()
     refocus.current = false
   }, [open])
-  const refused = naming.kind === "naming" ? refuse?.(naming.text) ?? null : null
+  const errorId = useId()
+  const refused = naming.kind !== "naming" ? null
+    : placeholder === undefined && naming.text.trim() === "" ? NAME_REQUIRED : refuse?.(naming.text) ?? null
   const finish = (keep: boolean, back = false) => {
     if (keep && refused !== null) return
     /* Set only, since the blur that follows the field's close finishes again. */
@@ -121,20 +144,17 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   return (
     <span className="flex min-w-0 flex-col gap-1">
       <span className="flex min-w-0 items-center gap-1">
-        <Input ref={field} aria-label={`Name of ${shown}`} className="h-6 w-48 px-1.5 text-sm font-semibold" value={naming.text} placeholder={placeholder}
-          aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? "name-refused" : undefined}
+        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold" value={naming.text} placeholder={placeholder}
+          aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }} onBlur={() => finish(true)}
           onKeyDown={(e) => {
             /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
             if (e.key === "Enter") { e.preventDefault(); finish(true, true) }
             if (e.key === "Escape") finish(false, true)
           }} />
-        {refused !== null && (
-          <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
-            onPointerDown={(e) => e.preventDefault()} onClick={() => finish(false, true)}><XIcon /></Button>
-        )}
+        {(!startNaming || refused !== null) && <RenameButtons refused={refused !== null} onSave={startNaming ? undefined : () => finish(true, true)} onCancel={() => finish(false, true)} />}
       </span>
-      {refused !== null && <FieldError id="name-refused">{refused}</FieldError>}
+      {refused !== null && <FieldError id={errorId}>{refused}</FieldError>}
     </span>
   )
 }

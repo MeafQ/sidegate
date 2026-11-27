@@ -246,8 +246,22 @@ const deletingOf = (remove: Pick<Shown<void, unknown, ItemWay>, "phase" | "way" 
   return failed ? { kind: "failed", failed } : { kind: "reading" }
 }
 
+/** Where the focus goes as the dialog closes: back to what had it as the dialog opened, or, once that went with what was deleted, to
+ * the page's heading, so the keys stay on the page. */
+function giveFocusBack(opener: HTMLElement | null) {
+  if (opener?.isConnected) {
+    opener.focus()
+    return
+  }
+  const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+  if (!heading) return
+  if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1
+  heading.focus({ preventScroll: true })
+}
+
 /** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
- * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved. */
+ * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved. It is
+ * opened by a press elsewhere, with no trigger of its own, so it keeps what had the focus then and gives the focus back to it. */
 export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   doomed: Doomed
   view: View
@@ -282,9 +296,11 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const keys = new Set(blockers.map(keyOf))
   if (!saved && [...fixing].some((key) => !keys.has(key))) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Set(was).add(keyOf(b)))
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
-      <AlertDialogContent className={cn(blocked && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}>
+      <AlertDialogContent className={cn(blocked && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
+        onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(opener) }}>
         <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
         </AlertDialogHeader>

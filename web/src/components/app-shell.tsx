@@ -29,8 +29,8 @@ const WAN_STATES = {
 /** What the page shows while it has lost the daemon: kept in place, at half strength. */
 const STALE = "opacity-50"
 
-/** A top bar mark: an icon with no words, whose card, the page's Card, says them. */
-const TOP_MARK = "items-center justify-center [&_svg]:size-4"
+/** A top bar mark: an icon with no words, whose card, the page's Card, says them. It is a 28px square, 40px on a phone. */
+const TOP_MARK = "min-w-7 items-center justify-center max-sm:min-h-10 max-sm:min-w-10 [&_svg]:size-4"
 
 export function WanStatus({ wan, stale = false }: { wan: keyof typeof WAN_STATES; stale?: boolean }) {
   const { words, icon } = WAN_STATES[wan]
@@ -165,7 +165,7 @@ export function AppShell() {
             {worst && <RatingMark rating={worst} className="absolute top-1 right-1 size-1.5" />}
           </Button>
           <h1 className="truncate text-base font-semibold">{title}</h1>
-          <span className="ml-auto flex items-center gap-3">
+          <span className="ml-auto flex items-center gap-3 max-sm:gap-1">
             <ConnectionMark connection={connection} />
             {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}

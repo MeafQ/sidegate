@@ -48,7 +48,8 @@
 
 /* shadcn/ui v4 violet over the neutral base, at the stock radius. Dark's primary is violet-600, whose white text passes AA at rest
    and at /80, and which stands 3:1 off the page as a border. The rings stay deeper (light) and paler (dark) than stock, so even at
-   /50 a ring stands 3:1 off what it rings. */
+   /50 a ring stands 3:1 off what it rings. Light's muted text is darker than stock, so it reads 4.5:1 on the sidebar's hover and
+   active fills too. */
 :root {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -61,7 +62,7 @@
     --secondary: oklch(0.967 0.001 286.375);
     --secondary-foreground: oklch(0.21 0.006 285.885);
     --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
+    --muted-foreground: oklch(0.49 0 0);
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
@@ -166,5 +167,31 @@
 @media (prefers-reduced-motion: reduce) {
   [data-slot="skeleton"], [data-slot="spinner"] {
     animation: none;
+  }
+}
+/* A filled button (primary, destructive, secondary) that can't act is plainly off, never its colour at half strength, which still
+   reads as a press: the muted surface, with the muted words at full strength, 4.5:1 on it. A press that is out (`aria-busy`) keeps
+   its ink, the Ink-Stays Rule's, since it is acting, not off. An outline or ghost button keeps the stock half strength, its own ink
+   with it, as a control waiting on another's write stands. Unlayered, so it overrides the stock `disabled:opacity-50`. */
+button:is([data-variant="default"], [data-variant="destructive"], [data-variant="secondary"])[data-size]:not([data-slot="toggle-group-item"], [aria-busy="true"]):disabled {
+  opacity: 1;
+  color: var(--muted-foreground);
+  background-color: var(--muted);
+  border-color: var(--border);
+}
+/* On a phone every standard control is 40px tall, and an icon button 40px square, so a thumb finds it: buttons of the default, sm
+   and lg sizes and their icon sizes, fields, selects and segmented controls. The xs sizes stay compact: they stand inside a field
+   or a line of text, and so does a control that sets its own phone size (an `sm:` size class, as a rule's ↑ ↓ are 36px) and a
+   heading's name field (`data-inline`), which keeps the heading's height so a tap that closes it lands where it was aimed. A button
+   is matched by the variant and size it always carries, since a trigger that wraps one renames its slot. */
+@media (max-width: 639px) {
+  :is(button, a)[data-variant][data-size]:not([data-variant="link"], [data-size="xs"], [data-size="icon-xs"], [class*="sm:size-"], [class*="sm:h-"]),
+  [data-slot="input"]:not([data-inline]),
+  [data-slot="input-group"],
+  [data-slot="select-trigger"] {
+    min-height: 2.5rem;
+  }
+  :is(button, a)[data-variant][data-size^="icon"]:not([data-size="icon-xs"], [class*="sm:size-"]) {
+    min-width: 2.5rem;
   }
 }

@@ -1,10 +1,10 @@
 // The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { source } from "./fake-daemon.mjs"
+import { groupView, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
-  refreshButton, requests, rowOf, seedTroubled, tile, toast, toneOf, until, weekButton,
+  refreshButton, requests, rowOf, rule, seedTroubled, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
@@ -705,6 +705,43 @@ describe("Events", () => {
       await close()
     }
   })
+
+  test("17. an event's time is dotted under, and a press, a tap, or the keys' Enter or Space opens its card with the exact time, never the row's signals", async () => {
+    daemon.set({ switches: [event("s2", "failureMove", [probe])] })
+    for (const [engine, width] of [["chromium", 1280], ["chromium", 360], ["webkit", 1280], ["webkit", 360]]) {
+      const touch = width < 640
+      const { page, close } = await open("events", { width, touch, engine })
+      try {
+        const row = page.locator("li").filter({ hasText: "Server failed" })
+        const when = row.getByRole("button", { name: /^2h ago, / })
+        await when.waitFor()
+        const at = `${engine} ${width} px`
+        assert.match(await when.evaluate((el) => getComputedStyle(el).textDecorationStyle), /dotted/, `${at}: dotted under at rest`)
+        if (touch) assert.equal((await when.boundingBox()).height, 40, `${at}: 40 px to a finger`)
+        const shows = async (how) => {
+          await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
+          assert.equal(await row.getByRole("table").count(), 0, `${at}: ${how} opens its card, not the row`)
+        }
+        const clock = (await when.getAttribute("aria-label")).split(", ")[1]
+        if (touch) await when.tap(); else await when.click()
+        await shows(touch ? "a tap" : "a click")
+        for (const key of ["Enter", " "]) {
+          await page.keyboard.press("Escape")
+          await until(async () => (await card(page).count()) === 0, `${at}: Esc closes it`)
+          await row.getByRole("button", { name: "Server failed" }).focus()
+          /* WebKit tabs to no button, so its focus is given. */
+          if (engine === "webkit") await when.focus(); else await page.keyboard.press("Tab")
+          await page.keyboard.press(key)
+          await shows(`Tab then ${JSON.stringify(key)}`)
+          await page.keyboard.press(key)
+          await page.waitForTimeout(150)
+          await shows(`a second ${JSON.stringify(key)}`)
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
 })
 
 describe("the Ink-Stays Rule on the write path's controls", () => {
@@ -842,6 +879,34 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
       assert.deepEqual([await inkOf(servers), await inkOf(label)], [typed, labelInk], "the refused text and its label keep their ink")
     } finally {
       await settings.close()
+    }
+  })
+})
+
+describe("Delete's dialog and the focus", () => {
+  /** What has the focus, by its tag and its name. */
+  const focused = (page) => page.evaluate(() => { const el = document.activeElement; return `${el?.tagName} ${el?.getAttribute("aria-label") ?? el?.textContent?.trim()}` })
+
+  test("17. Esc, Cancel and a Delete that lands each leave the focus on the page: back on what opened the dialog, or on the heading once that went with what was deleted", async () => {
+    daemon.set({ groups: new Map([["all-aurora", daemon.group("all-aurora")], ["paris", groupView("paris", 1, { name: "Paris", members: rule(["aurora"], ["FR"]) })]]) })
+    const { page, close } = await open("groups/paris")
+    try {
+      const opener = page.getByRole("button", { name: "Delete Paris" })
+      const dialog = page.getByRole("alertdialog", { name: "Delete Paris?" })
+      for (const [how, end] of [["Esc", () => page.keyboard.press("Escape")], ["Cancel", () => dialog.getByRole("button", { name: "Cancel" }).click()]]) {
+        await opener.focus()
+        await page.keyboard.press("Enter")
+        await dialog.waitFor()
+        await end()
+        await dialog.waitFor({ state: "detached" })
+        await until(async () => (await focused(page)) === "BUTTON Delete Paris", `${how} gives the focus back to Delete: ${await focused(page)}`)
+      }
+      await opener.click()
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+      await page.waitForURL((url) => !url.pathname.endsWith("/groups/paris"))
+      await until(async () => /^H1 /.test(await focused(page)), `the deleted group's page is gone, so the focus is on the heading: ${await focused(page)}`)
+    } finally {
+      await close()
     }
   })
 })

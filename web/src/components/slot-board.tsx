@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon, XIcon } from "lucide-react"
+import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
 import { OpenMenus } from "@/components/switch-menu"
-import { useNaming } from "@/components/name-edit"
+import { NAME_REQUIRED, RenameButtons, useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UnifiCard } from "@/components/app-shell"
@@ -26,7 +26,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, sameExit, slotDefaultExit, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -38,7 +38,8 @@ const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing"])
 
 /** A slot's name being edited, or shown. The pencil starts it, and so does a taken name's Rename. A name another VPN Client has is
  * refused as it is typed, and one the daemon refuses opens the field again on what was sent, with its reason until the next edit.
- * A refused name keeps the field open, and so does a write of the slot that is out: Enter and leaving the field don't take it. */
+ * A refused name keeps the field open, and so does an empty one or a write of the slot that is out: Enter and leaving the field
+ * don't take it. `finish` says whether the field closed. */
 function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotWrite>) {
   const { naming, type, start, finish } = useNaming(null)
   const [sent, setSent] = useState("")
@@ -54,7 +55,7 @@ function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotW
     return () => { free.current = false }
   }, [showing])
   const text = naming.kind === "naming" ? naming.text : refused !== null ? sent : null
-  const error = text === null ? null : isNameTaken(text, view, slot.id) ? NAME_TAKEN : refused && refusalWords(refused)
+  const error = text === null ? null : text.trim() === "" ? NAME_REQUIRED : isNameTaken(text, view, slot.id) ? NAME_TAKEN : refused && refusalWords(refused)
   const answer = () => setAnswered(write.refusal)
   return {
     text, error, refused,
@@ -64,31 +65,48 @@ function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotW
       else type(typed)
     },
     start: () => { answer(); start(slot.name) },
-    finish: (keep: boolean) => {
-      if (keep && (error !== null || write.out !== null)) return
+    finish: (keep: boolean): boolean => {
+      if (keep && (error !== null || write.out !== null)) return false
       answer()
       const typed = finish(keep)?.trim()
-      if (!typed || typed === slot.name) return
-      setSent(typed)
-      write.rename(typed, () => free.current)
+      if (typed && typed !== slot.name) {
+        setSent(typed)
+        write.rename(typed, () => free.current)
+      }
+      return true
     },
   }
 }
 
-/** The pencil renames. Enter or leaving saves, Esc doesn't. While a rename is out the name shows what was sent, and the
- * pencil's place holds the spinner. While any write of the slot is out the pencil takes no press, so nothing is typed that its
- * one control would drop. A refused name is ringed, its reason in the tile's `errorId`, and the × beside it, as Esc does, puts the
- * old name back. */
+/** A tile header's icon button: Rename, Delete and Open in UniFi alike, in one size and ink. On a wider screen it takes only the
+ * header's 24px; on a phone the header is its 40px, as tall as the name's field, so opening or closing the field moves nothing. */
+const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 sm:-my-0.5"
+
+/** The pencil renames. Enter, the ✓ or leaving saves, Esc or the × doesn't. While a rename is out the name shows what was sent,
+ * and the pencil's place holds the spinner. While any write of the slot is out the pencil takes no press, so nothing is typed that
+ * its one control would drop, but it stays a stop. A refused or empty name is ringed, its reason in the tile's `errorId`. Closed
+ * from its keys or its buttons, the field gives the focus back to the pencil, so the keys stay where they were. */
 function SlotName({ slot, name, out, rename: { text, error, refused, type, start, finish }, errorId }: { slot: SlotView; name: string; out: SlotOut; rename: ReturnType<typeof useRename>; errorId: string }) {
   const renaming = out === "name"
   const field = useRef<HTMLInputElement>(null)
+  const pencil = useRef<HTMLButtonElement>(null)
+  /* The field closed from its keys or its buttons, not by the focus leaving it, so the focus goes back to the pencil. */
+  const refocus = useRef(false)
+  const naming = text !== null
+  useEffect(() => {
+    if (!naming && refocus.current) pencil.current?.focus()
+    refocus.current = false
+  }, [naming])
+  const close = (keep: boolean) => { if (finish(keep)) refocus.current = true }
   /* A refusal comes when it comes, so its field takes the keys only from nothing. */
   useLayoutEffect(() => { if (refused !== null && document.activeElement === document.body) field.current?.focus() }, [refused])
   if (text === null) {
+    const held = out !== null
     return (
       <>
         <span className="min-w-0 truncate font-medium">{name}</span>
-        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label={`Rename ${slot.name}`} title="Rename" disabled={out !== null} aria-busy={renaming || undefined} onClick={start}>
+        <Button ref={pencil} size="icon" variant="ghost" className={cn(TILE_ICON, "aria-disabled:hover:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent")} aria-label={`Rename ${slot.name}`} title="Rename"
+          aria-disabled={held || undefined} aria-busy={renaming || undefined} onClick={() => { if (!held) start() }}>
           {renaming ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>
       </>
@@ -98,13 +116,24 @@ function SlotName({ slot, name, out, rename: { text, error, refused, type, start
     <span className="flex min-w-0 flex-1 items-center gap-1">
       <Input ref={field} autoFocus={refused === null} aria-label={`Name of ${slot.name}`} className="h-6 min-w-0 flex-1 px-1.5 font-medium" value={text} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined}
         onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)} onBlur={() => finish(true)}
-        onKeyDown={(e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false) }} />
-      {error !== null && (
-        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
-          onPointerDown={(e) => e.preventDefault()} onClick={() => finish(false)}><XIcon /></Button>
-      )}
+        onKeyDown={(e) => {
+          /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
+          if (e.key === "Enter") { e.preventDefault(); close(true) }
+          if (e.key === "Escape") close(false)
+        }} />
+      <RenameButtons refused={error !== null} onSave={() => close(true)} onCancel={() => close(false)} />
     </span>
   )
+}
+
+/** A tile's dot. A slot on a server is a dot in its rating's colour, and one that failed a red dot; a slot in any of its grey
+ * states, Direct, Block, checking or with no VPN Client, is a ring, so it reads apart from green by its shape as well as its
+ * colour, faint while it waits for its first check or its VPN Client. Its words are its label. */
+function TileDot({ slot, servers }: { slot: SlotView; servers: Map<ServerView["id"], ServerView> }) {
+  const { fill, words, pulse } = slotDot(slot, servers)
+  if (fill.kind === "rated" || (fill.kind === "status" && (fill.status === "serving" || fill.status === "failed"))) return <SlotDot slot={slot} servers={servers} />
+  const quiet = fill.kind === "noClient" || fill.status === "checking"
+  return <span role="img" aria-label={words} title={words} className={cn("size-2 shrink-0 rounded-full border-[1.5px]", quiet ? "border-muted-foreground/40" : "border-muted-foreground", pulse && "motion-safe:animate-pulse")} />
 }
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
@@ -250,7 +279,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   return (
     <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
       <AlertDialogTrigger asChild>
-        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" aria-label={`Delete ${slot.name}`} title="Delete" disabled={out !== null || held}><Trash2Icon className="size-3.5" /></Button>
+        <Button size="icon" variant="ghost" className={TILE_ICON} aria-label={`Delete ${slot.name}`} title="Delete" disabled={out !== null || held}><Trash2Icon /></Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader className="place-items-start text-left">
@@ -267,9 +296,6 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
     </AlertDialog>
   )
 }
-
-/** A control's tap area on a phone, past its own edges: the icons of a tile's header. */
-const ICON_TARGET = "relative after:absolute max-sm:after:-inset-y-1.5 max-sm:after:-inset-x-1"
 
 /** What a rule's traffic does now, after its Exit in the hover card: its server's ping, or what stands in its way. */
 function RuleNow({ route, servers }: { route: Route; servers: Map<ServerView["id"], ServerView> }) {
@@ -394,6 +420,15 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   )
 }
 
+/** A tile's link to UniFi's VPN Clients, as its other header buttons are drawn. */
+function OpenInUnifi({ name }: { name: string }) {
+  return (
+    <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
+      <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label={`Open ${name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon aria-hidden /></a>
+    </Button>
+  )
+}
+
 /** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
@@ -403,13 +438,13 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   const split = slot.exit.kind === "split"
   return (
     <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
-      <div className="flex h-6 items-center gap-2">
-        <SlotDot slot={slot} servers={servers} />
+      <div className="flex min-h-6 items-center gap-2">
+        <TileDot slot={slot} servers={servers} />
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         {rename.text === null && (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-2">
             <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
-            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" className={cn("text-muted-foreground hover:text-foreground inline-flex size-5 items-center justify-center rounded-sm", ICON_TARGET)} aria-label={`Open ${slot.name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon className="size-3.5" aria-hidden /></a>
+            <OpenInUnifi name={slot.name} />
           </span>
         )}
       </div>
@@ -434,10 +469,10 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
     <Card size="sm" className="min-h-28 min-w-0 gap-2 border border-dashed p-3 ring-0" role="group" aria-label={name}>
-      <div className="flex h-6 items-center gap-2">
-        <span className="bg-muted-foreground/40 size-2 shrink-0 rounded-full" aria-hidden />
+      <div className="flex min-h-6 items-center gap-2">
+        <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>
-        <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground ml-auto shrink-0" aria-label={`Open ${name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon className="size-3.5" aria-hidden /></a>
+        <span className="ml-auto flex shrink-0"><OpenInUnifi name={name} /></span>
       </div>
       {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>Managed in UniFi</Quiet>}
     </Card>
