@@ -237,7 +237,7 @@ const isOffline = (server: ServerView) => rate(server).rating === "bad"
 
 /** The server's name, which opens its details as a press anywhere on the row does. At rest a faint rule under it says it opens
  * something; the rule goes to the ink under the pointer anywhere on the row, and the name itself under the pointer takes the
- * primary colour, so a press on it reads apart from one on the row. Its words cut inside it, clear of the rule. A row that is
+ * accent ground every ghost control has, so a press on it reads apart from one on the row. Its words cut inside it, clear of the rule. A row that is
  * offline says so beside it. */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
@@ -253,7 +253,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className="focus-visible:ring-ring decoration-muted-foreground/40 group-hover/row:text-foreground group-hover/row:decoration-foreground/80 hover:text-primary hover:decoration-primary min-w-16 rounded-sm text-left underline underline-offset-2 transition-colors outline-none focus-visible:ring-2">
+          className="focus-visible:ring-ring decoration-muted-foreground/40 group-hover/row:text-foreground group-hover/row:decoration-foreground/80 hover:bg-accent hover:text-foreground hover:decoration-foreground -mx-1 min-w-16 rounded-sm px-1 text-left underline underline-offset-2 transition-colors outline-none focus-visible:ring-2">
           <span className="block truncate pb-0.5"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
@@ -283,26 +283,31 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
   return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingPair(health)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span>{words}</span></Fact>
 }
 
+/** A compact column's width: its icon's on a phone, its button's from 640px, when the button shows. */
+const COMPACT = "w-7 sm:w-9"
+
 export const COLUMNS: Column[] = [
-  /* A compact header's button, or its icon on a phone, fills its 28px cell, its centre within 2px of the cells' marks. */
-  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: "w-7", head: "px-0",
+  /* A compact header's icon fills its 28px cell on a phone; from 640px its button, the icon and the chevron every filter header
+   * has, fills a 36px one. */
+  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: COMPACT, head: "px-0",
     cell: "overflow-visible pl-2 pr-1", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
-  { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: "w-7", head: "px-0", cell: "pl-2 pr-1",
+  { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: COMPACT, head: "px-0", cell: "pl-2 pr-1",
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7", head: "px-0", cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: COMPACT, head: "px-0", cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-40 @min-[70rem]/main:w-44",
+  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-32",
     cell: "text-muted-foreground", render: (s, r) => draw(SOURCE, s.source, r) },
-  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-36",
+  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-32",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
-  { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-28 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
+  { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
-  /* Narrow, Stability is 64px so Name keeps 142px at 360px. */
-  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-24 @max-[51.5rem]/main:w-16", head: "text-right",
+  /* Narrow, Stability is 64px so Name keeps 142px at 360px. The columns after Name keep to what they draw, so at 1280px a config's
+   * EDGE-STANDBY name is whole. */
+  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-20 @max-[51.5rem]/main:w-16", head: "text-right",
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
-  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-36 @min-[66rem]/main:w-44", head: "pl-4", cell: "pl-4",
+  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
     render: (_, r) => <InUseCell carries={r.uses} /> },
   { key: "test", label: "Test", hide: "@max-[29.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]

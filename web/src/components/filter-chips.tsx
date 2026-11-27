@@ -68,6 +68,10 @@ export function clearFields(fields: FieldValue[]) {
   }
 }
 
+/** On a phone, a filter's tabs, toggles and chips are 40px tall to tap, and so are its options' rows. */
+const PHONE_TAP = "max-sm:h-10"
+const PHONE_ROWS = "max-sm:[&_[cmdk-item]]:min-h-10"
+
 /** A set's tick list under "is any of / is none of", and its presets where it has them. */
 function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) {
   const { label } = field
@@ -81,21 +85,21 @@ function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) 
     <div className="flex flex-col gap-2">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={field.value.not ? "none" : "any"}
         onValueChange={(v) => { if (v) field.onChange({ ...field.value, not: v === "none" }) }}>
-        <ToggleGroupItem className={CHOSEN} value="any">is any of</ToggleGroupItem>
-        <ToggleGroupItem className={CHOSEN} value="none">is none of</ToggleGroupItem>
+        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="any">is any of</ToggleGroupItem>
+        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="none">is none of</ToggleGroupItem>
       </ToggleGroup>
       {visiblePresets.length > 0 && (
-        <div role="group" aria-label="Regions" className="flex flex-wrap gap-1">
+        <div role="group" aria-label="Regions" className="flex flex-wrap gap-1 max-sm:gap-2">
           {visiblePresets.map((preset) => {
             const active = hasRegion(field.value.values, preset)
             return (
-              <Button key={preset.label} type="button" size="xs" variant={active ? "secondary" : "outline"} aria-pressed={active} className={cn("h-6 px-2 text-xs font-normal", active && "border-foreground/20 font-medium")}
+              <Button key={preset.label} type="button" size="xs" variant={active ? "secondary" : "outline"} aria-pressed={active} className={cn("h-6 px-2 text-xs font-normal max-sm:h-10 max-sm:px-3", active && "border-foreground/20 font-medium")}
                 onClick={() => field.onChange({ ...field.value, values: toggleRegion(field.value.values, preset) })}>{preset.label}</Button>
             )
           })}
         </div>
       )}
-      <div className="-mx-2.5 -mb-2.5">
+      <div className={cn("-mx-2.5 -mb-2.5", PHONE_ROWS)}>
         <Checklist facet={field.key} label={label} options={field.options} value={field.value.values} onChange={(values) => field.onChange({ ...field.value, values })} onClear={() => field.onChange(NOT_SET)} />
       </div>
     </div>
@@ -115,7 +119,7 @@ function OneEditor({ field }: { field: Extract<FilterField, { kind: "one" }> }) 
     field.onChange(values.length === 1 ? values[0] : null)
   }
   return (
-    <div className="-mx-2.5 -mb-2.5">
+    <div className={cn("-mx-2.5 -mb-2.5", PHONE_ROWS)}>
       <Checklist facet={field.key} label={field.label} options={options} value={picked} onChange={pick} searched={false} />
     </div>
   )
@@ -134,10 +138,10 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
   return (
     <div className="flex flex-col gap-2">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={side} onValueChange={(v) => { if (v) turn(v as Side) }}>
-        <ToggleGroupItem className={CHOSEN} value="include">{SIDE_WORDS.include}</ToggleGroupItem>
-        <ToggleGroupItem className={CHOSEN} value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
+        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="include">{SIDE_WORDS.include}</ToggleGroupItem>
+        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
       </ToggleGroup>
-      <Input className="h-7 font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder="Text or regex" spellCheck={false}
+      <Input className="h-7 font-mono max-sm:h-10" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder="Text or regex" spellCheck={false}
         aria-invalid={field.refusal ? true : undefined} aria-describedby={field.refusal ? `${field.key}-refused` : undefined}
         value={value[side]} onChange={(e) => onChange({ ...value, [side]: e.target.value })} />
       {field.refusal && <FieldError id={`${field.key}-refused`} className="-mt-1">{field.refusal}</FieldError>}
@@ -154,7 +158,7 @@ function Editors({ fields }: { fields: FilterField[] }) {
       {fields.length > 1 && (
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} onValueChange={(v) => { if (v) setOpen(v) }}>
           {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. */}
-          {fields.map((f) => <ToggleGroupItem key={f.key} className={cn(CHOSEN, "relative")} value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
+          {fields.map((f) => <ToggleGroupItem key={f.key} className={cn(CHOSEN, PHONE_TAP, "relative")} value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
       {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} />}
@@ -173,15 +177,17 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   )
 }
 
-/** A column's header that opens its filters: its label, or over a narrow column `icon` alone, with the label as its title. On a phone
+/** A column's header that opens its filters: its label, or over a narrow column `icon` with a small chevron, as every other filter
+ * header has one, and the label as its title. On a phone
  * a narrow column's header is its icon and opens nothing: the chip line's Filter, a full-size button over the table, opens it. */
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
   const Mark = Icon ?? (on ? ListFilterIcon : ChevronDownIcon)
   const button = (
-    <Button variant="ghost" size={Icon ? "icon" : "sm"} className={cn(Icon ? "max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" size={Icon ? "icon" : "sm"} className={cn(Icon ? "w-9 gap-0.5 max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && label}<Mark className={cn(!on && "text-muted-foreground")} />
+      {Icon && <ChevronDownIcon aria-hidden className="size-2.5 opacity-60" />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */

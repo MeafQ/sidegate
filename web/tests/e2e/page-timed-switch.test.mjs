@@ -80,6 +80,43 @@ describe("a timed switch", () => {
     }
   })
 
+  test("from the search a Tab reaches Always, each arrow at once chooses the next hold, and back in the search Enter switches for it", async () => {
+    seed()
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await exitOf(page).focus()
+      await page.keyboard.press("Enter")
+      const menu = opened(page)
+      await holds(menu).waitFor()
+      const checked = () => holds(menu).locator("[aria-checked=true]").innerText()
+      const focusedHold = () => holds(menu).evaluate((g) => (g.contains(document.activeElement) ? document.activeElement.textContent : null))
+      await page.keyboard.press("Tab")
+      assert.equal(await focusedHold(), "Always", "one Tab reaches Always")
+      /* Pressed back to back, with no wait between: each lands on the hold the last one reached. */
+      await page.keyboard.press("ArrowRight")
+      await page.keyboard.press("ArrowRight")
+      assert.deepEqual([await focusedHold(), await checked()], ["4h", "4h"], "two arrows, two holds on")
+      assert.equal(await holds(menu).getByRole("radio", { name: "4h", exact: true }).getAttribute("tabindex"), "0")
+      await page.keyboard.press("ArrowLeft")
+      await page.keyboard.press("ArrowLeft")
+      await page.keyboard.press("ArrowLeft")
+      assert.deepEqual([await focusedHold(), await checked()], ["24h", "24h"], "from Always ArrowLeft goes round to 24h")
+      await page.keyboard.press("ArrowRight")
+      await page.keyboard.press("ArrowRight")
+      await page.keyboard.press("ArrowRight")
+      await page.keyboard.press("Shift+Tab")
+      assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("cmdk-input")), true, "Shift+Tab is back in the search")
+      await menu.getByText("Pick an exit · then back to Home", { exact: true }).waitFor()
+      assert.equal(await menu.locator("[cmdk-item][data-selected=true]").getAttribute("data-value"), "direct", "Direct is highlighted again")
+      await page.keyboard.press("Enter")
+      await menu.waitFor({ state: "detached" })
+      await until(() => edits().length === 1, "Enter switches")
+      assert.deepEqual(edits()[0], { kind: "setExit", exit: { kind: "direct" }, duration: { seconds: 14_400 } }, "Direct for 4 hours")
+    } finally {
+      await close()
+    }
+  })
+
   test("a 4h switch joins its timer to the Exit in one group, in the tile's three rows, and the timer opens what it is, with Keep and Revert to its way back", async () => {
     seed()
     const { page, close } = await open("")

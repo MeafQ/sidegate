@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from "react"
 import { Link } from "react-router"
-import { ArrowRightIcon, PinIcon, PinOffIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, PinIcon, PinOffIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
@@ -8,8 +8,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { NoMatch } from "@/components/page"
 import { CHOSEN, moves, searchOf } from "@/components/pickers"
-import { CarryingMark, ServerName } from "@/components/server"
-import { Head, MenuFrame, ServerOption, ServerStats, useOptionCards } from "@/components/exit-menu"
+import { ServerName } from "@/components/server"
+import { Head, MenuFrame, ServerOption, ServerStats, stepHold, useOptionCards } from "@/components/exit-menu"
 import { TestAnswer } from "@/components/server-details"
 import { Tip } from "@/components/card"
 import { LAST_KNOWN, Quiet, Toned } from "@/components/status"
@@ -168,9 +168,11 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
       <span className={cn("flex shrink-0", pick ? "text-foreground" : "text-muted-foreground")}><PinMark pinned={pick !== null} spins={spins} /></span>
     </Button>
   ) : (
-    <Button id={lineId} type="button" size="icon" variant="ghost" data-slot="switch-pin" aria-label={pinLabel} title={pinTitle} {...states} onKeyDown={keys}
-      className={cn("shrink-0 max-sm:size-10", pick ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
+    <Button id={lineId} type="button" size={ends ? "default" : "icon"} variant="ghost" data-slot="switch-pin" aria-label={pinLabel} title={pinTitle} {...states} onKeyDown={keys}
+      className={cn("shrink-0", ends ? "max-sm:min-h-10 max-sm:min-w-10 tabular-nums" : "max-sm:size-10", pick ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
       <PinMark pinned={pick !== null} spins={spins} />
+      {/* What is left of the pin beside it, as a timed switch's timer says it; the label says it whole. */}
+      {ends && <span data-slot="pin-left" aria-hidden>{ends.shown.replace(/^in /, "")}</span>}
     </Button>
   )
   const tip = { lines: [moving ? { words: shows } : { name: LAST_KNOWN, words: shows }], opens: "hover" as const, held: { open: (lastKnown || moving) && card && !open, onOpenChange: setCard } }
@@ -216,6 +218,16 @@ function PinnedTag() {
   return (
     <span data-slot="pinned-tag" className="bg-muted text-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-sm px-1.5 text-[0.625rem] font-medium">
       <PinIcon aria-hidden className="size-3 fill-current" />Pinned
+    </span>
+  )
+}
+
+/** The tag of the row the slots are on now, beside Pinned under its name, in muted words: the row's green dot already says the
+ * server is up, so a second green mark beside it would read as one more dot. Its name says which routes it carries. */
+function InUseTag({ label }: { label: string }) {
+  return (
+    <span role="img" data-slot="in-use-tag" aria-label={label} title={label} className="text-muted-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium">
+      <CheckIcon aria-hidden className="size-3" />In use
     </span>
   )
 }
@@ -284,8 +296,8 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
   return <div ref={root} tabIndex={-1} data-slot="switch-band" data-band={band.kind} className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 outline-none">{body}</div>
 }
 
-/** The line under the list that says how long a pin holds: a press of a row pins it for that long, and so do the band's Pin and
- * Set to. It opens on the pin's own length while one holds, and on 24h while none does. A length writes nothing alone. All servers
+/** The line under the list that says how long a pin holds, and beside it that a press of a row pins it for that long, as the band's
+ * Pin and Set to do. It opens on the pin's own length while one holds, and on 24h while none does. A length writes nothing alone. All servers
  * has no page of its own, so its footer ends in the way to every server. */
 function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: (hold: HoldSeconds) => void; all: boolean; onClose: () => void }) {
   return (
@@ -295,8 +307,9 @@ function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: 
         <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Pin for" value={String(hold)} className="grid shrink-0 auto-cols-fr grid-flow-col"
           onValueChange={(value) => { const seconds = HOLD_SECONDS.find((s) => String(s) === value); if (seconds) onHold(seconds) }}>
           {/* The arrows choose the length they reach, as a radio group's do. */}
-          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, "px-3 tabular-nums")} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
+          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, "px-3 tabular-nums")} onKeyDown={stepHold} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
         </ToggleGroup>
+        <Quiet className="min-w-0 truncate" title={`Pick a server · pins for ${holdWords(hold)}`}>Pick a server · pins for {holdWords(hold)}</Quiet>
       </div>
       {all && (
         <div className="-mx-1 mt-1 border-t px-1 pt-1">
@@ -315,8 +328,8 @@ const UNMOVED = "[&_[cmdk-item][data-selected=true]]:bg-transparent"
 
 /** The menu of an owner's servers, in the Exit menu's frame and rows: the band on top, then its pool in the daemon's order, headed
  * on the line of Ping and Stability by the owner's name and, when two or more slots follow it, every slot a pin moves, and the
- * footer's Pin for under it. The row the slots are on has the green dot, whose seat every row keeps so no name moves, and it and
- * the pinned server's row, tagged Pinned, take no press: the band pins them. A press on any other row pins it for the length Pin
+ * footer's Pin for under it. The row the slots are on is tagged In use, and it and the pinned server's row, tagged Pinned, take no
+ * press: the band pins them. A press on any other row pins it for the length Pin
  * for has chosen, as one press of the Exit menu's switches. Until the reader moves the highlight, Enter in the search pins nothing.
  * After a failed Test that row's Ping cell is the Test's for its minute, with its reason under the server's name. */
 function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sources, pick, clearing, result, now, align, factSide, onPick, onClear, onClose }: {
@@ -338,7 +351,7 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
   const cards = useOptionCards()
   const usages = ownerUsages(owner.exit, slots, splitRoutes).map((usage) => ({ usage, route: usageRoute(usage, splitRoutes) }))
   const followers = slotNames(usages.map((u) => u.usage))
-  /* The green mark says what the runtime reports in use. A row is kept on what the lines draw, a last known server included. */
+  /* In use says what the runtime reports in use. A row is kept on what the lines draw, a last known server included. */
   const inUse = new Set(usages.flatMap(({ route }) => route.appliedServer ?? []))
   const drawn = new Set(usages.flatMap(({ route }) => drawnServer(route) ?? []))
   const pool = owner.view.order.flatMap((id) => servers.get(id) ?? [])
@@ -377,10 +390,13 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
           const failure = result?.lineage === s.id ? testWords(result) : null
           const answer = failure && result && <span className="flex justify-end"><TestAnswer result={result} carded={false} /></span>
           const pinnedHere = pick?.server === s.id
-          const mark = inUse.has(s.id) ? <CarryingMark label={`In use: ${on(s.id)}`} /> : <span aria-hidden className="size-1.5 shrink-0" />
+          const carries = inUse.has(s.id)
           return (
-            <ServerOption key={s.id} server={s} source={sourceName(s)} mark={mark} disabled={row !== "open"} data-pinned={pinnedHere || undefined}
-              under={(pinnedHere || failure) && <>{pinnedHere && <PinnedTag />}{failure && <Quiet>{failure.reason}</Quiet>}</>}
+            <ServerOption key={s.id} server={s} source={sourceName(s)} disabled={row !== "open"} data-pinned={pinnedHere || undefined}
+              under={(pinnedHere || carries || failure) && <>
+                {(pinnedHere || carries) && <span className="flex flex-wrap gap-1">{pinnedHere && <PinnedTag />}{carries && <InUseTag label={`In use: ${on(s.id)}`} />}</span>}
+                {failure && <Quiet>{failure.reason}</Quiet>}
+              </>}
               className={cn(row === "kept" && KEPT)} onSelect={() => pinIt(s.id)}>
               {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
               <ServerStats server={s} now={now} hover={cards.held(`server:${s.id}`)} answer={answer} />

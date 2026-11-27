@@ -95,6 +95,14 @@ describe("a pin on a group's or a source's server", () => {
       await page.keyboard.press("Shift+Tab")
       await pinIt(page, "4h").waitFor()
       assert.equal(await chosenHold(page), "4h", "leaving keeps the length the arrows chose")
+      /* Pressed back to back, with no wait between: each lands on the length the last one reached. */
+      await holdOf(page, "1h").focus()
+      await page.keyboard.press("ArrowRight")
+      await page.keyboard.press("ArrowRight")
+      assert.equal(await chosenHold(page), "24h", "two arrows, two lengths on")
+      assert.equal(await holdOf(page, "24h").evaluate((el) => el === document.activeElement), true)
+      await page.keyboard.press("ArrowRight")
+      assert.equal(await chosenHold(page), "1h", "from 24h ArrowRight goes round to 1h")
     } finally {
       await close()
     }
@@ -606,7 +614,9 @@ describe("a pin on a group's or a source's server", () => {
       await until(async () => (await heads("EU")).text === "All Aurora", "one slot on the group: its name alone")
       await line(page, "EU").click()
       await head(page).waitFor()
-      assert.doesNotMatch(await menu(page).innerText(), /Pick|for now|Manual|Pinned/, "nothing in the menu speaks of a pin before one")
+      const hint = menu(page).locator("[data-slot=menu-footer]").getByText("Pick a server · pins for 24h", { exact: true })
+      assert.equal(await hint.count(), 1, "the footer says a press of a row pins it, and for how long")
+      assert.doesNotMatch((await menu(page).innerText()).replace("Pick a server · pins for 24h", ""), /Pick|for now|Manual|Pinned/, "nothing else in the menu speaks of a pin before one")
     } finally {
       await close()
     }

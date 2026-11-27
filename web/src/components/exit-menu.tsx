@@ -560,6 +560,18 @@ function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert
   )
 }
 
+/** A footer's arrows step along its holds at the key itself. Radix moves the focus a moment after the key, so a second arrow pressed
+ * before then lands on the hold it left and is lost. The focus picks the hold it reaches (`onFocus`), as a radio group's arrows do. */
+export function stepHold(e: KeyEvent<HTMLElement>) {
+  const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
+  if (by === 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  const holds = [...(e.currentTarget.closest("[data-slot=toggle-group]")?.querySelectorAll<HTMLElement>("[data-slot=toggle-group-item]:not(:disabled)") ?? [])]
+  const at = holds.indexOf(e.currentTarget)
+  if (at === -1) return
+  e.preventDefault()
+  holds[(at + by + holds.length) % holds.length].focus()
+}
+
 /** The line under a slot's list that says how long its next pick holds, Always each time the menu opens. A hold writes nothing:
  * the pick after it does. While one is chosen it says where the slot then goes back to. */
 function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; onHold: (hold: Hold) => void }) {
@@ -570,7 +582,7 @@ function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; o
         onValueChange={(value) => { if (value) onHold(holdOf(value)) }}>
         {/* The holds are as wide as each other; Always is as wide as its word. The arrows choose the hold they reach, as a radio
           * group's do. */}
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")} onFocus={() => onHold(h)}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")} onKeyDown={stepHold} onFocus={() => onHold(h)}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`Pick an exit · then back to ${back}`}>Pick an exit · then back to {back}</Quiet>}
     </div>

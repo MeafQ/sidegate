@@ -944,14 +944,14 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     })
   }
 
-  test("17. a server's name is underlined at rest inside its own box, goes to the ink under the pointer on its row, and to the primary colour on itself", async () => {
+  test("17. a server's name is underlined at rest inside its own box, goes to the ink under the pointer on its row, and to the accent ground on itself", async () => {
     const { page, close } = await open("servers", { theme: "light" })
     try {
       const name = rowOf(page, "Paris").locator("[data-slot=server-name]")
       await name.waitFor()
       const drawn = () => name.evaluate((el) => {
         const s = getComputedStyle(el)
-        return { line: s.textDecorationLine, decoration: s.textDecorationColor, color: s.color }
+        return { line: s.textDecorationLine, decoration: s.textDecorationColor, color: s.color, ground: s.backgroundColor }
       })
       const rest = await drawn()
       assert.equal(rest.line, "underline", "an underline at rest")
@@ -964,13 +964,17 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       await page.waitForTimeout(300)
       const onRow = await drawn()
       await name.hover()
-      await until(async () => (await drawn()).color !== onRow.color, "the name's own hover takes another colour")
+      await until(async () => (await drawn()).ground !== onRow.ground, "the name's own hover takes the accent ground")
+      await page.waitForTimeout(300)
+      const onName = await drawn()
+      assert.equal(onName.color, onRow.color, "in the ink, not the primary")
+      assert.notEqual(onName.decoration, onRow.decoration, "its rule in the full ink")
     } finally {
       await close()
     }
   })
 
-  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters, Stability's marks and header are 40px tall to tap; from 640 px the headers are 28px buttons inside their cells, as Test is", async () => {
+  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters, Stability's marks and header are 40px tall to tap; from 640 px the headers are 28px tall buttons, the icon and a chevron, inside their cells", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     for (const width of [360, 1280]) {
       const { page, close } = await open("servers", { width })
@@ -982,7 +986,8 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await header.isVisible(), width >= 640, `${width} px: ${column}'s header ${width >= 640 ? "is" : "is not"} a button`)
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
-            assert.deepEqual(await size(header), [28, 28], `${column}'s header button`)
+            assert.deepEqual(await size(header), [36, 28], `${column}'s header button`)
+            assert.equal(await header.locator("svg.lucide-chevron-down").count(), 1, `${column}'s header has the chevron every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }
         }

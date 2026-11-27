@@ -68,15 +68,16 @@ export function GroupDot({ state }: { state: Dot }) {
 
 const BAR_HEIGHT = ["h-[3px]", "h-1.5", "h-[9px]", "h-3"] as const
 
-/** Four bars read like phone signal, in the text's colour, lit from the left: never red or amber, since the dot says whether a
- * server works now. Limited history (<6h) dims the same sleek silhouette; not checked shows a muted em-dash. */
+/** Four bars read like phone signal, in the text's colour, lit from the left, never amber, since the dot says whether a server works
+ * now. A server with none lit has its first in the destructive red, so its pill reads as a record of failures to open and not as an
+ * empty meter. Limited history (<6h) dims the same sleek silhouette; not checked shows a muted em-dash. */
 export function StabilityMark({ stability: { confidence, bars } }: { stability: StabilityMarked }) {
   if (confidence === "none") {
     return <span aria-hidden data-slot="bars" data-confidence="none" className="text-muted-foreground inline-flex h-3 w-[18px] shrink-0 items-center justify-center leading-none">—</span>
   }
   return (
     <span aria-hidden data-slot="bars" data-confidence={confidence} data-lit={bars} className={cn("inline-flex h-3 w-[18px] shrink-0 items-end gap-0.5", confidence === "low" && "opacity-40")}>
-      {BAR_HEIGHT.map((height, i) => <span key={height} className={cn("w-[3px] rounded-[1px] bg-current", height, i >= bars && "opacity-20")} />)}
+      {BAR_HEIGHT.map((height, i) => <span key={height} className={cn("w-[3px] rounded-[1px] bg-current", height, bars === 0 && i === 0 ? "bg-destructive/75" : i >= bars && "opacity-20")} />)}
     </span>
   )
 }
