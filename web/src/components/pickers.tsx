@@ -6,13 +6,13 @@ import { Command, CommandInput } from "@/components/ui/command"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 
-/** A toggle group's chosen item, plainly marked in ink: the outline variant's muted fill barely shows on a card, and the violet
- * primary is kept for actions. */
-export const CHOSEN = "text-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background"
+/** A toggle group's chosen item, in the primary as Save beside it is: the outline variant's muted fill barely shows on a card. */
+export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/80"
 
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
  * in order, and a value it doesn't offer, such as a provider's 2 hours or a retention set by hand, a button of its own in order
- * while it is `kept`. `children` are buttons after the numbers, such as Refresh's Off. */
+ * while it is `kept`. `children` are buttons after the numbers, such as Refresh's Off. Every button is as wide as the widest, and
+ * as tall as a default button, so the group sits flush with the Save beside it. */
 export function NumberChoices({ label, offered, kept, value, word, title, disabled, invalid = false, describedBy, onPick, children }: {
   label: string; offered: readonly number[]; kept: readonly (number | null)[]; value: string
   word: (n: number) => ReactNode; title?: (n: number) => string | undefined
@@ -20,10 +20,10 @@ export function NumberChoices({ label, offered, kept, value, word, title, disabl
 }) {
   const choices = [...new Set([...offered, ...kept.filter((n): n is number => n !== null && n > 0)])].toSorted((a, b) => a - b)
   return (
-    <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={label} disabled={disabled} value={value}
+    <ToggleGroup type="single" variant="outline" spacing={0} aria-label={label} disabled={disabled} value={value} className="grid auto-cols-fr grid-flow-col"
       aria-invalid={invalid || undefined} aria-describedby={describedBy} onValueChange={(v) => { if (v) onPick(v) }}>
       {choices.map((n) => (
-        <ToggleGroupItem key={n} className={cn(CHOSEN, "gap-1")} value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
+        <ToggleGroupItem key={n} className={cn(CHOSEN, "min-w-10 gap-1")} value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
       ))}
       {children}
     </ToggleGroup>

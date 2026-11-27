@@ -79,7 +79,7 @@ describe("a timed switch", () => {
     }
   })
 
-  test("a 4h switch joins its timer to the Exit in one group, in the tile's three rows, and the timer opens what it is, with Revert now and Keep", async () => {
+  test("a 4h switch joins its timer to the Exit in one group, in the tile's three rows, and the timer opens what it is, with Keep and Revert to its way back", async () => {
     seed()
     const { page, close } = await open("")
     try {
@@ -100,9 +100,9 @@ describe("a timed switch", () => {
       await timer(page).click()
       const card = page.getByRole("dialog", { name: "Temporary switch: reverts to Home in 4 hours" })
       await card.waitFor()
-      assert.match(await card.innerText(), /^Temporary\s+US\s+Reverts\s+\d\d:\d\d · in 4h\s+Back to\s+Home\s+Revert now\s+Keep US$/)
+      assert.match(await card.innerText(), /^Temporary\s+US\s+Reverts\s+\d\d:\d\d · in 4h\s+Back to\s+Home\s+Keep US\s+Revert to Home$/)
       await card.getByRole("button", { name: "Keep US" }).waitFor()
-      await card.getByRole("button", { name: "Revert now" }).click()
+      await card.getByRole("button", { name: "Revert to Home" }).click()
       await card.waitFor({ state: "detached" })
       await until(isOn(HOME), "back on Home")
       assert.deepEqual(edits().at(-1), { kind: "revertNow" })
@@ -121,7 +121,7 @@ describe("a timed switch", () => {
     }
   })
 
-  test("opened again, the menu says the switch is temporary over its search, with Keep and the way back, the keys in the search where a held Enter presses nothing", async () => {
+  test("opened again, the menu says the switch is temporary over its search, with Keep and Revert as the timer's card words them, the keys in the search where a held Enter presses nothing", async () => {
     seed()
     timed(US, HOME)
     const { page, close } = await open("")
@@ -134,13 +134,13 @@ describe("a timed switch", () => {
       const menu = opened(page)
       const band = menu.locator("[data-slot=timed-band]")
       await band.waitFor()
-      assert.match(await band.innerText(), /^Temporary · 4h left\s+Keep\s+Back to Home$/)
-      assert.equal(await band.getByRole("button", { name: "Back to Home" }).getAttribute("title"), "Revert to Home")
+      assert.match(await band.innerText(), /^Temporary · 4h left\s+Keep US\s+Revert to Home$/)
+      assert.equal(await band.getByRole("button", { name: "Revert to Home" }).getAttribute("title"), "Revert to Home")
       assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("cmdk-input")), true, "the keys are in the search")
       assert.equal(edits().length, 0, "the held Enter pressed nothing")
       const [bandBox, searchBox] = [await band.boundingBox(), await menu.getByPlaceholder("Search").boundingBox()]
       assert.ok(bandBox.y < searchBox.y, "over the search")
-      await band.getByRole("button", { name: "Keep", exact: true }).click()
+      await band.getByRole("button", { name: "Keep US", exact: true }).click()
       await menu.waitFor({ state: "detached" })
       await timer(page).waitFor({ state: "detached" })
       assert.deepEqual(edits(), [{ kind: "keep" }])
@@ -148,7 +148,7 @@ describe("a timed switch", () => {
       timed(UK, US)
       await timer(page).waitFor()
       await exitOf(page).click()
-      await opened(page).locator("[data-slot=timed-band]").getByRole("button", { name: "Back to US" }).click()
+      await opened(page).locator("[data-slot=timed-band]").getByRole("button", { name: "Revert to US" }).click()
       await timer(page).waitFor({ state: "detached" })
       assert.deepEqual(edits().at(-1), { kind: "revertNow" })
       await until(isOn(US), "back on US")

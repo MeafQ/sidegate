@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, XIcon } from "lucide-react"
+import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon, XIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -350,7 +350,8 @@ function SplitState({ slot, view, servers, list, out, rename }: {
 }
 
 /** A timed switch's end, joined to the Exit's control: how long is left, and a press opens what it is, when it goes back and where,
- * with Revert now and Keep. Gone with its switch while it has the keys, it leaves them on the Exit beside it. */
+ * with Keep and Revert in the order and the words of the Exit menu's band. Gone with its switch while it has the keys, it leaves
+ * them on the Exit beside it. */
 function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }: {
   slot: SlotView; revert: SlotRevert; view: View; servers: Map<ServerView["id"], ServerView>; busy: boolean; onKeep: () => void; onRevertNow: () => void
 }) {
@@ -378,8 +379,10 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
     <span className="flex flex-wrap gap-1.5 border-t pt-2"
       onFocusCapture={() => { inCard.current = true }}
       onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inCard.current = false }}>
-      <Button type="button" size="sm" variant="secondary" data-close disabled={busy} onClick={onRevertNow}>Revert now</Button>
-      <Button type="button" size="sm" variant="outline" data-close disabled={busy} className="max-w-full min-w-0" onClick={onKeep}><span className="truncate">Keep {temporary}</span></Button>
+      <Button type="button" size="sm" variant="outline" data-close disabled={busy} className="max-w-full min-w-0" title={`Keep ${temporary}`} onClick={onKeep}><span className="truncate">Keep {temporary}</span></Button>
+      <Button type="button" size="sm" variant="secondary" data-close disabled={busy} className="max-w-full min-w-0" title={`Revert to ${back}`} onClick={onRevertNow}>
+        <Undo2Icon aria-hidden /><span className="truncate">Revert to {back}</span>
+      </Button>
     </span>
   )
   return (

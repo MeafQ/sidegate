@@ -555,7 +555,8 @@ describe("Events", () => {
     try {
       const row = (words) => page.locator("li").filter({ hasText: words })
       await row("Exit changed").waitFor()
-      assert.equal(await row("Exit changed").getByRole("button").count(), 0, "nothing to open")
+      assert.equal(await row("Exit changed").getByRole("button", { name: "Exit changed" }).count(), 0, "nothing to open")
+      assert.equal(await row("Exit changed").getByRole("button").count(), 1, "its one button, its time, whose card is the full clock")
       assert.equal(await row("Exit changed").locator("svg.lucide-chevron-down").count(), 0, "no chevron")
       assert.doesNotMatch(await page.locator("ol").innerText(), /No signals/)
       await row("Exit changed").click()

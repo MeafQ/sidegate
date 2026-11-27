@@ -518,11 +518,12 @@ type Hold = "always" | HoldSeconds
 const HOLDS: readonly Hold[] = ["always", ...HOLD_SECONDS]
 const holdOf = (value: string): Hold => (value === "always" ? value : (HOLD_SECONDS.find((s) => String(s) === value) ?? "always"))
 
-/** A held Enter's repeats press nothing: the Enter that opened the menu lands in its search, never on the band's Keep or Back to. */
+/** A held Enter's repeats press nothing: the Enter that opened the menu lands in its search, never on the band's Keep or Revert. */
 const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
-/** The band over a slot's search while a timed switch holds: how long is left, Keep, and the way back now. */
-function TimedBand({ revert, back, now, onKeep, onRevertNow }: { revert: SlotRevert; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
+/** The band over a slot's search while a timed switch holds: how long is left, then Keep and Revert, each naming where it leaves
+ * the slot, in the order and the words of the timer's card on the tile. */
+function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert: SlotRevert; current: string; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
   const bandRef = useRef<HTMLDivElement>(null)
   const inBand = useRef(false)
   useLayoutEffect(() => {
@@ -542,9 +543,11 @@ function TimedBand({ revert, back, now, onKeep, onRevertNow }: { revert: SlotRev
       onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inBand.current = false }}>
       <span className="shrink-0 text-xs font-medium whitespace-nowrap tabular-nums" aria-label={`Temporary, reverts in ${left.heard}`}>Temporary · {left.shown} left</span>
       <span className="ml-auto flex min-w-0 items-center gap-1">
-        <Button type="button" size="sm" variant="outline" className="shrink-0" onKeyDown={noRepeat} onClick={onKeep}>Keep</Button>
+        <Button type="button" size="sm" variant="outline" className="min-w-0" title={`Keep ${current}`} onKeyDown={noRepeat} onClick={onKeep}>
+          <span className="truncate">Keep {current}</span>
+        </Button>
         <Button type="button" size="sm" variant="secondary" className="min-w-0" title={`Revert to ${back}`} onKeyDown={noRepeat} onClick={onRevertNow}>
-          <Undo2Icon aria-hidden /><span className="truncate">Back to {back}</span>
+          <Undo2Icon aria-hidden /><span className="truncate">Revert to {back}</span>
         </Button>
       </span>
     </div>
@@ -559,7 +562,8 @@ function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; o
       <Quiet className="shrink-0">Switch for</Quiet>
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Switch for" value={String(hold)} className="shrink-0"
         onValueChange={(value) => { if (value) onHold(holdOf(value)) }}>
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={CHOSEN}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
+        {/* The holds are as wide as each other; Always is as wide as its word. */}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`then back to ${back}`}>then back to {back}</Quiet>}
     </div>
@@ -609,7 +613,8 @@ export function ExitMenu(props: ExitMenuProps) {
   return (
     <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined} aria-invalid={invalid || undefined} className={cn("min-w-0 justify-between font-normal", className)}>
+        <Button type="button" variant="outline" role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined} aria-invalid={invalid || undefined}
+          className={cn("min-w-0 justify-between font-normal", busy && "cursor-default hover:bg-transparent dark:hover:bg-input/30", className)}>
           <span className="flex min-w-0 items-center gap-1.5">
             {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
             {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
@@ -624,7 +629,7 @@ export function ExitMenu(props: ExitMenuProps) {
         </Button>
       </PopoverTrigger>
       <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }} align={align} factSide={factSide}
-        header={timed?.revert && <TimedBand revert={timed.revert} back={words(timed.revert.exit)} now={now} onKeep={() => { toggle(false); timed.onKeep() }} onRevertNow={() => { toggle(false); timed.onRevertNow() }} />}
+        header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { toggle(false); timed.onKeep() }} onRevertNow={() => { toggle(false); timed.onRevertNow() }} />}
         footer={timed && <HoldFooter hold={hold} back={base && words(base)} onHold={setHold} />}>
         {list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
         <ExitOptions value={value} exclude={exclude} pick={pick} close={() => toggle(false)} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />

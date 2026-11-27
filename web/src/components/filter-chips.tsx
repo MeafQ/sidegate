@@ -59,6 +59,15 @@ function isSet(field: FieldValue): boolean {
 }
 export const anySet = (fields: FieldValue[]) => fields.some(isSet)
 
+/** Unsets every filter that is set. */
+export function clearFields(fields: FieldValue[]) {
+  for (const field of fields.filter(isSet)) {
+    if (field.kind === "set") field.onChange(NOT_SET)
+    else if (field.kind === "one") field.onChange(null)
+    else field.onChange({ include: "", exclude: "" })
+  }
+}
+
 /** A set's tick list under "is any of / is none of", and its presets where it has them. */
 function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) {
   const { label } = field

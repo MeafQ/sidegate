@@ -97,7 +97,11 @@ function UpdateLine({ standing }: { standing: Standing }) {
     <div ref={line} data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
       <span className="flex min-h-7 items-center gap-1.5">
         {to ? <VersionLine running={version} next={to.version} heard=", newer " /> : <span className="tabular-nums">{version}</span>}
-        {to?.notes && <a href={to.notes} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground shrink-0" aria-label={`Notes for ${to.version}`} title={`Notes for ${to.version}`}><ExternalLinkIcon className="size-3.5" aria-hidden /></a>}
+        {to?.notes && (
+          <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
+            <a href={to.notes} target="_blank" rel="noreferrer" aria-label={`Notes for ${to.version}`} title={`Notes for ${to.version}`}><ExternalLinkIcon aria-hidden /></a>
+          </Button>
+        )}
       </span>
       {press?.kind === "check" && <Check />}
       {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}

@@ -999,15 +999,21 @@ describe("the page on the fake daemon's seeds", () => {
     }
   })
 
-  test("12. a switch row's time is under the pointer, so hovering it shows the full clock", async () => {
+  test("12. a switch row's time stands over the row's own press, and a press on it opens its card, the full clock, and not the row", async () => {
     daemon.set({ switches: [FAILOVER] })
     const { page, close } = await open(daemon.url + "events")
     try {
-      const time = page.locator("li", { hasText: "Server failed" }).first().locator("span[title]").first()
+      const time = page.locator("li", { hasText: "Server failed" }).first().getByRole("button", { name: /\d\d:\d\d$/ })
       await time.waitFor()
+      const label = await time.getAttribute("aria-label")
       const box = await time.boundingBox()
-      const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[title]")?.getAttribute("title") ?? null, [box.x + box.width / 2, box.y + box.height / 2])
-      assert.equal(hit, await time.getAttribute("title"))
+      const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") ?? null, [box.x + box.width / 2, box.y + box.height / 2])
+      assert.equal(hit, label, "the time is under the pointer")
+      await time.click()
+      const card = page.locator("[data-radix-popper-content-wrapper]").last()
+      await card.waitFor()
+      assert.equal((await card.innerText()).trim(), label.slice(label.indexOf(", ") + 2), "its card is the full clock")
+      assert.equal(await page.getByRole("columnheader", { name: "Signal" }).count(), 0, "the row stays shut")
     } finally {
       await close()
     }

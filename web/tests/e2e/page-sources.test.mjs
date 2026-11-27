@@ -98,6 +98,19 @@ describe("a source's page", () => {
     return said
   }
 
+  test("17. Esc in the heading's name field puts the name back and gives the keys back to its pencil", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.locator("[data-slot=source-heading]").locator("button[aria-label^='Rename ']").click()
+      await page.getByLabel("Name of Aurora").fill("Borealis")
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Rename Aurora", "the keys on the pencil")
+      assert.equal(daemon.source("aurora").name, "Aurora", "nothing sent")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a source's Save with no answer for 30 s: the dialog editable with Request timed out, the toast's Retry sends the same save under its key, and what was picked since stays", async () => {
     const { page, close } = await open("sources/aurora", { clock: true })
     try {
@@ -904,6 +917,7 @@ describe("a source's page", () => {
       await page.getByLabel("Name of Aurora").fill("Borealis")
       await page.keyboard.press("Enter")
       await until(async () => (await name.getAttribute("aria-busy")) === "true", "the rename is Pending")
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Rename Borealis", "Enter gives the keys back to the pencil, which keeps them while the rename is out")
       assert.equal(await remove.isDisabled(), true, "Delete waits while the rename is out")
       await page.getByRole("button", { name: "Settings for Aurora" }).click()
       await refreshRadio(page, "12h").waitFor()
@@ -1288,7 +1302,7 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a source's Delete lists each slot it would be refused for with its own Exit; repointing one there is its write, Pending in the place kept at the row's end, and takes the row away; then Removes names what goes, and Delete takes the source", async () => {
+  test("17. a source's Delete lists each slot it would be refused for with its own Exit; repointing one there is its write, Pending in the place kept at the row's end, and takes the row away, the dialog's Cancel then Close; then Removes names what goes, and Delete takes the source", async () => {
     const { page, close } = await open("sources/aurora")
     try {
       await page.getByRole("button", { name: "Delete Aurora" }).click()
@@ -1317,9 +1331,12 @@ describe("a source's page", () => {
       assert.deepEqual([during.x, during.width], [before.x, before.width], "the spinner takes the place the row kept for it, and the select doesn't move")
       assert.equal(await usedBy.getByRole("combobox", { name: "Exit of EU" }).getAttribute("aria-disabled"), "true", "the row takes no second pick")
       assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "Direct", "it shows the pick at full strength")
+      assert.equal(await dialog.getByRole("button", { name: "Cancel", exact: true }).count(), 1, "nothing saved yet: Cancel")
       release()
       await usedBy.waitFor({ state: "detached" })
       assert.deepEqual(daemon.slot("eu").exit, { kind: "direct" }, "the slot repointed")
+      await dialog.getByRole("button", { name: "Close", exact: true }).waitFor()
+      assert.equal(await dialog.getByRole("button", { name: "Cancel", exact: true }).count(), 0, "saved, the way out undoes nothing, so it is Close")
       const removes = dialog.getByRole("region", { name: "Removes" })
       assert.equal((await removes.innerText()).replace(/\s+/g, " ").trim(), "Removes 3 All Aurora", "its servers as a count and the group by name")
       await until(() => remove.isEnabled(), "Delete enables")

@@ -174,11 +174,11 @@ export function EmptyState({ icon, title, className, children }: { icon?: ReactN
 
 /** A list emptied by a search: muted "No match", and Clear, which empties the search alone. Inside a popover it has no button,
  * since the search's own × empties it. */
-export function NoMatch({ onClear }: { onClear?: () => void }) {
+export function NoMatch({ onClear, label = "Clear" }: { onClear?: () => void; label?: string }) {
   return (
     <span className="flex min-h-7 w-full items-center justify-between gap-2">
       <Quiet>No match</Quiet>
-      {onClear && <Button size="sm" variant="ghost" onClick={onClear}><XIcon />Clear</Button>}
+      {onClear && <Button size="sm" variant="ghost" onClick={onClear}><XIcon />{label}</Button>}
     </span>
   )
 }

@@ -80,9 +80,10 @@ function ToastBody({ toast, act, close }: { toast: Said; act: () => void; close:
       <div className="min-w-0 flex-1">{cut ? <Fact lines={whole} className="min-h-0 w-full">{words}</Fact> : words}</div>
       {toast.button && <Button size="sm" variant="outline" onClick={act}>{ICONS[toast.button.word]}{toast.button.word}</Button>}
       {toast.stays && (
-        <button type="button" aria-label="Dismiss" onClick={close} className="text-muted-foreground hover:bg-muted -ml-0.5 inline-flex shrink-0 rounded-sm">
-          <XIcon className="size-3" />
-        </button>
+        /* 28px, and 40px to a finger. */
+        <Button type="button" size="icon" variant="ghost" aria-label="Dismiss" onClick={close} className="text-muted-foreground relative -my-1 -mr-1 after:absolute after:-inset-1.5">
+          <XIcon />
+        </Button>
       )}
     </div>
   )

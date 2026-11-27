@@ -99,6 +99,9 @@ function blockersOf(doomed: Doomed, view: View): Blocking[] {
   })
 }
 
+/** A blocker's row's key, which outlives the view that drew it. */
+const keyOf = (b: Blocking) => b.kind === "split" ? `split:${b.splitRoute.id}/${b.rule?.id ?? ""}` : `${b.kind}:${b.slot.id}`
+
 /** A blocker's row: its words, and its control under them on a phone and at its end on a wider screen. */
 const ROW = "flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-2"
 const CONTROL = "flex w-full items-center gap-2 sm:w-auto sm:shrink-0"
@@ -135,7 +138,7 @@ function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], 
   }
 }
 
-function SlotBlocker({ slot, doomed, view, servers, list }: { slot: SlotView; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
+function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: SlotView; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void }) {
   const write = useSlotWrite(slot, servers, "repoint")
   const here = write.out === "exit"
   const current = write.shown.exit
@@ -150,7 +153,7 @@ function SlotBlocker({ slot, doomed, view, servers, list }: { slot: SlotView; do
       </span>
       <span className={CONTROL}>
         <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
-          onChange={write.pick} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+          onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
       </span>
@@ -159,7 +162,7 @@ function SlotBlocker({ slot, doomed, view, servers, list }: { slot: SlotView; do
 }
 
 /** A slot whose timed switch returns to what is deleted: Keep puts it on the Exit it is on now for good, so nothing goes back there. */
-function RevertBlocker({ slot, view, servers }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView> }) {
+function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
   const write = useSlotWrite(slot, servers, "repoint", true)
   const now = useNow()
   const here = write.out === "exit"
@@ -172,7 +175,7 @@ function RevertBlocker({ slot, view, servers }: { slot: SlotView; view: View; se
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · reverts in {left.shown}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <Button size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={`Keep ${current} on ${slot.name}`} disabled={write.pending} aria-busy={here || undefined} onClick={write.keep}>
+        <Button size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={`Keep ${current} on ${slot.name}`} disabled={write.pending} aria-busy={here || undefined} onClick={() => { onPress(); write.keep() }}>
           {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}<span className="truncate">Keep {current}</span>
         </Button>
       </span>
@@ -180,8 +183,8 @@ function RevertBlocker({ slot, view, servers }: { slot: SlotView; view: View; se
   )
 }
 
-function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list }: {
-  splitRoute: SplitRouteView; rule: SplitRuleView | null; doomed: Doomed; removes: boolean; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>
+function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, onPress }: {
+  splitRoute: SplitRouteView; rule: SplitRuleView | null; doomed: Doomed; removes: boolean; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void
 }) {
   const write = useSplitRouteWrite(splitRoute, servers, "repoint")
   const [acting, setActing] = useState(false)
@@ -201,13 +204,13 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list }
       <span className={CONTROL}>
         {removes && rule ? (
           <Button size="sm" variant="outline" className="max-sm:w-full" aria-label={`Remove rule of ${splitRoute.name}`} disabled={write.pending} aria-busy={here || undefined}
-            onClick={() => { setActing(true); write.removeRule(rule.id) }}>
+            onClick={() => { setActing(true); onPress(); write.removeRule(rule.id) }}>
             {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Remove rule
           </Button>
         ) : (
           <>
             <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" exclude={doomedExits(doomed, view, servers)}
-              onChange={(exit) => { setActing(true); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
+              onChange={(exit) => { setActing(true); onPress(); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
               label={`Exit of ${named}`} className="w-full sm:w-44" />
             <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${named}`} className="text-muted-foreground size-3.5" />}</span>
@@ -243,7 +246,8 @@ const deletingOf = (remove: Pick<Shown<void, unknown, ItemWay>, "phase" | "way" 
   return failed ? { kind: "failed", failed } : { kind: "reading" }
 }
 
-/** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list. */
+/** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
+ * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved. */
 export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   doomed: Doomed
   view: View
@@ -273,6 +277,11 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const blocked = blockers.length > 0 || unread
   const busy = deleting.kind === "out" || deleting.kind === "reading"
   const press = () => remove.press(pressed, { what: name, shows: (refusal) => refusal.code === "referenced" })
+  const [fixing, setFixing] = useState<ReadonlySet<string>>(new Set())
+  const [saved, setSaved] = useState(false)
+  const keys = new Set(blockers.map(keyOf))
+  if (!saved && [...fixing].some((key) => !keys.has(key))) setSaved(true)
+  const fixes = (b: Blocking) => () => setFixing((was) => new Set(was).add(keyOf(b)))
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
       <AlertDialogContent className={cn(blocked && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}>
@@ -287,9 +296,9 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 : `Used by ${counted(blockers.length, noun)}. ${fix.saves} saves immediately.`}
             </Quiet>
             <ul className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
-              {blockers.map((b) => b.kind === "slot" ? <SlotBlocker key={`slot:${b.slot.id}`} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} />
-                : b.kind === "slotRevert" ? <RevertBlocker key={`slotRevert:${b.slot.id}`} slot={b.slot} view={view} servers={servers} />
-                : <SplitBlocker key={`split:${b.splitRoute.id}/${b.rule?.id ?? ""}`} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} />)}
+              {blockers.map((b) => b.kind === "slot" ? <SlotBlocker key={keyOf(b)} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
+                : b.kind === "slotRevert" ? <RevertBlocker key={keyOf(b)} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
+                : <SplitBlocker key={keyOf(b)} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)} />)}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
             {blockers.length > 0 && (
@@ -311,7 +320,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
           </section>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting.kind === "out"}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
           <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
             {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
           </Button>

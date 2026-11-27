@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from "react"
+import { memo, useState, type MouseEvent, type ReactNode } from "react"
 import { CheckIcon, FlagIcon, ListFilterIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -355,12 +355,18 @@ export function PendingRows({ columns, count = 3 }: { columns: Column[]; count?:
   )
 }
 
-/** One server's row, which draws again when something it shows moves, and not when another row does. */
+/** What in a row has a press of its own, which a press on the row leaves alone: a control, or anywhere in the box's cell. */
+const OWN_PRESS = "button, a, input, label, select, textarea, [role=checkbox], [role=button], [data-col=box]"
+
+/** One server's row, which draws again when something it shows moves, and not when another row does. A press anywhere on it but
+ * a control opens its details, as its name does, and as its hover says; one that ends a text selection selects. */
 export const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", ...read }: { server: ServerView; columns: Column[] } & Omit<Row, "box"> & Partial<RowBox>) {
   const r: Row = { ...read, box: ticked === undefined ? null : { ticked, waits, dimmed, control } }
+  /* A press in a card the row holds lands outside its element, though React bubbles it here. */
+  const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
-    <TableRow className={cn(r.inUse && "bg-success/15 hover:bg-success/20")}>
-      {columns.map((col) => <TableCell key={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
+    <TableRow className={cn("cursor-pointer", r.inUse && "bg-success/15 hover:bg-success/20")} onClick={(e) => { if (opens(e)) r.open(server) }}>
+      {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>
   )
 })

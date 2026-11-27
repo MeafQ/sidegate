@@ -183,6 +183,22 @@ describe("Settings", () => {
     }
   })
 
+  test("17. Retention sits flush beside Save: each choice as wide as the others and as tall as Save, on its line, its pick in Save's primary", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await settingsRead(page)
+      const choices = await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+      const save = await settingsSave(page).evaluate((el) => el.getBoundingClientRect().toJSON())
+      assert.equal(choices.length, 4)
+      assert.ok(choices.every((c) => Math.abs(c.width - choices[0].width) < 0.5), `equal widths: ${choices.map((c) => c.width)}`)
+      assert.ok(choices.every((c) => c.height === save.height && c.top === save.top), "as tall as Save, on its line")
+      const ground = (el) => getComputedStyle(el).backgroundColor
+      assert.equal(await retention(page, "30d").evaluate(ground), await settingsSave(page).evaluate(ground), "the pick in Save's primary")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. About has no Revision line", async () => {
     const { page, close } = await open("settings")
     try {

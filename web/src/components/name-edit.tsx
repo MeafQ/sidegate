@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
@@ -8,8 +8,7 @@ import { cutToLines } from "@/lib/format"
 import { useUnsaved } from "@/lib/use-write"
 
 /** A name of up to `lines` lines, cut to fit, with the pencil after its last letter. It is measured again whenever its row resizes. */
-function LongName({ name, lines, pending, waits, onRename }: { name: string; lines: number; pending: boolean; waits: boolean; onRename: () => void }) {
-  const button = useRef<HTMLButtonElement>(null)
+function LongName({ name, lines, pending, waits, button, onRename }: { name: string; lines: number; pending: boolean; waits: boolean; button: RefObject<HTMLButtonElement | null>; onRename: () => void }) {
   const text = useRef<HTMLSpanElement>(null)
   const pencil = useRef<SVGSVGElement>(null)
   useLayoutEffect(() => {
@@ -29,10 +28,11 @@ function LongName({ name, lines, pending, waits, onRename }: { name: string; lin
     const row = new ResizeObserver(fit)
     if (el.parentElement?.parentElement) row.observe(el.parentElement.parentElement)
     return () => row.disconnect()
-  }, [name, lines])
+  }, [name, lines, button])
   return (
     <h2 className="min-w-0 text-sm font-semibold">
-      <button ref={button} type="button" aria-label={`Rename ${name}`} disabled={pending || waits} aria-busy={pending || undefined} className="focus-visible:ring-ring/50 rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2" onClick={onRename}>
+      <button ref={button} type="button" aria-label={`Rename ${name}`} aria-disabled={pending || waits || undefined} aria-busy={pending || undefined}
+        className="focus-visible:ring-ring rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 aria-disabled:cursor-default" onClick={() => { if (!pending && !waits) onRename() }}>
         <span ref={text} />
         {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />
           : <PencilIcon ref={pencil} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />}
@@ -72,7 +72,8 @@ export function useNaming(open: string | null) {
  * pencil's place. While another write of its control is out (`waits`) the pencil takes no press and doesn't spin. A name the
  * page refuses (`refuse`) keeps the field open, ringed, with the reason under it: Enter and leaving the field don't take it, and
  * the × beside it, as Esc does, puts the old name back. `onDraft` hears the text as it is typed, from the pencil's press on, and null
- * once the field closes, after `onFinish`. */
+ * once the field closes, after `onFinish`. Closed from its keys or its ×, the field gives the focus back to the name's pencil, which
+ * stays a stop while its rename is out, so the keys stay where they were. */
 export function NameEdit({ shown, start, placeholder, refuse, pending = false, waits = false, startNaming = false, lines, onFinish, onDraft }: {
   shown: string; start: string; placeholder?: string; refuse?: (text: string) => string | null; pending?: boolean; waits?: boolean; startNaming?: boolean; lines?: number
   onFinish: (name: string | null) => void
@@ -82,11 +83,20 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   /* Focused once its effects run, not as it mounts, so a closing sheet's focus trap, which ends in the same commit, can't take
    * the focus back. */
   const field = useRef<HTMLInputElement>(null)
+  const pencil = useRef<HTMLButtonElement>(null)
+  /* The field closed from its keys or its ×, not by the focus leaving it, so the focus goes back to the pencil. */
+  const refocus = useRef(false)
   const open = naming.kind === "naming"
-  useEffect(() => { if (open) field.current?.focus() }, [open])
+  useEffect(() => {
+    if (open) field.current?.focus()
+    else if (refocus.current) pencil.current?.focus()
+    refocus.current = false
+  }, [open])
   const refused = naming.kind === "naming" ? refuse?.(naming.text) ?? null : null
-  const finish = (keep: boolean) => {
+  const finish = (keep: boolean, back = false) => {
     if (keep && refused !== null) return
+    /* Set only, since the blur that follows the field's close finishes again. */
+    if (back) refocus.current = true
     const named = close(keep)
     if (named === undefined) return
     onFinish(named)
@@ -96,12 +106,13 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
     begin(start)
     onDraft?.(start)
   }
-  if (naming.kind === "showing" && lines) return <LongName name={shown} lines={lines} pending={pending} waits={waits} onRename={rename} />
+  if (naming.kind === "showing" && lines) return <LongName name={shown} lines={lines} pending={pending} waits={waits} button={pencil} onRename={rename} />
   if (naming.kind === "showing") {
     return (
       <>
         <h2 className="truncate text-sm font-semibold">{shown}</h2>
-        <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label={`Rename ${shown}`} title="Rename" disabled={pending || waits} aria-busy={pending || undefined} onClick={rename}>
+        <Button ref={pencil} size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent" aria-label={`Rename ${shown}`} title="Rename"
+          aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }}>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>
       </>
@@ -113,10 +124,14 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
         <Input ref={field} aria-label={`Name of ${shown}`} className="h-6 w-48 px-1.5 text-sm font-semibold" value={naming.text} placeholder={placeholder}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? "name-refused" : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }} onBlur={() => finish(true)}
-          onKeyDown={(e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false) }} />
+          onKeyDown={(e) => {
+            /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
+            if (e.key === "Enter") { e.preventDefault(); finish(true, true) }
+            if (e.key === "Escape") finish(false, true)
+          }} />
         {refused !== null && (
           <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
-            onPointerDown={(e) => e.preventDefault()} onClick={() => finish(false)}><XIcon /></Button>
+            onPointerDown={(e) => e.preventDefault()} onClick={() => finish(false, true)}><XIcon /></Button>
         )}
       </span>
       {refused !== null && <FieldError id="name-refused">{refused}</FieldError>}

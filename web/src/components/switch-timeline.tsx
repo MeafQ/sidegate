@@ -89,6 +89,17 @@ function Result({ signal, hidden }: { signal: Signal; hidden: readonly Optional[
   return <Fact lines={lines} label={words} className="-my-1.5 justify-center">{drawn}</Fact>
 }
 
+/** When an event happened, "5m ago", whose card says the exact time, for the keys and a tap as for a pointer. It stands over a
+ * row's own press, and keeps the row's line height. */
+function When({ at }: { at: string }) {
+  const said = ago(at)
+  return (
+    <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} className="text-muted-foreground relative -my-1 min-h-0 shrink-0 justify-center py-1 tabular-nums">
+      {said}
+    </Fact>
+  )
+}
+
 /** In the table's order, the columns this width shows. */
 const IN_ORDER = ["signal", "target", "round", "ping", "newConnection"]
 
@@ -146,13 +157,13 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
         {/* The trigger holds only the reason; its ::after stretches over the row so a click anywhere opens it, and the
-            time sits above that layer, so hovering it shows its title. */}
-        <div className={cn("relative flex w-full min-w-0 items-start gap-3 rounded-md px-3 py-2", opens && "hover:bg-muted/50 has-focus-visible:ring-ring/50 has-focus-visible:ring-2")}>
+            time sits above that layer, so a press on it opens its own card. */}
+        <div className={cn("relative flex w-full min-w-0 items-start gap-3 rounded-md px-3 py-2", opens && "hover:bg-muted/50 has-[[data-slot=row-press]:focus-visible]:ring-ring/50 has-[[data-slot=row-press]:focus-visible]:ring-2")}>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-x-2">
               {opens ? (
                 <CollapsibleTrigger asChild>
-                  <button type="button" className="text-left font-medium outline-none after:absolute after:inset-0 after:rounded-md">{REASON_WORDS[event.reason]}</button>
+                  <button type="button" data-slot="row-press" className="text-left font-medium outline-none after:absolute after:inset-0 after:rounded-md">{REASON_WORDS[event.reason]}</button>
                 </CollapsibleTrigger>
               ) : <span className="font-medium">{REASON_WORDS[event.reason]}</span>}
               {moved && <span className="text-muted-foreground">{moved}</span>}
@@ -165,7 +176,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
               </div>
             )}
           </div>
-          <span className="text-muted-foreground relative shrink-0 tabular-nums" title={clock(event.requestedAt)}>{ago(event.requestedAt)}</span>
+          <When at={event.requestedAt} />
           {opens && <ChevronDownIcon className={cn("text-muted-foreground mt-0.5 size-4 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />}
         </div>
         {opens && <CollapsibleContent><Evidence event={event} names={names} /></CollapsibleContent>}
@@ -195,7 +206,7 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
             <span>{event.label}</span>
           </div>
         </div>
-        <span className="text-muted-foreground shrink-0 tabular-nums" title={clock(event.at)}>{ago(event.at)}</span>
+        <When at={event.at} />
       </div>
     </li>
   )

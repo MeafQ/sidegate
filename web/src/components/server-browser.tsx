@@ -3,7 +3,7 @@ import { SearchIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { TableBody } from "@/components/ui/table"
-import { FilterLine, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
+import { anySet, clearFields, FilterLine, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
 import type { Busy } from "@/components/group-form"
 import type { Exitable } from "@/components/nav"
 import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
@@ -177,6 +177,18 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const members = folds ? matched.filter((s) => !isOther(s)) : matched
   const others = members.length === 0 ? 0 : matched.length - members.length
   const shown = others === 0 || showOthers ? matched : members
+  /* What an empty table's Clear takes away: what emptied it. A search that empties what the filters show is cleared alone, so the
+   * chips stay; filters that hide everything the search finds are; and where each alone empties the table, both are. */
+  const emptiedBy = (): { label: string; clear: () => void } | undefined => {
+    const searched = search !== ""
+    if (!anySet(hiding)) return searched ? { label: "Clear search", clear: () => setSearch("") } : undefined
+    const unfilter = () => clearFields(hiding)
+    if (!searched) return { label: "Clear filters", clear: unfilter }
+    if (ordered.some((s) => hiding.every((field) => passes(field, s, named, names)))) return { label: "Clear search", clear: () => setSearch("") }
+    if (found.length > 0) return { label: "Clear filters", clear: unfilter }
+    return { label: "Clear search & filters", clear: () => { setSearch(""); unfilter() } }
+  }
+  const emptied = list.state === "read" && shown.length === 0 ? emptiedBy() : undefined
 
   /* Mount large tables progressively (60 rows immediately, then +120/frame) so opening 400+ servers paints without stalling the main thread. */
   const INITIAL_ROWS = 60
@@ -227,7 +239,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
-          : list.state === "read" && shown.length === 0 ? <NoMatch onClear={search === "" ? undefined : () => setSearch("")} /> : undefined}
+          : list.state === "read" && shown.length === 0 ? <NoMatch onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
           <Button type="button" variant="ghost" size="sm" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground h-7 w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
             {showOthers ? "Hide" : "Show"} {others} other {others === 1 ? "server" : "servers"}

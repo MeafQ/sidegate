@@ -135,6 +135,48 @@ describe("the Servers table", () => {
     }
   })
 
+  test("17. a press on a server's row anywhere but a control opens its details, as its name does, one dialog either way", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const row = rowOf(page, "Paris")
+      await row.waitFor()
+      const dialog = page.getByRole("dialog", { name: "Paris" })
+      await row.locator("td[data-col=protocol]").click({ position: { x: 2, y: 2 } })
+      await dialog.waitFor()
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
+      await row.getByRole("button", { name: "Paris", exact: true }).click()
+      await dialog.waitFor()
+      assert.equal(await page.getByRole("dialog").count(), 1, "the name's press opens one")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. filters that hide every row end the table in No match with Clear filters, Clear filters still beside a search that finds rows of its own, and Clear search & filters beside one that finds none, which brings every row back", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      const filter = await openFilter(page, "Country")
+      await filter.getByRole("radio", { name: "is none of" }).click()
+      for (const country of [/^Germany/, /^France/, /^Netherlands/]) await filter.getByRole("option", { name: country }).click()
+      await page.keyboard.press("Escape")
+      const line = page.locator("[data-slot=table-line]")
+      await line.getByText("No match", { exact: true }).waitFor()
+      await line.getByRole("button", { name: "Clear filters", exact: true }).waitFor()
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      const search = page.getByPlaceholder("Search", { exact: true })
+      await search.fill("paris")
+      await line.getByRole("button", { name: "Clear filters", exact: true }).waitFor()
+      await search.fill("zzzz")
+      await line.getByRole("button", { name: "Clear search & filters", exact: true }).click()
+      await until(async () => (await page.locator("tbody tr").count()) === 3, "every row back")
+      assert.equal(await page.getByRole("button", { name: "Edit Country filter" }).count(), 0, "the filter gone")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a Test's answer stands beside its gauge: the ping, or a Dot and Failed or Not run with the reason in its card; in the details the reading's age stands in the subtitle and Test has its word", async () => {
     const answer = { verdict: "succeeded" }
     const { page, close } = await open("servers", { width: 1280 })
