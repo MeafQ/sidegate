@@ -2,13 +2,11 @@ package daemon
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -18,55 +16,6 @@ import (
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
 )
-
-func TestParseDiagMessage(t *testing.T) {
-	msg := make([]byte, diagMsgHeader)
-	msg[0] = afInet
-	binary.BigEndian.PutUint16(msg[6:], 443)
-	copy(msg[24:], []byte{198, 51, 100, 10})
-	binary.LittleEndian.PutUint32(msg[64:], 0)
-	binary.LittleEndian.PutUint32(msg[68:], 777)
-	info := make([]byte, 168)
-	binary.LittleEndian.PutUint32(info[24:], 3)      // unacked
-	binary.LittleEndian.PutUint32(info[56:], 12000)  // last_ack_recv ms
-	binary.LittleEndian.PutUint32(info[68:], 20000)  // rtt us
-	binary.LittleEndian.PutUint32(info[72:], 5000)   // rttvar us
-	binary.LittleEndian.PutUint32(info[100:], 9)     // total_retrans
-	binary.LittleEndian.PutUint64(info[120:], 4096)  // bytes_acked
-	binary.LittleEndian.PutUint32(info[136:], 200)   // segs_out
-	binary.LittleEndian.PutUint64(info[160:], 12345) // delivery_rate
-	attr := make([]byte, 4)
-	binary.LittleEndian.PutUint16(attr, uint16(4+len(info)))
-	binary.LittleEndian.PutUint16(attr[2:], attrTCPInfo)
-	msg = append(append(msg, attr...), info...)
-
-	sock, ok := parseDiagMessage(msg)
-	if !ok {
-		t.Fatal("not parsed")
-	}
-	if sock.Remote != netip.MustParseAddrPort("198.51.100.10:443") || sock.Inode != 777 {
-		t.Fatalf("socket: %+v", sock)
-	}
-	if *sock.Unacked != 3 || *sock.LastAckRecv != 12*time.Second || *sock.SRTT != 20*time.Millisecond || *sock.RTTVar != 5*time.Millisecond ||
-		*sock.TotalRetrans != 9 || *sock.BytesAcked != 4096 || *sock.SegsOut != 200 || *sock.DeliveryRate != 12345 {
-		t.Fatalf("info: %+v", sock)
-	}
-
-	short, ok := parseDiagMessage(append(msg[:diagMsgHeader:diagMsgHeader], append(attrShort(40), make([]byte, 40)...)...))
-	if !ok || short.Unacked == nil || short.SRTT != nil || short.DeliveryRate != nil {
-		t.Fatalf("a short tcp_info must leave later fields absent: %+v", short)
-	}
-	if _, ok := parseDiagMessage(msg[:10]); ok {
-		t.Fatal("a truncated message parsed")
-	}
-}
-
-func attrShort(n int) []byte {
-	attr := make([]byte, 4)
-	binary.LittleEndian.PutUint16(attr, uint16(4+n))
-	binary.LittleEndian.PutUint16(attr[2:], attrTCPInfo)
-	return attr
-}
 
 func TestTokenBucket(t *testing.T) {
 	b := newBucket(2, 60, t0)

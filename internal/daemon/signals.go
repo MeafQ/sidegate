@@ -20,6 +20,7 @@ import (
 
 	"sidegate/internal/domain"
 	"sidegate/internal/metrics"
+	"sidegate/internal/netdiag"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -152,7 +153,7 @@ type signalLoop struct {
 	sink         *metrics.Writer
 	baselines    []probeTarget
 	warnLog      string
-	dump         func(families []uint8) ([]tcpSocket, error)
+	dump         func(families []uint8) ([]netdiag.TCPSocket, error)
 	socketsOf    func(pid int) (map[uint32]bool, error)
 	dial         func(route gateway.ProbeRoute, ctx context.Context, network, address string) (net.Conn, error)
 	direct       *http.Transport
@@ -275,7 +276,7 @@ type passiveWindow struct {
 
 func newSignalLoop(sink *metrics.Writer, baselines []probeTarget, warnLog string) *signalLoop {
 	return &signalLoop{
-		sink: sink, baselines: baselines, warnLog: warnLog, dump: dumpTCP, socketsOf: coreSockets, dial: gateway.ProbeRoute.Dial,
+		sink: sink, baselines: baselines, warnLog: warnLog, dump: netdiag.DumpTCP, socketsOf: netdiag.CoreSockets, dial: gateway.ProbeRoute.Dial,
 		direct:   &http.Transport{Proxy: nil, DisableKeepAlives: true, ResponseHeaderTimeout: baselineTimeout},
 		now:      time.Now,
 		timeout:  probeTimeout,
@@ -1199,22 +1200,6 @@ func (s *signalLoop) counted(t gateway.Telemetry) []domain.Signal {
 	return suspicions
 }
 
-// tcpSocket is one socket from an inet_diag dump. Absent fields stay nil.
-type tcpSocket struct {
-	Remote       netip.AddrPort
-	Inode        uint32
-	UID          uint32
-	Mark         uint32
-	id           [48]byte // struct inet_diag_sockid, which is what SOCK_DESTROY names a socket by.
-	SRTT, RTTVar *time.Duration
-	Unacked      *uint32
-	LastAckRecv  *time.Duration
-	TotalRetrans *uint32
-	SegsOut      *uint32
-	BytesAcked   *uint64
-	DeliveryRate *uint64
-}
-
 const (
 	stallAfter        = 10 * time.Second
 	retransFloorSegs  = 100
@@ -1235,9 +1220,9 @@ func (s *signalLoop) sampleSockets() []domain.Signal {
 	for _, u := range topology.Upstreams {
 		byRemote[u.Remote] = append(byRemote[u.Remote], u.Server)
 		if u.Remote.Addr().Is4() {
-			families[afInet] = true
+			families[netdiag.AFInet] = true
 		} else {
-			families[afInet6] = true
+			families[netdiag.AFInet6] = true
 		}
 	}
 	sockets, err := s.dump(slices.Sorted(mapKeys(families)))

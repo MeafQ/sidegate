@@ -1,8 +1,9 @@
-// Package runtime owns all mutations of gateway resources: the proxy core, kernel
-// plumbing, and UniFi VPN Clients. One actor, Worker, holds the invariant that a
-// slot's WireGuard peer (pxaN) is up only while its core route and interception
-// rules are verified. The controller sends desired plans, never individual
-// iptables, Network API, or core API commands.
+// Package runtime owns all mutations of the gateway's own resources: the Xray core and
+// Linux kernel plumbing (routing, TPROXY interception, and each slot's WireGuard link).
+// It never calls the UniFi API. One actor, Worker, holds the invariant that a slot's
+// WireGuard peer (pxaN) is up only while its core route and interception rules are
+// verified. The controller sends desired plans, never individual iptables or core API
+// commands.
 package runtime
 
 import (
@@ -251,7 +252,6 @@ type SlotReport struct {
 	Applied            domain.Selection                   // The default route's.
 	Rules              map[domain.RuleID]domain.Selection // Each rule's. A down one the core drops is DownBlocked.
 	AppliedDigests     map[domain.RuleID]string           // The list each rule holds in the core.
-	NetworkID          domain.NetworkID
 	NetworkEstablished bool
 	CoreEpoch          domain.CoreEpoch
 	ErrorCode          string
@@ -268,12 +268,6 @@ type RefusedServer struct {
 
 // ErrorCodeServerRefused marks a slot whose selection holds a refused server.
 const ErrorCodeServerRefused = "server_refused"
-
-type BindingDiscovered struct {
-	Slot            domain.SlotID
-	NetworkID       domain.NetworkID
-	ClientPublicKey string
-}
 
 type Upstream struct {
 	Remote netip.AddrPort
@@ -322,13 +316,12 @@ func (t Topology) servers() []domain.ServerRef {
 	return refs
 }
 
-// Report is the control fact stream to the controller. Reports with discovered IDs
-// or applied transitions are delivered losslessly; others may coalesce.
+// Report is the control fact stream to the controller. Each pass sends one and waits
+// until the controller takes it.
 type Report struct {
 	Generation   uint64
 	At           time.Time
 	Slots        []SlotReport
-	Discovered   []BindingDiscovered
 	Deleted      []domain.SlotID
 	Topology     Topology
 	Refused      []RefusedServer // Plan servers left out of the core, each alone.
@@ -1234,7 +1227,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		report.Slots = append(report.Slots, SlotReport{
 			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase,
 			Applied: applied.routes[""], Rules: applied.rulesOn(), AppliedDigests: applied.digests(),
-			NetworkID: t.Slot.Allocation.NetworkID, CoreEpoch: epoch, ErrorCode: code,
+			CoreEpoch: epoch, ErrorCode: code,
 			NetworkEstablished: tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At),
 			FlowsClosed:        slices.Sorted(maps.Keys(w.flowsClosed[t.Slot.ID])),
 		})

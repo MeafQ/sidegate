@@ -1,4 +1,4 @@
-package daemon
+package netdiag
 
 import (
 	"encoding/binary"
@@ -33,15 +33,15 @@ func diagRequest(kind, flags uint16, family, ext uint8, states uint32) []byte {
 	return req
 }
 
-// dumpTCP asks inet_diag for established TCP sockets with tcp_info: one netlink dump
+// DumpTCP asks inet_diag for established TCP sockets with tcp_info: one netlink dump
 // per family, never a process per socket.
-func dumpTCP(families []uint8) ([]tcpSocket, error) {
+func DumpTCP(families []uint8) ([]TCPSocket, error) {
 	fd, err := openDiag()
 	if err != nil {
 		return nil, err
 	}
 	defer syscall.Close(fd)
-	var out []tcpSocket
+	var out []TCPSocket
 	for _, family := range families {
 		sockets, err := dumpSockets(fd, family, 1<<(attrTCPInfo-1), 1<<tcpEstablished)
 		if err != nil {
@@ -52,12 +52,12 @@ func dumpTCP(families []uint8) ([]tcpSocket, error) {
 	return out, nil
 }
 
-func dumpSockets(fd int, family, ext uint8, states uint32) ([]tcpSocket, error) {
+func dumpSockets(fd int, family, ext uint8, states uint32) ([]TCPSocket, error) {
 	req := diagRequest(sockDiagByFamily, syscall.NLM_F_REQUEST|syscall.NLM_F_DUMP, family, ext, states)
 	if err := syscall.Sendto(fd, req, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
 		return nil, err
 	}
-	var out []tcpSocket
+	var out []TCPSocket
 	buf := make([]byte, 32<<10)
 	for {
 		n, _, err := syscall.Recvfrom(fd, buf, 0)
@@ -83,11 +83,11 @@ func dumpSockets(fd int, family, ext uint8, states uint32) ([]tcpSocket, error) 
 	}
 }
 
-// closeFlows destroys the established TCP sockets the core holds with this mark. The client gets a
+// CloseFlows destroys the established TCP sockets the core holds with this mark. The client gets a
 // RST, the core's read fails, and the core drops its upstream socket for that flow. A half-closed
 // flow counts, since a download can outlive the client's FIN. Slot inbounds listen on IPv4 only.
-func closeFlows(pid int, mark uint32) (int, error) {
-	core, err := coreSockets(pid)
+func CloseFlows(pid int, mark uint32) (int, error) {
+	core, err := CoreSockets(pid)
 	if err != nil {
 		return 0, err
 	}
@@ -96,7 +96,7 @@ func closeFlows(pid int, mark uint32) (int, error) {
 		return 0, err
 	}
 	defer syscall.Close(fd)
-	sockets, err := dumpSockets(fd, afInet, 0, 1<<tcpEstablished|1<<tcpCloseWait)
+	sockets, err := dumpSockets(fd, AFInet, 0, 1<<tcpEstablished|1<<tcpCloseWait)
 	if err != nil {
 		return 0, err
 	}
@@ -112,8 +112,8 @@ func closeFlows(pid int, mark uint32) (int, error) {
 	return closed, nil
 }
 
-func destroySocket(fd int, s tcpSocket) error {
-	req := diagRequest(sockDestroy, syscall.NLM_F_REQUEST|syscall.NLM_F_ACK, afInet, 0, 0)
+func destroySocket(fd int, s TCPSocket) error {
+	req := diagRequest(sockDestroy, syscall.NLM_F_REQUEST|syscall.NLM_F_ACK, AFInet, 0, 0)
 	copy(req[24:], s.id[:])
 	if err := syscall.Sendto(fd, req, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
 		return err
@@ -136,8 +136,8 @@ func destroySocket(fd int, s tcpSocket) error {
 	return nil
 }
 
-// coreSockets lists the socket inodes pid holds open.
-func coreSockets(pid int) (map[uint32]bool, error) {
+// CoreSockets lists the socket inodes pid holds open.
+func CoreSockets(pid int) (map[uint32]bool, error) {
 	dir := "/proc/" + strconv.Itoa(pid) + "/fd"
 	entries, err := os.ReadDir(dir)
 	if err != nil {

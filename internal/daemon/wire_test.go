@@ -54,11 +54,11 @@ func wireRig(t *testing.T) *rig {
 	r.reportApplied("block")
 	r.reportApplied("direct")
 	applied := appliedReport(r.targetOf("split"))
-	applied.NetworkID, applied.NetworkEstablished, applied.CoreEpoch = "n3", true, "e1"
+	applied.NetworkEstablished, applied.CoreEpoch = true, "e1"
 	r.paste("community", "news.example\nmore.example")
 	report := gateway.Report{Generation: r.c.state.runtimeGeneration, Topology: gateway.Topology{Epoch: "e1"}, Slots: []gateway.SlotReport{{Slot: "serving", Phase: gateway.Ready,
-		Applied: r.c.state.slots["serving"].Selection, Operation: r.operation("serving"), NetworkID: "n1", NetworkEstablished: true, CoreEpoch: "e1"},
-		{Slot: "direct", Phase: gateway.Ready, Applied: domain.Direct(), NetworkID: "n2", NetworkEstablished: true, CoreEpoch: "e1"}, applied},
+		Applied: r.c.state.slots["serving"].Selection, Operation: r.operation("serving"), NetworkEstablished: true, CoreEpoch: "e1"},
+		{Slot: "direct", Phase: gateway.Ready, Applied: domain.Direct(), NetworkEstablished: true, CoreEpoch: "e1"}, applied},
 		Core: gateway.CoreVersions{Release: "26.10.31", Running: "25.12.8"}}
 	if err := r.c.applyReport(t.Context(), report); err != nil {
 		t.Fatal(err)

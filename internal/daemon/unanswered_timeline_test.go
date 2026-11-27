@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/netdiag"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -48,11 +49,11 @@ func (l *timeline) oneRequest(server domain.ServerRef, answers bool) time.Time {
 	routes := upstreams(server, row.Server)
 	acked, unacked := time.Duration(0), uint32(0)
 	l.loop.socketsOf = func(int) (map[uint32]bool, error) { return map[uint32]bool{7: true}, nil }
-	l.loop.dump = func([]uint8) ([]tcpSocket, error) {
+	l.loop.dump = func([]uint8) ([]netdiag.TCPSocket, error) {
 		if !answers || len(routes) == 0 {
 			return nil, nil
 		}
-		return []tcpSocket{{Remote: routes[0].Remote, Inode: 7, Unacked: &unacked, LastAckRecv: &acked}}, nil
+		return []netdiag.TCPSocket{{Remote: routes[0].Remote, Inode: 7, Unacked: &unacked, LastAckRecv: &acked}}, nil
 	}
 	samples := 0
 	next := l.now()

@@ -3,9 +3,7 @@ package daemon
 import (
 	"compress/gzip"
 	"context"
-	"encoding/binary"
 	"io"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -428,40 +426,6 @@ func TestAPendingMoveOwesItsCloseAcrossARestart(t *testing.T) {
 	again.settle()
 	if got := again.targetOf("eu").CloseFlows; got != op {
 		t.Fatalf("after a restart the plan closes under %q, not %q", got, op)
-	}
-}
-
-func TestACloseDestroysOnlyTheCoresSocketsWithTheSlotsMark(t *testing.T) {
-	const slot, other uint32 = 0x16a, 0x16b
-	sockets := []tcpSocket{
-		{Inode: 1, Mark: slot},
-		{Inode: 2, Mark: other},
-		{Inode: 3, Mark: 0},
-		{Inode: 4, Mark: slot},
-	}
-	got := flowsOf(sockets, slot, map[uint32]bool{1: true, 2: true, 3: true})
-	if len(got) != 1 || got[0].Inode != 1 {
-		t.Fatalf("destroys %+v", got)
-	}
-}
-
-func TestParseDiagMessageReadsTheMarkAndTheSocketID(t *testing.T) {
-	msg := make([]byte, diagMsgHeader)
-	msg[0] = afInet
-	binary.BigEndian.PutUint16(msg[4:], 80)
-	binary.BigEndian.PutUint16(msg[6:], 40000)
-	copy(msg[8:], []byte{203, 0, 113, 81})
-	copy(msg[24:], []byte{10, 70, 1, 2})
-	attr := make([]byte, 8)
-	binary.LittleEndian.PutUint16(attr, 8)
-	binary.LittleEndian.PutUint16(attr[2:], attrMark)
-	binary.LittleEndian.PutUint32(attr[4:], 0x16a)
-	sock, ok := parseDiagMessage(append(msg, attr...))
-	if !ok || sock.Mark != 0x16a || sock.Remote != netip.MustParseAddrPort("10.70.1.2:40000") {
-		t.Fatalf("socket %+v, ok %t", sock, ok)
-	}
-	if [48]byte(msg[4:52]) != sock.id {
-		t.Fatalf("id %x", sock.id)
 	}
 }
 

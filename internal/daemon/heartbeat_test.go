@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/netdiag"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -43,9 +44,9 @@ func (l *timeline) stalling(server domain.ServerRef, died time.Time) {
 	remote := netip.MustParseAddrPort("198.51.100.1:443")
 	unacked := uint32(1)
 	l.loop.socketsOf = func(int) (map[uint32]bool, error) { return map[uint32]bool{7: true}, nil }
-	l.loop.dump = func([]uint8) ([]tcpSocket, error) {
+	l.loop.dump = func([]uint8) ([]netdiag.TCPSocket, error) {
 		quiet := max(l.now().Sub(died), 0)
-		return []tcpSocket{{Remote: remote, Inode: 7, Unacked: &unacked, LastAckRecv: &quiet}}, nil
+		return []netdiag.TCPSocket{{Remote: remote, Inode: 7, Unacked: &unacked, LastAckRecv: &quiet}}, nil
 	}
 	next := l.now()
 	l.onStep = func() {

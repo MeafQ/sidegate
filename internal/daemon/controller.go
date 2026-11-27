@@ -27,6 +27,7 @@ import (
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
+	"sidegate/internal/netdiag"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
@@ -148,7 +149,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		q.close()
 		return fail(err)
 	}
-	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, CloseFlows: closeFlows})
+	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, CloseFlows: netdiag.CloseFlows})
 	if err != nil {
 		writer.Close()
 		reader.Close()

@@ -386,7 +386,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 				var signals []domain.Signal
 				for _, target := range plan.Slots() {
 					s := appliedReport(target)
-					s.NetworkID, s.CoreEpoch, s.NetworkEstablished = target.Slot.Allocation.NetworkID, "lab", true
+					s.CoreEpoch, s.NetworkEstablished = "lab", true
 					report.Slots = append(report.Slots, s)
 				}
 				for _, ref := range plan.Servers() {
