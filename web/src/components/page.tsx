@@ -108,7 +108,7 @@ export const RetryButton = ({ onClick }: { onClick: () => void }) => <Button siz
 export function Cross({ what, words, action, className, markClassName, children }: { what: string; words: string; action?: ReactNode; className?: string; markClassName?: string; children?: ReactNode }) {
   const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], label: `${what}: ${words}`, className: cn("text-muted-foreground items-center", className) }
   const mark = <>{children}<span className={cn("flex items-center", markClassName)}><CircleXIcon aria-hidden className="size-3.5" /></span></>
-  return action === undefined ? <Fact {...shared} className={cn("justify-center", shared.className)}>{mark}</Fact> : <ActionCard {...shared} action={action}>{mark}</ActionCard>
+  return action === undefined ? <Fact {...shared} cue="box" className={cn("justify-center", shared.className)}>{mark}</Fact> : <ActionCard {...shared} action={action}>{mark}</ActionCard>
 }
 
 /** A read that failed, as its place's cross, whose fix is Retry. */

@@ -78,7 +78,7 @@ function ToastBody({ toast, act, close }: { toast: Said; act: () => void; close:
     <div role={toast.mark === "ok" ? "status" : "alert"} data-toast={toast.mark} data-reports={toast.id}
       className="bg-popover text-popover-foreground flex w-full min-w-0 items-center gap-2.5 rounded-lg border py-2 pr-2.5 pl-3 text-xs/relaxed shadow-lg">
       <MarkIcon mark={toast.mark} />
-      <div className="min-w-0 flex-1">{cut ? <Fact lines={whole} className="min-h-0 w-full">{words}</Fact> : words}</div>
+      <div className="min-w-0 flex-1">{cut ? <Fact lines={whole} className="min-h-0 w-[calc(100%+0.75rem)]">{words}</Fact> : words}</div>
       {toast.button && <Button size="sm" variant="outline" onClick={act}>{ICONS[toast.button.word]}{toast.button.word}</Button>}
       {toast.stays && (
         /* The standard icon button: 28px, and 40px on a phone. */

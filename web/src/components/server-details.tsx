@@ -71,7 +71,7 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div data-slot="row" className="contents">
       <span className="text-muted-foreground">{label}</span>
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="min-w-0">{children}</span>
     </div>
   )
 }

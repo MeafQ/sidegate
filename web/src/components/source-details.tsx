@@ -17,13 +17,12 @@ import { failedWords } from "@/components/page"
 import { NumberChoices } from "@/components/pickers"
 import { MarkIcon, Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
-import { useNow } from "@/lib/clock"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
 import { useSourceUrl, useView } from "@/lib/queries"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { expiryOf, refusalWords, trafficOf, type REFUSAL_WORDS } from "@/lib/troubles"
+import { refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -373,7 +372,6 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
             <Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button>
           </div>
         )}
-        {remote?.fetch.updatedAt && <ProviderReports quota={remote.provider.quota} />}
         <div className="flex items-center justify-end gap-2">
           <DialogClose asChild><Button variant="outline" disabled={state === "sending"}>Cancel</Button></DialogClose>
           <Button disabled={!canSave} aria-busy={form.way === "save" || undefined} onClick={save}>{form.way === "save" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
@@ -417,14 +415,6 @@ function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
       {opening !== null && opening.saved === rename.saved && <SourceSettings source={source} at={opening.at} onClose={() => setOpening(null)} />}
     </div>
   )
-}
-
-/** What the heading leaves out, so the owner knows the page won't warn of what it can't see: an expiry or traffic the provider
- * doesn't report. An expiry a year or more away is shown nowhere: providers send one as their "never". */
-function ProviderReports({ quota }: { quota: Extract<SourceView["origin"], { kind: "remote" }>["provider"]["quota"] }) {
-  const now = useNow()
-  const unreported = [expiryOf(quota.expires, now).kind === "unreported" && "expiry", trafficOf(quota, now).kind === "unreported" && "data limit"].filter((w) => w !== false)
-  return unreported.length > 0 && <div data-slot="provider-reports" className="text-muted-foreground text-xs/relaxed">Provider doesn't report {unreported.join(" or ")}</div>
 }
 
 /** A source's tab: its heading, then its servers. Its settings open in a dialog. */

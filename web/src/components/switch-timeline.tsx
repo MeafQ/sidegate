@@ -93,9 +93,8 @@ function Result({ signal, hidden }: { signal: Signal; hidden: readonly Optional[
   return <Fact lines={lines} label={words} className="-my-1.5 justify-center">{drawn}</Fact>
 }
 
-/** When an event happened, "5m ago", dotted under as every fact's words with more to them are (`FACT_CUE`), whose card says the
- * exact time, for the keys and a tap as for a pointer. Its words are muted, so its dots are at the muted words' full strength,
- * plain at rest beside them. Its card opens with its focus, and Enter or Space opens it too and never shuts it, so a key's press
+/** When an event happened, "5m ago", bare at rest as every fact's words with more to them are (`FACT_CUE`), whose card says the
+ * exact time, for the keys and a tap as for a pointer. Its words are muted. Its card opens with its focus, and Enter or Space opens it too and never shuts it, so a key's press
  * always shows the time. On a wide screen the card stands to its left, so it covers no time of the row under it. It stands over a
  * row's own press, and keeps the row's line height. */
 function When({ at }: { at: string }) {
@@ -104,7 +103,7 @@ function When({ at }: { at: string }) {
   return (
     <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }} side="left"
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
-      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums decoration-muted-foreground underline-offset-3">
+      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums">
       <span data-slot="when-words">{said}</span>
     </Fact>
   )

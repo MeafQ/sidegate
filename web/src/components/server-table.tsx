@@ -1,5 +1,5 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { CheckIcon, FlagIcon, ListFilterIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { CheckIcon, FlagIcon, InfoIcon, ListFilterIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -295,7 +295,7 @@ export const COLUMNS: Column[] = [
     render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. The columns after Name keep to what they draw, so at 1280px a config's
    * EDGE-STANDBY name is whole. */
-  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-20 @max-[51.5rem]/main:w-16", head: "text-right",
+  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-22 @max-[51.5rem]/main:w-16", head: "text-right",
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
   { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
     render: (_, r) => <InUseCell carries={r.uses} /> },
@@ -323,7 +323,13 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   const filtered = fields === null ? (col.filters?.length ?? 0) > 0 : fields.length > 0
   if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} />}</>
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
-  if (col.about) return <Fact lines={col.about} label={col.label} side="left" className="ml-auto w-fit items-end justify-center">{col.label}</Fact>
+  if (col.about) {
+    return (
+      <Fact lines={col.about} label={col.label} side="left" className="inline-flex justify-center align-middle">
+        <span className="inline-flex items-center gap-1">{col.label}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[51.5rem]/main:hidden" /></span>
+      </Fact>
+    )
+  }
   return <>{col.label}{col.detail && <span className={PING_WIDE}> {col.detail}</span>}</>
 }
 

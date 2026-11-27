@@ -226,12 +226,14 @@ const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "funct
 
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
 
-/** How a fact says at rest that it opens a card: words under a dotted rule, kept clear of the box's edges so nothing cuts it, which
- * goes to the ink under the pointer; and a mark, as Stability's bars, bare at rest, on the muted ground under the pointer. That ground
- * stands out past the mark's own inset, so the mark ends where the column's words do. */
+/** How a fact says it opens a card: bare at rest, on the muted ground under the pointer. Words' and a mark's ground stands out past
+ * their own inset, so they stay where the column's other words are: words to both sides, their ink going to the foreground, and a
+ * mark, as Stability's bars, to its right, so it ends where the column's words do. A box, a fact that is its own sized box as an icon
+ * mark is, takes the ground on itself. */
 const FACT_CUE = {
-  words: "py-0.5 underline decoration-muted-foreground/65 decoration-dotted underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground",
+  words: "-mx-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground",
   mark: "-mr-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted",
+  box: "rounded-md transition-colors hover:bg-muted hover:text-foreground",
 } as const
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard

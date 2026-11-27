@@ -66,7 +66,7 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   const now = useNow()
   const age = at && ago(at, now)
   return (
-    <Fact label={`Check for updates: ${[words, age].filter(Boolean).join(", ")}`} className="text-muted-foreground min-w-7 items-center justify-center"
+    <Fact label={`Check for updates: ${[words, age].filter(Boolean).join(", ")}`} cue="box" className="text-muted-foreground min-w-7 items-center justify-center"
       lines={[{ words, drawn: <Quiet>{words}</Quiet> }, ...(age ? [ageLine(age, age)] : [])]}>
       <CircleAlertIcon aria-hidden className="size-3.5" />
     </Fact>

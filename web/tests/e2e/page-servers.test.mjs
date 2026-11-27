@@ -874,15 +874,19 @@ describe("the Servers table at rest", () => {
     }
   })
 
-  test("17. a fact says at rest that it opens a card, words under a dotted rule and the bars on a ground under the pointer, and the name underlines under the pointer alone", async () => {
+  test("17. a fact is bare at rest and opens a card, its words and the bars on a ground under the pointer, and the name underlines under the pointer alone", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       const row = rowOf(page, "Frankfurt")
       await row.waitFor()
       const header = page.locator("thead").getByRole("button", { name: "Stability", exact: true })
-      assert.equal(await header.evaluate((el) => getComputedStyle(el).textDecorationStyle), "dotted", "the Stability header's dotted rule")
+      assert.equal(await header.evaluate((el) => getComputedStyle(el).textDecorationLine), "none", "the Stability header bare at rest")
+      const groundOf = (el) => () => el.evaluate((e) => getComputedStyle(e).backgroundColor)
+      const headerBefore = await groundOf(header)()
+      await header.hover()
+      await until(async () => (await groundOf(header)()) !== headerBefore, "the header's ground under the pointer")
       const bars = row.locator("[data-col=stability] button")
-      const ground = () => bars.evaluate((el) => getComputedStyle(el).backgroundColor)
+      const ground = groundOf(bars)
       const before = await ground()
       await bars.hover()
       await until(async () => (await ground()) !== before, "the bars' ground under the pointer")

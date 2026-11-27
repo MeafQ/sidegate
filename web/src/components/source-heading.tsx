@@ -496,7 +496,7 @@ export function SkippedMark({ entries, withConfig = false, fix }: { entries: rea
   const label = [skippedWords(entries.length), ...named.map((l) => `${l.name}: ${l.words}`)].join(". ")
   const mark = <ListXIcon aria-hidden className="size-3.5" />
   const quiet = "text-muted-foreground size-7 shrink-0 items-center justify-center font-normal"
-  if (!fix) return <Fact lines={lines} label={label} className={quiet}>{mark}</Fact>
+  if (!fix) return <Fact lines={lines} label={label} cue="box" className={quiet}>{mark}</Fact>
   const action = fix.kind === "support"
     ? <Button asChild size="sm" variant="outline" className="self-start"><a href={fix.href} target="_blank" rel="noreferrer"><LifeBuoyIcon />Support<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
     : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><ClipboardPasteIcon />Paste again</Button>

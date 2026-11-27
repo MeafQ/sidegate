@@ -54,7 +54,7 @@ export function ConnectionMark({ connection }: { connection: Connection }) {
   if (connection.kind === "connected") return null
   const since = clock(connection.since)
   return (
-    <Fact label={`Gateway unreachable since ${since}`} lines={[{ name: "Offline since", words: since }]} className={TOP_MARK}>
+    <Fact label={`Gateway unreachable since ${since}`} lines={[{ name: "Offline since", words: since }]} cue="box" className={TOP_MARK}>
       <UnplugIcon aria-hidden className="text-warning" />
     </Fact>
   )
@@ -73,7 +73,7 @@ export function UnifiCard({ trouble, answered, label, className, disabled, child
   if (trouble === "notAnswering") {
     const last = answered && clock(answered)
     return (
-      <Fact lines={last ? [named, { name: "Last answered", words: last }] : [named]} label={last ? `${label}. Last answered ${last}` : label} className={className} disabled={disabled}>
+      <Fact lines={last ? [named, { name: "Last answered", words: last }] : [named]} label={last ? `${label}. Last answered ${last}` : label} cue="box" className={className} disabled={disabled}>
         {children}
       </Fact>
     )

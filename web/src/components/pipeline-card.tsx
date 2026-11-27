@@ -46,13 +46,17 @@ export type AddRow = { words: string; disabled: boolean; onPress: () => void }
 /** Rule list → Exit, stacked on a phone. On a wider screen the two share the row, with the arrow between them. */
 const PAIR = "grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-start sm:gap-1.5"
 const ARROW = <span className="hidden h-7 items-center sm:flex" aria-hidden><ArrowRightIcon className="text-muted-foreground/60 size-3.5 shrink-0" /></span>
-/* A rule on a phone is a bar of its grip, number and ⋯ over its rule list and its Exit, which take the card's whole width. Wider, the
- * grip and number start the row and Remove ends it, Everything else keeping their places so every Exit ends at one right edge. */
-const RULE = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-2 p-2 sm:flex sm:items-start sm:p-2.5"
-/** The row's start: a rule's grip and number, Everything else's ↳, one width on every row. */
-const GUTTER = "flex h-7 shrink-0 items-center gap-0.5 sm:w-10"
-const RULE_PAIR = "max-sm:col-span-3 max-sm:row-start-2"
-const TRAILING = "flex shrink-0 items-center max-sm:col-start-3 max-sm:row-start-1"
+/* A rule's grip is a strip down its row's whole left edge, against the card's border. Beside it, on a phone, a bar of the rule's number
+ * and ⋯ over its rule list and its Exit; wider, the number starts the row and Remove ends it, Everything else keeping their places so
+ * every Exit ends at one right edge. */
+const RULE = "relative flex items-stretch p-0"
+const RULE_BODY = "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-2 p-2 sm:flex sm:items-start sm:p-2.5"
+/** The grip strip's width, which Everything else keeps as its own left edge so its columns line up with the rules'. */
+const STRIP = "w-7 shrink-0 sm:w-8"
+/** The row's number slot: a rule's number, Everything else's ↳, one width on every row. */
+const SLOT = "flex h-7 shrink-0 items-center sm:w-5 sm:justify-center"
+const RULE_PAIR = "max-sm:col-span-2 max-sm:row-start-2"
+const TRAILING = "flex shrink-0 items-center max-sm:col-start-2 max-sm:row-start-1"
 /* On a phone the live segment beside an Exit is as wide as what it says, so a ping is never cut. */
 const SEGMENT_FITS = "max-sm:[&>:not([role=combobox])]:w-auto max-sm:[&>:not([role=combobox])]:min-w-20"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
@@ -134,7 +138,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", className: "min-w-0 flex-1",
   } as const
   /* Exit's column: a phone stacks an Exit under its rule list or Everything else, after a ↳ that says where the match goes; wider,
-   * the gutter shows Everything else's ↳. The live route's segment joins the Exit's end, so every row is one line. The group
+   * the number slot shows Everything else's ↳. The live route's segment joins the Exit's end, so every row is one line. The group
    * stands with no segment too, so a change to Block or Direct keeps the Exit's control, and its focus, where it was. */
   const exitColumn = (field: string | undefined, menu: ReactNode, segment: ExitSegment, drawn: ReactNode) => (
     <div className="flex min-w-0 items-center gap-1.5" data-field={field}>
@@ -201,18 +205,19 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
       <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="h-9 w-full justify-center gap-1.5 rounded-none text-muted-foreground hover:text-foreground">
         <PlusIcon aria-hidden />{add.words}
       </Button>
-      <section aria-label="Default" className={cn("bg-muted/50 dark:bg-muted/40 flex items-start gap-1.5 border-t p-2 sm:p-2.5", defBlocked && FAILED_TINT)}>
-        <span aria-hidden className={cn(GUTTER, "max-sm:hidden")}>
-          <span className="flex size-6 items-center justify-center"><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
-        </span>
-        <div className={PAIR}>
-          <span className={cn("flex items-center text-xs sm:h-7 sm:px-2", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
-          {ARROW}
-          {exitColumn(undefined,
-            defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />,
-            defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
+      <section aria-label="Default" className={cn("bg-muted/50 dark:bg-muted/40 flex items-stretch border-t", defBlocked && FAILED_TINT)}>
+        <span aria-hidden className={STRIP} />
+        <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
+          <span aria-hidden className={cn(SLOT, "max-sm:hidden")}><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
+          <div className={PAIR}>
+            <span className={cn("flex items-center text-xs sm:h-7 sm:px-2", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
+            {ARROW}
+            {exitColumn(undefined,
+              defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />,
+              defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
+          </div>
+          <span aria-hidden className="shrink-0 max-sm:hidden sm:w-7" />
         </div>
-        <span aria-hidden className="shrink-0 max-sm:hidden sm:w-7" />
       </section>
     </div>
   )
@@ -227,14 +232,17 @@ function SortableRuleRow({ rule, n, named, still, amber, className, children }: 
   return (
     <li ref={setNodeRef} data-rule={rule.localKey} aria-label={`Rule ${n}`} style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
       className={cn(RULE, className, isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}>
-      <div className={cn(GUTTER, "max-sm:col-start-1 max-sm:row-start-1")}>
-        <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon-sm" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title="Drag to reorder" disabled={still}
-          className={cn("text-muted-foreground hover:text-foreground", still ? "cursor-default" : "cursor-grab touch-none active:cursor-grabbing")}>
-          <GripVerticalIcon aria-hidden />
-        </Button>
-        <span className={cn("min-w-3.5 text-[11px] leading-none font-medium tabular-nums select-none sm:text-center", amber ? "text-warning" : "text-muted-foreground")}><span className="sm:hidden">Rule </span>{n}</span>
+      <Button ref={setActivatorNodeRef} type="button" variant="ghost" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title="Drag to reorder" disabled={still}
+        className={cn(STRIP, "h-auto self-stretch rounded-none border-0 border-r border-border p-0 text-muted-foreground focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0",
+          still ? "bg-muted/15 opacity-50 cursor-default hover:bg-muted/15" : "bg-muted/25 hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
+        <GripVerticalIcon aria-hidden className="size-3.5" />
+      </Button>
+      <div className={RULE_BODY}>
+        <span className={cn(SLOT, "max-sm:col-start-1 max-sm:row-start-1")}>
+          <span className={cn("text-[11px] leading-none font-medium tabular-nums select-none", amber ? "text-warning" : "text-muted-foreground")}><span className="sm:hidden">Rule </span>{n}</span>
+        </span>
+        {children}
       </div>
-      {children}
     </li>
   )
 }

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode, type SyntheticEvent } from "react"
 import { Link, useNavigate } from "react-router"
-import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, SplitIcon, Undo2Icon } from "lucide-react"
+import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
@@ -26,8 +26,8 @@ import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
  * One width per column, so groups and servers line up. In the menu a phone gets, Ping is the p50 alone, as the table's is on a
- * phone, so a name keeps at least 182px of a 358px menu. */
-export const COL = { ping: "w-24 @max-[24rem]/menu:w-12", stability: "w-16" }
+ * phone, so a name keeps at least 182px of a 358px menu. Stability is wider where its header has room for its ⓘ. */
+export const COL = { ping: "w-24 @max-[24rem]/menu:w-12", stability: "w-20 @max-[24rem]/menu:w-16" }
 const PING_WIDE = "@max-[24rem]/menu:hidden"
 export const CELLS = "flex shrink-0 items-center justify-end text-right whitespace-nowrap tabular-nums [&>span]:shrink-0"
 /* The item adds its own invisible check after the row, which would push the columns out of line with the headers. */
@@ -51,7 +51,11 @@ export function Head({ title }: { title: ReactNode }) {
       <span className="flex-1 self-center">{title}</span>
       <span className={CELLS}>
         <span className={COL.ping}>Ping</span>
-        <Fact lines={STABILITY_HEADER} label="Stability" side="right" tabIndex={-1} className={cn(COL.stability, "-my-1.5 shrink-0 items-end justify-center")}>Stability</Fact>
+        <span className={cn(COL.stability, "flex justify-end")}>
+          <Fact lines={STABILITY_HEADER} label="Stability" side="right" tabIndex={-1} className="-my-1.5 flex-row items-center gap-1">
+            Stability<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[24rem]/menu:hidden" />
+          </Fact>
+        </span>
       </span>
     </span>
   )
