@@ -129,11 +129,13 @@ func TestAServedDeeplinkReadsAsItsProfile(t *testing.T) {
 		}
 	}
 	for link, want := range map[string]error{
-		"happ://routing/onadd/not*base64":                                                                                   ErrDeeplinkNotSupported,
-		"happ://add/" + base64.StdEncoding.EncodeToString(incyJSON):                                                         ErrDeeplinkNotSupported,
-		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte(`{"version":2}`)):                                ErrDeeplinkNotSupported,
-		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte(`{"BlockSites":["a.example"],"ProxySites":{}}`)): ErrMalformedProfile,
-		"happ://routing/onadd/" + strings.Repeat("A", MaxProfileBytes):                                                      ErrTooLarge,
+		"happ://routing/onadd/not*base64":                                                                                         ErrDeeplinkNotSupported,
+		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString(incyJSON) + "===":                                             ErrDeeplinkNotSupported,
+		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte("{\"Name\":\"\xff\",\"BlockSites\":[\"a.example\"]}")): ErrDeeplinkNotSupported,
+		"happ://add/" + base64.StdEncoding.EncodeToString(incyJSON):                                                               ErrDeeplinkNotSupported,
+		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte(`{"version":2}`)):                                      ErrDeeplinkNotSupported,
+		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte(`{"BlockSites":["a.example"],"ProxySites":{}}`)):       ErrMalformedProfile,
+		"happ://routing/onadd/" + strings.Repeat("A", MaxProfileBytes):                                                            ErrTooLarge,
 	} {
 		if _, err := servedProfile(link); !errors.Is(err, want) {
 			t.Errorf("%.40q: %v, want %v", link, err, want)

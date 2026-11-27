@@ -15,6 +15,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
@@ -52,8 +54,8 @@ var (
 // IsDeeplink says text is a Happ or INCY deeplink. One pasted, or given where a URL belongs, has no URL
 // to read again, so it never refreshes; only one a URL serves is read, as servedProfile has it.
 func IsDeeplink(text string) bool {
-	head := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, "\xef\xbb\xbf")))
-	return strings.HasPrefix(head, "happ://") || strings.HasPrefix(head, "incy://")
+	head := strings.TrimLeftFunc(strings.TrimPrefix(text, "\xef\xbb\xbf"), unicode.IsSpace)
+	return len(head) >= 7 && (strings.EqualFold(head[:7], "happ://") || strings.EqualFold(head[:7], "incy://"))
 }
 
 // routingDeeplinks are the heads of a Happ or INCY deeplink that adds a routing profile, its JSON
@@ -75,13 +77,20 @@ func servedProfile(text string) (Profile, error) {
 		if len(head) < len(prefix) || !strings.EqualFold(head[:len(prefix)], prefix) {
 			continue
 		}
-		payload := strings.TrimRight(head[len(prefix):], "=")
-		encoding := base64.RawStdEncoding
-		if strings.ContainsAny(payload, "-_") {
+		payload := head[len(prefix):]
+		var encoding *base64.Encoding
+		switch {
+		case strings.ContainsAny(payload, "-_") && strings.HasSuffix(payload, "="):
+			encoding = base64.URLEncoding
+		case strings.ContainsAny(payload, "-_"):
 			encoding = base64.RawURLEncoding
+		case strings.HasSuffix(payload, "="):
+			encoding = base64.StdEncoding
+		default:
+			encoding = base64.RawStdEncoding
 		}
 		decoded, err := encoding.DecodeString(payload)
-		if err != nil {
+		if err != nil || !utf8.Valid(decoded) {
 			return Profile{}, ErrDeeplinkNotSupported
 		}
 		p, err := ParseProfile(string(decoded))
