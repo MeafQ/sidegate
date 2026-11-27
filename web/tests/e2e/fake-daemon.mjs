@@ -36,6 +36,8 @@ export const source = (revision) => ({
   feed: null, stored: 3, missing: 0, resolved: ["l-ams", "l-fra", "l-par"], usedBy: [], removes: [], diagnostics: [], addedAt: H(24 * 30),
 })
 
+/** Go's caps, as internal/daemon's TestWireSamples writes them. */
+const LIMITS = JSON.parse(fs.readFileSync(new URL("../wire/limits.json", import.meta.url), "utf8"))
 const ACME_FEED = JSON.parse(fs.readFileSync(new URL("../../../internal/catalogue/testdata/acme-shape.json", import.meta.url), "utf8"))
 const FLAG = /[\u{1F1E6}-\u{1F1FF}]/gu
 /** Go's PlainLabel: no flags, runs of space as one, and a label of nothing but flags kept. */
@@ -187,7 +189,7 @@ const SLOT = { name: "string", exit: EXIT }
 const SLOT_EDIT_FIELDS = { rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"] }
 const SLOT_EDIT_ARMS = { status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow." }
 /** The lengths a timed switch holds for, in seconds: Go's Holds. */
-export const HOLDS = [3600, 14400, 86400]
+export const HOLDS = LIMITS.holdSeconds
 const HOLD_REFUSED = { status: 422, kind: "validation", reason: "malformed", message: "A timed switch holds for 1, 4 or 24 hours." }
 /** As Go's decodeSlotEdit and HoldDTO: one arm with exactly its keys and no null, a duration "always" or {"seconds": n > 0}, as the
  * edit, or the refusal. */
@@ -245,11 +247,11 @@ const pasted = (text) => /:\/\//.test(text ?? "")
 const isDeeplink = (text) => /^(happ|incy):\/\//i.test(String(text).replace(/^\uFEFF/, "").trim())
 const DEEPLINK = { status: 422, kind: "validation", reason: "deeplinkNotSupported", message: "A happ:// or incy:// link pins the lists it names, so it never refreshes. Use the routing profile's JSON URL instead." }
 /** Go's caps on rules and rule lists. */
-const MAX_RULES = 32
-const MAX_ENTRIES = 25_000
-const MAX_TEXT = 512 << 10
-const MIN_REFRESH = 15 * 60
-const MAX_REFRESH = 7 * 86_400
+const MAX_RULES = LIMITS.maxRules
+const MAX_ENTRIES = LIMITS.maxRuleEntries
+const MAX_TEXT = LIMITS.maxManualRuleBytes
+const MIN_REFRESH = LIMITS.minRefreshSeconds
+const MAX_REFRESH = LIMITS.maxRefreshSeconds
 /** Go's unroutable ranges, as first octets and prefixes a check reaches. */
 const PRIVATE = [[0, 8], [10, 8], [127, 8], [100 * 256 + 64, 10, 2], [169 * 256 + 254, 16, 2], [172 * 256 + 16, 12, 2], [192 * 256 + 168, 16, 2], [224, 4], [240, 4]]
 const isPrivate = ([a, b]) => PRIVATE.some(([net, bits, octets = 1]) => {
@@ -343,7 +345,7 @@ function admitTags(tags) {
   const refuse = (message) => ({ refusal: { status: 422, kind: "validation", reason: "badSelection", message } })
   const keys = new Set(tags.map((t) => t.trim().toLowerCase()))
   if ([...keys].some((k) => !/^[a-z0-9_.!-]{1,64}$/.test(k))) return refuse("A tag is letters, digits and - _ . ! only.")
-  if (keys.size === 0 || keys.size > 64) return refuse("A rule list picks 1 to 64 tags.")
+  if (keys.size === 0 || keys.size > LIMITS.maxSelectedTags) return refuse(`A rule list picks 1 to ${LIMITS.maxSelectedTags} tags.`)
   return { tags: [...keys].toSorted() }
 }
 /** Go's nameKey: a name as two names are compared. */
@@ -1027,7 +1029,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (unread) return fail(unread)
       const input = goDecode({ analyticsRetentionDays: "int" }, value)
       if (!input) return fail(UNFORMED)
-      if (input.analyticsRetentionDays < 1 || input.analyticsRetentionDays > 365) return fail({ status: 422, kind: "validation", reason: "retentionRange", message: "analyticsRetentionDays is outside 1..365." })
+      const [least, most] = [LIMITS.minRetentionDays, LIMITS.maxRetentionDays]
+      if (input.analyticsRetentionDays < least || input.analyticsRetentionDays > most) return fail({ status: 422, kind: "validation", reason: "retentionRange", message: `analyticsRetentionDays is outside ${least}..${most}.` })
       s.settings = { ...s.settings, ...input, revision: s.settings.revision + 1 }
       emit("settings")
       return json(200, s.settings)
@@ -1204,7 +1207,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const nameKey = input.name.trim().toLowerCase()
       if ([...s.splitRoutes.values()].some((sr) => sr.id !== id && sr.name.trim().toLowerCase() === nameKey)) return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "That name is already in use." })
       if (!existing && input.rules.length === 0) return fail({ status: 422, kind: "validation", reason: "ruleMissing", message: "A new split route needs at least one rule." })
-      if (input.rules.length > MAX_RULES) return fail({ status: 422, kind: "validation", reason: "tooManyRules", message: "A split route takes at most 32 rules." })
+      if (input.rules.length > MAX_RULES) return fail({ status: 422, kind: "validation", reason: "tooManyRules", message: `A split route takes at most ${MAX_RULES} rules.` })
       if (input.rules.some((r) => !r.list)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Each rule needs a rule list." })
       if (new Set(input.rules.map((r) => r.list)).size < input.rules.length) return fail({ status: 422, kind: "validation", reason: "duplicateRuleList", message: "Two rules are on one list." })
       const defaultChanged = !existing || JSON.stringify(existing.default) !== JSON.stringify(input.default)

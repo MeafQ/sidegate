@@ -1,0 +1,15 @@
+{
+  "holdSeconds": [
+    3600,
+    14400,
+    86400
+  ],
+  "maxManualRuleBytes": 524288,
+  "maxRefreshSeconds": 604800,
+  "maxRetentionDays": 365,
+  "maxRuleEntries": 250000,
+  "maxRules": 32,
+  "maxSelectedTags": 64,
+  "minRefreshSeconds": 900,
+  "minRetentionDays": 1
+}

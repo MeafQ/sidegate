@@ -388,6 +388,20 @@ func wireEnums(t *testing.T) map[string][]string {
 		"UpdateOutcome": constsOf(t, ".", "UpdateOutcome"), "UpdateReason": constsOf(t, ".", "UpdateReason"), "CheckFailure": constsOf(t, ".", "CheckFailure")}
 }
 
+// wireLimits are the caps Go enforces that the page and web/tests/e2e/fake-daemon.mjs repeat.
+func wireLimits() map[string]any {
+	holds := make([]int64, len(Holds))
+	for i, d := range Holds {
+		holds[i] = int64(d / time.Second)
+	}
+	return map[string]any{
+		"maxRules": domain.MaxRules, "maxSelectedTags": domain.MaxSelectedTags,
+		"maxRuleEntries": rulelist.MaxEntries, "maxManualRuleBytes": rulelist.MaxManualBytes,
+		"minRefreshSeconds": int64(fetch.MinRefresh / time.Second), "maxRefreshSeconds": int64(fetch.MaxRefresh / time.Second),
+		"holdSeconds": holds, "minRetentionDays": MinRetentionDays, "maxRetentionDays": MaxRetentionDays,
+	}
+}
+
 func encodedSample(t *testing.T, value any) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -403,7 +417,7 @@ func encodedSample(t *testing.T, value any) []byte {
 // fails here, and web/src/lib/wire.test.ts holds the samples to schema.ts, so new samples without
 // a schema change fail there. -update rewrites them.
 func TestWireSamples(t *testing.T) {
-	want := map[string][]byte{"enums": encodedSample(t, wireEnums(t))}
+	want := map[string][]byte{"enums": encodedSample(t, wireEnums(t)), "limits": encodedSample(t, wireLimits())}
 	for name, value := range wireSamples(t) {
 		want[name] = encodedSample(t, value)
 	}

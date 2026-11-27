@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, HOLD_SECONDS, MAX_SELECTED_TAGS, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
   SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
@@ -13,7 +13,7 @@ import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
  * Go's test, and new samples without a schema change fail here. */
 const dir = new URL("../../tests/wire/", import.meta.url)
 const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, dir), "utf8"))
-const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "enums.json").map((f) => f.replace(/\.json$/, ""))
+const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.json", "limits.json"].includes(f)).map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
   AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, ServerPage, Session, SettingsView,
@@ -124,6 +124,17 @@ test("every Go enum equals the schema's", () => {
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)
   }
+})
+
+test("the page's caps and their words are Go's", () => {
+  const limits = read("limits.json") as Record<string, number> & { holdSeconds: number[] }
+  assert.deepEqual([...HOLD_SECONDS], limits.holdSeconds, "a timed switch's lengths differ from Go's Holds")
+  assert.equal(MAX_SELECTED_TAGS, limits.maxSelectedTags)
+  for (const days of [limits.minRetentionDays, limits.maxRetentionDays]) assert.ok(Settings.safeParse({ analyticsRetentionDays: days }).success, `${days}d is within Go's retention`)
+  for (const days of [limits.minRetentionDays - 1, limits.maxRetentionDays + 1]) assert.equal(Settings.safeParse({ analyticsRetentionDays: days }).success, false, `${days}d is outside Go's retention`)
+  assert.equal(REFUSAL_WORDS.tooManyRules, `At most ${limits.maxRules} rules per route`)
+  assert.equal(REFUSAL_WORDS.tooManyEntries, `At most ${limits.maxRuleEntries.toLocaleString("en-US")} entries`)
+  assert.equal(REFUSAL_WORDS.retentionRange, `${limits.minRetentionDays}d to ${limits.maxRetentionDays}d`)
 })
 
 test("every code Go sends has words of its own, and the page has none for a code Go doesn't send", () => {

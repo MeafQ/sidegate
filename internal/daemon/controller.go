@@ -42,13 +42,19 @@ type Settings struct {
 	CheckForUpdates        bool `json:"checkForUpdates"`
 }
 
+// MinRetentionDays and MaxRetentionDays bound AnalyticsRetentionDays.
+const (
+	MinRetentionDays = 1
+	MaxRetentionDays = 365
+)
+
 func DefaultSettings() Settings {
 	return Settings{AnalyticsRetentionDays: 30, CheckForUpdates: true}
 }
 
 func (s Settings) validate() error {
-	if s.AnalyticsRetentionDays < 1 || s.AnalyticsRetentionDays > 365 {
-		return refuse(KindValidation, RefusedRetentionRange, "analyticsRetentionDays is outside 1..365.")
+	if s.AnalyticsRetentionDays < MinRetentionDays || s.AnalyticsRetentionDays > MaxRetentionDays {
+		return refuse(KindValidation, RefusedRetentionRange, fmt.Sprintf("analyticsRetentionDays is outside %d..%d.", MinRetentionDays, MaxRetentionDays))
 	}
 	return nil
 }
