@@ -405,6 +405,28 @@ describe("split routes", () => {
     }
   })
 
+  test("on a phone a rename keeps the heading's buttons on its row, and Used by's slot is underlined at rest and 40px to a finger", async () => {
+    seedSplit()
+    const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
+    try {
+      const heading = main(page).locator("[data-slot=split-route-heading]")
+      const tops = () => Promise.all(["How matching works", "Delete Home"].map((name) => heading.getByRole("button", { name }).evaluate((el) => Math.round(el.getBoundingClientRect().top))))
+      const [rest] = await tops()
+      await heading.getByRole("button", { name: "Rename Home" }).click()
+      const field = heading.getByRole("textbox", { name: "Name of Home" })
+      await field.waitFor()
+      assert.deepEqual(await tops(), [rest, rest], "the buttons stay where they were")
+      const fieldTop = await field.evaluate((el) => el.getBoundingClientRect().top)
+      assert.ok(fieldTop < rest + 40, "on the field's row")
+      await page.keyboard.press("Escape")
+      const slot = main(page).locator("[data-slot=used-by]").getByRole("link", { name: /Apple TV/ })
+      assert.equal(await slot.evaluate((el) => getComputedStyle(el.querySelector("span:last-child")).textDecorationLine), "underline")
+      assert.ok((await slot.evaluate((el) => el.getBoundingClientRect().height)) >= 40, "40px to a finger")
+    } finally {
+      await close()
+    }
+  })
+
   test("a rule whose list's refresh is failing keeps the pencil on its Edit, edged in amber, the line under its picker saying why", async () => {
     seedSplit([ruleView("r1", "community", { kind: "block" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })

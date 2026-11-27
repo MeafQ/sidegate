@@ -45,6 +45,10 @@ function freeSplitName(splitRoutes: readonly SplitRouteView[]): string {
 const firstEnabled = (...at: (HTMLElement | null | undefined)[]) => at.find((el) => el != null && !el.matches(":disabled, [aria-disabled=true]")) ?? null
 const nameControl = (box: HTMLElement | null) => box?.querySelector<HTMLElement>("[data-slot=split-route-heading] :is(input, button)")
 
+/* The heading's row never wraps: a name being typed narrows its field, so the buttons after it keep their place on a phone. */
+const HEADING = "flex min-w-0 flex-nowrap items-start justify-between gap-2"
+const TITLE = "flex min-h-7 min-w-0 flex-1 items-center gap-2 max-sm:min-h-10"
+
 /** Editor for an existing stored split route at /split-routes/:id. */
 function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: SplitRouteView; view: View; servers: Servers; list: Read<unknown> }) {
   const [keys, setKeys] = useState<ReadonlyMap<RuleId, string>>(new Map())
@@ -122,18 +126,20 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   return (
     <div ref={(el) => { box.current = el; container(el) }} className="flex max-w-3xl flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
       <div className="flex flex-col gap-1">
-        <div data-slot="split-route-heading" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
-          <NameEdit shown={shownName} start={shownName} pending={renaming} waits={out}
-            refuse={(text) => (isSplitNameTaken(text, view.splitRoutes, splitRoute.id) ? "Name in use" : null)}
-            onDraft={(text) => setRenameFrom((from) => (text === null ? null : from ?? { name: splitRoute.name, revision: splitRoute.revision }))}
-            onFinish={(name) => {
-              const typed = name?.trim()
-              if (!typed || typed === shownName) return
-              if (form.dirty) edit({ name: typed })
-              else rename.rename(typed, renameFrom)
-            }} />
-          <span className="ml-auto flex shrink-0 items-center gap-1">
+        <div data-slot="split-route-heading" className={HEADING}>
+          <div className={TITLE}>
+            <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+            <NameEdit shown={shownName} start={shownName} pending={renaming} waits={out}
+              refuse={(text) => (isSplitNameTaken(text, view.splitRoutes, splitRoute.id) ? "Name in use" : null)}
+              onDraft={(text) => setRenameFrom((from) => (text === null ? null : from ?? { name: splitRoute.name, revision: splitRoute.revision }))}
+              onFinish={(name) => {
+                const typed = name?.trim()
+                if (!typed || typed === shownName) return
+                if (form.dirty) edit({ name: typed })
+                else rename.rename(typed, renameFrom)
+              }} />
+          </div>
+          <span className="flex shrink-0 items-center gap-1">
             <MatchingToggle open={helpOpen} onToggle={() => setHelpOpen((o) => !o)} />
             <DeleteButton name={splitRoute.name} disabled={out} onDelete={() => setDeleting(true)} />
           </span>
@@ -144,9 +150,9 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             {usedBy.map(({ slot, reverts }, i) => (
               <span key={slot.id} className="inline-flex items-center gap-1.5">
                 {i > 0 && <span aria-hidden>·</span>}
-                <Link to="/" className="text-foreground inline-flex items-center gap-1.5 underline-offset-4 hover:underline" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
+                <Link to="/" className="group/link text-foreground inline-flex items-center gap-1.5 max-sm:-my-3 max-sm:min-h-10" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
                   <SlotDot slot={slot} servers={servers} />
-                  <span>{slot.name}</span>
+                  <span className="decoration-foreground/50 group-hover/link:decoration-foreground pb-0.5 underline underline-offset-2">{slot.name}</span>
                 </Link>
                 {reverts && <span>(reverts)</span>}
               </span>
@@ -301,18 +307,20 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
 
   return (
     <div ref={(el) => { box.current = el; container(el) }} className="flex max-w-3xl flex-col gap-3" data-control={actions.createSplitRoute(opening).control}>
-      <div data-slot="split-route-heading" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
-        <NameEdit shown={name} start={name} startNaming waits={out}
-          refuse={(text) => (isSplitNameTaken(text, view.splitRoutes) ? "Name in use" : null)}
-          onDraft={setTyping}
-          onFinish={(typedName) => {
-            const typed = typedName?.trim()
-            if (out || !typed || typed === name) return
-            form.edit({ name: typed })
-            setWhat(typed)
-          }} />
-        <span className="ml-auto flex shrink-0 items-center gap-1">
+      <div data-slot="split-route-heading" className={HEADING}>
+        <div className={TITLE}>
+          <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+          <NameEdit shown={name} start={name} startNaming waits={out}
+            refuse={(text) => (isSplitNameTaken(text, view.splitRoutes) ? "Name in use" : null)}
+            onDraft={setTyping}
+            onFinish={(typedName) => {
+              const typed = typedName?.trim()
+              if (out || !typed || typed === name) return
+              form.edit({ name: typed })
+              setWhat(typed)
+            }} />
+        </div>
+        <span className="flex shrink-0 items-center gap-1">
           <MatchingToggle open={helpOpen} onToggle={() => setHelpOpen((o) => !o)} />
         </span>
       </div>
