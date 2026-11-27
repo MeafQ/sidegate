@@ -54,11 +54,13 @@ function useKeptCarries(fresh: Map<ServerView["id"], Carry[]>): ReadonlyMap<Serv
 
 const NO_CARRIES: readonly Carry[] = []
 
-/** What makes a group of the filters, which stands as a button while it takes no press: a dashed frame and muted ink at full strength,
- * not the half strength that fades a disabled button below a readable contrast, and its title, which says why, still under the
- * pointer. Its span takes no box, so the button stays an item of the chip line. */
+/** What makes a group of the filters, which stands as a button while it takes no press: the surface, dashed edge and muted ink at
+ * full strength every filled button that can't act has (index.css), not the half strength that fades an outline one below a
+ * readable contrast, its fill held over the outline's dark hover, and its title, which says why, still under the pointer. Its span
+ * takes no box, so the button stays an item of the chip line. */
+const SAVES_NOT = "contents [&>button:disabled]:pointer-events-auto [&>button:disabled]:cursor-default [&>button:disabled]:opacity-100 [&>button:disabled]:text-muted-foreground [&>button:disabled]:bg-[color-mix(in_oklch,var(--muted)_55%,var(--background))]! [&>button:disabled]:border-dashed [&>button:disabled]:border-[color-mix(in_oklab,var(--border)_90%,var(--foreground)_15%)] [&>button:disabled]:shadow-none"
 function SavesNot({ children }: { children: ReactNode }) {
-  return <span className="contents [&>button:disabled]:text-muted-foreground [&>button:disabled]:pointer-events-auto [&>button:disabled]:cursor-not-allowed [&>button:disabled]:border-dashed [&>button:disabled]:opacity-100">{children}</span>
+  return <span className={SAVES_NOT}>{children}</span>
 }
 
 /** The filters that hide rows and are never saved: All servers'. */

@@ -1683,6 +1683,7 @@ describe("the board at a glance", () => {
         assert.equal(await eu.locator("[data-slot=slot-line] [data-slot=offline-badge]").count(), 1, `${theme}: on the tile's last line, not its header`)
         assert.equal(await eu.getByText("Offline", { exact: true }).count(), 1, `${theme}: said once`)
         assert.equal(await badge.locator("svg").count(), 1, `${theme}: with its mark`)
+        assert.equal(await badge.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.offsetHeight / 2), true, `${theme}: a pill, as New is`)
         const ratio = await contrastOf(badge)
         assert.ok(ratio >= 5.5, `${theme}: the badge's words read ${ratio.toFixed(2)}:1`)
         assert.equal(await eu.getAttribute("data-failed"), "true")

@@ -42,9 +42,9 @@ export type AddRow = { words: string; disabled: boolean; onPress: () => void }
 /** Rule list → Exit, stacked on a phone. On a wider screen the two share the row, with the arrow between them. */
 const PAIR = "grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-start sm:gap-1.5"
 const ARROW = <span className="hidden h-7 items-center sm:flex" aria-hidden><ArrowRightIcon className="text-muted-foreground/60 size-3.5 shrink-0" /></span>
-/* A phone's selectors and a rule's own buttons are 36px tall to tap, and 28px on a wider screen. */
-const TAP = "h-9 sm:h-7"
-const TRAIL = "size-9 sm:size-7"
+/* A phone's selectors and a rule's own buttons are 40px tall to tap, and 28px on a wider screen. */
+const TAP = "h-10 sm:h-7"
+const TRAIL = "size-10 sm:size-7"
 /* A rule on a phone is a bar of its number, grip, ↑ ↓ and Remove over its rule list and its Exit, which take the card's whole width.
  * Wider, the number and grip are its rail, and ↑ ↓ and Remove come after its Exit, Everything else keeping their width empty so every
  * Exit ends at one right edge. The rule's own box is `contents` on a phone, so its parts are the rule's grid cells. */
@@ -52,13 +52,14 @@ const RULE = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] sm:flex"
 const RULE_BODY = "contents sm:flex sm:min-w-0 sm:flex-1 sm:items-start sm:gap-1.5 sm:p-2.5"
 const RULE_RAIL = "max-sm:col-start-1 max-sm:row-start-1 max-sm:w-auto max-sm:flex-row max-sm:justify-start max-sm:gap-1 max-sm:self-center max-sm:border-r-0 max-sm:bg-transparent max-sm:py-1 max-sm:pl-2.5"
 const RULE_PAIR = "max-sm:col-span-3 max-sm:row-start-2 max-sm:px-2 max-sm:pb-2"
-const TRAILING = "flex shrink-0 items-center gap-1 max-sm:col-start-3 max-sm:row-start-1 max-sm:pt-1 max-sm:pr-2 sm:self-center"
+const TRAILING = "flex shrink-0 items-center gap-1 max-sm:gap-2 max-sm:col-start-3 max-sm:row-start-1 max-sm:pt-1 max-sm:pr-2 sm:self-center"
 const TRAILING_WIDTH = { moves: "w-22", alone: "w-7" } as const
 /* On a phone the live segment beside an Exit is as wide as what it says, so a ping is never cut. */
 const SEGMENT_FITS = "max-sm:[&>:not([role=combobox])]:w-auto max-sm:[&>:not([role=combobox])]:min-w-20"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
 const MOVE = "text-muted-foreground hover:text-foreground"
+const APART = "max-sm:rounded-md! max-sm:border!"
 
 /** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes. */
 export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onEditList, onInsertAll, menuKey, keyOf }: {
@@ -201,11 +202,12 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                   </div>
                   <div className={TRAILING}>
                     {moves && (
-                      <ButtonGroup>
-                        <Button type="button" data-part="up" variant="outline" size="icon" className={cn(MOVE, TRAIL)} aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, i - 1)}>
+                      /* On a phone ↑ and ↓ stand 8px apart, each in a frame of its own, as Remove stands from them. */
+                      <ButtonGroup className="max-sm:gap-2">
+                        <Button type="button" data-part="up" variant="outline" size="icon" className={cn(MOVE, TRAIL, APART)} aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, i - 1)}>
                           <ChevronUpIcon aria-hidden />
                         </Button>
-                        <Button type="button" data-part="down" variant="outline" size="icon" className={cn(MOVE, TRAIL)} aria-label={`Move ${named} down`} title="Move down" disabled={locked || i === rules.length - 1} onClick={() => onMoveRule(i, i + 1)}>
+                        <Button type="button" data-part="down" variant="outline" size="icon" className={cn(MOVE, TRAIL, APART)} aria-label={`Move ${named} down`} title="Move down" disabled={locked || i === rules.length - 1} onClick={() => onMoveRule(i, i + 1)}>
                           <ChevronDownIcon aria-hidden />
                         </Button>
                       </ButtonGroup>
@@ -276,7 +278,7 @@ function EditSegment({ list, trouble, pending, disabled, onEdit }: { list: RuleL
     : ["quiet", PencilIcon, `Edit ${list.name}`] as const
   const Icon = icon
   return (
-    <Button type="button" variant="outline" size="icon" data-part="edit-list" className={cn("size-9 shrink-0 sm:size-7", SEGMENT_TONES[tone])} aria-label={`Edit ${list.name}`} title={title} disabled={disabled}
+    <Button type="button" variant="outline" size="icon" data-part="edit-list" className={cn("size-10 shrink-0 sm:size-7", SEGMENT_TONES[tone])} aria-label={`Edit ${list.name}`} title={title} disabled={disabled}
       onClick={() => onEdit(list.id)}>
       <Icon aria-hidden className="size-3.5" />
     </Button>

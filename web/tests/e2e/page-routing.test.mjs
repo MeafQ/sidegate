@@ -460,7 +460,7 @@ describe("split routes", () => {
     }
   })
 
-  test("a rule dragged by its grip lands where the line says, and its ↑ ↓ beside Remove are 28px to press, 36px on a phone", async () => {
+  test("a rule dragged by its grip lands where the line says, and its ↑ ↓ beside Remove are 28px to press, 40px on a phone, 8px apart in frames of their own", async () => {
     seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" }), ruleView("r3", "community", { kind: "direct" })])
     const { page, close } = await open("split-routes/sr-tv")
     try {
@@ -481,8 +481,14 @@ describe("split routes", () => {
       await save(page).waitFor({ state: "detached" })
       assert.deepEqual(srSent().rules.map((r) => r.list), ["ads", "community", "us"])
       await page.setViewportSize({ width: 360, height: 800 })
-      const tapped = () => Promise.all(["Move rule 1, Ads down", "Remove rule 1, Ads"].map((name) => ruleAt(page, 1).getByRole("button", { name }).boundingBox()))
-      await until(async () => (await tapped()).every((b) => b.width === 36 && b.height === 36), "36px on a phone")
+      const tapped = () => Promise.all(["Move rule 2, Community up", "Move rule 2, Community down", "Remove rule 2, Community"].map((name) => ruleAt(page, 2).getByRole("button", { name }).evaluate((el) => {
+        const [r, s] = [el.getBoundingClientRect(), getComputedStyle(el)]
+        return { left: r.left, right: r.right, width: r.width, height: r.height, edge: s.borderLeftWidth, corners: [s.borderTopLeftRadius, s.borderTopRightRadius] }
+      })))
+      await until(async () => (await tapped()).every((b) => b.width === 40 && b.height === 40), "40px on a phone")
+      const [rise, fall, drop] = await tapped()
+      assert.ok(fall.left - rise.right >= 8 && drop.left - fall.right >= 8, `↑ ${fall.left - rise.right}px from ↓, ↓ ${drop.left - fall.right}px from Remove`)
+      for (const [name, b] of [["↑", rise], ["↓", fall]]) assert.ok(b.edge === "1px" && b.corners.every((c) => c !== "0px"), `${name} in a frame of its own`)
     } finally {
       await close()
     }

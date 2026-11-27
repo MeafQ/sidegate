@@ -218,7 +218,7 @@ const noRepeat = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.pr
  * the band and never takes width from the name. */
 function PinnedTag() {
   return (
-    <span data-slot="pinned-tag" className="bg-muted text-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-sm px-1.5 text-[0.625rem] font-medium">
+    <span data-slot="pinned-tag" className="bg-muted text-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-full px-2 text-[0.625rem] font-medium">
       <PinIcon aria-hidden className="size-3 fill-current" />Pinned
     </span>
   )
@@ -228,7 +228,7 @@ function PinnedTag() {
  * server is up, so a second green mark beside it would read as one more dot. Its name says which routes it carries. */
 function InUseTag({ label }: { label: string }) {
   return (
-    <span role="img" data-slot="in-use-tag" aria-label={label} title={label} className="text-muted-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium">
+    <span role="img" data-slot="in-use-tag" aria-label={label} title={label} className="text-muted-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-full border px-2 text-[0.625rem] font-medium">
       <CheckIcon aria-hidden className="size-3" />In use
     </span>
   )
@@ -264,7 +264,8 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
           <>
             <PinIcon aria-label="Pinned" className="text-foreground size-3.5 shrink-0 fill-current" />{name(server)}{dot}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums" aria-label={`ends ${heard}`} title={pinnedTitle(shown)}>{pinLeft(shown)}</Quiet>
-            <span className="ml-auto flex shrink-0 items-center gap-1">
+            {/* On a phone Set to and Return to auto take a line of their own, so the server's name is never cut for them. */}
+            <span className="flex shrink-0 items-center gap-1 max-sm:w-full max-sm:justify-end max-sm:gap-2 sm:ml-auto sm:w-auto">
               {reset && (
                 <Button type="button" size="sm" data-slot="switch-band-pin" className="shrink-0 tabular-nums" title={pinFor(label(server), hold)} disabled={clearing} onKeyDown={noRepeat} onClick={() => onPin(server)}>
                   Set to {holdWords(hold)}
@@ -295,7 +296,12 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
       case "offline": return <Toned tone="bad" className="truncate">Offline<Quiet> · {band.online} of {band.of} online</Quiet></Toned>
     }
   })()
-  return <div ref={root} tabIndex={-1} data-slot="switch-band" data-band={band.kind} className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 outline-none">{body}</div>
+  return (
+    <div ref={root} tabIndex={-1} data-slot="switch-band" data-band={band.kind}
+      className={cn("flex min-w-0 shrink-0 items-center gap-1.5 border-b px-3 outline-none", band.kind === "pinned" ? "min-h-11 py-2 max-sm:flex-wrap max-sm:gap-y-1.5 sm:h-11 sm:flex-nowrap sm:py-0" : "h-11")}>
+      {body}
+    </div>
+  )
 }
 
 /** The line under the list that says how long a pin holds, and beside it that a press of a row pins it for that long, as the band's

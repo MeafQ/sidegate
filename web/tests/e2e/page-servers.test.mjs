@@ -836,6 +836,7 @@ describe("the Servers table at rest", () => {
       await down.locator("[data-slot=offline-tag]").waitFor()
       assert.equal(await down.locator("[data-slot=offline-tag]").innerText(), "Offline")
       assert.equal(await down.locator("[data-slot=offline-tag] svg.lucide-circle-alert").count(), 1, "an icon of its own, not a dot")
+      assert.equal(await down.locator("[data-slot=offline-tag]").evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.offsetHeight / 2), true, "a pill, as New is")
       assert.equal(await down.getAttribute("data-offline"), "true")
       assert.notEqual(await down.evaluate((tr) => getComputedStyle(tr).backgroundColor), "rgba(0, 0, 0, 0)", "the row tinted")
       assert.equal(await down.locator("[data-col=ping] .line-through").count(), 1, "its last ping struck through")
@@ -1041,7 +1042,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. at 360 px every control of the filter popover is 40px tall and the popover never scrolls sideways", async () => {
+  test("17. at 360 px every control of the filter popover is 40px tall, its tabs, toggles and regions 8px apart in frames of their own, and the popover never scrolls sideways", async () => {
     const { page, close } = await open("servers", { width: 360, height: 800 })
     try {
       await rowOf(page, "Paris").waitFor()
@@ -1054,6 +1055,17 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         const short = await dialog.locator("button, [cmdk-item], input").evaluateAll((els) => els.map((e) => e.closest("[data-slot=input-group]") ?? e)
           .filter((e) => e.offsetParent !== null && e.offsetHeight < 40 && !e.parentElement.closest("[cmdk-item]")).map((e) => `${e.textContent.trim() || e.getAttribute("aria-label")}: ${e.offsetHeight}px`))
         assert.deepEqual(short, [], `${tab}: every tab, toggle, region and row 40px tall`)
+        /* Neighbours on one line stand 8px apart, each with its own edge all round. */
+        const crowded = await dialog.locator("[role=radiogroup], [role=group][aria-label=Regions]").evaluateAll((groups) => groups.flatMap((group) => {
+          const items = [...group.querySelectorAll(":scope > button")].map((b) => ({ b, r: b.getBoundingClientRect(), s: getComputedStyle(b) }))
+          return items.flatMap(({ b, r, s }, i) => {
+            const next = items[i + 1]
+            const words = b.textContent.trim()
+            const own = s.borderLeftWidth === "1px" && s.borderRightWidth === "1px" && [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius].every((x) => x !== "0px")
+            return [...(own ? [] : [`${words}: no frame of its own`]), ...(next && Math.abs(next.r.top - r.top) < 1 && next.r.left - r.right < 8 ? [`${words} → ${next.b.textContent.trim()}: ${next.r.left - r.right}px`] : [])]
+          })
+        }))
+        assert.deepEqual(crowded, [], `${tab}: every tab, toggle and region 8px from the next, in a frame of its own`)
         assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${tab}: no sideways scroll`)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, `${tab}: the page neither`)
       }
@@ -1061,6 +1073,43 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       await close()
     }
   })
+
+  for (const theme of ["light", "dark"]) {
+    test(`17. in ${theme} a Save as group that takes no press is drawn as every filled button that can't act is, dashed, with no forbidding cursor, and still says why`, async () => {
+      daemon.addAcme()
+      const { page, close } = await open("servers", { width: 1280, theme })
+      try {
+        await rowOf(page, "Amsterdam").waitFor()
+        await openFilter(page, "Country")
+        await page.getByRole("dialog").getByRole("option", { name: /Japan/ }).click()
+        await page.keyboard.press("Escape")
+        const saveAs = page.getByRole("button", { name: "Save as group", exact: true })
+        await until(async () => saveAs.isDisabled(), "Save as group takes no press")
+        await saveAs.hover()
+        /* The theme's colours come in by a transition as the page opens; read them once it ends. */
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
+        const [own, filled] = await saveAs.evaluate((el) => {
+          /* A disabled Save beside it, in the same place, draws what every filled button that can't act draws. */
+          const save = Object.assign(document.createElement("button"), { disabled: true, textContent: "Save" })
+          save.dataset.variant = "default"
+          save.dataset.size = "default"
+          el.after(save)
+          const keys = ["color", "backgroundColor", "borderTopStyle", "borderTopColor", "borderTopWidth", "opacity", "cursor"]
+          const read = (b) => Object.fromEntries(keys.map((k) => [k, getComputedStyle(b)[k]]))
+          const both = [read(el), read(save)]
+          save.remove()
+          return both
+        })
+        assert.equal(own.borderTopStyle, "dashed")
+        assert.equal(own.cursor, "default")
+        assert.deepEqual(own, filled, `${theme}: as a disabled Save`)
+        assert.equal(await saveAs.getAttribute("title"), "No servers match current filters")
+        assert.notEqual(await saveAs.evaluate((el) => getComputedStyle(el).pointerEvents), "none", "its title in reach of the pointer")
+      } finally {
+        await close()
+      }
+    })
+  }
 
   test("17. In use wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
     owners()

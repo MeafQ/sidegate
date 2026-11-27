@@ -314,7 +314,8 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
       <TableCell className={cn("py-2", WIDE)} />
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}><UsedBy lists={[list]} view={view} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><ActionSlots name={name} refresh={null} onEdit={edit} onDelete={remove} /></TableCell>
-      <TableCell className={cn("py-2 text-right", NARROW)}><RowMenu name={name} refresh={null} onEdit={edit} onDelete={remove} /></TableCell>
+      {/* A profile's list has Edit alone, which its name already is, so it has no menu to hold it. */}
+      <TableCell className={cn("py-2 text-right", NARROW)}>{remove && <RowMenu name={name} refresh={null} onEdit={edit} onDelete={remove} />}</TableCell>
     </TableRow>
   )
 }

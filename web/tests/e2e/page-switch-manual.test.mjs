@@ -80,6 +80,33 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
+  test("17. at 360 × 800 a pinned band has its pin, the server's whole name and 4h left on one line, Set to and Return to auto on a line of their own, and the menu inside the screen", async () => {
+    owners()
+    daemon.set({ catalogue: daemon.catalogue().map((s) => (s.id === "l-ams" ? { ...s, label: "Netherlands · proxy", name: null } : s)) })
+    prefer("group", AURORA, "l-ams", 4)
+    const { page, close } = await open("", { width: 360, height: 800, touch: true })
+    try {
+      await until(async () => (await pinned(page)).length === 2, "the pin held")
+      await line(page, "EU").tap()
+      await returnToAuto(page).waitFor()
+      await holdOf(page, "24h").tap()
+      await setTo(page, "24h").waitFor()
+      /* A transition the tap cut short ends as cancelled. */
+      await menu(page).evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      const cut = band(page).locator(".truncate").first()
+      assert.equal(await cut.innerText(), "Netherlands · proxy")
+      assert.equal(await cut.evaluate((el) => el.scrollWidth <= el.clientWidth), true, "the band's server name is whole")
+      const box = (l) => l.evaluate((el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right } })
+      const [name, left, set, back, frame] = await Promise.all([cut, band(page).getByText("4h left", { exact: true }), setTo(page, "24h"), returnToAuto(page), menu(page).locator("[data-slot=popover-content]")].map(box))
+      assert.ok(Math.abs(left.top - name.top) < 4, "4h left on the name's line")
+      assert.ok(set.top >= name.bottom && back.top >= name.bottom, "Set to and Return to auto under it")
+      assert.ok(Math.abs(set.top - back.top) < 1 && back.left - set.right >= 8, `Set to and Return to auto side by side, ${back.left - set.right}px apart`)
+      assert.ok(frame.top >= 0 && frame.bottom <= 800, `the menu stands inside the screen, ${JSON.stringify(frame)}`)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Pin for is a radio group: an arrow chooses the length it reaches, and the band's Pin says it", async () => {
     owners()
     const { page, close } = await open("")
@@ -210,6 +237,9 @@ describe("a pin on a group's or a source's server", () => {
       await returnToAuto(page).waitFor()
       assert.equal(await row(page, "Amsterdam").getAttribute("data-pinned"), "true")
       assert.equal(await row(page, "Amsterdam").locator("[data-slot=pinned-tag]").innerText(), "Pinned")
+      const pill = (el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.offsetHeight / 2
+      assert.equal(await row(page, "Amsterdam").locator("[data-slot=pinned-tag]").evaluate(pill), true, "Pinned is a pill, as New is")
+      assert.equal(await row(page, "Amsterdam").locator("[data-slot=in-use-tag]").evaluate(pill), true, "and so is In use")
       for (const other of ["Frankfurt", "Paris"]) assert.equal(await row(page, other).locator("[data-slot=pinned-tag]").count(), 0, `${other} untagged`)
       assert.equal(await chosenHold(page), "4h", "Pin for on the pin's own length")
       await row(page, "Paris").click()

@@ -200,6 +200,51 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
+  test("Enter on a row's Refresh keeps the keys on it while it spins, a second Enter asks nothing, and the pointer finds nothing to press on it", async () => {
+    seed(COMMUNITY)
+    const { page, close } = await open("rule-lists", { width: 1280 })
+    try {
+      const refresh = page.getByRole("button", { name: "Refresh Community", exact: true })
+      await refresh.focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await refresh.getAttribute("aria-busy")) === "true", "it spins")
+      const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName)
+      assert.equal(await focused(), "Refresh Community", "the keys stay on it")
+      assert.equal(await refresh.getAttribute("aria-disabled"), "true")
+      await until(() => requests("POST", "api/rule-sources/community/refresh").length === 1, "the refresh is asked for")
+      await page.keyboard.press("Enter")
+      await refresh.hover()
+      assert.deepEqual(await refresh.evaluate((el) => [getComputedStyle(el).cursor, getComputedStyle(el).backgroundColor]), ["default", "rgba(0, 0, 0, 0)"], "no press under the pointer")
+      assert.equal(requests("POST", "api/rule-sources/community/refresh").length, 1, "a second Enter asks nothing")
+      daemon.fetchedSource("community", {})
+      await until(async () => (await refresh.getAttribute("aria-busy")) === null, "it stops once the daemon has checked")
+      assert.equal(await focused(), "Refresh Community", "the keys still on it")
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone a profile's list is edited by its name, with no menu, and a bundle's list keeps its menu for Edit and Delete", async () => {
+    seed(bundle(), profile())
+    const { page, close } = await open("rule-lists", { width: 360, height: 800 })
+    try {
+      await unfold(page, "geosite.dat", "RoscomVPN")
+      for (const name of ["Block sites", "Proxy sites", "Direct IPs"]) {
+        assert.equal(await listRow(page, name).getByRole("button", { name: `More for ${name}` }).count(), 0, `${name} has no menu`)
+        const [w, h] = await listRow(page, name).getByRole("button", { name, exact: true }).evaluate((el) => [el.offsetWidth, el.offsetHeight])
+        assert.ok(w > 0 && h >= 40, `${name}'s name is a 40px press, ${w}×${h}`)
+      }
+      await listRow(page, "Block sites").getByRole("button", { name: "Block sites", exact: true }).click()
+      await dialog(page, "Edit rule list").waitFor()
+      await page.keyboard.press("Escape")
+      await dialog(page, "Edit rule list").waitFor({ state: "detached" })
+      await listRow(page, "Streaming").getByRole("button", { name: "More for Streaming" }).click()
+      assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Edit", "Delete"], "a bundle's list keeps Edit and Delete")
+    } finally {
+      await close()
+    }
+  })
+
   test("on a phone a profile's Create split route is a button under its name, one press, and only one of it shows at any width", async () => {
     seed(bundle(), profile())
     const { page, close } = await open("rule-lists", { width: 360 })

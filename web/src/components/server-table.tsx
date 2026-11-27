@@ -227,7 +227,7 @@ function NameWeekCard({ server, opening, open, draw }: { server: ServerView; ope
 /** What says a server is offline beside its name, in words and an icon of its own, so it reads without the dot's colour. */
 function OfflineTag() {
   return (
-    <span data-slot="offline-tag" className="bg-destructive/10 dark:bg-destructive/20 border-destructive/30 inline-flex text-red-800 dark:text-red-300 h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium">
+    <span data-slot="offline-tag" className="bg-destructive/10 dark:bg-destructive/20 border-destructive/30 inline-flex text-red-800 dark:text-red-300 h-5 shrink-0 items-center gap-1 rounded-full border px-2 text-[0.625rem] font-medium">
       <CircleAlertIcon aria-hidden className="size-3" />Offline
     </span>
   )

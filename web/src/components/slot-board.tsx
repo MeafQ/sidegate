@@ -448,7 +448,7 @@ function OpenInUnifi({ name }: { name: string }) {
  * mark, in place of the line's plain words, so the header keeps its width for the name. */
 function OfflineBadge({ words }: { words: string }) {
   return (
-    <span data-slot="offline-badge" className="border-destructive/30 bg-destructive/[0.08] dark:bg-destructive/20 inline-flex h-5 min-w-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium text-red-800 dark:text-red-200">
+    <span data-slot="offline-badge" className="border-destructive/30 bg-destructive/[0.08] dark:bg-destructive/20 inline-flex h-5 min-w-0 items-center gap-1 rounded-full border px-2 text-[0.625rem] font-medium text-red-800 dark:text-red-200">
       <CircleAlertIcon aria-hidden className="size-3 shrink-0" /><span className="truncate">{words}</span>
     </span>
   )
