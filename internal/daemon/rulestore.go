@@ -1,131 +1,16 @@
 package daemon
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"sidegate/internal/domain"
 )
-
-// upgradableVersion is the one earlier schema this build upgrades: the release whose rule lists each
-// held a URL of their own. Its rule lists are retired, not carried over, so the upgrade refuses a file
-// whose split routes still match one.
-const upgradableVersion = 15
-
-// v15RuleTables are the rule tables a schema 15 file holds, or a file of the release before rules
-// lacks, so the upgrade reads both alike.
-const v15RuleTables = `
-CREATE TABLE IF NOT EXISTS rule_lists(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_list_fetch(list TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_list_entries(list TEXT PRIMARY KEY, digest TEXT NOT NULL, domains BLOB NOT NULL, ips BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS split_routes(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS slot_rules(slot TEXT NOT NULL, pos INTEGER NOT NULL, id TEXT NOT NULL, list TEXT NOT NULL, exit BLOB NOT NULL,
-	PRIMARY KEY(slot, id)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_routes(slot TEXT NOT NULL, rule TEXT NOT NULL, carries BLOB NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_pending(slot TEXT NOT NULL, rule TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
-`
-
-// upgradeRuleSources takes a schema 15 file to stateSchemaVersion within tx. Every row but the old rule
-// lists' stays as it was. A split route or a legacy slot rule that still matches an old list, or a
-// split route that doesn't decode, refuses the upgrade, naming each, and the file is left as it was.
-// Otherwise each old list's ID is retired at its last revision, the URLs only the old lists held are
-// forgotten and their erase is owed, and the rule tables are made anew.
-func upgradeRuleSources(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, v15RuleTables); err != nil {
-		return err
-	}
-	var ruled bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('landings') WHERE name='rule')`).Scan(&ruled); err != nil {
-		return err
-	}
-	if !ruled {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE landings ADD COLUMN rule TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
-	}
-	var blockers []string
-	if err := scanAll(ctx, tx, `SELECT id, revision, body FROM split_routes ORDER BY id`, func(r *sql.Rows) error {
-		var id string
-		var revision int64
-		var body []byte
-		if err := r.Scan(&id, &revision, &body); err != nil {
-			return err
-		}
-		route, err := decodeSplitRoute(domain.SplitRouteID(id), domain.SplitRouteRevision(revision), body)
-		if err != nil {
-			blockers = append(blockers, fmt.Sprintf("split route %s doesn't decode (%v)", id, err))
-			return nil
-		}
-		for _, rule := range route.Rules {
-			blockers = append(blockers, fmt.Sprintf("split route %s rule %s matches rule list %s", id, rule.ID, rule.List))
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if err := scanAll(ctx, tx, `SELECT slot, id, list FROM slot_rules ORDER BY slot, pos`, func(r *sql.Rows) error {
-		var slot, id, list string
-		if err := r.Scan(&slot, &id, &list); err != nil {
-			return err
-		}
-		blockers = append(blockers, fmt.Sprintf("slot %s rule %s matches rule list %s", slot, id, list))
-		return nil
-	}); err != nil {
-		return err
-	}
-	if len(blockers) > 0 {
-		return fmt.Errorf("upgrading to schema %d: rule lists are now picked of rule sources, and the old lists aren't carried over, but %s. "+
-			"Remove those rules with the release that made them, then start this one again", stateSchemaVersion, strings.Join(blockers, "; "))
-	}
-	retired, owned := map[string]int64{}, []string{}
-	if err := scanAll(ctx, tx, `SELECT id, revision, body FROM rule_lists`, func(r *sql.Rows) error {
-		var id string
-		var revision int64
-		var body []byte
-		if err := r.Scan(&id, &revision, &body); err != nil {
-			return err
-		}
-		retired[retiredList(domain.RuleListID(id))] = revision
-		var w struct {
-			Remote *struct{ Location string } `json:"remote"`
-		}
-		if json.Unmarshal(body, &w) == nil && w.Remote != nil && strings.HasPrefix(w.Remote.Location, "list/"+id+"/") {
-			owned = append(owned, w.Remote.Location)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	for _, key := range slices.Sorted(maps.Keys(retired)) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO retired VALUES(?,?) ON CONFLICT(id) DO UPDATE SET revision=max(revision, excluded.revision)`, key, retired[key]); err != nil {
-			return err
-		}
-	}
-	for _, ref := range owned {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE ref=?`, ref); err != nil {
-			return err
-		}
-	}
-	if len(owned) > 0 {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta VALUES(?,1) ON CONFLICT(key) DO UPDATE SET value=1`, eraseOwedKey); err != nil {
-			return err
-		}
-	}
-	for _, table := range []string{"rule_list_fetch", "rule_list_entries", "rule_lists", "slot_rules"} {
-		if _, err := tx.ExecContext(ctx, `DROP TABLE `+table); err != nil {
-			return err
-		}
-	}
-	_, err := tx.ExecContext(ctx, landingsRuleIndex+ruleSourceTables+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion))
-	return err
-}
 
 // profileMetaWire is a profile source's last accepted metadata.
 type profileMetaWire struct {

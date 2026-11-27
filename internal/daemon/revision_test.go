@@ -35,12 +35,6 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 	source := func(id domain.SourceID) domain.IntentRevision {
 		return domain.IntentRevision(r.c.state.sources[id].Revision)
 	}
-	pass := func(id string) domain.Signal {
-		ping := 30 * time.Millisecond
-		r.clock = r.clock.Add(time.Second)
-		return domain.Signal{Stamp: domain.Stamp{Epoch: r.c.evidence.epoch, At: r.clock}, Server: r.ref(id), Kind: domain.ActiveProbe,
-			Verdict: domain.Succeeded, Purpose: domain.ManualProbe, Target: "t1", Ping: &ping, NewConn: &ping}
-	}
 	settings := func(days int) PutSettings {
 		if days == 0 {
 			days = r.c.state.settings.AnalyticsRetentionDays
@@ -70,19 +64,6 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a slot's timed switch returned", command: func() Command { return returnSlot{ID: "lab"} }},
 		{name: "a tick", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
 		{name: "a tick of a ticked server", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
-		{name: "a press", prepare: func() { r.frame(domain.WANUp, r.check("a", domain.Succeeded, 10)) }, command: func() Command {
-			return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b"), For: pinFor}
-		}},
-		{name: "a press on the preferred server", command: func() Command {
-			return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b"), For: pinFor}
-		}},
-		{name: "a stale clear", command: func() Command {
-			return ClearPreference{Owner: domain.GroupOwner(sourceGroup("good")), Server: "a", EndsAt: r.clock}
-		}},
-		{name: "a clear", command: func() Command {
-			p := storedHold(r.memory("eu").Hand)
-			return ClearPreference{Owner: domain.GroupOwner(sourceGroup("good")), Server: p.Server, EndsAt: p.endsAt()}
-		}},
 		{name: "a new group", command: func() Command {
 			return PutGroup{ID: "de", Name: "Germany", Members: ruleMembers(t, rule{Countries: []string{"DE"}})}
 		}},
@@ -127,7 +108,6 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a slot split", command: func() Command {
 			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: SetSlotExit(domain.SplitExit("sr-lab"), 0)}
 		}},
-		{name: "a press on All servers", command: func() Command { return PreferServer{Owner: domain.AllOwner(), Signal: pass("b"), For: pinFor} }},
 		{name: "a split route edited", command: func() Command {
 			return PutSplitRoute{ID: "sr-lab", Expected: 1, Name: "Lab split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
 		}},

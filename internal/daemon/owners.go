@@ -119,12 +119,12 @@ func (c *controller) rehomeRows(s *stage, beforeRows, afterRows map[domain.SlotI
 			switch {
 			case had && from == to:
 				if old.Exit != use.Exit && !begun {
-					c.stageOwner(s, to, left.choiceChanged(s.now))
+					c.stageOwner(s, to, left.choiceChanged())
 				}
 			case stands || begun:
 			case had && !followed[from] && !inherited[from]:
 				inherited[from] = true
-				c.stageOwner(s, to, left.choiceChanged(s.now))
+				c.stageOwner(s, to, left.choiceChanged())
 			default:
 				c.stageOwner(s, to, c.newOwner(after.route(use.Rule), left))
 			}

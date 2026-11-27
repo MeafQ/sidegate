@@ -43,13 +43,13 @@ func (r *rig) leaves(id domain.LineageID) {
 }
 
 // putSlotBody writes a slot through the page's handler, as the page sends it.
-func (r *rig) putSlotBody(id domain.SlotID, key string, headers map[string]string, body string) pressAnswer {
+func (r *rig) putSlotBody(id domain.SlotID, key string, headers map[string]string, body string) pageAnswer {
 	r.t.Helper()
 	return r.write(http.MethodPut, "api/slots/"+string(id), key, headers, body)
 }
 
 // write sends one page write through the handler and runs the controller's turns until it answers.
-func (r *rig) write(method, path, key string, headers map[string]string, body string) pressAnswer {
+func (r *rig) write(method, path, key string, headers map[string]string, body string) pageAnswer {
 	r.t.Helper()
 	rec, done := r.requestWith(method, path, key, headers, body)
 	for {
@@ -64,7 +64,7 @@ func (r *rig) write(method, path, key string, headers map[string]string, body st
 	}
 }
 
-func slotAnswered(t *testing.T, a pressAnswer) SlotView {
+func slotAnswered(t *testing.T, a pageAnswer) SlotView {
 	t.Helper()
 	var view SlotView
 	if err := json.Unmarshal([]byte(a.body), &view); err != nil || a.status != http.StatusOK {
@@ -409,7 +409,7 @@ func TestADeletedSlotsSwitchNeverReturns(t *testing.T) {
 func TestASlotsEditsOverHTTP(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
-	put := func(key string, headers map[string]string, body string) pressAnswer {
+	put := func(key string, headers map[string]string, body string) pageAnswer {
 		t.Helper()
 		return r.putSlotBody("eu", key, headers, body)
 	}
@@ -476,7 +476,7 @@ func TestASlotsEditsOverHTTP(t *testing.T) {
 	wantReason(t, "a create as an edit", answer2(r.putSlotBody("other", "create edit", creates, `{"kind":"keep"}`)), http.StatusBadRequest, RefusedMalformed)
 }
 
-func answer2(a pressAnswer) answer { return answer{status: a.status, body: a.body} }
+func answer2(a pageAnswer) answer { return answer{status: a.status, body: a.body} }
 
 // A daemon that was down when a switch fell due returns it before its first view: the slot shows its Exit
 // for good at the next version, and an editor holding the version before gets 412.

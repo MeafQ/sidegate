@@ -88,8 +88,7 @@ func TestAServerThatDoesNotOutpaceKeepsTheSteadyHysteresis(t *testing.T) {
 	}
 }
 
-// The line between the two is half the price and 80 ms, both. A current server the owner picked by hand
-// isn't climbed off while its hold lasts, nor one kept out climbed to.
+// The line between the two is half the price and 80 ms, both. Nothing climbs to a server kept out.
 func TestWhatOutpaces(t *testing.T) {
 	at := siteOf(probeTarget{URL: "http://t1.example/"})
 	ev := newEvidence("t1", map[domain.TargetID]site{"t1": at})
@@ -113,11 +112,7 @@ func TestWhatOutpaces(t *testing.T) {
 		if !e.climbs(ref("a")) || e.climbs(ref("b")) {
 			t.Errorf("%d ms over %d: climbs off a %v, off b %v", c.theirs, c.mine, e.climbs(ref("a")), e.climbs(ref("b")))
 		}
-		e.memory.Hand = handPick{at: heldPick{server: "a", hold: hold{At: t0, For: pinFor}}}
-		if e.climbs(ref("a")) {
-			t.Error("climbs off a server the owner picked by hand")
-		}
-		e.memory.Hand, e.memory.KeepOut = handPick{}, map[domain.LineageID]time.Time{"b": t0.Add(time.Minute)}
+		e.memory.KeepOut = map[domain.LineageID]time.Time{"b": t0.Add(time.Minute)}
 		if e.climbs(ref("a")) {
 			t.Error("climbs to a server kept out")
 		}
@@ -126,19 +121,6 @@ func TestWhatOutpaces(t *testing.T) {
 			t.Error("climbs on a full line")
 		}
 		ev.lineBusy = false
-	}
-}
-
-// A preferred server ten times slower than another stays at the half-hour pace.
-func TestAPickByHandIsNotClimbedOff(t *testing.T) {
-	t.Parallel()
-	l := outpaced(t, 350, 35)
-	m := l.r.memory("eu")
-	m.Hand = handPick{at: heldPick{server: "a", hold: hold{At: l.now(), For: pinFor}}}
-	l.r.setMemory("eu", m)
-	l.run(25 * time.Minute)
-	if got := l.comparisons(); got > 1 {
-		t.Fatalf("%d comparisons in 25 min off a server picked by hand", got)
 	}
 }
 

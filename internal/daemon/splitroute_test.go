@@ -803,44 +803,6 @@ func TestWhatASlotsRulesAreRefusedFor(t *testing.T) {
 	}
 }
 
-// All servers names its preference while a rule's box draws that server, though no default route does.
-func TestAPreferenceShowsThroughARule(t *testing.T) {
-	r := newTV(t)
-	r.putSplit("tv", domain.DirectExit(), on("streaming", domain.AllExit()))
-	r.settle()
-	r.runtimeReport("tv")
-	r.c.evidence.epoch = "e1"
-	a := r.sendBody("POST", "api/built-ins/all/preferred/e1", "press", pinBody(pinFor), r.test(domain.Succeeded, 25))
-	if a.status != 200 {
-		t.Fatalf("the press answered %d %s", a.status, a.body)
-	}
-	r.wantOn("tv", map[domain.RuleListID]string{"": "direct", "streaming": "e1"})
-	preferred := func() *PreferredDTO {
-		r.c.publish(r.clock)
-		return r.app.Snapshot().BuiltIns[0].Preferred
-	}
-	m := r.c.state.owners[domain.AllOwner()]
-	m.Hand = handPick{at: heldPick{server: "e1", hold: hold{At: r.clock, For: pinFor}}}
-	r.c.state.owners[domain.AllOwner()] = m
-	if p := preferred(); p != nil {
-		t.Errorf("before the rule shows it the view prefers %+v", p)
-	}
-	r.runtimeReport("tv")
-	p := preferred()
-	if p == nil || p.Server != "e1" {
-		t.Fatalf("the view prefers %+v", p)
-	}
-	if a := r.send("DELETE", "api/built-ins/all/preferred/e1?endsAt="+p.EndsAt.Format(time.RFC3339Nano), "clear", nil); a.status != 200 {
-		t.Fatalf("the clear answered %d %s", a.status, a.body)
-	}
-	if p := preferred(); p != nil {
-		t.Errorf("after a clear the view prefers %+v", p)
-	}
-	if e := r.switches()[0]; e.Reason != "preferred" || e.Owner.Kind != "builtin" {
-		t.Errorf("the press moved as %+v", e)
-	}
-}
-
 // A rule pointed at an Exit with nothing ready stays on the server it had until its deadline, which the
 // plan bridges and the view names, and goes down after it. The default route's is its own.
 func TestARuleLeavesItsServerByItsOwnDeadline(t *testing.T) {

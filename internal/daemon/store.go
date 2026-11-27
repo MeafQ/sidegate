@@ -22,7 +22,7 @@ import (
 	"sidegate/internal/fetch"
 )
 
-const stateSchemaVersion = 16
+const stateSchemaVersion = 17
 
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
@@ -55,8 +55,7 @@ CREATE TABLE records(lineage TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID
 CREATE TABLE ranking(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
 ` + routeTables + landingsRuleIndex + ruleSourceTables + switchAppliedIndex
 
-// switchAppliedIndex serves the reads of switches applied in a window. It changes no row, so a file
-// made without it gains it on open, at the same schema version.
+// switchAppliedIndex serves the reads of switches applied in a window.
 const switchAppliedIndex = `
 CREATE INDEX IF NOT EXISTS switch_events_applied ON switch_events(applied_at);
 `
@@ -398,12 +397,9 @@ func (s *store) migrate(ctx context.Context) error {
 			return err
 		}
 	case upgradableVersion:
-		if err := upgradeRuleSources(ctx, tx); err != nil {
+		if err := upgradeRetiredPreference(ctx, tx); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, switchAppliedIndex); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -646,7 +642,6 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}); err != nil {
 		return state, none, noGroups, noSplits, err
 	}
-	normalized := map[domain.Owner]policyMemory{}
 	if err := scanAll(ctx, s.writer, `SELECT id, memory FROM owners`, func(r *sql.Rows) error {
 		var key string
 		var body []byte
@@ -665,28 +660,16 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 			m.LeaveBy = leave
 		}
 		m.Backoff = m.Backoff.clamped(now, t)
-		stored := m.Hand
-		m.Hand = m.Hand.step(now, restarted{})
 		limit := now.Add(keepOutFor)
 		for l, until := range m.KeepOut {
 			if until.After(limit) {
 				m.KeepOut[l] = limit
 			}
 		}
-		if !m.Hand.sameStored(stored) {
-			normalized[owner] = m
-		}
 		state.owners[owner] = m
 		return nil
 	}); err != nil {
 		return state, none, noGroups, noSplits, err
-	}
-	// A hold the restart clamped or ended is stored as it now stands, so a later restart can't begin it
-	// again from the clock that was wrong.
-	if len(normalized) > 0 {
-		if err := s.commit(ctx, transaction{Owners: normalized}); err != nil {
-			return state, none, noGroups, noSplits, err
-		}
 	}
 	if state.records, err = readRecords(ctx, s.writer); err != nil {
 		return state, none, noGroups, noSplits, err

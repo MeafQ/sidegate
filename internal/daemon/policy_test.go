@@ -443,45 +443,6 @@ func TestJudgeRound(t *testing.T) {
 	}
 }
 
-// A hold keeps routine improvement off its server, never a failure: each failure trigger still begins
-// its confirmation on a held server, and a held server the Exit no longer allows is left at once, the
-// hold with it.
-func TestAHeldServerStillFailsOver(t *testing.T) {
-	tm := defaultTimings()
-	everyone := poolOf(lin("a"), lin("b"))
-	held := policyMemory{Selection: serving("a"), Hand: handPick{at: heldPick{server: "a", hold: hold{At: t0.Add(-time.Hour), For: pinFor}}}}
-	slow := newScene(domain.WANUp).healthy("b", 20)
-	for i := 4; i > 0; i-- {
-		slow.probe("a", time.Duration(i+1)*10*time.Second, domain.Succeeded, 300)
-	}
-	slow.probe("a", time.Second, domain.Succeeded, 1530)
-	for name, c := range map[string]struct {
-		w     *scene
-		cause cause
-	}{
-		"a failed heartbeat":  {newScene(domain.WANUp).healthy("b", 20).healthy("a", 20).probe("a", time.Second, domain.Failed, 0), failedProbe},
-		"a slow heartbeat":    {slow, slowHeartbeat},
-		"a passive suspicion": {newScene(domain.WANUp).healthy("b", 20).healthy("a", 20).passive("a", time.Second), passiveSuspicion},
-	} {
-		t.Run(name, func(t *testing.T) {
-			d := decide(t0, groupSlot(t), everyone, held, c.w.evidence, tm)
-			if got := d.Memory.Campaign; got == nil || got.Path != failurePath || got.Cause != c.cause {
-				t.Fatalf("campaign %+v on a held server, want the failure path for %s", got, causeNames[c.cause])
-			}
-		})
-	}
-	t.Run("leaving the pool", func(t *testing.T) {
-		w := newScene(domain.WANUp).healthy("a", 20).healthy("b", 20)
-		d := decide(t0, groupSlot(t), poolOf(lin("b")), held, w.evidence, tm)
-		if d.Switch == nil || d.Switch.Selection != serving("b") {
-			t.Fatalf("switch %+v, want b once the Exit drops the held server", d.Switch)
-		}
-		if h := d.Memory.Hand.step(t0, settledOn{d.Switch.Selection}); h.holding(t0) != nil {
-			t.Errorf("the move off a kept its hold %+v", h)
-		}
-	})
-}
-
 func TestSlowHeartbeatStartsRoundsOnlyInStablePing(t *testing.T) {
 	tm := defaultTimings()
 	everyone := poolOf(lin("a"), lin("b"))

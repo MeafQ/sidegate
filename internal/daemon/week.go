@@ -217,9 +217,8 @@ func p95(ds []time.Duration) *float64 {
 
 const servedEvery = time.Minute
 
-// facts reads the week again when a switch has landed since, or it is a minute old. slots is the same
-// view's slots, so the owner names its preference exactly while a box of it draws that server applied.
-func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.Time, slots []SlotView) ownerFacts {
+// facts reads the week again when a switch has landed since, or it is a minute old.
+func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.Time) ownerFacts {
 	if c.servedAt.IsZero() || now.Sub(c.servedAt) >= servedEvery {
 		c.readServed(now)
 	}
@@ -231,22 +230,7 @@ func (c *controller) facts(o domain.Owner, exit domain.Exit, w world, now time.T
 	if len(f.Order) > 0 {
 		f.FirstChoice = &f.Order[0]
 	}
-	if p := e.memory.Hand.holding(now); p != nil && c.shownOn(o, p.Server, slots) {
-		f.Preferred = &PreferredDTO{Server: p.Server, EndsAt: p.endsAt()}
-	}
 	return f
-}
-
-// shownOn says a route whose Exit is o is given in slots as applied on server. A preference stands from
-// its press's commit, before any route moves, and only the boxes say the owner is on it: what the gate,
-// the core or a read says reaches the owner through them alone.
-func (c *controller) shownOn(o domain.Owner, server domain.LineageID, slots []SlotView) bool {
-	return slices.ContainsFunc(slots, func(v SlotView) bool {
-		return slices.ContainsFunc(c.state.slots[v.ID].uses(c.world.splits), func(use exitUse) bool {
-			on, applied := v.routeApplied(use.Rule)
-			return use.owner() == o && applied && on == server
-		})
-	})
 }
 
 func (c *controller) readServed(now time.Time) {

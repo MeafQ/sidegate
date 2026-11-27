@@ -276,15 +276,6 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	mux.Handle("POST "+base+"api/update/check", w.unkeyed(http.StatusOK, w.checkForUpdates))
 	mux.Handle("POST "+base+"api/update", w.unkeyed(http.StatusAccepted, w.pressUpdate))
 	mux.Handle("POST "+base+"api/servers/{id}/probe", w.probe())
-	group := func(r *http.Request) domain.Owner { return domain.GroupOwner(domain.GroupID(r.PathValue("id"))) }
-	source := func(r *http.Request) domain.Owner { return domain.SourceOwner(domain.SourceID(r.PathValue("id"))) }
-	mux.Handle("POST "+base+"api/groups/{id}/preferred/{server}", w.press(group))
-	mux.Handle("POST "+base+"api/sources/{id}/preferred/{server}", w.press(source))
-	all := func(*http.Request) domain.Owner { return domain.AllOwner() }
-	mux.Handle("POST "+base+"api/built-ins/all/preferred/{server}", w.press(all))
-	write("DELETE "+base+"api/built-ins/all/preferred/{server}", parseClearPreference(all))
-	write("DELETE "+base+"api/groups/{id}/preferred/{server}", parseClearPreference(group))
-	write("DELETE "+base+"api/sources/{id}/preferred/{server}", parseClearPreference(source))
 	noRoute := func(*http.Request, []byte) (Command, *Answer) {
 		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNoRoute, "No such route.")
 	}
@@ -772,39 +763,6 @@ func (w *web) probe() http.Handler {
 	})
 }
 
-// press tests a server of a group, a source or All servers, as a Test does, and only a pass goes to the controller,
-// which moves the owner's routes to it and holds it for the body's length. A failed or unknown Test moves
-// nothing and is its answer. A body out of shape is refused before any Test.
-func (w *web) press(owner func(*http.Request) domain.Owner) http.Handler {
-	return w.outside("press", maxBody, func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
-		var in PreferInputDTO
-		if refused := decode(body, &in); refused != nil {
-			return refused
-		}
-		length, refused := in.admit()
-		if refused != nil {
-			return refused
-		}
-		sig, err := w.app.probe(r.Context(), domain.LineageID(r.PathValue("server")))
-		var refusal *CommandError
-		switch {
-		case errors.As(err, &refusal):
-			return refusal.answer()
-		case err != nil:
-			writeAnswer(rw, webRefusal(http.StatusServiceUnavailable, "retryable", RefusedUnfinished, "The test didn't finish. Try again."))
-			return nil
-		case sig.Verdict != domain.Succeeded:
-			encoded, err := json.Marshal(probeResultOf(sig))
-			if err != nil {
-				writeAnswer(rw, unavailable())
-				return nil
-			}
-			return &Answer{Status: http.StatusOK, Body: encoded}
-		}
-		return runs{PreferServer{Owner: owner(r), Signal: sig, For: length}}
-	})
-}
-
 // maxKeyBody holds { "key": ... } around the longest key install takes.
 const maxKeyBody = MaxAPIKey + 64
 
@@ -1039,17 +997,6 @@ func parseTickServer(r *http.Request, body []byte) (Command, *Answer) {
 		return nil, refused
 	}
 	return TickServer{Group: domain.GroupID(r.PathValue("id")), Server: domain.LineageID(r.PathValue("server")), Ticked: dto.Ticked}, nil
-}
-
-// parseClearPreference reads which preference the page showed: its server, and its end in endsAt.
-func parseClearPreference(owner func(*http.Request) domain.Owner) func(*http.Request, []byte) (Command, *Answer) {
-	return func(r *http.Request, _ []byte) (Command, *Answer) {
-		endsAt, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("endsAt"))
-		if err != nil {
-			return nil, webRefusal(http.StatusBadRequest, "validation", RefusedBadQuery, "endsAt must be the preference's end, as the view gives it.")
-		}
-		return ClearPreference{Owner: owner(r), Server: domain.LineageID(r.PathValue("server")), EndsAt: endsAt}, nil
-	}
 }
 
 // parseRefreshSource reads a refresh's optional body, a User-Agent to store and fetch with.

@@ -174,43 +174,6 @@ func (dto SlotEditDTO) admit() (SlotEdit, *Answer) {
 
 const slotEditArms = "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow."
 
-// PreferInputDTO is a press's body, {"seconds": n}: how long the press holds its server. A press is never
-// for always.
-type PreferInputDTO struct {
-	Seconds int64 `json:"seconds"`
-}
-
-// UnmarshalJSON takes exactly the key "seconds", as the wire spells it, holding a whole number: encoding/json
-// would match "Seconds" to it and read a null as a field left out.
-func (p *PreferInputDTO) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil || len(fields) != 1 {
-		return errors.New(preferShape)
-	}
-	raw, ok := fields["seconds"]
-	if !ok || string(bytes.TrimSpace(raw)) == "null" {
-		return errors.New(preferShape)
-	}
-	if err := json.Unmarshal(raw, &p.Seconds); err != nil {
-		return errors.New(preferShape)
-	}
-	return nil
-}
-
-const preferShape = `a press's body is {"seconds": n}`
-
-// admit takes a press held for one of Holds.
-func (p PreferInputDTO) admit() (time.Duration, *Answer) {
-	for _, hold := range Holds {
-		if int64(hold/time.Second) == p.Seconds {
-			return hold, nil
-		}
-	}
-	return 0, invalid(RefusedMalformed, pinRefusal)
-}
-
-const pinRefusal = "A pin holds for 1, 4 or 24 hours."
-
 // SlotRuleInputDTO is schema.ts's SlotRuleInput. A new rule leaves its id to the daemon.
 type SlotRuleInputDTO struct {
 	ID   domain.RuleID     `json:"id,omitempty"`
@@ -416,19 +379,6 @@ func (v SlotView) drawn() drawnRoute {
 	return drawnRoute{v.Status, v.Pending, v.Server, v.AppliedServer, v.Runtime.Phase}
 }
 
-// routeApplied is appliedOn of one of the slot's routes, its default under "".
-func (v SlotView) routeApplied(rule domain.RuleID) (domain.LineageID, bool) {
-	if rule == "" {
-		return v.appliedOn()
-	}
-	for _, r := range v.Rules {
-		if r.ID == rule {
-			return drawnRoute{r.Status, r.Pending, r.Server, r.AppliedServer, v.Runtime.Phase}.appliedOn()
-		}
-	}
-	return "", false
-}
-
 func (v SlotView) appliedOn() (domain.LineageID, bool) { return v.drawn().appliedOn() }
 
 func (v SlotView) drawnServer() *domain.LineageID { return v.drawn().on() }
@@ -506,13 +456,12 @@ type BuiltInExitView struct {
 	Resolved    []domain.LineageID `json:"resolved"`
 	FirstChoice *domain.LineageID  `json:"firstChoice"`
 	Order       []domain.LineageID `json:"order"`
-	Preferred   *PreferredDTO      `json:"preferred"`
 	Moves7d     int                `json:"moves7d"`
 }
 
 func allView(w world, f ownerFacts) BuiltInExitView {
 	return BuiltInExitView{ID: domain.BuiltInAll, Name: "All servers", Resolved: lineageIDs(w.all.members), FirstChoice: f.FirstChoice,
-		Order: append([]domain.LineageID{}, f.Order...), Preferred: f.Preferred, Moves7d: f.Moves7d}
+		Order: append([]domain.LineageID{}, f.Order...), Moves7d: f.Moves7d}
 }
 
 func lineageIDs(lineages []domain.Lineage) []domain.LineageID {
@@ -634,29 +583,20 @@ type GroupView struct {
 	Moves7d     int                  `json:"moves7d"`
 	FirstChoice *domain.LineageID    `json:"firstChoice"`
 	Order       []domain.LineageID   `json:"order"`
-	Preferred   *PreferredDTO        `json:"preferred"`
-}
-
-// PreferredDTO is the server a group's, source's or All servers' slots were pinned to by hand, and when the
-// pin ends.
-type PreferredDTO struct {
-	Server domain.LineageID `json:"server"`
-	EndsAt time.Time        `json:"endsAt"`
 }
 
 // ownerFacts is what a group or source has in common as an Exit: how often it moved in the week, what
-// a new slot on it would get, and the server its owner prefers until when.
+// a new slot on it would get, and its order.
 type ownerFacts struct {
 	Moves7d     int
 	FirstChoice *domain.LineageID
 	Order       []domain.LineageID // The owner's order, keep-out included.
-	Preferred   *PreferredDTO
 }
 
 func groupView(g domain.Group, w world, f ownerFacts) GroupView {
 	view := GroupView{ID: g.ID, Revision: g.Revision, Name: g.Name, Members: membersDTO(g.Members), Ticked: append([]domain.LineageID{}, g.Ticked...),
 		Resolved: lineageIDs(w.members[g.ID]), UsedBy: usageRefs(w.usedBy(g.ID)), Moves7d: f.Moves7d, FirstChoice: f.FirstChoice,
-		Order: append([]domain.LineageID{}, f.Order...), Preferred: f.Preferred}
+		Order: append([]domain.LineageID{}, f.Order...)}
 	return view
 }
 
@@ -775,7 +715,6 @@ type SourceView struct {
 	NameSet     bool                  `json:"nameSet"` // The owner typed it. Otherwise it follows the provider.
 	FirstChoice *domain.LineageID     `json:"firstChoice"`
 	Order       []domain.LineageID    `json:"order"`
-	Preferred   *PreferredDTO         `json:"preferred"`
 	Moves7d     int                   `json:"moves7d"`
 	Origin      OriginDTO             `json:"origin"`
 	Feed        *FeedDTO              `json:"feed"` // Null until a document is read.
@@ -882,7 +821,7 @@ var reasonNames = map[domain.Reason]string{
 	domain.InitialSelection: "initialSelection", domain.FailureMove: "failureMove", domain.SlownessMove: "slownessMove",
 	domain.ImprovementMove: "improvementMove", domain.ExitChanged: "exitChanged",
 	domain.ServerLeftFeed: "serverLeftFeed", domain.RefusedByCore: "serverRefused", domain.RevisionChanged: "revisionChanged",
-	domain.Recovery: "recovery", domain.UDPMove: "udpMove", domain.PreferredMove: "preferred",
+	domain.Recovery: "recovery", domain.UDPMove: "udpMove",
 }
 
 // OwnerDTO is who moved: a slot's default route or one of its rules on its own, or a group, a source or
@@ -1417,7 +1356,7 @@ func sourceNames(sources map[domain.SourceID]domain.Source, fetches map[domain.S
 func sourceView(source domain.Source, name string, fs catalogue.FetchState, w world, due time.Time, diff *refreshEvent, f ownerFacts) SourceView {
 	c := w.catalogue
 	view := SourceView{ID: source.ID, Revision: source.Revision, Name: name, NameSet: source.Name != "",
-		FirstChoice: f.FirstChoice, Order: append([]domain.LineageID{}, f.Order...), Preferred: f.Preferred, Moves7d: f.Moves7d,
+		FirstChoice: f.FirstChoice, Order: append([]domain.LineageID{}, f.Order...), Moves7d: f.Moves7d,
 		Origin: OriginDTO{Kind: "manual"}, Feed: feedDTO(source.Feed), Diagnostics: []DiagnosticDTO{}, Removes: []domain.GroupID{},
 		Resolved: lineageIDs(w.Pool(domain.SourceExit(source.ID)).members)}
 	deletion := w.sourceDeletion(source.ID)

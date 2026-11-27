@@ -120,15 +120,12 @@ func wireSamples(t *testing.T) map[string]any {
 	}
 	diff := refreshEvent{Added: 1, Missing: 2, Changed: 3, Diagnostics: []catalogue.Diagnostic{{Entry: 4, Code: catalogue.CodeUnsupportedProtocol, Field: "field"}}}
 	world := r.c.world
-	facts := ownerFacts{Moves7d: 2, FirstChoice: ptr(domain.LineageID("a")), Order: []domain.LineageID{"a", "b"},
-		Preferred: &PreferredDTO{Server: "a", EndsAt: at.Add(21 * time.Hour)}}
+	facts := ownerFacts{Moves7d: 2, FirstChoice: ptr(domain.LineageID("a")), Order: []domain.LineageID{"a", "b"}}
 	samples["SourceView.remote"] = sourceView(remote, "Remote", fetchState, world, at.Add(time.Hour), &diff, facts)
-	samples["GroupView.preferred"] = groupView(world.groups["mine"], world, facts)
 	samples["SourceView.manual"] = sourceView(domain.Source{ID: "s", Revision: 1, Name: "Manual",
 		Origin: domain.ManualOrigin(domain.Manual{Text: "ref"})}, "Manual", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 	samples["SourceView.unread"] = sourceView(domain.Source{ID: "new", Revision: 1, Name: "New", Origin: domain.ManualOrigin(domain.Manual{})}, "New", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 
-	samples["BuiltInExitView.preferred"] = allView(world, facts)
 	hosts := map[string]bool{fetch.HostKey("Sub.Provider.example"): true}
 	single := ruleSourceState{RuleSource: domain.RuleSource{ID: "single", Revision: 2, Name: "Ads", Location: "ref", RefreshEvery: 6 * time.Hour, Holds: domain.SingleHolds()},
 		Fetch: domain.RuleSourceFetchState{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
@@ -224,7 +221,6 @@ func wireSamples(t *testing.T) map[string]any {
 	up := domain.Serving(present.Ref)
 	samples["SwitchEvent.down"] = switchEvent(domain.Switch{ID: "e1", Owner: domain.SlotOwner("serving"), Slots: []domain.SlotID{"serving"}, Intent: 1, From: domain.Closed(domain.Unselected), To: up, Reason: domain.InitialSelection, RequestedAt: at})
 	samples["SwitchEvent.group"] = switchEvent(domain.Switch{ID: "e3", Owner: domain.GroupOwner("mine"), Slots: []domain.SlotID{"serving", "other"}, Intent: 2, From: up, To: domain.Serving(ref("b")), Reason: domain.ImprovementMove, RequestedAt: at, AppliedAt: &at})
-	samples["SwitchEvent.preferred"] = switchEvent(domain.Switch{ID: "e5", Owner: domain.GroupOwner("mine"), Slots: []domain.SlotID{"serving", "other"}, Intent: 2, From: domain.Serving(ref("b")), To: up, Reason: domain.PreferredMove, RequestedAt: at, AppliedAt: &at, AllowUntil: at.Add(30 * time.Second)})
 	samples["SwitchEvent.builtin"] = switchEvent(domain.Switch{ID: "e6", Owner: domain.AllOwner(), Slots: []domain.SlotID{"split"}, Intent: 3, From: domain.Serving(ref("b")), To: up, Reason: domain.FailureMove, RequestedAt: at, AppliedAt: &at, AllowUntil: at.Add(30 * time.Second)})
 	samples["SwitchEvent.rule"] = switchEvent(domain.Switch{ID: "e7", Owner: domain.RuleOwner("split", "r-ads"), Slots: []domain.SlotID{"split"}, Intent: 2, From: up, To: domain.Blocked(), Reason: domain.ExitChanged, RequestedAt: at})
 	samples["SwitchEvent.source"] = switchEvent(domain.Switch{ID: "e4", Owner: domain.SourceOwner("s"), Slots: []domain.SlotID{"source"}, Intent: 1, From: domain.Direct(), To: up, Reason: domain.ExitChanged, RequestedAt: at})
@@ -297,7 +293,6 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SlotEdit.setExitTimed"] = SlotEditDTO{Kind: "setExit", Exit: &ExitDTO{Kind: "server", Server: "a"}, Duration: &HoldDTO{Seconds: 3600}}
 	samples["SlotEdit.keep"] = SlotEditDTO{Kind: "keep"}
 	samples["SlotEdit.revertNow"] = SlotEditDTO{Kind: "revertNow"}
-	samples["PreferInput.hour"] = PreferInputDTO{Seconds: 3600}
 
 	// Timed switches, last, so every sample before is of slots on their Exits for good.
 	r.mustEdit("serving", SetSlotExit(domain.DirectExit(), 4*time.Hour))
@@ -557,15 +552,6 @@ func TestWireInputsAdmit(t *testing.T) {
 					t.Errorf("%s: %s", name, refused.Body)
 				}
 			}
-		case PreferInputDTO:
-			var dto PreferInputDTO
-			if refused := decode(body, &dto); refused != nil {
-				t.Errorf("%s: %s", name, refused.Body)
-				continue
-			}
-			if _, refused := dto.admit(); refused != nil {
-				t.Errorf("%s: %s", name, refused.Body)
-			}
 		case RuleSourceUpdateDTO:
 			var dto RuleSourceUpdateDTO
 			if refused := decode(body, &dto); refused != nil {
@@ -673,67 +659,5 @@ func TestStateCodecRoundTrips(t *testing.T) {
 	var back domain.Switch
 	if err := decodeSwitch(encoded, &back); err != nil || !back.AllowUntil.Equal(t0) || back.From != sw.From || back.To != sw.To {
 		t.Errorf("switch came back %+v, %v", back, err)
-	}
-}
-
-func TestAnOwnersPickLoadsInEachShapeAReleaseWrote(t *testing.T) {
-	a, err := json.Marshal(refToWire(ref("a")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := `{"server":"a","at":"2026-11-04T12:00:00Z","for":86400000000000}`
-	// A release before holds had a length wrote none, and one that faded a boost its size too. Both load as
-	// a hold of no length, which holds nothing, and store as one.
-	lengthless := `{"server":"a","at":"2026-11-04T12:00:00Z"}`
-	boosted := `{"server":"a","at":"2026-11-04T12:00:00Z","size":12.5}`
-	none := `{"server":"a","at":"2026-11-04T12:00:00Z","for":0}`
-	for _, c := range []struct {
-		name, fields, state string
-		hold                *preference
-		stores              string // How "preferred" is stored again, when not as it was read.
-	}{
-		{"a held hold", `"preferred":` + held, "held", &preference{Server: "a", hold: hold{At: t0, For: pinFor}}, ""},
-		{"a move with its hold", `"preferred":` + held + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0, For: pinFor}}, ""},
-		{"a move with no hold", `"pick":` + string(a), "queued", nil, ""},
-		{"a held hold with no length", `"preferred":` + lengthless, "held", &preference{Server: "a", hold: hold{At: t0}}, none},
-		{"a move with a hold of no length", `"preferred":` + lengthless + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, none},
-		{"a held boost", `"preferred":` + boosted, "held", &preference{Server: "a", hold: hold{At: t0}}, none},
-		{"a move with its boost", `"preferred":` + boosted + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, none},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			row := `{"selection":{"server":` + string(a) + `},"lastServed":` + string(a) + `,"leaveBy":"0001-01-01T00:00:00Z",` + c.fields + `}`
-			m, err := decodeMemory([]byte(row))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := pickState(m.Hand); got != c.state {
-				t.Errorf("loads %s, want %s", got, c.state)
-			}
-			if move, queued := m.Hand.queued(); queued && move != ref("a") {
-				t.Errorf("loads the move %+v, want a", move)
-			}
-			if got := storedHold(m.Hand); (got == nil) != (c.hold == nil) || got != nil && (got.Server != c.hold.Server || !got.same(c.hold.hold)) {
-				t.Errorf("loads the hold %+v, want %+v", got, c.hold)
-			}
-			body, err := encodeMemory(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var stored, want map[string]json.RawMessage
-			if err := json.Unmarshal(body, &stored); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal([]byte(row), &want); err != nil {
-				t.Fatal(err)
-			}
-			if c.stores != "" {
-				want["preferred"] = json.RawMessage(c.stores)
-			}
-			for _, key := range []string{"pick", "preferred"} {
-				if !bytes.Equal(stored[key], want[key]) {
-					t.Errorf("stores %s as %s, want %s", key, stored[key], want[key])
-				}
-			}
-		})
 	}
 }

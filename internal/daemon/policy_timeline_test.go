@@ -1470,7 +1470,7 @@ func TestAnExitChangeClearsAnyImprovement(t *testing.T) {
 	})
 	t.Run("a failure campaign outlives a change of choice", func(t *testing.T) {
 		failure := &campaign{ID: "f", Path: failurePath}
-		if got := (policyMemory{Campaign: failure}).choiceChanged(t0).Campaign; got != failure {
+		if got := (policyMemory{Campaign: failure}).choiceChanged().Campaign; got != failure {
 			t.Fatalf("campaign after a change of choice: %+v", got)
 		}
 	})

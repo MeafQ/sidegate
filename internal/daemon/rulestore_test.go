@@ -3,7 +3,7 @@ package daemon
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,32 +26,6 @@ func schemaVersion(t *testing.T, db *sql.DB) int {
 	return version
 }
 
-func hasRuleColumn(t *testing.T, db *sql.DB) bool {
-	t.Helper()
-	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('landings') WHERE name='rule'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n > 0
-}
-
-// v15State is a data dir holding the release fixture, a schema 15 file of the release before rules,
-// with the rule tables schema 15 had and whatever rows add writes into them.
-func v15State(t *testing.T, add ...string) string {
-	t.Helper()
-	dir := releaseState(t)
-	db, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	mustExec(t, db, v15RuleTables)
-	for _, statement := range add {
-		mustExec(t, db, statement)
-	}
-	return dir
-}
-
 func tableCounts(t *testing.T, db *sql.DB, tables ...string) map[string]int {
 	t.Helper()
 	out := map[string]int{}
@@ -65,58 +39,112 @@ func tableCounts(t *testing.T, db *sql.DB, tables ...string) map[string]int {
 	return out
 }
 
-// kept are the tables of a schema 15 file the upgrade leaves as they were.
+// kept are the tables of a schema 16 file the upgrade keeps every row of.
 var kept = []string{"slots", "owners", "pending", "landings", "switch_events", "lineages", "groups", "sources", "fetch_state", "request_receipts", "records"}
 
-// A state.db of the release before rules upgrades to this schema with every row it had, and its rules
-// work from then on.
-func TestAStoreFromBeforeRulesUpgradesWithEveryRow(t *testing.T) {
+// storedMemory is each owner row's memory as state.db holds it, by owner, with the storage class it has.
+func storedMemory(t *testing.T, db *sql.DB) (map[string]map[string]json.RawMessage, map[string]string) {
+	t.Helper()
+	rows, classes := map[string]map[string]json.RawMessage{}, map[string]string{}
+	if err := scanAll(context.Background(), db, `SELECT id, memory, typeof(memory) FROM owners`, func(r *sql.Rows) error {
+		var id, class string
+		var body []byte
+		if err := r.Scan(&id, &body, &class); err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			return err
+		}
+		rows[id], classes[id] = fields, class
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rows, classes
+}
+
+// A state.db of the release whose groups, sources and All servers took a server picked by hand upgrades
+// to this schema with every row it had. Its move to a picked server is history told as a change of Exit,
+// which its landing still reads, every owner's memory is stored again without the pick and its hold, and
+// an owner's unshown move to a picked server is a change of Exit too.
+func TestAStoreOfPicksByHandUpgradesWithEveryRow(t *testing.T) {
 	ctx := context.Background()
-	dir := releaseState(t)
+	const picked = "group/all-good-1793793780000-2"
+	dir := v16State(t)
 	old, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := schemaVersion(t, old); v != upgradableVersion || hasRuleColumn(t, old) {
-		t.Fatalf("the stored file is at version %d, with the column %t", v, hasRuleColumn(t, old))
+	if v := schemaVersion(t, old); v != upgradableVersion {
+		t.Fatalf("the stored file is at version %d", v)
+	}
+	var reason int
+	if err := old.QueryRow(`SELECT reason FROM switch_events WHERE id=?`, picked).Scan(&reason); err != nil || reason != 11 {
+		t.Fatalf("the stored move to a picked server has reason %d, %v", reason, err)
+	}
+	if _, err := landingsSince(ctx, old, t0.Add(-time.Hour)); err != nil {
+		t.Fatalf("the stored landings don't read: %v", err)
+	}
+	memories, _ := storedMemory(t, old)
+	if _, held := memories["builtin/all"]["preferred"]; !held {
+		t.Fatalf("the stored All servers holds no pick: %v", memories["builtin/all"])
+	}
+	if _, queued := memories["source/good"]["pick"]; !queued {
+		t.Fatalf("the stored source holds no queued pick: %v", memories["source/good"])
 	}
 	before := tableCounts(t, old, kept...)
 	old.Close()
 
 	r := newRigAt(t, dir, t0.Add(10*time.Minute))
-	if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion || !hasRuleColumn(t, r.c.store.writer) {
-		t.Errorf("the upgraded file is at version %d, with the column %t", v, hasRuleColumn(t, r.c.store.writer))
+	db := r.c.store.writer
+	if v := schemaVersion(t, db); v != stateSchemaVersion {
+		t.Errorf("the upgraded file is at version %d", v)
 	}
-	if got := tableCounts(t, r.c.store.writer, kept...); !reflect.DeepEqual(got, before) {
+	if got := tableCounts(t, db, kept...); !reflect.DeepEqual(got, before) {
 		t.Errorf("rows %v, had %v", got, before)
+	}
+	if got := countRows(t, r, `SELECT count(*) FROM switch_events WHERE reason=11`); got != 0 {
+		t.Errorf("%d switches keep the retired reason", got)
+	}
+	if err := db.QueryRow(`SELECT reason FROM switch_events WHERE id=?`, picked).Scan(&reason); err != nil || domain.Reason(reason) != domain.ExitChanged {
+		t.Errorf("the move to a picked server has reason %d, %v, want a change of Exit", reason, err)
+	}
+	landings, err := landingsSince(ctx, db, t0.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("the upgraded landings don't read: %v", err)
+	}
+	if !slices.ContainsFunc(landings, func(l landing) bool {
+		return l.Move != nil && l.Move.ID == picked && l.Move.Reason == domain.ExitChanged
+	}) {
+		t.Errorf("no landing reads the move to a picked server as a change of Exit: %+v", landings)
+	}
+	memories, classes := storedMemory(t, db)
+	for id, fields := range memories {
+		for _, retired := range []string{"preferred", "pick"} {
+			if _, held := fields[retired]; held {
+				t.Errorf("owner %s still stores %q", id, retired)
+			}
+		}
+		if classes[id] != "blob" {
+			t.Errorf("owner %s's memory is a %s", id, classes[id])
+		}
+	}
+	if m := r.c.state.owners[domain.SourceOwner("good")]; m.Unshown == nil || m.Unshown.Reason != domain.ExitChanged {
+		t.Errorf("the source's unshown move is %+v, want a change of Exit", m.Unshown)
+	}
+	if m := r.c.state.owners[domain.GroupOwner("all-good")]; m.Unshown == nil || m.Unshown.Reason != domain.FailureMove {
+		t.Errorf("the group's unshown move is %+v, want the failure move it was", m.Unshown)
+	}
+	var on string
+	if err := db.QueryRow(`SELECT tbl_name FROM sqlite_schema WHERE type='index' AND name='switch_events_applied'`).Scan(&on); err != nil || on != "switch_events" {
+		t.Errorf("switch_events_applied is on %q, %v", on, err)
 	}
 	if p, pending := r.c.state.pending[defaultOf("eu")]; !pending || p.Reason != domain.FailureMove || r.server("eu") != "b" {
 		t.Fatalf("pending %+v on %s", p, r.server("eu"))
 	}
-	if usage, err := usageSince(ctx, r.c.store.writer, t0.Add(-time.Hour), r.clock); err != nil || len(usage.servers["a"]) == 0 {
+	if usage, err := usageSince(ctx, db, t0.Add(-time.Hour), r.clock); err != nil || len(usage.servers["a"]) == 0 {
 		t.Errorf("served %v, %v", usage.servers, err)
-	}
-	r.runtimeReport("eu")
-	r.paste("streaming", "video.example\n203.0.113.0/24")
-	source := r.c.world.catalogue.All()[0].Source
-	row := r.c.state.slots["eu"]
-	if _, err := r.c.accept(ctx, r.c.now(), PutSplitRoute{ID: "sr-eu", Name: "EU split", Default: row.Slot.Intent.Exit(), Rules: []domain.SlotRule{on("streaming", domain.SourceExit(source))}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: "eu", Expected: row.Slot.Version, Edit: SetSlotExit(domain.SplitExit("sr-eu"), 0)}); err != nil {
-		t.Fatal(err)
-	}
-	r.c.evidence.epoch = "e1"
-	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20))
-	r.runtimeReport("eu")
-	r.wantPending()
-	carried := r.on("eu", "streaming")
-	r = r.reopened()
-	if got := r.on("eu", "streaming"); got != carried {
-		t.Errorf("the rule came back on %s, was on %s", got, carried)
-	}
-	if got := r.targetOf("eu").Rules; len(got) != 1 || !slices.Equal(got[0].Domains, []string{"domain:video.example"}) || !slices.Equal(got[0].IPs, []string{"203.0.113.0/24"}) {
-		t.Errorf("the plan's rules came back %+v", got)
 	}
 }
 
@@ -165,122 +193,18 @@ func TestAnUpgradedStoreIsANewOne(t *testing.T) {
 	if again := open(fresh); again != want {
 		t.Errorf("a new file opened again:\n%s\nwant\n%s", again, want)
 	}
-	upgraded := v15State(t)
+	upgraded := v16State(t)
 	got := open(upgraded)
 	if tables(got) != tables(want) {
 		t.Errorf("an upgraded file holds\n%s\nwant\n%s", tables(got), tables(want))
 	}
 	for _, line := range strings.Split(want, "\n") {
-		if strings.HasPrefix(line, "rule_") && !strings.Contains(got, line) {
+		if (strings.HasPrefix(line, "rule_") || strings.HasPrefix(line, "switch_events")) && !strings.Contains(got, line) {
 			t.Errorf("the upgrade made %s otherwise", line)
 		}
 	}
 	if again := open(upgraded); again != got {
 		t.Error("an upgraded file changed when opened again")
-	}
-}
-
-// oldList is a schema 15 rule list of a URL, and the URL's secret.
-func oldList(id, ref string, revision int) []string {
-	return []string{
-		fmt.Sprintf(`INSERT INTO rule_lists VALUES('%s', %d, '{"name":"%s","remote":{"Location":"%s","RefreshEvery":3600000000000}}')`, id, revision, id, ref),
-		fmt.Sprintf(`INSERT INTO secrets VALUES('%s', 'https://lists.example/%s?token=old-%s-token')`, ref, id, id),
-		fmt.Sprintf(`INSERT INTO rule_list_fetch VALUES('%s', '{"etag":"e"}')`, id),
-		fmt.Sprintf(`INSERT INTO rule_list_entries VALUES('%s', 'd', 'domain:a.example', '')`, id),
-	}
-}
-
-// Rule lists no rule matches are retired by the upgrade, and the URLs they alone held forgotten and
-// erased, while every other row stays: a split route of no rules, every other secret, and the rest.
-func TestAnUpgradeRetiresTheOldRuleLists(t *testing.T) {
-	statements := append(oldList("old", "list/old/url/abcd", 3), oldList("other", "list/other/url/ef01", 1)...)
-	statements = append(statements, `INSERT INTO secrets VALUES('list/stray/url/0000', 'https://lists.example/stray?token=stray-token')`,
-		`INSERT INTO split_routes VALUES('sr-empty', 2, '{"name":"Empty","default":{"direct":true}}')`)
-	dir := v15State(t, statements...)
-	old, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := tableCounts(t, old, kept...)
-	var secrets int
-	if err := old.QueryRow(`SELECT count(*) FROM secrets WHERE ref NOT LIKE 'list/old/%' AND ref NOT LIKE 'list/other/%'`).Scan(&secrets); err != nil {
-		t.Fatal(err)
-	}
-	old.Close()
-
-	r := newRigAt(t, dir, t0.Add(10*time.Minute))
-	if got := tableCounts(t, r.c.store.writer, kept...); !reflect.DeepEqual(got, before) {
-		t.Errorf("rows %v, had %v", got, before)
-	}
-	if got := countRows(t, r, `SELECT count(*) FROM secrets`); got != secrets {
-		t.Errorf("%d secrets, want the %d no old list held", got, secrets)
-	}
-	if r.c.state.retired[retiredList("old")] != 3 || r.c.state.retired[retiredList("other")] != 1 || len(r.c.state.lists) != 0 {
-		t.Errorf("retired %v, lists %v", r.c.state.retired, r.c.state.lists)
-	}
-	if _, kept := r.c.world.splits["sr-empty"]; !kept {
-		t.Error("the split route of no rules is gone")
-	}
-	if r.c.state.secrets["list/stray/url/0000"].IsZero() {
-		t.Error("a secret no old list held is gone")
-	}
-	r.settle()
-	if disk := secretsOnDisk(t, r.dir); strings.Contains(disk, "old-old-token") || strings.Contains(disk, "old-other-token") || !strings.Contains(disk, "stray-token") {
-		t.Error("the file holds an old list's URL, or lost one no list held")
-	}
-	r.paste("old", "a.example")
-	if got := r.c.state.lists["old"].Revision; got != 4 {
-		t.Errorf("a list made again under a retired id is at revision %d", got)
-	}
-}
-
-// An upgrade whose split routes, or legacy slot rules, still match an old rule list, or whose split
-// route doesn't decode, changes nothing and names each.
-func TestAnUpgradeRefusesRulesOfTheOldLists(t *testing.T) {
-	ctx := context.Background()
-	for name, c := range map[string]struct {
-		rows  []string
-		names []string
-	}{
-		"a split route's rule": {[]string{`INSERT INTO split_routes VALUES('sr-tv', 1, '{"name":"TV","default":{"direct":true},"rules":[{"id":"r-old","list":"old","exit":{"block":true}}]}')`},
-			[]string{"split route sr-tv rule r-old matches rule list old"}},
-		"a legacy slot rule":                {[]string{`INSERT INTO slot_rules VALUES('eu', 0, 'r-old', 'old', '{"block":true}')`}, []string{"slot eu rule r-old matches rule list old"}},
-		"a split route that doesn't decode": {[]string{`INSERT INTO split_routes VALUES('sr-bad', 1, 'not json')`}, []string{"split route sr-bad doesn't decode"}},
-		"a split route with no default exit": {[]string{`INSERT INTO split_routes VALUES('sr-nodefault', 3, '{"name":"TV","rules":[]}')`},
-			[]string{"split route sr-nodefault doesn't decode"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := v15State(t, append(oldList("old", "list/old/url/abcd", 2), c.rows...)...)
-			before, err := os.ReadFile(StatePath(dir))
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, _, err = openStore(ctx, dir)
-			if err == nil {
-				t.Fatal("upgraded")
-			}
-			for _, want := range c.names {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("%v doesn't name %q", err, want)
-				}
-			}
-			db, err := openState(StatePath(dir), "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			if v := schemaVersion(t, db); v != upgradableVersion {
-				t.Errorf("the file is at version %d", v)
-			}
-			if got := tableCounts(t, db, "rule_lists", "rule_list_entries", "rule_list_fetch"); got["rule_lists"] != 1 || got["rule_list_entries"] != 1 || got["rule_list_fetch"] != 1 {
-				t.Errorf("the old rule tables hold %v", got)
-			}
-			var sources int
-			if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name='rule_sources'`).Scan(&sources); err != nil || sources != 0 {
-				t.Errorf("the refused upgrade made rule_sources: %d, %v", sources, err)
-			}
-			_ = before
-		})
 	}
 }
 

@@ -183,7 +183,7 @@ func TestAWriteWithNoQueryReplaysAReceiptFromBeforeTheQueryCounted(t *testing.T)
 	}
 	r.close()
 	again := newRigAt(t, r.dir, r.clock.Add(time.Second))
-	replay := again.send(http.MethodDelete, path, "delete", nil)
+	replay := again.write(http.MethodDelete, path, "delete", nil, "")
 	if replay.status != first.Answer.Status || replay.body != string(first.Answer.Body) || replay.revision != strconv.FormatUint(uint64(first.Revision), 10) {
 		t.Errorf("the identical retry answered %d %s at %s, want the first answer %d %s at %d",
 			replay.status, replay.body, replay.revision, first.Answer.Status, first.Answer.Body, first.Revision)

@@ -11,8 +11,8 @@ import (
 )
 
 // policyMemory is one owner's decisions and timing, never a lasting Degraded flag. Selection,
-// LastServed, LeaveBy, KeepOut, Unshown, the backoff and the pick by hand persist in state.db; the rest
-// is transient and starts empty after a restart.
+// LastServed, LeaveBy, KeepOut, Unshown and the backoff persist in state.db; the rest is transient and
+// starts empty after a restart.
 type policyMemory struct {
 	Selection      domain.Selection
 	LastServed     domain.ServerRef // The exact ref the owner's last applied move put it on.
@@ -23,8 +23,7 @@ type policyMemory struct {
 	SlowQuietUntil time.Time // No campaign from a slow heartbeat before this.
 	Campaign       *campaign
 	Campaigns      uint32 // Campaigns begun, so a campaign ID never repeats within a process.
-	ReadThrough    uint64 // Evidence heard up to here has been read. A probe still in flight hasn't.
-	UDPReadThrough uint64 // UDP checks heard up to here have been read. A pick's Test says nothing of UDP, so it reads none.
+	ReadThrough    uint64 // Evidence heard up to here has been read, UDP checks too. A probe still in flight hasn't.
 	Backoff        reopenBackoff
 	// When the pool last finished its refill on the ranking site. Once it has, a member admitted later owes
 	// its quick probes but no longer orders the pool on the site before.
@@ -32,10 +31,6 @@ type policyMemory struct {
 	Streaks    map[domain.LineageID]int // Comparison rounds each rival has won in a row. A move starts them all over.
 	CompareAt  time.Time                // The next comparison round. Zero until this process first serves the owner.
 	ComparedAt time.Time                // When the last one began, or else when this process first served the owner, which a climb's rounds count from.
-	// The server the owner picked by hand: a press's move until its evaluate, then its hold while the
-	// owner serves it. The press commits the move with its answer before any evaluate runs, so a crash in
-	// between still moves.
-	Hand handPick
 }
 
 // ownerMove is what an owner's clocks need of the move that set its selection.
@@ -146,46 +141,15 @@ type suspect struct {
 func decide(now time.Time, who domain.Owner, allowed pool, memory policyMemory, ev *evidence, t timings) decision {
 	e := evaluation{now: now, who: who, pool: allowed, memory: memory, ev: ev, t: t}
 	e.finishRefill()
-	pick, picked := memory.Hand.queued()
 	switch current, serving := memory.Selection.Server(); {
 	case allowed.off.OffVPN():
 		return e.offVPN(current, serving)
-	case picked:
-		return e.picked(pick)
 	case serving:
 		return e.serving(current)
 	case memory.Selection.OffVPN():
 		return e.backOnVPN()
 	}
 	return e.reopen()
-}
-
-// picked moves to the server a press picked, once. The press's own pass is the evidence, so the move
-// waits for no readiness, settling, WAN proof or back-off, and a closed owner reopens on it. That pass is
-// a Test, which never enters the results read here, so everything it answers that was heard before it
-// counts as read: a heartbeat that failed unread before it starts no campaign against the pick. It says
-// nothing of UDP, so a UDP check stays unread: a pick whose UDP stands broken begins that confirmation
-// as it moves, while the WAN is proven, or else once it is, as any move onto it does. A pick its group
-// or source no longer holds on that revision moves nothing, and drops a preference for any server but
-// the one in use. A pick that stands starts every rival's streak over, on the server in use too, so no
-// round its hold began after counts toward a move once the hold is cleared.
-func (e *evaluation) picked(pick domain.ServerRef) decision {
-	e.memory.ReadThrough = e.ev.heard
-	if l, ok := e.pool.member(pick.Lineage); !ok || l.Ref != pick {
-		e.memory.Hand = e.memory.Hand.step(e.now, settledOn{e.memory.Selection})
-		return decide(e.now, e.who, e.pool, e.memory, e.ev, e.t)
-	}
-	e.memory.Hand = e.memory.Hand.step(e.now, settledOn{domain.Serving(pick)})
-	e.memory.Streaks = nil
-	d := decision{Memory: e.memory}
-	if e.memory.Selection != domain.Serving(pick) {
-		d = e.propose(domain.Serving(pick), domain.PreferredMove, nil)
-	}
-	if fault, broken := e.udpFault(pick); broken && e.wanUp() && !d.Memory.Campaign.on(failurePath) {
-		e.memory = d.Memory
-		d.Memory = e.begin(failurePath, suspect{udpFailure, fault}, pick, e.udpRivals(pick)).Memory
-	}
-	return d
 }
 
 // offVPN takes the slot to its Exit's Direct or Blocked at once, since no server is wanted.
@@ -409,10 +373,9 @@ func (e *evaluation) climbs(current domain.ServerRef) bool {
 }
 
 // outpaces says rival's price is so far below the current server's that its record already speaks for it,
-// so it has to show less. Nothing climbs off a server the owner's pick holds, and nobody climbs to one
-// kept out.
+// so it has to show less. Nobody climbs to one kept out.
 func (e *evaluation) outpaces(rival, current domain.LineageID) bool {
-	if rival == current || e.memory.Hand.holds(current, e.now) || e.now.Before(e.memory.KeepOut[rival]) {
+	if rival == current || e.now.Before(e.memory.KeepOut[rival]) {
 		return false
 	}
 	site, records := e.orderSite(), e.ev.book.records
@@ -516,13 +479,8 @@ func (e *evaluation) compared(c campaign) decision {
 }
 
 // wins says a rival beat the current server in a comparison. Each Ping counts times its server's factor,
-// so a rival with a worse record must be that much faster, and a failed or recovering rival can't win. No
-// rival wins against a current server the owner's pick holds, however much faster, so its rounds only
-// keep the records fresh; failure and broken UDP move off it on their own paths.
+// so a rival with a worse record must be that much faster, and a failed or recovering rival can't win.
 func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
-	if e.memory.Hand.holds(incumbent.Server.Lineage, e.now) {
-		return false
-	}
 	l, allowed := e.pool.member(rival.Server.Lineage)
 	if !allowed || l.Ref != rival.Server || !e.ready(l) || rival.Verdict != domain.Succeeded || incumbent.Ping == nil || rival.Ping == nil {
 		return false
@@ -627,7 +585,7 @@ func (e *evaluation) failureCause(current domain.ServerRef, wan bool) (suspect, 
 // and the slot keeps serving on what it has.
 func (e *evaluation) udpFault(current domain.ServerRef) (domain.Signal, bool) {
 	u := e.ev.udp(current)
-	return u.lastFailed, u.state == udpBroken && u.lastFailed.Heard > e.memory.UDPReadThrough && len(e.udpRivals(current)) > 0
+	return u.lastFailed, u.state == udpBroken && u.lastFailed.Heard > e.memory.ReadThrough && len(e.udpRivals(current)) > 0
 }
 
 func (e *evaluation) udpBroken(server domain.ServerRef) bool {
@@ -752,7 +710,7 @@ func (e *evaluation) end(c campaign) decision {
 	if c.Path == improvePath {
 		return decision{Memory: m}
 	}
-	m.ReadThrough, m.UDPReadThrough = e.ev.heard, e.ev.heard
+	m.ReadThrough = e.ev.heard
 	m.QuietUntil = e.now.Add(e.t.PassiveQuiet)
 	if c.Cause == slowHeartbeat {
 		m.SlowQuietUntil = e.now.Add(e.t.QuietAfter)
@@ -1085,14 +1043,9 @@ func (e *evaluation) preferred(a, b domain.Signal) bool {
 	return rank(a) < rank(b)
 }
 
-// ranked is pool in the group's order, from the records, with this owner's keep-outs last and the server
-// its pick holds first of its class.
+// ranked is pool in the group's order, from the records, with this owner's keep-outs last.
 func (e *evaluation) ranked(pool []domain.Lineage) []domain.Lineage {
-	var held domain.LineageID
-	if p := e.memory.Hand.holding(e.now); p != nil {
-		held = p.Server
-	}
-	return order(pool, e.ev.book.records, e.memory.KeepOut, held, e.orderSite(), e.now)
+	return order(pool, e.ev.book.records, e.memory.KeepOut, e.orderSite(), e.now)
 }
 
 // active lists server's probe results, oldest first. Unknown results say nothing

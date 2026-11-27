@@ -379,14 +379,12 @@ func class(r record) int {
 }
 
 // order ranks a group's candidates: passed or never probed, then recovering, then failed, each by
-// price, and keep-out after all of them. Readiness orders here and excludes nobody. held, the server an
-// owner's pick holds, comes first of its class whatever its price; class and keep-out still come first.
-func order(candidates []domain.Lineage, records map[domain.LineageID]record, keepOut map[domain.LineageID]time.Time, held domain.LineageID, at site, now time.Time) []domain.Lineage {
+// price, and keep-out after all of them. Readiness orders here and excludes nobody.
+func order(candidates []domain.Lineage, records map[domain.LineageID]record, keepOut map[domain.LineageID]time.Time, at site, now time.Time) []domain.Lineage {
 	type ranked struct {
 		l        domain.Lineage
 		out      bool
 		class    int
-		held     bool
 		unpriced bool
 		price    float64
 	}
@@ -394,10 +392,10 @@ func order(candidates []domain.Lineage, records map[domain.LineageID]record, kee
 	for _, l := range candidates {
 		r := records[l.ID]
 		p, priced := price(r, at, now)
-		rows = append(rows, ranked{l, now.Before(keepOut[l.ID]), class(r), held != "" && l.ID == held, !priced, p})
+		rows = append(rows, ranked{l, now.Before(keepOut[l.ID]), class(r), !priced, p})
 	}
 	slices.SortStableFunc(rows, func(a, b ranked) int {
-		return cmp.Or(compareBool(a.out, b.out), cmp.Compare(a.class, b.class), compareBool(!a.held, !b.held), compareBool(a.unpriced, b.unpriced),
+		return cmp.Or(compareBool(a.out, b.out), cmp.Compare(a.class, b.class), compareBool(a.unpriced, b.unpriced),
 			cmp.Compare(a.price, b.price), cmp.Compare(a.l.ID, b.l.ID))
 	})
 	out := make([]domain.Lineage, 0, len(rows))

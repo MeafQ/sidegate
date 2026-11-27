@@ -8,10 +8,6 @@
     "a",
     "b"
   ],
-  "preferred": {
-    "server": "a",
-    "endsAt": "2026-11-05T09:00:00Z"
-  },
   "moves7d": 2,
   "origin": {
     "kind": "remote",

@@ -204,7 +204,7 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 	r.runCore()
 
 	db := r.state(r.data)
-	for _, q := range []string{`PRAGMA user_version = 15`, `INSERT INTO meta VALUES('list/streaming', 'abcd')`} {
+	for _, q := range []string{`PRAGMA user_version = 16`, `INSERT INTO meta VALUES('list/streaming', 'abcd')`} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +234,7 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 		}
 		db := r.state(r.data)
 		defer db.Close()
-		for _, q := range []string{`PRAGMA user_version = 16`, `DELETE FROM meta WHERE key LIKE 'list/%'`} {
+		for _, q := range []string{`PRAGMA user_version = 17`, `DELETE FROM meta WHERE key LIKE 'list/%'`} {
 			if _, err := db.Exec(q); err != nil {
 				return err
 			}
@@ -246,7 +246,7 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 		t.Fatalf("upgrade to a daemon that doesn't answer: %v", err)
 	}
 	r.wantReleaseBack(one, units)
-	if version, lists := r.schema(); version != 15 || lists != 1 {
-		t.Errorf("release %s is back on version %d with %d lists, want 15 and 1", one, version, lists)
+	if version, lists := r.schema(); version != 16 || lists != 1 {
+		t.Errorf("release %s is back on version %d with %d lists, want 16 and 1", one, version, lists)
 	}
 }

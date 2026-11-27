@@ -16,7 +16,6 @@ var closesFlows = map[domain.Reason]bool{
 	domain.UDPMove:        true,
 	domain.ServerLeftFeed: true,
 	domain.RefusedByCore:  true,
-	domain.PreferredMove:  true,
 
 	domain.ImprovementMove:  false,
 	domain.InitialSelection: false,

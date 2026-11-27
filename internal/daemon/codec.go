@@ -590,17 +590,6 @@ type memoryWire struct {
 	ReopenAt   time.Time                      `json:"reopenNotBefore,omitzero"`
 	Proven     time.Time                      `json:"provenFailing,omitzero"`
 	Refilled   time.Time                      `json:"refilledAt,omitzero"`
-	Preferred  *preferenceWire                `json:"preferred,omitempty"`
-	Pick       *refWire                       `json:"pick,omitempty"`
-}
-
-// preferenceWire is a pick's hold: its server, when it began and how long it lasts. A row stored before
-// a hold had a length has no "for" and loads as a hold of none, which ends at once; one stored while a
-// pick was a fading boost also carries a "size", which loads as nothing.
-type preferenceWire struct {
-	Server domain.LineageID `json:"server"`
-	At     time.Time        `json:"at"`
-	For    time.Duration    `json:"for"`
 }
 
 type moveWire struct {
@@ -614,7 +603,6 @@ func encodeMemory(m policyMemory) ([]byte, error) {
 	if u := m.Unshown; u != nil {
 		w.Unshown = &moveWire{selectionToWire(u.From), u.Reason}
 	}
-	w.Preferred, w.Pick = handToWire(m.Hand)
 	return json.Marshal(w)
 }
 
@@ -640,46 +628,7 @@ func decodeMemory(data []byte) (policyMemory, error) {
 		}
 		m.Unshown = &ownerMove{From: from, Reason: u.Reason}
 	}
-	if m.Hand, err = handFromWire(w.Preferred, w.Pick); err != nil {
-		return policyMemory{}, err
-	}
 	return m, nil
-}
-
-// handToWire stores a queued pick as its move, with its hold beside it when it has one, and a held one as
-// its hold alone.
-func handToWire(h handPick) (*preferenceWire, *refWire) {
-	switch at := h.at.(type) {
-	case queuedPick:
-		var held *preferenceWire
-		if !at.hold.At.IsZero() {
-			held = &preferenceWire{at.move.Lineage, at.hold.At, at.hold.For}
-		}
-		return held, new(refToWire(at.move))
-	case heldPick:
-		return &preferenceWire{at.server, at.hold.At, at.hold.For}, nil
-	}
-	return nil, nil
-}
-
-// handFromWire reads back what handToWire stores. A move with a hold on another lineage is a shape no
-// release wrote: it loads as the move with no hold, since a row refused stops the daemon at boot.
-func handFromWire(held *preferenceWire, move *refWire) (handPick, error) {
-	if move == nil {
-		if held == nil {
-			return handPick{}, nil
-		}
-		return handPick{at: heldPick{server: held.Server, hold: hold{At: held.At, For: held.For}}}, nil
-	}
-	ref, err := refFromWire(*move)
-	if err != nil {
-		return handPick{}, err
-	}
-	q := queuedPick{move: ref}
-	if held != nil && held.Server == ref.Lineage {
-		q.hold = hold{At: held.At, For: held.For}
-	}
-	return handPick{at: q}, nil
 }
 
 // carriesWire is what one route carries. The routing fields are a slot's, beside its default route's.

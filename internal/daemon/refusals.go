@@ -74,12 +74,6 @@ const (
 	// A pasted line that is no entry. Its detail says which line and why.
 	RefusedBadEntry Reason = "badRuleEntry"
 
-	// A press of a server in a group or source, refused after its check passed.
-	RefusedOwnerIdle     Reason = "ownerIdle"     // No slot follows the group or source.
-	RefusedNotMember     Reason = "notMember"     // The server isn't one the group or source would use.
-	RefusedServerChanged Reason = "serverChanged" // The server got a new revision, or the core restarted, during the check.
-	RefusedFailedSince   Reason = "failedSince"   // The server failed after the check began.
-
 	// Room.
 	RefusedClientsFull Reason = "clientsFull"
 	RefusedSlotsFull   Reason = "slotsFull"

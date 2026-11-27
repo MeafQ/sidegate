@@ -236,13 +236,10 @@ func TestAServerThePlanNeedsIsAlwaysMounted(t *testing.T) {
 
 	picked := outside(1)[0]
 	r.c.evidence.book.put(domain.LineageID(picked), introduced(r.clock, 20), true)
-	if _, err := r.c.accept(context.Background(), r.c.now(), PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: domain.Signal{Stamp: domain.Stamp{Epoch: "e1", At: r.clock}, Server: r.ref(picked),
-		Kind: domain.ActiveProbe, Verdict: domain.Succeeded, Purpose: domain.ManualProbe, Target: "t1"}, For: pinFor}); err != nil {
-		t.Fatal(err)
-	}
+	r.mustEdit("eu", SetSlotExit(domain.ServerExit(domain.LineageID(picked)), 0))
 	r.settle()
 	if target := r.targetOf("eu"); target.Selection != domain.Serving(r.ref(picked)) {
-		t.Fatalf("the press put the slot on %s", describe(target.Selection))
+		t.Fatalf("the switch put the slot on %s", describe(target.Selection))
 	}
 	want("a move and the server it leaves", picked, "s000")
 }

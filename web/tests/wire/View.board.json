@@ -377,7 +377,6 @@
         "c",
         "d"
       ],
-      "preferred": null,
       "moves7d": 0,
       "origin": {
         "kind": "manual"
@@ -476,8 +475,7 @@
         "b",
         "c",
         "d"
-      ],
-      "preferred": null
+      ]
     },
     {
       "id": "mine",
@@ -524,8 +522,7 @@
       "order": [
         "a",
         "b"
-      ],
-      "preferred": null
+      ]
     },
     {
       "id": "rule",
@@ -561,8 +558,7 @@
       "firstChoice": "a",
       "order": [
         "a"
-      ],
-      "preferred": null
+      ]
     }
   ],
   "splitRoutes": [
@@ -730,7 +726,6 @@
         "c",
         "d"
       ],
-      "preferred": null,
       "moves7d": 0
     }
   ],

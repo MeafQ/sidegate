@@ -313,15 +313,15 @@ func (cmd PutSource) answer(c *controller, s *stage) (int, any) {
 	}
 	sources := maps.Clone(c.state.sources)
 	sources[source.ID] = source
-	return http.StatusOK, sourceView(source, sourceNames(sources, c.state.fetches)[source.ID], fs, s.next, c.due(source, fs), diff, c.facts(domain.SourceOwner(source.ID), domain.SourceExit(source.ID), s.next, s.now, c.slotViews(s.now, s.next)))
+	return http.StatusOK, sourceView(source, sourceNames(sources, c.state.fetches)[source.ID], fs, s.next, c.due(source, fs), diff, c.facts(domain.SourceOwner(source.ID), domain.SourceExit(source.ID), s.next, s.now))
 }
 
 func (cmd PutGroup) answer(c *controller, s *stage) (int, any) {
-	return http.StatusOK, groupView(s.next.groups[cmd.ID], s.next, c.facts(domain.GroupOwner(cmd.ID), domain.GroupExit(cmd.ID), s.next, s.now, c.slotViews(s.now, s.next)))
+	return http.StatusOK, groupView(s.next.groups[cmd.ID], s.next, c.facts(domain.GroupOwner(cmd.ID), domain.GroupExit(cmd.ID), s.next, s.now))
 }
 
 func (cmd TickServer) answer(c *controller, s *stage) (int, any) {
-	return http.StatusOK, groupView(s.next.groups[cmd.Group], s.next, c.facts(domain.GroupOwner(cmd.Group), domain.GroupExit(cmd.Group), s.next, s.now, c.slotViews(s.now, s.next)))
+	return http.StatusOK, groupView(s.next.groups[cmd.Group], s.next, c.facts(domain.GroupOwner(cmd.Group), domain.GroupExit(cmd.Group), s.next, s.now))
 }
 
 func (cmd PutSettings) answer(_ *controller, s *stage) (int, any) { return settingsAnswer(s) }
@@ -547,14 +547,14 @@ func (c *controller) nameTaken(id domain.SlotID, key string) bool {
 	return slices.ContainsFunc(c.foreign, func(f unifi.ForeignClient) bool { return nameKey(f.Name) == key })
 }
 
-// choiceChanged is what a new Exit does to an owner's memory: any improvement, preference, pick or last
-// word was for what was chosen before, by the owner that chose it, and a finished refill was the old
-// pool's. A failure campaign stays, since a failure is one under any Exit.
-func (m policyMemory) choiceChanged(now time.Time) policyMemory {
+// choiceChanged is what a new Exit does to an owner's memory: any improvement was for what was chosen
+// before, by the owner that chose it, and a finished refill was the old pool's. A failure campaign stays,
+// since a failure is one under any Exit.
+func (m policyMemory) choiceChanged() policyMemory {
 	if m.Campaign.on(improvePath) {
 		m.Campaign = nil
 	}
-	m.Hand, m.RefilledAt = m.Hand.step(now, choseAnew{}), time.Time{}
+	m.RefilledAt = time.Time{}
 	return m
 }
 

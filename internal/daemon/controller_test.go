@@ -770,7 +770,7 @@ func TestAStoredNameKeepsItsRemarksAndTagAcrossARestart(t *testing.T) {
 // A state.db from an older or a newer build is refused and left as it is, with word to delete it.
 func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 	ctx := context.Background()
-	for _, version := range []int{14, 99} {
+	for _, version := range []int{15, 99} {
 		dir := t.TempDir()
 		st, q, err := openStore(ctx, dir)
 		if err != nil {
@@ -792,36 +792,6 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 			t.Errorf("the refused file reads version %d (%v), want %d", stored, err, version)
 		}
 		db.Close()
-	}
-}
-
-// A state.db made before switch_events_applied, at the same schema version, gains it on open and keeps
-// its rows.
-func TestAnExistingStoreGainsTheAppliedIndex(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	db, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, db, strings.TrimSuffix(stateSchema, switchAppliedIndex))
-	mustExec(t, db, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion))
-	mustExec(t, db, `INSERT INTO meta VALUES('revision', 7)`)
-	db.Close()
-	for range 2 { // The second open finds it made.
-		st, q, err := openStore(ctx, dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var on string
-		if err := q.reader.QueryRow(`SELECT tbl_name FROM sqlite_schema WHERE type='index' AND name='switch_events_applied'`).Scan(&on); err != nil || on != "switch_events" {
-			t.Errorf("switch_events_applied is on %q, %v", on, err)
-		}
-		if state, _, err := st.recover(ctx, t0, defaultTimings()); err != nil || state.revision != 7 {
-			t.Errorf("recovered revision %d, %v, want 7", state.revision, err)
-		}
-		st.close()
-		q.close()
 	}
 }
 

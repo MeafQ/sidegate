@@ -85,7 +85,7 @@ func TestTheCoreIsNeededByWhatTheSlotsAsk(t *testing.T) {
 // What an upgrade's plan reads of state.db is a copy, so an older release's file stays as that release
 // left it, and the switch keeps it to put back.
 func TestCoreNeededLeavesAnOlderStateAsItWas(t *testing.T) {
-	dir := v15State(t, oldList("streaming", "list/streaming/url/abcd", 2)...)
+	dir := v16State(t)
 	before, err := os.ReadFile(StatePath(dir))
 	if err != nil {
 		t.Fatal(err)

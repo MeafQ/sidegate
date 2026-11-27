@@ -94,14 +94,6 @@ func (b *book) hear(signals []domain.Signal, wanDownAt time.Time) {
 	}
 }
 
-// heardBy is what id's record would be once it heard s, with nothing written to the book.
-func (b *book) heardBy(s domain.Signal, wanDownAt time.Time) record {
-	id := s.Server.Lineage
-	scratch := &book{records: map[domain.LineageID]record{id: b.records[id]}, passed: maps.Clone(b.passed), sites: b.sites, unsaved: map[domain.LineageID]bool{}}
-	scratch.hear([]domain.Signal{s}, wanDownAt)
-	return scratch.records[id]
-}
-
 // credit is how long id was seen working up to a pass at at: since its previous pass, unless the WAN
 // was seen down after it, in which case the next interval starts from this one. A pass older than the
 // previous one adds nothing that one didn't.

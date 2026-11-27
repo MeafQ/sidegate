@@ -360,30 +360,21 @@ func (a *App) Servers(ctx context.Context, page PageQuery) (ServerPage, error) {
 // Probe runs one manual probe of a lineage's current revision through the probe inbound. A server with
 // no route gets one for the length of the test.
 func (a *App) Probe(ctx context.Context, id domain.LineageID) (ProbeResult, error) {
-	s, err := a.probe(ctx, id)
-	if err != nil {
-		return ProbeResult{}, err
-	}
-	return probeResultOf(s), nil
-}
-
-// probe is Probe's signal, with the ref and core epoch a press checks before it moves anything.
-func (a *App) probe(ctx context.Context, id domain.LineageID) (domain.Signal, error) {
 	ref, ok := a.published.Load().testRef(id)
 	if !ok {
-		return domain.Signal{}, &CommandError{Kind: KindNotFound, Reason: RefusedUntestable, Message: "The core can't run that server, or it left its source."}
+		return ProbeResult{}, &CommandError{Kind: KindNotFound, Reason: RefusedUntestable, Message: "The core can't run that server, or it left its source."}
 	}
 	m := manualProbe{Server: ref, Reply: make(chan domain.Signal, 1)}
 	select {
 	case a.manual <- m:
 	case <-ctx.Done():
-		return domain.Signal{}, ctx.Err()
+		return ProbeResult{}, ctx.Err()
 	}
 	select {
 	case s := <-m.Reply:
-		return s, nil
+		return probeResultOf(s), nil
 	case <-ctx.Done():
-		return domain.Signal{}, ctx.Err()
+		return ProbeResult{}, ctx.Err()
 	}
 }
 
@@ -667,7 +658,7 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 }
 
 // take returns what fell due, then runs one command and answers its caller once the turn has published the view at the answer's
-// revision, after the evaluate, so a press's move is staged there. A failure before that publication
+// revision, after the evaluate, so a move the command asked for is staged there. A failure before that publication
 // answers no success: the receipt stays, and a resend under its key gets it once a restarted daemon has
 // evaluated what it committed. The rest of the turn runs after the answer, and an answer that made no
 // revision waits on none of it.
@@ -810,8 +801,7 @@ type routedSwitch struct {
 // evaluate asks each owner's policy what it holds and moves the routes that follow it, and commits
 // both before any effect, whether that is a switch or only durable memory, since leave can set LeaveBy
 // with no switch. The records a crash mustn't lose go in the same commit, so a move keeps its incident. One switch moves every route that was on the owner's selection. A route that came to
-// the owner on another selection takes the owner's in a switch of its own. Only a move off its server
-// ends a preference, so a new revision of that server keeps it.
+// the owner on another selection takes the owner's in a switch of its own.
 func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	var tx transaction
 	var events []routedSwitch
@@ -828,11 +818,6 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 			}
 			m.Selection, m.Unshown = d.Switch.Selection, &ownerMove{From: before.Selection, Reason: d.Switch.Reason}
 			c.chargeMove(before.Selection, *d.Switch, now)
-		}
-		m.Hand = m.Hand.step(now, settledOn{m.Selection})
-		if pick, picked := before.Hand.queued(); picked && !m.KeepOut[pick.Lineage].IsZero() {
-			m.KeepOut = maps.Clone(m.KeepOut)
-			delete(m.KeepOut, pick.Lineage)
 		}
 		var moved []domain.RouteKey
 		for _, route := range f.routes {
@@ -971,8 +956,7 @@ func (c *controller) routingOp(slot domain.SlotID, now time.Time) domain.EventID
 // sameDurable compares what state.db holds of an owner's memory, so evaluate commits only a change.
 func sameDurable(a, b policyMemory) bool {
 	return a.Selection == b.Selection && a.LastServed == b.LastServed && a.LeaveBy.Equal(b.LeaveBy) && a.Backoff.same(b.Backoff) && a.RefilledAt.Equal(b.RefilledAt) &&
-		maps.EqualFunc(a.KeepOut, b.KeepOut, time.Time.Equal) && (a.Unshown == nil) == (b.Unshown == nil) && (a.Unshown == nil || *a.Unshown == *b.Unshown) &&
-		a.Hand.sameStored(b.Hand)
+		maps.EqualFunc(a.KeepOut, b.KeepOut, time.Time.Equal) && (a.Unshown == nil) == (b.Unshown == nil) && (a.Unshown == nil || *a.Unshown == *b.Unshown)
 }
 
 // allowUntil fixes how long a move from a server may take, or one that takes a route of a slot with
@@ -1344,7 +1328,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 				o := owners[key]
 				if m, held := c.state.owners[o]; held && m.Unshown != nil && m.Selection == p.To {
 					m = appliedMemory(now, m, domain.Switch{From: m.Unshown.From, To: m.Selection, Reason: m.Unshown.Reason}, c.timings)
-					m.Unshown, m.ReadThrough, m.UDPReadThrough = nil, c.evidence.heard, c.evidence.heard
+					m.Unshown, m.ReadThrough = nil, c.evidence.heard
 					if tx.Owners == nil {
 						tx.Owners = map[domain.Owner]policyMemory{}
 					}
@@ -1656,10 +1640,10 @@ func (c *controller) publish(now time.Time) {
 		if d, ok := c.diffs[id]; ok {
 			diff = &d
 		}
-		view.Sources = append(view.Sources, sourceView(source, names[id], c.state.fetches[id], c.world, c.due(source, c.state.fetches[id]), diff, c.facts(domain.SourceOwner(id), domain.SourceExit(id), c.world, now, view.Slots)))
+		view.Sources = append(view.Sources, sourceView(source, names[id], c.state.fetches[id], c.world, c.due(source, c.state.fetches[id]), diff, c.facts(domain.SourceOwner(id), domain.SourceExit(id), c.world, now)))
 	}
 	for _, id := range slices.Sorted(mapKeys(c.world.groups)) {
-		view.Groups = append(view.Groups, groupView(c.world.groups[id], c.world, c.facts(domain.GroupOwner(id), domain.GroupExit(id), c.world, now, view.Slots)))
+		view.Groups = append(view.Groups, groupView(c.world.groups[id], c.world, c.facts(domain.GroupOwner(id), domain.GroupExit(id), c.world, now)))
 	}
 	for _, id := range slices.Sorted(mapKeys(c.world.splits)) {
 		view.SplitRoutes = append(view.SplitRoutes, splitRouteView(c.world.splits[id], c.world))
@@ -1672,7 +1656,7 @@ func (c *controller) publish(now time.Time) {
 	for _, id := range slices.Sorted(mapKeys(c.state.lists)) {
 		view.RuleLists = append(view.RuleLists, ruleListView(c.state.lists[id], c.world))
 	}
-	view.BuiltIns = []BuiltInExitView{allView(c.world, c.facts(domain.AllOwner(), domain.AllExit(), c.world, now, view.Slots))}
+	view.BuiltIns = []BuiltInExitView{allView(c.world, c.facts(domain.AllOwner(), domain.AllExit(), c.world, now))}
 	c.app.view.Store(&view)
 	c.app.published.Store(&published{world: c.world, sources: maps.Clone(c.state.sources), ruleSources: maps.Clone(c.state.ruleSources), fetchGens: maps.Clone(c.fetchGens), lists: maps.Clone(c.state.lists), slots: maps.Clone(c.state.slots), udp: c.evidence.udpStates(),
 		records: c.evidence.book.snapshot(), site: c.evidence.book.sites[c.evidence.ranking]})
