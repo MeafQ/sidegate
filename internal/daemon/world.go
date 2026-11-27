@@ -19,6 +19,7 @@ type world struct {
 	splits    map[domain.SplitRouteID]domain.SplitRoute
 	refused   map[domain.ServerRef]bool
 	uses      []exitUse
+	reverts   []revertUse // Where each live slot's timed switch returns. Nothing routes on one, so no pool or probe route reads it.
 	members   map[domain.GroupID][]domain.Lineage
 	routes    map[domain.ServerRef]domain.Lineage // What may get a probe route: every present member of an Exit in use. The window holds as many as the core mounts at once.
 	pools     map[domain.GroupID]pool
@@ -38,12 +39,20 @@ type exitUse struct {
 
 func (u exitUse) route() domain.RouteKey { return domain.RouteKey{Slot: u.Slot, Rule: u.Rule} }
 
+// revertUse is a live slot's timed switch and the Exit it returns to, which a delete can't take from it.
+type revertUse struct {
+	Slot domain.SlotID
+	Exit domain.Exit
+}
+
 // Reference names what holds a reference to a group, source, server, rule list or split route:
-// either a live slot directly (Slot != "") or a split route's default (Rule == "") or rule (Rule != "").
+// either a live slot directly (Slot != ""), on its Exit or with Revert on the Exit its timed switch
+// returns to, or a split route's default (Rule == "") or rule (Rule != "").
 type Reference struct {
-	Slot  domain.SlotID
-	Split domain.SplitRouteID
-	Rule  domain.RuleID
+	Slot   domain.SlotID
+	Revert bool
+	Split  domain.SplitRouteID
+	Rule   domain.RuleID
 }
 
 // pool is what one Exit allows now. A slot can move to any member, and the plan mounts the one it moves to.
@@ -96,6 +105,7 @@ type worldChange struct {
 	removedSplits []domain.SplitRouteID
 	refused       map[domain.ServerRef]bool
 	uses          []exitUse
+	reverts       []revertUse
 }
 
 // newWorld derives members, the probe routes and the pools of the Exits in use. It compiles nothing,
@@ -208,7 +218,12 @@ func (w world) with(change worldChange) world {
 	if change.uses != nil {
 		uses = change.uses
 	}
-	return newWorld(catalogue, groups, splits, refused, uses)
+	next := newWorld(catalogue, groups, splits, refused, uses)
+	next.reverts = w.reverts
+	if change.reverts != nil {
+		next.reverts = change.reverts
+	}
+	return next
 }
 
 // Pool answers what an Exit may use now.
@@ -281,6 +296,11 @@ func (w world) referencing(groups map[domain.GroupID]bool, sources map[domain.So
 			out = append(out, Reference{Slot: u.Slot})
 		}
 	}
+	for _, u := range w.reverts {
+		if matches(u.Exit) {
+			out = append(out, Reference{Slot: u.Slot, Revert: true})
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(w.splits)) {
 		sr := w.splits[id]
 		if matches(sr.Default) {
@@ -335,15 +355,21 @@ func (w world) slotsUsingList(id domain.RuleListID) []domain.SlotID {
 	return slices.Compact(slots)
 }
 
-// splitUsedBy lists live slots whose Exit is this split route, in ID order.
-func (w world) splitUsedBy(id domain.SplitRouteID) []domain.SlotID {
-	slots := []domain.SlotID{}
+// splitUsedBy lists live slots whose Exit is this split route, then those whose timed switch returns to
+// it, each in ID order.
+func (w world) splitUsedBy(id domain.SplitRouteID) []Reference {
+	var refs []Reference
 	for _, u := range w.uses {
 		if u.Split == id && u.Rule == "" {
-			slots = append(slots, u.Slot)
+			refs = append(refs, Reference{Slot: u.Slot})
 		}
 	}
-	return slots
+	for _, u := range w.reverts {
+		if split, ok := u.Exit.Split(); ok && split == id {
+			refs = append(refs, Reference{Slot: u.Slot, Revert: true})
+		}
+	}
+	return refs
 }
 
 // sourceDeletion is what deleting source id does: the groups it removes, the groups it rewrites, and
@@ -389,6 +415,17 @@ func usesOf(rows map[domain.SlotID]slotRow, splits map[domain.SplitRouteID]domai
 		uses = append(uses, rows[id].uses(splits)...)
 	}
 	return uses
+}
+
+// revertsOf reads where each live slot's timed switch returns. rows may hold what a command is about to store.
+func revertsOf(rows map[domain.SlotID]slotRow) []revertUse {
+	reverts := []revertUse{}
+	for _, id := range slices.Sorted(maps.Keys(rows)) {
+		if r, armed := rows[id].Slot.Intent.Revert(); armed && !rows[id].Deleting {
+			reverts = append(reverts, revertUse{Slot: id, Exit: r.Exit})
+		}
+	}
+	return reverts
 }
 
 // setWorld makes next current. Every path that changes what selection reads ends here.

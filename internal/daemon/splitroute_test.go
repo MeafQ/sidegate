@@ -28,7 +28,7 @@ func (r *rig) split(slot domain.SlotID, exit domain.Exit, rules ...domain.SlotRu
 		if existing, ok := r.c.world.splits[sid]; ok {
 			cmd.Expected = domain.IntentRevision(existing.Revision)
 		}
-		if _, err := r.c.accept(ctx, cmd); err != nil {
+		if _, err := r.c.accept(ctx, r.c.now(), cmd); err != nil {
 			return err
 		}
 		targetExit = domain.SplitExit(sid)
@@ -36,15 +36,15 @@ func (r *rig) split(slot domain.SlotID, exit domain.Exit, rules ...domain.SlotRu
 			return nil
 		}
 	}
-	intent, err := domain.NewIntent(string(slot), targetExit)
+	if live {
+		_, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: slot, Expected: row.Slot.Version, Edit: SetSlotExit(targetExit, 0)})
+		return err
+	}
+	intent, err := domain.NewIntent(string(slot), targetExit, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	cmd := PutSlot{ID: slot, Intent: intent}
-	if live {
-		cmd.Expected = row.Slot.Version
-	}
-	_, err = r.c.accept(ctx, cmd)
+	_, err = r.c.accept(ctx, r.c.now(), PutSlot{ID: slot, Intent: intent})
 	return err
 }
 
@@ -538,7 +538,7 @@ func TestASlotWriteRehomesEveryRouteAtOnce(t *testing.T) {
 	if r.c.state.owners[domain.SlotOwner("tv")].KeepOut["u2"].IsZero() {
 		t.Error("the default route's own owner didn't inherit the group's memory when it was its last")
 	}
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "tv"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "tv"}); err != nil {
 		t.Fatal(err)
 	}
 	want(r)
@@ -568,7 +568,7 @@ func TestServiceIsCountedByRoute(t *testing.T) {
 	if got, want := servedSeconds(t, r, "u1"), r.clock.Sub(start).Seconds(); got != want {
 		t.Errorf("u1 served %g s, want %g by the one route still on it", got, want)
 	}
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "tv"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "tv"}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
@@ -608,7 +608,7 @@ func TestARemovedRuleOwesNothing(t *testing.T) {
 	if n := countRows(t, r, `SELECT count(*) FROM rule_pending`); n != 0 {
 		t.Errorf("%d moves stay owed in state.db", n)
 	}
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "tv"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "tv"}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
@@ -629,19 +629,19 @@ func TestADeletedSlotEndsTheRoutesItCarried(t *testing.T) {
 			sr := r.c.world.splits["sr-tv"]
 			cmd := PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: sr.Name, Default: domain.DirectExit(),
 				Rules: []domain.SlotRule{on("streaming", domain.GroupExit(sourceGroup("us")))}}
-			if _, err := r.c.accept(context.Background(), cmd); err != nil {
+			if _, err := r.c.accept(context.Background(), r.c.now(), cmd); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"deleted": func(t *testing.T, r *rig) {
-			if _, err := r.c.accept(context.Background(), DeleteSplitRoute{ID: "sr-tv"}); err != nil {
+			if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSplitRoute{ID: "sr-tv"}); err != nil {
 				t.Fatal(err)
 			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newTV(t)
-			if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "tv"}); err != nil {
+			if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "tv"}); err != nil {
 				t.Fatal(err)
 			}
 			r.settle()
@@ -749,7 +749,7 @@ func TestASourceKeepsTheLastOfAllServers(t *testing.T) {
 	if got := r.c.world.sourceDeletion("eu").usedBy; len(got) != 0 {
 		t.Errorf("a source with none All servers would use is kept by %v", got)
 	}
-	_, err := r.c.accept(context.Background(), DeleteSource{ID: "us"})
+	_, err := r.c.accept(context.Background(), r.c.now(), DeleteSource{ID: "us"})
 	if refusal := r.wantRefused(err, KindReferenced, RefusedInUse); !strings.Contains(refusal.Message, "tv (streaming)") {
 		t.Errorf("refused as %q", refusal.Message)
 	}
@@ -878,7 +878,7 @@ func TestSharedSplitRouteAcrossTwoSlots(t *testing.T) {
 	// Rename only: zero routingOp bump on either slot.
 	tvOp, phoneOp := r.c.state.slots["tv"].RoutingOp, r.c.state.slots["phone"].RoutingOp
 	sr := r.c.world.splits["sr-tv"]
-	if _, err := r.c.accept(ctx, PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: "Home split", Default: sr.Default, Rules: sr.Rules}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: "Home split", Default: sr.Default, Rules: sr.Rules}); err != nil {
 		t.Fatal(err)
 	}
 	if r.c.state.slots["tv"].RoutingOp != tvOp || r.c.state.slots["phone"].RoutingOp != phoneOp {
@@ -887,7 +887,7 @@ func TestSharedSplitRouteAcrossTwoSlots(t *testing.T) {
 
 	// Edit rules: both slots drop community and bump RoutingOp together.
 	sr = r.c.world.splits["sr-tv"]
-	if _, err := r.c.accept(ctx, PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: "Home split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("streaming", domain.GroupExit(sourceGroup("us")))}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSplitRoute{ID: sr.ID, Expected: domain.IntentRevision(sr.Revision), Name: "Home split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("streaming", domain.GroupExit(sourceGroup("us")))}}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
@@ -898,24 +898,24 @@ func TestSharedSplitRouteAcrossTwoSlots(t *testing.T) {
 	}
 
 	// Deleting split route while in use is refused.
-	_, err := r.c.accept(ctx, DeleteSplitRoute{ID: sr.ID})
+	_, err := r.c.accept(ctx, r.c.now(), DeleteSplitRoute{ID: sr.ID})
 	r.wantRefused(err, KindReferenced, RefusedInUse)
 
 	// Switch both slots away to Direct: split route survives intact and still guards its rule list & group.
 	for _, id := range []domain.SlotID{"tv", "phone"} {
 		row := r.c.state.slots[id]
-		if _, err := r.c.accept(ctx, PutSlot{ID: id, Expected: row.Slot.Version, Intent: exitIntent(t, row.Slot.Intent.Name(), domain.DirectExit())}); err != nil {
+		if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: id, Expected: row.Slot.Version, Edit: SetSlotExit(domain.DirectExit(), 0)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, err = r.c.accept(ctx, DeleteRuleList{ID: "streaming"})
+	_, err = r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "streaming"})
 	r.wantRefused(err, KindReferenced, RefusedInUse)
-	_, err = r.c.accept(ctx, DeleteGroup{ID: sourceGroup("us")})
+	_, err = r.c.accept(ctx, r.c.now(), DeleteGroup{ID: sourceGroup("us")})
 	r.wantRefused(err, KindReferenced, RefusedInUse)
 
 	// Switch tv back onto the saved split route: rules come right back.
 	row := r.c.state.slots["tv"]
-	if _, err := r.c.accept(ctx, PutSlot{ID: "tv", Expected: row.Slot.Version, Intent: exitIntent(t, row.Slot.Intent.Name(), domain.SplitExit("sr-tv"))}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: "tv", Expected: row.Slot.Version, Edit: SetSlotExit(domain.SplitExit("sr-tv"), 0)}); err != nil {
 		t.Fatal(err)
 	}
 	r.wanReads(domain.WANUp)

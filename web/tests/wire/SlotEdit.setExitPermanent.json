@@ -1,0 +1,8 @@
+{
+  "kind": "setExit",
+  "exit": {
+    "kind": "group",
+    "group": "mine"
+  },
+  "duration": "always"
+}

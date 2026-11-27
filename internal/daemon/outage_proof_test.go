@@ -108,7 +108,7 @@ func TestASteadyOutageRightAfterABaselineMovesNothing(t *testing.T) {
 			ran.Add(1)
 			l := newLive(t, "a", "b", "c", "d")
 			l.r.putPicked("g1", "One", "a", "b", "c", "d")
-			intent, err := domain.NewIntent("One", domain.GroupExit("g1"))
+			intent, err := domain.NewIntent("One", domain.GroupExit("g1"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

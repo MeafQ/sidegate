@@ -101,14 +101,10 @@ func TestAStoreFromBeforeRulesUpgradesWithEveryRow(t *testing.T) {
 	r.paste("streaming", "video.example\n203.0.113.0/24")
 	source := r.c.world.catalogue.All()[0].Source
 	row := r.c.state.slots["eu"]
-	if _, err := r.c.accept(ctx, PutSplitRoute{ID: "sr-eu", Name: "EU split", Default: row.Slot.Intent.Exit(), Rules: []domain.SlotRule{on("streaming", domain.SourceExit(source))}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSplitRoute{ID: "sr-eu", Name: "EU split", Default: row.Slot.Intent.Exit(), Rules: []domain.SlotRule{on("streaming", domain.SourceExit(source))}}); err != nil {
 		t.Fatal(err)
 	}
-	with, err := domain.NewIntent(row.Slot.Intent.Name(), domain.SplitExit("sr-eu"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.c.accept(ctx, PutSlot{ID: "eu", Expected: row.Slot.Version, Intent: with}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: "eu", Expected: row.Slot.Version, Edit: SetSlotExit(domain.SplitExit("sr-eu"), 0)}); err != nil {
 		t.Fatal(err)
 	}
 	r.c.evidence.epoch = "e1"
@@ -351,7 +347,7 @@ func TestARuleSourcesURLIsASecretThatIsErased(t *testing.T) {
 	if n := countRows(t, r, `SELECT count(*) FROM secrets WHERE value LIKE '%first-token%'`); n != 1 {
 		t.Errorf("%d secrets hold the URL", n)
 	}
-	if _, err := r.c.accept(ctx, PutRuleSource{ID: "remote", Expected: 1, Name: "Renamed", RefreshEvery: time.Hour}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "remote", Expected: 1, Name: "Renamed", RefreshEvery: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.ruleSources["remote"].Fetch.ETag; got == "" {
@@ -361,7 +357,7 @@ func TestARuleSourcesURLIsASecretThatIsErased(t *testing.T) {
 	src := r.c.state.ruleSources["remote"]
 	read.Basis = rulelist.SourceBasis{Source: "remote", Revision: src.Revision, Members: membersOf(childrenOf(r.c.state.lists, "remote")), FetchGen: r.c.fetchGens["remote"]}
 	next := mustURL(t, "https://lists.example/a?token=second-token")
-	if _, err := r.c.accept(ctx, PutRuleSource{ID: "remote", Expected: 2, Name: "Renamed", URL: &next, RefreshEvery: time.Hour, Read: &read}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "remote", Expected: 2, Name: "Renamed", URL: &next, RefreshEvery: time.Hour, Read: &read}); err != nil {
 		t.Fatal(err)
 	}
 	src = r.c.state.ruleSources["remote"]
@@ -372,7 +368,7 @@ func TestARuleSourcesURLIsASecretThatIsErased(t *testing.T) {
 	if disk := secretsOnDisk(t, r.dir); strings.Contains(disk, "first-token") || !strings.Contains(disk, "second-token") {
 		t.Error("the file holds the replaced URL, or not the new one")
 	}
-	if _, err := r.c.accept(ctx, DeleteRuleSource{ID: "remote", Expected: 3}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteRuleSource{ID: "remote", Expected: 3}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
@@ -412,7 +408,7 @@ func TestACoreIsNeededForARuleAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Slot.Intent, err = domain.NewIntent("EU", domain.SplitExit(sr.ID)); err != nil {
+	if row.Slot.Intent, err = domain.NewIntent("EU", domain.SplitExit(sr.ID), nil); err != nil {
 		t.Fatal(err)
 	}
 	input := pastedList(t, "streaming", "video.example")

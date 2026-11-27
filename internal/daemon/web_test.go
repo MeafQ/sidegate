@@ -177,7 +177,7 @@ func TestAWriteWithNoQueryReplaysAReceiptFromBeforeTheQueryCounted(t *testing.T)
 	r.seed(lineage(t, "a", "other", "DE", "198.51.100.40"))
 	path := "api/groups/" + string(sourceGroup("other"))
 	req := httptest.NewRequest(http.MethodDelete, DefaultBasePath+path, nil)
-	first, err := r.c.acceptPage(context.Background(), pageWrite{Key: "delete", Fingerprint: fingerprintWithoutQuery(req, nil), Decision: runs{DeleteGroup{ID: sourceGroup("other")}}})
+	first, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "delete", Fingerprint: fingerprintWithoutQuery(req, nil), Decision: runs{DeleteGroup{ID: sourceGroup("other")}}})
 	if err != nil || first.Answer == nil || first.Answer.Status != http.StatusOK {
 		t.Fatalf("the first delete: %+v, %v", first, err)
 	}
@@ -197,7 +197,7 @@ func TestAReceiptTrimmedAfterTheHandlerFoundItLeavesTheKeyUnanswered(t *testing.
 	r.seed(lineage(t, "a", "other", "DE", "198.51.100.40"))
 	ctx := context.Background()
 	write := pageWrite{Key: "delete", Fingerprint: []byte("delete"), Decision: runs{DeleteGroup{ID: sourceGroup("other")}}}
-	if first, err := r.c.acceptPage(ctx, write); err != nil || first.Answer == nil || first.Answer.Status != http.StatusOK {
+	if first, err := r.c.acceptPage(ctx, r.c.now(), write); err != nil || first.Answer == nil || first.Answer.Status != http.StatusOK {
 		t.Fatalf("the first delete: %+v, %v", first, err)
 	}
 	if _, _, found, err := r.app.Queries.state.receipt(ctx, write.Key); !found || err != nil {
@@ -210,7 +210,7 @@ func TestAReceiptTrimmedAfterTheHandlerFoundItLeavesTheKeyUnanswered(t *testing.
 		t.Fatal(err)
 	}
 
-	replayed, err := r.c.acceptPage(ctx, pageWrite{Key: write.Key, Fingerprint: write.Fingerprint, Decision: replays{}})
+	replayed, err := r.c.acceptPage(ctx, r.c.now(), pageWrite{Key: write.Key, Fingerprint: write.Fingerprint, Decision: replays{}})
 	if err == nil && replayed.Answer != nil && replayed.Answer.Status == http.StatusOK {
 		t.Errorf("a receipt the trim removed was replayed: %+v", replayed)
 	}
@@ -465,7 +465,7 @@ func TestASlotsVPNClientFollowsTheSlot(t *testing.T) {
 	}
 
 	version := r.c.state.slots["eu"].Slot.Version
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: version, Intent: poolIntent(t, "Europe")}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: version, Edit: RenameSlot("Europe")}); err != nil {
 		t.Fatal(err)
 	}
 	pass()
@@ -473,7 +473,7 @@ func TestASlotsVPNClientFollowsTheSlot(t *testing.T) {
 		t.Errorf("a rename: %+v", renamed)
 	}
 
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	pass()
@@ -489,7 +489,7 @@ func TestADeleteThatRoutesPointAtIsRefused(t *testing.T) {
 	s.routes["eu"] = []unifi.Route{{ID: "r", Name: "To EU", Kind: unifi.TrafficRoute, Enabled: true}}
 	s.mu.Unlock()
 	pass()
-	_, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"})
+	_, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"})
 	var refusal *CommandError
 	if !asCommand(err, &refusal) || refusal.Kind != KindReferenced || refusal.Reason != RefusedRouted {
 		t.Errorf("delete: %v", err)
@@ -499,7 +499,7 @@ func TestADeleteThatRoutesPointAtIsRefused(t *testing.T) {
 // refusedRouted says a delete of eu answers 409 routed, and leaves the slot live.
 func refusedRouted(t *testing.T, r *rig) {
 	t.Helper()
-	_, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"})
+	_, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"})
 	var refusal *CommandError
 	if !asCommand(err, &refusal) || refusal.Kind != KindReferenced || refusal.Reason != RefusedRouted {
 		t.Fatalf("delete: %v", err)
@@ -511,7 +511,7 @@ func refusedRouted(t *testing.T, r *rig) {
 
 func deletes(t *testing.T, r *rig) {
 	t.Helper()
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if !r.c.state.slots["eu"].Deleting {
@@ -543,7 +543,7 @@ func TestARestartKeepsUniFisLastReadOfABoundSlotsRoutes(t *testing.T) {
 	again.c.key.syncer = s
 	refusedRouted(t, again)
 	next := &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
-	if _, err := again.c.accept(context.Background(), PutUniFiKey{Key: domain.NewSecret("k2"), Syncer: next}); err != nil {
+	if _, err := again.c.accept(context.Background(), again.c.now(), PutUniFiKey{Key: domain.NewSecret("k2"), Syncer: next}); err != nil {
 		t.Fatal(err)
 	}
 	refusedRouted(t, again)
@@ -713,7 +713,7 @@ func TestUniFiProblemsReachThePageAsTheirSlotsTroubles(t *testing.T) {
 	s.fail = &unifi.Error{Kind: unifi.Unauthorized, Op: "list networks"}
 	s.mu.Unlock()
 	version := r.c.state.slots["eu"].Slot.Version
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: version, Intent: poolIntent(t, "Other")}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: version, Edit: RenameSlot("Other")}); err != nil {
 		t.Fatal(err)
 	}
 	pass()
@@ -726,7 +726,7 @@ func TestUniFiProblemsReachThePageAsTheirSlotsTroubles(t *testing.T) {
 	s.mu.Lock()
 	s.fail = nil
 	s.mu.Unlock()
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Intent: poolIntent(t, "Third")}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Edit: RenameSlot("Third")}); err != nil {
 		t.Fatal(err)
 	}
 	pass()
@@ -755,7 +755,7 @@ func TestEachClientProblemIsItsSlotsTroubleUntilAPassWorks(t *testing.T) {
 		}
 		s.mu.Unlock()
 		version := r.c.state.slots["eu"].Slot.Version
-		if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: version, Intent: poolIntent(t, "EU "+strconv.Itoa(int(c.kind)))}); err != nil {
+		if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: version, Edit: RenameSlot("EU " + strconv.Itoa(int(c.kind)))}); err != nil {
 			t.Fatal(err)
 		}
 		pass()
@@ -773,7 +773,7 @@ func TestAClientKeptForItsRoutesSaysSoOnItsRow(t *testing.T) {
 	s.retained = []unifi.Retained{{NetworkID: "net-gone", Slot: "gone", Name: "Kept gone", Problem: &unifi.Problem{Kind: unifi.RoutedElsewhere, Detail: "1 Policy Table routes still target it"}}}
 	s.mu.Unlock()
 	version := r.c.state.slots["eu"].Slot.Version
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: version, Intent: poolIntent(t, "EU again")}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: version, Edit: RenameSlot("EU again")}); err != nil {
 		t.Fatal(err)
 	}
 	pass()
@@ -806,7 +806,7 @@ func TestCapacityCountsTheOwnersClients(t *testing.T) {
 	s.mu.Unlock()
 	r.putSlot("eu", poolIntent(t, "EU"))
 	pass()
-	_, err := r.c.accept(context.Background(), PutSlot{ID: "two", Intent: poolIntent(t, "Two")})
+	_, err := r.c.accept(context.Background(), r.c.now(), PutSlot{ID: "two", Intent: poolIntent(t, "Two")})
 	var refusal *CommandError
 	if !asCommand(err, &refusal) || refusal.Kind != KindCapacity || refusal.Reason != RefusedClientsFull {
 		t.Errorf("a ninth client: %v", err)
@@ -818,13 +818,13 @@ func TestACreateOverADeleteInProgressKeepsTheAllocation(t *testing.T) {
 	r.putSlot("eu", poolIntent(t, "EU"))
 	pass()
 	before := r.c.state.slots["eu"].Slot
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: before.Version, Intent: poolIntent(t, "EU")}); err == nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: before.Version, Edit: RenameSlot("EU")}); err == nil {
 		t.Error("a replace over a delete in progress must find the slot gone")
 	}
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Intent: poolIntent(t, "EU again")}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), PutSlot{ID: "eu", Intent: poolIntent(t, "EU again")}); err != nil {
 		t.Fatal(err)
 	}
 	after := r.c.state.slots["eu"]

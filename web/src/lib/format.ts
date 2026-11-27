@@ -175,6 +175,19 @@ export function wearsOff(endsAt: string, now: number): { shown: string; heard: s
   return { shown: `in ${spanWords(left)}`, heard: `in ${spanSpoken(left)}` }
 }
 
+/** How far the page's clock (useNow) can be behind the time: its tick. */
+const TICK_MS = 30_000
+
+/** What a timed switch has left until `endsAt`, counted down as a pick's end is: "4h", heard "4 hours". The page's clock may be a
+ * tick behind, so a switch made since it last ticked still reads its own hold, 4h and not 5h. */
+export function timeLeft(endsAt: string, now: number): { shown: string; heard: string } {
+  const left = spanWithin(Math.min(Date.parse(endsAt) - now - TICK_MS, DAY))
+  return { shown: spanWords(left), heard: spanSpoken(left) }
+}
+
+/** How long a timed switch holds: "1h", "4h", "24h". */
+export const holdWords = (seconds: number) => `${seconds / 3600}h`
+
 const BYTES = { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 } as const
 type SizeUnit = keyof typeof BYTES
 const tenths = (v: number) => Math.round(v * 10) / 10

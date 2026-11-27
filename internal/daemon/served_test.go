@@ -78,7 +78,7 @@ func TestASlotThatLeavesItsGroupsMoveServesNothingThroughIt(t *testing.T) {
 					r.runtimeReport("holder")
 					r.setExit("eu", exit)
 				default:
-					if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"}); err != nil {
+					if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 						t.Fatal(err)
 					}
 					if leave == "made again after removal" {

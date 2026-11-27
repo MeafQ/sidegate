@@ -94,7 +94,7 @@ func TestASlotWithNoNameIsRefusedForThat(t *testing.T) {
 	if got.status != http.StatusUnprocessableEntity || refusal.Reason != RefusedNoName {
 		t.Errorf("a blank name answered %d %+v", got.status, refusal)
 	}
-	if _, err := domain.NewIntent(" ", domain.DirectExit()); err != domain.ErrNoName {
+	if _, err := domain.NewIntent(" ", domain.DirectExit(), nil); err != domain.ErrNoName {
 		t.Errorf("a blank name is %v", err)
 	}
 }

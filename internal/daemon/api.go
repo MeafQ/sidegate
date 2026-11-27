@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,6 +98,81 @@ type SlotInputDTO struct {
 	Exit ExitDTO `json:"exit"`
 }
 
+// SlotEditDTO is schema.ts's SlotEdit, one arm by Kind: "rename" with a name, "setExit" with an Exit and
+// a duration, "keep" or "revertNow" with neither.
+type SlotEditDTO struct {
+	Kind     string   `json:"kind"`
+	Name     *string  `json:"name,omitempty"`
+	Exit     *ExitDTO `json:"exit,omitempty"`
+	Duration *HoldDTO `json:"duration,omitempty"`
+}
+
+// HoldDTO is schema.ts's SlotHold: "always", or {"seconds": n} for a timed switch.
+type HoldDTO struct{ Seconds int64 } // Zero is always.
+
+func (h HoldDTO) MarshalJSON() ([]byte, error) {
+	if h.Seconds == 0 {
+		return []byte(`"always"`), nil
+	}
+	return json.Marshal(struct {
+		Seconds int64 `json:"seconds"`
+	}{h.Seconds})
+}
+
+func (h *HoldDTO) UnmarshalJSON(data []byte) error {
+	if string(data) == `"always"` {
+		*h = HoldDTO{}
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || len(fields) != 1 {
+		return errors.New(`a duration is "always" or {"seconds": n}`)
+	}
+	raw, ok := fields["seconds"]
+	if !ok || string(bytes.TrimSpace(raw)) == "null" {
+		return errors.New(`a duration is "always" or {"seconds": n}`)
+	}
+	var seconds int64
+	if err := json.Unmarshal(raw, &seconds); err != nil || seconds <= 0 {
+		return errors.New(`a duration is "always" or {"seconds": n}`)
+	}
+	h.Seconds = seconds
+	return nil
+}
+
+// admit takes the arm Kind names with exactly its fields, and a timed switch only for one of Holds.
+func (dto SlotEditDTO) admit() (SlotEdit, *Answer) {
+	switch {
+	case dto.Kind == "rename" && dto.Name != nil && dto.Exit == nil && dto.Duration == nil:
+		if strings.TrimSpace(*dto.Name) == "" {
+			return SlotEdit{}, admission(domain.ErrNoName)
+		}
+		return RenameSlot(*dto.Name), nil
+	case dto.Kind == "setExit" && dto.Name == nil && dto.Exit != nil && dto.Duration != nil:
+		exit, err := dto.Exit.admit()
+		if err != nil {
+			return SlotEdit{}, admission(err)
+		}
+		if dto.Duration.Seconds == 0 {
+			return SetSlotExit(exit, 0), nil
+		}
+		for _, hold := range Holds {
+			if int64(hold/time.Second) == dto.Duration.Seconds {
+				return SetSlotExit(exit, hold), nil
+			}
+		}
+		return SlotEdit{}, invalid(RefusedMalformed, holdRefusal)
+	case (dto.Kind == "keep" || dto.Kind == "revertNow") && dto.Name == nil && dto.Exit == nil && dto.Duration == nil:
+		if dto.Kind == "keep" {
+			return KeepSlotExit(), nil
+		}
+		return RevertSlotNow(), nil
+	}
+	return SlotEdit{}, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, slotEditArms)
+}
+
+const slotEditArms = "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow."
+
 // SlotRuleInputDTO is schema.ts's SlotRuleInput. A new rule leaves its id to the daemon.
 type SlotRuleInputDTO struct {
 	ID   domain.RuleID     `json:"id,omitempty"`
@@ -109,7 +185,7 @@ func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
 	if err != nil {
 		return domain.SlotIntent{}, err
 	}
-	return domain.NewIntent(dto.Name, exit)
+	return domain.NewIntent(dto.Name, exit, nil)
 }
 
 // routeState is the one place a route's status word and down reason are computed. A route on a server,
@@ -255,6 +331,7 @@ type SlotView struct {
 	Version       domain.IntentRevision `json:"version"`
 	Name          string                `json:"name"`
 	Exit          ExitDTO               `json:"exit"`
+	Revert        *RevertDTO            `json:"revert"` // Null while the slot's Exit is its own for good.
 	Status        string                `json:"status"`
 	DownReason    *string               `json:"downReason"`
 	Server        *domain.LineageID     `json:"server"`
@@ -265,6 +342,12 @@ type SlotView struct {
 	Unifi         SlotUnifi             `json:"unifi"`
 	Backups       []domain.LineageID    `json:"backups"`
 	Rules         []SlotRuleView        `json:"rules"`
+}
+
+// RevertDTO is schema.ts's SlotRevert: the Exit a timed switch returns to, and when, in UTC.
+type RevertDTO struct {
+	Exit ExitDTO   `json:"exit"`
+	At   time.Time `json:"at"`
 }
 
 // SlotRuleView is schema.ts's SlotRuleView: one rule as its slot's default route is in SlotView.
@@ -333,8 +416,8 @@ func (r drawnRoute) on() *domain.LineageID {
 	return r.applied
 }
 
-// UsageRef is schema.ts's UsageRef: either a direct slot (kind="slot") or a split route's default
-// (kind="split", rule=null) or rule (kind="split", rule=<id>).
+// UsageRef is schema.ts's UsageRef: a direct slot (kind="slot"), a slot whose timed switch returns to it
+// (kind="slotRevert"), or a split route's default (kind="split", rule=null) or rule (kind="split", rule=<id>).
 type UsageRef struct {
 	Kind  string              `json:"kind"`
 	Slot  domain.SlotID       `json:"slot,omitempty"`
@@ -345,11 +428,11 @@ type UsageRef struct {
 // MarshalJSON writes split refs with an explicit null rule when targeting the split route's default,
 // matching schema.ts's strict discriminated union.
 func (u UsageRef) MarshalJSON() ([]byte, error) {
-	if u.Kind == "slot" {
+	if u.Kind != "split" {
 		return json.Marshal(struct {
 			Kind string        `json:"kind"`
 			Slot domain.SlotID `json:"slot"`
-		}{Kind: "slot", Slot: u.Slot})
+		}{Kind: u.Kind, Slot: u.Slot})
 	}
 	return json.Marshal(struct {
 		Kind  string              `json:"kind"`
@@ -361,7 +444,11 @@ func (u UsageRef) MarshalJSON() ([]byte, error) {
 func usageRefs(refs []Reference) []UsageRef {
 	out := make([]UsageRef, 0, len(refs))
 	for _, r := range refs {
-		if r.Slot != "" {
+		switch {
+		case r.Slot != "" && r.Revert:
+			out = append(out, UsageRef{Kind: "slotRevert", Slot: r.Slot})
+			continue
+		case r.Slot != "":
 			out = append(out, UsageRef{Kind: "slot", Slot: r.Slot})
 			continue
 		}
@@ -1369,7 +1456,7 @@ var refusalStatus = map[CommandKind]int{
 // answer is the refusal as web/API.md words it. A missing item is a validation refusal
 // with a 404, which is how the page tells it from any other 404.
 func (e *CommandError) answer() *Answer {
-	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail}
+	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail, UsedBy: e.UsedBy}
 	if e.Kind == KindNotFound || e.Kind == KindPrecondition {
 		body.Kind = string(KindValidation)
 	}

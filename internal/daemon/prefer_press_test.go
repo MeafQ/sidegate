@@ -85,12 +85,23 @@ func (r *rig) sendStopping(method, path, key string, test func(domain.ServerRef)
 
 // request hands the page's handler a write, as nginx does, and closes done once its caller is answered.
 func (r *rig) request(method, path, key string) (*answerRecorder, <-chan struct{}) {
+	return r.requestWith(method, path, key, nil, "")
+}
+
+// requestWith is request with headers and a JSON body.
+func (r *rig) requestWith(method, path, key string, headers map[string]string, body string) (*answerRecorder, <-chan struct{}) {
 	if r.app.commands == nil {
 		r.app.proof, r.app.bootstrap.BasePath = []byte("proof"), DefaultBasePath
 		r.app.commands, r.app.manual = make(chan envelope), make(chan manualProbe)
 		r.page = r.app.handler(nil, func() string { return "token" }, nil)
 	}
-	req := httptest.NewRequest(method, DefaultBasePath+path, nil)
+	req := httptest.NewRequest(method, DefaultBasePath+path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	req.Header.Set(AuthHeader, "200")
 	req.Header.Set(ProofHeader, "proof")
 	req.Header.Set(CSRFHeader, "token")
@@ -783,7 +794,7 @@ func TestAPickCommittedBeforeACrashMovesAfterTheRestart(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := closedRig(t, o)
 		sig := r.test(domain.Succeeded, 30)(r.ref("c"))
-		if _, err := r.c.acceptPage(context.Background(), pageWrite{Key: "crash", Fingerprint: []byte("crash"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig}}}); err != nil {
+		if _, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "crash", Fingerprint: []byte("crash"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig}}}); err != nil {
 			t.Fatal(err)
 		}
 		r.close()
@@ -1100,7 +1111,7 @@ func TestAPressIsAnsweredAtTheRevisionWhereItsMoveIsStaged(t *testing.T) {
 		r.settle()
 		r.reportApplied("home")
 		sig := r.test(domain.Succeeded, 30)(r.ref("c"))
-		receipt, err := r.c.acceptPage(context.Background(), pageWrite{Key: "staged", Fingerprint: []byte("staged"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig}}})
+		receipt, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "staged", Fingerprint: []byte("staged"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig}}})
 		if err != nil {
 			t.Fatal(err)
 		}

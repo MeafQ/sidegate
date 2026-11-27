@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSlotAdmission(t *testing.T) {
@@ -30,7 +31,7 @@ func TestSlotAdmission(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			intent, err := NewIntent(c.slot, c.exit)
+			intent, err := NewIntent(c.slot, c.exit, nil)
 			if (err == nil) != c.ok {
 				t.Fatalf("err = %v, want ok = %v", err, c.ok)
 			}
@@ -154,7 +155,7 @@ func TestRuleAdmission(t *testing.T) {
 	if _, err := NewSplitRoute("sr", 1, "Nested", DirectExit(), []SlotRule{{"a", "l1", SplitExit("other")}}); !errors.Is(err, ErrNestedSplitRoute) {
 		t.Errorf("nested rule err = %v", err)
 	}
-	if intent, err := NewIntent("EU", SplitExit("sr")); err != nil || intent.Exit().Kind() != "split" {
+	if intent, err := NewIntent("EU", SplitExit("sr"), nil); err != nil || intent.Exit().Kind() != "split" {
 		t.Errorf("split intent = %+v, %v", intent, err)
 	}
 }
@@ -226,5 +227,46 @@ func TestAllocateTakesTheLowestFreeOrdinal(t *testing.T) {
 	a, err := Allocate(taken[1:], SlotKeys{})
 	if err != nil || a.Ordinal != 1 || a.Tunnel.String() != "10.70.1.0/30" {
 		t.Fatalf("freed ordinal: %+v, %v", a, err)
+	}
+}
+
+// A timed switch returns to another Exit than its own at a set time, kept in UTC, and any Exit can be
+// either end. A time already past still builds, so a daemon that was down loads what fell due.
+func TestATimedIntentReturnsElsewhereAtASetTime(t *testing.T) {
+	at := time.Date(2026, 11, 27, 13, 0, 0, 0, time.FixedZone("CET", 3600))
+	exits := []Exit{ServerExit("a"), GroupExit("g"), SourceExit("s"), SplitExit("sr"), AllExit(), DirectExit(), BlockExit()}
+	for _, exit := range exits {
+		for _, back := range exits {
+			intent, err := NewIntent("EU", exit, &Revert{Exit: back, At: at})
+			if back == exit {
+				if !errors.Is(err, ErrRevertSame) {
+					t.Errorf("%s returning to itself: %v", exit.Kind(), err)
+				}
+				continue
+			}
+			r, armed := intent.Revert()
+			if err != nil || !armed || r.Exit != back || !r.At.Equal(at) || r.At.Location() != time.UTC || intent.Base() != back || intent.Exit() != exit {
+				t.Errorf("%s returning to %s: %+v %v", exit.Kind(), back.Kind(), intent, err)
+			}
+		}
+	}
+	if _, err := NewIntent("EU", DirectExit(), &Revert{Exit: BlockExit()}); !errors.Is(err, ErrRevertAt) {
+		t.Errorf("a return at no time: %v", err)
+	}
+	if _, err := NewIntent("EU", DirectExit(), &Revert{Exit: Exit{}, At: at}); err == nil {
+		t.Error("a return to no Exit built")
+	}
+	if _, err := NewIntent("EU", DirectExit(), &Revert{Exit: BlockExit(), At: time.Unix(0, 0)}); err != nil {
+		t.Errorf("a return long past: %v", err)
+	}
+	permanent, _ := NewIntent("EU", DirectExit(), nil)
+	if _, armed := permanent.Revert(); armed || permanent.Base() != DirectExit() {
+		t.Errorf("a switch for good reads as timed: %+v", permanent)
+	}
+	back := Revert{Exit: BlockExit(), At: at}
+	intent, _ := NewIntent("EU", DirectExit(), &back)
+	back.Exit = GroupExit("g")
+	if r, _ := intent.Revert(); r.Exit != BlockExit() {
+		t.Error("the intent shares the Revert it was built from")
 	}
 }

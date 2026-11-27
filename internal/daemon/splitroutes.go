@@ -208,11 +208,7 @@ func (cmd DeleteSplitRoute) perform(c *controller, s *stage) error {
 		return stale(uint64(current.Revision))
 	}
 	if used := c.world.splitUsedBy(cmd.ID); len(used) > 0 {
-		refs := make([]Reference, 0, len(used))
-		for _, slotID := range used {
-			refs = append(refs, Reference{Slot: slotID})
-		}
-		return c.refuseReferenced("This split route", refs, "Change their Exit first.")
+		return c.refuseReferenced("This split route", used, "Change their Exit first.")
 	}
 	key := retiredSplit(cmd.ID)
 	s.tx.DeletedSplits = []domain.SplitRouteID{cmd.ID}
@@ -239,7 +235,7 @@ type SplitRouteView struct {
 	Name     string                    `json:"name"`
 	Default  ExitDTO                   `json:"default"`
 	Rules    []SplitRuleDTO            `json:"rules"`
-	UsedBy   []domain.SlotID           `json:"usedBy"`
+	UsedBy   []UsageRef                `json:"usedBy"`
 }
 
 func splitRouteView(sr domain.SplitRoute, w world) SplitRouteView {
@@ -249,7 +245,7 @@ func splitRouteView(sr domain.SplitRoute, w world) SplitRouteView {
 	}
 	return SplitRouteView{
 		ID: sr.ID, Revision: sr.Revision, Name: sr.Name, Default: exitDTO(sr.Default),
-		Rules: rules, UsedBy: w.splitUsedBy(sr.ID),
+		Rules: rules, UsedBy: usageRefs(w.splitUsedBy(sr.ID)),
 	}
 }
 

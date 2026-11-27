@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, XIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
 import { Card } from "@/components/ui/card"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -15,16 +16,17 @@ import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } 
 import { UnifiCard } from "@/components/app-shell"
 import { ServerName } from "@/components/server"
 import { Spinner } from "@/components/ui/spinner"
-import { Tip } from "@/components/card"
+import { ActionCard, Tip, type Line } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
-import { actions, UNIFI_SETTINGS, type SlotEdit, type SlotWay } from "@/lib/api"
-import { counted, ms } from "@/lib/format"
+import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
+import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
+import { useNow } from "@/lib/clock"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
-import type { ClientTrouble, Exit, ServerView, SlotInput, SlotView, View } from "@/lib/schema"
+import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, slotDefaultExit, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, sameExit, slotDefaultExit, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -155,55 +157,78 @@ const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "
 const refusedExit = (reason: string, exit: Exit, view: View | undefined, servers: Map<ServerView["id"], ServerView>) =>
   EXIT_REFUSALS.has(reason) ? { what: exitWords(exit, view?.groups ?? [], view?.sources ?? [], servers, view?.splitRoutes), open: routeOf(exit) } : undefined
 
-/** What of a slot is out on its one control: what its write changes, or its delete; null while nothing is. */
-type SlotOut = SlotEdit["edit"] | "remove" | null
+/** What of a slot is out on its one control: its name, its Exit (a pick, a Keep or a Revert now), or its delete; null while nothing is. */
+type SlotOut = "name" | "exit" | "remove" | null
 
-/** A slot as its PUT sends it. */
-const inputOf = (slot: SlotView): SlotInput => ({ name: slot.name, exit: slot.exit })
-
-/** `mine`, over what is stored now: what `edit` changed of it, and everything else as stored. */
-function rebuilt(edit: SlotEdit["edit"], mine: SlotInput, now: SlotView): SlotInput {
-  const stored = inputOf(now)
-  return edit === "exit" ? { ...stored, exit: mine.exit } : { ...stored, name: mine.name }
+/** The name and Exit `edit` leaves `slot` on, as the tile shows them while it is out. */
+function editedOf(slot: SlotView, edit: SlotEdit | null): { name: string; exit: Exit } {
+  const stored = { name: slot.name, exit: slot.exit }
+  if (!edit) return stored
+  switch (edit.kind) {
+    case "rename": return { ...stored, name: edit.name }
+    case "setExit": return { ...stored, exit: edit.exit }
+    case "keep": return stored
+    case "revertNow": return { ...stored, exit: slot.revert?.exit ?? slot.exit }
+  }
 }
 
-/** A slot's one write, its PUT, as its tile and a delete dialog's blocker row press it, each a way of its own: the reader's change over
- * the slot as the page shows it. A conflict names what is stored now and rebuilds the reader's change over it, so Keep mine keeps
- * whatever the other writer changed beside it. */
-export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], ServerView>, way: Extract<SlotWay, "tile" | "repoint">) {
+/** A slot's Exit as a conflict names it: with its timed switch's way back, when it has one. */
+const heldWords = (slot: SlotView, words: (exit: Exit) => string) =>
+  slot.revert === null ? words(slot.exit) : `${words(slot.exit)}, back to ${words(slot.revert.exit)} at ${time(slot.revert.at)}`
+
+/** What the reader's edit asked for, as a conflict names it: a name, an Exit for good or for a while, a Keep or a Revert now. */
+function editWords(edit: SlotEdit, slot: SlotView, words: (exit: Exit) => string): string {
+  switch (edit.kind) {
+    case "rename": return edit.name
+    case "setExit": return edit.duration === "always" ? words(edit.exit) : `${words(edit.exit)} for ${holdWords(edit.duration.seconds)}`
+    case "keep": return `Keep ${words(slot.exit)}`
+    case "revertNow": return `Back to ${words(slot.revert?.exit ?? slot.exit)}`
+  }
+}
+
+/** A slot's one write, its PUT, as its tile and a delete dialog's blocker row press it, each a way of its own: one edit of the slot as
+ * the page shows it. A conflict names what is stored now and what the reader asked for. Keep mine sends a rename or a pick again; a
+ * Keep or a Revert now was of the switch the reader saw, so Keep mine puts the slot on that Exit for good, whatever happened since. */
+export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], ServerView>, way: Extract<SlotWay, "tile" | "repoint">, inDialog = false) {
   const write = useControl(actions.slot(slot.id), way)
   const view = useView().data
-  const press = (input: SlotInput, edit: SlotEdit["edit"], shows?: (refusal: Refusal) => boolean) => {
-    return write.press({ input, edit }, {
+  const press = (edit: SlotEdit, shows?: (refusal: Refusal) => boolean) => {
+    return write.press(edit, {
       what: slot.name,
       shows,
       precondition: { kind: "replace", revision: slot.version },
-      refused: (refusal) => (edit === "name" ? undefined : refusedExit(refusal.reason, input.exit, view, servers)),
+      refused: (refusal) => (edit.kind === "setExit" ? refusedExit(refusal.reason, edit.exit, view, servers) : undefined),
       conflict: (data) => {
         const { slots, groups, sources, splitRoutes } = data as View
         const now = slots.find((s) => s.id === slot.id)
         if (!now) return null
+        if (edit.kind === "keep" && now.revert === null && sameExit(now.exit, slot.exit)) return { kind: "agreed" }
         const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
-        const stored = inputOf(now)
+        if (inDialog) return { kind: "form", stored: now.name !== slot.name ? now.name : heldWords(now, words) }
+        const again: SlotEdit = edit.kind === "keep" || edit.kind === "revertNow" ? { kind: "setExit", exit: editedOf(slot, edit).exit, duration: "always" } : edit
         return {
           kind: "control",
-          theirs: edit === "exit" ? words(stored.exit) : stored.name,
-          mine: edit === "exit" ? words(input.exit) : input.name,
-          again: { pressed: { input: rebuilt(edit, input, now), edit }, precondition: { kind: "replace", revision: now.version } },
+          theirs: edit.kind === "rename" ? now.name : heldWords(now, words),
+          mine: editWords(edit, slot, words),
+          again: { pressed: again, precondition: { kind: "replace", revision: now.version } },
         }
       },
     })
   }
-  const stored = inputOf(slot)
-  const out: SlotOut = isPending(write.phase) ? write.sent?.edit ?? "remove" : null
+  const pending = isPending(write.phase)
+  /* The slot's delete is out on the same control, and sends no edit. */
+  const out: SlotOut = !pending ? null : !write.sent ? "remove" : write.sent.kind === "rename" ? "name" : "exit"
   return {
-    shown: write.sent?.input ?? stored,
-    pending: isPending(write.phase),
+    shown: editedOf(slot, pending ? write.sent : null),
+    pending,
     out,
     refusal: write.refusal,
-    pick: (exit: Exit) => press({ ...stored, exit }, "exit"),
+    pick: (exit: Exit) => press({ kind: "setExit", exit, duration: "always" }),
+    pickTimed: (exit: Exit, seconds: HoldSeconds) => press({ kind: "setExit", exit, duration: { seconds } }),
+    keep: () => press({ kind: "keep" }),
+    revertNow: () => press({ kind: "revertNow" }),
     /* A refused name is its field's to draw while `draws` says the field can, and otherwise its toast's. */
-    rename: (name: string, draws: () => boolean) => press({ ...stored, name }, "name", (refusal) => NAME_REFUSALS.has(refusal.reason) && draws()),
+    rename: (name: string, draws: () => boolean) => press({ kind: "rename", name }, (refusal) => NAME_REFUSALS.has(refusal.reason) && draws()),
   }
 }
 
@@ -324,6 +349,48 @@ function SplitState({ slot, view, servers, list, out, rename }: {
   )
 }
 
+/** A timed switch's end, joined to the Exit's control: how long is left, and a press opens what it is, when it goes back and where,
+ * with Revert now and Keep. Gone with its switch while it has the keys, it leaves them on the Exit beside it. */
+function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }: {
+  slot: SlotView; revert: SlotRevert; view: View; servers: Map<ServerView["id"], ServerView>; busy: boolean; onKeep: () => void; onRevertNow: () => void
+}) {
+  const now = useNow()
+  const mark = useRef<HTMLSpanElement>(null)
+  const inCard = useRef(false)
+  useLayoutEffect(() => {
+    const button = mark.current?.closest("button")
+    const combobox = button?.closest("[data-slot=button-group]")?.querySelector<HTMLElement>("[role=combobox]")
+    return () => {
+      if (combobox && (document.activeElement === button || inCard.current)) {
+        combobox.focus({ preventScroll: true })
+      }
+    }
+  }, [])
+  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.splitRoutes)
+  const [temporary, back, at] = [words(slot.exit), words(revert.exit), time(revert.at)]
+  const left = timeLeft(revert.at, now)
+  const lines: Line[] = [
+    { name: "Temporary", words: temporary },
+    { name: "Reverts", words: `${at} · in ${left.shown}` },
+    { name: "Back to", words: back },
+  ]
+  const action = (
+    <span className="flex flex-wrap gap-1.5 border-t pt-2"
+      onFocusCapture={() => { inCard.current = true }}
+      onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inCard.current = false }}>
+      <Button type="button" size="sm" variant="secondary" data-close disabled={busy} onClick={onRevertNow}>Revert now</Button>
+      <Button type="button" size="sm" variant="outline" data-close disabled={busy} className="max-w-full min-w-0" onClick={onKeep}><span className="truncate">Keep {temporary}</span></Button>
+    </span>
+  )
+  return (
+    <ActionCard lines={lines} action={action} slot="timer-segment" label={`Temporary switch: reverts to ${back} in ${left.heard}`} title={`Reverts to ${back} at ${at}`}
+      className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
+      <TimerIcon className="size-3.5 shrink-0" aria-hidden />
+      <span ref={mark}>{left.shown} left</span>
+    </ActionCard>
+  )
+}
+
 /** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
@@ -344,8 +411,13 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         )}
       </div>
       {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
-      <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-        label={`Exit of ${slot.name}`} className="w-full" />
+      {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
+      <ButtonGroup className="w-full min-w-0">
+        <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+          timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
+          label={`Exit of ${slot.name}`} className="min-w-0 flex-1" />
+        {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
+      </ButtonGroup>
       <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5">
         {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />
           : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />}

@@ -375,25 +375,25 @@ func exitToWire(e domain.Exit) exitWire {
 	return w
 }
 
-// exit is the zero Exit, which no intent holds, when w holds none.
+// exit is the zero Exit, which no intent holds, when w holds none of the arms or more than one.
 func (w exitWire) exit() domain.Exit {
-	switch {
-	case w.Server != "":
-		return domain.ServerExit(w.Server)
-	case w.Group != "":
-		return domain.GroupExit(w.Group)
-	case w.Source != "":
-		return domain.SourceExit(w.Source)
-	case w.Split != "":
-		return domain.SplitExit(w.Split)
-	case w.All:
-		return domain.AllExit()
-	case w.Direct:
-		return domain.DirectExit()
-	case w.Block:
-		return domain.BlockExit()
+	var exit domain.Exit
+	held := 0
+	for _, arm := range []struct {
+		set  bool
+		exit domain.Exit
+	}{
+		{w.Server != "", domain.ServerExit(w.Server)}, {w.Group != "", domain.GroupExit(w.Group)}, {w.Source != "", domain.SourceExit(w.Source)},
+		{w.Split != "", domain.SplitExit(w.Split)}, {w.All, domain.AllExit()}, {w.Direct, domain.DirectExit()}, {w.Block, domain.BlockExit()},
+	} {
+		if arm.set {
+			exit, held = arm.exit, held+1
+		}
 	}
-	return domain.Exit{}
+	if held != 1 {
+		return domain.Exit{}
+	}
+	return exit
 }
 
 func encodeExit(e domain.Exit) ([]byte, error) { return json.Marshal(exitToWire(e)) }
@@ -437,14 +437,25 @@ func decodeSplitRoute(id domain.SplitRouteID, revision domain.SplitRouteRevision
 	return domain.NewSplitRoute(id, revision, w.Name, w.Default.exit(), rules)
 }
 
-// intentWire is a slot's name and Exit.
+// intentWire is a slot's name and Exit, with a timed switch's way back. A row a release before timed
+// switches wrote has none, and loads as a switch for good.
 type intentWire struct {
-	Name string   `json:"name"`
-	Exit exitWire `json:"exit"`
+	Name   string      `json:"name"`
+	Exit   exitWire    `json:"exit"`
+	Revert *revertWire `json:"revert,omitempty"`
+}
+
+type revertWire struct {
+	Exit exitWire  `json:"exit"`
+	At   time.Time `json:"at"`
 }
 
 func encodeIntent(i domain.SlotIntent) ([]byte, error) {
-	return json.Marshal(intentWire{Name: i.Name(), Exit: exitToWire(i.Exit())})
+	w := intentWire{Name: i.Name(), Exit: exitToWire(i.Exit())}
+	if r, armed := i.Revert(); armed {
+		w.Revert = &revertWire{Exit: exitToWire(r.Exit), At: r.At.UTC()}
+	}
+	return json.Marshal(w)
 }
 
 func decodeIntent(data []byte) (domain.SlotIntent, error) {
@@ -452,7 +463,11 @@ func decodeIntent(data []byte) (domain.SlotIntent, error) {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return domain.SlotIntent{}, err
 	}
-	return domain.NewIntent(w.Name, w.Exit.exit())
+	var revert *domain.Revert
+	if w.Revert != nil {
+		revert = &domain.Revert{Exit: w.Revert.Exit.exit(), At: w.Revert.At}
+	}
+	return domain.NewIntent(w.Name, w.Exit.exit(), revert)
 }
 
 // lines stores a list's entries one a line, since no entry holds a line break.

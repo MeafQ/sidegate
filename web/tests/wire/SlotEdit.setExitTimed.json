@@ -1,0 +1,10 @@
+{
+  "kind": "setExit",
+  "exit": {
+    "kind": "server",
+    "server": "a"
+  },
+  "duration": {
+    "seconds": 3600
+  }
+}

@@ -300,11 +300,15 @@ export function OptionFact({ lines, className, side, beside, children, ...held }
   )
 }
 
-/** A card that holds an action, opened by a click on what it describes, and closed by a second click, a click elsewhere or Esc. A
- * card of one line holds its action at that line's end; a card of several keeps it under them. A screen reader hears it by its
- * trigger's label. Closed, it gives the focus back to its trigger only while nothing else has taken it. */
-export function ActionCard({ lines, label, className, side, action, disabled, children }: {
-  lines: readonly Line[]; label: string; className?: string; side?: Side; action: ReactNode
+/** A card that holds an action, opened by a click on what it describes, and closed by a second click, a click elsewhere or Esc, or
+ * by a press of a link or of a control marked `data-close` in it. A card of one line holds its action at that line's end; a card of
+ * several keeps it under them. A screen reader hears it by its trigger's label. Closed, it gives the focus back to its trigger only
+ * while nothing else has taken it. */
+export function ActionCard({ lines, label, title, slot, className, side, action, disabled, children }: {
+  lines: readonly Line[]; label: string; title?: string
+  /** The trigger's `data-slot`, as a button group reads its buttons by. */
+  slot?: string
+  className?: string; side?: Side; action: ReactNode
   /** A control that can't act now, whose card says why and holds the fix: it still opens its card. */
   disabled?: boolean
   children: ReactNode
@@ -317,11 +321,12 @@ export function ActionCard({ lines, label, className, side, action, disabled, ch
   const only = lines.length === 1 ? lines[0] : null
   return (
     <>
-      <button ref={trigger} type="button" aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
+      <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
         className={cn("focus-visible:ring-ring/50 flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
-      {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page. */}
+      {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
+        * what the card is of. */}
       {open && (
-        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setOpen(false) }}
+        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) setOpen(false) }}
           onInteractOutside={(e) => {
             left.current = true
             /* A press on the trigger toggles the card, so it mustn't also count as a press elsewhere. */

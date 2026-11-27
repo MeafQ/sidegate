@@ -10,6 +10,7 @@
       "exit": {
         "kind": "all"
       },
+      "revert": null,
       "status": "checking",
       "downReason": null,
       "server": null,
@@ -50,6 +51,7 @@
         "kind": "server",
         "server": "c"
       },
+      "revert": null,
       "status": "checking",
       "downReason": null,
       "server": null,
@@ -86,6 +88,7 @@
       "exit": {
         "kind": "block"
       },
+      "revert": null,
       "status": "block",
       "downReason": null,
       "server": null,
@@ -121,6 +124,7 @@
         "kind": "server",
         "server": "d"
       },
+      "revert": null,
       "status": "failed",
       "downReason": "noUsableServer",
       "server": null,
@@ -157,6 +161,7 @@
       "exit": {
         "kind": "direct"
       },
+      "revert": null,
       "status": "direct",
       "downReason": null,
       "server": null,
@@ -191,6 +196,7 @@
         "kind": "group",
         "group": "mine"
       },
+      "revert": null,
       "status": "serving",
       "downReason": null,
       "server": "a",
@@ -228,6 +234,7 @@
         "kind": "source",
         "source": "s"
       },
+      "revert": null,
       "status": "checking",
       "downReason": null,
       "server": null,
@@ -268,6 +275,7 @@
         "kind": "split",
         "split": "sr-split"
       },
+      "revert": null,
       "status": "checking",
       "downReason": null,
       "server": null,
@@ -591,7 +599,10 @@
         }
       ],
       "usedBy": [
-        "split"
+        {
+          "kind": "slot",
+          "slot": "split"
+        }
       ]
     }
   ],

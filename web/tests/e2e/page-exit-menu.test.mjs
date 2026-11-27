@@ -187,7 +187,7 @@ describe("the Exit menu", () => {
       await list.getByText("Frankfurt").click()
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "the assignment")
       assert.equal(put.ifMatch, '"3"')
-      assert.deepEqual(JSON.parse(put.body), { name: "EU", exit: { kind: "server", server: "l-fra" } })
+      assert.deepEqual(JSON.parse(put.body), { kind: "setExit", exit: { kind: "server", server: "l-fra" }, duration: "always" })
       await until(async () => /Frankfurt/.test(await menu.innerText()), "the box's new Exit")
     } finally {
       await close()

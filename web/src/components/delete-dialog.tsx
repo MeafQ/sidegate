@@ -11,12 +11,13 @@ import { useSplitRouteWrite } from "@/components/split-route-write"
 import { Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
-import type { Exit, GroupView, RuleListView, RuleSourceView, ServerView, SlotView, SourceView, SplitRouteView, SplitRuleView, View } from "@/lib/schema"
+import type { Exit, GroupView, RuleListView, RuleSourceView, ServerView, SlotView, SourceView, SplitRouteView, SplitRuleView, UsageRef, View } from "@/lib/schema"
 import { deleteTakes } from "@/lib/rule-sources"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
-import { counted } from "@/lib/format"
-import { listName, sameExit } from "@/lib/slots"
+import { useNow } from "@/lib/clock"
+import { counted, timeLeft } from "@/lib/format"
+import { exitWords, listName, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** What a delete is of: a source, a group, a split route, a rule list or a bundle or profile with its lists, as the view has it now. */
@@ -59,30 +60,42 @@ function takesWords(doomed: Doomed, view: View): string | null {
   return source.holds.kind === "single" ? "Its URL is deleted with it." : `This is the last list of ${source.name}, so the bundle is deleted with it.`
 }
 
-/** A route that would refuse the delete: a slot directly, or a split route's default (`rule: null`) or rule. */
+/** A route that would refuse the delete: a slot on it, a slot on another Exit whose timed switch returns to it, or a split route's
+ * default (`rule: null`) or rule. A slot on it whose switch also returns to it is one row: a new Exit for good ends both. */
 type Blocking =
   | { readonly kind: "slot"; readonly slot: SlotView }
+  | { readonly kind: "slotRevert"; readonly slot: SlotView }
   | { readonly kind: "split"; readonly splitRoute: SplitRouteView; readonly rule: SplitRuleView | null }
+
+const usedByOf = (doomed: Doomed): readonly UsageRef[] => {
+  switch (doomed.kind) {
+    case "source": return doomed.source.usedBy
+    case "group": return doomed.group.usedBy
+    case "splitRoute": return doomed.splitRoute.usedBy
+    case "ruleSource": return doomed.ruleSource.usedBy
+    case "ruleList": return doomed.ruleList.usedBy
+  }
+}
 
 /** The routes the daemon says would refuse it, as the view has them. */
 function blockersOf(doomed: Doomed, view: View): Blocking[] {
-  if (doomed.kind === "splitRoute") {
-    return doomed.splitRoute.usedBy.flatMap((id) => {
-      const slot = view.slots.find((s) => s.id === id)
-      return slot ? [{ kind: "slot", slot }] : []
-    })
-  }
-  const refs = doomed.kind === "source" ? doomed.source.usedBy : doomed.kind === "group" ? doomed.group.usedBy : doomed.kind === "ruleSource" ? doomed.ruleSource.usedBy : doomed.ruleList.usedBy
+  const refs = usedByOf(doomed)
+  const on = new Set(refs.flatMap((ref) => (ref.kind === "slot" ? [ref.slot] : [])))
   return refs.flatMap((ref): Blocking[] => {
-    if (ref.kind === "slot") {
-      const slot = view.slots.find((s) => s.id === ref.slot)
-      return slot ? [{ kind: "slot", slot }] : []
+    switch (ref.kind) {
+      case "slot": case "slotRevert": {
+        const slot = view.slots.find((s) => s.id === ref.slot)
+        if (!slot || (ref.kind === "slotRevert" && on.has(ref.slot))) return []
+        return [{ kind: ref.kind, slot }]
+      }
+      case "split": {
+        const splitRoute = view.splitRoutes.find((s) => s.id === ref.split)
+        if (!splitRoute) return []
+        if (ref.rule === null) return [{ kind: "split", splitRoute, rule: null }]
+        const rule = splitRoute.rules.find((r) => r.id === ref.rule)
+        return rule ? [{ kind: "split", splitRoute, rule }] : []
+      }
     }
-    const splitRoute = view.splitRoutes.find((s) => s.id === ref.split)
-    if (!splitRoute) return []
-    if (ref.rule === null) return [{ kind: "split", splitRoute, rule: null }]
-    const rule = splitRoute.rules.find((r) => r.id === ref.rule)
-    return rule ? [{ kind: "split", splitRoute, rule }] : []
   })
 }
 
@@ -132,13 +145,36 @@ function SlotBlocker({ slot, doomed, view, servers, list }: { slot: SlotView; do
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SlotDot slot={slot} servers={servers} />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{slot.name}</span>
+        {/* A new Exit is for good, so it ends a timed switch, and with it any way back to what is deleted. */}
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
       </span>
       <span className={CONTROL}>
         <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
           onChange={write.pick} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
+      </span>
+    </li>
+  )
+}
+
+/** A slot whose timed switch returns to what is deleted: Keep puts it on the Exit it is on now for good, so nothing goes back there. */
+function RevertBlocker({ slot, view, servers }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView> }) {
+  const write = useSlotWrite(slot, servers, "repoint", true)
+  const now = useNow()
+  const here = write.out === "exit"
+  const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.splitRoutes)
+  const left = slot.revert && timeLeft(slot.revert.at, now)
+  return (
+    <li className={ROW}>
+      <span className="flex min-w-0 flex-1 items-center gap-2" title={`${slot.name} reverts to this after its timed switch`}>
+        <SlotDot slot={slot} servers={servers} />
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · reverts in {left.shown}</Quiet>}</span>
+      </span>
+      <span className={CONTROL}>
+        <Button size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={`Keep ${current} on ${slot.name}`} disabled={write.pending} aria-busy={here || undefined} onClick={write.keep}>
+          {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}<span className="truncate">Keep {current}</span>
+        </Button>
       </span>
     </li>
   )
@@ -224,8 +260,12 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const ofList = doomed.kind === "ruleList" || doomed.kind === "ruleSource"
   const takes = takesWords(doomed, view)
   const allRules = blockers.length > 0 && blockers.every((b) => b.kind === "split" && b.rule !== null)
-  const allSlots = blockers.length > 0 && blockers.every((b) => b.kind === "slot")
+  const allSlots = blockers.length > 0 && blockers.every((b) => b.kind !== "split")
   const noun = allRules ? "rule" : allSlots ? "slot" : "route"
+  const reverts = blockers.filter((b) => b.kind === "slotRevert").length
+  const fix = reverts === 0 ? { saves: "Choosing a replacement exit", enables: "Choose a new exit for" }
+    : reverts === blockers.length ? { saves: "Keeping a timed switch", enables: "Keep the timed switch of" }
+    : { saves: "Choosing a replacement exit or keeping a timed switch", enables: "Choose a new exit or Keep for" }
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
   const failed = failureOf(useRead(stateRead))
   const deleting = deletingOf(remove, failed)
@@ -244,17 +284,17 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             <Quiet>
               {blockers.length === 0 ? "Used by active routes — checking…"
                 : ofList ? `Used by ${counted(blockers.length, "rule")}. Removing a rule saves immediately.`
-                : `Used by ${counted(blockers.length, noun)}. Choosing a replacement exit saves immediately.`}
+                : `Used by ${counted(blockers.length, noun)}. ${fix.saves} saves immediately.`}
             </Quiet>
             <ul className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
-              {blockers.map((b) => b.kind === "slot"
-                ? <SlotBlocker key={`slot:${b.slot.id}`} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} />
+              {blockers.map((b) => b.kind === "slot" ? <SlotBlocker key={`slot:${b.slot.id}`} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} />
+                : b.kind === "slotRevert" ? <RevertBlocker key={`slotRevert:${b.slot.id}`} slot={b.slot} view={view} servers={servers} />
                 : <SplitBlocker key={`split:${b.splitRoute.id}/${b.rule?.id ?? ""}`} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} />)}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
             {blockers.length > 0 && (
               <Quiet className="text-warning pt-0.5">
-                {ofList ? `Remove ${counted(blockers.length, "rule")} to enable Delete.` : `Choose a new exit for ${counted(blockers.length, noun)} to enable Delete.`}
+                {ofList ? `Remove ${counted(blockers.length, "rule")} to enable Delete.` : `${fix.enables} ${counted(blockers.length, noun)} to enable Delete.`}
               </Quiet>
             )}
           </section>

@@ -419,7 +419,9 @@ func (s *store) recover(ctx context.Context, now time.Time, t timings) (durableS
 	if err != nil {
 		return state, world{}, err
 	}
-	return state, newWorld(catalogue, groups, splits, map[domain.ServerRef]bool{}, usesOf(state.slots, splits)), nil
+	w := newWorld(catalogue, groups, splits, map[domain.ServerRef]bool{}, usesOf(state.slots, splits))
+	w.reverts = revertsOf(state.slots)
+	return state, w, nil
 }
 
 func (s *store) load(ctx context.Context, now time.Time, t timings) (durableState, domain.Catalogue, map[domain.GroupID]domain.Group, map[domain.SplitRouteID]domain.SplitRoute, error) {

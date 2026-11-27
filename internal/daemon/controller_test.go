@@ -201,7 +201,7 @@ func (r *rig) storeLineages(tx transaction) {
 
 func (r *rig) putSlot(id domain.SlotID, intent domain.SlotIntent) {
 	r.t.Helper()
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: id, Intent: intent}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), PutSlot{ID: id, Intent: intent}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -265,7 +265,7 @@ func (r *rig) operation(slot domain.SlotID) domain.EventID {
 
 func exitIntent(t *testing.T, name string, exit domain.Exit) domain.SlotIntent {
 	t.Helper()
-	intent, err := domain.NewIntent(name, exit)
+	intent, err := domain.NewIntent(name, exit, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,32 +459,32 @@ func TestCommands(t *testing.T) {
 			t.Fatalf("err = %v, want %s", err, kind)
 		}
 	}
-	if _, err := r.c.accept(ctx, PutSlot{ID: "bad id", Intent: elected(t, "good")}); err == nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSlot{ID: "bad id", Intent: elected(t, "good")}); err == nil {
 		t.Fatal("a bad slot ID was accepted")
 	}
 	first, err := r.take(PutSlot{Request: "r1", ID: "eu", Intent: elected(t, "good")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := r.c.accept(ctx, PutSlot{Request: "r1", ID: "eu", Intent: elected(t, "good")})
+	again, err := r.c.accept(ctx, r.c.now(), PutSlot{Request: "r1", ID: "eu", Intent: elected(t, "good")})
 	if err != nil || again.Revision != first.Revision {
 		t.Fatalf("replay: %+v, %v", again, err)
 	}
-	_, err = r.c.accept(ctx, PutSlot{Request: "r1", ID: "eu", Intent: exitIntent(t, "Other", domain.ServerExit("a"))})
+	_, err = r.c.accept(ctx, r.c.now(), PutSlot{Request: "r1", ID: "eu", Intent: exitIntent(t, "Other", domain.ServerExit("a"))})
 	wantKind(err, KindValidation)
-	_, err = r.c.accept(ctx, PutSlot{ID: "eu", Intent: elected(t, "good")})
+	_, err = r.c.accept(ctx, r.c.now(), PutSlot{ID: "eu", Intent: elected(t, "good")})
 	wantKind(err, KindStale)
-	_, err = r.c.accept(ctx, PutSlot{ID: "eu", Expected: 999, Intent: elected(t, "good")})
+	_, err = r.c.accept(ctx, r.c.now(), EditSlot{ID: "eu", Expected: 999, Edit: RenameSlot("Other")})
 	wantKind(err, KindStale)
-	_, err = r.c.accept(ctx, PutSlot{ID: "other", Expected: 5, Intent: elected(t, "good")})
+	_, err = r.c.accept(ctx, r.c.now(), EditSlot{ID: "other", Expected: 5, Edit: RenameSlot("Other")})
 	wantKind(err, KindNotFound)
 	if v := r.app.Snapshot(); len(v.Slots) != 1 || v.Slots[0].Version != first.Revision {
 		t.Fatalf("read your own write: %+v", v.Slots)
 	}
 
-	_, err = r.c.accept(ctx, PutSource{ID: "s", Input: SourceInput{Name: "S"}})
+	_, err = r.c.accept(ctx, r.c.now(), PutSource{ID: "s", Input: SourceInput{Name: "S"}})
 	wantKind(err, KindValidation)
-	_, err = r.c.accept(ctx, PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{}}})
+	_, err = r.c.accept(ctx, r.c.now(), PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{}}})
 	wantKind(err, KindValidation)
 	if _, err := r.take(PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/secret-token")}}}); err != nil {
 		t.Fatal(err)
@@ -498,14 +498,14 @@ func TestCommands(t *testing.T) {
 	if r.c.state.secrets[remote.Location].Reveal() == "" {
 		t.Fatal("URL not stored")
 	}
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "s", Expected: domain.IntentRevision(source.Revision)}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "s", Expected: domain.IntentRevision(source.Revision)}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.c.state.secrets[remote.Location].IsZero() {
 		t.Fatal("URL kept after delete")
 	}
 
-	_, err = r.c.accept(ctx, PutSettings{RetentionDays: 0})
+	_, err = r.c.accept(ctx, r.c.now(), PutSettings{RetentionDays: 0})
 	wantKind(err, KindValidation)
 	good := PutSettings{RetentionDays: 100}
 	if _, err := r.take(good); err != nil {
@@ -514,11 +514,11 @@ func TestCommands(t *testing.T) {
 	if r.app.Settings().AnalyticsRetentionDays != 100 {
 		t.Fatalf("settings: %+v", r.app.Settings())
 	}
-	_, err = r.c.accept(ctx, good)
+	_, err = r.c.accept(ctx, r.c.now(), good)
 	wantKind(err, KindStale)
 
 	row := r.c.state.slots["eu"]
-	if _, err := r.c.accept(ctx, DeleteSlot{ID: "eu", Expected: row.Slot.Version}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSlot{ID: "eu", Expected: row.Slot.Version}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.c.state.slots["eu"].Deleting {
@@ -535,7 +535,7 @@ func TestCommands(t *testing.T) {
 func TestRefreshFailureTheWANExplainsBlamesNobody(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, t.TempDir())
-	if _, err := r.c.accept(ctx, PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
 		t.Fatal(err)
 	}
 	fail := func() catalogue.Refresh {
@@ -582,7 +582,7 @@ func TestAFetchWaitsForTheWANToReadUp(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"))
 	r.putSlot("eu", elected(t, "good"))
-	if _, err := r.c.accept(ctx, PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "s", Input: SourceInput{Name: "S", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.c.startFetches(r.clock)
@@ -619,7 +619,7 @@ func TestAFirstFetchStartsWhereNoRouteCanProveTheWAN(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, t.TempDir())
 	r.wanReads(domain.WANDown)
-	if _, err := r.c.accept(ctx, PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
 		t.Fatal(err)
 	}
 	fetch := func(what string) catalogue.Request {

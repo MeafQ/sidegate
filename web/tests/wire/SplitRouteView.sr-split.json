@@ -31,6 +31,9 @@
     }
   ],
   "usedBy": [
-    "split"
+    {
+      "kind": "slot",
+      "slot": "split"
+    }
   ]
 }

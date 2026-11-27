@@ -175,7 +175,7 @@ func writesNothingToUniFi(t *testing.T, exit domain.Exit) {
 	app.writes = nil
 	app.mu.Unlock()
 
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: row.Slot.Version, Intent: exitIntent(t, "EU", exit)}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: row.Slot.Version, Edit: SetSlotExit(exit, 0)}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()

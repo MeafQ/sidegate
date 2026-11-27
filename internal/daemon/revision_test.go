@@ -59,11 +59,15 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "the update check left as stored", command: func() Command { return PutCheckForUpdates{On: r.c.state.settings.CheckForUpdates} }},
 		{name: "a new slot", command: func() Command { return PutSlot{ID: "lab", Intent: electedAs(t, "New", "good")} }},
 		{name: "a slot renamed", command: func() Command {
-			return PutSlot{ID: "lab", Expected: slot("lab").Slot.Version, Intent: exitIntent(t, "Lab", domain.GroupExit(sourceGroup("good")))}
+			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: RenameSlot("Lab")}
 		}},
-		{name: "a slot saved as stored", command: func() Command {
-			return PutSlot{ID: "lab", Expected: slot("lab").Slot.Version, Intent: slot("lab").Slot.Intent}
+		{name: "a slot kept as stored", command: func() Command {
+			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: KeepSlotExit()}
 		}},
+		{name: "a slot switched for an hour", command: func() Command {
+			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: SetSlotExit(domain.DirectExit(), time.Hour)}
+		}},
+		{name: "a slot's timed switch returned", command: func() Command { return returnSlot{ID: "lab"} }},
 		{name: "a tick", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
 		{name: "a tick of a ticked server", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
 		{name: "a press", prepare: func() { r.frame(domain.WANUp, r.check("a", domain.Succeeded, 10)) }, command: func() Command { return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b")} }},
@@ -119,11 +123,7 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			return PutSplitRoute{ID: "sr-lab", Name: "Lab split", Default: domain.DirectExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
 		}},
 		{name: "a slot split", command: func() Command {
-			intent, err := domain.NewIntent("Lab", domain.SplitExit("sr-lab"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return PutSlot{ID: "lab", Expected: slot("lab").Slot.Version, Intent: intent}
+			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: SetSlotExit(domain.SplitExit("sr-lab"), 0)}
 		}},
 		{name: "a press on All servers", command: func() Command { return PreferServer{Owner: domain.AllOwner(), Signal: pass("b")} }},
 		{name: "a split route edited", command: func() Command {

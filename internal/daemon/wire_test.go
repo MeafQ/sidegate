@@ -290,6 +290,31 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["GroupInput.list"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{}}, Countries: AmongDTO[string]{Values: []string{}},
 		Protocols: AmongDTO[string]{Values: []string{}}, Box: boxDTO(domain.BoxTicked)}}
 	samples["GroupCreate.picked"] = GroupCreateDTO{GroupInputDTO: samples["GroupInput.list"].(GroupInputDTO), Ticked: []domain.LineageID{"a", "b"}}
+	living := "Living room"
+	samples["SlotEdit.rename"] = SlotEditDTO{Kind: "rename", Name: &living}
+	samples["SlotEdit.setExitPermanent"] = SlotEditDTO{Kind: "setExit", Exit: &ExitDTO{Kind: "group", Group: "mine"}, Duration: &HoldDTO{}}
+	samples["SlotEdit.setExitTimed"] = SlotEditDTO{Kind: "setExit", Exit: &ExitDTO{Kind: "server", Server: "a"}, Duration: &HoldDTO{Seconds: 3600}}
+	samples["SlotEdit.keep"] = SlotEditDTO{Kind: "keep"}
+	samples["SlotEdit.revertNow"] = SlotEditDTO{Kind: "revertNow"}
+
+	// Timed switches, last, so every sample before is of slots on their Exits for good.
+	r.mustEdit("serving", SetSlotExit(domain.DirectExit(), 4*time.Hour))
+	r.mustEdit("split", SetSlotExit(domain.BlockExit(), time.Hour))
+	r.c.publish(r.clock)
+	timed := r.app.Snapshot()
+	for _, s := range timed.Slots {
+		if s.ID == "serving" {
+			samples["SlotView.temporary"] = s
+		}
+	}
+	for _, g := range timed.Groups {
+		if g.ID == "mine" {
+			samples["GroupView.reverting"] = g
+		}
+	}
+	for _, sr := range timed.SplitRoutes {
+		samples["SplitRouteView.reverting"] = sr
+	}
 	return samples
 }
 
@@ -421,6 +446,20 @@ func TestWireInputsAdmit(t *testing.T) {
 			if got := encodedSample(t, back); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
+		case SlotEditDTO:
+			var dto SlotEditDTO
+			if refused := decode(body, &dto); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
+				continue
+			}
+			edit, refused := dto.admit()
+			if refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
+				continue
+			}
+			if got := encodedSample(t, slotEditDTO(edit)); !bytes.Equal(got, body) {
+				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
+			}
 		case SplitRouteInputDTO:
 			var dto SplitRouteInputDTO
 			if refused := decode(body, &dto); refused != nil {
@@ -525,6 +564,20 @@ func TestWireInputsAdmit(t *testing.T) {
 			}
 		}
 	}
+}
+
+// slotEditDTO is what the page sends for edit.
+func slotEditDTO(edit SlotEdit) SlotEditDTO {
+	switch edit.kind {
+	case editRename:
+		return SlotEditDTO{Kind: "rename", Name: &edit.name}
+	case editSetExit:
+		exit := exitDTO(edit.exit)
+		return SlotEditDTO{Kind: "setExit", Exit: &exit, Duration: &HoldDTO{Seconds: int64(edit.hold / time.Second)}}
+	case editKeep:
+		return SlotEditDTO{Kind: "keep"}
+	}
+	return SlotEditDTO{Kind: "revertNow"}
 }
 
 func TestStateCodecRoundTrips(t *testing.T) {

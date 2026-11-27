@@ -1,25 +1,26 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type SyntheticEvent } from "react"
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode, type SyntheticEvent } from "react"
 import { Link, useNavigate } from "react-router"
-import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, SplitIcon } from "lucide-react"
+import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, SplitIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
-import { ListSearch, Menu, moves, searchOf } from "@/components/pickers"
+import { CHOSEN, ListSearch, Menu, moves, searchOf } from "@/components/pickers"
 import { splitRouteTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { besideMenu, Fact, OptionFact, type Held } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
-import { counted, countryName } from "@/lib/format"
+import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, noServers, UNRATED } from "@/lib/troubles"
-import { isServerExit, type BuiltInExitView, type Exit, type GroupView, type LeafExit, type RuleListView, type ServerExit, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
+import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type RuleListView, type ServerExit, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
 import { exitServers, exitWords, listName, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -496,15 +497,78 @@ type ExitMenuProps = {
   factSide?: FactSide
   className?: string
 } & (
-  /** A slot's menu, which picks a split route too. */
-  | { allowSplit: true; serverOnly?: false; onChange: (exit: Exit) => void }
+  /** A slot's menu, which picks a split route too, and on the slot's own tile, for a while too (`timed`). */
+  | { allowSplit: true; serverOnly?: false; onChange: (exit: Exit) => void; timed?: Timed }
   /** A split route's rule or default, never another split route. */
   | { allowSplit?: false; serverOnly?: false; onChange: (exit: LeafExit) => void }
   /** A proxy's Exit: through servers alone, never Direct, Block or a split route. */
   | { allowSplit?: false; serverOnly: true; onChange: (exit: ServerExit) => void }
 )
 
-/** Assigns an Exit: a split route (on slots), a group, a source, All servers, one server, Direct or Block, which a proxy's menu leaves out. */
+/** A slot tile's switch for a while: the switch that holds now, if one does, and what a pick, Keep and Revert now send. */
+type Timed = {
+  revert: SlotRevert | null
+  onPickTimed: (exit: Exit, seconds: HoldSeconds) => void
+  onKeep: () => void
+  onRevertNow: () => void
+}
+
+/** How long a pick holds, as the footer offers it: for good, or one of the daemon's holds. */
+type Hold = "always" | HoldSeconds
+const HOLDS: readonly Hold[] = ["always", ...HOLD_SECONDS]
+const holdOf = (value: string): Hold => (value === "always" ? value : (HOLD_SECONDS.find((s) => String(s) === value) ?? "always"))
+
+/** A held Enter's repeats press nothing: the Enter that opened the menu lands in its search, never on the band's Keep or Back to. */
+const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
+
+/** The band over a slot's search while a timed switch holds: how long is left, Keep, and the way back now. */
+function TimedBand({ revert, back, now, onKeep, onRevertNow }: { revert: SlotRevert; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
+  const bandRef = useRef<HTMLDivElement>(null)
+  const inBand = useRef(false)
+  useLayoutEffect(() => {
+    const band = bandRef.current
+    const content = band?.closest("[data-slot=popover-content]")
+    return () => {
+      const active = document.activeElement
+      if (content && (band?.contains(active) || (inBand.current && (active === null || active === document.body)))) {
+        content.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
+      }
+    }
+  }, [])
+  const left = timeLeft(revert.at, now)
+  return (
+    <div ref={bandRef} data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3"
+      onFocusCapture={() => { inBand.current = true }}
+      onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inBand.current = false }}>
+      <span className="shrink-0 text-xs font-medium whitespace-nowrap tabular-nums" aria-label={`Temporary, reverts in ${left.heard}`}>Temporary · {left.shown} left</span>
+      <span className="ml-auto flex min-w-0 items-center gap-1">
+        <Button type="button" size="sm" variant="outline" className="shrink-0" onKeyDown={noRepeat} onClick={onKeep}>Keep</Button>
+        <Button type="button" size="sm" variant="secondary" className="min-w-0" title={`Revert to ${back}`} onKeyDown={noRepeat} onClick={onRevertNow}>
+          <Undo2Icon aria-hidden /><span className="truncate">Back to {back}</span>
+        </Button>
+      </span>
+    </div>
+  )
+}
+
+/** The line under a slot's list that says how long its next pick holds, Always each time the menu opens. A hold writes nothing:
+ * the pick after it does. While one is chosen it says where the slot then goes back to. */
+function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; onHold: (hold: Hold) => void }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs">
+      <Quiet className="shrink-0">Switch for</Quiet>
+      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Switch for" value={String(hold)} className="shrink-0"
+        onValueChange={(value) => { if (value) onHold(holdOf(value)) }}>
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={CHOSEN}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
+      </ToggleGroup>
+      {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`then back to ${back}`}>then back to {back}</Quiet>}
+    </div>
+  )
+}
+
+/** Assigns an Exit: a split route (on slots), a group, a source, All servers, one server, Direct or Block, which a proxy's menu leaves out.
+ * A slot's tile passes `timed`: a footer then offers a pick for a while, and a band over the search, while one holds, Keep and the way
+ * back. A pick of the Exit a timed switch returns to goes back now; of the Exit it is on, Always keeps it and a hold starts it again. */
 export function ExitMenu(props: ExitMenuProps) {
   const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, serverOnly = false, list, label, placeholder = "Select exit", exclude, invalid = false, busy = false, pending = false, align, factSide, className } = props
   const [open, setOpen] = useState(false)
@@ -514,14 +578,29 @@ export function ExitMenu(props: ExitMenuProps) {
   const { setOpened } = cards
   const exits = useStandings()
   const now = useNow()
+  const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
+  const timed = props.allowSplit ? props.timed : undefined
+  /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
+  const base = timed?.revert?.exit ?? value
+  const [hold, setHold] = useState<Hold>("always")
   const toggle = (on: boolean) => {
     if (on && busy) return
+    if (on) setHold("always")
     setOpen(on)
     setOpened(null)
   }
   const pick = (exit: Exit) => {
     toggle(false)
     setSearch("")
+    if (props.allowSplit && props.timed) {
+      const { revert, onPickTimed, onKeep, onRevertNow } = props.timed
+      if (revert !== null && sameExit(exit, revert.exit)) return onRevertNow()
+      if (value !== null && sameExit(exit, value)) {
+        if (revert === null) return
+        return hold === "always" ? onKeep() : onPickTimed(exit, hold)
+      }
+      return hold === "always" ? props.onChange(exit) : onPickTimed(exit, hold)
+    }
     if (value !== null && sameExit(exit, value)) return
     if (props.allowSplit) props.onChange(exit)
     else if (props.serverOnly) { if (isServerExit(exit)) props.onChange(exit) }
@@ -539,12 +618,14 @@ export function ExitMenu(props: ExitMenuProps) {
             {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
               : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
               : value.kind === "server" && !servers.has(value.server) && failed ? <CircleXIcon className="text-muted-foreground" aria-hidden />
-              : <span className="truncate">{exitWords(value, groups, sources, servers, splitRoutes)}</span>}
+              : <span className="truncate">{words(value)}</span>}
           </span>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}
         </Button>
       </PopoverTrigger>
-      <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }} align={align} factSide={factSide}>
+      <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }} align={align} factSide={factSide}
+        header={timed?.revert && <TimedBand revert={timed.revert} back={words(timed.revert.exit)} now={now} onKeep={() => { toggle(false); timed.onKeep() }} onRevertNow={() => { toggle(false); timed.onRevertNow() }} />}
+        footer={timed && <HoldFooter hold={hold} back={base && words(base)} onHold={setHold} />}>
         {list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
         <ExitOptions value={value} exclude={exclude} pick={pick} close={() => toggle(false)} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
       </MenuFrame>

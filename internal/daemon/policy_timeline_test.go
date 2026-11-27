@@ -171,7 +171,7 @@ func startTimeline(t *testing.T, pings map[string]int, known bool) *timeline {
 			l.r.c.evidence.book.put(domain.LineageID(id), introduced(l.now(), ms), true)
 		}
 	}
-	intent, err := domain.NewIntent("EU", domain.GroupExit(sourceGroup("good")))
+	intent, err := domain.NewIntent("EU", domain.GroupExit(sourceGroup("good")), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1440,22 +1440,17 @@ func TestAnExitChangeClearsAnyImprovement(t *testing.T) {
 		r.improving("eu", r.ref("b"))
 		return r
 	}
-	put := func(t *testing.T, r *rig, name string, exit domain.Exit) policyMemory {
+	put := func(t *testing.T, r *rig, edit SlotEdit) policyMemory {
 		t.Helper()
-		intent, err := domain.NewIntent(name, exit)
-		if err != nil {
-			t.Fatal(err)
-		}
 		row := r.c.state.slots["eu"]
-		if _, err := r.c.accept(ctx, PutSlot{ID: "eu", Expected: row.Slot.Version, Intent: intent}); err != nil {
+		if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: "eu", Expected: row.Slot.Version, Edit: edit}); err != nil {
 			t.Fatal(err)
 		}
 		return r.memory("eu")
 	}
-	group := domain.GroupExit(sourceGroup("good"))
 	t.Run("a rename keeps it", func(t *testing.T) {
 		r := setup(t)
-		if m := put(t, r, "Renamed", group); m.Campaign == nil {
+		if m := put(t, r, RenameSlot("Renamed")); m.Campaign == nil {
 			t.Fatalf("memory: %+v", m)
 		}
 	})
@@ -1469,7 +1464,7 @@ func TestAnExitChangeClearsAnyImprovement(t *testing.T) {
 	})
 	t.Run("an Exit change clears it", func(t *testing.T) {
 		r := setup(t)
-		if m := put(t, r, "EU", domain.ServerExit("a")); m.Campaign != nil {
+		if m := put(t, r, SetSlotExit(domain.ServerExit("a"), 0)); m.Campaign != nil {
 			t.Fatalf("memory: %+v", m)
 		}
 	})

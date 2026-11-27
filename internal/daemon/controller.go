@@ -180,7 +180,20 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		a.Close()
 		return nil, fmt.Errorf("state.db: %w", err)
 	}
-	a.control.publish(time.Now())
+	// A timed switch that fell due while the daemon was down returns before any view or plan shows it, and
+	// what it returned to is decided before that view too, so it never shows the timed Exit's server serving.
+	now, revision := a.control.now(), a.control.state.revision
+	if err := a.control.expireDue(ctx, now); err != nil {
+		a.Close()
+		return nil, fmt.Errorf("state.db: %w", err)
+	}
+	if a.control.state.revision != revision {
+		if err := a.control.evaluate(ctx, now); err != nil {
+			a.Close()
+			return nil, fmt.Errorf("state.db: %w", err)
+		}
+	}
+	a.control.publish(now)
 	return a, nil
 }
 
@@ -643,23 +656,29 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 	}
 }
 
-// take runs one command and answers its caller once the turn has published the view at the answer's
+// take returns what fell due, then runs one command and answers its caller once the turn has published the view at the answer's
 // revision, after the evaluate, so a press's move is staged there. A failure before that publication
 // answers no success: the receipt stays, and a resend under its key gets it once a restarted daemon has
 // evaluated what it committed. The rest of the turn runs after the answer, and an answer that made no
 // revision waits on none of it.
+// One reading of the clock decides both what fell due and when the command runs, so a command never lands
+// at a time its turn's returns didn't reach.
 func (c *controller) take(ctx context.Context, e envelope) error {
+	now := c.now()
+	if err := c.expireDue(ctx, now); err != nil {
+		e.reply <- commandResult{err: err}
+		return err
+	}
 	var result commandResult
 	if e.page != nil {
-		result.receipt, result.err = c.acceptPage(ctx, *e.page)
+		result.receipt, result.err = c.acceptPage(ctx, now, *e.page)
 	} else {
-		result.receipt, result.err = c.accept(ctx, e.command)
+		result.receipt, result.err = c.accept(ctx, now, e.command)
 	}
 	if !c.behind {
 		e.reply <- result
-		return c.settle(ctx)
+		return c.finish(ctx, now)
 	}
-	now := c.now()
 	if err := c.present(ctx, now); err != nil {
 		e.reply <- commandResult{err: err}
 		return err
@@ -668,10 +687,17 @@ func (c *controller) take(ctx context.Context, e envelope) error {
 	return c.upkeep(ctx, now)
 }
 
-// settle runs after every event: decide, commit, publish. Nothing here waits on another
-// actor. A write failure stops the daemon rather than let memory and state.db part.
+// settle runs after every event: return what fell due, decide, commit, publish. Nothing here waits on
+// another actor. A write failure stops the daemon rather than let memory and state.db part.
 func (c *controller) settle(ctx context.Context) error {
 	now := c.now()
+	if err := c.expireDue(ctx, now); err != nil {
+		return err
+	}
+	return c.finish(ctx, now)
+}
+
+func (c *controller) finish(ctx context.Context, now time.Time) error {
 	if err := c.present(ctx, now); err != nil {
 		return err
 	}
@@ -1484,7 +1510,7 @@ func stale(revision uint64) error {
 // accept handles one command. The request ID deduplicates a retry after a caller gave
 // up, and the same ID with different content is refused. Every write lands in one
 // transaction with its receipt, and its turn republishes the view before the caller hears.
-func (c *controller) accept(ctx context.Context, command Command) (Receipt, error) {
+func (c *controller) accept(ctx context.Context, now time.Time, command Command) (Receipt, error) {
 	sum := sha256.Sum256([]byte(command.digest()))
 	digest := sum[:]
 	request := command.request()
@@ -1500,7 +1526,7 @@ func (c *controller) accept(ctx context.Context, command Command) (Receipt, erro
 			return earlier, nil
 		}
 	}
-	return c.perform(ctx, command, request, digest, false)
+	return c.perform(ctx, now, command, request, digest, false)
 }
 
 const keyReused = "That key was used for a different action."
@@ -1508,7 +1534,7 @@ const keyReused = "That key was used for a different action."
 // acceptPage is accept for the page: a key's first answer, refusals included, is stored
 // with what it did and is all a replay gets. The refusal of a key reused for another
 // request isn't remembered, since the key still belongs to its first.
-func (c *controller) acceptPage(ctx context.Context, w pageWrite) (Receipt, error) {
+func (c *controller) acceptPage(ctx context.Context, now time.Time, w pageWrite) (Receipt, error) {
 	earlier, stored, found, err := c.store.receipt(ctx, w.Key)
 	if err != nil {
 		return Receipt{}, err
@@ -1524,7 +1550,7 @@ func (c *controller) acceptPage(ctx context.Context, w pageWrite) (Receipt, erro
 	case *Answer:
 		return c.remember(ctx, w.Key, w.Fingerprint, d)
 	case runs:
-		return c.perform(ctx, d.Command, w.Key, w.Fingerprint, true)
+		return c.perform(ctx, now, d.Command, w.Key, w.Fingerprint, true)
 	}
 	// The 48 h trim removed the receipt since its handler read it. Nothing is stored, so a resend
 	// decides afresh.
@@ -1543,8 +1569,7 @@ func (c *controller) remember(ctx context.Context, key domain.RequestID, fingerp
 // that, commits both, and only then makes them current. An uncommitted world is a discarded value.
 // The view waits for the turn's settle, so none shows this revision without what its evaluate makes
 // of the command.
-func (c *controller) perform(ctx context.Context, command Command, request domain.RequestID, digest []byte, page bool) (Receipt, error) {
-	now := c.now()
+func (c *controller) perform(ctx context.Context, now time.Time, command Command, request domain.RequestID, digest []byte, page bool) (Receipt, error) {
 	// Every command that runs moves the view's revision, whatever it changed, so a view at the revision its
 	// answer names shows it: the page settles a write on that number alone.
 	revision := c.state.revision + 1
@@ -1690,6 +1715,9 @@ func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory,
 		Server: lineageOf(row.Selection), AppliedServer: lineageOf(report.Applied), Backups: []domain.LineageID{}, Rules: []SlotRuleView{},
 		Runtime: SlotReportDTO{Phase: phaseNames[report.Phase], Applied: selectionDTO(report.Applied), NetworkEstablished: report.NetworkEstablished},
 		Unifi:   c.slotUnifi(row),
+	}
+	if r, armed := intent.Revert(); armed {
+		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At}
 	}
 	if id := row.Slot.Allocation.NetworkID; id != "" {
 		s := string(id)

@@ -7,6 +7,7 @@
     "kind": "group",
     "group": "mine"
   },
+  "revert": null,
   "status": "serving",
   "downReason": null,
   "server": "a",

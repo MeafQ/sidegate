@@ -60,7 +60,7 @@ func refreshed(t *testing.T, c *controller, id domain.SourceID, doc catalogue.Do
 
 func remoteSource(t *testing.T, r *rig, id domain.SourceID) {
 	t.Helper()
-	if _, err := r.c.accept(context.Background(), PutSource{ID: id, Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f"), RefreshEvery: 6 * time.Hour}}}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), PutSource{ID: id, Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f"), RefreshEvery: 6 * time.Hour}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.wanReads(domain.WANUp)
@@ -96,7 +96,7 @@ func TestASourceEditDropsARefreshInFlightAndFetchesAgain(t *testing.T) {
 	r.c.startFetches(r.clock)
 	job := <-r.c.fetchJobs
 	current := r.c.state.sources["acme"]
-	if _, err := r.c.accept(ctx, PutSource{ID: "acme", Expected: domain.IntentRevision(current.Revision),
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Expected: domain.IntentRevision(current.Revision),
 		Input: SourceInput{Name: "Renamed", Remote: &RemoteInput{RefreshEvery: 6 * time.Hour}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -130,13 +130,13 @@ func TestARefreshWithAUserAgentStoresItAndFetchesWithIt(t *testing.T) {
 	r.c.startFetches(r.clock)
 	inFlight := <-r.c.fetchJobs
 
-	if _, err := r.c.accept(ctx, RefreshSource{Request: "same", ID: "acme", UserAgent: catalogue.DefaultUserAgent}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), RefreshSource{Request: "same", ID: "acme", UserAgent: catalogue.DefaultUserAgent}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.sources["acme"].Revision; got != 1 {
 		t.Errorf("a refresh with the stored agent moved the revision to %d", got)
 	}
-	if _, err := r.c.accept(ctx, RefreshSource{Request: "hiddify", ID: "acme", UserAgent: "Hiddify/2.5.7"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), RefreshSource{Request: "hiddify", ID: "acme", UserAgent: "Hiddify/2.5.7"}); err != nil {
 		t.Fatal(err)
 	}
 	stored := r.c.state.sources["acme"]
@@ -165,7 +165,7 @@ func TestARefreshWithAUserAgentStoresItAndFetchesWithIt(t *testing.T) {
 	if remote, _ := r.c.state.sources["acme"].Origin.Remote(); remote.UserAgent != "Hiddify/2.5.7" {
 		t.Errorf("after a restart the agent is %q", remote.UserAgent)
 	}
-	if _, err := r.c.accept(ctx, PutSource{ID: "acme", Expected: 1, Input: SourceInput{Name: "Acme", Remote: &RemoteInput{RefreshEvery: 6 * time.Hour}}}); !isStale(err) {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Expected: 1, Input: SourceInput{Name: "Acme", Remote: &RemoteInput{RefreshEvery: 6 * time.Hour}}}); !isStale(err) {
 		t.Errorf("a save opened before the refresh: %v, want stale", err)
 	}
 }
@@ -258,7 +258,7 @@ func TestASourceKeepsWhenItWasAdded(t *testing.T) {
 	added := r.clock
 	remoteSource(t, r, "s")
 	r.clock = r.clock.Add(time.Hour)
-	if _, err := r.c.accept(context.Background(), PutSource{ID: "s", Expected: 1, Input: SourceInput{Name: "Renamed", Remote: &RemoteInput{RefreshEvery: 6 * time.Hour}}}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), PutSource{ID: "s", Expected: 1, Input: SourceInput{Name: "Renamed", Remote: &RemoteInput{RefreshEvery: 6 * time.Hour}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := sourceViewOf(t, r, "s").AddedAt; got == nil || !got.Equal(added) {
@@ -783,10 +783,10 @@ func TestASourceSavedAgainMidFetchIsFetchedOnce(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	remoteSource(t, r, "acme")
 	gone := r.c.state.sources["acme"]
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "acme", Expected: domain.IntentRevision(gone.Revision)}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "acme", Expected: domain.IntentRevision(gone.Revision)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(ctx, PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f"), RefreshEvery: 6 * time.Hour}}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f"), RefreshEvery: 6 * time.Hour}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.c.startFetches(r.clock)
@@ -827,13 +827,13 @@ func TestAPausedSourceSavedAgainMidFetchKeepsItsRefresh(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	remoteSource(t, r, "acme")
 	gone := r.c.state.sources["acme"]
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "acme", Expected: domain.IntentRevision(gone.Revision)}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "acme", Expected: domain.IntentRevision(gone.Revision)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(ctx, PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f"), RefreshEvery: 6 * time.Hour, Paused: true}}}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f"), RefreshEvery: 6 * time.Hour, Paused: true}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(ctx, RefreshSource{ID: "acme"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), RefreshSource{ID: "acme"}); err != nil {
 		t.Fatal(err)
 	}
 	r.c.startFetches(r.clock)

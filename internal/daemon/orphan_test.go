@@ -76,7 +76,7 @@ func TestDeletingASourceLeavesNoCredentialOfItsServers(t *testing.T) {
 	if got := rowsHolding(t, dir, testCredential); len(got) == 0 {
 		t.Fatal("no row holds the credential before the delete, so this test proves nothing")
 	}
-	if _, err := r.c.accept(context.Background(), DeleteSource{ID: "good"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSource{ID: "good"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := rowsHolding(t, dir, testCredential); len(got) > 0 {
@@ -212,7 +212,7 @@ func TestAnEraseAReaderHeldUpIsPaidOnceItLetsGo(t *testing.T) {
 	if err := read.QueryRowContext(ctx, `SELECT count(*) FROM lineages`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "good"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "good"}); err != nil {
 		t.Fatal(err)
 	}
 	read.Rollback()
@@ -252,7 +252,7 @@ func TestAnEraseAReaderHoldsUpRetriesOnlyTheCheckpointAndBacksOff(t *testing.T) 
 	if err := read.QueryRowContext(ctx, `SELECT count(*) FROM lineages`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "good"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "good"}); err != nil {
 		t.Fatal(err)
 	}
 	walSize := func() int64 {
@@ -294,7 +294,7 @@ func TestAStartWhoseMetricsFileFailsStillPaysTheErase(t *testing.T) {
 	mustExec(t, r.c.store.writer, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1024) INSERT INTO filler SELECT randomblob(4096) FROM n`)
 	mustExec(t, r.c.store.writer, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	lift := fileSizeCap(t, 1<<20)
-	_, err := r.c.accept(context.Background(), DeleteSource{ID: "good"})
+	_, err := r.c.accept(context.Background(), r.c.now(), DeleteSource{ID: "good"})
 	lift()
 	if err != nil {
 		t.Fatal(err)

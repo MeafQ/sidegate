@@ -310,7 +310,7 @@ func (h *pageDaemon) seed(app *App) {
 		h.t.Fatal(err)
 	}
 	allocation.NetworkID, allocation.Unrouted = "n1", true
-	intent, err := domain.NewIntent("EU", domain.GroupExit(sourceGroup("aurora")))
+	intent, err := domain.NewIntent("EU", domain.GroupExit(sourceGroup("aurora")), nil)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -792,11 +792,7 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		var text string
 		json.Unmarshal(in["name"], &text)
 		slot := slotOf(id)
-		intent, err := SlotInputDTO{Name: text, Exit: slot.Exit}.admit()
-		if err != nil {
-			h.t.Error(err)
-		}
-		must(app.Execute(ctx, PutSlot{ID: slot.ID, Expected: slot.Version, Intent: intent}))
+		must(app.Execute(ctx, EditSlot{ID: slot.ID, Expected: slot.Version, Edit: RenameSlot(text)}))
 		reply(true)
 	case "deleteSlot":
 		must(app.Execute(ctx, DeleteSlot{ID: domain.SlotID(id)}))

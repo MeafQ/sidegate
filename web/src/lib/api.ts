@@ -4,7 +4,7 @@ import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import type { OwnerExit } from "@/lib/slots"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
+  ChangeEvent, GroupPreview, GroupView, ProbeResult, UsageRef, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
   type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type Preferred, type RuleListId, type RuleListInput, type RuleSourceId, type RuleSourceInput, type RuleSourceUpdate, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
 } from "@/lib/schema"
 
@@ -70,7 +70,7 @@ export const LIST_FETCH_MS = 60_000
 /** A reason the page doesn't know, or none, is worded by the message. */
 const ErrorBody = z.object({
   kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
-  existingSourceId: z.string().optional(), existingName: z.string().optional(),
+  existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(),
 })
 const MISMATCH = "Bad answer from the gateway: page and daemon may differ in version"
 const SIGNED_OUT = "Signed out of UniFi. Sign in again."
@@ -340,9 +340,9 @@ export type RefreshWay = (typeof REFRESH_WAYS)[number]
 /** Every write the page makes, by control. Two actions on one control share its key, so a source's save and its delete
  * can't both be out. Components press these through use-write.ts and never send them themselves. */
 export const actions = {
-  /** A slot's PUT carries its name, its Exit and its rules; `edit` says which the reader changed, so its Pending stands where that
-   * shows. */
-  slot: (id: SlotId): Action<SlotEdit, SlotView, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "PUT", path: `api/slots/${id}`, body: ({ input }) => input, settles: "state", answer: SlotView }),
+  /** A slot's edit, one arm of SlotEdit as it is sent: a rename, an Exit for good or for a while, a Keep or a Revert now. A create
+   * is `newSlot`'s, the slot's name and Exit. */
+  slot: (id: SlotId): Action<SlotEdit, SlotView, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "PUT", path: `api/slots/${id}`, body: whole, settles: "state", answer: SlotView }),
   deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
   /** The board's one Add: a new slot at an id of its own, on one control so a second Add waits for the first. */
   newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,

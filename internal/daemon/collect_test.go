@@ -96,7 +96,7 @@ func TestADeletedServerARetainedSampleNamesStays(t *testing.T) {
 	tested := now.Add(-25 * time.Hour)
 	r := newRigAt(t, dir, tested)
 	ctx := context.Background()
-	if _, err := r.c.accept(ctx, PutSettings{RetentionDays: 1}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutSettings{RetentionDays: 1}); err != nil {
 		t.Fatal(err)
 	}
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.1"), lineage(t, "passive", "good", "DE", "198.51.100.2"),
@@ -118,7 +118,7 @@ func TestADeletedServerARetainedSampleNamesStays(t *testing.T) {
 	if err := r.c.store.commit(ctx, transaction{Records: map[domain.LineageID]record{"a": {Last: tested}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "good"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "good"}); err != nil {
 		t.Fatal(err)
 	}
 	r.close()

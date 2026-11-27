@@ -17,14 +17,18 @@ func TestASlotsNameIsItsOwn(t *testing.T) {
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	block := func(name string) domain.SlotIntent { return exitIntent(t, name, domain.BlockExit()) }
 	put := func(id domain.SlotID, name string) error {
-		_, err := r.c.accept(ctx, PutSlot{ID: id, Expected: r.c.state.slots[id].Slot.Version, Intent: block(name)})
+		if row, ok := r.c.state.slots[id]; ok && !row.Deleting {
+			_, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: id, Expected: row.Slot.Version, Edit: RenameSlot(name)})
+			return err
+		}
+		_, err := r.c.accept(ctx, r.c.now(), PutSlot{ID: id, Intent: block(name)})
 		return err
 	}
 	r.putSlot("eu", block("EU"))
 	r.putSlot("us", block("US"))
 	for _, name := range []string{"Default", "Theirs"} {
 		r.putSlot("early", block(name))
-		if _, err := r.c.accept(ctx, DeleteSlot{ID: "early"}); err != nil {
+		if _, err := r.c.accept(ctx, r.c.now(), DeleteSlot{ID: "early"}); err != nil {
 			t.Fatalf("%q before any pass read UniFi: %v", name, err)
 		}
 	}
@@ -62,7 +66,7 @@ func TestASlotsNameIsItsOwn(t *testing.T) {
 	r.wantRefused(put("us", "lan"), KindValidation, RefusedNameTaken)
 
 	// A slot being deleted has let its name go.
-	if _, err := r.c.accept(ctx, DeleteSlot{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := put("us", "EU"); err != nil {
@@ -79,15 +83,15 @@ func TestASlotKeepsANameTakenSince(t *testing.T) {
 	r.putSlot("eu", exitIntent(t, "EU", domain.BlockExit()))
 	r.c.foreign = []unifi.ForeignClient{{ID: "n", Name: "eu"}}
 	r.c.takenNames = map[string]struct{}{"eu": {}}
-	for _, intent := range []domain.SlotIntent{exitIntent(t, "EU", domain.DirectExit()), exitIntent(t, "Eu", domain.ServerExit("a"))} {
-		if _, err := r.c.accept(ctx, PutSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Intent: intent}); err != nil {
+	for _, edit := range []SlotEdit{SetSlotExit(domain.DirectExit(), 0), RenameSlot("Eu"), SetSlotExit(domain.ServerExit("a"), 0)} {
+		if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Edit: edit}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.c.takenNames = nil
-	_, err := r.c.accept(ctx, PutSlot{ID: "us", Intent: exitIntent(t, "EU ", domain.BlockExit())})
+	_, err := r.c.accept(ctx, r.c.now(), PutSlot{ID: "us", Intent: exitIntent(t, "EU ", domain.BlockExit())})
 	r.wantRefused(err, KindValidation, RefusedNameTaken)
 	r.putSlot("us", exitIntent(t, "US", domain.BlockExit()))
-	_, err = r.c.accept(ctx, PutSlot{ID: "us", Expected: 1, Intent: exitIntent(t, "eU", domain.BlockExit())})
+	_, err = r.c.accept(ctx, r.c.now(), EditSlot{ID: "us", Expected: 1, Edit: RenameSlot("eU")})
 	r.wantRefused(err, KindValidation, RefusedNameTaken)
 }

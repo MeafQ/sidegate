@@ -6,6 +6,7 @@
   "exit": {
     "kind": "block"
   },
+  "revert": null,
   "status": "block",
   "downReason": null,
   "server": null,

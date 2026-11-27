@@ -495,7 +495,7 @@ func TestASlotMadeAgainBeforeItsDeletionEndsTheOldFlows(t *testing.T) {
 		t.Run(exit.Kind(), func(t *testing.T) {
 			r := newRig(t, t.TempDir())
 			electA(t, r)
-			if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"}); err != nil {
+			if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 				t.Fatal(err)
 			}
 			r.settle()

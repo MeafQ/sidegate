@@ -52,7 +52,7 @@ const MaxSlots = 8
 
 var ErrNoAllocation = errors.New("every slot allocation is held")
 
-// Slot's Version moves only when the owner writes this slot.
+// Slot's Version moves when the owner writes this slot, and when its timed switch returns.
 type Slot struct {
 	ID         SlotID
 	Version    IntentRevision
@@ -251,27 +251,59 @@ var (
 	ErrDuplicateRuleList = errors.New("two rules of one split route name the same rule list")
 )
 
-// SlotIntent is what the owner chose for one slot: its name and its Exit (which may be a SplitRoute).
-// Only NewIntent builds one, and the codec calls it.
+// SlotIntent is what the owner chose for one slot: its name, its Exit (which may be a SplitRoute), and
+// with a timed switch the Exit it returns to. Only NewIntent builds one, and the codec calls it.
 type SlotIntent struct {
-	name string
-	exit Exit
+	name   string
+	exit   Exit
+	revert Revert // The zero Revert while the switch is for good.
 }
 
-func NewIntent(name string, exit Exit) (SlotIntent, error) {
+// Revert is a timed switch's way back: the Exit the slot returns to at At, in UTC. Nothing routes on it
+// before then.
+type Revert struct {
+	Exit Exit
+	At   time.Time
+}
+
+// NewIntent takes a past revert.At too, so a daemon that was down when one fell due loads it and returns.
+func NewIntent(name string, exit Exit, revert *Revert) (SlotIntent, error) {
 	switch {
 	case strings.TrimSpace(name) == "":
 		return SlotIntent{}, ErrNoName
 	case !exit.valid():
 		return SlotIntent{}, errExit
+	case revert == nil:
+		return SlotIntent{name: name, exit: exit}, nil
+	case !revert.Exit.valid():
+		return SlotIntent{}, errExit
+	case revert.At.IsZero():
+		return SlotIntent{}, ErrRevertAt
+	case revert.Exit == exit:
+		return SlotIntent{}, ErrRevertSame
 	}
-	return SlotIntent{name: name, exit: exit}, nil
+	return SlotIntent{name: name, exit: exit, revert: Revert{Exit: revert.Exit, At: revert.At.UTC()}}, nil
 }
 
-var errExit = errors.New("an Exit is one server, group, source or split route, all servers, Direct or Block")
+var (
+	errExit       = errors.New("an Exit is one server, group, source or split route, all servers, Direct or Block")
+	ErrRevertAt   = errors.New("a timed switch returns at a set time")
+	ErrRevertSame = errors.New("a timed switch returns to another Exit than its own")
+)
 
 func (i SlotIntent) Name() string { return i.name }
 func (i SlotIntent) Exit() Exit   { return i.exit }
+
+// Revert is where and when a timed switch returns, or false for a switch for good.
+func (i SlotIntent) Revert() (Revert, bool) { return i.revert, i.revert.Exit.valid() }
+
+// Base is the Exit the slot is on for good: the one a timed switch returns to, or else its Exit.
+func (i SlotIntent) Base() Exit {
+	if r, armed := i.Revert(); armed {
+		return r.Exit
+	}
+	return i.exit
+}
 
 type DownReason uint8
 

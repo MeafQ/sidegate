@@ -78,7 +78,7 @@ func (r *rig) putGroup(id domain.GroupID, name string, members domain.Members, t
 	if g, ok := r.c.world.groups[id]; ok {
 		cmd.Expected, cmd.Ticked = domain.IntentRevision(g.Revision), nil
 	}
-	if _, err := r.c.accept(context.Background(), cmd); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), cmd); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -94,7 +94,7 @@ func (r *rig) tick(id domain.GroupID, ids ...domain.LineageID) {
 		want[l] = true
 	}
 	for _, l := range slices.Sorted(maps.Keys(want)) {
-		if _, err := r.c.accept(context.Background(), TickServer{Group: id, Server: l, Ticked: want[l]}); err != nil {
+		if _, err := r.c.accept(context.Background(), r.c.now(), TickServer{Group: id, Server: l, Ticked: want[l]}); err != nil {
 			r.t.Fatal(err)
 		}
 	}
@@ -110,7 +110,7 @@ func (r *rig) putPicked(id domain.GroupID, name string, ids ...domain.LineageID)
 func (r *rig) setExit(slot domain.SlotID, exit domain.Exit) {
 	r.t.Helper()
 	row := r.c.state.slots[slot]
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: slot, Expected: row.Slot.Version, Intent: exitIntent(r.t, row.Slot.Intent.Name(), exit)}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: slot, Expected: row.Slot.Version, Edit: SetSlotExit(exit, 0)}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -273,7 +273,7 @@ func TestAGroupEditMovesNoVersionAndReachesEverySlotOnOneSettle(t *testing.T) {
 	if rowOne.Slot.Version != one || rowTwo.Slot.Version != two {
 		t.Fatalf("a group edit moved Version: %d and %d, were %d and %d", rowOne.Slot.Version, rowTwo.Slot.Version, one, two)
 	}
-	if _, err := r.c.accept(ctx, PutSlot{ID: "two", Expected: two, Intent: rowTwo.Slot.Intent}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), EditSlot{ID: "two", Expected: two, Edit: RenameSlot(rowTwo.Slot.Intent.Name())}); err != nil {
 		t.Fatalf("an editor open on a slot got a false refusal after a group edit: %v", err)
 	}
 }
@@ -418,7 +418,7 @@ func TestBlockKeepsTheVPNClientWantedAndStopsWatching(t *testing.T) {
 	key := r.c.wantsKey
 	bound := s.lastPass(t)[0]
 
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Intent: exitIntent(t, "EU", domain.BlockExit())}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Edit: SetSlotExit(domain.BlockExit(), 0)}); err != nil {
 		t.Fatal(err)
 	}
 	r.frame(domain.WANUp, r.probe("only-assigned", domain.Succeeded, 10))
@@ -454,7 +454,7 @@ func TestBlockKeepsTheVPNClientWantedAndStopsWatching(t *testing.T) {
 		t.Errorf("reason %s", events[0].Reason)
 	}
 
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Intent: exitIntent(t, "EU", exit)}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Edit: SetSlotExit(exit, 0)}); err != nil {
 		t.Fatal(err)
 	}
 	r.reportApplied("eu")
@@ -643,7 +643,7 @@ func TestAnExitMustBeUsableWhenItIsChosen(t *testing.T) {
 	gone.Presence = domain.Tombstone
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"), gone)
 	put := func(exit domain.Exit) error {
-		_, err := r.c.accept(ctx, PutSlot{ID: "s", Intent: exitIntent(t, "S", exit)})
+		_, err := r.c.accept(ctx, r.c.now(), PutSlot{ID: "s", Intent: exitIntent(t, "S", exit)})
 		return err
 	}
 	r.wantRefused(put(domain.GroupExit("no-such-group")), KindValidation, RefusedGroupGone)
@@ -678,13 +678,13 @@ func TestReferencedSourcesAndGroupsRefuseDeletionNamingTheSlot(t *testing.T) {
 	if created := mutate(t, server.URL, http.MethodPut, "api/groups/mine", "d4", map[string]string{"If-None-Match": "*"}, owner); created.status != http.StatusOK {
 		t.Fatalf("create: %+v", created)
 	}
-	exit := `{"name":"EU","exit":{"kind":"group","group":"mine"}}`
+	exit := `{"kind":"setExit","exit":{"kind":"group","group":"mine"},"duration":"always"}`
 	if moved := mutate(t, server.URL, http.MethodPut, "api/slots/eu", "d5", map[string]string{"If-Match": fmt.Sprintf(`"%d"`, version)}, exit); moved.status != http.StatusOK {
 		t.Fatalf("moving the Exit: %+v", moved)
 	}
 	wantReferenced("deleting an owner's group a slot uses", mutate(t, server.URL, http.MethodDelete, "api/groups/mine", "d6", nil, ""))
 
-	assigned := `{"name":"EU","exit":{"kind":"server","server":"l-ams"}}`
+	assigned := `{"kind":"setExit","exit":{"kind":"server","server":"l-ams"},"duration":"always"}`
 	if moved := mutate(t, server.URL, http.MethodPut, "api/slots/eu", "d7", map[string]string{"If-Match": fmt.Sprintf(`"%d"`, version+1)}, assigned); moved.status != http.StatusOK {
 		t.Fatalf("assigning a server: %+v", moved)
 	}
@@ -714,7 +714,7 @@ func TestDeletingASourceDecidesEachGroup(t *testing.T) {
 	r.putSlot("survivor", exitIntent(t, "Survivor", domain.GroupExit("x-and-y")))
 	revision := r.c.world.groups["x-and-y"].Revision
 
-	if _, err := r.c.accept(ctx, DeleteSource{ID: "x"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []domain.GroupID{"only-x", "list-x", sourceGroup("x")} {
@@ -748,19 +748,19 @@ func TestDeletingASourceDecidesEachGroup(t *testing.T) {
 	}
 
 	put := func(members domain.Members) error {
-		_, err := r.c.accept(ctx, PutGroup{ID: "editor", Name: "Editor", Members: members})
+		_, err := r.c.accept(ctx, r.c.now(), PutGroup{ID: "editor", Name: "Editor", Members: members})
 		return err
 	}
 	r.wantRefused(put(ruleMembers(t, rule{Sources: []domain.SourceID{"x"}})), KindValidation, RefusedSourcesGone)
 	r.putGroup("ticks", "Ticks", ruleMembers(t, rule{Sources: []domain.SourceID{"y"}}))
 	tick := func(l domain.LineageID, on bool) error {
-		_, err := r.c.accept(ctx, TickServer{Group: "ticks", Server: l, Ticked: on})
+		_, err := r.c.accept(ctx, r.c.now(), TickServer{Group: "ticks", Server: l, Ticked: on})
 		return err
 	}
 	r.wantRefused(tick("x1", true), KindValidation, RefusedServerGone)
 	r.wantRefused(tick("never-seen", true), KindValidation, RefusedServerGone)
 	r.wantRefused(func() error {
-		_, err := r.c.accept(ctx, TickServer{Group: "nobody", Server: "y1", Ticked: true})
+		_, err := r.c.accept(ctx, r.c.now(), TickServer{Group: "nobody", Server: "y1", Ticked: true})
 		return err
 	}(), KindNotFound, RefusedGroupGone)
 	if err := tick("never-seen", false); err != nil {
@@ -857,7 +857,7 @@ func TestPutGroupRefusals(t *testing.T) {
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"))
 	members := ruleMembers(t, rule{Countries: []string{"DE"}})
 	put := func(cmd PutGroup) error {
-		_, err := r.c.accept(ctx, cmd)
+		_, err := r.c.accept(ctx, r.c.now(), cmd)
 		return err
 	}
 	r.wantRefused(put(PutGroup{ID: "mine", Members: members}), KindValidation, RefusedNoName)
@@ -877,10 +877,10 @@ func TestPutGroupRefusals(t *testing.T) {
 	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: members}), KindStale, RefusedStale)
 	r.wantRefused(put(PutGroup{ID: "mine", Expected: 9, Name: "Mine", Members: members}), KindStale, RefusedStale)
 	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: members, Ticked: []domain.LineageID{"a"}}), KindValidation, RefusedMalformed)
-	if _, err := r.c.accept(ctx, DeleteGroup{ID: "mine", Expected: 1}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteGroup{ID: "mine", Expected: 1}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.c.accept(ctx, DeleteGroup{ID: "mine"})
+	_, err := r.c.accept(ctx, r.c.now(), DeleteGroup{ID: "mine"})
 	r.wantRefused(err, KindNotFound, RefusedGroupGone)
 }
 
@@ -1021,7 +1021,7 @@ func TestDeletingTheOnlySourceAGroupExcludesKeepsTheRest(t *testing.T) {
 	r.frame(domain.WANUp, r.probe("y1", domain.Succeeded, 10))
 	r.reportApplied("stay")
 	events := len(r.switches())
-	if _, err := r.c.accept(context.Background(), DeleteSource{ID: "x"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSource{ID: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	r.frame(domain.WANUp, r.probe("y1", domain.Succeeded, 10))

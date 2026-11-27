@@ -300,7 +300,7 @@ func (r *installRig) storeSlot(exit domain.Exit, selection domain.Selection) {
 	}
 	defer st.close()
 	defer q.close()
-	intent, err := domain.NewIntent("EU", exit)
+	intent, err := domain.NewIntent("EU", exit, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}

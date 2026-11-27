@@ -13,11 +13,11 @@ import (
 func (r *rig) putSlotAnswer(id domain.SlotID, exit domain.Exit) SlotView {
 	r.t.Helper()
 	row, exists := r.c.state.slots[id]
-	cmd := PutSlot{ID: id, Intent: exitIntent(r.t, "EU", exit)}
+	var cmd Command = PutSlot{ID: id, Intent: exitIntent(r.t, "EU", exit)}
 	if exists {
-		cmd.Expected = row.Slot.Version
+		cmd = EditSlot{ID: id, Expected: row.Slot.Version, Edit: SetSlotExit(exit, 0)}
 	}
-	receipt, err := r.c.perform(context.Background(), cmd, domain.RequestID("k-"+exit.Kind()), []byte(exit.Kind()), true)
+	receipt, err := r.c.perform(context.Background(), r.c.now(), cmd, domain.RequestID("k-"+exit.Kind()), []byte(exit.Kind()), true)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestAnExitWithNoServerItCanUseKeepsItsOwnWords(t *testing.T) {
 func TestASlotMadeOverADeletionAnswersAsANewOne(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
-	if _, err := r.c.accept(context.Background(), DeleteSlot{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	made := func(id domain.SlotID, intent domain.SlotIntent) SlotView {

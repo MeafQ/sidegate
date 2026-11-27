@@ -405,16 +405,15 @@ func (l lab) putSlot(s slotSpec) error {
 	default:
 		return fmt.Errorf("unknown exit %q", s.Exit)
 	}
-	intent, err := domain.NewIntent(s.ID, exit)
+	intent, err := domain.NewIntent(s.ID, exit, nil)
 	if err != nil {
 		return err
 	}
 	_, err = l.execute(func() daemon.Command {
-		cmd := daemon.PutSlot{Request: request("slot-" + s.ID), ID: domain.SlotID(s.ID), Intent: intent}
 		if slot, ok := l.slot(s.ID); ok {
-			cmd.Expected = slot.Version
+			return daemon.EditSlot{Request: request("slot-" + s.ID), Expected: slot.Version, ID: domain.SlotID(s.ID), Edit: daemon.SetSlotExit(exit, 0)}
 		}
-		return cmd
+		return daemon.PutSlot{Request: request("slot-" + s.ID), ID: domain.SlotID(s.ID), Intent: intent}
 	})
 	return err
 }

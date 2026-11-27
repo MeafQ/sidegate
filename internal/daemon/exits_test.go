@@ -73,7 +73,7 @@ func TestARenameOfADirectSlotLogsNothing(t *testing.T) {
 	r.reportApplied("eu")
 	before := len(r.switches())
 	row := r.c.state.slots["eu"]
-	if _, err := r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: row.Slot.Version, Intent: exitIntent(t, "Renamed", domain.DirectExit())}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: row.Slot.Version, Edit: RenameSlot("Renamed")}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
@@ -141,7 +141,7 @@ func TestASourceExitIsAGroupOfWhatItKeeps(t *testing.T) {
 	if used := r.app.Snapshot().Sources[0].UsedBy; len(used) != 2 {
 		t.Errorf("usedBy %v", used)
 	}
-	_, err := r.c.accept(context.Background(), DeleteSource{ID: "good"})
+	_, err := r.c.accept(context.Background(), r.c.now(), DeleteSource{ID: "good"})
 	r.wantRefused(err, KindReferenced, RefusedInUse)
 }
 
@@ -153,7 +153,7 @@ func TestAnExitThatWouldOnlyCloseIsRefused(t *testing.T) {
 		exit   domain.Exit
 		reason Reason
 	}{"an empty group": {domain.GroupExit("empty"), RefusedGroupEmpty}, "a missing source": {domain.SourceExit("nobody"), RefusedSourceGone}} {
-		_, err := r.c.accept(context.Background(), PutSlot{ID: "new", Intent: exitIntent(t, "New", refused.exit)})
+		_, err := r.c.accept(context.Background(), r.c.now(), PutSlot{ID: "new", Intent: exitIntent(t, "New", refused.exit)})
 		if r.wantRefused(err, KindValidation, refused.reason) == nil {
 			t.Errorf("%s was admitted", name)
 		}
@@ -167,9 +167,9 @@ func TestTheOwnerTurnsAClientBackOnAndRecreatesOne(t *testing.T) {
 	off := false
 	r.c.clientsKnown = true
 	r.c.owned["eu"] = unifi.Owned{NetworkID: r.c.state.slots["eu"].Slot.Allocation.NetworkID, Slot: "eu", Enabled: &off}
-	_, err := r.c.accept(ctx, RecreateClient{ID: "eu"})
+	_, err := r.c.accept(ctx, r.c.now(), RecreateClient{ID: "eu"})
 	r.wantRefused(err, KindValidation, RefusedClientExists)
-	if _, err := r.c.accept(ctx, EnableClient{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), EnableClient{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	if want, err := r.c.wantOf(r.c.state.slots["eu"]); err != nil || !want.Enable {
@@ -183,15 +183,15 @@ func TestTheOwnerTurnsAClientBackOnAndRecreatesOne(t *testing.T) {
 	if got := r.slotViewOf("eu").Unifi.Client; got != "deleted" {
 		t.Fatalf("client %s", got)
 	}
-	_, err = r.c.accept(ctx, EnableClient{ID: "eu"})
+	_, err = r.c.accept(ctx, r.c.now(), EnableClient{ID: "eu"})
 	r.wantRefused(err, KindValidation, RefusedNotDisabled)
-	if _, err := r.c.accept(ctx, RecreateClient{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), RecreateClient{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	if id := r.c.state.slots["eu"].Slot.Allocation.NetworkID; id != "" {
 		t.Errorf("the slot still wants client %s", id)
 	}
-	_, err = r.c.accept(ctx, EnableClient{ID: "nobody"})
+	_, err = r.c.accept(ctx, r.c.now(), EnableClient{ID: "nobody"})
 	r.wantRefused(err, KindNotFound, RefusedSlotGone)
 }
 
@@ -204,7 +204,7 @@ func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	r.c.clientsKnown = true
 	id := r.c.state.slots["eu"].Slot.Allocation.NetworkID
 	r.c.owned["eu"] = unifi.Owned{NetworkID: id, Slot: "eu", Enabled: &off}
-	if _, err := r.c.accept(context.Background(), EnableClient{ID: "eu"}); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), EnableClient{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	r.close()

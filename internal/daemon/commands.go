@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,13 +25,96 @@ type Command interface {
 	answer(c *controller, s *stage) (int, any)
 }
 
-// PutSlot creates a slot when Expected is zero, and replaces one otherwise.
+// PutSlot creates a slot, also at the ID of one still being deleted.
 type PutSlot struct {
+	Request domain.RequestID
+	ID      domain.SlotID
+	Intent  domain.SlotIntent
+}
+
+// EditSlot is one owner edit of a live slot at version Expected.
+type EditSlot struct {
 	Request  domain.RequestID
 	Expected domain.IntentRevision
 	ID       domain.SlotID
-	Intent   domain.SlotIntent
+	Edit     SlotEdit
 }
+
+// SlotEdit is a rename, a switch of the Exit for good or for a hold, a keep of a timed switch's Exit for
+// good, or a return now to the Exit it would return to. Its constructors build each.
+type SlotEdit struct {
+	kind slotEditKind
+	name string
+	exit domain.Exit
+	hold time.Duration // How long a timed switch holds. Zero switches for good.
+}
+
+type slotEditKind uint8
+
+const (
+	editRename slotEditKind = iota + 1
+	editSetExit
+	editKeep
+	editRevertNow
+)
+
+// Holds are the lengths a timed switch takes.
+var Holds = []time.Duration{time.Hour, 4 * time.Hour, 24 * time.Hour}
+
+func RenameSlot(name string) SlotEdit { return SlotEdit{kind: editRename, name: name} }
+
+// SetSlotExit points a slot at exit for good with a zero hold, or else for hold, one of Holds, after which
+// it returns to the Exit it is on for good.
+func SetSlotExit(exit domain.Exit, hold time.Duration) SlotEdit {
+	return SlotEdit{kind: editSetExit, exit: exit, hold: hold}
+}
+
+// KeepSlotExit makes a timed switch's Exit the slot's for good.
+func KeepSlotExit() SlotEdit { return SlotEdit{kind: editKeep} }
+
+// RevertSlotNow ends a timed switch now, back on the Exit it would return to.
+func RevertSlotNow() SlotEdit { return SlotEdit{kind: editRevertNow} }
+
+// next is the intent the edit leaves current in at now. Picking the Exit a timed switch returns to goes
+// back there at once, whatever the hold. Picking the Exit it is on for a hold starts the hold again,
+// toward the same return. A switch on top of a timed one returns where the first would have, and no
+// switch is timed to return where it already is.
+func (e SlotEdit) next(current domain.SlotIntent, now time.Time) (domain.SlotIntent, error) {
+	name, exit, base := current.Name(), current.Exit(), current.Base()
+	var back *domain.Revert
+	if r, armed := current.Revert(); armed {
+		back = &r
+	}
+	switch e.kind {
+	case editRename:
+		name = e.name
+	case editKeep:
+		back = nil
+	case editRevertNow:
+		exit, back = base, nil
+	case editSetExit:
+		if e.hold != 0 && !slices.Contains(Holds, e.hold) {
+			return domain.SlotIntent{}, refuse(KindValidation, RefusedMalformed, holdRefusal)
+		}
+		exit, back = e.exit, nil
+		if e.hold != 0 && e.exit != base {
+			back = &domain.Revert{Exit: base, At: now.UTC().Add(e.hold)}
+		}
+	default:
+		return domain.SlotIntent{}, refuse(KindValidation, RefusedMalformed, "That edit isn't one a slot takes.")
+	}
+	intent, err := domain.NewIntent(name, exit, back)
+	if errors.Is(err, domain.ErrNoName) {
+		return intent, refuse(KindValidation, RefusedNoName, sentence(err))
+	}
+	return intent, err
+}
+
+const holdRefusal = "A timed switch holds for 1, 4 or 24 hours."
+
+// returnSlot is a timed switch falling due: the slot goes back to the Exit it is on for good, as the
+// owner's return now would take it.
+type returnSlot struct{ ID domain.SlotID }
 
 type DeleteSlot struct {
 	Request  domain.RequestID
@@ -134,6 +218,8 @@ type PutCheckForUpdates struct {
 }
 
 func (cmd PutSlot) request() domain.RequestID       { return cmd.Request }
+func (cmd EditSlot) request() domain.RequestID      { return cmd.Request }
+func (cmd returnSlot) request() domain.RequestID    { return "" }
 func (cmd DeleteSlot) request() domain.RequestID    { return cmd.Request }
 func (cmd PutSource) request() domain.RequestID     { return cmd.Request }
 func (cmd DeleteSource) request() domain.RequestID  { return cmd.Request }
@@ -150,8 +236,13 @@ func (cmd PutCheckForUpdates) request() domain.RequestID { return cmd.Request }
 
 func (cmd PutSlot) digest() string {
 	wire, _ := encodeIntent(cmd.Intent)
-	return fmt.Sprintf("slot %s %d %s", cmd.ID, cmd.Expected, wire)
+	return fmt.Sprintf("slot %s %s", cmd.ID, wire)
 }
+func (cmd EditSlot) digest() string {
+	exit, _ := encodeExit(cmd.Edit.exit)
+	return fmt.Sprintf("editslot %s %d %d %q %s %d", cmd.ID, cmd.Expected, cmd.Edit.kind, cmd.Edit.name, exit, cmd.Edit.hold)
+}
+func (cmd returnSlot) digest() string   { return fmt.Sprintf("return %s", cmd.ID) }
 func (cmd DeleteSlot) digest() string   { return fmt.Sprintf("delslot %s %d", cmd.ID, cmd.Expected) }
 func (cmd DeleteSource) digest() string { return fmt.Sprintf("delsub %s %d", cmd.ID, cmd.Expected) }
 func (cmd RefreshSource) digest() string {
@@ -187,8 +278,18 @@ func (cmd RecreateClient) answer(*controller, *stage) (int, any) {
 	return http.StatusAccepted, struct{}{}
 }
 
-func (cmd PutSlot) answer(c *controller, s *stage) (int, any) {
-	row := s.tx.Slots[0]
+func (cmd PutSlot) answer(c *controller, s *stage) (int, any)    { return c.slotAnswer(s, cmd.ID) }
+func (cmd EditSlot) answer(c *controller, s *stage) (int, any)   { return c.slotAnswer(s, cmd.ID) }
+func (cmd returnSlot) answer(c *controller, s *stage) (int, any) { return c.slotAnswer(s, cmd.ID) }
+
+// slotAnswer is the slot as the stage leaves it, staged or, by an edit that changed nothing, as stored.
+func (c *controller) slotAnswer(s *stage, id domain.SlotID) (int, any) {
+	row := c.state.slots[id]
+	for _, staged := range s.tx.Slots {
+		if staged.Slot.ID == id {
+			row = staged
+		}
+	}
 	var report gateway.SlotReport
 	for _, r := range c.last.Slots {
 		if r.Slot == row.Slot.ID {
@@ -236,36 +337,29 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	if err := validateSlotID(cmd.ID); err != nil {
 		return err
 	}
+	if _, armed := cmd.Intent.Revert(); armed {
+		// A timed switch is an edit of a slot that is on an Exit already, so a slot is made on its Exit for good.
+		return refuse(KindValidation, RefusedMalformed, "A slot is made on its Exit for good.")
+	}
 	row, exists := c.state.slots[cmd.ID]
-	switch {
-	case exists && cmd.Expected == 0 && !row.Deleting:
-		return stale(uint64(row.Slot.Version))
-	case !exists && cmd.Expected != 0, exists && row.Deleting && cmd.Expected != 0:
-		return refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
-	case exists && !row.Deleting && row.Slot.Version != cmd.Expected:
+	if exists && !row.Deleting {
 		return stale(uint64(row.Slot.Version))
 	}
-	live := exists && !row.Deleting
-	before := row
-	if name := nameKey(cmd.Intent.Name()); (!live || nameKey(row.Slot.Intent.Name()) != name) && c.nameTaken(cmd.ID, name) {
+	if c.nameTaken(cmd.ID, nameKey(cmd.Intent.Name())) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
 	}
-	if !live || row.Slot.Intent.Exit() != cmd.Intent.Exit() {
-		if err := admitExit(cmd.Intent.Exit(), c.world, c.state.sources); err != nil {
-			return err
-		}
+	if err := admitExit(cmd.Intent.Exit(), c.world, c.state.sources); err != nil {
+		return err
 	}
+	before := row
 	next := domain.IntentRevision(c.state.retired[retiredSlot(cmd.ID)]) + 1
-	switch {
-	case exists && row.Deleting:
+	if exists {
 		// A delete frees its id at once for the page, while the runtime and UniFi may
 		// still be taking it down.
 		next = row.Slot.Version + 1
 		row = row.remade()
 		c.endRoutes(s, before.ruleKeys(c.world.splits))
-	case exists:
-		next = row.Slot.Version + 1
-	default:
+	} else {
 		var taken []domain.Allocation
 		for _, other := range c.state.slots {
 			taken = append(taken, other.Slot.Allocation)
@@ -286,31 +380,102 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		}
 		row = slotRow{Slot: domain.Slot{ID: cmd.ID, Allocation: allocation}}
 		s.tx.Secrets = secrets
+		s.then(func() {
+			for ref, secret := range secrets {
+				c.state.secrets[ref] = secret
+			}
+		})
 	}
-	if !live {
-		row.CreatedAt = s.now
-	}
+	row.CreatedAt = s.now
 	row.Slot.Intent, row.Slot.Version = cmd.Intent, next
 	if exists && !sameSlotMatches(before.Slot.Intent, cmd.Intent, c.world.splits) {
 		row.RoutingOp = c.routingOp(cmd.ID, s.now)
 	}
-	if live {
-		row = c.dropRules(s, before, row, c.world.splits, c.world.splits)
+	c.rehome(s, before, row, false)
+	c.stageSlot(s, row)
+	return nil
+}
+
+func (cmd EditSlot) perform(c *controller, s *stage) error {
+	if err := validateSlotID(cmd.ID); err != nil {
+		return err
 	}
-	rows := maps.Clone(c.state.slots)
-	rows[cmd.ID] = row
-	c.rehome(s, before, row, live)
-	s.tx.Slots = append(s.tx.Slots, row)
-	if uses := usesOf(rows, c.world.splits); !slices.Equal(uses, s.next.uses) {
-		s.next = s.next.with(worldChange{uses: uses})
+	row, exists := c.state.slots[cmd.ID]
+	switch {
+	case !exists || row.Deleting:
+		return refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
+	case row.Slot.Version != cmd.Expected:
+		return stale(uint64(row.Slot.Version))
 	}
-	secrets := s.tx.Secrets
-	s.then(func() {
-		c.state.slots[cmd.ID] = row
-		for ref, secret := range secrets {
-			c.state.secrets[ref] = secret
+	intent, err := cmd.Edit.next(row.Slot.Intent, s.now)
+	if err != nil {
+		return err
+	}
+	return c.edit(s, row, intent)
+}
+
+func (cmd returnSlot) perform(c *controller, s *stage) error {
+	row := c.state.slots[cmd.ID]
+	intent, err := RevertSlotNow().next(row.Slot.Intent, s.now)
+	if err != nil {
+		return err
+	}
+	return c.edit(s, row, intent)
+}
+
+// edit stages a live slot's next intent at the next version. An edit that changes nothing stages
+// nothing. An Exit the slot is on, or one its timed switch returns to, needs no admission, so keeping
+// it or going back to it never fails: a policy that finds it gone or empty closes the slot as it
+// would any. A rename or a hold started again leaves the owners and the flows alone.
+func (c *controller) edit(s *stage, before slotRow, intent domain.SlotIntent) error {
+	was := before.Slot.Intent
+	if intent == was {
+		return nil
+	}
+	if name := nameKey(intent.Name()); nameKey(was.Name()) != name && c.nameTaken(before.Slot.ID, name) {
+		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
+	}
+	if exit := intent.Exit(); exit != was.Exit() && exit != was.Base() {
+		if err := admitExit(exit, c.world, c.state.sources); err != nil {
+			return err
 		}
-	})
+	}
+	row := before
+	row.Slot.Intent, row.Slot.Version = intent, before.Slot.Version+1
+	if !sameSlotMatches(was, intent, c.world.splits) {
+		row.RoutingOp = c.routingOp(row.Slot.ID, s.now)
+	}
+	row = c.dropRules(s, before, row, c.world.splits, c.world.splits)
+	c.rehome(s, before, row, true)
+	c.stageSlot(s, row)
+	return nil
+}
+
+// stageSlot stages one slot's next row, and the routes and returns of every slot as the world reads them.
+func (c *controller) stageSlot(s *stage, row slotRow) {
+	rows := maps.Clone(c.state.slots)
+	rows[row.Slot.ID] = row
+	s.tx.Slots = append(s.tx.Slots, row)
+	uses, reverts := usesOf(rows, c.world.splits), revertsOf(rows)
+	if !slices.Equal(uses, s.next.uses) || !slices.Equal(reverts, s.next.reverts) {
+		s.next = s.next.with(worldChange{uses: uses, reverts: reverts})
+	}
+	s.then(func() { c.state.slots[row.Slot.ID] = row })
+}
+
+// expireDue returns every live slot whose timed switch has fallen due, each in a commit of its own in
+// ID order, so each starts from the owners the one before it left. An editor holding a version from
+// before gets 412.
+func (c *controller) expireDue(ctx context.Context, now time.Time) error {
+	for _, id := range slices.Sorted(maps.Keys(c.state.slots)) {
+		row := c.state.slots[id]
+		if r, armed := row.Slot.Intent.Revert(); !armed || row.Deleting || now.Before(r.At) {
+			continue
+		}
+		if _, err := c.perform(ctx, now, returnSlot{ID: id}, "", nil, false); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -461,11 +626,7 @@ func (cmd DeleteSlot) perform(c *controller, s *stage) error {
 	before := row
 	row = row.deleted(c.world.splits)
 	c.rehome(s, before, row, true)
-	s.tx.Slots = append(s.tx.Slots, row)
-	rows := maps.Clone(c.state.slots)
-	rows[cmd.ID] = row
-	s.next = s.next.with(worldChange{uses: usesOf(rows, c.world.splits)})
-	s.then(func() { c.state.slots[cmd.ID] = row })
+	c.stageSlot(s, row)
 	return nil
 }
 
@@ -534,18 +695,21 @@ func (c *controller) storeSettings(s *stage, settings Settings) {
 }
 
 // refuseReferenced is one 409 for groups, sources, split routes and rule lists alike, naming the
-// referencing slots or split routes by what the owner calls them.
+// referencing slots or split routes by what the owner calls them, and listing them as usedBy does.
 func (c *controller) refuseReferenced(what string, refs []Reference, fix string) error {
 	names := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		names = append(names, c.refName(ref))
 	}
-	return refuse(KindReferenced, RefusedInUse, fmt.Sprintf("%s is used by %s. %s", what, strings.Join(names, ", "), fix))
+	return &CommandError{Kind: KindReferenced, Reason: RefusedInUse, Message: fmt.Sprintf("%s is used by %s. %s", what, strings.Join(names, ", "), fix), UsedBy: usageRefs(refs)}
 }
 
 // refName is a slot's name, or a split route's name with its rule's list (or Default).
 func (c *controller) refName(ref Reference) string {
-	if ref.Slot != "" {
+	switch {
+	case ref.Slot != "" && ref.Revert:
+		return fmt.Sprintf("%s (when its timed switch ends)", c.state.slots[ref.Slot].Slot.Intent.Name())
+	case ref.Slot != "":
 		return c.state.slots[ref.Slot].Slot.Intent.Name()
 	}
 	sr := c.world.splits[ref.Split]

@@ -64,11 +64,35 @@ export const isServerExit = (exit: Exit): exit is ServerExit => exit.kind !== "d
 export const SlotRuleInput = z.strictObject({ id: RuleId.optional(), list: RuleListId, exit: LeafExit })
 export type SlotRuleInput = z.infer<typeof SlotRuleInput>
 
-/** PUT /api/slots/{id}. */
+/** PUT /api/slots/{id}'s create (If-None-Match: *): a slot is made on its Exit for good. */
 export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit })
 export type SlotInput = z.infer<typeof SlotInput>
-/** A slot's write as the page presses it: what it sends, and which part of it the reader changed. */
-export type SlotEdit = { readonly input: SlotInput; readonly edit: "exit" | "name" }
+
+/** The lengths a timed switch holds for, in seconds: 1, 4 and 24 hours. */
+export const HOLD_SECONDS = [3600, 14400, 86400] as const
+export type HoldSeconds = (typeof HOLD_SECONDS)[number]
+/** How long a slot's switch holds: for good, or a timed switch that then goes back. */
+export const SlotHold = z.union([z.literal("always"), z.strictObject({ seconds: z.literal(HOLD_SECONDS) })])
+export type SlotHold = z.infer<typeof SlotHold>
+
+/** PUT /api/slots/{id}'s edit (If-Match): exactly one of these. A rename leaves the Exit and any timed switch as they are; a
+ * keep makes a timed switch's Exit the slot's for good; a revert now goes back to the Exit it would return to. */
+export const SlotEdit = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("rename"), name: z.string().min(1) }),
+  z.strictObject({ kind: z.literal("setExit"), exit: Exit, duration: SlotHold }),
+  z.strictObject({ kind: z.literal("keep") }),
+  z.strictObject({ kind: z.literal("revertNow") }),
+])
+export type SlotEdit = z.infer<typeof SlotEdit>
+
+/** What references a group, source, rule list or split route: a slot on it, a slot whose timed switch returns to it, or a split
+ * route's default (rule: null) or rule. */
+export const UsageRef = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("slot"), slot: SlotId }),
+  z.strictObject({ kind: z.literal("slotRevert"), slot: SlotId }),
+  z.strictObject({ kind: z.literal("split"), split: SplitRouteId, rule: RuleId.nullable() }),
+])
+export type UsageRef = z.infer<typeof UsageRef>
 
 /** One rule of a stored split route. */
 export const SplitRuleView = z.strictObject({ id: RuleId, list: RuleListId, exit: LeafExit })
@@ -85,17 +109,10 @@ export const SplitRouteView = z.strictObject({
   name: z.string(),
   default: LeafExit,
   rules: z.array(SplitRuleView),
-  /** Slots currently pointing at this split route. */
-  usedBy: z.array(SlotId),
+  /** The slots on this split route, then those whose timed switch returns to it. */
+  usedBy: z.array(UsageRef),
 })
 export type SplitRouteView = z.infer<typeof SplitRouteView>
-
-/** What references a group, source or rule list: a direct slot, or a split route's default (rule: null) or rule. */
-export const UsageRef = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("slot"), slot: SlotId }),
-  z.strictObject({ kind: z.literal("split"), split: SplitRouteId, rule: RuleId.nullable() }),
-])
-export type UsageRef = z.infer<typeof UsageRef>
 
 export const Verdict = z.enum(["unknown", "succeeded", "failed"])
 export type Verdict = z.infer<typeof Verdict>
@@ -171,6 +188,10 @@ export const SlotRuleView = z.strictObject({
 })
 export type SlotRuleView = z.infer<typeof SlotRuleView>
 
+/** A timed switch's way back: the Exit the slot returns to, at `at`. */
+export const SlotRevert = z.strictObject({ exit: Exit, at: Time })
+export type SlotRevert = z.infer<typeof SlotRevert>
+
 export const SlotView = z.strictObject({
   /** When it was added: what the page orders by, so nothing moves when another is added. */
   createdAt: Time,
@@ -178,6 +199,8 @@ export const SlotView = z.strictObject({
   version: Count,
   name: z.string(),
   exit: Exit,
+  /** While a timed switch holds: the Exit it returns to, and when. */
+  revert: SlotRevert.nullable(),
   status: RouteStatus,
   downReason: RouteDown,
   /** Asked for, what readback shows, and when a running handover closes. */

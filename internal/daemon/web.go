@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 	"os/user"
 	urlpath "path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -590,6 +593,9 @@ func readBody(rw http.ResponseWriter, r *http.Request, limit int64) ([]byte, boo
 // them their present form.
 const ruleReceipts = "rule-sources"
 
+// slotReceipts partitions the fingerprints of slot writes by the schema that made them their present form.
+const slotReceipts = "slot-edits"
+
 func fingerprint(r *http.Request, body []byte) []byte {
 	sum := sha256.New()
 	parts := []string{r.Method, r.URL.Path, r.Header.Get("If-Match"), r.Header.Get("If-None-Match")}
@@ -600,6 +606,11 @@ func fingerprint(r *http.Request, body []byte) []byte {
 		// Rule sources replaced rule lists of their own URL, so a key a list write took before them
 		// replays nothing of what it answered then.
 		parts = append(parts, ruleReceipts)
+	}
+	if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/api/slots/") {
+		// A slot edit became one arm of SlotEdit and its answer gained revert, so a key a {name, exit}
+		// write took before replays nothing of what it answered then.
+		parts = append(parts, slotReceipts)
 	}
 	for _, part := range parts {
 		fmt.Fprintf(sum, "%d:%s,", len(part), part)
@@ -855,13 +866,61 @@ func precondition(r *http.Request) (domain.IntentRevision, *Answer) {
 	return domain.IntentRevision(revision), nil
 }
 
+// decode takes one JSON value with no field into doesn't have and nothing after it.
 func decode(body []byte, into any) *Answer {
-	d := json.NewDecoder(strings.NewReader(string(body)))
+	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
-	if d.Decode(into) != nil || d.More() {
-		return webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "That request isn't in the expected form.")
+	var after json.RawMessage
+	if d.Decode(into) != nil || d.Decode(&after) != io.EOF {
+		return malformed()
 	}
 	return nil
+}
+
+func malformed() *Answer {
+	return webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "That request isn't in the expected form.")
+}
+
+// slotEditFields is each edit arm's keys, spelled exactly.
+var slotEditFields = map[string][]string{"rename": {"kind", "name"}, "setExit": {"duration", "exit", "kind"}, "keep": {"kind"}, "revertNow": {"kind"}}
+
+// decodeSlotEdit takes one arm of a slot's edit with exactly its keys, as the wire spells them, and no
+// null: encoding/json would match "Kind" to kind and read a null as a field left out.
+func decodeSlotEdit(body []byte) (SlotEditDTO, *Answer) {
+	var fields map[string]json.RawMessage
+	if refused := decode(body, &fields); refused != nil {
+		return SlotEditDTO{}, refused
+	}
+	var dto SlotEditDTO
+	if raw, ok := fields["kind"]; !ok || json.Unmarshal(raw, &dto.Kind) != nil {
+		return SlotEditDTO{}, malformed()
+	}
+	if want, known := slotEditFields[dto.Kind]; !known || !slices.Equal(slices.Sorted(maps.Keys(fields)), want) {
+		return SlotEditDTO{}, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, slotEditArms)
+	}
+	for key, raw := range fields {
+		var into any
+		switch key {
+		case "kind":
+			into = new(string)
+		case "name":
+			dto.Name = new(string)
+			into = dto.Name
+		case "exit":
+			dto.Exit = &ExitDTO{}
+			into = dto.Exit
+		case "duration":
+			dto.Duration = &HoldDTO{}
+			into = dto.Duration
+		}
+		if string(bytes.TrimSpace(raw)) == "null" {
+			return SlotEditDTO{}, malformed()
+		}
+		if refused := decode(raw, into); refused != nil {
+			return SlotEditDTO{}, refused
+		}
+	}
+	return dto, nil
 }
 
 func invalid(reason Reason, message string) *Answer {
@@ -907,20 +966,33 @@ func replaceable(r *http.Request, expected domain.IntentRevision) domain.IntentR
 	return expected
 }
 
+// parsePutSlot reads a create's SlotInput, or else an edit's SlotEdit.
 func parsePutSlot(r *http.Request, body []byte) (Command, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
 		return nil, refused
 	}
-	var dto SlotInputDTO
-	if refused := decode(body, &dto); refused != nil {
+	id := domain.SlotID(r.PathValue("id"))
+	if r.Header.Get("If-None-Match") == "*" {
+		var dto SlotInputDTO
+		if refused := decode(body, &dto); refused != nil {
+			return nil, refused
+		}
+		intent, err := dto.admit()
+		if err != nil {
+			return nil, admission(err)
+		}
+		return PutSlot{ID: id, Intent: intent}, nil
+	}
+	dto, refused := decodeSlotEdit(body)
+	if refused != nil {
 		return nil, refused
 	}
-	intent, err := dto.admit()
-	if err != nil {
-		return nil, admission(err)
+	edit, refused := dto.admit()
+	if refused != nil {
+		return nil, refused
 	}
-	return PutSlot{Expected: replaceable(r, expected), ID: domain.SlotID(r.PathValue("id")), Intent: intent}, nil
+	return EditSlot{Expected: replaceable(r, expected), ID: id, Edit: edit}, nil
 }
 
 // parsePutGroup compiles the filter here, so a bad pattern is a 422 before the controller sees it. A

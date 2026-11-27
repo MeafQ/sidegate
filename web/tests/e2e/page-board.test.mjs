@@ -29,7 +29,8 @@ async function addCreated(page) {
   await createSlot(page).click()
 }
 
-const boxes = (page) => board(page).getByRole("group")
+/** The board's boxes: its tiles, never a group inside one, as a tile's Exit and its timer. */
+const boxes = (page) => board(page).locator(":scope > [role=group]")
 
 describe("the board", () => {
   test("17. a tile per VPN Client: foreign ones first, read-only with real names, then our slots oldest first, then Add", async () => {
@@ -623,7 +624,7 @@ describe("the board", () => {
       await until(() => daemon.slot("eu").exit.server === "l-fra", "Keep mine stores the pick")
       const [first, again] = requests("PUT", "api/slots/eu")
       assert.notEqual(again.idempotencyKey, first.idempotencyKey, "a new write under a new key")
-      assert.deepEqual(JSON.parse(again.body), { name: "Theirs", exit: { kind: "server", server: "l-fra" } }, "the pick over what is stored now, the other writer's name kept")
+      assert.deepEqual(JSON.parse(again.body), { kind: "setExit", exit: { kind: "server", server: "l-fra" }, duration: "always" }, "the pick alone, so the other writer's name stays")
       assert.equal(daemon.slot("eu").name, "Theirs")
       await said.waitFor({ state: "detached" })
     } finally {
@@ -653,7 +654,7 @@ describe("the board", () => {
       await name.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "the rename")
       assert.equal(put.ifMatch, '"3"')
-      assert.deepEqual(JSON.parse(put.body), { name: "Europe", exit: { kind: "group", group: "all-aurora" } })
+      assert.deepEqual(JSON.parse(put.body), { kind: "rename", name: "Europe" })
       await tile(page, "Europe").waitFor()
     } finally {
       await close()

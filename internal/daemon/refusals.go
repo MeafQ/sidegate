@@ -138,6 +138,8 @@ type CommandError struct {
 	Detail   string
 	// ExistingSource is the rule source that already reads a URL, on a duplicateUrl refusal.
 	ExistingSource *ExistingSource
+	// UsedBy is what holds the thing an inUse refusal wouldn't delete.
+	UsedBy []UsageRef
 }
 
 // ExistingSource names a rule source a refusal points at.
@@ -151,7 +153,8 @@ func refuse(kind CommandKind, reason Reason, message string) error {
 }
 
 // errorBody is every error's JSON, with revision only on a stale write, detail only on a pattern
-// Go can't read and a pasted rule list's line, and diagnostics only on pasted text with no usable servers.
+// Go can't read and a pasted rule list's line, diagnostics only on pasted text with no usable servers,
+// and usedBy only on inUse.
 type errorBody struct {
 	Kind             string              `json:"kind"`
 	Reason           Reason              `json:"reason"`
@@ -161,6 +164,7 @@ type errorBody struct {
 	Diagnostics      []DiagnosticDTO     `json:"diagnostics,omitempty"`
 	ExistingSourceID domain.RuleSourceID `json:"existingSourceId,omitempty"`
 	ExistingName     string              `json:"existingName,omitempty"`
+	UsedBy           []UsageRef          `json:"usedBy,omitempty"`
 }
 
 // admission refuses what a domain constructor wouldn't admit from the page: a pattern Go can't read

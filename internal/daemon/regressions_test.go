@@ -109,11 +109,7 @@ func TestABlockedSlotProbesAndReopensNothing(t *testing.T) {
 	l.set(current.Lineage, silent(0))
 	l.runUntil(failover, "failure campaign", func() bool { return campaignOf(l) != nil })
 	row := l.r.c.state.slots["eu"]
-	intent, err := domain.NewIntent("EU", domain.BlockExit())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := l.r.c.accept(context.Background(), PutSlot{ID: "eu", Expected: row.Slot.Version, Intent: intent}); err != nil {
+	if _, err := l.r.c.accept(context.Background(), l.r.c.now(), EditSlot{ID: "eu", Expected: row.Slot.Version, Edit: SetSlotExit(domain.BlockExit(), 0)}); err != nil {
 		t.Fatal(err)
 	}
 	l.r.settle()
@@ -237,7 +233,7 @@ func TestIdentitySurvivesAReorderedRotatedPaste(t *testing.T) {
 		if s, ok := r.c.state.sources["src"]; ok {
 			expected = domain.IntentRevision(s.Revision)
 		}
-		if _, err := r.c.accept(ctx, PutSource{ID: "src", Expected: expected, Input: SourceInput{Name: "Src", Manual: &ManualInput{Text: domain.NewSecret(text), Document: &doc}}}); err != nil {
+		if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "src", Expected: expected, Input: SourceInput{Name: "Src", Manual: &ManualInput{Text: domain.NewSecret(text), Document: &doc}}}); err != nil {
 			t.Fatal(err)
 		}
 		r.settle()

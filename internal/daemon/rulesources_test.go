@@ -81,7 +81,7 @@ func TestABundlesListsTakeAReadEachAlone(t *testing.T) {
 	add := r.tagsWrite("games", "Games", "geo", func([]ruleListState) rulelist.SourceRead {
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("netflix.example"), "games": r.took("steam.example")})
 	}, "steam")
-	if _, err := r.c.accept(ctx, add); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), add); err != nil {
 		t.Fatal(err)
 	}
 	if src := r.c.state.ruleSources["geo"]; src.Fetch.ETag != "" || src.Fetch.Outcome != domain.OutcomeOK {
@@ -131,7 +131,7 @@ func TestABundlesListsTakeAReadEachAlone(t *testing.T) {
 		asked = edited
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("netflix.example\nnetflix.net"), "games": r.took("epic.example")})
 	}, "epic")
-	if _, err := r.c.accept(ctx, edit); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), edit); err != nil {
 		t.Fatal(err)
 	}
 	if req := sourceRequest(r.c.state.ruleSources["geo"], 0, domain.Secret{}, asked, true); req.Conditional || !slices.Equal(req.Picks["games"], []string{"epic"}) {
@@ -151,7 +151,7 @@ func TestABundlesListsTakeAReadEachAlone(t *testing.T) {
 	refused := r.tagsWrite("games", "Games", "geo", func([]ruleListState) rulelist.SourceRead {
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("netflix.example"), "games": lacked("nope")})
 	}, "nope")
-	_, err := r.c.accept(ctx, refused)
+	_, err := r.c.accept(ctx, r.c.now(), refused)
 	if body := wantRefusal(t, "tags a bundle lacks", err, KindValidation, RefusedMissingTag); body.Detail != "nope" {
 		t.Errorf("the refusal names %q", body.Detail)
 	}
@@ -168,7 +168,7 @@ func TestABundleNoListTookFails(t *testing.T) {
 	add := r.tagsWrite("games", "Games", "geo", func([]ruleListState) rulelist.SourceRead {
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("netflix.example"), "games": r.took("steam.example")})
 	}, "epic", "steam")
-	if _, err := r.c.accept(context.Background(), add); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), add); err != nil {
 		t.Fatal(err)
 	}
 	r.clock = r.clock.Add(time.Hour)
@@ -239,7 +239,7 @@ func TestAProfilesListsFollowItsBuckets(t *testing.T) {
 	if src := r.c.state.ruleSources["roscom"]; src.Fetch.Outcome != domain.OutcomeOK {
 		t.Errorf("the source after a bucket went: %+v", src.Fetch)
 	}
-	_, err := r.c.accept(ctx, PutSplitRoute{ID: "sr-other", Name: "Other", Default: domain.DirectExit(), Rules: []domain.SlotRule{on(direct.ID, us)}})
+	_, err := r.c.accept(ctx, r.c.now(), PutSplitRoute{ID: "sr-other", Name: "Other", Default: domain.DirectExit(), Rules: []domain.SlotRule{on(direct.ID, us)}})
 	wantRefusal(t, "a new rule on a removed list", err, KindValidation, RefusedBucketRemoved)
 	r.putSplit("tv", domain.BlockExit(), on(direct.ID, domain.DirectExit()), on("streaming", us))
 	if _, kept := r.c.state.lists[direct.ID]; !kept {
@@ -324,10 +324,10 @@ func TestASourcesListsAreNamedAfterIt(t *testing.T) {
 	}
 	block, _ := r.listOf("roscom", domain.BlockSites)
 	proxy, _ := r.listOf("roscom", domain.ProxySites)
-	_, err := r.c.accept(ctx, DeleteRuleList{ID: block.ID})
+	_, err := r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: block.ID})
 	wantRefusal(t, "a profile's list deleted", err, KindValidation, RefusedProfileManaged)
 	r.putList(proxy.ID, PutRuleList{Name: "Mine", From: &RuleListFromInput{SourceID: "roscom", Pick: domain.BucketPick(domain.ProxySites)}})
-	if _, err := r.c.accept(ctx, PutRuleSource{ID: "roscom", Expected: 1, Name: "Roscom VPN", RefreshEvery: time.Hour}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "roscom", Expected: 1, Name: "Roscom VPN", RefreshEvery: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.lists[block.ID]; got.Name != "Roscom VPN · Block sites" || got.Revision != 2 {
@@ -336,11 +336,11 @@ func TestASourcesListsAreNamedAfterIt(t *testing.T) {
 	if got := r.c.state.lists[proxy.ID]; got.Name != "Mine" {
 		t.Errorf("a list the owner named: %+v", got.RuleList)
 	}
-	_, err = r.c.accept(ctx, PutRuleList{ID: proxy.ID, Expected: 2, Name: "Mine", From: &RuleListFromInput{SourceID: "roscom", Pick: domain.BucketPick(domain.DirectIP)}})
+	_, err = r.c.accept(ctx, r.c.now(), PutRuleList{ID: proxy.ID, Expected: 2, Name: "Mine", From: &RuleListFromInput{SourceID: "roscom", Pick: domain.BucketPick(domain.DirectIP)}})
 	wantRefusal(t, "a list moved to another bucket", err, KindValidation, RefusedOriginFixed)
 
 	r.single("ads", "ads-list", "Ads", "https://lists.example/ads.txt", "ads.example")
-	if _, err := r.c.accept(ctx, PutRuleSource{ID: "ads", Expected: 1, Name: "Adverts", RefreshEvery: time.Hour}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "ads", Expected: 1, Name: "Adverts", RefreshEvery: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.lists["ads-list"]; got.Name != "Adverts" || got.Revision != 2 {
@@ -351,7 +351,7 @@ func TestASourcesListsAreNamedAfterIt(t *testing.T) {
 		t.Errorf("a single list's source: %+v", got.RuleSource)
 	}
 	r.paste("pasted", "p.example")
-	_, err = r.c.accept(ctx, PutRuleSource{ID: "ads", Expected: 3, Name: "pasted", RefreshEvery: time.Hour})
+	_, err = r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "ads", Expected: 3, Name: "pasted", RefreshEvery: time.Hour})
 	wantRefusal(t, "a single source named as another list", err, KindValidation, RefusedNameTaken)
 }
 
@@ -366,26 +366,26 @@ func TestALastListTakesItsSource(t *testing.T) {
 	add := r.tagsWrite("games", "Games", "geo", func([]ruleListState) rulelist.SourceRead {
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("netflix.example"), "games": r.took("steam.example")})
 	}, "steam")
-	if _, err := r.c.accept(ctx, add); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), add); err != nil {
 		t.Fatal(err)
 	}
 	us := domain.GroupExit(sourceGroup("us"))
 	r.putSplit("tv", domain.DirectExit(), on("video", us))
-	_, err := r.c.accept(ctx, DeleteRuleSource{ID: "geo"})
+	_, err := r.c.accept(ctx, r.c.now(), DeleteRuleSource{ID: "geo"})
 	wantRefusal(t, "a source whose list a rule matches", err, KindReferenced, RefusedInUse)
-	if _, err := r.c.accept(ctx, DeleteRuleList{ID: "games"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "games"}); err != nil {
 		t.Fatalf("a list of two: %v", err)
 	}
 	r.putSplit("tv", domain.DirectExit(), on("streaming", us))
-	_, err = r.c.accept(ctx, DeleteRuleList{ID: "video"})
+	_, err = r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "video"})
 	if refusal := wantRefusal(t, "the last list with no source revision", err, KindPrecondition, RefusedSourceRevision); refusal.answer().Status != 428 {
 		t.Errorf("answered %d", refusal.answer().Status)
 	}
 	stale := domain.RuleSourceRevision(7)
-	_, err = r.c.accept(ctx, DeleteRuleList{ID: "video", SourceRevision: &stale})
+	_, err = r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "video", SourceRevision: &stale})
 	wantRefusal(t, "the last list on a stale source revision", err, KindStale, RefusedStale)
 	revision := r.c.state.ruleSources["geo"].Revision
-	if _, err := r.c.accept(ctx, DeleteRuleList{ID: "video", SourceRevision: &revision}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "video", SourceRevision: &revision}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()
@@ -396,10 +396,10 @@ func TestALastListTakesItsSource(t *testing.T) {
 		t.Error("the file holds the deleted source's URL")
 	}
 	r.single("one", "one-list", "One", "https://lists.example/one.txt", "one.example")
-	_, err = r.c.accept(ctx, DeleteRuleList{ID: "one-list"})
+	_, err = r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "one-list"})
 	wantRefusal(t, "a single source's list", err, KindPrecondition, RefusedSourceRevision)
 	one := r.c.state.ruleSources["one"].Revision
-	if _, err := r.c.accept(ctx, DeleteRuleList{ID: "one-list", SourceRevision: &one}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteRuleList{ID: "one-list", SourceRevision: &one}); err != nil {
 		t.Fatal(err)
 	}
 	if _, kept := r.c.state.ruleSources["one"]; kept {
@@ -418,7 +418,7 @@ func TestAPausedSourceTakesAPressedReadAlone(t *testing.T) {
 	if !due {
 		t.Fatal("nothing due")
 	}
-	if _, err := r.c.accept(ctx, PutRuleSource{ID: "ads", Expected: 1, Name: "Ads", RefreshEvery: time.Hour, Paused: true}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "ads", Expected: 1, Name: "Ads", RefreshEvery: time.Hour, Paused: true}); err != nil {
 		t.Fatal(err)
 	}
 	r.answer(job, r.singleRead("ads.example\nmore.example"))
@@ -429,7 +429,7 @@ func TestAPausedSourceTakesAPressedReadAlone(t *testing.T) {
 	if _, due := r.sourceJob(); due {
 		t.Error("a paused source was read")
 	}
-	if _, err := r.c.accept(ctx, RefreshRuleSource{ID: "ads"}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), RefreshRuleSource{ID: "ads"}); err != nil {
 		t.Fatal(err)
 	}
 	pressed, due := r.sourceJob()
@@ -498,7 +498,7 @@ func TestANewListNeverPutsItsSiblingsBack(t *testing.T) {
 	if video := r.c.state.lists["video"]; !slices.Equal(video.Snapshot.Domains, []string{"domain:new.example"}) {
 		t.Fatalf("the refresh left %v", video.Snapshot.Domains)
 	}
-	if _, err := r.c.accept(ctx, add); !errors.Is(err, errReadOutrun) {
+	if _, err := r.c.accept(ctx, r.c.now(), add); !errors.Is(err, errReadOutrun) {
 		t.Fatalf("a read the refresh outran: %v", err)
 	}
 	if _, made := r.c.state.lists["games"]; made {
@@ -507,7 +507,7 @@ func TestANewListNeverPutsItsSiblingsBack(t *testing.T) {
 	add = r.tagsWrite("games", "Games", "geo", func([]ruleListState) rulelist.SourceRead {
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("new.example"), "games": r.took("steam.example")})
 	}, "steam")
-	if _, err := r.c.accept(ctx, add); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), add); err != nil {
 		t.Fatal(err)
 	}
 	check := func(r *rig) {
@@ -549,7 +549,7 @@ func TestNewTagsNeverPutARefreshBack(t *testing.T) {
 		t.Fatal("no refresh is due")
 	}
 	r.answer(job, r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("new.example")}))
-	if _, err := r.c.accept(ctx, edit); !errors.Is(err, errReadOutrun) {
+	if _, err := r.c.accept(ctx, r.c.now(), edit); !errors.Is(err, errReadOutrun) {
 		t.Fatalf("a read the refresh outran: %v", err)
 	}
 	if video := r.c.state.lists["video"]; video.Revision != 1 || !slices.Equal(video.Snapshot.Domains, []string{"domain:new.example"}) {
@@ -558,7 +558,7 @@ func TestNewTagsNeverPutARefreshBack(t *testing.T) {
 	edit = r.tagsWrite("video", "Video", "geo", func([]ruleListState) rulelist.SourceRead {
 		return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took("new.example\nhulu.example")})
 	}, "hulu", "netflix")
-	if _, err := r.c.accept(ctx, edit); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), edit); err != nil {
 		t.Fatal(err)
 	}
 	check := func(r *rig) {
@@ -594,7 +594,7 @@ func TestARefreshNeverOutlivesAnEditAwayAndBack(t *testing.T) {
 		edit := r.tagsWrite("video", "Video", "geo", func([]ruleListState) rulelist.SourceRead {
 			return r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": r.took(step.text)})
 		}, step.tag)
-		if _, err := r.c.accept(ctx, edit); err != nil {
+		if _, err := r.c.accept(ctx, r.c.now(), edit); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -631,7 +631,7 @@ func TestAProfilesNumberedListFollowsItsSourcesName(t *testing.T) {
 	}
 	r.putList(proxy.ID, PutRuleList{Name: "Old · Proxy sites mine", From: &RuleListFromInput{SourceID: "roscom", Pick: domain.BucketPick(domain.ProxySites)}})
 	r = r.reopened()
-	if _, err := r.c.accept(ctx, PutRuleSource{ID: "roscom", Expected: 1, Name: "New", RefreshEvery: time.Hour}); err != nil {
+	if _, err := r.c.accept(ctx, r.c.now(), PutRuleSource{ID: "roscom", Expected: 1, Name: "New", RefreshEvery: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(r *rig) {

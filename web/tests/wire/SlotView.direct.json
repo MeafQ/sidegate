@@ -6,6 +6,7 @@
   "exit": {
     "kind": "direct"
   },
+  "revert": null,
   "status": "direct",
   "downReason": null,
   "server": null,

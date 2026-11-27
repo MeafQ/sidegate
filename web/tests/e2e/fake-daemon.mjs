@@ -183,6 +183,31 @@ const UNFORMED = { status: 400, kind: "validation", reason: "malformed", message
 const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", message: "This build takes no updates." }
 const EXIT = { kind: "string", server: "string", group: "string", source: "string", split: "string" }
 const SLOT = { name: "string", exit: EXIT }
+/** As Go's decodeSlotEdit: each arm of a slot's edit by its keys, spelled exactly. */
+const SLOT_EDIT_FIELDS = { rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"] }
+const SLOT_EDIT_ARMS = { status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow." }
+/** The lengths a timed switch holds for, in seconds: Go's Holds. */
+export const HOLDS = [3600, 14400, 86400]
+const HOLD_REFUSED = { status: 422, kind: "validation", reason: "malformed", message: "A timed switch holds for 1, 4 or 24 hours." }
+/** As Go's decodeSlotEdit and HoldDTO: one arm with exactly its keys and no null, a duration "always" or {"seconds": n > 0}, as the
+ * edit, or the refusal. */
+function decodeSlotEdit(value, raw = "") {
+  if (value === null) return { refusal: UNFORMED }
+  if (typeof value !== "object" || Array.isArray(value) || !("kind" in value) || (value.kind !== null && typeof value.kind !== "string")) return { refusal: UNFORMED }
+  const kind = value.kind ?? ""
+  const want = Object.hasOwn(SLOT_EDIT_FIELDS, kind) ? SLOT_EDIT_FIELDS[kind] : null
+  if (want === null || JSON.stringify(Object.keys(value).toSorted()) !== JSON.stringify(want)) return { refusal: SLOT_EDIT_ARMS }
+  if (Object.values(value).includes(null)) return { refusal: UNFORMED }
+  if ("name" in value && typeof value.name !== "string") return { refusal: UNFORMED }
+  if ("exit" in value && goDecode(EXIT, value.exit) === undefined) return { refusal: UNFORMED }
+  if ("duration" in value) {
+    const d = value.duration
+    const rawInt = !/"seconds"\s*:\s*[^,}\s]*[.eE]/.test(raw)
+    const timed = d !== null && typeof d === "object" && !Array.isArray(d) && JSON.stringify(Object.keys(d)) === '["seconds"]' && Number.isInteger(d.seconds) && d.seconds > 0 && rawInt
+    if (d !== "always" && !timed) return { refusal: UNFORMED }
+  }
+  return { edit: value }
+}
 const SPLIT_ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
 const PICK = { kind: "string", tags: ["string"], bucket: "string" }
 const RULE_LIST = { name: "string", origin: { kind: "string", text: "*string", sourceId: "*string", pick: { pointer: PICK } } }
@@ -340,6 +365,9 @@ const badExit = (exit, allowSplit = false) => {
   return !exit || !fields[exit.kind] || Object.keys(exit).some((k) => k !== "kind" && !fields[exit.kind].includes(k)) || fields[exit.kind].some((k) => !exit[k])
 }
 
+/** Whether two Exits are one: the same arm on the same item. */
+const sameExit = (a, b) => a?.kind === b?.kind && a.server === b.server && a.group === b.group && a.source === b.source && a.split === b.split
+
 const running = (exit) => (exit.kind === "direct"
   ? { status: "direct", downReason: null, server: null, appliedServer: null, applied: { kind: "direct" } }
   : exit.kind === "block" ? { status: "block", downReason: null, server: null, appliedServer: null, applied: { kind: "block" } }
@@ -363,7 +391,7 @@ export const slotView = (id, version, input, splitRoutes = undefined) => {
   const rawRules = input.rules ?? sr?.rules ?? []
   const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.list, r.exit)))
   return {
-    id, version, createdAt: new Date().toISOString(), name: input.name, exit: input.exit, ...now, rules, leavingBy: null, pending: false,
+    id, version, createdAt: new Date().toISOString(), name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, rules, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
     unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"],
   }
@@ -626,6 +654,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       listFetchMs: 0,
       settings: { ...SETTINGS, revision: 5 },
       referenced: new Set(),
+      /** How far the daemon's clock runs ahead of the wall's, which `elapse` moves on. */
+      clockSkew: 0,
       switches: [],
       /** GET /api/replaced: servers a refresh kept across a changed connection. */
       replaced: [],
@@ -674,8 +704,13 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   /** The direct slots and split routes whose exits or rules hold, in Go's world.referencing order. */
   const usedWhere = (holds) => {
     const out = []
-    for (const slot of [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
+    const slots = [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))
+    for (const slot of slots) {
       if (slot.exit.kind !== "split" && holds({ exit: slot.exit, list: null })) out.push({ kind: "slot", slot: slot.id })
+    }
+    /* As Go's world.reverts: where a timed switch returns counts as a use. */
+    for (const slot of slots) {
+      if (slot.revert && holds({ exit: slot.revert.exit, list: null })) out.push({ kind: "slotRevert", slot: slot.id })
     }
     for (const sr of [...s.splitRoutes.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
       if (holds({ exit: sr.default, list: null })) out.push({ kind: "split", split: sr.id, rule: null })
@@ -685,7 +720,12 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     }
     return out
   }
-  const splitUsedBy = (id) => [...s.slots.values()].filter((slot) => slot.exit.kind === "split" && slot.exit.split === id).map((slot) => slot.id).toSorted(bytewise)
+  /** As Go's splitUsedBy: the slots on the split route, then those whose timed switch returns to it, each in ID order. */
+  const splitUsedBy = (id) => {
+    const slots = [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))
+    const on = (exit) => exit?.kind === "split" && exit.split === id
+    return [...slots.filter((slot) => on(slot.exit)).map((slot) => ({ kind: "slot", slot: slot.id })), ...slots.filter((slot) => on(slot.revert?.exit)).map((slot) => ({ kind: "slotRevert", slot: slot.id }))]
+  }
   const leafExitOf = (exit) => (exit?.kind === "split" ? s.splitRoutes.get(exit.split)?.default ?? { kind: "direct" } : exit)
   const syncSlotToSplit = (slot, sr) => {
     const was = new Map((slot.rules ?? []).map((r) => [r.id, r]))
@@ -723,6 +763,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   /** Go's refName: a slot's name, or a split route's name with its rule's list. */
   const routeNames = (routes) => routes.map((ref) => {
     if (ref.kind === "slot") return s.slots.get(ref.slot)?.name ?? ref.slot
+    if (ref.kind === "slotRevert") return `${s.slots.get(ref.slot)?.name ?? ref.slot} (when its timed switch ends)`
     const sr = s.splitRoutes.get(ref.split)
     const list = ref.rule && sr?.rules.find((r) => r.id === ref.rule)?.list
     return list ? `${sr.name} (${s.ruleLists.get(list)?.name ?? ""})` : sr?.name ?? ref.split
@@ -735,7 +776,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const existing = s.sources.get(id)
     if (!existing) return { status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." }
     const { serversGo, goes, using } = deletionOf(id)
-    if (using.length) return { status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(using)}.` }
+    if (using.length) return { status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(using)}.`, usedBy: using }
     for (const g of goes) {
       s.deletedAt.set(`group/${g.id}`, g.revision)
       s.groups.delete(g.id)
@@ -767,6 +808,37 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id), preferred: shownPreferred((e) => e.kind === "source" && e.source === sub.id, sub.preferred ?? null) }
   }
   const splitOut = (sr) => ({ ...sr, usedBy: splitUsedBy(sr.id) })
+  /** Whether a slot on `exit` goes through servers. */
+  const onVpn = (exit) => {
+    const leaf = leafExitOf(exit)
+    return leaf && leaf.kind !== "direct" && leaf.kind !== "block"
+  }
+  /** The daemon's clock: the wall's, moved on by `elapse`. */
+  const clockNow = () => Date.now() + s.clockSkew
+  /** A live slot's next intent at its next version. A new Exit runs as any pick does, held behind `readback` while that is held;
+   * a rename, a keep and a hold started again leave its routes as they are. */
+  const editSlot = (id, existing, intent) => {
+    const exitChanged = !sameExit(intent.exit, existing.exit)
+    const version = existing.version + 1
+    const made = exitChanged ? revised(existing, id, version, intent, s.splitRoutes)
+      : { ...existing, name: intent.name, revert: intent.revert, version, unifi: { ...existing.unifi, name: intent.name } }
+    const next = s.holdReadback && exitChanged
+      ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
+      : made
+    s.slots.set(id, next)
+    refreshUsedBy()
+    return next
+  }
+  /** As Go's expireDue: every live slot whose timed switch has fallen due goes back to the Exit it returns to, each in a commit of
+   * its own in ID order, with its event. */
+  const expireDue = () => {
+    for (const id of [...s.slots.keys()].toSorted(bytewise)) {
+      const slot = s.slots.get(id)
+      if (!slot.revert || clockNow() < Date.parse(slot.revert.at)) continue
+      editSlot(id, slot, { name: slot.name, exit: slot.revert.exit, revert: null })
+      emit("slot", { slot: id })
+    }
+  }
   const listOut = ({ text: _text, autoNamed: _auto, ...list }) => ({ ...list, usedBy: usedWhere((r) => r.list === list.id) })
   /** The hosts VPN subscriptions are fetched from, whose providers write a token in the path. */
   const subscriptionHosts = () => new Set([...s.sources.values()].flatMap((x) => (x.origin.kind === "remote" && x.origin.host ? [x.origin.host.replace(/^\[|\]$/g, "").toLowerCase()] : [])))
@@ -880,8 +952,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       res.writeHead(code, { "Content-Type": "application/json", ...headers })
       res.end(JSON.stringify(data))
     }
-    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName }) =>
-      revision === undefined ? json(status, { kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }) }) : json(status, { kind, reason, message, revision }, { ETag: `"${revision}"` })
+    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy }) =>
+      revision === undefined ? json(status, { kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }), ...(usedBy?.length && { usedBy }) }) : json(status, { kind, reason, message, revision }, { ETag: `"${revision}"` })
 
     if (!url.pathname.startsWith(base)) { res.writeHead(404); return res.end() }
     if (s.unifi !== null && !unifiLogin(s.unifi, req, res)) { entry.status = 403; return }
@@ -894,6 +966,9 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       res.writeHead(502, { "Content-Type": "text/html" })
       return res.end("<h1>502 Bad Gateway</h1>")
     }
+
+    /* As Go's turn: what fell due returns before anything is read or written. */
+    if (rel.startsWith("api/")) expireDue()
 
     if (rel.startsWith("api/") && req.method !== "GET") {
       if (entry.csrf !== s.token) return fail({ status: 403, kind: "csrf", reason: "tokenExpired", message: "CSRF token expired." })
@@ -1029,7 +1104,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       }
     }
     const slotRoute = rel.match(/^api\/slots\/([^/]+)$/)
-    if (slotRoute && req.method === "PUT") {
+    if (slotRoute && req.method === "PUT" && req.headers["if-none-match"] === "*") {
       const id = decodeURIComponent(slotRoute[1])
       const existing = s.slots.get(id)
       const missing = preconditionMissing(req)
@@ -1041,26 +1116,56 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
-      const exitChanged = JSON.stringify(existing?.exit) !== JSON.stringify(input.exit)
-      const refusedExit = exitChanged ? exitRefusal(input.exit, true) : null
+      const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      const made = revised(existing, id, (existing?.version ?? s.deletedAt.get(id) ?? 0) + 1, { ...input, name: stored(input.name) }, s.splitRoutes)
-      /* Held, the runtime hasn't shown the move yet: it still reports what it had, and the move is pending. */
-      const next = s.holdReadback && existing && exitChanged
-        ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
-        : made
+      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit }, s.splitRoutes)
       s.slots.set(id, next)
       refreshUsedBy()
       emit("slot", { slot: id })
-      /* As Go's: the write answers before policy elects, so a slot coming onto the VPN reads checking in its answer, with
-       * the runtime still on what it had. */
-      const onVpn = (exit) => {
-        const leaf = leafExitOf(exit)
-        return leaf && leaf.kind !== "direct" && leaf.kind !== "block"
+      /* As Go's: the write answers before policy elects, so a slot coming onto the VPN reads checking in its answer. */
+      return json(200, onVpn(input.exit) ? { ...next, status: "checking", server: null, appliedServer: null, runtime: { ...next.runtime, applied: { kind: "down", reason: "unselected" } } } : next)
+    }
+    if (slotRoute && req.method === "PUT") {
+      const id = decodeURIComponent(slotRoute[1])
+      const existing = s.slots.get(id)
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const { edit, refusal } = decodeSlotEdit(value, body)
+      if (refusal) return fail(refusal)
+      if (edit.kind === "rename" && !edit.name.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
+      if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, split route, all servers, Direct or Block." })
+      if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
+      const problem = precondition(req, existing, "slotGone")
+      if (problem) return fail(problem)
+      if (edit.kind === "rename" && [...s.slots.values()].some((other) => other.id !== id && other.name.trim().toLowerCase() === edit.name.trim().toLowerCase())) {
+        return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "Another VPN Client already has that name." })
       }
-      const applied = existing?.runtime.applied ?? { kind: "down", reason: "unselected" }
-      return json(200, onVpn(input.exit) && !onVpn(existing?.exit)
-        ? { ...next, status: "checking", server: null, appliedServer: existing?.appliedServer ?? null, runtime: { ...next.runtime, applied } }
+      /* As Go's SlotEdit.next: a pick of the Exit a timed switch returns to goes back there at once, whatever the hold; a pick of
+       * the Exit it is on, for a hold, starts the hold again toward the same return; a switch on top of a timed one returns where
+       * the first would have; and no switch is timed to return where it already is. */
+      const base = existing.revert?.exit ?? existing.exit
+      let { name, exit, revert } = existing
+      switch (edit.kind) {
+        case "rename": name = stored(edit.name); break
+        case "keep": revert = null; break
+        case "revertNow": exit = base; revert = null; break
+        case "setExit":
+          exit = edit.exit
+          revert = edit.duration !== "always" && !sameExit(edit.exit, base) ? { exit: base, at: new Date(clockNow() + edit.duration.seconds * 1000).toISOString() } : null
+      }
+      if (name === existing.name && sameExit(exit, existing.exit) && JSON.stringify(revert) === JSON.stringify(existing.revert)) {
+        emit("slot", { slot: id })
+        return json(200, existing)
+      }
+      /* An Exit the slot is on, or one its timed switch returns to, needs no admission. */
+      const refusedExit = !sameExit(exit, existing.exit) && !sameExit(exit, base) ? exitRefusal(exit, true) : null
+      if (refusedExit) return fail(refusedExit)
+      const next = editSlot(id, existing, { name, exit, revert })
+      emit("slot", { slot: id })
+      return json(200, onVpn(exit) && !onVpn(existing.exit)
+        ? { ...next, status: "checking", server: null, appliedServer: existing.appliedServer, runtime: { ...next.runtime, applied: existing.runtime.applied } }
         : next)
     }
     if (slotRoute && req.method === "DELETE") {
@@ -1131,7 +1236,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const existing = s.splitRoutes.get(id)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "splitRouteGone", message: "That split route is gone." })
       const used = splitUsedBy(id)
-      if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This split route is used by ${routeNames(used.map((slot) => ({ kind: "slot", slot })))}. Change their Exit first.` })
+      if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This split route is used by ${routeNames(used)}. Change their Exit first.`, usedBy: used })
       s.deletedAt.set(`split/${id}`, existing.revision)
       s.splitRoutes.delete(id)
       refreshUsedBy()
@@ -1201,7 +1306,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const id = decodeURIComponent(groupRoute[1])
       const existing = s.groups.get(id)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "groupGone", message: "That group is gone." })
-      if (existing.usedBy.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(existing.usedBy.map(asUsage))}.` })
+      if (existing.usedBy.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(existing.usedBy.map(asUsage))}.`, usedBy: existing.usedBy.map(asUsage) })
       s.deletedAt.set(`group/${id}`, existing.revision)
       s.groups.delete(id)
       emit("group")
@@ -1551,7 +1656,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!src) return refuse("ruleSourceGone", "That rule source is gone.", 404)
       if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${src.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: src.revision })
       const usedBy = childrenOf(id).flatMap((l) => listOut(l).usedBy)
-      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule source's lists are used by ${routeNames(usedBy)}. Remove their rules first.` })
+      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule source's lists are used by ${routeNames(usedBy)}. Remove their rules first.`, usedBy })
       deleteSourceWith(src)
       emit("ruleList")
       return json(200, {})
@@ -1643,7 +1748,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!existing) return refuse("ruleListGone", "That rule list is gone.", 404)
       if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${existing.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision })
       const { usedBy } = listOut(existing)
-      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule list is used by ${routeNames(usedBy)}. Remove its rules first.` })
+      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule list is used by ${routeNames(usedBy)}. Remove its rules first.`, usedBy })
       if (existing.origin.kind === "from") {
         const src = s.ruleSources.get(existing.origin.sourceId)
         const { pick } = existing.origin
@@ -1711,7 +1816,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** Another writer renames a slot. */
       renameSlot(id, name) {
         const current = s.slots.get(id)
-        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, rules: current.rules }, s.splitRoutes))
+        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, revert: current.revert, rules: current.rules }, s.splitRoutes))
         emit("slot", { slot: id })
       },
       splitRoute: (id) => s.splitRoutes.get(id),
@@ -1800,6 +1905,11 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         const current = s.sources.get(id)
         s.sources.set(id, { ...current, name, revision: current.revision + 1 })
         emit("source", { source: id })
+      },
+      /** The daemon's clock moves on by `ms`, and every timed switch that falls due by then returns. */
+      elapse(ms) {
+        s.clockSkew += ms
+        expireDue()
       },
       /** Another writer changes a slot, or deletes it with `null`. `announce` false is a change the page hasn't heard of yet. */
       changeSlot(id, patch, { announce = true } = {}) {

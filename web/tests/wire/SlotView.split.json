@@ -7,6 +7,7 @@
     "kind": "split",
     "split": "sr-split"
   },
+  "revert": null,
   "status": "checking",
   "downReason": null,
   "server": null,

@@ -426,7 +426,10 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
     if (blocker.state === "blocked") blocker.proceed()
   }
 
-  const usingSlots = view.slots.filter((s) => s.exit.kind === "split" && s.exit.split === splitRoute.id)
+  const isThis = (exit: Exit | undefined) => exit?.kind === "split" && exit.split === splitRoute.id
+  const usingSlots = view.slots.filter((s) => isThis(s.exit))
+  /* A slot on another Exit for a while, which comes back here when its timed switch ends. */
+  const usedBy = [...usingSlots.map((slot) => ({ slot, reverts: false })), ...view.slots.filter((s) => isThis(s.revert?.exit)).map((slot) => ({ slot, reverts: true }))]
   const activeSlot = usingSlots.find((s) => s.unifi.client === "present") ?? usingSlots[0] ?? null
   const used = new Set(rules.flatMap((r) => r.list ?? []))
   const incompleteAt = rules.findIndex((r) => !complete(r))
@@ -463,16 +466,17 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             <DeleteButton name={splitRoute.name} disabled={out} onDelete={() => setDeleting(true)} />
           </span>
         </div>
-        {usingSlots.length > 0 && (
-          <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        {usedBy.length > 0 && (
+          <div data-slot="used-by" className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span>Used by</span>
-            {usingSlots.map((slot, i) => (
+            {usedBy.map(({ slot, reverts }, i) => (
               <span key={slot.id} className="inline-flex items-center gap-1.5">
                 {i > 0 && <span aria-hidden>·</span>}
-                <Link to="/" className="text-foreground inline-flex items-center gap-1.5 underline-offset-4 hover:underline">
+                <Link to="/" className="text-foreground inline-flex items-center gap-1.5 underline-offset-4 hover:underline" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
                   <SlotDot slot={slot} servers={servers} />
                   <span>{slot.name}</span>
                 </Link>
+                {reverts && <span>(reverts)</span>}
               </span>
             ))}
           </div>

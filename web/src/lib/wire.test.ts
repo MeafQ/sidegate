@@ -4,7 +4,7 @@ import { test } from "node:test"
 import type { z } from "zod"
 import {
   AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
-  SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
+  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
@@ -17,7 +17,7 @@ const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "enu
 
 const SCHEMAS: Record<string, z.ZodType> = {
   AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, ServerPage, Session, SettingsView,
-  SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
+  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
 test("every sample parses with its schema and comes back whole", () => {
@@ -84,7 +84,9 @@ test("every union arm has a sample", () => {
   arms(within("SlotInput."), "kind", ["server", "group", "source", "split", "all", "direct", "block"])
   arms(within("SplitRouteView."), "kind", ["all", "group", "server", "block"])
   arms(within("SplitRouteInput."), "kind", ["direct", "group", "all"])
-  arms(within("GroupView."), "kind", ["slot", "split"])
+  arms(within("GroupView."), "kind", ["slot", "slotRevert", "split"])
+  arms(within("SplitRouteView."), "kind", ["slot", "slotRevert"])
+  arms(within("SlotEdit."), "kind", ["rename", "setExit", "keep", "revertNow"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
   arms(within("RuleListView."), "kind", ["from", "manual", "whole", "tags", "bucket"])
   arms(within("RuleListInput."), "kind", ["from", "manual", "whole", "tags", "bucket"])
@@ -101,6 +103,18 @@ test("every union arm has a sample", () => {
   assert.equal(unknown.known, false)
   assert.equal(unknown.client, "none")
   assert.equal((read("VpnClients.unknown.json") as { known: boolean }).known, false)
+})
+
+test("a slot's edit is one arm with exactly its fields, and a timed switch holds for 1, 4 or 24 hours", () => {
+  const exit = { kind: "direct" }
+  for (const edit of [{ kind: "rename", name: "TV", exit }, { kind: "keep", name: "TV" }, { kind: "revertNow", duration: "always" }, { kind: "setExit", exit }, { kind: "setExit", exit, duration: null }])
+    assert.equal(SlotEdit.safeParse(edit).success, false, JSON.stringify(edit))
+  for (const duration of ["Always", { seconds: 1800 }, { seconds: 3600, at: "2026-11-04T16:00:00Z" }, 3600])
+    assert.equal(SlotEdit.safeParse({ kind: "setExit", exit, duration }).success, false, JSON.stringify(duration))
+  for (const seconds of [3600, 14400, 86400]) assert.equal(SlotEdit.safeParse({ kind: "setExit", exit, duration: { seconds } }).success, true)
+  const temporary = read("SlotView.temporary.json") as { revert: unknown }
+  assert.deepEqual(temporary.revert, { exit: { kind: "group", group: "mine" }, at: "2026-11-04T16:00:00Z" })
+  assert.equal((read("SlotView.serving.json") as { revert: unknown }).revert, null, "a switch for good has no way back")
 })
 
 test("every Go enum equals the schema's", () => {

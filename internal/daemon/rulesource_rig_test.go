@@ -39,7 +39,7 @@ func (r *rig) putList(id domain.RuleListID, cmd PutRuleList) {
 	if list, stored := r.c.state.lists[id]; stored {
 		cmd.Expected = domain.IntentRevision(list.Revision)
 	}
-	if _, err := r.c.accept(context.Background(), cmd); err != nil {
+	if _, err := r.c.accept(context.Background(), r.c.now(), cmd); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -111,7 +111,7 @@ func mustURL(t *testing.T, raw string) catalogue.CanonicalURL {
 // makeSource makes a rule source of one read, as the page's write does once it has read the URL.
 func (r *rig) makeSource(id domain.RuleSourceID, name, url string, initial SourceInitial, read rulelist.SourceRead) error {
 	r.t.Helper()
-	_, err := r.c.accept(context.Background(), CreateRuleSource{ID: id, Name: name, URL: mustURL(r.t, url), RefreshEvery: time.Hour, Initial: initial, Read: read})
+	_, err := r.c.accept(context.Background(), r.c.now(), CreateRuleSource{ID: id, Name: name, URL: mustURL(r.t, url), RefreshEvery: time.Hour, Initial: initial, Read: read})
 	return err
 }
 

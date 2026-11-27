@@ -6,6 +6,7 @@
   "exit": {
     "kind": "all"
   },
+  "revert": null,
   "status": "checking",
   "downReason": null,
   "server": null,
