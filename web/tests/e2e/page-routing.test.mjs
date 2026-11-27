@@ -479,7 +479,7 @@ describe("split routes", () => {
     }
   })
 
-  test("a rule whose list's refresh is failing keeps the pencil on its Edit, edged in amber, the line under its picker saying why", async () => {
+  test("a rule whose list's refresh is failing keeps the pencil on its Edit, its border the group's, the line under its picker saying why", async () => {
     seedSplit([ruleView("r1", "community", { kind: "block" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })
     const { page, close } = await open("split-routes/sr-tv")
@@ -487,7 +487,7 @@ describe("split routes", () => {
       const edit = ruleAt(page, 1).getByRole("button", { name: "Edit Community" })
       await until(async () => (await edit.getAttribute("title")) === "Refresh failing · Review list", "Edit takes the failing refresh")
       assert.match(await edit.locator("svg").getAttribute("class"), /lucide-pencil/)
-      assert.match(await edit.getAttribute("class"), /border-warning\/50/)
+      assert.doesNotMatch(await edit.getAttribute("class"), /border-warning/, "the button group's border stays whole and neutral")
       await ruleAt(page, 1).getByText("List refresh failing", { exact: true }).waitFor()
     } finally {
       await close()

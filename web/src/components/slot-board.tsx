@@ -315,7 +315,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
 /** What a route of a split route does now, beside its Exit in the tile's routes: the server it is on, its ping and, while a manual
  * pick of its pool holds, what is left of it; or what stands in its way. */
 function RouteNow({ route, owner, view, servers, now, waits }: { route: Route; owner: Owner | null; view: View; servers: Map<ServerView["id"], ServerView>; now: number; waits: boolean }) {
-  if (waits || route.pending) return <Quiet>Switching…</Quiet>
+  if (waits || route.pending) return <Quiet className="whitespace-nowrap">Switching…</Quiet>
   const on = drawnServer(route)
   const server = on === null ? undefined : servers.get(on)
   const pick = owner && heldPick(owner.view.preferred, now)
@@ -378,12 +378,12 @@ function SplitRoutes({ slot, rows, name, view, servers, now, onDrill, onClose }:
           const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.splitRoutes)
           const waits = row.owner !== null && controls.shown(actions.switchTo(row.owner.exit)).phase === "out"
           const body = (
-            <>
-              <span className="min-w-32 flex-1 truncate">{row.name}<Quiet> → </Quiet>{exit}</span>
-              <span className="ml-auto flex max-w-full min-w-0 items-center gap-1.5"><RouteNow route={row.route} owner={row.owner} view={view} servers={servers} now={now} waits={waits} /></span>
-            </>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+              <span className="min-w-0 truncate sm:flex-1">{row.name}<Quiet> → </Quiet>{exit}</span>
+              <span className="flex min-w-0 items-center gap-1.5 text-xs sm:ml-auto sm:max-w-[60%] sm:text-sm"><RouteNow route={row.route} owner={row.owner} view={view} servers={servers} now={now} waits={waits} /></span>
+            </span>
           )
-          const rowClass = "flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-1.5 text-left"
+          const rowClass = "flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left"
           if (!row.owner) return <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} className={rowClass}>{body}</div>
           return (
             <div key={row.key} role="listitem" className="flex">
@@ -459,7 +459,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
       {drilled?.owner ? (
         <PoolPicker usage={drilled.usage} owner={drilled.owner} view={view} servers={servers} back={{ label: name, onBack: returnTo }} onPicked={() => toggle(false)} />
       ) : (
-        <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(28rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+        <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(32rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
           onOpenAutoFocus={(e) => {
             drilling.current = false
             const from = back.current

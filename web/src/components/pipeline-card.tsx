@@ -270,11 +270,9 @@ function RuleActions({ named, locked, first, last, onMove, onRemove }: {
 }
 
 const SEGMENT_TONES = {
-  bad: "text-destructive border-destructive/35 bg-destructive/10 hover:bg-destructive/15 hover:text-destructive",
-  warn: "text-warning border-warning/35 bg-warning/10 hover:bg-warning/15 hover:text-warning",
+  bad: "text-destructive bg-destructive/10 hover:bg-destructive/15 hover:text-destructive",
+  warn: "text-warning bg-warning/10 hover:bg-warning/15 hover:text-warning",
   quiet: "text-muted-foreground hover:text-foreground",
-  /* A failing refresh, said in amber under the picker already: Edit keeps its pencil, edged in amber. */
-  edge: "text-muted-foreground hover:text-foreground border-warning/50",
 } as const
 
 /** What a rule's list's trouble says under its picker, so its mark on Edit is never a guess. */
@@ -296,7 +294,7 @@ function EditSegment({ list, trouble, pending, disabled, onEdit }: { list: RuleL
   const [tone, icon, title] = trouble?.kind === "removed" ? ["bad", AlertCircleIcon, "Removed upstream · Review list"] as const
     : trouble?.kind === "empty" ? ["bad", AlertCircleIcon, "No entries · Edit list"] as const
     : trouble?.kind === "missing" ? [trouble.tone === "bad" ? "bad" : "warn", trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon, `${trouble.words} · Edit tags`] as const
-    : trouble?.kind === "failing" ? ["edge", PencilIcon, "Refresh failing · Review list"] as const
+    : trouble?.kind === "failing" ? ["quiet", PencilIcon, "Refresh failing · Review list"] as const
     : pending ? ["quiet", ClockIcon, "Update pending · Edit list"] as const
     : ["quiet", PencilIcon, `Edit ${list.name}`] as const
   const Icon = icon

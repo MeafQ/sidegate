@@ -7,7 +7,7 @@ import { Fact, Tip, type Held, type Line } from "@/components/card"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
-import { CarryingMark, STABILITY_HEADER, StabilityCell } from "@/components/server"
+import { STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
 import { ageLine, PingFigures, Quiet, RatingMark } from "@/components/status"
@@ -240,7 +240,6 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const held: Held = { open: wanted, onOpenChange: (on) => { if (on && !wanted) setOpening((n) => (n ?? 0) + 1); setWanted(on) } }
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {r.inUse && <CarryingMark label={`In use: ${r.uses.map(carryName).join(", ")}`} />}
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
@@ -288,9 +287,9 @@ export const COLUMNS: Column[] = [
   { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 sm:w-8", head: COMPACT_HEAD, cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-32",
+  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",
     cell: "text-muted-foreground", render: (s, r) => draw(SOURCE, s.source, r) },
-  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-32",
+  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-28",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
@@ -382,7 +381,7 @@ export const ServerRow = memo(function ServerRow({ server, columns, ticked, wait
   /* A press in a card the row holds lands outside its element, though React bubbles it here. */
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
-    <TableRow data-offline={isOffline(server) || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
+    <TableRow data-offline={isOffline(server) || undefined} data-in-use={r.inUse || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
       className={cn("group/row cursor-pointer", isOffline(server) ? "bg-destructive/[0.04] hover:bg-destructive/[0.07]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
       {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>

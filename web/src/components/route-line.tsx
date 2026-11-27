@@ -144,11 +144,13 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
 }
 
 /** The segment beside a rule's Exit, one width on every rule so the Exits end at one edge: a phone's, then a wider screen's. */
-const SEGMENT = "h-7 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:w-[7.75rem]"
+const SEGMENT = "h-7 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:w-[9rem]"
 /** A read-only segment: muted ground and no hover, apart from the controls beside it. */
 const READ_ONLY = "bg-muted/50 dark:bg-muted/30"
-const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
-  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
+/** A segment's ping: the typical and tail figures, or, `p50Only` while a manual pick's timer stands beside it, the typical one alone. */
+const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], p50Only = false) =>
+  (p50Only ? <span className="truncate">{ms(p50)}</span>
+    : p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
 
 /** The segment `exitSegment` names, at the end of a rule's Exit in its button group. A live pool's opens its servers, unless the
  * page holds changes, when it says to save or discard first. An owner with no servers opens its page, as All servers can't, and a
@@ -190,15 +192,16 @@ export function RouteSegment({ segment, route, menuKey, keyOf, view, servers }: 
       if (!owner) return null
       const { line } = segment
       const shows = line.kind === "on" ? `${line.server.label} · ${pingPair(line.server.health)}` : line.kind === "switching" ? line.switching.words : line.reason
-      const content = line.kind === "on" ? <><Flag code={line.server.country.code} />{ping(line.server.health)}</>
+      const content = (manual: boolean) => line.kind === "on" ? <><Flag code={line.server.country.code} />{ping(line.server.health, manual)}</>
         : line.kind === "switching" ? line.switching.server && <Flag code={line.switching.server.country.code} className="opacity-50" />
         : <span className="text-destructive truncate">{line.reason}</span>
       if (segment.locked) {
+        const held = heldPick(owner.view.preferred, now)
         return (
           <Button type="button" variant="outline" aria-disabled title="Save or discard changes to switch servers" aria-label={`${shows}. Save or discard changes to switch servers`}
             className={cn(SEGMENT, "bg-background hover:bg-background dark:bg-background dark:hover:bg-background tabular-nums")}>
-            {content}
-            {heldPick(owner.view.preferred, now) && <TimerIcon aria-hidden className="text-foreground size-3.5" />}
+            {content(Boolean(held))}
+            {held && <TimerIcon aria-hidden className="text-foreground size-3.5" />}
             <ChevronDownIcon aria-hidden className="text-muted-foreground size-3.5" />
           </Button>
         )
@@ -206,7 +209,7 @@ export function RouteSegment({ segment, route, menuKey, keyOf, view, servers }: 
       return (
         <SwitchLine look="segment" className={SEGMENT} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources}
           shows={shows} lastKnown={line.kind === "on" && line.lastKnown} moving={line.kind === "switching"} align="end">
-          {content}
+          {(manual) => content(manual !== null)}
         </SwitchLine>
       )
     }
