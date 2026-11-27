@@ -242,9 +242,14 @@ export type GroupInput = z.infer<typeof GroupInput>
 export const GroupCreate = GroupInput.extend({ ticked: z.array(LineageId) })
 export type GroupCreate = z.infer<typeof GroupCreate>
 
-/** The server a group's or source's slots were moved to by hand, kept ahead by a boost that fades to nothing at endsAt. */
+/** The server a group's or source's slots were pinned to by hand, held firm for the 1, 4 or 24 hours its press asked for, until
+ * endsAt. No rival wins against it while it lasts; a failure, broken UDP or severe slowness still fails the slots over. */
 export const Preferred = z.strictObject({ server: LineageId, endsAt: Time })
 export type Preferred = z.infer<typeof Preferred>
+
+/** POST api/{groups|sources|built-ins/all}/{id}/preferred/{server}'s body: how long the pin holds. A pin is never for always. */
+export const PreferInput = z.strictObject({ seconds: z.literal(HOLD_SECONDS) })
+export type PreferInput = z.infer<typeof PreferInput>
 
 /** resolved comes from Go, because RE2 runs only there. */
 export const GroupView = z.strictObject({

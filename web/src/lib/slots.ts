@@ -358,19 +358,21 @@ export const appliedOn = (slot: Route): LineageId | null => {
 /** Whether a route is on its owner's pick: applied on the picked server, as its line draws it, and not still landing there. */
 export const onPick = (slot: Route, pick: Preferred | null): boolean => pick !== null && appliedOn(slot) === pick.server
 
-/** What a server's row in the menu of an owner's servers does with a press. `open` takes it. `kept`, a server the slots are on,
- * takes none at full strength, and holds Clear when it is the pick. While Clear is out the kept row stays, and every other
- * `waiting`, at half strength. A press closes the menu, so no row stands while one is out. */
+/** What a server's row in the menu of an owner's servers does with a press. `open` stages it for Pin. `kept`, a server the slots
+ * are on or the pin that holds, takes none at full strength: the band's own Pin pins it in place or starts its hold again. While
+ * Clear is out the kept rows stay, and every other is `waiting`, at half strength. A press closes the menu, so no row stands
+ * while one is out. */
 export type SwitchRow = "open" | "kept" | "waiting"
 
-export function switchRow(server: LineageId, { inUse, clearing }: { inUse: ReadonlySet<LineageId>; clearing: boolean }): SwitchRow {
-  if (inUse.has(server)) return "kept"
+export function switchRow(server: LineageId, { inUse, pick, clearing }: { inUse: ReadonlySet<LineageId>; pick: Preferred | null; clearing: boolean }): SwitchRow {
+  if (inUse.has(server) || pick?.server === server) return "kept"
   return clearing ? "waiting" : "open"
 }
 
 /** What the band atop the menu of an owner's servers says, the first of these that holds: a server picked in the menu and waiting
- * for Pin, over the pin that holds or over Auto; the pin that holds; Auto on the server the routes are drawn on; Auto while the
- * routes are checked; the pool with no servers; or the pool offline, with how many of its servers are online. */
+ * for Pin, over the pin that holds or over Auto; the pin that holds, whose Pin starts its hold again for the length chosen; Auto
+ * on the server the routes are drawn on, whose Pin pins it where it is; Auto while the routes are checked; the pool with no
+ * servers; or the pool offline, with how many of its servers are online. */
 export type SwitchBand =
   | { kind: "stagedPinned"; pick: Preferred; candidate: LineageId }
   | { kind: "stagedAuto"; candidate: LineageId }
@@ -388,6 +390,17 @@ export function switchBand({ pick, staged, serving, checking, online, of }: {
   if (serving !== null) return { kind: "auto", serving }
   if (checking) return { kind: "checking" }
   return of === 0 ? { kind: "empty" } : { kind: "offline", online, of }
+}
+
+/** The server the band's Pin pins: the one staged, the pin that holds, or the one Auto has the routes on. None while the routes are
+ * checked or the pool has none up. */
+export function bandPins(band: SwitchBand): LineageId | null {
+  switch (band.kind) {
+    case "stagedPinned": case "stagedAuto": return band.candidate
+    case "pinned": return band.pick.server
+    case "auto": return band.serving
+    default: return null
+  }
 }
 
 /** What stands beside a split route rule's Exit, in one segment on its line: nothing, for Direct, Block, an idle route or a changed

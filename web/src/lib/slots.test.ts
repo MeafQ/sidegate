@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, GroupView, LeafExit, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appliedOn, boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, switchBand, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import { appliedOn, boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, bandPins, switchBand, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -532,7 +532,7 @@ describe("a press on an owner's servers", () => {
   })
 
   const ids = (...xs: string[]) => xs as never[]
-  const row = (server: string, over: Partial<Parameters<typeof switchRow>[1]> = {}) => switchRow(server as never, { inUse: new Set(ids("proxy")), clearing: false, ...over })
+  const row = (server: string, over: Partial<Parameters<typeof switchRow>[1]> = {}) => switchRow(server as never, { inUse: new Set(ids("proxy")), pick: null, clearing: false, ...over })
 
   test("a row the slots are on takes no press, wherever it stands; every other row does", () => {
     assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s)), ["kept", "open", "open"])
@@ -541,6 +541,12 @@ describe("a press on an owner's servers", () => {
 
   test("while Clear is out the row in use stays as it is and every other row waits", () => {
     assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s, { clearing: true })), ["kept", "waiting", "waiting"])
+  })
+
+  test("the pinned server's row takes no press though a failover has the slots elsewhere: the band's Pin starts its hold again", () => {
+    const pick = { server: "backup" as never, endsAt: "2026-11-27T00:00:00Z" }
+    assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s, { pick })), ["kept", "kept", "open"])
+    assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s, { pick, clearing: true })), ["kept", "kept", "waiting"])
   })
 })
 
@@ -590,6 +596,13 @@ describe("the band atop an owner's servers", () => {
   test("says No servers for a pool with no members, never 0 of 0 online", () => {
     assert.deepEqual(band({ serving: null, online: 0, of: 0 }), { kind: "empty" })
     assert.deepEqual(band({ serving: null, online: 0, of: 4 }).kind, "offline")
+  })
+  test("its Pin pins the staged server, starts the pin's hold again, or pins Auto's server in place, and stands only for those", () => {
+    assert.equal(bandPins(band({ staged: id("b") })), id("b"))
+    assert.equal(bandPins(band({ pick, staged: id("b") })), id("b"))
+    assert.equal(bandPins(band({ pick: { ...pick, server: id("c") } })), id("c"), "the pin, wherever the routes are")
+    assert.equal(bandPins(band({})), id("a"), "the server Auto has the routes on")
+    for (const patch of [{ serving: null, checking: true }, { serving: null, online: 0, of: 0 }, { serving: null, online: 0, of: 4 }]) assert.equal(bandPins(band(patch)), null, JSON.stringify(patch))
   })
 })
 

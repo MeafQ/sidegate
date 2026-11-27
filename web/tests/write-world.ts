@@ -17,7 +17,7 @@ type Actions = {
   source: (id: SourceId) => Action<Record<string, unknown>, unknown>
   deleteSource: (id: SourceId) => Action<void, unknown>
   probe: (id: LineageId) => Action<void, unknown>
-  switchTo: (owner: OwnerExit) => Action<LineageId, unknown>
+  switchTo: (owner: OwnerExit) => Action<{ server: LineageId; seconds: 3600 | 14400 | 86400 }, unknown>
   unpick: (owner: OwnerExit) => Action<Preferred, unknown>
 }
 

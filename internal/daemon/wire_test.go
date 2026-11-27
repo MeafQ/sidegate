@@ -297,6 +297,7 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SlotEdit.setExitTimed"] = SlotEditDTO{Kind: "setExit", Exit: &ExitDTO{Kind: "server", Server: "a"}, Duration: &HoldDTO{Seconds: 3600}}
 	samples["SlotEdit.keep"] = SlotEditDTO{Kind: "keep"}
 	samples["SlotEdit.revertNow"] = SlotEditDTO{Kind: "revertNow"}
+	samples["PreferInput.hour"] = PreferInputDTO{Seconds: 3600}
 
 	// Timed switches, last, so every sample before is of slots on their Exits for good.
 	r.mustEdit("serving", SetSlotExit(domain.DirectExit(), 4*time.Hour))
@@ -555,6 +556,15 @@ func TestWireInputsAdmit(t *testing.T) {
 				if _, refused := pickedTags(dto.Initial.Tags); refused != nil {
 					t.Errorf("%s: %s", name, refused.Body)
 				}
+			}
+		case PreferInputDTO:
+			var dto PreferInputDTO
+			if refused := decode(body, &dto); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
+				continue
+			}
+			if _, refused := dto.admit(); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
 			}
 		case RuleSourceUpdateDTO:
 			var dto RuleSourceUpdateDTO

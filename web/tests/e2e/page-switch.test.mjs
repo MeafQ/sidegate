@@ -7,7 +7,7 @@ import {
   tile, toast, until,
 } from "./page-harness.mjs"
 import {
-  anyPress, AURORA, band, busy, failedToast, hold, line, menu, owners, painted, pick, pickByKeys, pinIt, presses, row, says, settled, switching,
+  anyPress, AURORA, band, busy, failedToast, hold, line, menu, owners, painted, pick, pickByKeys, pinIt, pressedFor, presses, row, says, settled, switching,
 } from "./switch-harness.mjs"
 
 servePage()
@@ -43,7 +43,7 @@ describe("switching a group or a source to one of its servers", () => {
       await line(page, "EU").waitFor()
       assert.equal(await says(page, "Lab").getAttribute("title"), "Server of Aurora: Frankfurt", "a source is an owner as a group is, and the line's name holds what it shows")
       assert.equal(await says(page, "EU").getAttribute("title"), "Server of All Aurora: Amsterdam")
-      assert.equal(await line(page, "EU").getAttribute("aria-label"), "Pin server for 24 h", "the pin at its end says what it does")
+      assert.equal(await line(page, "EU").getAttribute("aria-label"), "Pin server", "the pin at its end says what it does")
       for (const slot of ["Office", "Kids"]) assert.equal(await line(page, slot).count(), 0, `${slot} has no line to open`)
       assert.equal(await line(page, "EU").locator("svg.lucide-pin").count(), 1, "the line ends in the pin")
     } finally {
@@ -65,6 +65,8 @@ describe("switching a group or a source to one of its servers", () => {
       await menu(page).waitFor({ state: "detached" })
       for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Paris").waitFor()
       assert.equal(presses("l-par").length, 1)
+      assert.deepEqual(pressedFor("l-par"), [86400], "for 24h, the length a menu opens with")
+      assert.equal(presses("l-par")[0].contentType, "application/json")
       await tile(page, "Lab").getByText("Frankfurt").waitFor()
       assert.equal(await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).innerText(), "All Aurora", "the Exit stays the group")
     } finally {
@@ -139,6 +141,8 @@ describe("switching a group or a source to one of its servers", () => {
         }
         daemon.readback("home")
         await says(page, "Home").getByText("Paris").waitFor()
+        /* A line Switching to Paris already names Paris, so its landing is the Switching going. */
+        await switching(page, "Home", "Paris").waitFor({ state: "detached" })
         const ONE_WAIT = [
           "Server of All Aurora: Amsterdam | pin 1 | spinner 0 | menu spinner 0",
           "Switching to Paris | pin 0 | spinner 1 | menu spinner 0",
@@ -660,8 +664,8 @@ describe("switching a group or a source to one of its servers", () => {
         await page.keyboard.down("Enter")
         await held(360)
         await painted(page)
-        assert.equal(anyPress().length, 0, "the repeats of the Enter that staged Paris never reach Pin 24 h")
-        assert.equal(await pinIt(page).evaluate((el) => el === document.activeElement), true, "the keys on Pin 24 h")
+        assert.equal(anyPress().length, 0, "the repeats of the Enter that staged Paris never reach Pin 24h")
+        assert.equal(await pinIt(page).evaluate((el) => el === document.activeElement), true, "the keys on Pin 24h")
         assert.equal(await band(page).getAttribute("data-band"), "stagedAuto", "Paris waits in the band")
         await page.keyboard.up("Enter")
         await page.keyboard.down("Enter")

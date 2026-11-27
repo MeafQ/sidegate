@@ -1668,12 +1668,17 @@ describe("a press on a group's or source's server", () => {
   const reads: Reads = { state: { data: undefined, landedBeganAt: null }, settings: { data: undefined, landedBeganAt: null } }
   const owner = { kind: "source", source: "aurora" as SourceId } as const
 
-  test("a press names its server in its path, sends no body, and is on the owner's one control", () => {
+  test("a press names its server in its path, sends how long it holds, and is on the owner's one control", () => {
     const press = actions.switchTo(owner)
     assert.notEqual(press.control, actions.switchTo({ kind: "group", group: EU }).control, "a group's presses are its own")
-    const write = writeOf(press, AMS, null, new Map(), undefined, () => "k1")
-    assert.equal(write.path, "api/sources/aurora/preferred/l-ams")
-    assert.equal(write.bytes, null)
+    for (const seconds of [3600, 14400, 86400] as const) {
+      const write = writeOf(press, { server: AMS, seconds }, null, new Map(), undefined, () => "k1")
+      assert.deepEqual([write.method, write.path, write.bytes], ["POST", "api/sources/aurora/preferred/l-ams", JSON.stringify({ seconds })])
+    }
+    const day = writeOf(press, { server: AMS, seconds: 86400 }, null, new Map(), undefined, () => "k1")
+    const hour = writeOf(press, { server: AMS, seconds: 3600 }, null, new Map(), undefined, () => "k2")
+    assert.equal(writeOf(press, { server: AMS, seconds: 3600 }, null, new Map(), day, () => "k3").key, "k3", "a lost press of another length is another request")
+    assert.equal(writeOf(press, { server: AMS, seconds: 3600 }, null, new Map(), hour, () => "k3").key, "k2", "a lost press of the same length keeps its key")
   })
 
   test("Clear names the pick's server and end in its path, sends no body, and is on the press's control", () => {
@@ -1685,7 +1690,7 @@ describe("a press on a group's or source's server", () => {
 
   test("its answer stands at once, while the press stays Pending until the view reaches the answer's revision", () => {
     const action = actions.switchTo(owner) as Action<unknown, unknown>
-    const write = writeOf(action, AMS, null, new Map(), undefined, () => "k1")
+    const write = writeOf(action, { server: AMS, seconds: 86400 }, null, new Map(), undefined, () => "k1")
     const pressed = step(null, { kind: "press", write, action, how: { what: "Amsterdam" }, unsure: false, at: 1 as Seq }, reads)
     const answer = { lineage: AMS, verdict: "failed", pingMs: null, newConnectionMs: null, at: "2026-11-19T11:05:00.000Z" }
     const answered = step(pressed.next, { kind: "answer", of: 1 as Seq, attempt: 1, answer: { kind: "yes", revision: 42, body: answer }, at: 2 as Seq }, reads)
@@ -1697,7 +1702,7 @@ describe("a press on a group's or source's server", () => {
 
   test("a Test that failed or couldn't run is said once the view reaches the answer's revision, and a pass says nothing", () => {
     const action = actions.switchTo(owner) as Action<unknown, unknown>
-    const write = writeOf(action, AMS, null, new Map(), undefined, () => "k1")
+    const write = writeOf(action, { server: AMS, seconds: 86400 }, null, new Map(), undefined, () => "k1")
     const behind: Reads = { state: { data: { revision: 41 } as View, landedBeganAt: null }, settings: reads.settings }
     const there: Reads = { state: { data: { revision: 42 } as View, landedBeganAt: 3 as Seq }, settings: reads.settings }
     const said = (effects: readonly Effect[]) => effects.flatMap((e) => (e.kind === "say" ? [e.ending] : []))

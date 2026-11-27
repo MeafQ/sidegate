@@ -53,14 +53,14 @@ describe("a length of time", () => {
     assert.deepEqual(at(5 * 60 * S), { shown: "in 5m", heard: "in 5 minutes" })
     assert.deepEqual(at(20 * S), { shown: "in 1m", heard: "in 1 minute" })
   })
-  test("a pick's time rounds up to the next step of its unit, so it never says less than is left, and never over a day, the longest a pick lasts", () => {
+  test("a pick's time rounds up to the next step of its unit past the page's clock's tick, so a fresh pin reads its own length, and never over a day, the longest a pick lasts", () => {
     const now = Date.parse("2026-11-21T12:05:00Z")
     const shown = (ms: number) => wearsOff(new Date(now + ms).toISOString(), now).shown.replace("in ", "")
     const M = 60 * S
     const cases: [number, string][] = [
-      [S, "1m"], [59 * S, "1m"], [M, "1m"], [M + S, "2m"], [4 * M + 10 * S, "5m"], [5 * M, "5m"],
-      [59 * M, "59m"], [59 * M + 10 * S, "1h"], [H, "1h"], [H + S, "2h"], [H + M, "2h"],
-      [2 * H, "2h"], [2 * H + 29 * M, "3h"], [2 * H + S, "3h"],
+      [S, "1m"], [59 * S, "1m"], [M, "1m"], [M + 31 * S, "2m"], [4 * M + 40 * S, "5m"], [5 * M, "5m"],
+      [59 * M, "59m"], [59 * M + 40 * S, "1h"], [H, "1h"], [H + 29 * S, "1h"], [H + M, "2h"],
+      [2 * H, "2h"], [2 * H + 29 * M, "3h"], [4 * H + 29 * S, "4h"], [4 * H + 31 * S, "5h"],
       [23 * H, "23h"], [23 * H + 10 * M, "1d"], [D, "1d"], [D + 30 * S, "1d"],
     ]
     assert.deepEqual(cases.map(([ms]) => shown(ms)), cases.map(([, words]) => words))

@@ -25,17 +25,24 @@ export const says = (page, slot) => tile(page, slot).locator("[data-slot=switch-
 export const switching = (page, slot, server) => tile(page, slot).getByRole("status", { name: `Switching to ${server}`, exact: true })
 export const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
 export const row = (page, server) => menu(page).getByRole("option").filter({ hasText: server })
-/** The band atop the open menu, and its Pin 24 h while a server waits there. */
+/** The band atop the open menu, and its Pin for the length the footer has chosen, 24h as the menu opens: on a staged server, on
+ * the pin that holds, and on the server Auto has the routes on. */
 export const band = (page) => menu(page).locator("[data-slot=switch-band]")
-export const pinIt = (page) => band(page).getByRole("button", { name: "Pin 24 h", exact: true })
+export const pinIt = (page, hold = "24h") => band(page).getByRole("button", { name: `Pin ${hold}`, exact: true })
+/** The footer's Pin for, 1h, 4h or 24h, and the one it has chosen. */
+export const pinFor = (page) => menu(page).getByRole("radiogroup", { name: "Pin for", exact: true })
+export const holdOf = (page, hold) => pinFor(page).getByRole("radio", { name: hold, exact: true })
+export const chosenHold = async (page) => (await pinFor(page).locator("[data-state=on]").innerText()).trim()
+/** How long each press of `server` asked to hold it, in seconds. */
+export const pressedFor = (server) => presses(server).map((r) => JSON.parse(r.body).seconds)
 
-/** Picks `server` in the open menu as a reader does: a press of its row stages it in the band, and Pin 24 h there pins it. */
+/** Picks `server` in the open menu as a reader does: a press of its row stages it in the band, and Pin 24h there pins it. */
 export async function pick(page, server) {
   await row(page, server).click()
   await pinIt(page).click()
 }
 
-/** Picks the server `typed` finds by keys: Enter on its row stages it and puts the keys on Pin 24 h, and a fresh Enter pins it. */
+/** Picks the server `typed` finds by keys: Enter on its row stages it and puts the keys on Pin 24h, and a fresh Enter pins it. */
 export async function pickByKeys(page, typed) {
   await page.keyboard.type(typed)
   await page.keyboard.press("Enter")

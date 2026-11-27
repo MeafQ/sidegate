@@ -167,14 +167,6 @@ function spanWithin(ms: number): Span {
   return hours < 24 ? { n: hours, unit: "h" } : { n: Math.ceil(ms / DAY), unit: "d" }
 }
 
-/** When a pick the daemon holds wears off, by its end: "in 2h", heard "in 2 hours". The end is the latest it can last,
- * since the daemon drops it sooner when the server fails or the boost runs out on a slower one. No pick lasts over a day (the
- * daemon's preferFor), so one made since the page's half-minute clock last ticked still reads 1d, not 2d. */
-export function wearsOff(endsAt: string, now: number): { shown: string; heard: string } {
-  const left = spanWithin(Math.min(Date.parse(endsAt) - now, DAY))
-  return { shown: `in ${spanWords(left)}`, heard: `in ${spanSpoken(left)}` }
-}
-
 /** How far the page's clock (useNow) can be behind the time: its tick. */
 const TICK_MS = 30_000
 
@@ -183,6 +175,14 @@ const TICK_MS = 30_000
 export function timeLeft(endsAt: string, now: number): { shown: string; heard: string } {
   const left = spanWithin(Math.min(Date.parse(endsAt) - now - TICK_MS, DAY))
   return { shown: spanWords(left), heard: spanSpoken(left) }
+}
+
+/** When a pin the daemon holds wears off, by its end: "in 2h", heard "in 2 hours", counted as a timed switch's time left. The pin
+ * holds firm for the 1, 4 or 24 hours its press asked for and ends whole at its end; a failover moves the slots off it sooner but
+ * leaves the pin. A pin made since the page's clock last ticked reads its own length, 1h and not 2h. */
+export function wearsOff(endsAt: string, now: number): { shown: string; heard: string } {
+  const { shown, heard } = timeLeft(endsAt, now)
+  return { shown: `in ${shown}`, heard: `in ${heard}` }
 }
 
 /** How long a timed switch holds: "1h", "4h", "24h". */

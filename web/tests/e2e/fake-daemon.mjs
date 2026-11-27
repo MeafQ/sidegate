@@ -210,6 +210,17 @@ function decodeSlotEdit(value, raw = "") {
   }
   return { edit: value }
 }
+const PIN_REFUSED = { status: 422, kind: "validation", reason: "malformed", message: "A pin holds for 1, 4 or 24 hours." }
+/** As Go's PreferInputDTO: exactly {"seconds": n}, n a whole number and no null, then n one of Go's Holds, as the seconds or the
+ * refusal. "always" is no pin. */
+function decodePreferInput(raw) {
+  let value
+  try { value = JSON.parse(raw) } catch { return { refusal: UNFORMED } }
+  if (value === null || typeof value !== "object" || Array.isArray(value) || JSON.stringify(Object.keys(value)) !== '["seconds"]') return { refusal: UNFORMED }
+  const rawInt = !/"seconds"\s*:\s*[^,}\s]*[.eE]/.test(raw)
+  if (!Number.isSafeInteger(value.seconds) || !rawInt) return { refusal: UNFORMED }
+  return HOLDS.includes(value.seconds) ? { seconds: value.seconds } : { refusal: PIN_REFUSED }
+}
 const SPLIT_ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
 const PICK = { kind: "string", tags: ["string"], bucket: "string" }
 const RULE_LIST = { name: "string", origin: { kind: "string", text: "*string", sourceId: "*string", pick: { pointer: PICK } } }
@@ -1405,8 +1416,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const value = id === "l-ams" ? 111 : 222
       return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
     }
-    /* As Go's: a press tests the server first, and only a pass reaches the owner, which moves its slots there by hand. It
-     * prefers the server unless it was first already, until a day from now. Clear drops only the preference it names. */
+    /* As Go's: a press's body is {"seconds": n}, n one of Go's Holds, refused before any test. A press tests the server first,
+     * and only a pass reaches the owner, which moves its slots there by hand and pins the server for n seconds from now: a press
+     * on the pinned server starts its hold again, shorter or longer, and one on the server the slots are on moves nothing. Clear
+     * drops only the preference it names. */
     const preferRoute = rel.match(/^api\/(groups|sources|built-ins)\/([^/]+)\/preferred\/([^/]+)$/)
     if (preferRoute && (req.method === "POST" || req.method === "DELETE")) {
       const [kind, id, server] = [preferRoute[1], decodeURIComponent(preferRoute[2]), decodeURIComponent(preferRoute[3])]
@@ -1425,7 +1438,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         emit(changed, kind === "sources" ? { source: id } : {})
         return json(200, {})
       }
-      if (body) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A press has no body." })
+      const { seconds, refusal: unpinned } = decodePreferInput(body ?? "")
+      if (unpinned) return fail(unpinned)
       const known = s.catalogue.find((l) => l.id === server)
       if (!known) return fail({ status: 404, kind: "validation", reason: "notTestable", message: "The core can't run that server, or it left its source." })
       const owner = store.get(id)
@@ -1440,20 +1454,22 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       }
       const value = server === "l-ams" ? 111 : 222
       if (s.preferVerdict !== "succeeded") return json(200, { lineage: server, verdict: s.preferVerdict, pingMs: null, newConnectionMs: null, at: now() })
-      const first = owner.order[0] === server
       /* As Go's book hears the press's pass: one pass leaves a failing record recovering, which the view gives as succeeded. */
       s.catalogue = s.catalogue.map((l) => (l.id === server ? { ...l, health: { ...l.health, verdict: "succeeded", current: true, checkedAt: now() } } : l))
-      emit("catalogue")
+      /* The pass lands in the press's one commit, so the view's revision moves once for both. */
+      announce("catalogue")
       /* A move the runtime has landed, or one still landing, whose slots name the server and wait for their readback. */
       const move = (landed) => {
         const current = store.get(id)
-        if (current.preferred?.server !== server) store.set(id, { ...current, preferred: first ? null : { server, endsAt: new Date(Date.now() + 86_400_000).toISOString() } })
+        store.set(id, { ...current, preferred: { server, endsAt: new Date(Date.now() + seconds * 1000).toISOString() } })
+        /* A route already serving on the server stays as it is: no move, and no connection closed. */
+        const there = (route) => route.status === "serving" && !route.pending && route.server === server && route.appliedServer === server
         for (const slot of slots) {
           const now = s.slots.get(slot.id)
           const applied = { kind: "up", server }
           const moved = landed ? { status: "serving", downReason: null, server, appliedServer: server } : { server, pending: true }
-          const rules = now.rules.map((r) => (follows(r) ? { ...r, ...moved, ...(landed && { applied }) } : r))
-          const defFollows = follows({ exit: leafExitOf(now.exit) })
+          const rules = now.rules.map((r) => (follows(r) && !there(r) ? { ...r, ...moved, ...(landed && { applied }) } : r))
+          const defFollows = follows({ exit: leafExitOf(now.exit) }) && !there(now)
           s.slots.set(slot.id, defFollows ? { ...now, ...moved, rules, ...(landed && { runtime: { ...now.runtime, applied } }) } : { ...now, rules })
         }
         emit("slot")
