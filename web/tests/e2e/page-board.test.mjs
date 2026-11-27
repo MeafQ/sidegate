@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { ruleList, seedRules, server, slotView, source, splitRouteView } from "./fake-daemon.mjs"
 import {
   servePage, addSlot, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, nav,
-  newSlot, open, opened, readsAnswered, requests, rowOf, saveButton, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
+  newSlot, open, opened, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, until,
 } from "./page-harness.mjs"
 
@@ -593,7 +593,7 @@ describe("the board", () => {
       await page.route(/\/api\/groups\/(?!preview$)[^/]+$/, (route) => route.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "sourcesGone", message: "Every source this group named is gone. Choose a source." }) }))
       await draftGroup(page)
       await boxOf(page, "Paris").click()
-      await saveButton(page).click()
+      await saveBar(page).getByRole("button", { name: "Create", exact: true }).click()
       await toast(page, "sources gone").waitFor()
       assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the draft stays")
       assert.ok(await tickedOf(page, "Paris"), "its tick with it")

@@ -28,6 +28,8 @@ const addSecondSource = () => daemon.addAcme()
 const main = (page) => page.locator("[data-slot=main]")
 const ruleAt = (page, n) => main(page).getByRole("listitem", { name: `Rule ${n}`, exact: true })
 const splitLine = (page) => tile(page, "Apple TV").locator("[data-slot=split-state]")
+const routes = (page) => page.locator("[data-slot=split-routes]")
+const routeRows = (page) => routes(page).locator("[data-slot=split-route-row]").evaluateAll((all) => all.map((r) => r.textContent.replace(/\s+/g, " ").trim()))
 const pickList = async (page, n, name) => {
   await ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` }).click()
   await opened(page).getByRole("option").filter({ hasText: name }).click()
@@ -263,7 +265,7 @@ describe("rule lists", () => {
 })
 
 describe("split routes", () => {
-  test("create from the sidebar's Add → Split route, assign on a slot via ExitMenu, share on another slot, and hover Row 3 for live breakdown", async () => {
+  test("create from the sidebar's Add → Split route, assign on a slot via ExitMenu, share on another slot, and open Row 3 for live breakdown", async () => {
     seedLists(US, COMMUNITY, ADS)
     const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "direct" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
@@ -317,14 +319,17 @@ describe("split routes", () => {
       assert.deepEqual(slotSent(-1, "tv"), { kind: "setExit", exit: { kind: "split", split: createdId }, duration: "always" })
       assert.equal(await shownWords(tile(page, "Apple TV").getByRole("combobox", { name: "Exit of Apple TV" })), "Home")
       await dot(tile(page, "Apple TV"), "Serving (1 rule)").waitFor()
-      await splitLine(page).hover()
-      await until(async () => /Ads → Block\s+US streaming → All Aurora\s+15 ms\s+Everything else → Direct/.test((await card(page).innerText().catch(() => "")).replaceAll("\n", " ")), "Row 3 hover card")
+      await splitLine(page).click()
+      await until(async () => JSON.stringify(await routeRows(page).catch(() => [])) === JSON.stringify(["Ads → BlockTraffic dropped", "US streaming → All AuroraAmsterdam15 ms", "Everything else → DirectDirect to WAN"]), "Row 3 opens the routes, each with what it does now")
+      await page.keyboard.press("Escape")
+      await routes(page).waitFor({ state: "detached" })
 
       // Share the same split route on EU too
       await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).click()
       await opened(page).getByRole("option").filter({ hasText: "Home" }).click()
       await until(() => daemon.slot("eu").exit.kind === "split", "EU shares Home")
       await splitLine(page).click()
+      await page.getByRole("link", { name: "Edit split route" }).click()
       await page.waitForURL(new RegExp(`/split-routes/${createdId}$`))
       await main(page).getByRole("heading", { name: "Home" }).waitFor()
       await main(page).getByRole("link", { name: /EU/ }).waitFor()
@@ -944,23 +949,24 @@ describe("split routes", () => {
     }
   })
 
-  test("the split tile's card lists every rule, however many, in a list that scrolls within its height, and the default after it", async () => {
+  test("the split tile's routes list every rule, however many, and the default after them, in a list that scrolls within its height", async () => {
     const lists = ["us", "community", "ads"]
     seedSplit(Array.from({ length: 14 }, (_, i) => ruleView(`r${i + 1}`, lists[i % 3], i % 2 ? { kind: "block" } : GROUP)))
     const { page, close } = await open("")
     try {
-      await splitLine(page).hover()
-      const rules = card(page).locator("[data-slot=split-rules]")
+      await splitLine(page).click()
+      const rules = routes(page)
       await rules.waitFor()
-      assert.equal(await rules.locator(":scope > *").count(), 14, "every rule, none behind a count")
-      assert.doesNotMatch(await card(page).innerText(), /more/, "no + N more")
-      assert.match(await card(page).innerText(), /Everything else → Direct/, "the default after the rules")
+      assert.equal(await rules.locator(":scope > *").count(), 15, "every rule, none behind a count, and Everything else")
+      assert.doesNotMatch(await rules.innerText(), /more/, "no + N more")
+      assert.match((await routeRows(page)).at(-1), /^Everything else → Direct/, "the default after the rules")
       const box = await rules.evaluate((el) => ({ max: getComputedStyle(el).maxHeight, overflow: getComputedStyle(el).overflowY, scrolls: el.scrollHeight > el.clientHeight }))
-      assert.deepEqual(box, { max: "240px", overflow: "auto", scrolls: true }, "bounded, and scrolls past its height")
+      const bound = await page.evaluate(() => `${Math.min(24 * parseFloat(getComputedStyle(document.documentElement).fontSize), 0.6 * innerHeight)}px`)
+      assert.deepEqual(box, { max: bound, overflow: "auto", scrolls: true }, "bounded at min(24rem, 60vh), and scrolls past its height")
       const at = await rules.boundingBox()
       await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
       await page.mouse.wheel(0, 400)
-      await until(() => rules.evaluate((el) => el.scrollTop > 0), "the pointer on the card scrolls its rules")
+      await until(() => rules.evaluate((el) => el.scrollTop > 0), "the pointer on the routes scrolls them")
       assert.equal(await rules.locator(":scope > *").last().evaluate((el) => { const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect(); return r.bottom <= p.bottom + 0.5 }), true, "the last rule in sight")
     } finally {
       await close()
@@ -1123,18 +1129,18 @@ describe("All servers", () => {
       await all(page).click()
       await until(() => daemon.slot("eu").exit.kind === "all", "EU is on All servers")
       assert.deepEqual(slotSent(-1, "eu"), { kind: "setExit", exit: { kind: "all" }, duration: "always" })
-      const line = tile(page, "EU").locator("[data-slot=switch-pin]")
-      const says = tile(page, "EU").locator("[data-slot=switch-line]")
+      const line = tile(page, "EU").locator("[data-slot=switch-line]")
+      const says = line
       assert.match(await says.getAttribute("title"), /^Server of All servers: /)
       await line.click()
-      assert.match((await opened(page).locator("[cmdk-group-heading]").innerText()).replace(/\s+/g, " "), /^All servers · EU and Apple TV/, "each slot once")
+      assert.match((await opened(page).locator("[cmdk-group-heading]").innerText()).replace(/\s+/g, " "), /^All servers · Switches EU, Apple TV and Apple TV \(US streaming\)/, "every route it switches")
       await opened(page).getByRole("img", { name: "In use: EU, Apple TV, Apple TV (US streaming)" }).waitFor()
       const way = opened(page).getByRole("link", { name: "View servers" })
       await way.waitFor()
       await opened(page).getByRole("option").filter({ hasText: "Paris" }).click()
       await until(() => requests("POST", "api/built-ins/all/preferred/l-par").some((r) => r.status === 200), "the press")
       await until(async () => /Paris/.test(await says.innerText()), "landed")
-      await until(async () => (await line.getAttribute("aria-pressed")) === "true", "the pin held")
+      await until(async () => (await line.getAttribute("data-manual")) === "true", "the manual pick held")
       assert.equal(daemon.slot("tv").rules[0].appliedServer, "l-par", "its rules move with it")
       await line.click()
       await opened(page).getByRole("link", { name: "View servers" }).click()

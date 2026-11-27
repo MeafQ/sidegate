@@ -71,7 +71,7 @@ async function draftGroup(page) {
   await page.getByLabel("Name of New group").waitFor()
   await page.getByRole("checkbox", { name: "Select Paris", exact: true }).click()
 }
-const saveGroup = (page) => page.getByRole("group", { name: "Unsaved changes" }).getByRole("button", { name: "Save", exact: true })
+const createGroup = (page) => page.getByRole("group", { name: "Unsaved changes" }).getByRole("button", { name: "Create", exact: true })
 
 /** A subscription's name follows its provider, so its dialog takes only a URL. */
 async function addDialog(page, { url = "https://a.example/sub" } = {}) {
@@ -322,6 +322,7 @@ describe("live, against a fake daemon", () => {
     try {
       const { refresh, conflict } = await sourceConflict(page)
       await settingsOf(page).getByRole("button", { name: "Cancel", exact: true }).click()
+      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await settingsOf(page).waitFor({ state: "hidden" })
       await conflict.waitFor({ state: "detached" })
       await page.getByRole("button", { name: "Settings for Theirs" }).click()
@@ -527,7 +528,7 @@ describe("live, against a fake daemon", () => {
     const { page, close } = await open(daemon.url + "servers")
     try {
       await draftGroup(page)
-      await saveGroup(page).click()
+      await createGroup(page).click()
       await page.waitForURL(/\/groups\/(?!new$)[^/]+$/)
       const writes = await until(() => answered(daemon.log().filter((r) => r.method !== "GET")), { message: "the group's writes answered" })
       assert.ok(writes.some((r) => r.path === BASE + "api/groups/preview"), "a preview was asked")
@@ -582,7 +583,7 @@ describe("live, against a fake daemon", () => {
         return route.fulfill({ status: 412, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify(refused) })
       })
       await draftGroup(page)
-      await saveGroup(page).click()
+      await createGroup(page).click()
       await until(() => answered412 === 1, { message: "the create's 412" })
       await page.waitForTimeout(1500)
       assert.equal(answered412, 1, "settled, not sent again")
@@ -812,6 +813,7 @@ describe("live, from a plain-HTTP LAN address, as a gateway serves the page", ()
         await addMenu(page, "Source")
         await page.getByRole("dialog").getByLabel("Source", { exact: true }).fill(text)
         await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
+        await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
         await page.getByRole("dialog").waitFor({ state: "detached" })
       }
       assert.equal(daemon.log().filter((r) => r.method === "PUT").length, 0)
@@ -821,11 +823,11 @@ describe("live, from a plain-HTTP LAN address, as a gateway serves the page", ()
     }
   })
 
-  test("Add, Group, a tick and Save make a server group and open it", async () => {
+  test("Add, Group, a tick and Create make a server group and open it", async () => {
     const { page, close } = await openOnLan("servers")
     try {
       await draftGroup(page)
-      await saveGroup(page).click()
+      await createGroup(page).click()
       await page.waitForURL(/\/groups\/(?!new$)[^/]+$/)
       const put = putsUnder("api/groups/").at(-1)
       assert.equal(put?.status, 200, "the create reached the daemon")
