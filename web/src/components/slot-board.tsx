@@ -106,16 +106,16 @@ function SlotName({ slot, name, out, rename: { text, error, refused, type, start
       <>
         <span className="min-w-0 truncate font-medium">{name}</span>
         <Button ref={pencil} size="icon" variant="ghost" className={cn(TILE_ICON, "aria-disabled:hover:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50")} aria-label={`Rename ${slot.name}`} title="Rename"
-          aria-disabled={held || undefined} aria-busy={renaming || undefined} onClick={() => { if (!held) start() }}>
+          aria-disabled={held || undefined} aria-busy={renaming || undefined} onClick={() => { if (!held) start() }} onKeyDown={heldEnter}>
           {renaming ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>
       </>
     )
   }
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1">
+    <span className="flex min-w-0 flex-1 items-center gap-1" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}>
       <Input ref={field} autoFocus={refused === null} aria-label={`Name of ${slot.name}`} className="h-6 min-w-0 flex-1 px-1.5 font-medium" value={text} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined}
-        onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)} onBlur={() => finish(true)}
+        onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)}
         onKeyDown={(e) => {
           /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
           if (e.key === "Enter") { e.preventDefault(); close(true) }

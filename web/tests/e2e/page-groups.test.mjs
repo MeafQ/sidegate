@@ -817,6 +817,51 @@ describe("a group's page", () => {
     }
   })
 
+  test("17. Tab goes from a group's name field to its ✓ and × with the field open, and on past them saves; a press outside saves too", async () => {
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      const heading = page.locator("[data-slot=group-heading]")
+      const name = heading.getByLabel("Name of All Aurora")
+      const focused = () => page.evaluate(() => { const el = document.activeElement; return `${el?.tagName} ${el?.getAttribute("aria-label") ?? ""}`.trim() })
+      await heading.locator("button[aria-label^='Rename ']").click()
+      await name.fill("Mine")
+      await page.keyboard.press("Tab")
+      assert.equal(await focused(), "BUTTON Save name", "Tab reaches ✓")
+      assert.equal(await name.inputValue(), "Mine", "the field stays open")
+      await page.keyboard.press("Tab")
+      assert.equal(await focused(), "BUTTON Cancel", "Tab reaches ×")
+      assert.equal(await name.inputValue(), "Mine", "the field still open")
+      assert.equal(requests("PUT", "api/groups/all-aurora").length, 0, "nothing saved yet")
+      await page.keyboard.press("Tab")
+      await until(() => daemon.group("all-aurora").name === "Mine", "Tab past × saves")
+      await heading.locator("button[aria-label='Rename Mine']").waitFor()
+      await heading.locator("button[aria-label^='Rename ']").click()
+      await heading.getByLabel("Name of Mine").fill("Ours")
+      await page.locator("[data-slot=main] h1").first().click()
+      await until(() => daemon.group("all-aurora").name === "Ours", "a press outside saves")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an Enter held through a group's rename saves once and leaves the field closed, the keys on Rename", async () => {
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      const heading = page.locator("[data-slot=group-heading]")
+      await heading.locator("button[aria-label^='Rename ']").click()
+      await heading.getByLabel("Name of All Aurora").fill("Mine")
+      await page.keyboard.down("Enter")
+      for (const stop = Date.now() + 600; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
+      await page.keyboard.up("Enter")
+      await until(() => daemon.group("all-aurora").name === "Mine", "the rename lands")
+      await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Rename Mine", "the keys on Rename")
+      assert.equal(await heading.getByRole("textbox").count(), 0, "the held Enter opens no field again")
+      assert.equal(requests("PUT", "api/groups/all-aurora").length, 1, "one rename")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a group's rename beside rule edits saves the name alone, over the rule as stored, and the edits stay to be saved", async () => {
     seedGroups()
     const { page, close } = await open("groups/germany")

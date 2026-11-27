@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, ruleList, seedRules, source } from "./fake-daemon.mjs"
+import { groupView, ruleList, seedRules, source, splitRouteView } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
   refreshButton, requests, rowOf, rule, seedTroubled, tile, toast, toneOf, until, weekButton,
@@ -1094,6 +1094,96 @@ describe("Delete's dialog and the focus", () => {
       await page.keyboard.press("Tab")
       assert.equal(await focused(page), "BUTTON Delete", "one Tab on from Close is Delete")
       assert.equal(await dialog.isVisible(), true, "the keys alone deleted nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  /** EU and two more slots like it on Aurora, EU 2 and EU 3, each a row of Aurora's delete. */
+  const threeSlots = () => {
+    const like = (id, name, n) => {
+      const slot = { ...daemon.slot("eu"), id, name, createdAt: new Date(Date.now() + n * 60_000).toISOString() }
+      return { ...slot, unifi: { ...slot.unifi, name, interface: `pxa${n + 1}` } }
+    }
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["eu2", like("eu2", "EU 2", 1)], ["eu3", like("eu3", "EU 3", 2)]]) })
+  }
+  /** Holds `method` on `path` until the returned `release` is called. */
+  const holdRequest = async (page, path, method = "PUT") => {
+    let release
+    const released = new Promise((r) => { release = r })
+    let held = false
+    await page.route(`**/${path}`, async (r) => {
+      if (r.request().method() === method) { held = true; await released }
+      await r.continue()
+    })
+    return { release: () => release(), held: () => held }
+  }
+  const pickDirect = async (page, exit) => {
+    await exit.click()
+    await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+  }
+
+  test("17. a fixed row hands the keys past a row whose repoint is still out, to the next that takes a press, and with none to Close", async () => {
+    threeSlots()
+    const { page, close } = await open("sources/aurora", { width: 1280 })
+    try {
+      const eu = await holdRequest(page, "api/slots/eu")
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
+      const exit = (name) => usedBy.getByRole("combobox", { name: `Exit of ${name}`, exact: true })
+      await pickDirect(page, exit("EU"))
+      await until(eu.held, "EU's repoint is out")
+      await until(async () => (await exit("EU").getAttribute("aria-disabled")) === "true", "EU's Exit takes no press while it is out")
+      await pickDirect(page, exit("EU 2"))
+      await exit("EU 2").waitFor({ state: "detached" })
+      await until(async () => (await focused(page)) === "BUTTON Exit of EU 3", `the keys skip EU, still out, for EU 3: ${await focused(page)}`)
+      await pickDirect(page, exit("EU 3"))
+      await exit("EU 3").waitFor({ state: "detached" })
+      await until(async () => (await focused(page)) === "BUTTON Close", `EU alone left and still out, the keys on Close: ${await focused(page)}`)
+      assert.equal(await exit("EU").getAttribute("aria-disabled"), "true", "EU's repoint still out")
+      eu.release()
+      await exit("EU").waitFor({ state: "detached" })
+      await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Enter on Remove rule hands the keys on to Close once the rule is removed, never leaving them on the dialog's frame", async () => {
+    daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
+    daemon.set({ splitRoutes: new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, [])]]) })
+    const { page, close } = await open("rule-lists", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Delete US streaming" }).click()
+      const dialog = page.getByRole("alertdialog", { name: "Delete US streaming?" })
+      const remove = dialog.getByRole("button", { name: "Remove rule of Home" })
+      await remove.focus()
+      await page.keyboard.press("Enter")
+      await remove.waitFor({ state: "detached" })
+      await until(async () => (await focused(page)) === "BUTTON Close", `the keys on Close: ${await focused(page)}`)
+      assert.equal(await dialog.getByRole("button", { name: "Delete", exact: true }).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a slot deleted elsewhere while its repoint was out reads removed, never as moved to the Exit it was on", async () => {
+    const { page, close } = await open("sources/aurora", { width: 1280 })
+    try {
+      await page.route("**/api/slots/eu", async (r) => {
+        if (r.request().method() === "PUT") daemon.deleteSlot("eu")
+        await r.continue()
+      })
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const was = await dialog.getByRole("combobox", { name: "Exit of EU", exact: true }).innerText()
+      await pickDirect(page, dialog.getByRole("combobox", { name: "Exit of EU", exact: true }))
+      await until(() => requests("PUT", "api/slots/eu").length === 1, "the repoint is sent")
+      const moved = dialog.getByRole("region", { name: "Moved" })
+      await moved.waitFor()
+      const words = (await moved.innerText()).replace(/\s+/g, " ").trim()
+      assert.equal(words, "EU removed", `gone, not moved to ${was}: ${words}`)
+      assert.equal(await moved.getByRole("img", { name: "to" }).count(), 0, "no arrow to an Exit")
     } finally {
       await close()
     }

@@ -339,7 +339,8 @@ const UNMOVED = "[&_[cmdk-item][data-selected=true]]:bg-transparent"
  * on the line of Ping and Stability by the owner's name and, when two or more slots follow it, every slot a pin moves, and the
  * footer's Pin for under it. The row the slots are on is tagged In use, and it and the pinned server's row, tagged Pinned, take no
  * press: the band pins them. A press on any other row pins it for the length Pin
- * for has chosen, as one press of the Exit menu's switches. Until the reader moves the highlight, Enter in the search pins nothing.
+ * for has chosen, as one press of the Exit menu's switches. Until the reader moves the highlight, by the keys, a search or the pointer
+ * over a row that takes a press, Enter in the search pins nothing.
  * After a failed Test that row's Ping cell is the Test's for its minute, with its reason under the server's name. */
 function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sources, pick, clearing, result, now, align, factSide, onPick, onClear, onClose }: {
   open: boolean; owner: Owner; slots: readonly SlotView[]; splitRoutes?: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]
@@ -398,7 +399,7 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
       }}
       footer={<PinFooter hold={hold} onHold={setChosen} all={owner.exit.kind === "all"} onClose={onClose} />}>
       <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>
-      <CommandGroup className={cn(!shown && UNMOVED)} onPointerMove={() => { if (!moved) setMoved(true) }}
+      <CommandGroup className={cn(!shown && UNMOVED)} onPointerMove={(e) => { if (!moved && e.target instanceof Element && e.target.closest('[cmdk-item]:not([aria-disabled="true"])')) setMoved(true) }}
         heading={<Head title={<><span className="text-foreground">{owner.view.name}</span>{followers.length > 1 && ` · ${listed(followers)}`}</>} />}>
         {pool.map((s) => {
           const row = switchRow(s.id, { inUse: drawn, pick, clearing })

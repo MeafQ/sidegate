@@ -228,6 +228,37 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
+  test("17. the pointer over the menu's head or a row that takes no press moves no highlight, so Enter in the search still pins nothing; over a row that takes one it does", async () => {
+    owners()
+    const { page, close } = await open("")
+    try {
+      await line(page, "EU").click()
+      await head(page).waitFor()
+      const off = menu(page).locator('[cmdk-item][aria-disabled="true"]').first()
+      await off.waitFor()
+      for (const over of [off, head(page), off]) {
+        const box = await over.boundingBox()
+        /* One move each, so the pointer crosses no row between. */
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 1)
+      }
+      await painted(page)
+      assert.equal(await drawnHighlight(page), 0, "no row drawn as highlighted")
+      assert.equal(await focused(search(page)), true, "the keys in the search")
+      await page.keyboard.press("Enter")
+      await painted(page)
+      assert.equal(anyPress().length, 0, "Enter pins nothing")
+      assert.equal(await menu(page).isVisible(), true, "and leaves the menu open")
+      await row(page, "Paris").hover()
+      await until(async () => (await drawnHighlight(page)) === 1, "the pointer over Paris draws the highlight")
+      await page.keyboard.press("Enter")
+      await until(() => presses("l-par").length === 1, "Enter pins the row the pointer is on")
+      assert.equal(anyPress().length, 1, "one press")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. on a pin, a press on another row moves the pin there for the pin's own length, and the pinned row is tagged Pinned", async () => {
     owners()
     prefer("group", AURORA, "l-ams", 4)

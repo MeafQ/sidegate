@@ -645,6 +645,54 @@ describe("the board", () => {
     }
   })
 
+  test("17. Tab goes from a tile's name field to its ✓ and × with the field open, and on past them saves, the keys on the next control; a press outside saves too", async () => {
+    const { page, close } = await open("")
+    try {
+      const box = tile(page, "EU")
+      const name = box.getByLabel("Name of EU")
+      const focused = () => page.evaluate(() => { const el = document.activeElement; return `${el?.tagName} ${el?.getAttribute("aria-label") ?? ""}`.trim() })
+      await box.getByRole("button", { name: "Rename EU" }).click()
+      await name.fill("Europe")
+      await page.keyboard.press("Tab")
+      assert.equal(await focused(), "BUTTON Save name", "Tab reaches ✓")
+      assert.equal(await name.inputValue(), "Europe", "the field stays open")
+      await page.keyboard.press("Tab")
+      assert.equal(await focused(), "BUTTON Cancel", "Tab reaches ×")
+      assert.equal(await name.inputValue(), "Europe", "the field still open")
+      assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing saved yet")
+      await page.keyboard.press("Tab")
+      await tile(page, "Europe").waitFor()
+      assert.deepEqual(JSON.parse(requests("PUT", "api/slots/eu")[0].body), { kind: "rename", name: "Europe" }, "Tab past × saves")
+      assert.doesNotMatch(await focused(), /^BODY/, "the keys go on, never to the page's body")
+      const again = tile(page, "Europe")
+      await again.getByRole("button", { name: "Rename Europe" }).click()
+      await again.getByLabel("Name of Europe").fill("Europa")
+      await page.mouse.click(700, 800)
+      await tile(page, "Europa").waitFor()
+      assert.equal(requests("PUT", "api/slots/eu").length, 2, "a press outside saves")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. an Enter held through a tile's rename saves once and leaves the field closed, the keys on Rename", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").getByRole("button", { name: "Rename EU" }).click()
+      await tile(page, "EU").getByLabel("Name of EU").fill("Europe")
+      await page.keyboard.down("Enter")
+      for (const stop = Date.now() + 600; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
+      await page.keyboard.up("Enter")
+      const box = tile(page, "Europe")
+      await box.waitFor()
+      assert.equal(await box.getByRole("textbox").count(), 0, "the held Enter opens no field again")
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Rename Europe", "the keys on Rename")
+      assert.equal(requests("PUT", "api/slots/eu").length, 1, "one rename")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. renaming a slot on its tile leaves its Exit untouched", async () => {
     const { page, close } = await open("")
     try {

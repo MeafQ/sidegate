@@ -34,8 +34,8 @@ const NARROW = "@min-[36rem]/main:hidden"
 const ICON = "text-muted-foreground hover:text-foreground"
 /** A slot of a row's three actions, the same width filled or not, so Refresh, Edit and Delete line up down the table. */
 const SLOT = "size-7"
-/* On a phone a fact's press is 40px tall, and its line keeps its height. */
-const PHONE_FACT = "max-sm:-my-3 max-sm:min-h-10 max-sm:min-w-10"
+/* On a phone a fact's press is 40px tall, and its line is as tall, so no press stacked over or under it overlaps it. */
+const PHONE_FACT = "max-sm:my-0 max-sm:min-h-10 max-sm:min-w-10"
 /** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan, from a muted
  * header under it too. */
 const FAILING = "bg-amber-500/[0.11] hover:bg-amber-500/[0.16] has-aria-expanded:bg-amber-500/[0.16] dark:bg-warning/[0.10] dark:hover:bg-warning/[0.15] dark:has-aria-expanded:bg-warning/[0.15]"
@@ -102,7 +102,8 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
     ...(paused ? [{ name: "Refresh", words: "Off" }]
       : [{ name: "Next", words: `in ${spanWords(spanOf(Math.max(0, Date.parse(dueAt) - now)))}` }, { name: "Refresh", words: `every ${refreshWords(refreshEverySeconds)}` }]),
   ]
-  return <Fact lines={lines} className={cn("-my-1.5 w-fit justify-center", PHONE_FACT)}>{ago(updatedAt, now)}</Fact>
+  /* Its dots run on under the g of "ago", as under Entries' figures, rather than breaking round it and reading as no underline. */
+  return <Fact lines={lines} className={cn("-my-1.5 w-fit justify-center [text-decoration-skip-ink:none]", PHONE_FACT)}>{ago(updatedAt, now)}</Fact>
 }
 
 const splitsOf = (lists: readonly RuleListView[], view: View) =>
@@ -111,7 +112,7 @@ const splitsOf = (lists: readonly RuleListView[], view: View) =>
 function SplitLinks({ splits }: { splits: readonly View["splitRoutes"][number][] }) {
   return splits.map((sr, i) => (
     <span key={sr.id} className="inline-flex max-w-full min-w-0 items-baseline">
-      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="group/link inline-flex max-w-full min-w-0 max-sm:-my-3 max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center">
+      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="group/link inline-flex max-w-full min-w-0 max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center">
         <span className="decoration-foreground/50 group-hover/link:decoration-foreground truncate pb-0.5 underline underline-offset-2">{sr.name}</span>
       </Link>
       {i < splits.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
@@ -123,14 +124,14 @@ function SplitLinks({ splits }: { splits: readonly View["splitRoutes"][number][]
 function UsedBy({ lists, view }: { lists: readonly RuleListView[]; view: View }) {
   const splits = splitsOf(lists, view)
   if (splits.length === 0) return <Quiet>—</Quiet>
-  return <span className="flex flex-wrap items-baseline"><SplitLinks splits={splits} /></span>
+  return <span className="flex flex-wrap items-baseline max-sm:gap-y-1"><SplitLinks splits={splits} /></span>
 }
 
 /** Used by under a name on a phone, where its column is gone: nothing while no split route matches on the lists. */
 function UsedByLine({ lists, view, className }: { lists: readonly RuleListView[]; view: View; className?: string }) {
   const splits = splitsOf(lists, view)
   if (splits.length === 0) return null
-  return <Subtitle className={cn("flex-wrap", NARROW, className)}><span className="mr-1 shrink-0">Used by</span><SplitLinks splits={splits} /></Subtitle>
+  return <Subtitle className={cn("flex-wrap max-sm:gap-y-1", NARROW, className)}><span className="mr-1 shrink-0">Used by</span><SplitLinks splits={splits} /></Subtitle>
 }
 
 /** A row's three actions, each in its slot: Refresh, Edit, Delete, an empty slot where a row has none. */
@@ -300,7 +301,7 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
               <span className="truncate">{name}</span>
               <PencilIcon aria-hidden className="text-muted-foreground size-3 shrink-0 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100 @max-[36rem]/main:opacity-70" />
             </button>
-            {isNew(list, now) && <span className="bg-secondary text-secondary-foreground inline-flex h-4.5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-medium">New</span>}
+            {isNew(list, now) && <span className="bg-secondary text-secondary-foreground inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[0.625rem] font-medium">New</span>}
           </span>
           {trouble !== null ? (
             <span title={trouble.kind === "missing" ? trouble.tags.join(", ") : undefined} className="max-w-full truncate text-[11px] leading-tight">

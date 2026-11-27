@@ -32,10 +32,11 @@ export const RetryRefresh = ({ refresh: { running, go } }: { refresh: SourceRefr
 )
 
 /** A source's refresh, as its row has it. While one runs it takes no press yet keeps the keys, so an Enter on it leaves them there,
- * on its spinner, and the pointer reads nothing on it. */
+ * on its spinner, and the pointer reads nothing on it. A held Enter, or a Space pressed while it runs and let go after, asks nothing. */
 export const RefreshButton = ({ name, refresh: { running, go }, disabled = false }: { name: string; refresh: SourceRefresh; disabled?: boolean }) => (
   <Button size="icon" variant="ghost" className={cn("text-muted-foreground hover:text-foreground", running && "cursor-default hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent")} aria-label={`Refresh ${name}`} title="Refresh"
-    disabled={disabled} aria-disabled={running || undefined} aria-busy={running || undefined} onClick={() => { if (!running) go() }}>
+    disabled={disabled} aria-disabled={running || undefined} aria-busy={running || undefined} onClick={() => { if (!running) go() }}
+    onKeyDown={(e) => { if (e.key === " " ? e.repeat || running : e.key === "Enter" && (e.repeat || running)) e.preventDefault() }}>
     {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
   </Button>
 )

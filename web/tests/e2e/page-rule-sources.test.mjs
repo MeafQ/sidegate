@@ -166,6 +166,70 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
+  test("at 360 px a row's Updated or Refresh failing and its Used by links, wrapped, are 40px presses none of which overlaps another, and a tap on a wrapped link opens its own split route", async () => {
+    const BROKEN = remoteRuleList("broken", "Broken", { entries: 900 })
+    seed(COMMUNITY, BROKEN)
+    const names = ["Living room television", "Office upstairs", "Guest network wifi"]
+    daemon.set({ splitRoutes: new Map(names.map((name, i) => [`sr-${i}`, splitRouteView(`sr-${i}`, 1, { name, default: { kind: "direct" }, rules: [
+      { id: `c${i}`, list: "community", exit: { kind: "block" } }, { id: `b${i}`, list: "broken", exit: { kind: "block" } },
+    ] }, [])])) })
+    daemon.fetchedSource("broken", { failureCode: "timeout" })
+    const { page, close } = await open("rule-lists", { width: 360, height: 800, touch: true })
+    try {
+      await listRow(page, "Broken").getByRole("button", { name: "Refresh failing: Timeout" }).waitFor()
+      for (const [name, lead] of [["Community", /^1h ago|ago\b/], ["Broken", /^Refresh failing/]]) {
+        const cell = listRow(page, name).locator("td").first()
+        const presses = await cell.evaluate((td) => [...td.querySelectorAll("button, a")].flatMap((el) => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 ? [{ name: el.getAttribute("aria-label") ?? el.textContent.trim(), top: r.top, bottom: r.bottom, left: r.left, right: r.right }] : []
+        }))
+        assert.ok(presses.some((p) => lead.test(p.name)), `${name}: its fact is a press: ${JSON.stringify(presses.map((p) => p.name))}`)
+        assert.deepEqual(presses.filter((p) => p.bottom - p.top < 40).map((p) => p.name), [], `${name}: every press is 40px tall`)
+        const links = presses.filter((p) => names.includes(p.name))
+        assert.equal(links.length, 3, `${name}: Used by links each split route`)
+        assert.ok(new Set(links.map((l) => Math.round(l.top))).size > 1, `${name}: the links wrap`)
+        const overlaps = presses.flatMap((a, i) => presses.slice(i + 1).flatMap((b) => {
+          const [x, y] = [Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)]
+          return x > 0 && y > 0 ? [`${a.name} × ${b.name}: ${Math.round(y)}px`] : []
+        }))
+        assert.deepEqual(overlaps, [], `${name}: no press overlaps another`)
+      }
+      const cell = listRow(page, "Community").locator("td").first()
+      const first = cell.getByRole("link", { name: names[0] })
+      const wrapped = []
+      for (const n of names) if ((await cell.getByRole("link", { name: n }).boundingBox()).y > (await first.boundingBox()).y) wrapped.push(n)
+      const target = wrapped[0]
+      const box = await cell.getByRole("link", { name: target }).boundingBox()
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      const id = `sr-${names.indexOf(target)}`
+      await until(() => new URL(page.url()).pathname === `${BASE}split-routes/${id}`, `the tap opens ${target}: ${page.url()}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a list's New is a 20px pill as every status badge is, and Updated's dots run on under the g of ago as Entries' do", async () => {
+    seed(profile(), COMMUNITY)
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("rule-lists", { width: 1280, theme })
+      try {
+        await unfold(page, "RoscomVPN")
+        const fresh = listRow(page, "Proxy sites").getByText("New", { exact: true })
+        assert.deepEqual(await fresh.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return [Math.round(r.height), getComputedStyle(el).fontSize, parseFloat(getComputedStyle(el).borderTopLeftRadius) >= r.height / 2]
+        }), [20, "10px", true], `${theme}: New is 20px tall, 10px words, a pill`)
+        const cue = (el) => { const s = getComputedStyle(el); return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationColor, s.textDecorationSkipInk] }
+        const updated = await listRow(page, "Community").getByRole("button", { name: /ago\b/ }).last().evaluate(cue)
+        const entries = await listRow(page, "Community").getByRole("button", { name: /^1\.5k/ }).evaluate(cue)
+        assert.deepEqual(updated.slice(0, 3), entries.slice(0, 3), `${theme}: Updated is dotted as Entries is`)
+        assert.equal(updated[3], "none", `${theme}: its dots don't break round the g of ago`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("a failing source's row is amber in a scan, its words reading 5:1 on it in either theme, and a header that fails is too", async () => {
     for (const theme of ["light", "dark"]) {
       daemon.reset()
@@ -219,6 +283,40 @@ describe("Rule lists, grouped by their source", () => {
       daemon.fetchedSource("community", {})
       await until(async () => (await refresh.getAttribute("aria-busy")) === null, "it stops once the daemon has checked")
       assert.equal(await focused(), "Refresh Community", "the keys still on it")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a Space pressed on a row's Refresh while it spins and let go once it stops asks nothing, nor does an Enter held through it", async () => {
+    seed(COMMUNITY)
+    const { page, close } = await open("rule-lists", { width: 1280 })
+    try {
+      const refresh = page.getByRole("button", { name: "Refresh Community", exact: true })
+      const asked = () => requests("POST", "api/rule-sources/community/refresh").length
+      const spins = () => until(async () => (await refresh.getAttribute("aria-busy")) === "true", "it spins")
+      const stops = () => until(async () => (await refresh.getAttribute("aria-busy")) === null, "it stops once the daemon has checked")
+      await refresh.focus()
+      await page.keyboard.press("Enter")
+      await spins()
+      await until(() => asked() === 1, "the refresh is asked for")
+      await page.keyboard.down(" ")
+      daemon.fetchedSource("community", {})
+      await stops()
+      await page.keyboard.up(" ")
+      await page.waitForTimeout(200)
+      assert.equal(asked(), 1, "the Space pressed while it spun asks nothing")
+      /* Playwright sends every down of a key already down as a repeat. */
+      await page.keyboard.down("Enter")
+      await spins()
+      await until(() => asked() === 2, "a fresh Enter asks")
+      for (const stop = Date.now() + 300; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
+      daemon.fetchedSource("community", {})
+      await stops()
+      for (const stop = Date.now() + 300; Date.now() < stop;) { await page.keyboard.down("Enter"); await page.waitForTimeout(30) }
+      await page.keyboard.up("Enter")
+      await page.waitForTimeout(200)
+      assert.equal(asked(), 2, "the Enter held on through it asks nothing more")
     } finally {
       await close()
     }

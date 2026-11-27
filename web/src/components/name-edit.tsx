@@ -32,7 +32,7 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
   return (
     <h2 className="min-w-0 text-sm font-semibold">
       <button ref={button} type="button" aria-label={`Rename ${name}`} aria-disabled={pending || waits || undefined} aria-busy={pending || undefined}
-        className="focus-visible:ring-ring rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 aria-disabled:cursor-default" onClick={() => { if (!pending && !waits) onRename() }}>
+        className="focus-visible:ring-ring rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 aria-disabled:cursor-default" onClick={() => { if (!pending && !waits) onRename() }} onKeyDown={heldEnter}>
         <span ref={text} />
         {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />
           : <PencilIcon ref={pencil} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />}
@@ -41,11 +41,15 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
   )
 }
 
+/** A pencil's Enter held through the save it opened: its repeats land on the pencil once the field gives the keys back, and open
+ * the field again unless they go no further. */
+const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
+
 /** What a name field says of an empty name where nothing stands in for one. */
 export const NAME_REQUIRED = "A name is required."
 
 /** The ✓ and × beside a name's field, or the × alone without `onSave`. A press on either keeps the focus in the field, so its blur
- * doesn't finish first. A ✓ that can't save, its name refused, is disabled while the field stays open. On a phone each is 40px to a
+ * doesn't finish first, and Tab goes from the field to them and on: the naming is over once the keys leave the field and both. A ✓ that can't save, its name refused, is disabled while the field stays open. On a phone each is 40px to a
  * finger and takes only the field's 24px of the line, so the line keeps its height. */
 export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean; onSave?: () => void; onCancel: () => void }) {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault()
@@ -142,7 +146,7 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
       <>
         <h2 className="truncate text-sm font-semibold">{shown}</h2>
         <Button ref={pencil} size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground -my-1 shrink-0 max-sm:-my-2 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
-          aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }}>
+          aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }} onKeyDown={heldEnter}>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>
       </>
@@ -150,10 +154,10 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   }
   return (
     <span className="flex min-w-0 flex-col gap-1 max-sm:flex-1">
-      <span className="flex min-w-0 items-center gap-1">
+      <span className="flex min-w-0 items-center gap-1" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}>
         <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold max-sm:w-auto max-sm:min-w-[8rem] max-sm:flex-1" value={naming.text} placeholder={placeholder}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
-          onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }} onBlur={() => finish(true)}
+          onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }}
           onKeyDown={(e) => {
             /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
             if (e.key === "Enter") { e.preventDefault(); finish(true, true) }

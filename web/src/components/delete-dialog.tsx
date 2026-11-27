@@ -102,18 +102,20 @@ function blockersOf(doomed: Doomed, view: View): Blocking[] {
 /** A blocker's row's key, which outlives the view that drew it. */
 const keyOf = (b: Blocking) => b.kind === "split" ? `split:${b.splitRoute.id}/${b.rule?.id ?? ""}` : `${b.kind}:${b.slot.id}`
 
-/** A blocker the reader fixed, as the view has it now: its name, and the Exit its traffic goes to now, or null for a rule removed. */
+/** A blocker the reader fixed, as the view has it now: its name, and the Exit its traffic goes to now, or null for a rule removed,
+ * or a slot or split route gone from the view, deleted elsewhere, whose old Exit it no longer goes to. */
 function movedOf(b: Blocking, view: View, servers: Map<ServerView["id"], ServerView>): { name: string; to: string | null } {
   const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.splitRoutes)
   if (b.kind !== "split") {
-    const slot = view.slots.find((s) => s.id === b.slot.id) ?? b.slot
-    return { name: slot.name, to: words(slot.exit) }
+    const slot = view.slots.find((s) => s.id === b.slot.id)
+    return { name: slot?.name ?? b.slot.name, to: slot ? words(slot.exit) : null }
   }
-  const splitRoute = view.splitRoutes.find((s) => s.id === b.splitRoute.id) ?? b.splitRoute
-  if (b.rule === null) return { name: `${splitRoute.name} (Everything else)`, to: words(splitRoute.default) }
+  const splitRoute = view.splitRoutes.find((s) => s.id === b.splitRoute.id)
+  const routeName = splitRoute?.name ?? b.splitRoute.name
+  if (b.rule === null) return { name: `${routeName} (Everything else)`, to: splitRoute ? words(splitRoute.default) : null }
   const ruleId = b.rule.id
-  const rule = splitRoute.rules.find((r) => r.id === ruleId)
-  return { name: `${splitRoute.name} (${listName(b.rule.list, view.ruleLists)})`, to: rule ? words(rule.exit) : null }
+  const rule = splitRoute?.rules.find((r) => r.id === ruleId)
+  return { name: `${routeName} (${listName(b.rule.list, view.ruleLists)})`, to: rule ? words(rule.exit) : null }
 }
 
 /** A route the reader moved off the doomed item: a tick, its name, and where its traffic goes now, or that its rule is removed. */
@@ -306,12 +308,13 @@ function giveFocusBack(opener: HTMLElement | null) {
   heading.focus({ preventScroll: true })
 }
 
-/** The first control of the rows still to fix: a Choose new exit, a Keep, a Remove rule. */
-const FIRST_FIX = ":is([role=combobox], button):not(:disabled)"
+/** The first control of the rows still to fix that takes a press: a Choose new exit, a Keep, a Remove rule, none whose write is out. */
+const FIRST_FIX = ':is([role=combobox], button):not(:disabled, [aria-disabled="true"])'
 
 /** Where the keys go once a row they were in is gone, its fix saved: to the next row's control, so the reader fixes on down the
  * list, or with none left to Close, so a key's press never deletes by itself: Delete is one Tab on. The keys go only from nothing,
- * so a row that goes while the reader is elsewhere moves nothing. */
+ * the page or the dialog's own frame, where its focus trap leaves them once a pressed control is disabled, so a row that goes while
+ * the reader is elsewhere moves nothing. */
 function useNextFix(keys: readonly string[]) {
   const rows = useRef<HTMLUListElement>(null)
   const close = useRef<HTMLButtonElement>(null)
@@ -319,7 +322,8 @@ function useNextFix(keys: readonly string[]) {
   useLayoutEffect(() => {
     const gone = was.current.some((key) => !keys.includes(key))
     was.current = keys
-    if (!gone || (document.activeElement !== document.body && document.activeElement !== null)) return
+    const at = document.activeElement
+    if (!gone || (at !== null && at !== document.body && at.getAttribute("role") !== "alertdialog")) return
     const next = rows.current?.querySelector<HTMLElement>(`li ${FIRST_FIX}`) ?? close.current
     next?.focus()
   })
