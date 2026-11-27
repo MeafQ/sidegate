@@ -120,6 +120,41 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
+  test("a row's Refresh, Edit and Delete are 28px, its Used by links keep their underline, Add list and Create split route are quiet, and on a phone every press is 40px", async () => {
+    seed(US, bundle(), profile(), COMMUNITY)
+    seedSplit([ruleView("r1", "us", { kind: "block" }), ruleView("r2", "streaming", { kind: "direct" }), ruleView("r3", "p-block", { kind: "block" }), ruleView("r4", "community", { kind: "block" })])
+    daemon.fetchedSource("community", { failureCode: "timeout" })
+    const { page, close } = await open("rule-lists", { width: 1280 })
+    try {
+      await listRow(page, "Community").getByRole("button", { name: "Refresh failing: Timeout" }).waitFor()
+      await unfold(page, "geosite.dat", "RoscomVPN")
+      const size = (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
+      for (const name of ["Refresh Community", "Edit Community", "Delete Community", "Refresh geosite.dat", "Edit Streaming", "Delete Streaming", "Edit Block sites"]) {
+        assert.deepEqual(await size(page.getByRole("button", { name, exact: true })), [28, 28], `${name} is 28px`)
+      }
+      for (const name of ["Add list", "Create split route"]) assert.equal(await lists(page).getByRole("button", { name }).getAttribute("data-variant"), "ghost", `${name} gives the row's name the lead`)
+      /* The cut that keeps a long name to its cell hides what is past its box, so the underline has room inside it. */
+      const underline = (link) => link.locator("span").evaluate((el) => { const s = getComputedStyle(el); return [s.overflow, s.textDecorationLine, s.textUnderlineOffset, s.paddingBottom] })
+      const used = lists(page).getByRole("link", { name: "Home" })
+      assert.deepEqual(await underline(used.first()), ["hidden", "underline", "2px", "2px"], "an underline its cut leaves whole")
+      await page.setViewportSize({ width: 360, height: 900 })
+      await page.getByRole("button", { name: "More for Community" }).waitFor()
+      const presses = await lists(page).locator("tbody").evaluate((body) => [...body.querySelectorAll("button, a")].flatMap((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width > 0 ? [[el.getAttribute("aria-label") ?? el.textContent.trim(), Math.round(r.width), Math.round(r.height)]] : []
+      }))
+      assert.ok(presses.some(([name]) => name === "Home"), "Used by is under a name on a phone")
+      assert.deepEqual(presses.filter(([, w, h]) => w < 40 || h < 40), [], "every press is 40px on a phone")
+      await page.getByRole("button", { name: "More for Community" }).click()
+      await page.getByRole("menuitem", { name: "Edit" }).click()
+      /* Its height as laid out, the dialog's opening zoom aside. */
+      const tall = await dialog(page, "Edit rule list").getByRole("button", { name: /^Format & limits/ }).evaluate((el) => el.offsetHeight)
+      assert.ok(tall >= 40, `Format & limits is ${tall}px on a phone`)
+    } finally {
+      await close()
+    }
+  })
+
   test("a .dat URL is a bundle: Next picks its tags in a second step, the list named of them, and Add list makes the source and its first list", async () => {
     const { page, close } = await open("rule-lists")
     try {

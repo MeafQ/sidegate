@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { Blocker } from "react-router"
 import { InfoIcon, RotateCcwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
@@ -206,16 +206,55 @@ export const CompleteRule = ({ at, verb, onPress }: { at: number; verb: string; 
   </button>
 )
 
-/** Asks before a blocked leave drops the draft. Discard drops it and goes on; `keep` closes the ask and stays, focus going back to
- * what `back` finds in the editor. */
+/** A control of the editor's form a leave called off goes back to: the name's field, a picker, a rule's own button, Add rule. */
+const FIELD = "input, textarea, [role=combobox], [data-part], [data-add-rule]"
+const usable = (el: HTMLElement | null | undefined): el is HTMLElement => el != null && el.isConnected && !el.matches(":disabled, [aria-disabled=true]")
+const firstPicker = () => [...document.querySelectorAll<HTMLElement>("[data-slot=main] [role=combobox]")].find(usable)
+
+/** Once a leave has gone, the page it went to has its heading take the focus that went with the editor, so it never drops to the
+ * body. A page that focuses something of its own keeps it. */
+function focusLanding(from: string) {
+  let frames = 120
+  const look = () => {
+    if (--frames < 0) return
+    const at = document.activeElement
+    if (window.location.href === from || at?.closest("[role=alertdialog]")) return void requestAnimationFrame(look)
+    if (at !== null && at !== document.body && at.isConnected) return
+    const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+    if (!heading) return
+    if (!heading.hasAttribute("tabindex")) {
+      heading.tabIndex = -1
+      heading.addEventListener("blur", () => heading.removeAttribute("tabindex"), { once: true })
+    }
+    heading.focus({ preventScroll: true })
+  }
+  requestAnimationFrame(look)
+}
+
+/** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; `keep` closes
+ * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds. */
 export function LeaveDialog({ open, blocker, title, keep, back, onDiscard }: { open: boolean; blocker: Blocker; title: string; keep: string; back: () => HTMLElement | null; onDiscard: () => void }) {
+  const last = useRef<HTMLElement | null>(null)
+  const leaving = useRef(false)
+  useEffect(() => {
+    const heard = (e: FocusEvent) => {
+      const el = e.target
+      if (el instanceof HTMLElement && el.matches(FIELD) && el.closest("[data-slot=main]") && !el.closest("[role=dialog], [role=alertdialog]")) last.current = el
+    }
+    document.addEventListener("focusin", heard)
+    return () => document.removeEventListener("focusin", heard)
+  }, [])
   const leave = () => {
     onDiscard()
-    if (blocker.state === "blocked") blocker.proceed()
+    if (blocker.state !== "blocked") return
+    leaving.current = true
+    focusLanding(window.location.href)
+    blocker.proceed()
   }
   const backToEditor = (e: Event) => {
-    const to = back()
-    if (!to?.isConnected) return
+    if (leaving.current) return void e.preventDefault()
+    const to = [last.current, firstPicker(), back()].find(usable)
+    if (!to) return
     e.preventDefault()
     to.focus()
   }

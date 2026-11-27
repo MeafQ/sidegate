@@ -33,7 +33,7 @@ export const RetryRefresh = ({ refresh: { running, go } }: { refresh: SourceRefr
 
 /** A source's refresh, as its row has it. */
 export const RefreshButton = ({ name, refresh: { running, go }, disabled = false }: { name: string; refresh: SourceRefresh; disabled?: boolean }) => (
-  <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" aria-label={`Refresh ${name}`} title="Refresh" disabled={running || disabled} aria-busy={running || undefined} onClick={go}>
+  <Button size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground" aria-label={`Refresh ${name}`} title="Refresh" disabled={running || disabled} aria-busy={running || undefined} onClick={go}>
     {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
   </Button>
 )
@@ -45,11 +45,11 @@ export function whyFailed({ fetch: { failureCode, missingTags } }: RuleSourceVie
 }
 
 /** A failing refresh, amber, whose card holds why and Retry. */
-export function RefreshTrouble({ refresh, inline = false }: { refresh: SourceRefresh; inline?: boolean }) {
+export function RefreshTrouble({ refresh, inline = false, className }: { refresh: SourceRefresh; inline?: boolean; className?: string }) {
   const why = whyFailed(refresh.source)
   return (
     <ActionCard label={`${REFRESH_FAILING}: ${why}`} lines={[{ words: why }]}
-      className={cn("text-warning inline-flex items-center gap-1 underline-offset-4 hover:underline", inline && "relative min-h-0 shrink-0 text-[11px] leading-tight after:absolute after:-inset-x-1 after:-inset-y-2")}
+      className={cn("text-warning inline-flex items-center gap-1 underline-offset-4 hover:underline", inline && "relative min-h-0 shrink-0 text-[11px] leading-tight after:absolute after:-inset-x-1 after:-inset-y-2", className)}
       action={<RetryRefresh refresh={refresh} />}>
       <span>{REFRESH_FAILING}</span>
       <InfoIcon className="size-3 shrink-0 opacity-75" aria-hidden />

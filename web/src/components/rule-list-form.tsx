@@ -31,7 +31,7 @@ export const Limits = () => (
     { name: "Formats", words: "Plain, Clash/Mihomo YAML or .mrs, Surge, AdGuard, hosts, sing-box JSON or .srs" },
     { name: "Bundles", words: `geosite.dat, geoip.dat: lists of up to ${MAX_SELECTED_TAGS} tags each, one download for them all` },
     { name: "Profiles", words: "Happ or INCY routing profile JSON: a list of each of its buckets, refreshed together" },
-  ]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1">
+  ]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1 max-sm:min-h-10">
     <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
     <span>Format &amp; limits</span>
   </Fact>

@@ -248,6 +248,8 @@ const SEGMENT_TONES = {
   bad: "text-destructive border-destructive/35 bg-destructive/10 hover:bg-destructive/15 hover:text-destructive",
   warn: "text-warning border-warning/35 bg-warning/10 hover:bg-warning/15 hover:text-warning",
   quiet: "text-muted-foreground hover:text-foreground",
+  /* A failing refresh, said in amber under the picker already: Edit keeps its pencil, edged in amber. */
+  edge: "text-muted-foreground hover:text-foreground border-warning/50",
 } as const
 
 /** What a rule's list's trouble says under its picker, so its mark on Edit is never a guess. */
@@ -264,12 +266,12 @@ function RuleTrouble({ trouble }: { trouble: ListTrouble }) {
 }
 
 /** The rule list's end of its picker: Edit, opened over the split route, which takes the list's trouble when it has one, or says its
- * update is still to reach the core. */
+ * update is still to reach the core. A failing refresh keeps the pencil, as the line under the picker says it. */
 function EditSegment({ list, trouble, pending, disabled, onEdit }: { list: RuleListView; trouble: ListTrouble | null; pending: boolean; disabled: boolean; onEdit: (id: RuleListId) => void }) {
   const [tone, icon, title] = trouble?.kind === "removed" ? ["bad", AlertCircleIcon, "Removed upstream · Review list"] as const
     : trouble?.kind === "empty" ? ["bad", AlertCircleIcon, "No entries · Edit list"] as const
     : trouble?.kind === "missing" ? [trouble.tone === "bad" ? "bad" : "warn", trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon, `${trouble.words} · Edit tags`] as const
-    : trouble?.kind === "failing" ? ["warn", AlertTriangleIcon, "Refresh failing · Review list"] as const
+    : trouble?.kind === "failing" ? ["edge", PencilIcon, "Refresh failing · Review list"] as const
     : pending ? ["quiet", ClockIcon, "Update pending · Edit list"] as const
     : ["quiet", PencilIcon, `Edit ${list.name}`] as const
   const Icon = icon

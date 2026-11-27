@@ -364,6 +364,8 @@ describe("split routes", () => {
       await discards(page).getByRole("button", { name: "Keep editing" }).click()
       await discards(page).waitFor({ state: "detached" })
       assert.equal(new URL(page.url()).pathname, `${BASE}split-routes/sr-tv`)
+      const exit = ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" })
+      await until(() => exit.evaluate((el) => el === document.activeElement), "Keep editing goes back to the Exit last picked, not Save")
       await main(page).getByRole("button", { name: "Discard", exact: true }).click()
       await save(page).waitFor({ state: "detached" })
       assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).innerText(), "Block")
@@ -372,6 +374,47 @@ describe("split routes", () => {
       await discards(page).getByRole("button", { name: "Discard", exact: true }).click()
       await board(page).waitFor()
       assert.equal(srPuts().length, 0)
+      const heading = page.getByRole("heading", { name: "Dashboard", level: 1 })
+      await until(() => heading.evaluate((el) => el === document.activeElement), "the page left for has its heading focused, not the body")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a new split route's leave called off goes back to the control last in, never Create, and Discard focuses the page it goes to", async () => {
+    seedSplit()
+    const { page, close } = await open("rule-lists")
+    try {
+      await lists(page).waitFor()
+      await page.goto(`${daemon.url}split-route/new`)
+      await pickList(page, 1, "US streaming")
+      await pickExit(page, 1, "Block")
+      assert.equal(await createBtn(page).isEnabled(), true)
+      const asks = page.getByRole("alertdialog", { name: "Discard New split route?" })
+      await nav(page).getByRole("link", { name: /^Rule lists/ }).click()
+      await asks.getByRole("button", { name: "Cancel" }).click()
+      await asks.waitFor({ state: "detached" })
+      const exit = ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" })
+      await until(() => exit.evaluate((el) => el === document.activeElement), "Cancel goes back to the Exit last picked")
+      await nav(page).getByRole("link", { name: /^Rule lists/ }).click()
+      await asks.getByRole("button", { name: "Discard", exact: true }).click()
+      const heading = page.getByRole("heading", { name: "Rule lists", level: 1 })
+      await until(() => heading.evaluate((el) => el === document.activeElement), "Rule lists has its heading focused, not the body")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rule whose list's refresh is failing keeps the pencil on its Edit, edged in amber, the line under its picker saying why", async () => {
+    seedSplit([ruleView("r1", "community", { kind: "block" })])
+    daemon.fetchedSource("community", { failureCode: "timeout" })
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      const edit = ruleAt(page, 1).getByRole("button", { name: "Edit Community" })
+      await until(async () => (await edit.getAttribute("title")) === "Refresh failing · Review list", "Edit takes the failing refresh")
+      assert.match(await edit.locator("svg").getAttribute("class"), /lucide-pencil/)
+      assert.match(await edit.getAttribute("class"), /border-warning\/50/)
+      await ruleAt(page, 1).getByText("List refresh failing", { exact: true }).waitFor()
     } finally {
       await close()
     }

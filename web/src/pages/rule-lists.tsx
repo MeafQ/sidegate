@@ -33,7 +33,9 @@ const WIDE = "@max-[36rem]/main:hidden"
 const NARROW = "@min-[36rem]/main:hidden"
 const ICON = "text-muted-foreground hover:text-foreground"
 /** A slot of a row's three actions, the same width filled or not, so Refresh, Edit and Delete line up down the table. */
-const SLOT = "size-6"
+const SLOT = "size-7"
+/* On a phone a fact's press is 40px tall, and its line keeps its height. */
+const PHONE_FACT = "max-sm:-my-3 max-sm:min-h-10 max-sm:min-w-10"
 
 /** A source's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
 function Address({ source }: { source: RuleSourceView }) {
@@ -58,7 +60,7 @@ function Entries({ counts, source }: { counts: Counts; source: RuleSourceView | 
     ...(skipped > 0 ? [{ name: "Skipped", words: `${skipped.toLocaleString("en-US")} (unsupported syntax or comments)` }] : []),
   ]
   return (
-    <Fact lines={lines} className="-my-1.5 ml-auto w-fit flex-col items-end justify-center tabular-nums sm:flex-row sm:items-center sm:gap-1">
+    <Fact lines={lines} className="-my-1.5 ml-auto w-fit flex-col items-end justify-center tabular-nums max-sm:min-h-10 max-sm:min-w-10 sm:flex-row sm:items-center sm:gap-1">
       <span>{compact(entries)}</span>
       {skipped > entries && (
         <span className={cn("inline-flex items-center gap-0.5 whitespace-pre", WIDE)}>
@@ -87,7 +89,7 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
   if (sourceFailing(source) || updatedAt === null) {
     return (
       <span className="flex min-w-0 flex-col items-start">
-        <RefreshTrouble refresh={refresh} />
+        <RefreshTrouble refresh={refresh} className={PHONE_FACT} />
         {updatedAt !== null && <Quiet className="max-w-full truncate text-[11px] leading-tight">cached {ago(updatedAt, now)}</Quiet>}
       </span>
     )
@@ -97,7 +99,7 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
     ...(paused ? [{ name: "Refresh", words: "Off" }]
       : [{ name: "Next", words: `in ${spanWords(spanOf(Math.max(0, Date.parse(dueAt) - now)))}` }, { name: "Refresh", words: `every ${refreshWords(refreshEverySeconds)}` }]),
   ]
-  return <Fact lines={lines} className="-my-1.5 w-fit justify-center">{ago(updatedAt, now)}</Fact>
+  return <Fact lines={lines} className={cn("-my-1.5 w-fit justify-center", PHONE_FACT)}>{ago(updatedAt, now)}</Fact>
 }
 
 const splitsOf = (lists: readonly RuleListView[], view: View) =>
@@ -106,7 +108,9 @@ const splitsOf = (lists: readonly RuleListView[], view: View) =>
 function SplitLinks({ splits }: { splits: readonly View["splitRoutes"][number][] }) {
   return splits.map((sr, i) => (
     <span key={sr.id} className="inline-flex max-w-full min-w-0 items-baseline">
-      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="decoration-muted-foreground/50 hover:decoration-foreground max-w-full truncate underline underline-offset-4">{sr.name}</Link>
+      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="group/link inline-flex max-w-full min-w-0 max-sm:-my-3 max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center">
+        <span className="decoration-foreground/50 group-hover/link:decoration-foreground truncate pb-0.5 underline underline-offset-2">{sr.name}</span>
+      </Link>
       {i < splits.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
     </span>
   ))
@@ -129,10 +133,10 @@ function UsedByLine({ lists, view, className }: { lists: readonly RuleListView[]
 /** A row's three actions, each in its slot: Refresh, Edit, Delete, an empty slot where a row has none. */
 function ActionSlots({ name, refresh, onEdit, onDelete }: { name: string; refresh: SourceRefresh | null; onEdit: () => void; onDelete: (() => void) | null }) {
   return (
-    <span className="ml-auto grid w-fit grid-cols-[repeat(3,1.5rem)] items-center gap-1">
+    <span className="ml-auto grid w-fit grid-cols-[repeat(3,1.75rem)] items-center gap-1">
       {refresh ? <RefreshButton name={name} refresh={refresh} disabled={refresh.source.fetch.updatedAt === null && !sourceFailing(refresh.source)} /> : <span className={SLOT} />}
-      <Button size="icon-xs" variant="ghost" className={ICON} aria-label={`Edit ${name}`} title="Edit" onClick={onEdit}><PencilIcon className="size-3.5" /></Button>
-      {onDelete ? <Button size="icon-xs" variant="ghost" className={ICON} aria-label={`Delete ${name}`} title="Delete" onClick={onDelete}><Trash2Icon className="size-3.5" /></Button> : <span className={SLOT} />}
+      <Button size="icon" variant="ghost" className={ICON} aria-label={`Edit ${name}`} title="Edit" onClick={onEdit}><PencilIcon className="size-3.5" /></Button>
+      {onDelete ? <Button size="icon" variant="ghost" className={ICON} aria-label={`Delete ${name}`} title="Delete" onClick={onDelete}><Trash2Icon className="size-3.5" /></Button> : <span className={SLOT} />}
     </span>
   )
 }
@@ -208,7 +212,7 @@ const summed = (lists: readonly RuleListView[]): Counts =>
   ({ domainCount: lists.reduce((n, l) => n + l.domainCount, 0), ipCount: lists.reduce((n, l) => n + l.ipCount, 0), skipped: lists.reduce((n, l) => n + l.skipped, 0) })
 
 /* Add list and Create split route say their words where the row has room, and are their icon alone where it hasn't. */
-const LEAD = "h-7 @max-[60rem]/main:w-7 @max-[60rem]/main:px-0"
+const LEAD = "text-muted-foreground hover:text-foreground font-normal @max-[60rem]/main:w-7 @max-[60rem]/main:px-0"
 const LEAD_WORDS = "@max-[60rem]/main:sr-only"
 const NO_SPLIT = "No list of this profile has entries to match yet"
 
@@ -226,8 +230,8 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   const remove = () => opener.deleteSource(source.id)
   const canSplit = kind === "profile" && profileLists(source, lists).length > 0
   const lead = kind === "bundle"
-    ? <Button size="sm" variant="outline" className={LEAD} title="Add list" onClick={() => opener.addTo(source)}><ListPlusIcon aria-hidden /><span className={LEAD_WORDS}>Add list</span></Button>
-    : <Button size="sm" variant="outline" className={LEAD} title={canSplit ? "Create split route" : NO_SPLIT} disabled={!canSplit} onClick={() => opener.split(source.id)}><SplitIcon aria-hidden /><span className={LEAD_WORDS}>Create split route</span></Button>
+    ? <Button variant="ghost" className={LEAD} title="Add list" onClick={() => opener.addTo(source)}><ListPlusIcon aria-hidden /><span className={LEAD_WORDS}>Add list</span></Button>
+    : <Button variant="ghost" className={LEAD} title={canSplit ? "Create split route" : NO_SPLIT} disabled={!canSplit} onClick={() => opener.split(source.id)}><SplitIcon aria-hidden /><span className={LEAD_WORDS}>Create split route</span></Button>
   const leadItem = kind === "bundle"
     ? <DropdownMenuItem onSelect={() => opener.addTo(source)}><ListPlusIcon />Add list</DropdownMenuItem>
     : <DropdownMenuItem disabled={!canSplit} onSelect={() => opener.split(source.id)}><SplitIcon />Create split route</DropdownMenuItem>
@@ -239,7 +243,7 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
         <span className="flex min-w-0 items-center gap-2">
           <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
             <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
-              className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent">
+              className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent max-sm:-my-1.5 max-sm:min-h-10">
               <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
               <span className="truncate font-semibold" title={source.name}>{source.name}</span>
               {trouble !== null ? (
@@ -278,7 +282,7 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
       <TableCell className="max-w-0 py-2 pl-8">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="flex max-w-full min-w-0 items-center gap-1.5">
-            <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-9 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 sm:min-h-7"
+            <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-10 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 sm:min-h-7"
               title={list.name} onClick={edit}>
               <span className="truncate">{name}</span>
               <PencilIcon aria-hidden className="text-muted-foreground size-3 shrink-0 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100 @max-[36rem]/main:opacity-70" />
@@ -313,7 +317,7 @@ function ListTable({ line, children }: { line?: ReactNode; children?: ReactNode 
             <TableHead className="w-36 pr-4 pl-3 text-right @max-[36rem]/main:w-24">Entries</TableHead>
             <TableHead className={cn("w-44", WIDE)}>Updated</TableHead>
             <TableHead className={cn("w-44", WIDE)}>Used by</TableHead>
-            <TableHead className={cn("w-26", WIDE)}><span className="sr-only">Actions</span></TableHead>
+            <TableHead className={cn("w-28", WIDE)}><span className="sr-only">Actions</span></TableHead>
             <TableHead className={cn("w-12", NARROW)}><span className="sr-only">Actions</span></TableHead>
           </TableRow>
         </TableHeader>
