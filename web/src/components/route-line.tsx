@@ -141,7 +141,7 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
 }
 
 /** The segment beside a rule's Exit, one width on every rule so the Exits end at one edge: a phone's, then a wider screen's. */
-const SEGMENT = "h-9 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:h-7 sm:w-[7.75rem]"
+const SEGMENT = "h-10 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:h-7 sm:w-[7.75rem]"
 /** A read-only segment: muted ground and no hover, apart from the controls beside it. */
 const READ_ONLY = "bg-muted/50 dark:bg-muted/30"
 const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>

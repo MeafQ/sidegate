@@ -637,7 +637,7 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">
-          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current min-w-0 truncate rounded-sm font-medium underline underline-offset-2 transition-colors max-sm:min-h-10"
+          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current min-w-0 truncate rounded-sm font-medium underline underline-offset-2 transition-colors max-sm:min-h-10 max-sm:min-w-10"
             onClick={() => showTile(slot.id)}>{slot.name}</button>
           {i < failed.length - 1 && <span aria-hidden>,</span>}
         </span>

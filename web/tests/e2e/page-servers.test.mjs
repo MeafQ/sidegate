@@ -703,6 +703,23 @@ describe("the Servers table", () => {
     }
   })
 
+  test("17. at 1280 px a short name's button hugs its words, with no overhang past them, and its row keeps its height", async () => {
+    daemon.set({ catalogue: [server("l-ber", "Berlin", "DE", 12), ...daemon.catalogue()] })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await rowOf(page, "Berlin").waitFor()
+      const [button, words, tr] = await rowOf(page, "Berlin").evaluate((tr) => {
+        const b = tr.querySelector("[data-slot=server-name]")
+        return [b, b.querySelector("span"), tr].map((el) => el.getBoundingClientRect().toJSON())
+      })
+      assert.ok(button.width < 64, `Berlin's button is ${button.width}px wide`)
+      assert.ok(button.width - words.width <= 8.5, `its ${button.width}px hugs its ${words.width}px of words`)
+      assert.ok(tr.height <= 41, `the row is ${tr.height}px tall`)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. at 360 px the row a group is on is marked and tinted, though it isn't the first row and In use is hidden", async () => {
     const { page, close } = await open("groups/all-aurora", { width: 360 })
     try {

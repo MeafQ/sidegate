@@ -188,11 +188,12 @@ function BoxMark({ ticked }: { ticked: boolean }) {
 
 /** The box: a server's tick in the group, saved at once. It says nothing of membership, which the rows' dimming does. A busy box
  * takes no click, and after a second stands at half strength, so nothing unconfirmed looks stored. Its tap area is 28px, past the
- * box's own 16px. */
+ * box's own 16px, and on a phone the button itself is 40px, the box at its centre, standing into the cell's padding as the name does,
+ * so a row is 41px and no press reaches the next. */
 function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: ServerView; box: RowBox; tick: (s: ServerView) => void }) {
   return (
     <button type="button" role="checkbox" aria-checked={ticked} aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined} aria-label={`Select ${server.label}`} data-control={control} onClick={() => tick(server)}
-      className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50", waits === "slow" && "opacity-50")}>
+      className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:-my-2 max-sm:size-10 max-sm:items-center max-sm:justify-center max-sm:rounded-md max-sm:after:inset-0", waits === "slow" && "opacity-50")}>
       <BoxMark ticked={ticked} />
     </button>
   )
@@ -254,7 +255,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className="focus-visible:ring-ring decoration-muted-foreground/40 group-hover/row:text-foreground group-hover/row:decoration-foreground/80 hover:bg-accent hover:text-foreground hover:decoration-foreground -mx-1 min-w-16 rounded-sm px-1 text-left underline underline-offset-2 transition-colors outline-none focus-visible:ring-2">
+          className="focus-visible:ring-ring decoration-muted-foreground/40 group-hover/row:text-foreground group-hover/row:decoration-foreground/80 hover:bg-accent hover:text-foreground hover:decoration-foreground -mx-1 inline-flex max-w-full min-w-0 items-center rounded-sm px-1 text-left max-sm:-my-2 max-sm:min-h-10 max-sm:min-w-10 underline underline-offset-2 transition-colors outline-none focus-visible:ring-2">
           <span className="block truncate pb-0.5"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
@@ -290,8 +291,9 @@ const COMPACT = "w-7 sm:w-9"
 export const COLUMNS: Column[] = [
   /* A compact header's icon fills its 28px cell on a phone; from 640px its button, the icon and the chevron every filter header
    * has, fills a 36px one. */
-  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: COMPACT, head: "px-0",
-    cell: "overflow-visible pl-2 pr-1", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
+  /* The box's 40px button fills its cell on a phone. */
+  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: "w-10 sm:w-9", head: "px-0",
+    cell: "overflow-visible max-sm:px-0 sm:pl-2 sm:pr-1", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
   { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: COMPACT, head: "px-0", cell: "pl-2 pr-1",
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
@@ -310,7 +312,7 @@ export const COLUMNS: Column[] = [
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
   { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
     render: (_, r) => <InUseCell carries={r.uses} /> },
-  { key: "test", label: "Test", hide: "@max-[29.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "test", label: "Test", hide: "@max-[30.125rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]
 export const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
 

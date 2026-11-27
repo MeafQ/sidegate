@@ -249,6 +249,34 @@ describe("a group's page", () => {
     }
   })
 
+  test("17. at 360 px a group's box is a 40px button, the name 40px tall beside it, clear of the dot, and nothing scrolls sideways", async () => {
+    const { page, close } = await open("groups/all-aurora", { width: 360 })
+    try {
+      await row(page, "Amsterdam").waitFor()
+      for (const name of ["Frankfurt", "Amsterdam", "Paris"]) {
+        const [box, mark, dot, label, stability] = await row(page, name).evaluate((tr) => [
+          "[role=checkbox]", "[role=checkbox] > span", "td[data-col=status] [role=img]", "[data-slot=server-name]", "td[data-col=stability] [aria-label]",
+        ].map((q) => tr.querySelector(q)?.getBoundingClientRect().toJSON() ?? null))
+        assert.deepEqual([box.width, box.height], [40, 40], `${name}: the box's button`)
+        assert.deepEqual([mark.width, mark.height], [16, 16], `${name}: the box itself`)
+        assert.ok(Math.abs(mark.x + 8 - (box.x + 20)) < 0.5 && Math.abs(mark.y + 8 - (box.y + 20)) < 0.5, `${name}: the box at its button's centre`)
+        assert.ok(box.right <= dot.left, `${name}: the box ends at ${box.right}, the dot starts at ${dot.left}`)
+        assert.ok(box.right <= label.left, `${name}: clear of the name`)
+        assert.ok(label.height >= 40 && label.width >= 40, `${name}: the name is ${label.width}×${label.height}`)
+        assert.ok(stability.height >= 40, `${name}: Stability is ${stability.height}px tall`)
+      }
+      const [rows, names] = await page.locator("tbody").evaluate((tb) => [[...tb.rows].map((tr) => tr.getBoundingClientRect().height), [...tb.querySelectorAll("[data-slot=server-name]")].map((b) => b.getBoundingClientRect().toJSON())])
+      assert.ok(rows.every((h) => h <= 41), `the rows stay ${rows}px tall`)
+      assert.ok(names.every((b, i) => i === 0 || b.top >= names[i - 1].bottom), "no name's press reaches the next row's")
+      const hit = await row(page, "Paris").getByRole("checkbox").evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.right - 1, r.top + r.height / 2)?.closest("[role=checkbox]") === el })
+      assert.ok(hit, "the box's right edge takes its own press")
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "the page scrolls no sideways")
+      assert.ok(await page.locator("table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), "nor the table")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. one chip shows whole after Filter on All servers and a group's tab at 360, 768 and 1280 px, with nothing scrolled, what ends the line in reach and Name as wide", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers")

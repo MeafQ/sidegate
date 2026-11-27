@@ -445,6 +445,25 @@ describe("split routes", () => {
     }
   })
 
+  test("on a 360px phone a rule's server and its group's pinned server stand 40px tall, as tall as the Exit beside them", async () => {
+    seedSplit([ruleView("r1", "us", { kind: "server", server: "l-fra" }), ruleView("r2", "ads", GROUP)])
+    const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
+    try {
+      for (const n of [1, 2]) {
+        const exit = ruleAt(page, n).getByRole("combobox", { name: `Exit of rule ${n}` })
+        await exit.waitFor()
+        /* The segment is the Exit's neighbour in its button group. */
+        const [e, segment] = await exit.evaluate((el) => [el.getBoundingClientRect().toJSON(), el.nextElementSibling?.getBoundingClientRect().toJSON() ?? null])
+        assert.ok(segment, `rule ${n}: a segment beside its Exit`)
+        assert.deepEqual([e.height, segment.height], [40, 40], `rule ${n}: the Exit and its segment`)
+        assert.equal(Math.round(segment.top), Math.round(e.top), `rule ${n}: on the Exit's line`)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
+    } finally {
+      await close()
+    }
+  })
+
   test("a rule whose list's refresh is failing keeps the pencil on its Edit, edged in amber, the line under its picker saying why", async () => {
     seedSplit([ruleView("r1", "community", { kind: "block" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })

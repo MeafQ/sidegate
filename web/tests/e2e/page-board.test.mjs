@@ -1833,6 +1833,21 @@ describe("the board at a glance", () => {
     }
   })
 
+  test("17. on a 360 px phone a short offline client's name above the board is 40 px each way to a finger", async () => {
+    const tv = { ...slotView("tv", 1, { name: "TV", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString(), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
+    const { page, close } = await open("", { width: 360, touch: true })
+    try {
+      const show = page.locator("[data-slot=offline-summary]").getByRole("button", { name: "Show TV" })
+      await show.waitFor()
+      const { width, height } = await show.boundingBox()
+      assert.ok(width >= 40 && height >= 40, `Show TV is ${width}×${height}`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. on a 360 px phone a split route's line is 40 px tall, a timed switch's end 40 px tall, 8 px off its Exit with corners of its own, and a tile's header buttons 8 px apart", async () => {
     const US = ruleList("us", "US streaming")
     daemon.set(seedRules(US))
