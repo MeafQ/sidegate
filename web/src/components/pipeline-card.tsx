@@ -143,11 +143,11 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     </div>
   )
   return (
-    <div className="divide-y overflow-hidden rounded-lg border">
+    <div className="overflow-hidden rounded-lg border">
       {rules.length > 0 && (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dropped} accessibility={{ announcements }}>
           <SortableContext items={rules.map((r) => r.localKey)} strategy={verticalListSortingStrategy}>
-            <ol aria-label="Rules" className="divide-y">
+            <ol aria-label="Rules" className="divide-y border-b">
               {rules.map((rule, i) => {
                 const n = i + 1
                 const stored = splitRoute?.rules.find((r) => r.id === rule.id)
@@ -201,7 +201,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
       <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="h-9 w-full justify-center gap-1.5 rounded-none text-muted-foreground hover:text-foreground">
         <PlusIcon aria-hidden />{add.words}
       </Button>
-      <section aria-label="Default" className={cn("bg-muted/20 flex items-start gap-1.5 p-2 sm:p-2.5", defBlocked && FAILED_TINT)}>
+      <section aria-label="Default" className={cn("bg-muted/50 dark:bg-muted/40 flex items-start gap-1.5 border-t p-2 sm:p-2.5", defBlocked && FAILED_TINT)}>
         <span aria-hidden className={cn(GUTTER, "max-sm:hidden")}>
           <span className="flex size-6 items-center justify-center"><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
         </span>

@@ -46,10 +46,10 @@ export function useExitables() {
   return { all, rows, index, list }
 }
 
-/** The mark, in the page's ink. web/public/favicon.svg is the same drawing. */
+/** The mark, in the brand colour. web/public/favicon.svg is the same drawing in the same colours. */
 export function Logo({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" aria-hidden fill="currentColor" className={cn("text-foreground", className)}>
+    <svg viewBox="0 0 32 32" aria-hidden fill="currentColor" className={cn("text-brand", className)}>
       <path d="M10 4h12a6 6 0 0 1 6 6v4h-8a6 6 0 0 0-6 6v8h-4a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6Z" />
       <path d="M20 20h8v2a6 6 0 0 1-6 6h-2Z" />
     </svg>
@@ -95,8 +95,8 @@ export function worstOf(standings: Map<string, Standing>): Extract<Rating, "bad"
 type Count = number | "pending" | "failed"
 
 /** The page's own entry, apart from a hovered one beside it, whose fill is about a third as strong (`HOVER`): its full fill, hovered
- * too, its name in medium weight, and the sidebar's primary bar at its start. */
-const AT = "bg-sidebar-accent text-sidebar-accent-foreground [a]:hover:bg-sidebar-accent dark:[a]:hover:bg-sidebar-accent before:bg-sidebar-primary before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full"
+ * too, and its name in medium weight. */
+const AT = "bg-sidebar-accent text-sidebar-accent-foreground [a]:hover:bg-sidebar-accent dark:[a]:hover:bg-sidebar-accent"
 const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/35"
 
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's

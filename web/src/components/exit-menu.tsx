@@ -553,7 +553,7 @@ export function HoldFooter<H extends Hold>({ label, holds, hold, hint = null, on
       <Quiet className="shrink-0">{label}</Quiet>
       <ToggleGroup type="single" variant="outline" spacing={0} aria-label={label} value={String(hold)} className="w-fit shrink-0"
         onValueChange={(value) => { const h = holds.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
-        {holds.map((h) => <ToggleGroupItem key={h} value={String(h)} className="px-2.5 tabular-nums">{holdName(h)}</ToggleGroupItem>)}
+        {holds.map((h) => <ToggleGroupItem key={h} value={String(h)} className="min-w-11 justify-center px-2.5 tabular-nums">{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hint && <Quiet className="min-w-0 truncate" title={hint}>{hint}</Quiet>}
     </div>
