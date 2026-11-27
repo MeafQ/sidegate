@@ -565,6 +565,55 @@ describe("a source's page", () => {
     }
   })
 
+  test("17. a source's Settings and Add source close at once while untouched, and ask Discard unsaved changes? before an edit goes, by Cancel or Escape", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      const ask = page.getByRole("alertdialog", { name: "Discard unsaved changes?" })
+      await openAurora(page)
+      await page.keyboard.press("Escape")
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await openAurora(page)
+      await settingsDialog(page).getByRole("button", { name: "Cancel", exact: true }).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      assert.equal(await ask.count(), 0, "untouched Settings ask nothing")
+      await openAurora(page)
+      await refreshRadio(page, "3h").click()
+      await settingsDialog(page).getByRole("button", { name: "Cancel", exact: true }).click()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(await refreshRadio(page, "3h").getAttribute("aria-checked"), "true", "Keep editing keeps the edit")
+      await page.keyboard.press("Escape")
+      await ask.getByRole("button", { name: "Discard", exact: true }).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      await openAurora(page)
+      assert.equal(await refreshRadio(page, "3h").getAttribute("aria-checked"), "false", "Discard dropped the edit")
+      await page.keyboard.press("Escape")
+      await settingsDialog(page).waitFor({ state: "detached" })
+      assert.equal(requests("PUT", "api/sources/aurora").length, 0, "nothing saved")
+
+      const add = page.getByRole("dialog", { name: "Add source" })
+      const field = add.getByLabel("Source", { exact: true })
+      await addMenu(page, "Source")
+      await add.getByRole("button", { name: "Cancel", exact: true }).click()
+      await add.waitFor({ state: "detached" })
+      assert.equal(await ask.count(), 0, "an untouched Add source asks nothing")
+      await addMenu(page, "Source")
+      await field.fill("https://sub.example.com/api/sub/abc")
+      await page.keyboard.press("Escape")
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(await field.inputValue(), "https://sub.example.com/api/sub/abc", "Keep editing keeps what was typed")
+      await add.getByRole("button", { name: "Cancel", exact: true }).click()
+      await ask.getByRole("button", { name: "Discard", exact: true }).click()
+      await add.waitFor({ state: "detached" })
+      await addMenu(page, "Source")
+      assert.equal(await field.inputValue(), "", "Discard dropped it")
+      assert.deepEqual(daemon.sources().map((x) => x.id), ["aurora"], "nothing added")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. settings typed again after a discarded Save say no Request timed out, and their Save is new", async () => {
     const { page, close } = await open("sources/aurora", { clock: true })
     try {
@@ -576,6 +625,7 @@ describe("a source's page", () => {
       await sourceSave(page).click()
       await noAnswer(page)
       await settingsDialog(page).getByRole("button", { name: "Cancel" }).click()
+      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await settingsDialog(page).waitFor({ state: "detached" })
       await openAurora(page)
       assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0, "Cancel dropped the Save's Retry")

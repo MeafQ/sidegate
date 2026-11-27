@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { useBlocker, useLocation, useNavigate } from "react-router"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { SaveActions } from "@/components/page"
 import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NameEdit } from "@/components/name-edit"
+import { LeaveDialog } from "@/components/rule-pipeline"
 import { Quiet } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
 import { useGroupPreview, useSettled } from "@/lib/queries"
@@ -128,8 +129,12 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
   const tick = (server: ServerView) => boxes.press(actions.tick(group.id, server.id), { ticked: !isTicked(server.id) }, { what: server.label })
   const placed = usePlaced(group)
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
+  /* Leaving with the rule's filters edited asks first. A tick saves at once, so it leaves nothing to ask about. */
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => otherEdits && !out && nextLocation.pathname !== currentLocation.pathname)
+  const box = useRef<HTMLDivElement>(null)
+  const saveButton = () => box.current?.querySelector<HTMLElement>("[role=group][aria-label='Unsaved changes'] button:last-child") ?? null
   return (
-    <div className="flex flex-1 flex-col gap-4" data-control={actions.group(group.id).control}>
+    <div ref={box} className="flex flex-1 flex-col gap-4" data-control={actions.group(group.id).control}>
       {heading(
         /* A rename saves at once, like a slot's, and carries none of the rule's edits along. */
         <NameEdit shown={rename.sent?.name || stored.name} start={stored.name} startNaming={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
@@ -145,6 +150,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
         fields: ruleFields(draft, set, refused),
         end: <RuleEnd open={otherEdits} busy={form.way === "save"} held={out} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
       })}
+      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} title="Discard changes?" keep="Keep editing" back={saveButton} onDiscard={form.discard} />
     </div>
   )
 }
@@ -176,12 +182,14 @@ const ruleFields = (draft: GroupDraft, set: (patch: Partial<GroupDraft>) => void
 const heldCount = (servers: ServerView[], isIn: (id: ServerView["id"]) => boolean) => servers.filter((s) => s.presence !== "tombstone" && isIn(s.id)).length
 
 /** What ends a rule's chip line: how many servers the rule holds, which a refused pattern leaves out, and before it, while there is
- * something to save, Discard while there is something to put back, and Save. The count alone stays on the line. */
-function RuleEnd({ open, busy, held, canSave, onDiscard, onSave, count }: { open: boolean; busy: boolean; held: boolean; canSave: boolean; onDiscard?: () => void; onSave: () => void; count: number | null }) {
+ * something to save, Discard while there is something to put back, and Save, or a new group's Cancel and Create. The count alone
+ * stays on the line. */
+function RuleEnd({ count, ...buttons }: ComponentProps<typeof SaveActions> & { count: number | null }) {
+  const { open } = buttons
   if (!open && count === null) return null
   return (
     <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", open && "max-sm:basis-full")}>
-      <SaveActions open={open} busy={busy} held={held} canSave={canSave} onDiscard={onDiscard} onSave={onSave} />
+      <SaveActions {...buttons} />
       {count !== null && <Quiet className="ml-auto shrink-0 tabular-nums">{count} in group</Quiet>}
     </div>
   )
@@ -224,9 +232,9 @@ function freeName(groups: readonly GroupView[], kept: readonly string[] = []) {
  * with no condition set, sets Box is ticked, since a hand-picked group is that condition alone, and no filter's edit moves a tick.
  * Save, once the draft could hold a server, makes the group in one write and opens its page. After no answer it sends the same
  * create while the draft holds what it sent; a draft that holds something else makes a new group at an id of its own, as an edited
- * Add source is a new add, and the last Save's group opens. Discard puts the filters and ticks back as the page opened and keeps
- * the name, as a stored group's Discard puts its rule back, on a create of its own: a Save from before it opens nothing. Leaving
- * drops the draft, and asks first once anything was typed or ticked. */
+ * Add source is a new add, and the last Save's group opens. Its buttons are Create and Cancel, as a new split route's: Cancel
+ * leaves, back where the reader came from in the app or else to All servers. Leaving drops the draft, and asks first once anything
+ * was typed or ticked. */
 export function NewGroupDetails({ view, servers, heading, below }: {
   view: View
   servers: ServerView[]
@@ -234,11 +242,10 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   below: (shown: GroupShown) => ReactNode
 }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [free] = useState(() => freeName(view.groups))
-  /* The draft's create, and the name it opens with: a Discard begins a new one under the name typed. */
-  const [begun, setBegun] = useState(() => ({ opening: newId(), name: free }))
-  const opening = begun.opening
-  const blank: NewDraft = { ...BLANK, name: begun.name, ticked: [], byTick: false }
+  const [opening] = useState(newId)
+  const blank: NewDraft = { ...BLANK, name: free, ticked: [], byTick: false }
   /* Its toasts name the group as typed. */
   const [what, setWhat] = useState(free)
   const form = useForm(newGroupForm(opening, blank, what))
@@ -268,7 +275,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   const made = !out && form.made !== null && view.groups.some((g) => g.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) navigate(`/groups/${made}`, { replace: true }) }, [made, navigate])
   const edited = RULE.some((k) => !sameJson(draft[k], blank[k])) || draft.ticked.length > 0
-  /* Leaving asks while the name differs from the one the page opened with, not the one a Discard kept, or a filter or a tick is set. */
+  /* Leaving asks while the name differs from the one the page opened with, or a filter or a tick is set. */
   const typed = edited || draft.name !== free
   /* A landed Save leaves without asking. */
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -277,11 +284,12 @@ export function NewGroupDetails({ view, servers, heading, below }: {
     form.discard()
     if (blocker.state === "blocked") blocker.proceed()
   }
-  /* Discard stands while there is a filter or a tick to put back, or a Retry to take. */
-  const offered = edited || form.unheard
-  const discard = () => {
-    form.discard()
-    setBegun({ opening: newId(), name: draft.name })
+  /* Cancel leaves as Back would. A leave of an edited draft asks first; one that asks nothing still takes a Retry with it. */
+  const cancel = () => {
+    if (out) return
+    if (!typed) form.discard()
+    if ((location.state as { inApp?: boolean } | null)?.inApp) void navigate(-1)
+    else void navigate("/servers")
   }
   return (
     <div className="flex flex-1 flex-col gap-4" data-control={actions.createGroup(opening).control}>
@@ -298,8 +306,8 @@ export function NewGroupDetails({ view, servers, heading, below }: {
         dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
         control: () => actions.createGroup(opening).control,
         fields: ruleFields(draft, edit, refused, out),
-        end: <RuleEnd open busy={out} held={out} canSave={canSave} onDiscard={offered ? discard : undefined} count={refused === null ? heldCount(servers, isIn) : null}
-          onSave={() => { if (canSave) form.press() }} />,
+        end: <RuleEnd open busy={out} held={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
+          saveLabel="Create" discardLabel="Cancel" onSave={() => { if (canSave) form.press() }} />,
       })}
       <AlertDialog open={blocker.state === "blocked"} onOpenChange={(open) => { if (!open && blocker.state === "blocked") blocker.reset() }}>
         <AlertDialogContent>

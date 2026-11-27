@@ -323,22 +323,22 @@ describe("Settings", () => {
     assert.deepEqual(inks, { "26.10.31": "plain", "25.12.8": "plain" })
   })
 
-  test("17. while Retention's pick differs from what is stored, Cancel after Save takes it back", async () => {
+  test("17. while Retention's pick differs from what is stored, Discard after Save takes it back", async () => {
     const { page, close } = await open("settings")
     try {
       await settingsRead(page)
-      const cancel = page.getByRole("button", { name: "Cancel", exact: true })
-      assert.equal(await cancel.count(), 0, "nothing to take back")
+      const discard = page.getByRole("button", { name: "Discard", exact: true })
+      assert.equal(await discard.count(), 0, "nothing to take back")
       const save = await settingsSave(page).boundingBox()
       await retention(page, "7d").click()
-      await cancel.waitFor()
-      assert.equal(await cancel.getAttribute("data-variant"), "outline")
-      const [moved, after] = [await settingsSave(page).boundingBox(), await cancel.boundingBox()]
+      await discard.waitFor()
+      assert.equal(await discard.getAttribute("data-variant"), "outline")
+      const [moved, after] = [await settingsSave(page).boundingBox(), await discard.boundingBox()]
       assert.deepEqual([moved.x, moved.y], [save.x, save.y], "Save stays where it was")
-      assert.ok(after.x > moved.x, "Cancel after Save")
-      await cancel.click()
-      await until(async () => (await picked(page)) === "30d", "Cancel takes the pick back")
-      assert.equal(await cancel.count(), 0)
+      assert.ok(after.x > moved.x, "Discard after Save")
+      await discard.click()
+      await until(async () => (await picked(page)) === "30d", "Discard takes the pick back")
+      assert.equal(await discard.count(), 0)
       assert.equal(await settingsSave(page).isDisabled(), true)
     } finally {
       await close()
@@ -366,7 +366,7 @@ describe("Settings", () => {
     }
   })
 
-  test("17. on a phone Retention's Save is on a line of its own under the choices, at its start, and stays put as Cancel comes after it", async () => {
+  test("17. on a phone Retention's Save is on a line of its own under the choices, at its start, and stays put as Discard comes after it", async () => {
     const { page, close } = await open("settings", { width: 360, touch: true })
     try {
       await settingsRead(page)
@@ -376,23 +376,23 @@ describe("Settings", () => {
       assert.ok(rest.y >= choices.bottom + 8, `Save is 8 px or more under the choices: ${rest.y - choices.bottom}`)
       assert.equal(Math.round(rest.x), Math.round(choices.x), "Save starts where the choices do")
       await retention(page, "7d").click()
-      const cancel = page.getByRole("button", { name: "Cancel", exact: true })
-      await cancel.waitFor()
-      assert.deepEqual(await box(settingsSave(page)), rest, "Save stays where it was as Cancel comes")
-      const after = await box(cancel)
-      assert.ok(after.x >= rest.right + 8 && Math.round(after.y) === Math.round(rest.y), "Cancel after Save on its line")
+      const discard = page.getByRole("button", { name: "Discard", exact: true })
+      await discard.waitFor()
+      assert.deepEqual(await box(settingsSave(page)), rest, "Save stays where it was as Discard comes")
+      const after = await box(discard)
+      assert.ok(after.x >= rest.right + 8 && Math.round(after.y) === Math.round(rest.y), "Discard after Save on its line")
     } finally {
       await close()
     }
   })
 
-  test("17. Retention's Cancel gives the keys to the choice it took the pick back to", async () => {
+  test("17. Retention's Discard gives the keys to the choice it took the pick back to", async () => {
     for (const width of [1280, 360]) {
       const { page, close } = await open("settings", { width, touch: width < 640 })
       try {
         await settingsRead(page)
         await retention(page, "90d").click()
-        await page.getByRole("button", { name: "Cancel", exact: true }).click()
+        await page.getByRole("button", { name: "Discard", exact: true }).click()
         await until(async () => (await picked(page)) === "30d", "the pick is back")
         const focused = await page.evaluate(() => [document.activeElement?.getAttribute("role"), document.activeElement?.getAttribute("aria-checked"), document.activeElement?.innerText.trim()])
         assert.deepEqual(focused, ["radio", "true", "30d"], `${width} px`)
@@ -502,7 +502,7 @@ describe("Updates", () => {
         for (const leave of ["Cancel", "Escape"]) {
           await updateButton(page).click()
           await confirm(page).waitFor()
-          assert.equal(await shownWords(confirm(page)), restartsCore ? "Update to v0.2.0? All slots will disconnect briefly. Cancel Update" : "Update to v0.2.0? Cancel Update")
+          assert.equal(await shownWords(confirm(page)), restartsCore ? "Update to v0.2.0? All clients will disconnect briefly. Cancel Update" : "Update to v0.2.0? Cancel Update")
           assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel")
           await page.keyboard.press(leave === "Cancel" ? "Enter" : "Escape")
           await confirm(page).waitFor({ state: "detached" })
@@ -691,7 +691,7 @@ describe("Updates", () => {
         await page.reload()
         await cross.click()
         await card(page).getByRole("button", { name: "Retry" }).click()
-        await confirm(page).getByText("All slots will disconnect briefly.").waitFor()
+        await confirm(page).getByText("All clients will disconnect briefly.").waitFor()
         await card(page).waitFor({ state: "detached", timeout: 2000 })
         await page.keyboard.press("Escape")
         await until(() => cross.evaluate((b) => document.activeElement === b), "the focus back on the cross")

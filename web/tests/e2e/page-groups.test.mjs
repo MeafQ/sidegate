@@ -25,6 +25,8 @@ async function recordTables(page) {
 
 describe("a group's page", () => {
   const row = rowOf
+  /** A new group's Create, where a stored group's rule has Save. */
+  const createButton = (page) => saveBar(page).getByRole("button", { name: "Create", exact: true })
 
   test("17. the list names each group with its members, and a group's table says which slots use what", async () => {
     seedGroups()
@@ -119,7 +121,7 @@ describe("a group's page", () => {
       assert.equal(await nav(page).getByText("Groups", { exact: true }).count(), 0)
       await draftGroup(page)
       await boxOf(page, "Paris").click()
-      await saveButton(page).click()
+      await createButton(page).click()
       await page.waitForURL(STORED_GROUP)
       await nav(page).getByText("Groups", { exact: true }).waitFor()
     } finally {
@@ -282,8 +284,8 @@ describe("a group's page", () => {
     const nameWidth = async () => (await page.locator("thead th").filter({ hasText: "Name" }).boundingBox()).width
     const tabs = [
       { tab: "All servers", ends: [page.getByRole("button", { name: "Save as group", exact: true })] },
-      /* A draft's Save and count stand from the start, as there is always something to save. */
-      { tab: "a new group's draft", ends: [saveButton(page), page.getByText(/^\d+ in group$/)], open: async () => { await addMenu(page, "Group"); await page.getByLabel("Name of New group").waitFor() }, stays: true },
+      /* A draft's Create and count stand from the start, as there is always something to create. */
+      { tab: "a new group's draft", ends: [createButton(page), page.getByText(/^\d+ in group$/)], open: async () => { await addMenu(page, "Group"); await page.getByLabel("Name of New group").waitFor() }, stays: true },
     ]
     try {
       await rowOf(page, "Amsterdam").waitFor()
@@ -322,7 +324,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. with search open on a new group's unsaved Source at 320, 360 and 390 px, its count, Save and Discard keep apart and a tap at Save's or Discard's centre reaches it", async () => {
+  test("17. with search open on a new group's unsaved Source at 320, 360 and 390 px, its count, Create and Cancel keep apart and a tap at Create's or Cancel's centre reaches it", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers")
     try {
@@ -337,17 +339,17 @@ describe("a group's page", () => {
       const count = page.getByText(/^\d+ in group$/)
       for (const width of [320, 360, 390]) {
         await page.setViewportSize({ width, height: 900 })
-        await saveButton(page).waitFor()
+        await createButton(page).waitFor()
         const boxes = await page.evaluate(() => {
           const bar = document.querySelector('[aria-label="Unsaved changes"]')
           const at = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } }
-          const [discard, save] = [...bar.querySelectorAll("button")]
+          const [cancel, create] = [...bar.querySelectorAll("button")]
           const count = [...document.querySelectorAll("*")].find((el) => /^\d+ in group$/.test(el.textContent) && el.children.length === 0)
           const hit = (el) => { const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return top?.closest("button") === el }
-          return { discard: at(discard), save: at(save), count: at(count), hits: { Discard: hit(discard), Save: hit(save) } }
+          return { cancel: at(cancel), create: at(create), count: at(count), hits: { Cancel: hit(cancel), Create: hit(create) } }
         })
         const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
-        for (const name of ["Discard", "Save"]) {
+        for (const name of ["Cancel", "Create"]) {
           assert.ok(boxes.hits[name], `${width} px: ${name}'s centre reaches ${name}: ${JSON.stringify(boxes)}`)
           assert.ok(apart(boxes[name.toLowerCase()], boxes.count), `${width} px: the count keeps off ${name}: ${JSON.stringify(boxes)}`)
         }
@@ -761,7 +763,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. a group's rule left after its Save's no answer finds its typing there when the group opens again", async () => {
+  test("17. a group's rule left after its Save's no answer asks before it goes: Keep editing keeps the typing to save, and Discard takes the Retry with it", async () => {
     seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
@@ -770,14 +772,23 @@ describe("a group's page", () => {
       await pickIn(page, "Country", /France/)
       await saveButton(page).click()
       await page.clock.fastForward(31_000)
-      await toast(page, "timed out").waitFor()
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      const ask = page.getByRole("alertdialog", { name: "Discard changes?" })
       await nav(page).getByRole("link", { name: "Events" }).click()
-      await page.waitForURL(/\/events$/)
-      await page.clock.fastForward(1_000)
-      await nav(page).getByRole("link", { name: /All Aurora/ }).click()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/all-aurora", "Keep editing stays")
       await page.getByRole("button", { name: /^Edit Country/ }).waitFor()
       assert.equal(await saveButton(page).isEnabled(), true, "the rule as typed, to be saved")
       assert.deepEqual(daemon.group("all-aurora").members.countries.values, [], "nothing stored")
+      const sent = requests("PUT", "api/groups/all-aurora").length
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await ask.getByRole("button", { name: "Discard", exact: true }).click()
+      await page.waitForURL(/\/events$/)
+      await said.waitFor({ state: "detached" })
+      await page.clock.fastForward(31_000)
+      assert.equal(requests("PUT", "api/groups/all-aurora").length, sent, "nothing sent after")
     } finally {
       await close()
     }
@@ -976,6 +987,40 @@ describe("a group's page", () => {
       await saveBar(page).waitFor({ state: "hidden" })
       await page.clock.fastForward(31_000)
       assert.equal(requests("PUT", "api/groups/all-aurora").length, sent, "nothing sent after")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. leaving a group's tab with its filters edited asks Discard changes? first: Keep editing stays with the edit, Discard leaves and drops it, and a tick, saved at once, asks nothing", async () => {
+    seedGroups()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await row(page, "Paris").waitFor()
+      await boxOf(page, "Paris").click()
+      await until(async () => daemon.group("all-aurora").ticked.includes("l-par"), "the tick saves at once")
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.waitForURL(/\/events$/)
+      assert.equal(await page.getByRole("alertdialog").count(), 0, "a tick leaves nothing unsaved: no question")
+      await page.goBack()
+      await page.waitForURL(/\/groups\/all-aurora$/)
+      await row(page, "Paris").waitFor()
+      await pickIn(page, "Country", /France/)
+      await saveBar(page).waitFor()
+      const ask = page.getByRole("alertdialog", { name: "Discard changes?" })
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/all-aurora", "Keep editing stays")
+      assert.equal(await saveButton(page).isEnabled(), true, "with the edit still to save")
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await ask.getByRole("button", { name: "Discard", exact: true }).click()
+      await page.waitForURL(/\/events$/)
+      await page.goBack()
+      await page.waitForURL(/\/groups\/all-aurora$/)
+      await row(page, "Paris").waitFor()
+      assert.equal(await saveBar(page).count(), 0, "the edit left with the page")
+      assert.equal(requests("PUT", "api/groups/all-aurora").length, 0, "and nothing of it was saved")
     } finally {
       await close()
     }

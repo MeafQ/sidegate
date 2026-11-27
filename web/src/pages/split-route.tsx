@@ -24,8 +24,9 @@ import { exitWords, splitRouteAt, toRuleInput, type OwnerUsage } from "@/lib/slo
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 
-/** A split route as one form. */
-type SplitRouteDraft = { name: string; default: LeafExit; rules: readonly DraftRule[] }
+/** A stored split route's rules and default as one form. Its name is not in the draft: a rename saves at once, a single control of
+ * its own, and the form's body sends the name as stored. */
+type SplitRouteDraft = { default: LeafExit; rules: readonly DraftRule[] }
 
 const ruleInputs = (rules: readonly DraftRule[]): SlotRuleInput[] => rules.filter(complete).map(toRuleInput)
 
@@ -60,7 +61,6 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   if (added.length > 0) setKeys(new Map([...keys, ...added]))
   const keyOf = (id: RuleId) => keys.get(id) ?? id
   const draftOf = (sr: SplitRouteView): SplitRouteDraft => ({
-    name: sr.name,
     default: sr.default,
     rules: sr.rules.map(({ id, list, exit }) => ({ localKey: keyOf(id), id, list, exit })),
   })
@@ -73,10 +73,9 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       const stored = (data as View | undefined)?.splitRoutes.find((s) => s.id === splitRoute.id)
       return stored ? { value: draftOf(stored), revision: stored.revision } : null
     },
-    body: ({ name, default: def, rules }) => ({ name: name.trim(), default: def, rules: ruleInputs(rules) }),
+    body: ({ default: def, rules }) => ({ name: splitRoute.name, default: def, rules: ruleInputs(rules) }),
     print: (field, value) => {
       switch (field) {
-        case "name": return `Name ${value as string}`
         case "default": return `Default ${exitWords(value as Exit, view.groups, view.sources, servers)}`
         case "rules": return counted((value as readonly DraftRule[]).length, "rule")
       }
@@ -121,7 +120,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   }
   const menuKey = (key: string) => `${activeSlot?.id ?? splitRoute.id}:${key}`
   const usageKey = ({ slot: of, rule }: OwnerUsage) => (rule ? menuKey(keyOf(rule.id)) : of.id)
-  const shownName = form.dirty ? form.shown.name : (renaming ? rename.shown.name : splitRoute.name)
+  const shownName = renaming ? rename.shown.name : splitRoute.name
 
   return (
     <div ref={(el) => { box.current = el; container(el) }} className="flex max-w-3xl flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
@@ -132,11 +131,13 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             <NameEdit shown={shownName} start={shownName} pending={renaming} waits={out}
               refuse={(text) => (isSplitNameTaken(text, view.splitRoutes, splitRoute.id) ? "Name in use" : null)}
               onDraft={(text) => setRenameFrom((from) => (text === null ? null : from ?? { name: splitRoute.name, revision: splitRoute.revision }))}
+              /* A rename saves at once, as a group's does, and carries none of the draft's edits along: the draft stays, moved on
+               * to the renamed split route as it lands, so Discard puts back only the rules and the default, and Save meets no 412
+               * of its own rename. */
               onFinish={(name) => {
                 const typed = name?.trim()
                 if (!typed || typed === shownName) return
-                if (form.dirty) edit({ name: typed })
-                else rename.rename(typed, renameFrom)
+                rename.rename(typed, renameFrom)
               }} />
           </div>
           <span className="flex shrink-0 items-center gap-1">
@@ -188,7 +189,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
 }
 
 /** A new split route as one form: Everything else's Exit is null while a routing profile it opened of proxies the rest. */
-type NewDraft = Omit<SplitRouteDraft, "default"> & { default: LeafExit | null }
+type NewDraft = { name: string; default: LeafExit | null; rules: readonly DraftRule[] }
 
 /** What a new split route opens on: a free name and a rule to pick, or, of a routing profile, its name, a rule of each list it can
  * match on in its order, Block and Direct taken and a proxy's Exit a server's to pick, and its default the same way. `seeded`: it is
@@ -361,10 +362,17 @@ const SplitRouteWaiting = () => (
 
 function SplitRouteBody({ view }: { view: View }) {
   const { id } = useParams()
+  const navigate = useNavigate()
   const servers = useServerIndex()
   const list = useRead(serversRead)
   const splitRoute = view.splitRoutes.find((s) => s.id === id)
-  if (!splitRoute) return <NotFound />
+  /* A split route that leaves the view, deleted from here or elsewhere, leaves for the Dashboard. What the page last showed says
+   * which, so an address that never had one is Not found. */
+  const [showed, setShowed] = useState<string | null>(null)
+  if (splitRoute && showed !== splitRoute.id) setShowed(splitRoute.id)
+  const gone = !splitRoute && showed === id
+  useEffect(() => { if (gone) void navigate("/") }, [gone, navigate])
+  if (!splitRoute) return gone ? null : <NotFound />
   return <SplitRouteEditor key={splitRoute.id} splitRoute={splitRoute} view={view} servers={servers} list={list} />
 }
 

@@ -671,6 +671,71 @@ describe("split routes", () => {
     }
   })
 
+  test("a rename while the rules are edited saves at once and keeps the edits: Save then meets no conflict of its own rename, and Discard puts back only the rules", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      const exit = ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" })
+      const rename = async (from, to) => {
+        await main(page).getByRole("button", { name: `Rename ${from}` }).click()
+        const field = main(page).getByRole("textbox", { name: `Name of ${from}` })
+        await field.fill(to)
+        await field.press("Enter")
+        await until(() => daemon.splitRoute("sr-tv").name === to, `the rename to ${to} saves at once`)
+        await main(page).getByRole("button", { name: `Rename ${to}` }).waitFor()
+      }
+      await pickExit(page, 1, "Direct")
+      await save(page).waitFor()
+      await rename("Home", "Den")
+      assert.deepEqual(daemon.splitRoute("sr-tv").rules.map((r) => r.exit), [{ kind: "block" }], "the rename carries none of the rule's edit")
+      assert.equal(await exit.innerText(), "Direct", "the edit stays")
+      await until(() => save(page).isEnabled(), "still to save")
+      await save(page).click()
+      await save(page).waitFor({ state: "detached" })
+      await until(() => daemon.splitRoute("sr-tv").rules[0]?.exit.kind === "direct", "Save sends the edit")
+      assert.deepEqual(srPuts().map((r) => [r.ifMatch, r.status]), [['"1"', 200], ['"2"', 200]], "over the renamed revision: no 412")
+      assert.equal(daemon.splitRoute("sr-tv").name, "Den", "and keeps the name")
+      assert.equal(await toast(page, "changed").count(), 0, "no conflict")
+
+      await pickExit(page, 1, "Block")
+      await save(page).waitFor()
+      await rename("Den", "Study")
+      assert.equal(await exit.innerText(), "Block", "the edit stays")
+      await main(page).getByRole("button", { name: "Discard", exact: true }).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.equal(await exit.innerText(), "Direct", "Discard puts the rule back")
+      assert.equal(await main(page).getByRole("button", { name: "Rename Study" }).count(), 1, "and leaves the saved name")
+      assert.equal(daemon.splitRoute("sr-tv").name, "Study")
+    } finally {
+      await close()
+    }
+  })
+
+  test("after a rename lands under edited rules, another tab's change before Save is still a conflict", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      await pickExit(page, 1, "Direct")
+      await save(page).waitFor()
+      await main(page).getByRole("button", { name: "Rename Home" }).click()
+      const field = main(page).getByRole("textbox", { name: "Name of Home" })
+      await field.fill("Den")
+      await field.press("Enter")
+      await until(() => daemon.splitRoute("sr-tv").name === "Den", "the rename lands")
+      await until(() => save(page).isEnabled(), "and settles, the edit still to save")
+      const reads = requests("GET", "api/state").length
+      daemon.changeSplitRoute("sr-tv", { rules: [{ id: "r1", list: "ads", exit: GROUP }] })
+      await until(() => requests("GET", "api/state").length > reads, "the page reads what the other tab saved")
+      await readsAnswered(page, "api/state")
+      await save(page).click()
+      await toast(page, "changed in another tab").waitFor()
+      assert.deepEqual(srPuts().map((r) => r.status), [200, 412], "the rename lands; the Save over the other tab's change is refused")
+      assert.deepEqual(daemon.splitRoute("sr-tv").rules.map((r) => r.exit), [GROUP], "the other tab's change stands")
+    } finally {
+      await close()
+    }
+  })
+
   test("a rename over another tab's rename made while the field was open is a conflict naming both, and Keep mine renames over it", async () => {
     seedSplit([ruleView("r1", "ads", { kind: "block" })])
     const { page, close } = await open("split-routes/sr-tv")
@@ -762,7 +827,7 @@ describe("split routes", () => {
     }
   })
 
-  test("deleting a split route lists every slot using it, repoints them inline, and deletes it once unused", async () => {
+  test("deleting a split route lists every slot using it, repoints them inline, deletes it once unused, and leaves its page for the Dashboard", async () => {
     seedSplit([ruleView("r1", "us", GROUP)])
     const { page, close } = await open("split-routes/sr-tv")
     try {
@@ -778,6 +843,12 @@ describe("split routes", () => {
       await until(() => remove.isEnabled(), "Delete enables")
       await remove.click()
       await until(() => daemon.splitRoute("sr-tv") === undefined, "split route deleted")
+      await board(page).waitFor()
+      assert.equal(new URL(page.url()).pathname.replace(/\/?$/, "/"), BASE, "its page leaves for the Dashboard")
+      assert.equal(await page.getByText(/not found/i).count(), 0, "never Not found")
+      await page.goto(`${daemon.url}split-routes/sr-tv`)
+      await main(page).getByText(/not found/i).first().waitFor()
+      assert.equal(new URL(page.url()).pathname, `${BASE}split-routes/sr-tv`, "its address opened afresh is Not found, and stays")
     } finally {
       await close()
     }

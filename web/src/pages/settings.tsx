@@ -196,7 +196,7 @@ function AnalyticsForm() {
       <Button disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => form.press()}>
         {out && <ButtonSpinner />}Save
       </Button>
-      {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Cancel</Button>}
+      {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
     </AnalyticsCard>
   )
 }

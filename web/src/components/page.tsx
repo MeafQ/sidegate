@@ -13,9 +13,9 @@ import { cn } from "@/lib/utils"
 /** The space between blocks on every page. Rows in a list and a toolbar above its table sit closer. */
 export const BLOCK_GAP = "gap-4 md:gap-6"
 
-/** Save and Discard for a tab's rule, at the end of its filter line, while it differs from what is stored. Nothing stands beside
- * them: a refused filter says why in its own editor. */
-export function SaveActions({ open, busy, held, canSave, onDiscard, onSave }: {
+/** Save and Discard for a tab's rule, at the end of its filter line, while it differs from what is stored, or a new item's Create
+ * and Cancel. Nothing stands beside them: a refused filter says why in its own editor. */
+export function SaveActions({ open, busy, held, canSave, onDiscard, onSave, saveLabel = "Save", discardLabel = "Discard" }: {
   open: boolean
   /** Its Save is out: Save spins. */
   busy: boolean
@@ -25,12 +25,14 @@ export function SaveActions({ open, busy, held, canSave, onDiscard, onSave }: {
   /** Absent while there is nothing to put back. */
   onDiscard?: () => void
   onSave: () => void
+  saveLabel?: string
+  discardLabel?: string
 }) {
   if (!open) return null
   return (
     <div role="group" aria-label="Unsaved changes" className="ml-auto flex shrink-0 gap-1.5 whitespace-nowrap">
-      {onDiscard && <Button variant="outline" disabled={held} onClick={onDiscard}>Discard</Button>}
-      <Button disabled={!canSave} aria-busy={busy || undefined} onClick={onSave}>{busy && <ButtonSpinner />}Save</Button>
+      {onDiscard && <Button variant="outline" disabled={held} onClick={onDiscard}>{discardLabel}</Button>}
+      <Button disabled={!canSave} aria-busy={busy || undefined} onClick={onSave}>{busy && <ButtonSpinner />}{saveLabel}</Button>
     </div>
   )
 }

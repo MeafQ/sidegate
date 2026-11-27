@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, server } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, BASE, boxOf, daemon, dimmed, discardOf, draftGroup, holdWrites, nav, open, openFilter, OUTSIDE, requests,
+  servePage, addMenu, BASE, boxOf, daemon, dimmed, draftGroup, holdWrites, nav, open, openFilter, OUTSIDE, requests,
   rowOf, rule, saveBar, saveButton, seedGroups, showOthers, STORED_GROUP, tableOf, textChip, tickedOf, toast, until,
 } from "./page-harness.mjs"
 
@@ -13,6 +13,8 @@ describe("a new group's draft", () => {
   /** What the group writes sent: creates and replaces, not the previews. */
   const groupPuts = () => daemon.log().filter((r) => r.method === "PUT" && /\/api\/groups\/[^/]+$/.test(r.path))
   const add = (page) => nav(page).getByRole("button", { name: "Add", exact: true })
+  const createButton = (page) => saveBar(page).getByRole("button", { name: "Create", exact: true })
+  const cancelOf = (page) => saveBar(page).getByRole("button", { name: "Cancel", exact: true })
 
   test("17. Add, Group opens a draft that stores nothing: its name in focus, Add the list's current entry, no entry of its own, no option in the Exit menu, and Save off", async () => {
     for (const width of [1440, 390]) {
@@ -25,7 +27,7 @@ describe("a new group's draft", () => {
         await page.keyboard.type("Hand picked")
         await page.keyboard.press("Enter")
         await page.getByRole("heading", { name: "Hand picked" }).waitFor()
-        assert.ok(await saveButton(page).isDisabled(), `${width} px: Save off while the draft holds nothing`)
+        assert.ok(await createButton(page).isDisabled(), `${width} px: Save off while the draft holds nothing`)
         await boxOf(page, "Paris").click()
         if (width < 768) await page.getByRole("button", { name: "Menu" }).click()
         assert.equal(await add(page).getAttribute("aria-current"), "page", `${width} px: Add is the current entry`)
@@ -51,10 +53,10 @@ describe("a new group's draft", () => {
       await draftGroup(page)
       await page.keyboard.press("Enter")
       await boxOf(page, "Paris").click()
-      await until(async () => await saveButton(page).isEnabled(), "Save on with a tick")
+      await until(async () => await createButton(page).isEnabled(), "Save on with a tick")
       const door = holdWrites(page, /\/api\/groups\/(?!preview$)[^/]+$/)
       await door.install()
-      await saveButton(page).click()
+      await createButton(page).click()
       await boxOf(page, "Amsterdam").click({ force: true })
       await page.waitForTimeout(200)
       assert.equal(await tickedOf(page, "Amsterdam"), false, "a tick while the create is out isn't taken")
@@ -76,10 +78,10 @@ describe("a new group's draft", () => {
       await draftGroup(page)
       await page.keyboard.press("Enter")
       await boxOf(page, "Paris").click()
-      await until(async () => await saveButton(page).isEnabled(), "Save on with a tick")
+      await until(async () => await createButton(page).isEnabled(), "Save on with a tick")
       const door = holdWrites(page, /\/api\/groups\/(?!preview$)[^/]+$/)
       await door.install()
-      await saveButton(page).click()
+      await createButton(page).click()
       const remove = page.getByRole("button", { name: "Remove Selection filter" })
       assert.equal(await remove.isDisabled(), true, "the chip's × takes no press while the create is out")
       await remove.click({ force: true })
@@ -102,7 +104,7 @@ describe("a new group's draft", () => {
       await draftGroup(page)
       await page.keyboard.press("Enter")
       await boxOf(page, "Paris").click()
-      await until(async () => await saveButton(page).isEnabled(), "Save on with a tick")
+      await until(async () => await createButton(page).isEnabled(), "Save on with a tick")
       let release
       const held = new Promise((done) => { release = done })
       await page.route("**/api/state", async (r) => { await held; await r.continue().catch(() => {}) })
@@ -114,12 +116,12 @@ describe("a new group's draft", () => {
         await r.fetch()
         return r.abort("connectionreset")
       })
-      await saveButton(page).click()
+      await createButton(page).click()
       await page.clock.fastForward(31_000)
       await toast(page, "timed out").waitFor()
       await boxOf(page, "Amsterdam").click()
       await until(async () => await tickedOf(page, "Amsterdam"), "Amsterdam ticked after no answer")
-      await saveButton(page).click()
+      await createButton(page).click()
       await until(() => groupPuts().some((w) => w.status === 200 && JSON.parse(w.body).ticked.length === 2) || groupPuts().some((w) => w.status === 412), "the second Save answered")
       release()
       for (let i = 0; i < 4 && !STORED_GROUP.test(page.url()); i++) {
@@ -141,7 +143,7 @@ describe("a new group's draft", () => {
     await page.keyboard.type(name)
     await page.keyboard.press("Enter")
     await boxOf(page, "Paris").click()
-    await until(async () => await saveButton(page).isEnabled(), "Save on with a tick")
+    await until(async () => await createButton(page).isEnabled(), "Save on with a tick")
     let release
     const held = new Promise((done) => { release = done })
     await page.route("**/api/state", async (r) => { await held; await r.continue().catch(() => {}) })
@@ -152,57 +154,59 @@ describe("a new group's draft", () => {
       await r.fetch()
       return r.abort("connectionreset")
     })
-    await saveButton(page).click()
+    await createButton(page).click()
     await page.clock.fastForward(31_000)
     await toast(page, "timed out").waitFor()
     return { creates, release }
   }
-  test("17. after no answer, Discard gives the draft a create of its own: the earlier create found by a later read opens nothing, and the name typed is kept", async () => {
+  test("17. after no answer, Cancel asks before the typed draft goes, and the question's Discard leaves with the toast's Retry", async () => {
     const { page, close } = await open("servers", { clock: true })
     try {
-      const { release } = await draftLandedUnheard(page, "Fast EU")
-      await discardOf(page).click()
-      await until(async () => (await toast(page, "timed out").count()) === 0 && !(await tickedOf(page, "Paris")), "Discard takes the toast and the tick")
-      await boxOf(page, "Frankfurt").click()
-      await until(async () => await tickedOf(page, "Frankfurt"), "Frankfurt ticked after Discard")
+      const { creates, release } = await draftLandedUnheard(page, "Fast EU")
+      const sent = creates.length
+      await cancelOf(page).click()
+      const ask = page.getByRole("alertdialog")
+      await ask.getByRole("heading", { name: "Discard Fast EU?" }).waitFor()
+      await ask.getByRole("button", { name: "Cancel" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the question's Cancel stays on the draft")
+      await cancelOf(page).click()
+      await ask.getByRole("button", { name: "Discard" }).click()
+      await page.waitForURL(/\/servers$/)
+      await until(async () => (await toast(page, "timed out").count()) === 0, "Discard takes the toast")
       release()
-      const listed = nav(page).getByRole("link", { name: /Fast EU/ })
-      for (let i = 0; i < 6 && (await listed.count()) === 0; i++) {
-        await page.clock.fastForward(11_000)
-        await page.waitForTimeout(300)
-      }
-      await listed.waitFor()
-      await page.waitForTimeout(300)
-      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the read that lists the earlier group leaves the draft open")
-      assert.deepEqual([await tickedOf(page, "Paris"), await tickedOf(page, "Frankfurt")], [false, true], "with what the owner did since")
-      assert.equal(await page.getByRole("heading", { name: "Fast EU" }).count(), 1, "and the name typed")
+      await page.clock.fastForward(31_000)
+      assert.equal(creates.length, sent, "nothing sent after")
     } finally {
       await close()
     }
   })
 
-  test("17. after no answer, a draft unticked back to fresh by hand still offers Discard beside Retry, and Discard takes the Retry", async () => {
+  test("17. after no answer, a draft unticked back to fresh by hand leaves by Cancel without asking, and Cancel takes the Retry", async () => {
     const { page, close } = await open("servers", { clock: true })
     try {
-      await draftLandedUnheard(page)
+      const { creates } = await draftLandedUnheard(page)
       await boxOf(page, "Paris").click()
       await until(async () => !(await tickedOf(page, "Paris")), "Paris unticked by hand")
       await page.getByRole("button", { name: "Retry" }).waitFor()
-      assert.equal(await discardOf(page).count(), 1, "Discard stands while there is a Retry to take")
-      await discardOf(page).click()
-      await page.getByRole("button", { name: "Retry" }).waitFor({ state: "detached" })
-      assert.equal(await discardOf(page).count(), 0, "then nothing is left for it")
+      const sent = creates.length
+      await cancelOf(page).click()
+      await page.waitForURL(/\/servers$/)
+      assert.equal(await page.getByRole("alertdialog").count(), 0, "nothing typed, set or ticked: no question")
+      await until(async () => (await toast(page, "timed out").count()) === 0, "Cancel takes the Retry")
+      await page.clock.fastForward(31_000)
+      assert.equal(creates.length, sent, "nothing sent after")
     } finally {
       await close()
     }
   })
 
-  test("17. a draft's rule with no condition holds no server at once, its preview unread: the Selection chip's × dims every row while ticks remain, and Discard lights every row", async () => {
+  test("17. a draft's rule with no condition holds no server at once, its preview unread: the Selection chip's × dims every row while ticks remain", async () => {
     const { page, close } = await open("servers")
     try {
       await draftGroup(page)
       await page.keyboard.press("Enter")
-      for (const [act, why, lit] of [[() => page.getByRole("button", { name: "Remove Selection filter" }).click(), "the Selection chip's ×", false], [() => discardOf(page).click(), "Discard", true]]) {
+      for (const [act, why, lit] of [[() => page.getByRole("button", { name: "Remove Selection filter" }).click(), "the Selection chip's ×", false]]) {
         await boxOf(page, "Paris").click()
         await boxOf(page, "Amsterdam").click()
         await page.getByText("2 in group", { exact: true }).waitFor()
@@ -232,17 +236,17 @@ describe("a new group's draft", () => {
       await draftGroup(page)
       await page.keyboard.type("Picked")
       await page.keyboard.press("Enter")
-      assert.ok(await saveButton(page).isDisabled())
+      assert.ok(await createButton(page).isDisabled())
       await boxOf(page, "Paris").click()
       await page.getByRole("group", { name: "Selection filter" }).waitFor()
       await until(async () => !(await dimmed(page, "Paris")) && (await dimmed(page, "Amsterdam")), "Paris in, Amsterdam out")
       await boxOf(page, "Paris").click()
-      await until(async () => await saveButton(page).isDisabled(), "Save off once nothing is ticked")
+      await until(async () => await createButton(page).isDisabled(), "Save off once nothing is ticked")
       await boxOf(page, "Paris").click()
       await boxOf(page, "Amsterdam").click()
       await page.getByText("2 in group", { exact: true }).waitFor()
-      assert.ok(await saveButton(page).isEnabled())
-      await saveButton(page).click()
+      assert.ok(await createButton(page).isEnabled())
+      await createButton(page).click()
       await page.waitForURL(STORED_GROUP)
       const [put] = groupPuts()
       assert.equal(groupPuts().length, 1, "one write")
@@ -264,7 +268,7 @@ describe("a new group's draft", () => {
     assert.deepEqual((await tableOf(page)).chips, [], `${why}: no chip`)
     assert.equal(await page.locator("tbody").getByRole("checkbox", { checked: true }).count(), 0, `${why}: no box ticked`)
     await page.getByText("0 in group", { exact: true }).waitFor()
-    assert.ok(await saveButton(page).isDisabled(), `${why}: Save off`)
+    assert.ok(await createButton(page).isDisabled(), `${why}: Save off`)
     for (const name of ["Paris", "Amsterdam", "Frankfurt"]) assert.equal(await dimmed(page, name), false, `${why}: ${name} not dimmed`)
   }
 
@@ -290,7 +294,7 @@ describe("a new group's draft", () => {
       await page.getByRole("group", { name: "Selection filter" }).waitFor({ state: "detached" })
       assert.deepEqual(await both(), [true, true, false], "its × leaves every box as it was")
       await page.getByText("0 in group", { exact: true }).waitFor()
-      assert.ok(await saveButton(page).isDisabled(), "ticks with no condition hold no server")
+      assert.ok(await createButton(page).isDisabled(), "ticks with no condition hold no server")
       for (const name of ["Paris", "Frankfurt"]) assert.ok(await dimmed(page, name), `ticks with no condition: ${name} dimmed, as a stored group's are`)
       await boxOf(page, "Frankfurt").click()
       await until(async () => await tickedOf(page, "Frankfurt"), "Frankfurt ticked")
@@ -299,7 +303,7 @@ describe("a new group's draft", () => {
       await fresh(page, "every box unticked")
       await boxOf(page, "Paris").click()
       await page.getByRole("group", { name: "Selection filter" }).waitFor()
-      assert.ok(await saveButton(page).isEnabled(), "the next first tick sets the chip again")
+      assert.ok(await createButton(page).isEnabled(), "the next first tick sets the chip again")
       await boxOf(page, "Paris").click()
       await fresh(page, "the last box unticked")
     } finally {
@@ -350,17 +354,17 @@ describe("a new group's draft", () => {
       await draftGroup(page)
       await page.keyboard.press("Enter")
       await page.getByText("0 in group", { exact: true }).waitFor()
-      assert.ok(await saveButton(page).isDisabled(), "no rule yet")
+      assert.ok(await createButton(page).isDisabled(), "no rule yet")
       await openFilter(page, "Name")
       await textChip(page, "Name matches").fill("nowhere")
       await page.keyboard.press("Escape")
-      await until(async () => await saveButton(page).isEnabled(), "Save on for a rule")
+      await until(async () => await createButton(page).isEnabled(), "Save on for a rule")
       assert.equal(await page.getByText("0 in group", { exact: true }).count(), 1, "a rule that holds none today says so, and can still be saved")
       await page.getByRole("button", { name: /^Remove Name/ }).click()
       await (await openFilter(page, "Country")).getByRole("option", { name: /^Netherlands/ }).click()
       await page.keyboard.press("Escape")
       await page.getByText("1 in group", { exact: true }).waitFor()
-      await saveButton(page).click()
+      await createButton(page).click()
       await page.waitForURL(STORED_GROUP)
       const stored = daemon.group(new URL(page.url()).pathname.split("/").at(-1))
       assert.deepEqual([stored.name, stored.members.countries.values, stored.members.box, stored.ticked, stored.resolved], ["New group", ["NL"], null, [], ["l-ams"]])
@@ -369,52 +373,45 @@ describe("a new group's draft", () => {
     }
   })
 
-  test("17. Discard on a draft puts its filters and ticks back as it opened and stays on it with the name typed; leaving then asks, and the question's Discard leaves", async () => {
+  test("17. a draft's buttons are Create and Cancel; Cancel on a set and ticked draft asks, the question's Cancel keeps it all, and its Discard leaves for where Add was pressed", async () => {
     const { page, close } = await open("servers")
     try {
       await draftGroup(page)
       await page.keyboard.type("Fast EU")
       await page.keyboard.press("Enter")
-      assert.equal(await discardOf(page).count(), 0, "a draft with only its name has nothing for Discard to put back")
+      assert.equal(await saveBar(page).innerText(), "Cancel\nCreate", "Cancel beside Create from the start")
       await (await openFilter(page, "Country")).getByRole("option", { name: /^Netherlands/ }).click()
       await page.keyboard.press("Escape")
       await boxOf(page, "Paris").click()
-      await boxOf(page, "Amsterdam").click()
-      await until(async () => (await tickedOf(page, "Paris")) && (await tickedOf(page, "Amsterdam")), "two ticks")
-      await discardOf(page).click()
-      await page.waitForTimeout(300)
-      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "Discard stays on the draft")
-      await fresh(page, "Discard")
-      assert.equal(await discardOf(page).count(), 0, "nothing left for Discard to put back")
-      assert.equal(await page.getByRole("alertdialog").count(), 0, "Discard asks nothing")
-      assert.equal(await page.getByRole("heading", { name: "Fast EU" }).count(), 1, "the name typed is kept")
-      await nav(page).getByRole("link", { name: "Events" }).click()
+      await until(async () => await tickedOf(page, "Paris"), "a tick")
+      await cancelOf(page).click()
       const ask = page.getByRole("alertdialog")
       await ask.getByRole("heading", { name: "Discard Fast EU?" }).waitFor()
+      await ask.getByRole("button", { name: "Cancel" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the question's Cancel stays on the draft")
+      assert.equal(await tickedOf(page, "Paris"), true, "with its tick")
+      assert.equal(await page.getByRole("group", { name: "Country filter" }).count(), 1, "and its filter")
+      await cancelOf(page).click()
       await ask.getByRole("button", { name: "Discard" }).click()
-      await page.waitForURL(/\/events$/)
+      await page.waitForURL(/\/servers$/)
       assert.deepEqual(groupPuts(), [], "nothing is stored")
     } finally {
       await close()
     }
   })
 
-  test("17. after Discard, a draft renamed back to the name it opened with leaves at once", async () => {
-    const { page, close } = await open("servers")
+  test("17. a draft renamed back to the name it opened with leaves by Cancel at once, and one opened from an address of its own Cancels to All servers", async () => {
+    const { page, close } = await open("groups/new")
     try {
-      await draftGroup(page)
-      await page.keyboard.type("Fast EU")
+      await page.getByLabel(/^Name of New group/).fill("Fast EU")
       await page.keyboard.press("Enter")
-      await boxOf(page, "Paris").click()
-      await until(() => tickedOf(page, "Paris"), "Paris ticked")
-      await discardOf(page).click()
-      await fresh(page, "Discard")
       await page.getByRole("button", { name: "Rename Fast EU" }).click()
       await page.getByLabel("Name of Fast EU").fill("New group")
       await page.keyboard.press("Enter")
       await page.getByRole("button", { name: "Rename New group" }).waitFor()
-      await nav(page).getByRole("link", { name: "Events" }).click()
-      await page.waitForURL(/\/events$/)
+      await cancelOf(page).click()
+      await page.waitForURL(/\/servers$/)
       assert.equal(await page.getByRole("alertdialog").count(), 0, "nothing typed, set or ticked: no question")
     } finally {
       await close()
@@ -465,7 +462,7 @@ describe("a new group's draft", () => {
       await page.reload()
       await page.getByLabel("Name of New group").waitFor()
       assert.equal(await tickedOf(page, "Paris"), false)
-      assert.ok(await saveButton(page).isDisabled())
+      assert.ok(await createButton(page).isDisabled())
       assert.deepEqual(groupPuts(), [])
     } finally {
       await close()
@@ -531,15 +528,15 @@ describe("a new group's draft", () => {
       await textChip(page, "Name matches").fill("(")
       const reason = page.getByRole("dialog").locator("[data-slot=field-error]")
       await until(async () => (await reason.count()) === 1 && (await reason.innerText()) === "Missing closing )", "Go's cause under the pattern")
-      assert.equal(await saveButton(page).isDisabled(), true, "Save disabled while a filter is refused")
-      assert.equal(await saveBar(page).innerText(), "Discard\nSave", "nothing beside Save")
+      assert.equal(await createButton(page).isDisabled(), true, "Save disabled while a filter is refused")
+      assert.equal(await saveBar(page).innerText(), "Cancel\nCreate", "nothing beside Create")
       assert.equal(await page.getByText(/in group$/).count(), 0, "no count without its preview")
       await textChip(page, "Name matches").fill("")
       await until(async () => (await reason.count()) === 0, "the preview to recover")
       await page.keyboard.press("Escape")
       assert.ok(daemon.log().some((r) => r.method === "POST" && r.path === BASE + "api/groups/preview"), "Go previewed the rule")
       assert.deepEqual(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("api/groups/")), [], "nothing stored before Save")
-      await saveButton(page).click()
+      await createButton(page).click()
       await page.waitForURL(STORED_GROUP)
       const puts = daemon.log().filter((r) => r.method === "PUT" && r.path.includes("api/groups/"))
       assert.equal(puts.length, 1, "one write")

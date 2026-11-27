@@ -4,7 +4,7 @@ import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon,
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
@@ -328,7 +328,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
   }
   const f = `source-${source.id}`
   return (
-    <SettingsDialog title="Settings" description={source.name} held={state === "sending"} onClose={close}>
+    <SettingsDialog title="Settings" description={source.name} held={state === "sending"} dirty={form.dirty} onClose={close}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           {remote && (
@@ -375,7 +375,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
         )}
         {remote?.fetch.updatedAt && <ProviderReports quota={remote.provider.quota} />}
         <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" disabled={state === "sending"} onClick={close}>Cancel</Button>
+          <DialogClose asChild><Button variant="outline" disabled={state === "sending"}>Cancel</Button></DialogClose>
           <Button disabled={!canSave} aria-busy={form.way === "save" || undefined} onClick={save}>{form.way === "save" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
         </div>
       </div>
@@ -485,7 +485,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
   const f = `add-${opening}`
   return (
-    <SettingsDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} onClose={() => { form.discard(); onClose() }}>
+    <SettingsDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           <Field>
@@ -520,7 +520,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
           )}
         </FieldGroup>
         <div className="flex items-center justify-end gap-2">
-          <Button variant="outline" disabled={out} onClick={() => { form.discard(); onClose() }}>Cancel</Button>
+          <DialogClose asChild><Button variant="outline" disabled={out}>Cancel</Button></DialogClose>
           <Button disabled={!canAdd} aria-busy={out || undefined} onClick={add}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Add</Button>
         </div>
       </div>

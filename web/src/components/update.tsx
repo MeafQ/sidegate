@@ -34,14 +34,14 @@ export function VersionLine({ running, next, heard }: { running: string; next: s
   )
 }
 
-/** The confirm of the offer it opened with, which is what its press sends. Its one line is there only when slots will drop. */
+/** The confirm of the offer it opened with, which is what its press sends. Its one line is there only when clients will drop. */
 function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdate: () => void; onClose: () => void; onClosed: () => void }) {
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent onCloseAutoFocus={(e) => { e.preventDefault(); onClosed() }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{`Update to ${offer.version}?`}</AlertDialogTitle>
-          {offer.restartsCore && <AlertDialogDescription>All slots will disconnect briefly.</AlertDialogDescription>}
+          {offer.restartsCore && <AlertDialogDescription>All clients will disconnect briefly.</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel>Cancel</AlertDialogCancel>
