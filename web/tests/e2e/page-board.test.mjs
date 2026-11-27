@@ -1190,7 +1190,7 @@ describe("the board", () => {
       assert.ok(await clear("Delta") && await clear("Charlie"), "each box a toast reports on stands clear of the toasts")
       await page.locator("[data-scroller]").evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
       await page.waitForTimeout(300)
-      const add = await page.getByRole("button", { name: "Add", exact: true }).last().boundingBox()
+      const add = await page.getByRole("button", { name: "Add client", exact: true }).boundingBox()
       assert.ok(add.y + add.height <= await top(), "the board's Add scrolls clear of the toasts")
       for (const name of ["Bravo", "Alpha"]) {
         await page.getByRole("combobox", { name: `Exit of ${name}` }).click()
@@ -1606,7 +1606,7 @@ describe("Dashboard", () => {
       await page.keyboard.press("Escape")
       await card(page).waitFor({ state: "detached" })
       await page.waitForTimeout(100)
-      assert.equal(await focused(), "Add: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
+      assert.equal(await focused(), "Add client: UniFi Key refused", "the focus stays on the Add box that took it as the card went")
       await page.keyboard.press("Enter")
       await until(async () => (await cardWords(page).catch(() => "")) === "UniFi Key refused Settings", "Enter opens the Add box's card")
       assert.equal(slotCreates().length, 0, "and creates no slot")
@@ -1850,6 +1850,64 @@ describe("the board at a glance", () => {
       const [f, d] = [await field.boundingBox(), await del.boundingBox()]
       assert.ok(Math.abs((f.y + f.height / 2) - (d.y + d.height / 2)) < 2, `the field and Delete on one line: ${JSON.stringify([f, d])}`)
       assert.ok(f.width >= 128, `the field keeps room to type: ${f.width}`)
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("the board's add box, a tile's rename and a tile on a phone", () => {
+  test("17. the board's add box reads Add client, apart from the list's Add", async () => {
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await addSlot(page).waitFor()
+      assert.equal((await addSlot(page).innerText()).trim(), "Add client")
+      assert.equal(await addSlot(page).locator("svg.lucide-plus").count(), 1, "with its +")
+      assert.equal(await nav(page).getByRole("button", { name: "Add", exact: true }).count(), 1, "the list's Add stays Add")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a refused name's ✓ is disabled, and a press on it keeps the field open with the keys in it", async () => {
+    for (const width of [1280, 360]) {
+      daemon.reset()
+      const { page, close } = await open("", { width, touch: width < 640 })
+      try {
+        const named = tile(page, "EU")
+        await named.getByRole("button", { name: "Rename EU" }).click()
+        const field = named.getByRole("textbox", { name: "Name of EU" })
+        const save = named.getByRole("button", { name: "Save name" })
+        await field.fill("")
+        assert.equal(await save.isDisabled(), true, `${width} px: empty, the ✓ can't save`)
+        const at = await save.boundingBox()
+        await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+        assert.equal(await field.evaluate((el) => el === document.activeElement), true, `${width} px: the field keeps the keys`)
+        assert.equal(await named.getByRole("alert").innerText(), "A name is required.")
+        await field.fill("Europe")
+        assert.equal(await save.isEnabled(), true, `${width} px: a name it takes, the ✓ saves`)
+        await save.click()
+        await tile(page, "Europe").waitFor()
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. at 360 px every press of a tile stands 8 px or more off the next: Delete and Open in UniFi, the header and the Exit, the Exit and the line under it", async () => {
+    const { page, close } = await open("", { width: 360, touch: true })
+    try {
+      const eu = tile(page, "EU")
+      await eu.getByRole("combobox", { name: "Exit of EU" }).waitFor()
+      const gaps = await eu.evaluate((t) => {
+        const box = (el) => el.getBoundingClientRect()
+        const [rename, remove, unifi, exit] = ["button[aria-label='Rename EU']", "button[aria-label='Delete EU']", "a[aria-label='Open EU in UniFi']", "[role=combobox][aria-label='Exit of EU']"].map((q) => box(t.querySelector(q)))
+        const line = t.querySelector("[data-slot=slot-line]")
+        const presses = [...line.querySelectorAll("button, a, [role=combobox]")].map(box)
+        const under = Math.min(box(line).top, ...presses.map((b) => b.top))
+        return { across: unifi.left - remove.right, header: exit.top - Math.max(rename.bottom, remove.bottom, unifi.bottom), line: under - exit.bottom }
+      })
+      for (const [where, gap] of Object.entries(gaps)) assert.ok(gap >= 8, `${where}: ${gap} px`)
     } finally {
       await close()
     }

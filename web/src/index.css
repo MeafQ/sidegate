@@ -46,12 +46,13 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* shadcn/ui v4 violet over the neutral base, at the stock radius. Dark's primary is violet-600, whose white text passes AA at rest
+/* shadcn/ui v4 violet over the neutral base, at the stock radius. Light's page is a whisper off white under its white cards and
+   popovers, so page, card and popover stand apart as dark's do. Dark's primary is violet-600, whose white text passes AA at rest
    and at /80, and which stands 3:1 off the page as a border. The rings stay deeper (light) and paler (dark) than stock, so even at
    /50 a ring stands 3:1 off what it rings. Light's muted text is darker than stock, so it reads 4.5:1 on the sidebar's hover and
    active fills too. */
 :root {
-    --background: oklch(1 0 0);
+    --background: oklch(0.975 0 0);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
@@ -189,14 +190,15 @@
   outline: none;
 }
 /* A filled button (primary, destructive, secondary) that can't act is plainly off, never its colour at half strength, which still
-   reads as a press: the muted surface, with the muted words at full strength, 4.5:1 on it. A press that is out (`aria-busy`) keeps
+   reads as a press: a softer muted surface inside a dashed edge, so it reads neither as a secondary button nor as muted words, with
+   the muted words at full strength, 5:1 on it. A press that is out (`aria-busy`) keeps
    its ink, the Ink-Stays Rule's, since it is acting, not off. An outline or ghost button keeps the stock half strength, its own ink
    with it, as a control waiting on another's write stands. Unlayered, so it overrides the stock `disabled:opacity-50`. */
 button:is([data-variant="default"], [data-variant="destructive"], [data-variant="secondary"])[data-size]:not([data-slot="toggle-group-item"], [data-slot="item"], [aria-busy="true"]):disabled {
   opacity: 1;
   color: var(--muted-foreground);
-  background-color: color-mix(in oklch, var(--muted) 70%, var(--background));
-  border-color: transparent;
+  background-color: color-mix(in oklch, var(--muted) 55%, var(--background));
+  border: 1px dashed color-mix(in oklab, var(--border) 90%, var(--foreground) 15%);
   box-shadow: none;
 }
 /* A press shows while it is held, in both themes: a filled button goes darker and sinks under a faint inner shadow, an outline,
@@ -253,8 +255,9 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 35%);
 }
-/* A dialog's × is an icon button as every other is, Dismiss on a toast too: 28px square with the 8px corners, 40px on a phone. */
-[data-slot="dialog-close"] {
+/* A dialog's × is an icon button as every other is, Dismiss on a toast too: 28px square with the 8px corners, 40px on a phone. A
+   Cancel that closes the dialog takes the slot too, so only the icon one is matched. */
+[data-slot="dialog-close"][data-size^="icon"] {
   width: 1.75rem;
   height: 1.75rem;
   border-radius: var(--radius-md);
@@ -299,11 +302,17 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][aria-invalid="true"] {
     border-color: var(--destructive);
   }
-  [data-slot="dialog-close"] {
+  [data-slot="dialog-close"][data-size^="icon"] {
     width: 2.5rem;
     height: 2.5rem;
   }
   :is(button, a)[data-variant][data-size^="icon"]:not([data-size="icon-xs"], [class*="sm:size-"]) {
     min-width: 2.5rem;
+  }
+  /* A menu's or a select's option is 40px tall to a finger too: Theme's, More's, a filter's. */
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="select-item"] {
+    min-height: 2.5rem;
   }
 }

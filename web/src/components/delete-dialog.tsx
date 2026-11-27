@@ -116,20 +116,24 @@ function movedOf(b: Blocking, view: View, servers: Map<ServerView["id"], ServerV
   return { name: `${splitRoute.name} (${listName(b.rule.list, view.ruleLists)})`, to: rule ? words(rule.exit) : null }
 }
 
-/** What the reader moved off the doomed item while the dialog is open, a line each: a tick, its name, and where its traffic goes
- * now, or that its rule is removed. */
+/** A route the reader moved off the doomed item: a tick, its name, and where its traffic goes now, or that its rule is removed. */
+function MovedLine({ name, to }: { name: string; to: string | null }) {
+  return (
+    <span className="text-muted-foreground flex min-w-0 items-center gap-1.5">
+      <CheckIcon aria-hidden className="text-success size-3.5 shrink-0" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {name}
+        {to === null ? " removed" : <>{" "}<ArrowRightIcon aria-label="to" className="inline size-3 align-[-1px]" />{" "}<span className="text-foreground">{to}</span></>}
+      </span>
+    </span>
+  )
+}
+
+/** What the reader moved off the doomed item while the dialog is open, a line each, once no row is left to fix. */
 function Moved({ moved }: { moved: readonly { key: string; name: string; to: string | null }[] }) {
   return (
     <div data-slot="repointed" className="flex flex-col gap-0.5">
-      {moved.map(({ key, name, to }) => (
-        <span key={key} className="text-muted-foreground flex min-w-0 items-center gap-1.5">
-          <CheckIcon aria-hidden className="text-success size-3.5 shrink-0" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            {name}
-            {to === null ? " removed" : <>{" "}<ArrowRightIcon aria-label="to" className="inline size-3 align-[-1px]" />{" "}<span className="text-foreground">{to}</span></>}
-          </span>
-        </span>
-      ))}
+      {moved.map(({ key, name, to }) => <MovedLine key={key} name={name} to={to} />)}
     </div>
   )
 }
@@ -137,6 +141,17 @@ function Moved({ moved }: { moved: readonly { key: string; name: string; to: str
 /** A blocker's row: its words, and its control under them on a phone and at its end on a wider screen. */
 const ROW = "flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-2"
 const CONTROL = "flex w-full items-center gap-2 sm:w-auto sm:shrink-0"
+
+/** A row the reader fixed while others are still to fix, where it stood: its moved line, over the room its control took, so no row
+ * under it moves. Keep and Remove rule are 24px, an Exit's menu 28px, and each 40px on a phone. */
+function MovedRow({ name, to, low }: { name: string; to: string | null; low: boolean }) {
+  return (
+    <li data-slot="repointed" className={ROW}>
+      <span className="flex min-w-0 flex-1 items-center"><MovedLine name={name} to={to} /></span>
+      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full max-sm:h-10 sm:w-44", low ? "h-6" : "h-7")} /><span className="size-3.5 shrink-0" /></span>
+    </li>
+  )
+}
 
 const doomedExitOf = (doomed: Doomed): Exit | undefined => {
   switch (doomed.kind) {
@@ -314,7 +329,7 @@ function useNextFix(keys: readonly string[]) {
 
 /** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
  * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved, and the
- * row's line says where its traffic goes now, under the rows still to fix, or on its own once none is. It is opened by a press
+ * row's line says where its traffic goes now, in the place the row stood while others are still to fix, or on its own once none is. It is opened by a press
  * elsewhere, with no trigger of its own, so it keeps what had the focus then and gives the focus back to it. */
 export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   doomed: Doomed
@@ -349,6 +364,12 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const [saved, setSaved] = useState(false)
   const keys = new Set(blockers.map(keyOf))
   const moved = [...fixing].filter(([key]) => !keys.has(key)).map(([key, b]) => ({ key, ...movedOf(b, view, servers) }))
+  /* Every row in the place it first stood, a fixed one too, so the rows still to fix never move up. */
+  const [order, setOrder] = useState<readonly string[]>(() => [...keys])
+  const added = [...keys].filter((key) => !order.includes(key))
+  if (added.length > 0) setOrder([...order, ...added])
+  const live = new Map(blockers.map((b) => [keyOf(b), b]))
+  const movedByKey = new Map(moved.map((m) => [m.key, m]))
   if (!saved && moved.length > 0) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
   const [rowsRef, closeRef, deleteRef] = useNextFix(blockers.map(keyOf))
@@ -368,12 +389,19 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 : `Used by ${counted(blockers.length, noun)}. ${fix.saves} saves immediately.`}
             </Quiet>
             <ul ref={rowsRef} className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
-              {blockers.map((b) => b.kind === "slot" ? <SlotBlocker key={keyOf(b)} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
-                : b.kind === "slotRevert" ? <RevertBlocker key={keyOf(b)} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
-                : <SplitBlocker key={keyOf(b)} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)} />)}
+              {order.map((key) => {
+                const b = live.get(key)
+                if (b === undefined) {
+                  const m = movedByKey.get(key)
+                  const was = fixing.get(key)
+                  return m && was ? <MovedRow key={key} name={m.name} to={m.to} low={was.kind === "slotRevert" || (ofList && was.kind === "split" && was.rule !== null)} /> : null
+                }
+                return b.kind === "slot" ? <SlotBlocker key={key} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
+                  : b.kind === "slotRevert" ? <RevertBlocker key={key} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
+                  : <SplitBlocker key={key} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)} />
+              })}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
-            {moved.length > 0 && <Moved moved={moved} />}
             {blockers.length > 0 && (
               <Quiet className="text-warning pt-0.5">
                 {ofList ? `Remove ${counted(blockers.length, "rule")} to enable Delete.` : `${fix.enables} ${counted(blockers.length, noun)} to enable Delete.`}

@@ -518,9 +518,9 @@ function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["
   const trouble = view.unifiTrouble
   if (trouble) {
     return (
-      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add: UniFi ${UNIFI_TROUBLES[trouble].words}`}
+      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add client: UniFi ${UNIFI_TROUBLES[trouble].words}`}
         className={cn(ADD_BOX, "cursor-not-allowed flex-row items-center opacity-50")}>
-        <span className="flex items-center gap-1"><PlusIcon />Add</span>
+        <span className="flex items-center gap-1"><PlusIcon />Add client</span>
       </UnifiCard>
     )
   }
@@ -562,7 +562,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 transition-colors outline-none select-none aria-disabled:pointer-events-none aria-disabled:opacity-50")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
         onClick={() => { if (!creating) setAdding({ offered, name: offered, exit: { kind: "block" }, pressedAt: null }) }}>
-        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add
+        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add client
       </button>
     )
   }

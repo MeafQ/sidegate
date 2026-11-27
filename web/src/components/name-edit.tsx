@@ -45,14 +45,19 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
 export const NAME_REQUIRED = "A name is required."
 
 /** The ✓ and × beside a name's field, or the × alone without `onSave`. A press on either keeps the focus in the field, so its blur
- * doesn't finish first. A ✓ that can't save, its name refused, says so and leaves the field open. On a phone each is 40px to a
+ * doesn't finish first. A ✓ that can't save, its name refused, is disabled while the field stays open. On a phone each is 40px to a
  * finger and takes only the field's 24px of the line, so the line keeps its height. */
 export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean; onSave?: () => void; onCancel: () => void }) {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault()
   return (
     <>
-      {onSave && <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground shrink-0 max-sm:-my-2 aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
-        aria-label="Save name" title="Save" aria-disabled={refused || undefined} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>}
+      {/* A disabled ✓ takes no pointer, so its frame keeps the press off the field's blur. */}
+      {onSave && (
+        <span className="inline-flex shrink-0 max-sm:-my-2" onPointerDown={keep}>
+          <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground"
+            aria-label="Save name" title="Save" disabled={refused} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>
+        </span>
+      )}
       <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0 max-sm:-my-2" aria-label="Cancel" title="Cancel"
         onPointerDown={keep} onClick={onCancel}><XIcon className="size-3.5" /></Button>
     </>

@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, source } from "./fake-daemon.mjs"
+import { groupView, ruleList, seedRules, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
   refreshButton, requests, rowOf, rule, seedTroubled, tile, toast, toneOf, until, weekButton,
@@ -1112,6 +1112,166 @@ describe("Delete's dialog and the focus", () => {
       await until(async () => /^H1 /.test(await focused(page)), `the deleted group's page is gone, so the focus is on the heading: ${await focused(page)}`)
     } finally {
       await close()
+    }
+  })
+})
+
+describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list's hover, a delete's rows and Events' Clear", () => {
+  const settle = (locator) => locator.evaluate(async (el) => {
+    await Promise.all(el.closest("[role=dialog], [role=alertdialog]")?.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})) ?? [])
+    const r = el.getBoundingClientRect()
+    return { width: r.width, height: r.height, fits: el.scrollWidth <= el.clientWidth }
+  })
+
+  /** Each option's words and height, once its menu has opened all the way. */
+  const menuHeights = (items) => items.evaluateAll(async (els) => {
+    await Promise.all(els.flatMap((el) => el.closest("[role=menu], [role=listbox]")?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished.catch(() => {})))
+    return els.map((el) => [el.innerText.trim(), Math.round(el.getBoundingClientRect().height)])
+  })
+
+  test("17. Edit rule list's Cancel is as wide as its word, never squared to the ×, which stays 28 px square and 40 px on a phone", async () => {
+    for (const width of [1280, 360]) {
+      daemon.reset()
+      daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
+      const { page, close } = await open("rule-lists", { width, touch: width < 640 })
+      try {
+        if (width < 640) {
+          /* On a phone Edit is in the row's More, whose options are 40 px tall too. */
+          await page.getByRole("button", { name: "More for US streaming" }).click()
+          const items = page.getByRole("menuitem")
+          await items.first().waitFor()
+          assert.deepEqual(await menuHeights(items), [["Edit", 40], ["Delete", 40]], "More's options")
+          await page.getByRole("menuitem", { name: "Edit" }).click()
+        } else {
+          await page.getByRole("button", { name: "Edit US streaming" }).click()
+        }
+        const dialog = page.getByRole("dialog", { name: "Edit rule list" })
+        const cancel = dialog.getByRole("button", { name: "Cancel", exact: true })
+        await cancel.waitFor()
+        const [words, x] = [await settle(cancel), await settle(dialog.getByRole("button", { name: "Close", exact: true }))]
+        const tall = width < 640 ? 40 : 28
+        assert.ok(words.width >= 57 && words.height === tall && words.fits, `${width} px: Cancel ${words.width}×${words.height}`)
+        assert.deepEqual([x.width, x.height], [tall, tall], `${width} px: the ×`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. in light the page is a whisper off white under white cards and popovers, and its muted words read 4.8:1 on it", async () => {
+    const { page, close } = await open("settings", { theme: "light", width: 1280 })
+    try {
+      await page.locator("[data-slot=card]").first().waitFor()
+      const got = await page.evaluate(() => {
+        const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+        const rgb = (colour) => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+        const lum = (c) => rgb(c).map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }).reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0)
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+        const css = (name) => { const probe = document.body.appendChild(document.createElement("i")); probe.style.color = `var(${name})`; const c = getComputedStyle(probe).color; probe.remove(); return c }
+        const page = getComputedStyle(document.body).backgroundColor
+        const inks = ["--foreground", "--muted-foreground", "--primary", "--destructive", "--warning"].map((n) => [n, ratio(css(n), page)])
+        return { page: rgb(page), card: rgb(getComputedStyle(document.querySelector("[data-slot=card]")).backgroundColor), popover: rgb(css("--popover")), inks }
+      })
+      assert.deepEqual(got.page, [247, 247, 247], "the page")
+      assert.deepEqual(got.card, [255, 255, 255], "a card")
+      assert.deepEqual(got.popover, [255, 255, 255], "a popover")
+      for (const [name, ratio] of got.inks) assert.ok(ratio >= 4.8, `${name}: ${ratio.toFixed(2)}:1`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a hovered entry of the list takes a third of the open page's fill, in either theme", async () => {
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("", { theme, width: 1280 })
+      try {
+        const other = nav(page).getByRole("link", { name: "Events" })
+        await other.hover()
+        const [hovered, want] = await other.evaluate(async (el) => {
+          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+          const probe = document.body.appendChild(document.createElement("i"))
+          probe.style.backgroundColor = "color-mix(in oklab, var(--sidebar-accent) 35%, transparent)"
+          const want = getComputedStyle(probe).backgroundColor
+          probe.remove()
+          return [getComputedStyle(el).backgroundColor, want]
+        })
+        assert.equal(hovered, want, theme)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. on a phone a menu's and a select's options are 40 px tall: Theme's and a filter's", async () => {
+    const { page, close } = await open("", { width: 360, touch: true })
+    try {
+      await page.getByRole("button", { name: "Theme" }).click()
+      const themes = page.getByRole("menuitemradio")
+      await themes.first().waitFor()
+      assert.deepEqual(await menuHeights(themes), [["Light", 40], ["Dark", 40], ["System", 40]])
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Events' Clear gives the keys to the Slot filter, and on a phone a filter's options are 40 px tall", async () => {
+    const at = new Date(Date.now() - 3600e3).toISOString()
+    daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: at, appliedAt: at, evidence: [] }] })
+    const { page, close } = await open("events", { width: 360, touch: true })
+    try {
+      await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
+      await page.getByRole("combobox", { name: "Reason" }).click()
+      const options = page.getByRole("option")
+      await options.first().waitFor()
+      const heights = (await menuHeights(options)).map(([, h]) => h)
+      assert.ok(heights.every((h) => h >= 40), `options: ${heights.join(", ")}`)
+      await page.getByRole("option", { name: "Server failed" }).click()
+      await page.getByText("No match", { exact: true }).waitFor()
+      await page.getByRole("button", { name: "Clear", exact: true }).click()
+      await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Slot")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a fixed row of a delete stays where it stood, its moved line in its place, so the rows under it never move", async () => {
+    for (const width of [1280, 360]) {
+      daemon.reset()
+      const second = { ...daemon.slot("eu"), id: "eu2", name: "EU 2", createdAt: new Date(Date.now() + 60_000).toISOString() }
+      second.unifi = { ...second.unifi, name: "EU 2", interface: "pxa2" }
+      daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["eu2", second]]) })
+      const { page, close } = await open("sources/aurora", { width, touch: width < 640 })
+      try {
+        if (width < 640) {
+          await page.getByRole("button", { name: "More for Aurora" }).click()
+          await page.getByRole("menuitem", { name: "Delete" }).click()
+        } else {
+          await page.getByRole("button", { name: "Delete Aurora" }).click()
+        }
+        const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
+        const [first, next] = ["Exit of EU", "Exit of EU 2"].map((name) => usedBy.getByRole("combobox", { name, exact: true }))
+        await next.waitFor()
+        await settle(next)
+        const rows = usedBy.getByRole("listitem")
+        const tops = async () => rows.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)))
+        const [before, nextAt] = [await tops(), (await next.boundingBox()).y]
+        await first.click()
+        await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+        await first.waitFor({ state: "detached" })
+        assert.equal((await rows.first().innerText()).replace(/\s+/g, " ").trim(), "EU Direct", `${width} px: EU's row says where it goes now, in its place`)
+        assert.deepEqual(await tops(), before, `${width} px: no row moved`)
+        assert.equal((await next.boundingBox()).y, nextAt, `${width} px: EU 2's Exit stays put`)
+        await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Exit of EU 2", `${width} px: the keys on EU 2's Exit`)
+        await next.click()
+        await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+        const moved = page.getByRole("alertdialog").getByRole("region", { name: "Moved" })
+        await moved.waitFor()
+        assert.equal(await usedBy.count(), 0, "Used by goes once nothing is left to fix")
+        assert.equal((await moved.innerText()).replace(/\s+/g, " ").trim(), "EU Direct EU 2 Direct")
+      } finally {
+        await close()
+      }
     }
   })
 })

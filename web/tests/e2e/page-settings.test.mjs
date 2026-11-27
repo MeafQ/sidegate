@@ -198,14 +198,17 @@ describe("Settings", () => {
     }
   })
 
-  test("17. a Save with nothing to save is flat, the muted ground with no edge and the muted words at full strength 5.5:1 on it, in either theme, never the primary at half", async () => {
+  test("17. a Save with nothing to save is plainly off, a softer muted ground inside a dashed edge and the muted words at full strength 5.5:1 on it, in either theme, never the primary at half nor a secondary button", async () => {
     for (const theme of ["light", "dark"]) {
       const { page, close } = await open("settings", { theme })
       try {
         await settingsRead(page)
         const drawn = await settingsSave(page).evaluate((el) => {
           const probe = document.createElement("span")
-          probe.style.cssText = "background-color: color-mix(in oklch, var(--muted) 70%, var(--background)); color: var(--muted-foreground)"
+          probe.style.cssText = "background-color: color-mix(in oklch, var(--muted) 55%, var(--background)); color: var(--muted-foreground); border: 1px dashed color-mix(in oklab, var(--border) 90%, var(--foreground) 15%)"
+          const secondary = document.createElement("span")
+          secondary.style.cssText = "background-color: var(--secondary)"
+          document.body.append(secondary)
           document.body.append(probe)
           const want = getComputedStyle(probe)
           const got = getComputedStyle(el)
@@ -219,11 +222,16 @@ describe("Settings", () => {
             return 0.2126 * r + 0.7152 * g + 0.0722 * b
           }
           const [a, b] = [lum(got.color), lum(got.backgroundColor)]
-          const out = { disabled: el.disabled, opacity: got.opacity, ground: got.backgroundColor === want.backgroundColor, ink: got.color === want.color, edge: got.borderTopColor, contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 5.5 }
+          const out = {
+            disabled: el.disabled, opacity: got.opacity, ground: got.backgroundColor === want.backgroundColor, ink: got.color === want.color,
+            edge: [got.borderTopStyle, got.borderTopWidth, got.borderTopColor === want.borderTopColor], secondary: got.backgroundColor === getComputedStyle(secondary).backgroundColor,
+            contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 5.5,
+          }
           probe.remove()
+          secondary.remove()
           return out
         })
-        assert.deepEqual(drawn, { disabled: true, opacity: "1", ground: true, ink: true, edge: "rgba(0, 0, 0, 0)", contrast: true }, theme)
+        assert.deepEqual(drawn, { disabled: true, opacity: "1", ground: true, ink: true, edge: ["dashed", "1px", true], secondary: false, contrast: true }, theme)
       } finally {
         await close()
       }
@@ -501,6 +509,42 @@ describe("Settings", () => {
       await close()
     }
   })
+
+  test("17. on a phone Retention's Save is on a line of its own under the choices, at its start, and stays put as Cancel comes after it", async () => {
+    const { page, close } = await open("settings", { width: 360, touch: true })
+    try {
+      await settingsRead(page)
+      const group = page.getByRole("radiogroup", { name: "Retention" })
+      const box = async (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom } })
+      const [choices, rest] = [await box(group), await box(settingsSave(page))]
+      assert.ok(rest.y >= choices.bottom + 8, `Save is 8 px or more under the choices: ${rest.y - choices.bottom}`)
+      assert.equal(Math.round(rest.x), Math.round(choices.x), "Save starts where the choices do")
+      await retention(page, "7d").click()
+      const cancel = page.getByRole("button", { name: "Cancel", exact: true })
+      await cancel.waitFor()
+      assert.deepEqual(await box(settingsSave(page)), rest, "Save stays where it was as Cancel comes")
+      const after = await box(cancel)
+      assert.ok(after.x >= rest.right + 8 && Math.round(after.y) === Math.round(rest.y), "Cancel after Save on its line")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Retention's Cancel gives the keys to the choice it took the pick back to", async () => {
+    for (const width of [1280, 360]) {
+      const { page, close } = await open("settings", { width, touch: width < 640 })
+      try {
+        await settingsRead(page)
+        await retention(page, "90d").click()
+        await page.getByRole("button", { name: "Cancel", exact: true }).click()
+        await until(async () => (await picked(page)) === "30d", "the pick is back")
+        const focused = await page.evaluate(() => [document.activeElement?.getAttribute("role"), document.activeElement?.getAttribute("aria-checked"), document.activeElement?.innerText.trim()])
+        assert.deepEqual(focused, ["radio", "true", "30d"], `${width} px`)
+      } finally {
+        await close()
+      }
+    }
+  })
 })
 
 describe("Updates", () => {
@@ -590,6 +634,20 @@ describe("Updates", () => {
       } finally {
         await close()
       }
+    }
+  })
+
+  test("17. at 360 px About's 40 px presses stand 8 px or more apart: Notes, Update and Check for updates", async () => {
+    updater({ found: FOUND })
+    const { page, close } = await open("settings", { width: 360, touch: true })
+    try {
+      await updateButton(page).waitFor()
+      const boxes = await Promise.all([line(page).getByRole("link", { name: "Notes for v0.2.0" }), updateButton(page), page.getByRole("checkbox", { name: "Check for updates" })].map((l) => l.boundingBox()))
+      assert.deepEqual(boxes.map((b) => b.height), [40, 40, 40], "each 40 px tall")
+      const gaps = boxes.slice(1).map((b, i) => Math.round(b.y - (boxes[i].y + boxes[i].height)))
+      assert.ok(gaps.every((g) => g >= 8), `gaps: ${gaps.join(", ")}`)
+    } finally {
+      await close()
     }
   })
 

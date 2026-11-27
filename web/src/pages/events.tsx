@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { ActivityIcon } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -19,6 +19,8 @@ export function EventsPage() {
   const list = useRead(serversRead)
   const [slot, setSlot] = useState(ALL)
   const [reason, setReason] = useState(ALL)
+  /* Clear goes with the empty result it clears, so it hands the keys to the first filter. */
+  const slotFilter = useRef<HTMLButtonElement>(null)
   const slots = view.data?.slots ?? []
   /* With nothing to filter the selects leave. */
   const none = switches.data?.length === 0 && replaced.length === 0
@@ -27,7 +29,7 @@ export function EventsPage() {
       {!none && (
         <Toolbar>
           <Select value={slot} onValueChange={setSlot}>
-            <SelectTrigger size="sm" aria-label="Slot" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger ref={slotFilter} size="sm" aria-label="Slot" className="min-w-28"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Slot: all</SelectItem>
               {slots.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
@@ -53,7 +55,7 @@ export function EventsPage() {
               <CardContent>
                 {shown.length + shownReplaced.length
                   ? <SwitchTimeline key={`${slot}/${reason}`} events={shown} replaced={shownReplaced} names={{ servers, sources: view.data?.sources ?? [], list }} slots={slots} ruleLists={view.data?.ruleLists ?? []} limit={25} />
-                  : <NoMatch onClear={() => { setSlot(ALL); setReason(ALL) }} />}
+                  : <NoMatch onClear={() => { slotFilter.current?.focus(); setSlot(ALL); setReason(ALL) }} />}
               </CardContent>
             </Card>
           )

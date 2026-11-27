@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { CheckIcon, ExternalLinkIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -154,15 +154,19 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
 /** The stored choice's mark, after its word, as a source's Refresh marks its default. */
 const SavedMark = () => <span data-slot="saved-mark" className="size-1.5 rounded-full bg-current" aria-hidden />
 
+/** Retention's choices, then Save, then Cancel while the pick differs: on a wider screen on one line, on a phone Save and Cancel on
+ * a line of their own under the choices, Save at its start, so Save never reads as one more choice and never moves as Cancel comes. */
+const RETENTION_ROW = "flex flex-col items-start gap-2 sm:flex-row sm:items-center"
+
 /** The card around Retention. Once what is stored is known, the label says what its dot means, as Refresh's says Default. */
-function AnalyticsCard({ saved = false, under, children }: { saved?: boolean; under?: ReactNode; children: ReactNode }) {
+function AnalyticsCard({ saved = false, under, choices, children }: { saved?: boolean; under?: ReactNode; choices: ReactNode; children: ReactNode }) {
   return (
     <Card>
       <CardHeader><CardTitle>Analytics</CardTitle></CardHeader>
       <CardContent>
         <Field>
           <FieldLabel>Retention{saved && <Quiet className="inline-flex items-center gap-1 font-normal"><SavedMark />Saved</Quiet>}</FieldLabel>
-          <div className={SAVE_ROW}>{children}</div>
+          <div className={RETENTION_ROW}>{choices}<div className={SAVE_ROW}>{children}</div></div>
           {under}
         </Field>
       </CardContent>
@@ -171,21 +175,31 @@ function AnalyticsCard({ saved = false, under, children }: { saved?: boolean; un
 }
 
 /** Retention's choices over what is stored, which keeps its dot whatever is picked, and Save. While the pick differs from it, Cancel
- * after Save takes the pick back to it, so Save never moves. */
+ * after Save takes the pick back to it, so Save never moves, and gives the keys to the choice it took the pick back to. */
 function AnalyticsForm() {
   const form = useForm(SETTINGS)
   const settings = useRead(settingsRead)
   const saved = settings.state === "read" ? settings.data.analyticsRetentionDays : null
   const out = form.phase === "out"
+  const choices = useRef<HTMLDivElement>(null)
+  const refocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!refocus.current) return
+    refocus.current = false
+    choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
+  })
   return (
-    <AnalyticsCard saved={saved !== null} under={noAnswer(form.phase) && <NoAnswer />}>
-      <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
-        word={(n) => <>{retentionWord(n)}{n === saved && <SavedMark />}</>} title={(n) => (n === saved ? "Saved" : undefined)}
-        onPick={(v) => form.edit({ days: Number(v) })} />
+    <AnalyticsCard saved={saved !== null} under={noAnswer(form.phase) && <NoAnswer />} choices={
+      <div ref={choices} className="contents">
+        <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
+          word={(n) => <>{retentionWord(n)}{n === saved && <SavedMark />}</>} title={(n) => (n === saved ? "Saved" : undefined)}
+          onPick={(v) => form.edit({ days: Number(v) })} />
+      </div>
+    }>
       <Button disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => form.press()}>
         {out && <ButtonSpinner />}Save
       </Button>
-      {form.dirty && <Button variant="outline" disabled={out} onClick={form.discard}>Cancel</Button>}
+      {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Cancel</Button>}
     </AnalyticsCard>
   )
 }
@@ -193,8 +207,7 @@ function AnalyticsForm() {
 /** The form while the settings are on their way: the choices and Save drawn, neither taking a press. */
 function AnalyticsWaiting() {
   return (
-    <AnalyticsCard>
-      <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />
+    <AnalyticsCard choices={<NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />}>
       <Button disabled>Save</Button>
     </AnalyticsCard>
   )
@@ -266,7 +279,8 @@ function About({ view }: { view: View | undefined }) {
     <Card>
       <CardHeader><CardTitle>About</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesBox />}</div>
+        {/* On a phone its 40px presses stand 12px apart: Notes, Update and Check for updates. */}
+        <div className="flex flex-col gap-1 max-sm:gap-3"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesBox />}</div>
         <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact view={view} /></div>
       </CardContent>
     </Card>

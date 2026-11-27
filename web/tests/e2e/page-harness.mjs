@@ -81,7 +81,7 @@ export const toast = (page, text) => page.locator("[data-sonner-toast]").filter(
 export const requests = (method, path) => daemon.log().filter((r) => r.method === method && r.path === BASE + path)
 export const board = (page) => page.getByRole("list", { name: "VPN Clients" })
 export const tile = (page, name) => board(page).getByRole("group", { name, exact: true })
-export const addSlot = (page) => board(page).getByRole("button", { name: "Add", exact: true })
+export const addSlot = (page) => board(page).getByRole("button", { name: "Add client", exact: true })
 
 /** The card the board's Add becomes, and its Create, which makes the slot. */
 export const newSlot = (page) => board(page).getByRole("group", { name: "New slot", exact: true })
