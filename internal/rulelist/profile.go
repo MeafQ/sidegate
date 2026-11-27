@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,10 +49,48 @@ var (
 	ErrSharedBundleURL = errors.New("A routing profile's geosite and geoip URLs must name different bundles")
 )
 
-// IsDeeplink says text is a Happ or INCY deeplink, which embeds a profile whose bundle URLs are pinned.
+// IsDeeplink says text is a Happ or INCY deeplink. One pasted, or given where a URL belongs, has no URL
+// to read again, so it never refreshes; only one a URL serves is read, as servedProfile has it.
 func IsDeeplink(text string) bool {
 	head := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, "\xef\xbb\xbf")))
 	return strings.HasPrefix(head, "happ://") || strings.HasPrefix(head, "incy://")
+}
+
+// routingDeeplinks are the heads of a Happ or INCY deeplink that adds a routing profile, its JSON
+// following in base64.
+var routingDeeplinks = []string{"happ://routing/onadd/", "incy://routing/onadd/"}
+
+// servedProfile reads a routing profile as a URL serves it: its JSON, or a routing deeplink that
+// embeds it, as a .DEEPLINK file published beside the JSON does. A deeplink past MaxProfileBytes is
+// ErrTooLarge, and one of another kind, or whose payload is no profile, ErrDeeplinkNotSupported.
+func servedProfile(text string) (Profile, error) {
+	if !IsDeeplink(text) {
+		return ParseProfile(text)
+	}
+	if len(text) > MaxProfileBytes {
+		return Profile{}, ErrTooLarge // Its payload is smaller still, so it fits too.
+	}
+	head := strings.TrimSpace(strings.TrimPrefix(text, "\xef\xbb\xbf"))
+	for _, prefix := range routingDeeplinks {
+		if len(head) < len(prefix) || !strings.EqualFold(head[:len(prefix)], prefix) {
+			continue
+		}
+		payload := strings.TrimRight(head[len(prefix):], "=")
+		encoding := base64.RawStdEncoding
+		if strings.ContainsAny(payload, "-_") {
+			encoding = base64.RawURLEncoding
+		}
+		decoded, err := encoding.DecodeString(payload)
+		if err != nil {
+			return Profile{}, ErrDeeplinkNotSupported
+		}
+		p, err := ParseProfile(string(decoded))
+		if errors.Is(err, ErrNotProfile) {
+			return Profile{}, ErrDeeplinkNotSupported
+		}
+		return p, err
+	}
+	return Profile{}, ErrDeeplinkNotSupported
 }
 
 // DefaultRouteOrder is the order a profile's buckets match in when it names none it may.
@@ -323,8 +362,8 @@ func (f *Fetcher) profileRead(ctx context.Context, p Profile) (ProfileRead, *htt
 
 // readProfile reads a body known to be a routing profile, never more than MaxProfileBytes and one byte
 // of it, so one past its cap fails ErrTooLarge before more of it is held or any of it is decoded.
-// A compiled rule-set, or any other body that holds no profile, is ErrNotProfile, and a deeplink is
-// ErrDeeplinkNotSupported.
+// A compiled rule-set, or any other body that holds no profile, is ErrNotProfile, and a deeplink that
+// embeds none is ErrDeeplinkNotSupported.
 func readProfile(body *bufio.Reader) (Profile, error) {
 	if head, _ := body.Peek(len(zstdMagic)); compiledHead(head) {
 		return Profile{}, ErrNotProfile
@@ -335,10 +374,8 @@ func readProfile(body *bufio.Reader) (Profile, error) {
 		return Profile{}, err
 	case len(raw) > MaxProfileBytes:
 		return Profile{}, ErrTooLarge
-	case IsDeeplink(string(raw)):
-		return Profile{}, ErrDeeplinkNotSupported
 	}
-	return ParseProfile(string(raw))
+	return servedProfile(string(raw))
 }
 
 // nested is one bundle a profile names, and the tags each bucket picks of it.

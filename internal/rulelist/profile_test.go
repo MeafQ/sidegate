@@ -1,6 +1,7 @@
 package rulelist
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -93,18 +95,11 @@ func TestTheRoscomvpnProfilesRead(t *testing.T) {
 	}
 }
 
-// A deeplink embeds the profile with its bundles pinned, so it is refused wherever it is given.
-func TestADeeplinkIsRefused(t *testing.T) {
+// A deeplink pasted, or given where a URL belongs, has no URL to read again, so it is refused.
+func TestAPastedDeeplinkIsRefused(t *testing.T) {
 	link := sample(t, "happ_default.deeplink")
 	if !IsDeeplink(link) || !IsDeeplink("  INCY://routing/onadd/x") || IsDeeplink("https://example.com/happ://") {
 		t.Error("deeplinks aren't known")
-	}
-	embedded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(link, "happ://routing/onadd/")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p := parsedProfile(t, string(embedded)); !strings.Contains(p.GeositeURL, "@") {
-		t.Errorf("the deeplink's profile reads %q", p.GeositeURL)
 	}
 	if _, err := ParseProfile(link); !errors.Is(err, ErrNotProfile) {
 		t.Errorf("a deeplink parses as a profile: %v", err)
@@ -114,12 +109,63 @@ func TestADeeplinkIsRefused(t *testing.T) {
 			t.Errorf("pasted, strict %t: %v", strict, err)
 		}
 	}
-	f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(link)) })
-	if got := readSingle(f, srv.URL, domain.RuleSourceFetchState{}); got.Next.Failure != string(FailDeeplinkNotSupported) {
-		t.Errorf("fetched: %+v", got.Next)
+}
+
+// A routing deeplink a URL serves reads as the profile it embeds, whatever its case and base64, and
+// one of another kind, or embedding no profile, is refused.
+func TestAServedDeeplinkReadsAsItsProfile(t *testing.T) {
+	happ, incy := parsedProfile(t, sample(t, "happ_default.json")), parsedProfile(t, sample(t, "incy_default.json"))
+	if p, err := readProfile(bufio.NewReader(strings.NewReader(sample(t, "happ_default.deeplink")))); err != nil || !reflect.DeepEqual(p, happ) {
+		t.Errorf("the Happ deeplink: %+v, %v", p, err)
 	}
-	if _, code := f.Inspect(context.Background(), domain.NewSecret(srv.URL)); code != FailDeeplinkNotSupported {
-		t.Errorf("inspected: %s", code)
+	incyJSON := []byte(sample(t, "incy_default.json"))
+	for _, link := range []string{
+		"incy://routing/onadd/" + base64.StdEncoding.EncodeToString(incyJSON),
+		"\xef\xbb\xbf\n  INCY://Routing/OnAdd/" + base64.RawURLEncoding.EncodeToString(incyJSON) + "\r\n",
+		"incy://routing/onadd/" + base64.URLEncoding.EncodeToString(incyJSON),
+	} {
+		if p, err := servedProfile(link); err != nil || !reflect.DeepEqual(p, incy) {
+			t.Errorf("%.40q: %+v, %v", link, p, err)
+		}
+	}
+	for link, want := range map[string]error{
+		"happ://routing/onadd/not*base64":                                                                                   ErrDeeplinkNotSupported,
+		"happ://add/" + base64.StdEncoding.EncodeToString(incyJSON):                                                         ErrDeeplinkNotSupported,
+		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte(`{"version":2}`)):                                ErrDeeplinkNotSupported,
+		"happ://routing/onadd/" + base64.StdEncoding.EncodeToString([]byte(`{"BlockSites":["a.example"],"ProxySites":{}}`)): ErrMalformedProfile,
+		"happ://routing/onadd/" + strings.Repeat("A", MaxProfileBytes):                                                      ErrTooLarge,
+	} {
+		if _, err := servedProfile(link); !errors.Is(err, want) {
+			t.Errorf("%.40q: %v, want %v", link, err, want)
+		}
+	}
+}
+
+// A URL that serves a routing deeplink is a profile's, inspected and read as its JSON's would be, and
+// one that serves a deeplink of another kind is refused as one.
+func TestAURLThatServesADeeplinkIsAProfile(t *testing.T) {
+	f, ps := newProfileServer(t)
+	testBundles(ps)
+	ps.set("/profile.deeplink", append([]byte("happ://routing/onadd/"), base64.StdEncoding.EncodeToString(ps.profile(`"BlockSites":["geosite:ads"],"DirectIp":["geoip:direct"]`))...))
+	ps.set("/add.deeplink", []byte("happ://add/"+base64.StdEncoding.EncodeToString([]byte("https://sub.example/x"))))
+	got, code := f.Inspect(context.Background(), domain.NewSecret(ps.srv.URL+"/profile.deeplink"))
+	if code != "" || got.Format != FormatProfile || got.Profile == nil || got.Profile.Name != "Test" || len(got.Profile.Buckets) != 2 {
+		t.Errorf("inspected: %+v, %s", got, code)
+	}
+	read := ps.read(f, "/profile.deeplink")
+	if read.Outcome != fetch.Updated || read.Profile == nil || len(read.Profile.Buckets[domain.BlockSites].Domains) != 1 || len(read.Profile.Buckets[domain.DirectIP].IPs) != 1 {
+		t.Errorf("read: %+v", read)
+	}
+	if single := readSingle(f, ps.srv.URL+"/profile.deeplink", domain.RuleSourceFetchState{}); single.Next.Failure != string(FailFormatChanged) {
+		t.Errorf("a single list that is now a profile: %+v", single.Next)
+	}
+	if _, code := f.Inspect(context.Background(), domain.NewSecret(ps.srv.URL+"/add.deeplink")); code != FailDeeplinkNotSupported {
+		t.Errorf("another kind inspected: %s", code)
+	}
+	for _, read := range []SourceRead{ps.read(f, "/add.deeplink"), readSingle(f, ps.srv.URL+"/add.deeplink", domain.RuleSourceFetchState{})} {
+		if read.Next.Failure != string(FailDeeplinkNotSupported) {
+			t.Errorf("another kind read: %+v", read.Next)
+		}
 	}
 }
 

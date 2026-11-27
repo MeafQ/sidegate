@@ -374,7 +374,7 @@ func open(resp *http.Response, limits bodyLimits) (*bufio.Reader, bool, fetch.Fa
 }
 
 // single reads a body that is no bundle whole, within MaxRemoteBytes: one list, or a routing profile,
-// whose buckets are read of it later. A compiled rule-set, known by its first bytes, is read and
+// its JSON or a deeplink that embeds it, whose buckets are read of it later. A compiled rule-set, known by its first bytes, is read and
 // decoded through the heavy gate, so one waiting for it holds none of its body.
 func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, *Profile, error) {
 	head, _ := body.Peek(len(zstdMagic))
@@ -386,7 +386,7 @@ func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, *Prof
 	if err != nil {
 		return Parsed{}, nil, err
 	}
-	profile, err := ParseProfile(raw)
+	profile, err := servedProfile(raw)
 	switch {
 	case err == nil:
 		return Parsed{}, &profile, ctx.Err()
