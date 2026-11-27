@@ -1694,6 +1694,71 @@ describe("the board at a glance", () => {
     }
   })
 
+  test("17. a failed slot is named above the board, in a red reading 6:1 in either theme, and its name's press brings its tile into view with the keys; the tiles keep their order", async () => {
+    for (const theme of ["light", "dark"]) {
+      daemon.reset()
+      const second = { ...slotView("a-later", 1, { name: "Second", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
+      daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["a-later", second]]) })
+      const { page, close } = await open("", { theme, width: 1280, height: 400 })
+      try {
+        await tile(page, "Second").waitFor()
+        const summary = page.locator("[data-slot=offline-summary]")
+        assert.equal(await summary.count(), 0, `${theme}: nothing above the board while every slot serves`)
+        const order = await boxes(page).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")))
+        daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["a-later", { ...second, status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
+        await page.reload()
+        await summary.waitFor()
+        assert.equal((await summary.innerText()).replace(/\s+/g, " ").trim(), "1 client offline: Second", theme)
+        assert.equal(await summary.locator("svg").count(), 1, `${theme}: with its mark`)
+        const [s, grid] = [await summary.boundingBox(), await board(page).boundingBox()]
+        assert.ok(s.y + s.height <= grid.y, `${theme}: above the board`)
+        const ratio = await contrastOf(summary)
+        assert.ok(ratio >= 6, `${theme}: its words read ${ratio.toFixed(2)}:1`)
+        assert.deepEqual(await boxes(page).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))), order, `${theme}: the tiles keep their order`)
+        await summary.getByRole("button", { name: "Show Second" }).click()
+        await until(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Second"), `${theme}: its tile has the keys`)
+        await until(() => tile(page, "Second").evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight }), `${theme}: its tile in view`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. a timed switch's end carries a chevron after its time left, so it reads as the press it is", async () => {
+    daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), revert: { exit: { kind: "direct" }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }]]) })
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      const timer = tile(page, "EU").locator("[data-slot=timer-segment]")
+      await timer.waitFor()
+      assert.match((await timer.innerText()).trim(), /^\d+h left$/)
+      const chevron = timer.locator("svg.lucide-chevron-down")
+      assert.equal(await chevron.count(), 1)
+      const [c, words] = [await chevron.boundingBox(), await timer.getByText(/left$/).boundingBox()]
+      assert.ok(c.x >= words.x + words.width, "after the words")
+      assert.deepEqual([c.width, c.height], [12, 12])
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. on a 360 px phone a tile's last line is 40 px, so a Pin or a Stability on it stands 8 px clear of the Exit", async () => {
+    const { page, close } = await open("", { width: 360, touch: true })
+    try {
+      const eu = tile(page, "EU")
+      const line = eu.locator("[data-slot=slot-line]")
+      await line.getByRole("button").first().waitFor()
+      const exit = await eu.getByRole("combobox", { name: "Exit of EU" }).boundingBox()
+      for (const press of await line.locator("button, a").all()) {
+        const box = await press.boundingBox()
+        if (box.height < 40) continue
+        assert.ok(box.y - (exit.y + exit.height) >= 8, `${await press.getAttribute("aria-label")}: ${box.y - (exit.y + exit.height)} px off the Exit`)
+      }
+      assert.equal((await line.boundingBox()).height, 40)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Add is a plain button, no button primitive's, its dashed box apart from a VPN Client UniFi manages, in either theme", async () => {
     for (const theme of ["light", "dark"]) {
       daemon.reset()
@@ -1708,6 +1773,7 @@ describe("the board at a glance", () => {
         const look = (el) => el.evaluate((e) => { const s = getComputedStyle(e); return [s.backgroundColor, s.borderTopColor, s.borderTopStyle] })
         const [addLook, officeLook] = [await look(add), await look(office)]
         assert.equal(addLook[2], "dashed")
+        assert.equal(officeLook[2], "solid", `${theme}: the managed client's edge is quiet and solid, the dash Add's alone`)
         assert.notEqual(addLook[0], officeLook[0], `${theme}: Add's ground is not the managed client's`)
         assert.notEqual(addLook[1], officeLook[1], `${theme}: nor its edge`)
         await add.hover()

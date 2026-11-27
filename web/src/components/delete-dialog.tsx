@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -291,6 +291,27 @@ function giveFocusBack(opener: HTMLElement | null) {
   heading.focus({ preventScroll: true })
 }
 
+/** The first control of the rows still to fix: a Choose new exit, a Keep, a Remove rule. */
+const FIRST_FIX = ":is([role=combobox], button):not(:disabled)"
+
+/** Where the keys go once a row they were in is gone, its fix saved: to the next row's control, so the reader fixes on down the
+ * list, or with none left to Delete, or to Close while Delete still can't act. The keys go only from nothing, so a row that goes
+ * while the reader is elsewhere moves nothing. */
+function useNextFix(keys: readonly string[]) {
+  const rows = useRef<HTMLUListElement>(null)
+  const remove = useRef<HTMLButtonElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
+  const was = useRef(keys)
+  useLayoutEffect(() => {
+    const gone = was.current.some((key) => !keys.includes(key))
+    was.current = keys
+    if (!gone || (document.activeElement !== document.body && document.activeElement !== null)) return
+    const next = rows.current?.querySelector<HTMLElement>(`li ${FIRST_FIX}`) ?? (remove.current?.disabled ? close.current : remove.current)
+    next?.focus()
+  })
+  return [rows, close, remove] as const
+}
+
 /** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
  * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved, and the
  * row's line says where its traffic goes now, under the rows still to fix, or on its own once none is. It is opened by a press
@@ -330,6 +351,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const moved = [...fixing].filter(([key]) => !keys.has(key)).map(([key, b]) => ({ key, ...movedOf(b, view, servers) }))
   if (!saved && moved.length > 0) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
+  const [rowsRef, closeRef, deleteRef] = useNextFix(blockers.map(keyOf))
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
@@ -345,7 +367,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 : ofList ? `Used by ${counted(blockers.length, "rule")}. Removing a rule saves immediately.`
                 : `Used by ${counted(blockers.length, noun)}. ${fix.saves} saves immediately.`}
             </Quiet>
-            <ul className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
+            <ul ref={rowsRef} className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
               {blockers.map((b) => b.kind === "slot" ? <SlotBlocker key={keyOf(b)} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
                 : b.kind === "slotRevert" ? <RevertBlocker key={keyOf(b)} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
                 : <SplitBlocker key={keyOf(b)} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)} />)}
@@ -372,8 +394,8 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
           </section>
         )}
         <AlertDialogFooter className="flex-col sm:flex-row">
-          <AlertDialogCancel disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
-          <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
+          <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
+          <Button ref={deleteRef} variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
             {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
           </Button>
         </AlertDialogFooter>

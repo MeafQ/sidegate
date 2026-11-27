@@ -130,11 +130,13 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
     onDraft?.(start)
   }
   if (naming.kind === "showing" && lines) return <LongName name={shown} lines={lines} pending={pending} waits={waits} button={pencil} onRename={rename} />
+  /* The pencil is an icon button as a tile's is, 28px and 40px on a phone, and takes only the line its ✓ and × take, so opening the
+   * field moves nothing. */
   if (naming.kind === "showing") {
     return (
       <>
         <h2 className="truncate text-sm font-semibold">{shown}</h2>
-        <Button ref={pencil} size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
+        <Button ref={pencil} size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground -my-1 shrink-0 max-sm:-my-2 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
           aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }}>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>

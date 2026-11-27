@@ -6,8 +6,21 @@ import { Command, CommandInput } from "@/components/ui/command"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 
-/** A toggle group's chosen item, in the primary as Save beside it is: the outline variant's muted fill barely shows on a card. */
-export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/80"
+/** A toggle group's chosen item, on a violet tint in the primary's ink, so a filled Save or Update beside it stays the one solid
+ * primary on the screen: 5.5:1 in light, 8:1 in dark. Under the pointer and pressed the tint deepens (index.css). */
+export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary/45 data-[state=on]:bg-primary/[0.12] data-[state=on]:font-semibold data-[state=on]:text-primary dark:data-[state=on]:border-primary/55 dark:data-[state=on]:bg-primary/25 dark:data-[state=on]:text-violet-200"
+
+/** A choice's words, as wide as they are in the chosen weight whether chosen or not, so a pick widens no choice and moves nothing
+ * beside the group: an unseen semibold copy holds the width under them. */
+function Steady({ children }: { children: ReactNode }) {
+  const LAYER = "col-start-1 row-start-1 flex items-center justify-center gap-1"
+  return (
+    <span className="grid">
+      <span aria-hidden className={cn(LAYER, "invisible font-semibold")}>{children}</span>
+      <span className={LAYER}>{children}</span>
+    </span>
+  )
+}
 
 /** The keys that move the focus along a toggle group. */
 const STEPS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]
@@ -36,7 +49,7 @@ export function NumberChoices({ label, offered, kept, value, word, title, disabl
         if (e.target instanceof HTMLButtonElement && e.target.getAttribute("aria-checked") === "false") e.target.click()
       }}>
       {choices.map((n) => (
-        <ToggleGroupItem key={n} className={cn(CHOSEN, "min-w-10 gap-1")} value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
+        <ToggleGroupItem key={n} className={cn(CHOSEN, "min-w-10")} value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}><Steady>{word(n)}</Steady></ToggleGroupItem>
       ))}
       {children}
     </ToggleGroup>

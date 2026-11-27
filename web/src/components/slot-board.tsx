@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -430,6 +430,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
       className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums max-sm:min-h-10")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
       <span ref={mark}>{left.shown} left</span>
+      <ChevronDownIcon className="text-muted-foreground size-3 shrink-0" aria-hidden />
     </ActionCard>
   )
 }
@@ -463,7 +464,8 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   const split = slot.exit.kind === "split"
   const failed = slot.status === "failed"
   return (
-    <Card size="sm" data-failed={failed || undefined} className={cn("min-w-0 gap-2 p-3", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+    <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} tabIndex={failed ? -1 : undefined}
+      className={cn("min-w-0 scroll-mt-4 gap-2 p-3 outline-none", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08] focus:outline-2 focus:outline-offset-2 focus:outline-ring")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       <div className="flex min-h-6 items-center gap-2">
         <TileDot slot={slot} servers={servers} />
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
@@ -483,7 +485,8 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
           label={`Exit of ${slot.name}`} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
-      <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5">
+      {/* On a phone the line is as tall as the 40px press it may hold, so a Pin or a Stability stands 8px clear of the Exit. */}
+      <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5 max-sm:min-h-10">
         {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />
           : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />}
       </div>
@@ -491,11 +494,11 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   )
 }
 
-/** A VPN Client someone else made in UniFi, or ours kept after its slot went. It takes a spot and nothing here touches it. A kept
- * one says in Trouble words what keeps it, which only UniFi can end. */
+/** A VPN Client someone else made in UniFi, or ours kept after its slot went. It takes a spot and nothing here touches it, so it
+ * rests on a quiet solid edge: the dashed one is Add's alone. A kept one says in Trouble words what keeps it, which only UniFi can end. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="bg-card/40 border-border min-h-28 min-w-0 gap-2 border border-dashed p-3 ring-0" role="group" aria-label={name}>
+    <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-h-28 min-w-0 gap-2 border p-3 ring-0" role="group" aria-label={name}>
       <div className="flex min-h-6 items-center gap-2">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>
@@ -617,13 +620,41 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
  * one on a phone. */
 const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
 
+/** Brings a failed slot's tile into view and gives it the keys, its ring showing where it is. */
+function showTile(id: SlotView["id"]) {
+  const tile = document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)
+  if (!tile) return
+  tile.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" })
+  tile.focus({ preventScroll: true })
+}
+
+/** Above the board while any slot is offline, so it is seen before any tile: how many, and each by its name, whose press shows its
+ * tile. The tiles keep their order. Its red reads 6:1 on its tint in both themes. */
+function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
+  return (
+    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed text-red-800 dark:text-red-200">
+      <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      <span className="font-medium">{counted(failed.length, "client")} offline:</span>
+      {failed.map((slot, i) => (
+        <span key={slot.id} className="inline-flex min-w-0 items-center">
+          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current min-w-0 truncate rounded-sm font-medium underline underline-offset-2 transition-colors max-sm:min-h-10"
+            onClick={() => showTile(slot.id)}>{slot.name}</button>
+          {i < failed.length - 1 && <span aria-hidden>,</span>}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 /** The board of VPN Clients. */
 export function Board({ data }: { data: View }) {
   const list = useRead(serversRead)
   const servers = useServerIndex()
   const board = boardBoxes(data.slots, data.vpnClients)
+  const failed = data.slots.filter((s) => s.status === "failed")
   return (
     <OpenMenus>
+      {failed.length > 0 && <OfflineSummary failed={failed} />}
       <div className={BOARD_GRID} role="list" aria-label="VPN Clients">
         {board.boxes.map((box) => box.kind === "slot"
           ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />

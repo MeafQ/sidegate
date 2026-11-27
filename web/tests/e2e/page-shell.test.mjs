@@ -716,7 +716,7 @@ describe("Events", () => {
         const when = row.getByRole("button", { name: /^2h ago, / })
         await when.waitFor()
         const at = `${engine} ${width} px`
-        assert.deepEqual(await when.locator("span").first().evaluate((el) => { const s = getComputedStyle(el); return [s.textDecorationLine, s.textDecorationStyle] }), ["underline", "dotted"], `${at}: dotted under at rest`)
+        assert.deepEqual(await when.locator("[data-slot=when-words]").evaluate((el) => { const s = getComputedStyle(el); return [s.borderBottomStyle, s.borderBottomWidth] }), ["dotted", "1px"], `${at}: crisply dotted under at rest`)
         if (touch) assert.equal((await when.boundingBox()).height, 40, `${at}: 40 px to a finger`)
         const shows = async (how) => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
@@ -775,6 +775,38 @@ describe("Events at a glance", () => {
       await page.getByRole("columnheader", { name: "Server" }).waitFor()
     } finally {
       await close()
+    }
+  })
+
+  test("17. a move's from → to spans its card's full width under its first line, whose end holds the time, outside the row's press; at 1280 px the time's card opens to its left, over no other row's time", async () => {
+    const later = new Date(Date.now() - 3600e3).toISOString()
+    daemon.set({ switches: [event("s2", "failureMove", [probe]), { ...event("s3", "failureMove", [probe]), requestedAt: later, appliedAt: later }] })
+    for (const width of [360, 1280]) {
+      const { page, close } = await open("events", { width, touch: width < 640 })
+      try {
+        const row = page.locator("li").filter({ hasText: "Server failed" }).first()
+        const press = row.locator("[data-slot=row-press]")
+        await press.waitFor()
+        const when = row.getByRole("button", { name: /ago, / })
+        assert.equal(await press.locator("button").count(), 0, `${width} px: the time is not inside the press`)
+        const ground = await row.locator("[data-slot=collapsible] > div").first().boundingBox()
+        const moved = await row.locator("svg[aria-label=to]").evaluate((arrow) => arrow.parentElement.parentElement.parentElement.getBoundingClientRect().toJSON())
+        const [w, p] = [await when.boundingBox(), await press.boundingBox()]
+        assert.ok(Math.abs(ground.x + ground.width - 12 - (moved.x + moved.width)) < 1, `${width} px: the move runs to the card's right padding: ${JSON.stringify([ground, moved])}`)
+        assert.ok(moved.y >= w.y + w.height - 8, `${width} px: the move stands under the time's line`)
+        assert.ok(p.width >= ground.width - 24 - 1, `${width} px: the press spans the card: ${p.width} of ${ground.width}`)
+        if (width === 1280) {
+          await when.click()
+          const shown = card(page)
+          await shown.waitFor()
+          const [c, next] = [await shown.boundingBox(), await page.locator("li").nth(1).getByRole("button", { name: /ago, / }).boundingBox()]
+          assert.ok(c.x + c.width <= w.x + 1, `the card stands left of its time: ${JSON.stringify([c, w])}`)
+          const covers = c.x < next.x + next.width && next.x < c.x + c.width && c.y < next.y + next.height && next.y < c.y + c.height
+          assert.equal(covers, false, "the card covers no other row's time")
+        }
+      } finally {
+        await close()
+      }
     }
   })
 
@@ -963,6 +995,27 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
   })
 })
 
+describe("a heading's rename", () => {
+  test("17. a heading's pencil is an icon button as a tile's is, 28 px square with 8 px corners and 40 px on a phone, and opening its field moves nothing under it", async () => {
+    for (const width of [1280, 360]) {
+      const { page, close } = await open("groups/all-aurora", { width, touch: width < 640 })
+      try {
+        const pencil = page.locator("[data-slot=main]").getByRole("button", { name: /^Rename / })
+        await pencil.waitFor()
+        const drawn = await pencil.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height, getComputedStyle(el).borderTopLeftRadius] })
+        assert.deepEqual(drawn, width < 640 ? [40, 40, "8px"] : [28, 28, "8px"], `${width} px`)
+        const under = page.locator("[data-slot=main] [data-slot=input-group], [data-slot=main] table").first()
+        const before = (await under.boundingBox()).y
+        await pencil.click()
+        await page.getByLabel(/^Name of /).waitFor()
+        assert.equal((await under.boundingBox()).y, before, `${width} px: what is under the heading stays where it was`)
+      } finally {
+        await close()
+      }
+    }
+  })
+})
+
 describe("Delete's dialog and the focus", () => {
   /** What has the focus, by its tag and its name. */
   const focused = (page) => page.evaluate(() => { const el = document.activeElement; return `${el?.tagName} ${el?.getAttribute("aria-label") ?? el?.textContent?.trim()}` })
@@ -992,6 +1045,47 @@ describe("Delete's dialog and the focus", () => {
       await dialog.getByRole("button", { name: "Close" }).waitFor()
     } finally {
       await close()
+    }
+  })
+
+  test("17. a fixed row hands the keys to the next row's Choose new exit, and the last one to Delete", async () => {
+    const second = { ...daemon.slot("eu"), id: "eu2", name: "EU 2", createdAt: new Date(Date.now() + 60_000).toISOString() }
+    second.unifi = { ...second.unifi, name: "EU 2", interface: "pxa2" }
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["eu2", second]]) })
+    const { page, close } = await open("sources/aurora", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const usedBy = dialog.getByRole("region", { name: "Used by" })
+      for (const [name, next] of [["EU", "Exit of EU 2"], ["EU 2", "Delete"]]) {
+        const exit = usedBy.getByRole("combobox", { name: `Exit of ${name}`, exact: true })
+        await exit.click()
+        await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+        await exit.waitFor({ state: "detached" })
+        await until(async () => (await focused(page)) === `BUTTON ${next}`, `after ${name}, the keys on ${next}: ${await focused(page)}`)
+      }
+      assert.equal(await dialog.getByRole("button", { name: "Delete", exact: true }).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a dialog's × is 28 px square with 8 px corners, as Dismiss and every icon button is, and 40 px on a phone", async () => {
+    for (const width of [1280, 360]) {
+      const { page, close } = await open("servers", { width, touch: width < 640 })
+      try {
+        const name = rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true })
+        await name.click()
+        const x = page.getByRole("dialog", { name: "Frankfurt" }).locator("[data-slot=dialog-close]")
+        const drawn = await x.evaluate(async (el) => {
+          await Promise.all(el.closest("[role=dialog]").getAnimations().map((a) => a.finished.catch(() => {})))
+          const r = el.getBoundingClientRect()
+          return [r.width, r.height, getComputedStyle(el).borderTopLeftRadius]
+        })
+        assert.deepEqual(drawn, width < 640 ? [40, 40, "8px"] : [28, 28, "8px"], `${width} px`)
+      } finally {
+        await close()
+      }
     }
   })
 

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ExternalLinkIcon, RouterIcon } from "lucide-react"
+import { CheckIcon, ExternalLinkIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { Fact } from "@/components/card"
@@ -152,13 +151,17 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   shows: () => false,
 }
 
-function AnalyticsCard({ under, children }: { under?: ReactNode; children: ReactNode }) {
+/** The stored choice's mark, after its word, as a source's Refresh marks its default. */
+const SavedMark = () => <span data-slot="saved-mark" className="size-1.5 rounded-full bg-current" aria-hidden />
+
+/** The card around Retention. Once what is stored is known, the label says what its dot means, as Refresh's says Default. */
+function AnalyticsCard({ saved = false, under, children }: { saved?: boolean; under?: ReactNode; children: ReactNode }) {
   return (
     <Card>
       <CardHeader><CardTitle>Analytics</CardTitle></CardHeader>
       <CardContent>
         <Field>
-          <FieldLabel>Retention</FieldLabel>
+          <FieldLabel>Retention{saved && <Quiet className="inline-flex items-center gap-1 font-normal"><SavedMark />Saved</Quiet>}</FieldLabel>
           <div className={SAVE_ROW}>{children}</div>
           {under}
         </Field>
@@ -166,9 +169,6 @@ function AnalyticsCard({ under, children }: { under?: ReactNode; children: React
     </Card>
   )
 }
-
-/** The stored choice's mark, after its word, as a source's Refresh marks its default. */
-const SavedMark = () => <span data-slot="saved-mark" className="size-1.5 rounded-full bg-current" aria-hidden />
 
 /** Retention's choices over what is stored, which keeps its dot whatever is picked, and Save. While the pick differs from it, Cancel
  * after Save takes the pick back to it, so Save never moves. */
@@ -178,7 +178,7 @@ function AnalyticsForm() {
   const saved = settings.state === "read" ? settings.data.analyticsRetentionDays : null
   const out = form.phase === "out"
   return (
-    <AnalyticsCard under={noAnswer(form.phase) && <NoAnswer />}>
+    <AnalyticsCard saved={saved !== null} under={noAnswer(form.phase) && <NoAnswer />}>
       <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
         word={(n) => <>{retentionWord(n)}{n === saved && <SavedMark />}</>} title={(n) => (n === saved ? "Saved" : undefined)}
         onPick={(v) => form.edit({ days: Number(v) })} />
@@ -216,10 +216,11 @@ function coreOf({ version, running }: View["core"]): Core {
 
 const CHECK_FIELD = "check-for-updates"
 
-/** Whether the page checks for a newer release: the stock box, saved at once, apart from Retention's Save, as a group's tick is. It
- * shows what is stored, or what it sent while its write is out. A busy box takes no click, and after a second stands at half
- * strength, so nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read it is drawn and
- * takes no click; a failed read is the cross in its place. */
+/** Whether the page checks for a newer release: a box, saved at once, apart from Retention's Save, as a group's tick is. It is a
+ * button with the checkbox's role, as a group's tick is, so on a phone its press is 40px square around the 16px box. It shows what
+ * is stored, or what it sent while its write is out. A busy box takes no click, and after a second stands at half strength, so
+ * nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read it is drawn and takes no
+ * click; a failed read is the cross in its place. */
 function CheckForUpdatesBox() {
   const settings = useRead(settingsRead)
   const write = useControl(actions.checkForUpdates)
@@ -230,9 +231,16 @@ function CheckForUpdatesBox() {
     <Field orientation="horizontal" className="gap-2 max-sm:min-h-10">
       {settings.state === "failed"
         ? <FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" />
-        : <Checkbox id={CHECK_FIELD} checked={on} disabled={stored === null} aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined}
-            data-control={actions.checkForUpdates.control} className={cn(busy && write.slow && "opacity-50")}
-            onCheckedChange={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }} />}
+        : (
+          <button type="button" role="checkbox" id={CHECK_FIELD} aria-checked={on} data-state={on ? "checked" : "unchecked"} disabled={stored === null}
+            aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined} data-control={actions.checkForUpdates.control}
+            className={cn("group/box flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none disabled:cursor-not-allowed disabled:opacity-50 max-sm:-ml-3 max-sm:size-10 max-sm:rounded-md", busy && write.slow && "opacity-50")}
+            onClick={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }}>
+            <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
+              {on && <CheckIcon className="size-3.5" />}
+            </span>
+          </button>
+        )}
       {/* The label ticks the box too, so on a phone it is the line's full 40px. */}
       <FieldLabel htmlFor={CHECK_FIELD} className="font-normal max-sm:min-h-10 max-sm:flex-1 max-sm:items-center">Check for updates</FieldLabel>
     </Field>

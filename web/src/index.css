@@ -224,20 +224,40 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   background-color: var(--accent);
   border-color: color-mix(in oklch, var(--foreground) 30%, transparent);
 }
-/* A chosen choice under the pointer shifts off the primary it rests in, darker in light and paler in dark, and darker again
-   while pressed. */
+/* A filled primary under the pointer goes darker in both themes, never paler, and darker again while pressed (above). */
+:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
+  background-color: color-mix(in oklch, var(--primary) 86%, black);
+}
+/* A chosen choice is a violet tint (CHOSEN), which deepens under the pointer and again while pressed, in both themes, its ink
+   holding 5:1 in light and 7.5:1 in dark. In a flush group its left edge is drawn over its neighbour's, so its frame goes all round. */
 [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
-  background-color: color-mix(in oklch, var(--primary) 80%, black);
-  border-color: color-mix(in oklch, var(--primary) 80%, black);
+  background-color: color-mix(in oklab, var(--primary) 20%, transparent);
 }
 .dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
-  background-color: color-mix(in oklch, var(--primary) 82%, white);
-  border-color: color-mix(in oklch, var(--primary) 82%, white);
+  background-color: color-mix(in oklab, var(--primary) 35%, transparent);
+}
+@media (min-width: 640px) {
+  [data-slot="toggle-group"][data-spacing="0"]:not([data-orientation="vertical"]) > [data-slot="toggle-group-item"][data-state="on"]:not(:first-child) {
+    --chosen-edge: -1px 0 0 0 color-mix(in oklab, var(--primary) 45%, var(--card));
+    box-shadow: var(--chosen-edge);
+  }
+  .dark [data-slot="toggle-group"][data-spacing="0"]:not([data-orientation="vertical"]) > [data-slot="toggle-group-item"][data-state="on"]:not(:first-child) {
+    --chosen-edge: -1px 0 0 0 color-mix(in oklab, var(--primary) 55%, var(--card));
+  }
 }
 [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):active {
-  background-color: color-mix(in oklch, var(--primary) 68%, black);
-  border-color: color-mix(in oklch, var(--primary) 68%, black);
-  box-shadow: inset 0 1px 2px oklch(0 0 0 / 25%);
+  background-color: color-mix(in oklab, var(--primary) 28%, transparent);
+  box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 15%);
+}
+.dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):active {
+  background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 35%);
+}
+/* A dialog's × is an icon button as every other is, Dismiss on a toast too: 28px square with the 8px corners, 40px on a phone. */
+[data-slot="dialog-close"] {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
 }
 /* On a phone every standard control is 40px tall, and an icon button 40px square, so a thumb finds it: buttons of the default, sm
    and lg sizes and their icon sizes, fields, selects and segmented controls. The xs sizes stay compact: they stand inside a field
@@ -251,9 +271,37 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   [data-slot="select-trigger"] {
     min-height: 2.5rem;
   }
-  /* A field inside an input group fills the group's 40px inside its 1px edge, so a tap anywhere in the frame lands on the field. */
+  /* An input group's frame is 42px, so the field inside its 1px edge is a full 40px and a tap anywhere in the frame lands on it. */
+  [data-slot="input-group"] {
+    min-height: 2.625rem;
+  }
   [data-slot="input-group-control"] {
-    min-height: calc(2.5rem - 2px);
+    min-height: 2.5rem;
+  }
+  /* A segmented control of the standard size comes apart on a phone: each choice a pill of its own, 44px wide and 40px tall, 8px
+     from the next, so no two touch. A wider screen keeps them flush, and so does a compact one (`sm`), as a filter's tabs are,
+     which fit a popover's width. */
+  [data-slot="toggle-group"]:not([data-size="sm"]) {
+    gap: 0.5rem;
+  }
+  [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"] {
+    min-height: 2.5rem;
+    min-width: 2.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][data-state="on"] {
+    border-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  }
+  .dark [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][data-state="on"] {
+    border-color: color-mix(in oklab, var(--primary) 55%, transparent);
+  }
+  [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][aria-invalid="true"] {
+    border-color: var(--destructive);
+  }
+  [data-slot="dialog-close"] {
+    width: 2.5rem;
+    height: 2.5rem;
   }
   :is(button, a)[data-variant][data-size^="icon"]:not([data-size="icon-xs"], [class*="sm:size-"]) {
     min-width: 2.5rem;

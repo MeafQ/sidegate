@@ -10,6 +10,21 @@ describe("Settings", () => {
   const picked = async (page) => (await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio", { checked: true }).innerText()).trim()
   const settingsSave = (page) => page.locator("button[data-control=settings]")
   const settingsRead = (page) => until(async () => (await picked(page)) === "30d", "the settings form")
+  /** A control's ground as drawn over the page, once its transitions end: its colour, how saturated and light it is, and its words'
+   * contrast on it and their weight. */
+  const drawn = (locator) => locator.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+    const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+    const read = (colour) => { paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+    const grounds = []
+    for (let at = el; at; at = at.parentElement) grounds.unshift(getComputedStyle(at).backgroundColor)
+    read("#fff")
+    for (const ground of grounds) read(ground)
+    const rgb = read("transparent")
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const [ground, ink] = [lum(rgb), lum(read(getComputedStyle(el).color))]
+    return { ground: rgb.join(","), chroma: (Math.max(...rgb) - Math.min(...rgb)) / 255, lum: ground, ratio: (Math.max(ground, ink) + 0.05) / (Math.min(ground, ink) + 0.05), weight: getComputedStyle(el).fontWeight }
+  })
 
   test("17. an earlier key's refusal that arrives after another key was typed is a toast, and the typed key stays saveable", async () => {
     daemon.set({ unifiKeyAnswer: "keyRefused" })
@@ -221,42 +236,72 @@ describe("Settings", () => {
       await settingsRead(page)
       const main = page.locator("[data-slot=main]")
       const size = async (el) => { const box = await el.boundingBox(); return [box.width, box.height] }
-      for (const [what, el] of [["Save", settingsSave(page)], ["30d", retention(page, "30d")], ["the key's field", main.locator("[data-slot=input-group]")]]) {
+      for (const [what, el] of [["Save", settingsSave(page)], ["30d", retention(page, "30d")]]) {
         assert.equal((await size(el))[1], 40, what)
       }
+      assert.ok((await size(main.locator("[data-slot=input-group]")))[1] >= 40, "the key's frame")
+      assert.ok((await size(main.getByLabel("API key")))[1] >= 40, "the key's field itself, inside its frame's edge")
       for (const [what, el] of [["Open UniFi", main.getByRole("link", { name: "Open UniFi" })], ["WAN", page.getByRole("button", { name: /^WAN / })], ["Theme", page.getByRole("button", { name: "Theme" })]]) {
         assert.deepEqual(await size(el), [40, 40], what)
       }
       const words = main.locator("label", { hasText: "Check for updates" })
       assert.equal((await size(words))[1], 40)
       const box = page.getByRole("checkbox", { name: "Check for updates" })
+      assert.deepEqual(await box.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height] }), [40, 40], "the box's press is 40 px square")
       const was = await box.isChecked()
       await words.tap()
       await until(async () => (await box.isChecked()) !== was, "a tap on the words ticks the box")
+      await box.tap()
+      await until(async () => (await box.isChecked()) === was, "a tap on the box ticks it back")
+      const choices = await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+      for (const [i, c] of choices.entries()) {
+        assert.ok(c.width >= 44 && c.height >= 40, `choice ${i} is ${c.width}x${c.height}`)
+        if (i > 0) assert.equal(Math.round(c.left - choices[i - 1].right), 8, `choice ${i} stands 8 px off the one before`)
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing runs off the side")
     } finally {
       await close()
     }
   })
 
-  test("17. Retention sits flush beside Save: each choice as wide as the others and as tall as Save, on its line, its pick in Save's primary", async () => {
+  test("17. Retention sits flush beside Save: each choice as wide as the others and as tall as Save, on its line, its pick a violet tint that never outshines Save", async () => {
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("settings", { theme })
+      try {
+        await settingsRead(page)
+        const choices = await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+        const save = await settingsSave(page).evaluate((el) => el.getBoundingClientRect().toJSON())
+        assert.equal(choices.length, 4)
+        assert.ok(choices.every((c) => Math.abs(c.width - choices[0].width) < 0.5), `equal widths: ${choices.map((c) => c.width)}`)
+        assert.ok(choices.every((c) => c.height === save.height && c.top === save.top), "as tall as Save, on its line")
+        /* Save takes its primary once there is something to save; the pointer leaves, so neither is hovered. */
+        await retention(page, "7d").click()
+        await page.mouse.move(0, 0)
+        const [pick, saved] = [await drawn(retention(page, "7d")), await drawn(settingsSave(page))]
+        assert.ok(pick.chroma < saved.chroma / 2, `${theme}: the pick's ground (${pick.ground}) is far less saturated than Save's (${saved.ground})`)
+        assert.ok(pick.ratio >= (theme === "light" ? 5.5 : 8), `${theme}: the pick's words read ${pick.ratio.toFixed(2)}:1`)
+        assert.equal(pick.weight, "600", `${theme}: the pick's words are semibold`)
+        await retention(page, "7d").hover()
+        const hovered = await drawn(retention(page, "7d"))
+        assert.ok(hovered.chroma > pick.chroma, `${theme}: the hovered pick's tint deepens (${pick.ground} → ${hovered.ground}), never washes out`)
+        assert.ok(hovered.ratio >= (theme === "light" ? 5 : 7.5), `${theme}: the hovered pick's words read ${hovered.ratio.toFixed(2)}:1`)
+        await settingsSave(page).hover()
+        const saveHovered = await drawn(settingsSave(page))
+        assert.ok(saveHovered.lum < saved.lum, `${theme}: Save goes darker under the pointer, never paler`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. Retention's label says what its dot means, as Refresh's says Default, once what is stored is read", async () => {
     const { page, close } = await open("settings")
     try {
       await settingsRead(page)
-      const choices = await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
-      const save = await settingsSave(page).evaluate((el) => el.getBoundingClientRect().toJSON())
-      assert.equal(choices.length, 4)
-      assert.ok(choices.every((c) => Math.abs(c.width - choices[0].width) < 0.5), `equal widths: ${choices.map((c) => c.width)}`)
-      assert.ok(choices.every((c) => c.height === save.height && c.top === save.top), "as tall as Save, on its line")
-      /* Read as drawn once the fills' transitions have ended. */
-      const ground = async (el) => {
-        await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
-        return getComputedStyle(el).backgroundColor
-      }
-      /* Save takes its primary once there is something to save; the pointer leaves, so neither is hovered. */
-      await retention(page, "7d").click()
-      await page.mouse.move(0, 0)
-      assert.equal(await retention(page, "7d").evaluate(ground), await settingsSave(page).evaluate(ground), "the pick in Save's primary")
+      const label = page.locator("[data-slot=field-label]", { hasText: "Retention" })
+      assert.equal((await label.innerText()).replace(/\s+/g, " ").trim(), "Retention Saved")
+      assert.equal(await label.locator("[data-slot=saved-mark]").count(), 1, "the dot the stored choice carries")
+      assert.equal(await toneOf(label.getByText("Saved", { exact: true })), "muted")
     } finally {
       await close()
     }
@@ -357,7 +402,7 @@ describe("Settings", () => {
       await retention(page, "30d").focus()
       await page.keyboard.press("ArrowRight")
       await until(async () => (await picked(page)) === "90d", "ArrowRight picks 90d")
-      assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "90d", "the focus with the pick")
+      assert.equal(await page.evaluate(() => document.activeElement?.innerText?.trim()), "90d", "the focus with the pick")
       await page.keyboard.press("ArrowLeft")
       await until(async () => (await picked(page)) === "30d", "ArrowLeft picks 30d back")
       await page.keyboard.press("End")
@@ -442,13 +487,16 @@ describe("Settings", () => {
     }
   })
 
-  test("17. on a phone the key's field itself, not only its frame, fills the frame's 40 px inside its edge", async () => {
+  test("17. on a phone the key's field itself, not only its frame, is a full 40 px inside the frame's edge", async () => {
     const { page, close } = await open("settings", { width: 360, touch: true })
     try {
       await settingsRead(page)
       const main = page.locator("[data-slot=main]")
       const [field, frame] = [await main.getByLabel("API key").boundingBox(), await main.locator("[data-slot=input-group]").boundingBox()]
-      assert.deepEqual([frame.height, field.height, field.y - frame.y], [40, 38, 1])
+      assert.ok(frame.height >= 40, `the frame is ${frame.height} px`)
+      assert.ok(field.height >= 40, `the field is ${field.height} px`)
+      assert.equal(field.y - frame.y, 1, "the field fills the frame inside its 1 px edge")
+      assert.equal(frame.height - field.height, 2)
     } finally {
       await close()
     }
