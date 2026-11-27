@@ -10,16 +10,22 @@ import (
 	"slices"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 // UserAgent is what every fetch sends. A list's host picks nothing by it.
 const UserAgent = "sidegate"
 
+// bodyLimits bound a body on each side of its decoding.
+type bodyLimits struct{ compressed, decoded int64 }
+
 // limits bound one fetch: a bundle streams within MaxBundleBytes on each side of its decoding, and
 // one list is read whole within MaxRemoteBytes.
-var limits = catalogue.Limits{CompressedBytes: MaxBundleBytes, DecodedBytes: MaxBundleBytes, Timeout: 30 * time.Second}
+var limits = bodyLimits{compressed: MaxBundleBytes, decoded: MaxBundleBytes}
+
+// responseTimeout bounds the wait for an answer's headers.
+const responseTimeout = 30 * time.Second
 
 // FetchTimeout bounds one fetch whole, a bundle's download and decoding too.
 const FetchTimeout = 45 * time.Second
@@ -28,20 +34,20 @@ const FetchTimeout = 45 * time.Second
 const headBytes = 256
 
 // Due is when a rule source should next be fetched: never while paused, at once when it never was, and
-// otherwise as catalogue.NextFetch says.
+// otherwise as fetch.NextFetch says.
 func Due(source domain.RuleSource, state domain.RuleSourceFetchState) time.Time {
 	switch {
 	case source.Paused:
-		return catalogue.Never
+		return fetch.Never
 	case state.CheckedAt.IsZero():
 		return state.RetryAfter
 	}
 	every := source.RefreshEvery
 	if every <= 0 {
-		every = catalogue.DefaultRefresh
+		every = fetch.DefaultRefresh
 	}
-	every = min(max(every, catalogue.MinRefresh), catalogue.MaxRefresh)
-	return catalogue.NextFetch(string(source.ID), state.CheckedAt, every, state.Failures, state.RetryAfter)
+	every = min(max(every, fetch.MinRefresh), fetch.MaxRefresh)
+	return fetch.NextFetch(string(source.ID), state.CheckedAt, every, state.Failures, state.RetryAfter)
 }
 
 // SourceBasis is what a read was asked from. The controller drops a read whose source was deleted, or
@@ -66,13 +72,13 @@ type SourceRequest struct {
 	Conditional bool
 }
 
-// SourceRead is created only by Fetcher. Outcome is catalogue.Updated when the body was read: a
+// SourceRead is created only by Fetcher. Outcome is fetch.Updated when the body was read: a
 // single list's Single, a bundle's Lists, each of which took or failed alone, or a routing profile's
 // Profile. Next is the source's state as the read left it, whatever the controller then makes of the
 // lists.
 type SourceRead struct {
 	Basis   SourceBasis
-	Outcome catalogue.Outcome
+	Outcome fetch.Outcome
 	Next    domain.RuleSourceFetchState
 	Single  Parsed
 	Bundle  domain.BundleKind
@@ -84,7 +90,7 @@ type SourceRead struct {
 // picked tag the bundle lacked, Missing.
 type ListRead struct {
 	Snapshot Parsed
-	Failure  catalogue.FailureCode
+	Failure  fetch.FailureCode
 	Missing  []string
 }
 
@@ -105,7 +111,7 @@ type Fetcher struct {
 }
 
 func NewFetcher() *Fetcher {
-	return &Fetcher{client: catalogue.NewClient(limits), now: time.Now, heavy: make(chan struct{}, 1)}
+	return &Fetcher{client: fetch.NewClient(fetch.DefaultRedirects, responseTimeout), now: time.Now, heavy: make(chan struct{}, 1)}
 }
 
 // decoding waits for the heavy gate, and gives back what lets it go.
@@ -129,7 +135,7 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		if m, ok := errors.AsType[MissingTagError](err); ok {
 			missing = m.Tags
 		}
-		out.Outcome, out.Next = catalogue.FetchFailed, failed(req.State, resp, code, now)
+		out.Outcome, out.Next = fetch.FetchFailed, failed(req.State, resp, code, now)
 		out.Next.MissingTags = missing
 		return out
 	}
@@ -146,9 +152,9 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotModified {
 		if asked := resp.Request.Header; asked.Get("If-None-Match") == "" && asked.Get("If-Modified-Since") == "" {
-			return fail(resp, codeError(catalogue.FailUnexpected304)) // Never asked, or a redirect to another origin dropped them.
+			return fail(resp, codeError(fetch.FailUnexpected304)) // Never asked, or a redirect to another origin dropped them.
 		}
-		out.Outcome, out.Next = catalogue.Unchanged, unchanged(req.State, resp, now)
+		out.Outcome, out.Next = fetch.Unchanged, unchanged(req.State, resp, now)
 		return out
 	}
 	bound := limits
@@ -160,7 +166,7 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		return fail(resp, codeError(code))
 	}
 	if isBundle != (req.Shape == domain.ShapeBundle) {
-		return fail(resp, codeError(catalogue.FailFormatChanged))
+		return fail(resp, codeError(FailFormatChanged))
 	}
 	switch req.Shape {
 	case domain.ShapeSingle:
@@ -169,7 +175,7 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		case err != nil:
 			return fail(resp, err)
 		case profile != nil:
-			return fail(resp, codeError(catalogue.FailFormatChanged))
+			return fail(resp, codeError(FailFormatChanged))
 		}
 		out.Single = snapshot
 	case domain.ShapeBundle:
@@ -178,14 +184,14 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		case err != nil:
 			return fail(resp, err)
 		case req.Bundle != "" && kind != req.Bundle:
-			return fail(resp, codeError(catalogue.FailFormatChanged))
+			return fail(resp, codeError(FailFormatChanged))
 		}
 		out.Bundle, out.Lists = kind, lists
 	case domain.ShapeProfile:
 		p, err := readProfile(body)
 		switch {
 		case errors.Is(err, ErrNotProfile):
-			return fail(resp, codeError(catalogue.FailFormatChanged))
+			return fail(resp, codeError(FailFormatChanged))
 		case err != nil:
 			return fail(resp, err)
 		}
@@ -198,12 +204,12 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		}
 		out.Profile = &read
 	default:
-		return fail(resp, codeError(catalogue.FailUnknownFormat))
+		return fail(resp, codeError(fetch.FailUnknownFormat))
 	}
-	out.Outcome = catalogue.Updated
-	out.Next = domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, RetryAfter: catalogue.Floor(req.State.RetryAfter, now), Outcome: domain.OutcomeOK}
+	out.Outcome = fetch.Updated
+	out.Next = domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, RetryAfter: fetch.Floor(req.State.RetryAfter, now), Outcome: domain.OutcomeOK}
 	if req.Shape != domain.ShapeProfile {
-		out.Next.ETag, out.Next.LastModified = catalogue.Validators(resp.Header)
+		out.Next.ETag, out.Next.LastModified = fetch.Validators(resp.Header)
 	}
 	return out
 }
@@ -241,7 +247,7 @@ func (f *Fetcher) readBundle(ctx context.Context, body io.Reader, picks map[doma
 		missing = slices.Compact(missing)
 		switch {
 		case len(missing) > 0:
-			out[id] = ListRead{Failure: catalogue.FailMissingTag, Missing: missing}
+			out[id] = ListRead{Failure: FailMissingTag, Missing: missing}
 		case broken[id] != nil:
 			out[id] = ListRead{Failure: readFailure(broken[id])}
 		default:
@@ -276,7 +282,7 @@ const FormatProfile Format = "profile"
 
 // Inspect reads what location holds, on no validator, and never returns the location, a header, or
 // body text.
-func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspection, catalogue.FailureCode) {
+func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspection, fetch.FailureCode) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	resp, code := f.get(ctx, location, domain.RuleSourceFetchState{})
@@ -285,7 +291,7 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Inspection{}, catalogue.FailUnexpected304
+		return Inspection{}, fetch.FailUnexpected304
 	}
 	body, isBundle, code := open(resp, limits)
 	if code != "" {
@@ -302,7 +308,7 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 		case err != nil:
 			return Inspection{}, readFailure(err)
 		case len(bundle.Tags) == 0:
-			return Inspection{}, catalogue.FailNoUsableEntries
+			return Inspection{}, fetch.FailNoUsableEntries
 		}
 		return Inspection{Format: bundle.Format, Tags: bundle.Tags}, ""
 	}
@@ -322,14 +328,14 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 
 // get asks for location, with state's validators, and is the answer when it is a 200 or a 304. Its
 // body is the caller's to close.
-func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.RuleSourceFetchState) (*http.Response, catalogue.FailureCode) {
+func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.RuleSourceFetchState) (*http.Response, fetch.FailureCode) {
 	u, err := url.Parse(location.Reveal())
-	if err != nil || !catalogue.SourceURL(u) {
-		return nil, catalogue.FailInvalidLocation
+	if err != nil || !fetch.SourceURL(u) {
+		return nil, fetch.FailInvalidLocation
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, catalogue.FailInvalidLocation
+		return nil, fetch.FailInvalidLocation
 	}
 	httpReq.Header.Set("User-Agent", UserAgent)
 	httpReq.Header.Set("Accept", "*/*")
@@ -342,27 +348,27 @@ func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.
 	}
 	resp, err := f.client.Do(httpReq)
 	if err != nil {
-		return nil, catalogue.TransportFailure(err)
+		return nil, fetch.TransportFailure(err)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusNotModified:
 		return resp, ""
 	}
 	resp.Body.Close()
-	return resp, catalogue.HTTPFailure(resp.StatusCode)
+	return resp, fetch.HTTPFailure(resp.StatusCode)
 }
 
 // open is a 200's body as a stream, and whether it begins a bundle. The stream fails ErrTooLarge
 // past limits, having read no more than one byte past them.
-func open(resp *http.Response, limits catalogue.Limits) (*bufio.Reader, bool, catalogue.FailureCode) {
-	r, code := catalogue.OpenBody(resp, limits.CompressedBytes, limits.DecodedBytes)
+func open(resp *http.Response, limits bodyLimits) (*bufio.Reader, bool, fetch.FailureCode) {
+	r, code := fetch.OpenBody(resp, limits.compressed, limits.decoded)
 	if code != "" {
 		return nil, false, code
 	}
 	body := bufio.NewReaderSize(r, headBytes)
 	head, err := body.Peek(headBytes)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, false, catalogue.BodyFailure(err)
+		return nil, false, fetch.BodyFailure(err)
 	}
 	return body, IsGeoDat(head, len(head) < headBytes), ""
 }
@@ -441,11 +447,23 @@ func (f *Fetcher) heavily(ctx context.Context, decode func() (Parsed, error)) (P
 	return p, nil
 }
 
+// A rule source's own failure codes, beside the ones every fetch has.
+const (
+	// A picked tag the bundle lacks, and lists the whole routing has no room for.
+	FailMissingTag     fetch.FailureCode = "missing_tag"
+	FailBudgetExceeded fetch.FailureCode = "budget_exceeded"
+	// A rule source whose URL now holds another shape than it did: a bundle where one list was, or a
+	// profile where a bundle was. What it held stays until the URL holds that again.
+	FailFormatChanged fetch.FailureCode = "format_changed"
+	// A Happ or INCY deeplink, whose lists are pinned, where a routing profile's URL belongs.
+	FailDeeplinkNotSupported fetch.FailureCode = "deeplink_not_supported"
+)
+
 // readFailure is the code for a body that wasn't read into a list: one the list's reader refused, or
 // the stream's own failure.
-func readFailure(err error) catalogue.FailureCode {
+func readFailure(err error) fetch.FailureCode {
 	if code, ok := errors.AsType[codeError](err); ok {
-		return catalogue.FailureCode(code)
+		return fetch.FailureCode(code)
 	}
 	switch {
 	case errors.Is(err, ErrTooLarge), errors.Is(err, ErrTooManyEntries), errors.Is(err, ErrTooManyTags),
@@ -454,43 +472,43 @@ func readFailure(err error) catalogue.FailureCode {
 		errors.Is(err, ErrAmbiguousJSON), errors.Is(err, ErrSharedBundleURL), errors.Is(err, ErrMalformedProfile), errors.Is(err, ErrOverBudget):
 		return parseFailure(err)
 	}
-	return catalogue.BodyFailure(err)
+	return fetch.BodyFailure(err)
 }
 
-func parseFailure(err error) catalogue.FailureCode {
+func parseFailure(err error) fetch.FailureCode {
 	switch {
 	case errors.Is(err, ErrTooLarge):
-		return catalogue.FailTooLarge
+		return fetch.FailTooLarge
 	case errors.Is(err, ErrTooManyEntries), errors.Is(err, ErrTooManyTags):
-		return catalogue.FailTooManyEntries
+		return fetch.FailTooManyEntries
 	case errors.Is(err, ErrMissingTag):
-		return catalogue.FailMissingTag
+		return FailMissingTag
 	case errors.Is(err, ErrBinaryFormat), errors.Is(err, ErrNestedNotBundle), errors.Is(err, ErrTooManyNested),
 		errors.Is(err, ErrAmbiguousJSON), errors.Is(err, ErrSharedBundleURL):
-		return catalogue.FailUnknownFormat
+		return fetch.FailUnknownFormat
 	case errors.Is(err, ErrDeeplinkNotSupported):
-		return catalogue.FailDeeplinkNotSupported
+		return FailDeeplinkNotSupported
 	case errors.Is(err, ErrMalformedProfile):
-		return catalogue.FailMalformed
+		return fetch.FailMalformed
 	case errors.Is(err, ErrOverBudget):
-		return catalogue.FailBudgetExceeded
+		return FailBudgetExceeded
 	}
-	return catalogue.FailNoUsableEntries
+	return fetch.FailNoUsableEntries
 }
 
-func failed(prev domain.RuleSourceFetchState, resp *http.Response, code catalogue.FailureCode, now time.Time) domain.RuleSourceFetchState {
+func failed(prev domain.RuleSourceFetchState, resp *http.Response, code fetch.FailureCode, now time.Time) domain.RuleSourceFetchState {
 	next := prev
 	next.CheckedAt, next.Failure, next.Outcome, next.MissingTags = now, string(code), domain.OutcomeFailed, nil
-	next.Failures, next.RetryAfter = catalogue.Penalty(resp, prev.Failures, catalogue.Floor(prev.RetryAfter, now), now)
+	next.Failures, next.RetryAfter = fetch.Penalty(resp, prev.Failures, fetch.Floor(prev.RetryAfter, now), now)
 	return next
 }
 
 // unchanged keeps each validator a 304 leaves out.
 func unchanged(prev domain.RuleSourceFetchState, resp *http.Response, now time.Time) domain.RuleSourceFetchState {
 	next := prev
-	next.CheckedAt, next.Failure, next.Failures, next.RetryAfter = now, "", 0, catalogue.Floor(prev.RetryAfter, now)
+	next.CheckedAt, next.Failure, next.Failures, next.RetryAfter = now, "", 0, fetch.Floor(prev.RetryAfter, now)
 	next.Outcome, next.MissingTags = domain.OutcomeUnchanged, nil
-	etag, lastModified := catalogue.Validators(resp.Header)
+	etag, lastModified := fetch.Validators(resp.Header)
 	if etag != "" {
 		next.ETag = etag
 	}

@@ -21,6 +21,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
@@ -342,7 +343,7 @@ func (h *pageDaemon) seed(app *App) {
 	for ref, secret := range secrets {
 		c.state.secrets[ref] = secret
 	}
-	c.queue = catalogue.NewQueue[domain.SourceID]()
+	c.queue = fetch.NewQueue[domain.SourceID]()
 	c.queue.Set("aurora", c.due(source, fs))
 	c.setWorld(next)
 	c.publish(time.Now())
@@ -431,7 +432,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 				return
 			case job := <-jobs:
 				select {
-				case results <- catalogue.Refresh{Basis: job.Basis(), Outcome: catalogue.Unchanged, Next: fetchedNow()}:
+				case results <- catalogue.Refresh{Basis: job.Basis(), Outcome: fetch.Unchanged, Next: fetchedNow()}:
 				case <-ctx.Done():
 					return
 				}
@@ -457,14 +458,14 @@ func (h *pageDaemon) readSource(ctx context.Context, req rulelist.SourceRequest)
 	}
 	now := time.Now()
 	if answer != "" {
-		return rulelist.SourceRead{Basis: req.Basis, Outcome: catalogue.FetchFailed,
+		return rulelist.SourceRead{Basis: req.Basis, Outcome: fetch.FetchFailed,
 			Next: domain.RuleSourceFetchState{CheckedAt: now, Failures: req.State.Failures + 1, Failure: answer, Outcome: domain.OutcomeFailed}}
 	}
 	snapshot, err := rulelist.Parse("example.com\n192.0.2.0/24", false)
 	if err != nil {
 		panic(err)
 	}
-	read := rulelist.SourceRead{Basis: req.Basis, Outcome: catalogue.Updated, Next: domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, Outcome: domain.OutcomeOK}}
+	read := rulelist.SourceRead{Basis: req.Basis, Outcome: fetch.Updated, Next: domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, Outcome: domain.OutcomeOK}}
 	switch req.Shape {
 	case domain.ShapeSingle:
 		read.Single = snapshot

@@ -19,6 +19,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
@@ -112,23 +113,23 @@ func wireSamples(t *testing.T) map[string]any {
 			{Key: "a", Place: 1, Name: "Sweden 🇸🇪", Servers: 2, Skipped: []domain.Skip{{Index: 2, Tag: "relay", Reason: domain.SkipHop}, {Index: 4, Tag: "DIRECT", Reason: domain.SkipHelper, Protocol: "freedom"}}},
 			{Place: 3, Name: "Warsaw", Skipped: []domain.Skip{{Index: 1, Tag: "proxy", Reason: domain.SkipRefused, Position: 1, Code: string(catalogue.CodeInsecureTLS), Field: "allowInsecure"}}},
 		}}, Added: at.Add(-72 * time.Hour)}
-	var fetch catalogue.FetchState
+	var fetchState catalogue.FetchState
 	body := fmt.Sprintf(`{"checked_at":%q,"updated_at":%q,"failures":2,"failure":"http_503"}`, at.Format(time.RFC3339), at.Format(time.RFC3339))
-	if err := fetch.UnmarshalBinary([]byte(body)); err != nil {
+	if err := fetchState.UnmarshalBinary([]byte(body)); err != nil {
 		t.Fatal(err)
 	}
 	diff := refreshEvent{Added: 1, Missing: 2, Changed: 3, Diagnostics: []catalogue.Diagnostic{{Entry: 4, Code: catalogue.CodeUnsupportedProtocol, Field: "field"}}}
 	world := r.c.world
 	facts := ownerFacts{Moves7d: 2, FirstChoice: ptr(domain.LineageID("a")), Order: []domain.LineageID{"a", "b"},
 		Preferred: &PreferredDTO{Server: "a", EndsAt: at.Add(21 * time.Hour)}}
-	samples["SourceView.remote"] = sourceView(remote, "Remote", fetch, world, at.Add(time.Hour), &diff, facts)
+	samples["SourceView.remote"] = sourceView(remote, "Remote", fetchState, world, at.Add(time.Hour), &diff, facts)
 	samples["GroupView.preferred"] = groupView(world.groups["mine"], world, facts)
 	samples["SourceView.manual"] = sourceView(domain.Source{ID: "s", Revision: 1, Name: "Manual",
 		Origin: domain.ManualOrigin(domain.Manual{Text: "ref"})}, "Manual", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 	samples["SourceView.unread"] = sourceView(domain.Source{ID: "new", Revision: 1, Name: "New", Origin: domain.ManualOrigin(domain.Manual{})}, "New", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 
 	samples["BuiltInExitView.preferred"] = allView(world, facts)
-	hosts := map[string]bool{catalogue.HostKey("Sub.Provider.example"): true}
+	hosts := map[string]bool{fetch.HostKey("Sub.Provider.example"): true}
 	single := ruleSourceState{RuleSource: domain.RuleSource{ID: "single", Revision: 2, Name: "Ads", Location: "ref", RefreshEvery: 6 * time.Hour, Holds: domain.SingleHolds()},
 		Fetch: domain.RuleSourceFetchState{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
 	whole := ruleListState{RuleList: domain.RuleList{ID: "ads-list", Revision: 2, Name: "Ads", Origin: domain.FromSource(domain.FromRuleSource{SourceID: "single", Pick: domain.WholePick()})},
@@ -140,12 +141,12 @@ func wireSamples(t *testing.T) map[string]any {
 		Fetch: domain.RuleSourceFetchState{CheckedAt: at, UpdatedAt: at, Outcome: domain.OutcomePartial}}
 	picked := ruleListState{RuleList: domain.RuleList{ID: "streaming", Revision: 3, Name: "Streaming", Origin: domain.FromSource(domain.FromRuleSource{SourceID: "bundle", Pick: tags})},
 		Snapshot: domain.RuleListSnapshot{Digest: "g", Domains: []string{"domain:netflix.com", "domain:youtube.com"}, Skipped: 12},
-		State:    &domain.RuleListState{UpdatedAt: at.Add(-24 * time.Hour), Failure: string(catalogue.FailMissingTag), MissingTags: []string{"youtube"}}}
+		State:    &domain.RuleListState{UpdatedAt: at.Add(-24 * time.Hour), Failure: string(rulelist.FailMissingTag), MissingTags: []string{"youtube"}}}
 	samples["RuleSourceView.bundle"] = ruleSourceView(bundle, domain.NewSecret("https://cdn.example/geosite.dat?key=secret"), hosts, []ruleListState{picked}, world)
 	samples["RuleListView.tags"] = ruleListView(picked, world)
 	profile := ruleSourceState{RuleSource: domain.RuleSource{ID: "profile", Revision: 1, Name: "Roscom", Location: "ref", RefreshEvery: 24 * time.Hour,
 		Holds: domain.ProfileHeld(domain.ProfileHolds{Name: "RoscomVPN", Order: [3]domain.ProfileAction{domain.ActionBlock, domain.ActionProxy, domain.ActionDirect}, Default: domain.ActionProxy})},
-		Fetch: domain.RuleSourceFetchState{CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(catalogue.FailMissingTag), RetryAfter: at.Add(time.Hour),
+		Fetch: domain.RuleSourceFetchState{CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(rulelist.FailMissingTag), RetryAfter: at.Add(time.Hour),
 			Outcome: domain.OutcomeFailed, MissingTags: []string{"geosite:twitch-ads"}}}
 	bucket := ruleListState{RuleList: domain.RuleList{ID: "profiled", Revision: 1, Name: "Roscom · Block sites", Origin: domain.FromSource(domain.FromRuleSource{SourceID: "profile", Pick: domain.BucketPick(domain.BlockSites)})},
 		Snapshot: domain.RuleListSnapshot{Digest: "p", Domains: []string{"domain:ads.example", "domain:torrent.example"}, Skipped: 4},
@@ -343,7 +344,7 @@ func constsOf(t *testing.T, dir, typeName string) []string {
 			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.CONST {
 				for _, spec := range gen.Specs {
 					value := spec.(*ast.ValueSpec)
-					if ident, ok := value.Type.(*ast.Ident); !ok || ident.Name != typeName {
+					if typeOf(value.Type) != typeName {
 						continue
 					}
 					for _, v := range value.Values {
@@ -364,10 +365,25 @@ func constsOf(t *testing.T, dir, typeName string) []string {
 	return out
 }
 
+// typeOf is a declared type's name, qualified by its package's when it has one.
+func typeOf(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.SelectorExpr:
+		if pkg, ok := e.X.(*ast.Ident); ok {
+			return pkg.Name + "." + e.Sel.Name
+		}
+	}
+	return ""
+}
+
 func wireEnums(t *testing.T) map[string][]string {
+	failures := append(constsOf(t, "../fetch", "FailureCode"), constsOf(t, "../rulelist", "fetch.FailureCode")...)
+	slices.Sort(failures)
 	return map[string][]string{"DownReason": names(downNames), "SwitchReason": names(reasonNames), "SignalKind": names(kindNames),
 		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames),
-		"FailureCode": constsOf(t, "../catalogue", "FailureCode"), "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
+		"FailureCode": failures, "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
 		"RefusalReason": constsOf(t, ".", "Reason"),
 		"UpdateOutcome": constsOf(t, ".", "UpdateOutcome"), "UpdateReason": constsOf(t, ".", "UpdateReason"), "CheckFailure": constsOf(t, ".", "CheckFailure")}
 }

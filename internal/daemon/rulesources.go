@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -136,7 +136,7 @@ func (ch *sourceChange) take(l ruleListState, snap domain.RuleListSnapshot, now 
 }
 
 // freeze keeps l's snapshot, saying why the read gave it nothing.
-func (ch *sourceChange) freeze(l ruleListState, failure catalogue.FailureCode, missing []string, removed bool) {
+func (ch *sourceChange) freeze(l ruleListState, failure fetch.FailureCode, missing []string, removed bool) {
 	next, state := l, domain.RuleListState{}
 	if l.State != nil {
 		state = *l.State
@@ -169,12 +169,12 @@ type readUse struct {
 // until the bucket is back or the list's last rule goes.
 func (c *controller) readInto(src ruleSourceState, children []ruleListState, read rulelist.SourceRead, use readUse) sourceChange {
 	ch := unchangedSource(src)
-	if read.Outcome != catalogue.Updated {
+	if read.Outcome != fetch.Updated {
 		ch.source.Fetch = read.Next
 		return ch
 	}
 	next := read.Next
-	var failed []catalogue.FailureCode
+	var failed []fetch.FailureCode
 	created := false
 	switch src.Holds.Shape() {
 	case domain.ShapeSingle:
@@ -186,7 +186,7 @@ func (c *controller) readInto(src ruleSourceState, children []ruleListState, rea
 		for _, l := range children {
 			got, ok := read.Lists[l.ID]
 			if !ok {
-				got.Failure = catalogue.FailUnknownFormat
+				got.Failure = fetch.FailUnknownFormat
 			}
 			switch {
 			case got.Failure != "":
@@ -282,10 +282,10 @@ func (c *controller) listNames(except map[domain.RuleListID]bool) map[string]boo
 
 // failedFetch is prev after a read the routing took nothing of. Its validators go, so the next read is
 // of the body.
-func failedFetch(prev domain.RuleSourceFetchState, code catalogue.FailureCode, now time.Time) domain.RuleSourceFetchState {
+func failedFetch(prev domain.RuleSourceFetchState, code fetch.FailureCode, now time.Time) domain.RuleSourceFetchState {
 	next := prev
 	next.CheckedAt, next.Failure, next.Outcome, next.MissingTags, next.ETag, next.LastModified = now, string(code), domain.OutcomeFailed, nil, "", ""
-	next.Failures, next.RetryAfter = catalogue.Penalty(nil, prev.Failures, catalogue.Floor(prev.RetryAfter, now), now)
+	next.Failures, next.RetryAfter = fetch.Penalty(nil, prev.Failures, fetch.Floor(prev.RetryAfter, now), now)
 	return next
 }
 
@@ -391,9 +391,9 @@ func (c *controller) startSourceFetches(now time.Time) {
 // wanFailure says a read failed for want of any answer, which a WAN outage explains. An answer the host
 // gave, or a body read and refused, is the host's whatever the WAN did.
 func wanFailure(r rulelist.SourceRead) bool {
-	switch catalogue.FailureCode(r.Next.Failure) {
-	case catalogue.FailTimeout, catalogue.FailNetwork:
-		return r.Outcome == catalogue.FetchFailed
+	switch fetch.FailureCode(r.Next.Failure) {
+	case fetch.FailTimeout, fetch.FailNetwork:
+		return r.Outcome == fetch.FetchFailed
 	}
 	return false
 }
@@ -431,7 +431,7 @@ func (c *controller) applySourceRead(ctx context.Context, res sourceResult) erro
 	ch := c.readInto(src, children, res.read, readUse{now: now})
 	if !c.admitsChange(ch) {
 		ch = unchangedSource(src)
-		ch.source.Fetch = failedFetch(src.Fetch, catalogue.FailBudgetExceeded, now)
+		ch.source.Fetch = failedFetch(src.Fetch, rulelist.FailBudgetExceeded, now)
 	}
 	s := &stage{now: now, next: c.world}
 	c.stageChange(s, ch, false)
@@ -480,7 +480,7 @@ func ruleSourceGone() error {
 }
 
 // readRefused is the refusal of a read a write needed and didn't get.
-func readRefused(code catalogue.FailureCode, missing []string) error {
+func readRefused(code fetch.FailureCode, missing []string) error {
 	return fetchRefusal(code, missing)
 }
 
@@ -509,7 +509,7 @@ type CreateRuleSource struct {
 	Request      domain.RequestID
 	ID           domain.RuleSourceID
 	Name         string
-	URL          catalogue.CanonicalURL
+	URL          fetch.CanonicalURL
 	RefreshEvery time.Duration
 	Paused       bool
 	Initial      SourceInitial
@@ -523,7 +523,7 @@ type PutRuleSource struct {
 	Expected     domain.IntentRevision
 	ID           domain.RuleSourceID
 	Name         string
-	URL          *catalogue.CanonicalURL
+	URL          *fetch.CanonicalURL
 	RefreshEvery time.Duration
 	Paused       bool
 	Read         *rulelist.SourceRead
@@ -581,8 +581,8 @@ func (cmd CreateRuleSource) perform(c *controller, s *stage) error {
 	if err := c.duplicateURL("", digest); err != nil {
 		return err
 	}
-	if cmd.Read.Outcome != catalogue.Updated {
-		return readRefused(catalogue.FailureCode(cmd.Read.Next.Failure), cmd.Read.Next.MissingTags)
+	if cmd.Read.Outcome != fetch.Updated {
+		return readRefused(fetch.FailureCode(cmd.Read.Next.Failure), cmd.Read.Next.MissingTags)
 	}
 	src := ruleSourceState{RuleSource: domain.RuleSource{ID: cmd.ID, Revision: domain.RuleSourceRevision(c.state.retired[retiredRuleSource(cmd.ID)]) + 1,
 		Name: strings.TrimSpace(cmd.Name), Location: ruleSourceRef(cmd.ID), URLDigest: digest, RefreshEvery: cmd.RefreshEvery, Paused: cmd.Paused}}
@@ -621,19 +621,19 @@ func (cmd CreateRuleSource) perform(c *controller, s *stage) error {
 		}
 	case domain.ShapeProfile:
 		if cmd.Read.Profile == nil {
-			return readRefused(catalogue.FailFormatChanged, nil)
+			return readRefused(rulelist.FailFormatChanged, nil)
 		}
 		src.Holds = domain.ProfileHeld(cmd.Read.Profile.Holds)
 	default:
 		return refuse(KindValidation, RefusedMalformed, "A rule source holds one list, a bundle, or a routing profile.")
 	}
 	if src.Holds.Shape() != readShape(cmd.Read) {
-		return readRefused(catalogue.FailFormatChanged, nil)
+		return readRefused(rulelist.FailFormatChanged, nil)
 	}
 	ch := c.readInto(src, children, cmd.Read, readUse{now: s.now, making: true})
 	for _, l := range children {
 		if made := ch.lists[l.ID]; made.State == nil || made.State.Failure != "" {
-			return readRefused(catalogue.FailureCode(made.State.Failure), made.State.MissingTags)
+			return readRefused(fetch.FailureCode(made.State.Failure), made.State.MissingTags)
 		}
 	}
 	if len(ch.lists) == 0 {
@@ -685,14 +685,14 @@ func (cmd PutRuleSource) perform(c *controller, s *stage) error {
 		switch read := cmd.Read; {
 		case read == nil || read.Basis.Revision != src.Revision || read.Basis.Members != membersOf(children):
 			return stale(uint64(src.Revision))
-		case read.Outcome != catalogue.Updated:
-			return readRefused(catalogue.FailureCode(read.Next.Failure), read.Next.MissingTags)
+		case read.Outcome != fetch.Updated:
+			return readRefused(fetch.FailureCode(read.Next.Failure), read.Next.MissingTags)
 		}
 		ch = c.readInto(next, children, *cmd.Read, readUse{now: s.now, forced: true})
 		ch.source.Revision, ch.source.URLDigest = next.Revision, digest
 		if kind, ok := src.Holds.Bundle(); ok {
 			if got, _ := ch.source.Holds.Bundle(); got != kind {
-				return readRefused(catalogue.FailFormatChanged, nil)
+				return readRefused(rulelist.FailFormatChanged, nil)
 			}
 		}
 		for _, l := range children {
@@ -701,7 +701,7 @@ func (cmd PutRuleSource) perform(c *controller, s *stage) error {
 				if after.State.RemovedUpstream {
 					return refuse(KindValidation, RefusedBucketRemoved, fmt.Sprintf("The new URL's profile has no %s, which a split route matches.", l.Name))
 				}
-				return readRefused(catalogue.FailureCode(after.State.Failure), after.State.MissingTags)
+				return readRefused(fetch.FailureCode(after.State.Failure), after.State.MissingTags)
 			}
 		}
 		if !c.admitsChange(ch) {

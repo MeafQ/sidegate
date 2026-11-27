@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -196,15 +196,15 @@ func (c *controller) putPicked(s *stage, cmd PutRuleList, current ruleListState,
 			return stale(uint64(current.Revision))
 		case read.Basis.FetchGen != c.fetchGens[src.ID]:
 			return errReadOutrun
-		case read.Outcome != catalogue.Updated:
-			return readRefused(catalogue.FailureCode(read.Next.Failure), read.Next.MissingTags)
+		case read.Outcome != fetch.Updated:
+			return readRefused(fetch.FailureCode(read.Next.Failure), read.Next.MissingTags)
 		}
 		if kind, _ := src.Holds.Bundle(); read.Bundle != kind {
-			return readRefused(catalogue.FailFormatChanged, nil)
+			return readRefused(rulelist.FailFormatChanged, nil)
 		}
 		got, ok := read.Lists[cmd.ID]
 		if !ok {
-			return readRefused(catalogue.FailUnknownFormat, nil)
+			return readRefused(fetch.FailUnknownFormat, nil)
 		}
 		if got.Failure != "" {
 			return readRefused(got.Failure, got.Missing)
@@ -212,7 +212,7 @@ func (c *controller) putPicked(s *stage, cmd PutRuleList, current ruleListState,
 		whole := c.readInto(src, edited, *read, readUse{now: s.now, forced: true})
 		took, _ := whole.list(cmd.ID, c)
 		if took.State == nil || took.State.Failure != "" {
-			return readRefused(catalogue.FailureCode(took.State.Failure), took.State.MissingTags)
+			return readRefused(fetch.FailureCode(took.State.Failure), took.State.MissingTags)
 		}
 		next.Snapshot, next.State = took.Snapshot, took.State
 		// No commit of the source landed since the read, so it is as new as anything the lists hold.
@@ -353,11 +353,11 @@ type RuleListPickDTO struct {
 
 // RuleListStateDTO is what was last observed of a list picked of a source.
 type RuleListStateDTO struct {
-	UpdatedAt       *time.Time             `json:"updatedAt"`
-	AddedAt         *time.Time             `json:"addedAt"`
-	FailureCode     *catalogue.FailureCode `json:"failureCode"`
-	MissingTags     []string               `json:"missingTags"`
-	RemovedUpstream bool                   `json:"removedUpstream"`
+	UpdatedAt       *time.Time         `json:"updatedAt"`
+	AddedAt         *time.Time         `json:"addedAt"`
+	FailureCode     *fetch.FailureCode `json:"failureCode"`
+	MissingTags     []string           `json:"missingTags"`
+	RemovedUpstream bool               `json:"removedUpstream"`
 }
 
 func timeDTO(t time.Time) *time.Time {
@@ -367,11 +367,11 @@ func timeDTO(t time.Time) *time.Time {
 	return &t
 }
 
-func failureDTO(code string) *catalogue.FailureCode {
+func failureDTO(code string) *fetch.FailureCode {
 	if code == "" {
 		return nil
 	}
-	f := catalogue.FailureCode(code)
+	f := fetch.FailureCode(code)
 	return &f
 }
 
@@ -408,25 +408,25 @@ func (w *web) ruleListText(r *http.Request) (any, *Answer) {
 func refreshEvery(seconds float64) (time.Duration, *Answer) {
 	every := time.Duration(seconds * float64(time.Second))
 	if every == 0 {
-		every = catalogue.DefaultRefresh
+		every = fetch.DefaultRefresh
 	}
-	if every < catalogue.MinRefresh || every > catalogue.MaxRefresh {
+	if every < fetch.MinRefresh || every > fetch.MaxRefresh {
 		return 0, invalid(RefusedBadRefresh, "A rule source refreshes every 15 minutes to 7 days.")
 	}
 	return every, nil
 }
 
 // sourceURL is a rule source's URL as a write or an inspection sends it, in its canonical form.
-func sourceURL(raw string) (catalogue.CanonicalURL, *Answer) {
+func sourceURL(raw string) (fetch.CanonicalURL, *Answer) {
 	switch {
 	case strings.TrimSpace(raw) == "":
-		return catalogue.CanonicalURL{}, invalid(RefusedNoURL, "A rule source needs a URL.")
+		return fetch.CanonicalURL{}, invalid(RefusedNoURL, "A rule source needs a URL.")
 	case rulelist.IsDeeplink(raw):
-		return catalogue.CanonicalURL{}, deeplinkRefused()
+		return fetch.CanonicalURL{}, deeplinkRefused()
 	}
-	u, err := catalogue.ParseURL(raw)
+	u, err := fetch.ParseURL(raw)
 	if err != nil {
-		return catalogue.CanonicalURL{}, invalid(RefusedNotHTTPS, "The rule source's URL must be an https address.")
+		return fetch.CanonicalURL{}, invalid(RefusedNotHTTPS, "The rule source's URL must be an https address.")
 	}
 	return u, nil
 }

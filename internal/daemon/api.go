@@ -15,6 +15,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
@@ -643,10 +644,10 @@ type ProviderDTO struct {
 
 // FetchDTO is the display-safe part of a source's or rule list's fetch state.
 type FetchDTO struct {
-	CheckedAt   *time.Time             `json:"checkedAt"`
-	UpdatedAt   *time.Time             `json:"updatedAt"`
-	Failures    uint32                 `json:"failures"`
-	FailureCode *catalogue.FailureCode `json:"failureCode"`
+	CheckedAt   *time.Time         `json:"checkedAt"`
+	UpdatedAt   *time.Time         `json:"updatedAt"`
+	Failures    uint32             `json:"failures"`
+	FailureCode *fetch.FailureCode `json:"failureCode"`
 }
 
 // DiagnosticDTO is schema.ts's Diagnostic.
@@ -1121,16 +1122,16 @@ type ReplacedEvent struct {
 // RefreshEventDTO is schema.ts's RefreshEvent: one fetch of a source. A failure the WAN explains
 // doesn't count against the provider.
 type RefreshEventDTO struct {
-	At          time.Time              `json:"at"`
-	Outcome     string                 `json:"outcome"`
-	FailureCode *catalogue.FailureCode `json:"failureCode"`
-	WANExcluded bool                   `json:"wanExcluded"`
-	Added       int                    `json:"added"`
-	Changed     int                    `json:"changed"`
-	Missing     int                    `json:"missing"`
+	At          time.Time          `json:"at"`
+	Outcome     string             `json:"outcome"`
+	FailureCode *fetch.FailureCode `json:"failureCode"`
+	WANExcluded bool               `json:"wanExcluded"`
+	Added       int                `json:"added"`
+	Changed     int                `json:"changed"`
+	Missing     int                `json:"missing"`
 }
 
-var outcomeNames = map[catalogue.Outcome]string{catalogue.Updated: "updated", catalogue.Unchanged: "unchanged", catalogue.FetchFailed: "failed"}
+var outcomeNames = map[fetch.Outcome]string{fetch.Updated: "updated", fetch.Unchanged: "unchanged", fetch.FetchFailed: "failed"}
 
 const maxRefreshEvents = 50
 
@@ -1415,7 +1416,7 @@ func diagnosticDTOs(diagnostics []catalogue.Diagnostic) []DiagnosticDTO {
 func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Time) *RemoteOriginDTO {
 	meta, status := fs.Provider(), fs.Status()
 	view := &RemoteOriginDTO{
-		Host: catalogue.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
+		Host: fetch.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
 		Provider: ProviderDTO{Title: meta.Title, Announcement: meta.Announcement, SupportURL: meta.SupportURL, ProfileURL: meta.ProfileURL,
 			Quota: QuotaDTO{Upload: meta.Quota.Upload, Download: meta.Quota.Download, Limit: meta.Quota.Limit, Expires: meta.Quota.Expires, Refills: meta.Quota.Refills}},
 		Fetch: fetchDTO(status.CheckedAt, status.UpdatedAt, status.Failures, status.FailureCode),
@@ -1431,7 +1432,7 @@ func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Tim
 	return view
 }
 
-func fetchDTO(checked, updated time.Time, failures uint32, failure catalogue.FailureCode) FetchDTO {
+func fetchDTO(checked, updated time.Time, failures uint32, failure fetch.FailureCode) FetchDTO {
 	out := FetchDTO{Failures: failures}
 	if !checked.IsZero() {
 		out.CheckedAt = &checked

@@ -14,6 +14,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 // applyDocument is the one path a parsed document takes into the catalogue, from a refresh or a
@@ -171,7 +172,7 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 		manual, _ := current.Origin.Manual()
 		replace(&manual.Text, "text", in.Manual.Text)
 		source.Origin = domain.ManualOrigin(manual)
-		event := refreshEvent{Source: cmd.ID, At: s.now, Outcome: catalogue.Updated}
+		event := refreshEvent{Source: cmd.ID, At: s.now, Outcome: fetch.Updated}
 		c.applyDocument(s, &source, *in.Manual.Document, s.now, &event)
 		s.tx.RefreshEvents = []refreshEvent{event}
 	case !exists:

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -111,7 +111,7 @@ func TestABundlesListsTakeAReadEachAlone(t *testing.T) {
 		if len(video.Snapshot.Domains) != 2 || video.State.Failure != "" || !video.State.UpdatedAt.Equal(r.clock) {
 			t.Errorf("the list that took: %+v %+v", video.Snapshot, video.State)
 		}
-		if games.Snapshot.Digest != frozen.Digest || games.State.Failure != string(catalogue.FailMissingTag) || !slices.Equal(games.State.MissingTags, []string{"deadtag", "steam"}) {
+		if games.Snapshot.Digest != frozen.Digest || games.State.Failure != string(rulelist.FailMissingTag) || !slices.Equal(games.State.MissingTags, []string{"deadtag", "steam"}) {
 			t.Errorf("the list that lacked: %+v %+v", games.Snapshot, games.State)
 		}
 	}
@@ -119,7 +119,7 @@ func TestABundlesListsTakeAReadEachAlone(t *testing.T) {
 	r = r.reopened()
 	check(r)
 	view := ruleListView(r.c.state.lists["games"], r.c.world)
-	if view.State == nil || view.State.FailureCode == nil || *view.State.FailureCode != catalogue.FailMissingTag || !slices.Equal(view.State.MissingTags, []string{"deadtag", "steam"}) {
+	if view.State == nil || view.State.FailureCode == nil || *view.State.FailureCode != rulelist.FailMissingTag || !slices.Equal(view.State.MissingTags, []string{"deadtag", "steam"}) {
 		t.Errorf("the view says %+v", view.State)
 	}
 	r.clock = r.clock.Add(2 * time.Hour)
@@ -179,12 +179,12 @@ func TestABundleNoListTookFails(t *testing.T) {
 	r.applyRead("geo", r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"video": lacked("netflix"), "games": lacked("epic", "steam")}))
 	check := func(r *rig) {
 		t.Helper()
-		if src := r.c.state.ruleSources["geo"]; src.Fetch.Outcome != domain.OutcomeFailed || src.Fetch.Failure != string(catalogue.FailMissingTag) || src.Fetch.Failures != 1 ||
+		if src := r.c.state.ruleSources["geo"]; src.Fetch.Outcome != domain.OutcomeFailed || src.Fetch.Failure != string(rulelist.FailMissingTag) || src.Fetch.Failures != 1 ||
 			src.Fetch.ETag != "" || src.Fetch.LastModified != "" {
 			t.Errorf("%+v", src.Fetch)
 		}
 		for id, want := range map[domain.RuleListID][]string{"video": {"netflix"}, "games": {"epic", "steam"}} {
-			if l := r.c.state.lists[id]; l.Snapshot.Empty() || l.State.Failure != string(catalogue.FailMissingTag) || !slices.Equal(l.State.MissingTags, want) {
+			if l := r.c.state.lists[id]; l.Snapshot.Empty() || l.State.Failure != string(rulelist.FailMissingTag) || !slices.Equal(l.State.MissingTags, want) {
 				t.Errorf("%s: %+v %+v", id, l.Snapshot, l.State)
 			}
 		}
@@ -276,7 +276,7 @@ func TestAProfilesListsFollowItsBuckets(t *testing.T) {
 	if children := childrenOf(r.c.state.lists, "roscom"); len(children) != 0 {
 		t.Errorf("lists left %v", children)
 	}
-	if due := r.c.state.ruleSources["roscom"].due(); due.Equal(catalogue.Never) {
+	if due := r.c.state.ruleSources["roscom"].due(); due.Equal(fetch.Never) {
 		t.Error("a profile of no lists is read no more")
 	}
 }
@@ -291,17 +291,17 @@ func TestAFailedProfileKeepsEveryList(t *testing.T) {
 	}
 	lists := r.c.state.lists
 	r.clock = r.clock.Add(time.Hour)
-	r.applyRead("roscom", r.failedRead("roscom", catalogue.FailMissingTag, "geoip:gone", "geosite:deadtag"))
+	r.applyRead("roscom", r.failedRead("roscom", rulelist.FailMissingTag, "geoip:gone", "geosite:deadtag"))
 	r = r.reopened()
 	src := r.c.state.ruleSources["roscom"]
-	if src.Fetch.Outcome != domain.OutcomeFailed || src.Fetch.Failure != string(catalogue.FailMissingTag) || !slices.Equal(src.Fetch.MissingTags, []string{"geoip:gone", "geosite:deadtag"}) {
+	if src.Fetch.Outcome != domain.OutcomeFailed || src.Fetch.Failure != string(rulelist.FailMissingTag) || !slices.Equal(src.Fetch.MissingTags, []string{"geoip:gone", "geosite:deadtag"}) {
 		t.Errorf("%+v", src.Fetch)
 	}
 	view := ruleSourceView(src, r.c.state.secrets[src.Location], nil, childrenOf(r.c.state.lists, "roscom"), r.c.world)
 	if !slices.Equal(view.Fetch.MissingTags, []string{"geoip:gone", "geosite:deadtag"}) || view.Fetch.FailureCode == nil {
 		t.Errorf("the view says %+v", view.Fetch)
 	}
-	r.applyRead("roscom", r.failedRead("roscom", catalogue.FailMalformed))
+	r.applyRead("roscom", r.failedRead("roscom", fetch.FailMalformed))
 	for id, l := range lists {
 		if got := r.c.state.lists[id]; got.Snapshot.Digest != l.Snapshot.Digest || got.State.RemovedUpstream {
 			t.Errorf("%s: %+v", id, got)
@@ -455,7 +455,7 @@ func TestRuleSourcesShareTheRoom(t *testing.T) {
 	wantRefusal(t, "a source past the room", err, KindValidation, RefusedBudgetExceeded)
 	r.single("more", "more-list", "More", "https://lists.example/more.txt", "more.example")
 	r.applyRead("more", r.singleRead(strings.ReplaceAll(big, "h", "y")))
-	if src := r.c.state.ruleSources["more"]; src.Fetch.Failure != string(catalogue.FailBudgetExceeded) || src.Fetch.ETag != "" || len(r.c.state.lists["more-list"].Snapshot.Domains) != 1 {
+	if src := r.c.state.ruleSources["more"]; src.Fetch.Failure != string(rulelist.FailBudgetExceeded) || src.Fetch.ETag != "" || len(r.c.state.lists["more-list"].Snapshot.Domains) != 1 {
 		t.Errorf("a read past the room: %+v", src.Fetch)
 	}
 }

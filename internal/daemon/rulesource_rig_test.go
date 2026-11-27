@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -52,7 +52,7 @@ func (r *rig) paste(id domain.RuleListID, text string) {
 
 // readOK is a read that took the body, with validators.
 func (r *rig) readOK(etag string) rulelist.SourceRead {
-	return rulelist.SourceRead{Outcome: catalogue.Updated, Next: domain.RuleSourceFetchState{ETag: etag, CheckedAt: r.clock, UpdatedAt: r.clock, Outcome: domain.OutcomeOK}}
+	return rulelist.SourceRead{Outcome: fetch.Updated, Next: domain.RuleSourceFetchState{ETag: etag, CheckedAt: r.clock, UpdatedAt: r.clock, Outcome: domain.OutcomeOK}}
 }
 
 // singleRead is a read of one list's text.
@@ -76,7 +76,7 @@ func (r *rig) took(text string) rulelist.ListRead {
 
 // lacked is a bundle's list that lacked tags.
 func lacked(tags ...string) rulelist.ListRead {
-	return rulelist.ListRead{Failure: catalogue.FailMissingTag, Missing: tags}
+	return rulelist.ListRead{Failure: rulelist.FailMissingTag, Missing: tags}
 }
 
 // profileRead is a read of a profile holding each bucket's text.
@@ -92,16 +92,16 @@ func (r *rig) profileRead(buckets map[domain.ProfileBucket]string) rulelist.Sour
 }
 
 // failedRead is a read that failed with code, and missing tags.
-func (r *rig) failedRead(id domain.RuleSourceID, code catalogue.FailureCode, missing ...string) rulelist.SourceRead {
+func (r *rig) failedRead(id domain.RuleSourceID, code fetch.FailureCode, missing ...string) rulelist.SourceRead {
 	prev := r.c.state.ruleSources[id].Fetch
 	next := prev
 	next.CheckedAt, next.Failures, next.Failure, next.Outcome, next.MissingTags = r.clock, prev.Failures+1, string(code), domain.OutcomeFailed, missing
-	return rulelist.SourceRead{Outcome: catalogue.FetchFailed, Next: next}
+	return rulelist.SourceRead{Outcome: fetch.FetchFailed, Next: next}
 }
 
-func mustURL(t *testing.T, raw string) catalogue.CanonicalURL {
+func mustURL(t *testing.T, raw string) fetch.CanonicalURL {
 	t.Helper()
-	u, err := catalogue.ParseURL(raw)
+	u, err := fetch.ParseURL(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

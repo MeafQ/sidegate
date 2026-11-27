@@ -62,7 +62,7 @@ func (s *signalLoop) measure(ctx context.Context, route gateway.ProbeRoute, targ
 	failed := func(err error) measurement {
 		return measurement{err: err, neverAsked: dialFailed.Load() || errors.Is(err, errBadTargetURL)}
 	}
-	first, err := fetch(ctx, client, target)
+	first, err := timeRequest(ctx, client, target)
 	if err != nil {
 		return failed(err)
 	}
@@ -73,7 +73,7 @@ func (s *signalLoop) measure(ctx context.Context, route gateway.ProbeRoute, targ
 	}
 	var pings []time.Duration
 	for range reused {
-		next, err := fetch(ctx, client, target)
+		next, err := timeRequest(ctx, client, target)
 		if err != nil {
 			return failed(err)
 		}
@@ -99,10 +99,10 @@ type fetched struct {
 
 var errBadTargetURL = errors.New("bad target URL")
 
-// fetch times one request to the first response byte, since client.Do also waits for the
+// timeRequest times one request to the first response byte, since client.Do also waits for the
 // rest of the headers. net/http may retry a GET on a new connection after a reused one
 // dies, so GotConn can fire twice, and one new connection means the request wasn't reused.
-func fetch(ctx context.Context, client *http.Client, target probeTarget) (fetched, error) {
+func timeRequest(ctx context.Context, client *http.Client, target probeTarget) (fetched, error) {
 	// The transport's callbacks run on its goroutines, and can outlive client.Do on a timeout.
 	var mu sync.Mutex
 	result := fetched{reused: true}

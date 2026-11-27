@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 type Format uint8
@@ -55,7 +56,7 @@ func DefaultLimits() Limits {
 		Entries:         2000,
 		GraphDepth:      domain.MaxHops,
 		Nodes:           200_000,
-		Redirects:       5,
+		Redirects:       fetch.DefaultRedirects,
 		Timeout:         30 * time.Second,
 	}
 }

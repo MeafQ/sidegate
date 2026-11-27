@@ -1,4 +1,4 @@
-package catalogue
+package fetch
 
 import (
 	"crypto/sha256"

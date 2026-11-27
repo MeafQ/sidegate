@@ -43,8 +43,9 @@ Server switches are hitless: add new outbound → switch balancer override → r
 |---|---|
 | `cmd/sidegated` | CLI entry points: `serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall` |
 | `internal/domain` | Validated domain types (servers, groups, sources, slots, split routes, rule sources and the rule lists picked of them, selections) |
-| `internal/catalogue` | Subscription fetching (HTTPS-only with SSRF guards), feed parsing, and server lineage matching across renames |
-| `internal/rulelist` | Manual and remote rule list parsing (plain/Xray, Clash YAML, Surge, sing-box JSON, AdGuard, hosts; remote compiled sing-box `.srs` v1–v3 and Mihomo `.mrs`), rule-source reads (one list, a geosite/geoip `.dat` bundle read once for every list picked of it, or a Happ/INCY routing profile), SSRF-safe synchronous fetch-before-save, caching, and canonical rule compilation |
+| `internal/fetch` | Remote fetching shared by subscriptions and rule sources: the HTTPS-only client with SSRF and redirect guards, bounded body decoding, failure codes, refresh cadence and backoff, canonical URLs, and the refresh queue |
+| `internal/catalogue` | Subscription fetching (on `internal/fetch`), feed parsing, and server lineage matching across renames |
+| `internal/rulelist` | Manual and remote rule list parsing (plain/Xray, Clash YAML, Surge, sing-box JSON, AdGuard, hosts; remote compiled sing-box `.srs` v1–v3 and Mihomo `.mrs`), rule-source reads (one list, a geosite/geoip `.dat` bundle read once for every list picked of it, or a Happ/INCY routing profile), synchronous fetch-before-save (on `internal/fetch`), caching, and canonical rule compilation |
 | `internal/runtime` | The single Worker actor managing Xray, WireGuard links, `iptables`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client (manages only sidegate-owned VPN Clients; reads routes to guard deletions) |
 | `internal/metrics` | `metrics.db` storage: batched samples, rollups, retention |

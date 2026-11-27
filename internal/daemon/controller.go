@@ -25,6 +25,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
@@ -34,7 +35,7 @@ import (
 // Settings is what the owner sets apart from slots, sources and groups: how long analytics are
 // kept, and whether the page checks for a newer release. A stored body decodes over DefaultSettings,
 // so a field a later release added reads as its default. A source with no interval of its own or its
-// provider's refreshes every catalogue.DefaultRefresh.
+// provider's refreshes every fetch.DefaultRefresh.
 type Settings struct {
 	AnalyticsRetentionDays int  `json:"analyticsRetentionDays"`
 	CheckForUpdates        bool `json:"checkForUpdates"`
@@ -83,7 +84,7 @@ type App struct {
 	lists     *rulelist.Fetcher
 	// sourceRead and sourceInspect play the rule-source fetcher, for a test.
 	sourceRead    func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
-	sourceInspect func(context.Context, domain.Secret) (rulelist.Inspection, catalogue.FailureCode)
+	sourceInspect func(context.Context, domain.Secret) (rulelist.Inspection, fetch.FailureCode)
 	manual        chan manualProbe
 	feed          eventFeed
 	page          fs.FS
@@ -494,8 +495,8 @@ type controller struct {
 	app        *App
 	targets    []probeTarget
 	timings    timings
-	queue      *catalogue.Queue[domain.SourceID]
-	ruleQueue  *catalogue.Queue[domain.RuleSourceID] // One read of a rule source in flight at most.
+	queue      *fetch.Queue[domain.SourceID]
+	ruleQueue  *fetch.Queue[domain.RuleSourceID] // One read of a rule source in flight at most.
 	goals      chan gateway.Plan
 	plans      chan observationPlan
 	fetchJobs  chan catalogue.Request
@@ -552,7 +553,7 @@ type controller struct {
 
 func newController(st *store, state durableState, recovered world, app *App, targets []probeTarget) *controller {
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue[domain.SourceID](), ruleQueue: catalogue.NewQueue[domain.RuleSourceID](), pressed: map[domain.RuleSourceID]bool{}, fetchGens: map[domain.RuleSourceID]uint64{}, now: time.Now,
+		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), ruleQueue: fetch.NewQueue[domain.RuleSourceID](), pressed: map[domain.RuleSourceID]bool{}, fetchGens: map[domain.RuleSourceID]uint64{}, now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -611,7 +612,7 @@ func generateKeys() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
 func (c *controller) due(source domain.Source, fs catalogue.FetchState) time.Time {
 	remote, ok := source.Origin.Remote()
 	if !ok {
-		return catalogue.Never
+		return fetch.Never
 	}
 	return fs.Due(source.ID, remote)
 }
@@ -1472,12 +1473,12 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 	st := &stage{next: c.world, tx: transaction{Fetches: map[domain.SourceID]catalogue.FetchState{id: r.Next}, Meta: map[string]uint64{}}}
 	event := refreshEvent{Source: id, At: now, Outcome: r.Outcome}
 	switch r.Outcome {
-	case catalogue.Updated:
+	case fetch.Updated:
 		parsed := source
 		c.applyDocument(st, &parsed, r.Document, now, &event)
 		st.tx.Sources = []domain.Source{parsed}
 		source = parsed
-	case catalogue.FetchFailed:
+	case fetch.FetchFailed:
 		event.FailureCode = r.Next.Status().FailureCode
 		event.WANExcluded = !c.evidence.wan.upThroughout(c.queue.Since(id))
 	}
@@ -1493,7 +1494,7 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 		return nil
 	}
 	c.state.fetches[id] = r.Next
-	if r.Outcome == catalogue.Updated {
+	if r.Outcome == fetch.Updated {
 		c.state.sources[id] = source
 		c.setWorld(st.next)
 		st.finish()

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -54,13 +54,13 @@ type ProfileHoldsDTO struct {
 // RuleSourceFetchDTO is how a source's last fetch ended. missingTags names, qualified, the tags a
 // profile's bundles lacked when that failed it.
 type RuleSourceFetchDTO struct {
-	Outcome     domain.FetchOutcome    `json:"outcome"`
-	CheckedAt   *time.Time             `json:"checkedAt"`
-	UpdatedAt   *time.Time             `json:"updatedAt"`
-	Failures    uint32                 `json:"failures"`
-	FailureCode *catalogue.FailureCode `json:"failureCode"`
-	RetryAfter  *time.Time             `json:"retryAfter"`
-	MissingTags []string               `json:"missingTags"`
+	Outcome     domain.FetchOutcome `json:"outcome"`
+	CheckedAt   *time.Time          `json:"checkedAt"`
+	UpdatedAt   *time.Time          `json:"updatedAt"`
+	Failures    uint32              `json:"failures"`
+	FailureCode *fetch.FailureCode  `json:"failureCode"`
+	RetryAfter  *time.Time          `json:"retryAfter"`
+	MissingTags []string            `json:"missingTags"`
 }
 
 func holdsDTO(h domain.RuleSourceHolds) RuleSourceHoldsDTO {
@@ -74,12 +74,12 @@ func holdsDTO(h domain.RuleSourceHolds) RuleSourceHoldsDTO {
 	return out
 }
 
-// subscriptionHosts is the host of every VPN source fetched from a URL, as catalogue.HostKey has it.
+// subscriptionHosts is the host of every VPN source fetched from a URL, as fetch.HostKey has it.
 func subscriptionHosts(sources map[domain.SourceID]domain.Source) map[string]bool {
 	out := map[string]bool{}
 	for _, s := range sources {
 		if remote, ok := s.Origin.Remote(); ok && remote.Host != "" {
-			out[catalogue.HostKey(remote.Host)] = true
+			out[fetch.HostKey(remote.Host)] = true
 		}
 	}
 	return out
@@ -87,7 +87,7 @@ func subscriptionHosts(sources map[domain.SourceID]domain.Source) map[string]boo
 
 // address is what a page may show of a source's URL, and whether it hides more.
 func address(location domain.Secret, hosts map[string]bool) (string, bool) {
-	u, err := catalogue.ParseURL(location.Reveal())
+	u, err := fetch.ParseURL(location.Reveal())
 	switch {
 	case err != nil:
 		return "", true
@@ -108,7 +108,7 @@ func (c *controller) answeredSourceView(src ruleSourceState, location domain.Sec
 
 // hostAddress is the host alone of a source's URL, and whether it hides a path or a query.
 func hostAddress(location domain.Secret) (string, bool) {
-	u, err := catalogue.ParseURL(location.Reveal())
+	u, err := fetch.ParseURL(location.Reveal())
 	if err != nil {
 		return "", true
 	}
@@ -140,7 +140,7 @@ func (a *App) readSource(ctx context.Context, req rulelist.SourceRequest) ruleli
 	return a.lists.Read(ctx, req)
 }
 
-func (a *App) inspectSource(ctx context.Context, location domain.Secret) (rulelist.Inspection, catalogue.FailureCode) {
+func (a *App) inspectSource(ctx context.Context, location domain.Secret) (rulelist.Inspection, fetch.FailureCode) {
 	if a.sourceInspect != nil {
 		return a.sourceInspect(ctx, location)
 	}
@@ -283,8 +283,8 @@ func (w *web) tryCreateSource(r *http.Request, body []byte) pageDecision {
 
 // readAnswer refuses a read that failed, and one that gave the list it was made for nothing.
 func readAnswer(read rulelist.SourceRead, list domain.RuleListID) *Answer {
-	if read.Outcome != catalogue.Updated {
-		return fetchRefused(catalogue.FailureCode(read.Next.Failure), read.Next.MissingTags)
+	if read.Outcome != fetch.Updated {
+		return fetchRefused(fetch.FailureCode(read.Next.Failure), read.Next.MissingTags)
 	}
 	if got, ok := read.Lists[list]; ok && got.Failure != "" {
 		return fetchRefused(got.Failure, got.Missing)
@@ -297,7 +297,7 @@ func duplicateRefused(existing ExistingSource) *Answer {
 }
 
 // sourceAt is the source that reads u, if one does.
-func (p *published) sourceAt(u catalogue.CanonicalURL) *ExistingSource {
+func (p *published) sourceAt(u fetch.CanonicalURL) *ExistingSource {
 	digest := domain.URLDigest(u.Digest())
 	for _, id := range slices.Sorted(mapKeys(p.ruleSources)) {
 		if src := p.ruleSources[id]; src.URLDigest == digest {
@@ -371,9 +371,9 @@ func (w *web) tryPutSource(r *http.Request, body []byte) pageDecision {
 		release()
 		return nil
 	}
-	if read.Outcome != catalogue.Updated {
+	if read.Outcome != fetch.Updated {
 		release()
-		return fetchRefused(catalogue.FailureCode(read.Next.Failure), read.Next.MissingTags)
+		return fetchRefused(fetch.FailureCode(read.Next.Failure), read.Next.MissingTags)
 	}
 	for _, id := range slices.Sorted(mapKeys(read.Lists)) {
 		if got := read.Lists[id]; got.Failure != "" {

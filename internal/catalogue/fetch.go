@@ -2,17 +2,11 @@ package catalogue
 
 import (
 	"cmp"
-	"compress/flate"
-	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"hash/fnv"
-	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
@@ -21,22 +15,12 @@ import (
 	"unicode"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
-const (
-	MinRefresh     = 15 * time.Minute
-	MaxRefresh     = 7 * 24 * time.Hour
-	DefaultRefresh = 6 * time.Hour
-
-	// DefaultUserAgent is what a new source sends. Panels pick a format by User-Agent, and many answer
-	// a name they don't know with 404, so it names a client they serve.
-	DefaultUserAgent = "Happ/3.0.0"
-)
-
-// Never is the deadline of a paused source.
-var Never = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
-
-var backoffSteps = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+// DefaultUserAgent is what a new source sends. Panels pick a format by User-Agent, and many answer
+// a name they don't know with 404, so it names a client they serve.
+const DefaultUserAgent = "Happ/3.0.0"
 
 // FetchState is the catalogue's memory of one source's fetches: HTTP
 // validators, consecutive failures, the provider's Retry-After floor, its refresh
@@ -49,40 +33,26 @@ type FetchState struct {
 	checkedAt          time.Time
 	updatedAt          time.Time
 	failures           uint32
-	failure            FailureCode
+	failure            fetch.FailureCode
 	retryAfter         time.Time
 	metadata           domain.ProviderMetadata
 }
 
-// Due is when a remote source should next be fetched. A paused source is due Never. A
+// Due is when a remote source should next be fetched. A paused source is due fetch.Never. A
 // source never fetched is due at once. Otherwise it is the later of the
 // Retry-After floor and the last check plus the interval on success, or the
 // capped 1/5/15/60 minute step after failures. The interval is the owner's, else
-// the provider hint, else DefaultRefresh, clamped to [MinRefresh, MaxRefresh].
+// the provider hint, else fetch.DefaultRefresh, clamped to [fetch.MinRefresh, fetch.MaxRefresh].
 // Jitter of up to 5% is keyed by the source ID, so Due is a pure function
 // and a boot does not fetch every source at once.
 func (s FetchState) Due(id domain.SourceID, source domain.Remote) time.Time {
 	if source.Paused {
-		return Never
+		return fetch.Never
 	}
 	if s.checkedAt.IsZero() {
 		return s.retryAfter
 	}
-	return NextFetch(string(id), s.checkedAt, s.interval(source), s.failures, s.retryAfter)
-}
-
-// NextFetch is when to fetch again after a fetch at checkedAt: an interval later, or after failures the
-// capped 1/5/15/60 minute step, and never before the Retry-After floor. Jitter of up to 5% is keyed by
-// id.
-func NextFetch(id string, checkedAt time.Time, every time.Duration, failures uint32, retryAfter time.Time) time.Time {
-	if failures > 0 {
-		every = min(backoffSteps[min(int(failures), len(backoffSteps))-1], every)
-	}
-	due := checkedAt.Add(every + jitter(id, every))
-	if retryAfter.After(due) {
-		return retryAfter
-	}
-	return due
+	return fetch.NextFetch(string(id), s.checkedAt, s.interval(source), s.failures, s.retryAfter)
 }
 
 func (s FetchState) interval(source domain.Remote) time.Duration {
@@ -91,15 +61,9 @@ func (s FetchState) interval(source domain.Remote) time.Duration {
 		d = s.metadata.SuggestedRefresh
 	}
 	if d <= 0 {
-		d = DefaultRefresh
+		d = fetch.DefaultRefresh
 	}
-	return min(max(d, MinRefresh), MaxRefresh)
-}
-
-func jitter(id string, d time.Duration) time.Duration {
-	h := fnv.New64a()
-	h.Write([]byte(id))
-	return time.Duration(h.Sum64()%1001) * (d / 20) / 1000
+	return min(max(d, fetch.MinRefresh), fetch.MaxRefresh)
 }
 
 // ManualDue is the earliest time a manual refresh may start: now, unless the
@@ -118,7 +82,7 @@ func (s FetchState) Provider() domain.ProviderMetadata { return s.metadata }
 type Status struct {
 	CheckedAt, UpdatedAt time.Time
 	Failures             uint32
-	FailureCode          FailureCode
+	FailureCode          fetch.FailureCode
 }
 
 func (s FetchState) Status() Status {
@@ -131,7 +95,7 @@ type fetchStateWire struct {
 	CheckedAt    time.Time               `json:"checked_at"`
 	UpdatedAt    time.Time               `json:"updated_at"`
 	Failures     uint32                  `json:"failures,omitempty"`
-	Failure      FailureCode             `json:"failure,omitempty"`
+	Failure      fetch.FailureCode       `json:"failure,omitempty"`
 	RetryAfter   time.Time               `json:"retry_after"`
 	Metadata     domain.ProviderMetadata `json:"metadata"`
 }
@@ -183,101 +147,21 @@ func NewRequest(basis Basis, userAgent string, location, hwid domain.Secret, sta
 
 func (r Request) Basis() Basis { return r.basis }
 
-type Outcome uint8
-
-const (
-	Updated Outcome = iota + 1
-	Unchanged
-	FetchFailed
-)
-
 // Refresh is created only by Fetcher. Document is set only when Outcome is
-// Updated. Next replaces the source's FetchState when the controller commits.
+// fetch.Updated. Next replaces the source's FetchState when the controller commits.
 type Refresh struct {
 	Basis    Basis
-	Outcome  Outcome
+	Outcome  fetch.Outcome
 	Document Document
 	Next     FetchState
 }
 
-// FailureCode is why a fetch failed: one of the constants below, or HTTPFailure's. It is a safe
-// code, never a URL, header, or body snippet. The page has words for each constant.
-type FailureCode string
-
-const (
-	FailInvalidLocation  FailureCode = "invalid_location"
-	FailAddressBlocked   FailureCode = "address_blocked"
-	FailTooManyRedirects FailureCode = "too_many_redirects"
-	FailRedirectRefused  FailureCode = "redirect_refused"
-	FailTimeout          FailureCode = "timeout"
-	FailNetwork          FailureCode = "network"
-	FailTooLarge         FailureCode = "too_large"
-	FailBadEncoding      FailureCode = "bad_encoding"
-	FailUnexpected304    FailureCode = "unexpected_304"
-	FailMalformed        FailureCode = "malformed"
-	FailUnknownFormat    FailureCode = "unknown_format"
-	FailTooManyEntries   FailureCode = "too_many_entries"
-	FailNoUsableEntries  FailureCode = "no_usable_entries"
-
-	// A rule source's own: a picked tag the bundle lacks, and lists the whole routing has no room for.
-	FailMissingTag     FailureCode = "missing_tag"
-	FailBudgetExceeded FailureCode = "budget_exceeded"
-	// A rule source whose URL now holds another shape than it did: a bundle where one list was, or a
-	// profile where a bundle was. What it held stays until the URL holds that again.
-	FailFormatChanged FailureCode = "format_changed"
-	// A Happ or INCY deeplink, whose lists are pinned, where a routing profile's URL belongs.
-	FailDeeplinkNotSupported FailureCode = "deeplink_not_supported"
-)
-
-// HTTPFailure is the code for an answer with a status other than 200 or 304.
-func HTTPFailure(status int) FailureCode { return FailureCode("http_" + strconv.Itoa(status)) }
-
-var (
-	errAddressBlocked   = errors.New(string(FailAddressBlocked))
-	errTooManyRedirects = errors.New(string(FailTooManyRedirects))
-	errRedirectRefused  = errors.New(string(FailRedirectRefused))
-)
-
-// deviceHeaders identify this gateway to panels that limit devices (Remnawave
-// HWID). Each source has its own device ID.
-var deviceHeaders = []string{"X-Hwid", "X-Device-Os", "X-Device-Model"}
-
 // Fetcher is safe for a fixed pool of workers. It holds no per-source state.
 type Fetcher struct {
-	web
 	client    *http.Client
 	limits    Limits
 	countries *countryResolver
 	now       func() time.Time
-}
-
-// web reaches only public addresses, over HTTPS, through at most redirects redirects.
-type web struct {
-	resolver  *net.Resolver
-	allow     func(netip.Addr) bool
-	redirects int
-}
-
-// NewClient is the client every remote list is fetched with, one that limits bound.
-func NewClient(limits Limits) *http.Client {
-	limits = limits.withDefaults()
-	return (&web{resolver: net.DefaultResolver, allow: publicAddr, redirects: limits.Redirects}).client(limits.Timeout)
-}
-
-func (w *web) client(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 nil, // Environment proxies are never inherited.
-			DialContext:           w.dial,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: timeout,
-			DisableCompression:    true,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          4,
-			IdleConnTimeout:       30 * time.Second,
-		},
-		CheckRedirect: w.checkRedirect,
-	}
 }
 
 // NewFetcher fails only on an invalid country rule.
@@ -287,10 +171,7 @@ func NewFetcher(limits Limits, countries CountryPolicy) (*Fetcher, error) {
 		return nil, err
 	}
 	limits = limits.withDefaults()
-	f := &Fetcher{limits: limits, countries: resolver, now: time.Now,
-		web: web{resolver: net.DefaultResolver, allow: publicAddr, redirects: limits.Redirects}}
-	f.client = f.web.client(limits.Timeout)
-	return f, nil
+	return &Fetcher{client: fetch.NewClient(limits.Redirects, limits.Timeout), limits: limits, countries: resolver, now: time.Now}, nil
 }
 
 // Fetch never returns the location, a header, or body text in any outcome.
@@ -298,18 +179,18 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	now := f.now()
 	out := Refresh{Basis: req.basis}
 	location, err := url.Parse(req.location.Reveal())
-	fail := func(resp *http.Response, code FailureCode) Refresh {
-		out.Outcome, out.Next = FetchFailed, advance(req.state, resp, location, code, now)
+	fail := func(resp *http.Response, code fetch.FailureCode) Refresh {
+		out.Outcome, out.Next = fetch.FetchFailed, advance(req.state, resp, location, code, now)
 		return out
 	}
-	if err != nil || !SourceURL(location) {
-		return fail(nil, FailInvalidLocation)
+	if err != nil || !fetch.SourceURL(location) {
+		return fail(nil, fetch.FailInvalidLocation)
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.limits.Timeout)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if err != nil {
-		return fail(nil, FailInvalidLocation)
+		return fail(nil, fetch.FailInvalidLocation)
 	}
 	httpReq.Header.Set("User-Agent", orDefault(req.userAgent, DefaultUserAgent))
 	httpReq.Header.Set("Accept", "*/*")
@@ -327,21 +208,21 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	}
 	resp, err := f.client.Do(httpReq)
 	if err != nil {
-		return fail(nil, TransportFailure(err))
+		return fail(nil, fetch.TransportFailure(err))
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:
 		if sent := resp.Request.Header; sent.Get("If-None-Match") == "" && sent.Get("If-Modified-Since") == "" {
-			return fail(resp, FailUnexpected304) // A redirect to another origin drops the validators.
+			return fail(resp, fetch.FailUnexpected304) // A redirect to another origin drops the validators.
 		}
-		out.Outcome, out.Next = Unchanged, advance(req.state, resp, location, "", now)
+		out.Outcome, out.Next = fetch.Unchanged, advance(req.state, resp, location, "", now)
 		return out
 	default:
-		return fail(resp, HTTPFailure(resp.StatusCode))
+		return fail(resp, fetch.HTTPFailure(resp.StatusCode))
 	}
-	body, code := ReadBody(resp, f.limits.CompressedBytes, f.limits.DecodedBytes)
+	body, code := fetch.ReadBody(resp, f.limits.CompressedBytes, f.limits.DecodedBytes)
 	if code != "" {
 		return fail(resp, code)
 	}
@@ -349,7 +230,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	if err != nil {
 		return fail(resp, parseFailure(err))
 	}
-	out.Outcome, out.Document, out.Next = Updated, doc, advance(req.state, resp, location, "", now)
+	out.Outcome, out.Document, out.Next = fetch.Updated, doc, advance(req.state, resp, location, "", now)
 	return out
 }
 
@@ -359,218 +240,23 @@ func (f *Fetcher) ParseText(text string) (Document, error) {
 	return parse([]byte(text), Detect, f.limits, f.countries)
 }
 
-// ReadBody reads a body whose encoding is none or gzip, within a bound on each side of the decoding.
-func ReadBody(resp *http.Response, compressed, decoded int64) ([]byte, FailureCode) {
-	r, code := OpenBody(resp, compressed, decoded)
-	if code != "" {
-		return nil, code
-	}
-	body, err := io.ReadAll(r)
-	if err != nil {
-		return nil, BodyFailure(err)
-	}
-	return body, ""
-}
-
-// OpenBody is a body whose encoding is none or gzip as a stream, within a bound on each side of the
-// decoding: a read past either fails with ErrTooLarge, which BodyFailure names.
-func OpenBody(resp *http.Response, compressed, decoded int64) (io.Reader, FailureCode) {
-	if resp.ContentLength > compressed {
-		return nil, FailTooLarge
-	}
-	var r io.Reader = &capReader{r: resp.Body, left: compressed}
-	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
-	case "", "identity":
-	case "gzip":
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return nil, FailBadEncoding
-		}
-		r = gz
-	default:
-		return nil, FailBadEncoding
-	}
-	return &capReader{r: r, left: decoded}, ""
-}
-
-// BodyFailure is the code for a read of an OpenBody stream that failed. A gzip stream that its bytes
-// themselves break is the host's bad encoding, never the network's.
-func BodyFailure(err error) FailureCode {
+func parseFailure(err error) fetch.FailureCode {
 	switch {
 	case errors.Is(err, ErrTooLarge):
-		return FailTooLarge
-	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.Is(err, io.ErrUnexpectedEOF),
-		errors.As(err, new(flate.CorruptInputError)):
-		return FailBadEncoding
-	}
-	return TransportFailure(err)
-}
-
-// capReader fails with ErrTooLarge instead of truncating.
-type capReader struct {
-	r    io.Reader
-	left int64
-}
-
-func (c *capReader) Read(p []byte) (int, error) {
-	if c.left < 0 {
-		return 0, ErrTooLarge
-	}
-	if int64(len(p)) > c.left+1 {
-		p = p[:c.left+1]
-	}
-	n, err := c.r.Read(p)
-	c.left -= int64(n)
-	if c.left < 0 {
-		return n, ErrTooLarge
-	}
-	return n, err
-}
-
-func parseFailure(err error) FailureCode {
-	switch {
-	case errors.Is(err, ErrTooLarge):
-		return FailTooLarge
+		return fetch.FailTooLarge
 	case errors.Is(err, ErrTooManyEntries):
-		return FailTooManyEntries
+		return fetch.FailTooManyEntries
 	case errors.Is(err, ErrNoUsableEntries):
-		return FailNoUsableEntries
+		return fetch.FailNoUsableEntries
 	case errors.Is(err, ErrUnknownFormat):
-		return FailUnknownFormat
+		return fetch.FailUnknownFormat
 	}
-	return FailMalformed
-}
-
-// TransportFailure is the code for a request that got no answer.
-func TransportFailure(err error) FailureCode {
-	switch {
-	case errors.Is(err, errAddressBlocked):
-		return FailAddressBlocked
-	case errors.Is(err, errTooManyRedirects):
-		return FailTooManyRedirects
-	case errors.Is(err, errRedirectRefused):
-		return FailRedirectRefused
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return FailTimeout
-	}
-	var timeout interface{ Timeout() bool }
-	if errors.As(err, &timeout) && timeout.Timeout() {
-		return FailTimeout
-	}
-	return FailNetwork
+	return fetch.FailMalformed
 }
 
 // webURL is a link a provider's header may carry, which the page only shows.
 func webURL(u *url.URL) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
-}
-
-// SourceURL is a location a client asks. Plain HTTP would hand the source's token, and
-// the servers it lists, to anyone on the path.
-func SourceURL(u *url.URL) bool {
-	return u.Scheme == "https" && u.Host != "" && u.User == nil
-}
-
-// checkRedirect allows a bounded chain of redirects that stay on HTTPS. Every hop drops the
-// Referer net/http sets, which would carry the secret location's path and query. Leaving the
-// origin drops device headers and validators, which belong to the first origin only.
-func (w *web) checkRedirect(req *http.Request, via []*http.Request) error {
-	req.Header.Del("Referer")
-	if len(via) > w.redirects {
-		return errTooManyRedirects
-	}
-	first := via[0].URL
-	if !SourceURL(req.URL) {
-		return errRedirectRefused
-	}
-	if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
-		for _, h := range append(deviceHeaders, "If-None-Match", "If-Modified-Since") {
-			req.Header.Del(h)
-		}
-	}
-	return nil
-}
-
-// dial resolves once, refuses the whole name if any address is not public, and
-// connects to the checked address, so a second lookup cannot rebind it.
-func (w *web) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	host, portText, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	port, err := strconv.ParseUint(portText, 10, 16)
-	if err != nil {
-		return nil, err
-	}
-	var addrs []netip.Addr
-	if ip, err := netip.ParseAddr(host); err == nil {
-		addrs = []netip.Addr{ip}
-	} else if addrs, err = w.resolver.LookupNetIP(ctx, "ip", host); err != nil {
-		return nil, err
-	}
-	if len(addrs) == 0 {
-		return nil, errAddressBlocked
-	}
-	for _, a := range addrs {
-		if !w.allow(a.Unmap()) {
-			return nil, errAddressBlocked
-		}
-	}
-	var d net.Dialer
-	var lastErr error
-	for _, a := range addrs {
-		conn, err := d.DialContext(ctx, network, netip.AddrPortFrom(a.Unmap(), uint16(port)).String())
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
-	}
-	return nil, lastErr
-}
-
-var nonPublic = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("2001:db8::/32"),
-}
-
-var (
-	nat64     = netip.MustParsePrefix("64:ff9b::/96")
-	sixToFour = netip.MustParsePrefix("2002::/16")
-	teredo    = netip.MustParsePrefix("2001::/32")
-)
-
-// publicAddr refuses loopback, private, link-local (including cloud metadata),
-// multicast, CGNAT, documentation, and reserved ranges. An IPv6 address that
-// carries an IPv4 destination (NAT64, 6to4, Teredo) is judged by that IPv4.
-func publicAddr(a netip.Addr) bool {
-	if !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsUnspecified() || a.IsLinkLocalUnicast() ||
-		a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast() || a.IsMulticast() {
-		return false
-	}
-	for _, p := range nonPublic {
-		if p.Contains(a) {
-			return false
-		}
-	}
-	b := a.As16()
-	switch {
-	case nat64.Contains(a):
-		return publicAddr(netip.AddrFrom4([4]byte(b[12:16])))
-	case sixToFour.Contains(a):
-		return publicAddr(netip.AddrFrom4([4]byte(b[2:6])))
-	case teredo.Contains(a):
-		return publicAddr(netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]})) // The client address, inverted.
-	}
-	return true
 }
 
 // advance folds one response into the state. 304 is success and keeps prior
@@ -582,17 +268,17 @@ func publicAddr(a netip.Addr) bool {
 // profile-update-interval (hours), plain or base64 title, announcement, support
 // and profile URLs are bounded and optional. Provider links are display text,
 // never executable downloads or probe targets.
-func advance(prev FetchState, resp *http.Response, location *url.URL, failure FailureCode, now time.Time) FetchState {
+func advance(prev FetchState, resp *http.Response, location *url.URL, failure fetch.FailureCode, now time.Time) FetchState {
 	next := prev
-	next.checkedAt, next.retryAfter = now, Floor(prev.retryAfter, now)
+	next.checkedAt, next.retryAfter = now, fetch.Floor(prev.retryAfter, now)
 	if failure != "" {
 		next.failure = failure
-		next.failures, next.retryAfter = Penalty(resp, prev.failures, next.retryAfter, now)
+		next.failures, next.retryAfter = fetch.Penalty(resp, prev.failures, next.retryAfter, now)
 		return next
 	}
 	next.failures, next.failure = 0, ""
 	meta := providerMetadata(resp.Header, now, location)
-	etag, lastModified := Validators(resp.Header)
+	etag, lastModified := fetch.Validators(resp.Header)
 	if resp.StatusCode == http.StatusNotModified {
 		next.etag, next.lastModified = orDefault(etag, prev.etag), orDefault(lastModified, prev.lastModified)
 		next.metadata = mergeMetadata(prev.metadata, meta)
@@ -601,54 +287,6 @@ func advance(prev FetchState, resp *http.Response, location *url.URL, failure Fa
 	next.updatedAt = now
 	next.etag, next.lastModified, next.metadata = etag, lastModified, meta
 	return next
-}
-
-// Floor is a Retry-After floor while it lies ahead, and none once it has passed.
-func Floor(at, now time.Time) time.Time {
-	if !at.After(now) {
-		return time.Time{}
-	}
-	return at
-}
-
-// Penalty is the failure count and the Retry-After floor after one more failure. resp is nil when there
-// was no answer.
-func Penalty(resp *http.Response, failures uint32, floor, now time.Time) (uint32, time.Time) {
-	failures = min(failures, 1<<16) + 1
-	if resp == nil {
-		return failures, floor
-	}
-	switch resp.StatusCode {
-	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		if at, ok := retryAfter(resp.Header, now); ok && at.After(floor) {
-			floor = at
-		}
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		failures = max(failures, uint32(len(backoffSteps)))
-	}
-	return failures, floor
-}
-
-// Validators are an answer's ETag and Last-Modified, empty when absent or too long to keep.
-func Validators(h http.Header) (etag, lastModified string) {
-	return boundedHeader(h.Get("ETag"), 1024), boundedHeader(h.Get("Last-Modified"), 64)
-}
-
-// retryAfter reads the header of that name, a delay in seconds or a date, no later than MaxRefresh.
-func retryAfter(h http.Header, now time.Time) (time.Time, bool) {
-	value := strings.TrimSpace(h.Get("Retry-After"))
-	var at time.Time
-	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
-		at = now.Add(time.Duration(seconds) * time.Second)
-	} else if t, err := http.ParseTime(value); err == nil {
-		at = t
-	} else {
-		return time.Time{}, false
-	}
-	if limit := now.Add(MaxRefresh); at.After(limit) {
-		at = limit
-	}
-	return at, true
 }
 
 const (
@@ -674,7 +312,7 @@ func providerMetadata(h http.Header, now time.Time, location *url.URL) domain.Pr
 		ProfileURL:   clean(headerURL(h.Get("Profile-Web-Page-Url"))),
 	}
 	if hours, err := strconv.ParseUint(strings.TrimSpace(h.Get("Profile-Update-Interval")), 10, 16); err == nil && hours > 0 {
-		meta.SuggestedRefresh = min(time.Duration(hours)*time.Hour, MaxRefresh)
+		meta.SuggestedRefresh = min(time.Duration(hours)*time.Hour, fetch.MaxRefresh)
 	}
 	if info := boundedHeader(h.Get("Subscription-Userinfo"), 2048); info != "" {
 		meta.Quota.Upload = userinfoValue(info, "upload", false)

@@ -15,8 +15,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 // louds encodes keys as the succinct set sing-box and Mihomo both store, each key reversed as theirs
@@ -561,15 +561,15 @@ func TestAFetchedCompiledRuleSetIsRead(t *testing.T) {
 		"mrs": mrsDomains("remote.example", "+.remote.example"),
 	} {
 		f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) })
-		got := fetch(f, srv.URL, domain.RuleSourceFetchState{})
-		if got.Outcome != catalogue.Updated || !slices.Equal(got.Single.Domains, []string{"domain:remote.example"}) {
+		got := readSingle(f, srv.URL, domain.RuleSourceFetchState{})
+		if got.Outcome != fetch.Updated || !slices.Equal(got.Single.Domains, []string{"domain:remote.example"}) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
 	f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(zstdded(make([]byte, maxDecodedBinary+1))))
 	})
-	if got := fetch(f, srv.URL, domain.RuleSourceFetchState{}); got.Next.Failure != string(catalogue.FailTooLarge) {
+	if got := readSingle(f, srv.URL, domain.RuleSourceFetchState{}); got.Next.Failure != string(fetch.FailTooLarge) {
 		t.Errorf("a bomb: %+v", got.Next)
 	}
 }

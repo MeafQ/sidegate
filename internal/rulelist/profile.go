@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 // A Happ or INCY routing profile: a small JSON object of six buckets, each a list of Xray routing
@@ -42,7 +42,7 @@ var (
 
 	// profileLimits bound the stream of a URL known to hold a profile, so one past MaxProfileBytes
 	// fails having read one byte more. A compressed one has room for gzip's framing.
-	profileLimits = catalogue.Limits{CompressedBytes: MaxProfileBytes + 1<<10, DecodedBytes: MaxProfileBytes}
+	profileLimits = bodyLimits{compressed: MaxProfileBytes + 1<<10, decoded: MaxProfileBytes}
 	// ErrSharedBundleURL is a profile whose geosite and geoip URLs are one: a .dat bundle is one kind
 	// or the other, never both.
 	ErrSharedBundleURL = errors.New("A routing profile's geosite and geoip URLs must name different bundles")
@@ -476,7 +476,7 @@ func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileB
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp, codeError(catalogue.FailUnexpected304)
+		return nil, resp, codeError(fetch.FailUnexpected304)
 	}
 	body, isBundle, code := open(resp, limits)
 	switch {
@@ -504,7 +504,7 @@ func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileB
 }
 
 // codeError carries a fetch's own failure code through what reads a body's errors.
-type codeError catalogue.FailureCode
+type codeError fetch.FailureCode
 
 func (e codeError) Error() string { return string(e) }
 

@@ -19,6 +19,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 const stateSchemaVersion = 16
@@ -138,8 +139,8 @@ type queries struct{ reader *sql.DB }
 type refreshEvent struct {
 	Source      domain.SourceID
 	At          time.Time
-	Outcome     catalogue.Outcome
-	FailureCode catalogue.FailureCode
+	Outcome     fetch.Outcome
+	FailureCode fetch.FailureCode
 	WANExcluded bool
 	Added       int
 	Changed     int
@@ -1335,7 +1336,7 @@ func (q *queries) lastDiffs(ctx context.Context) (map[domain.SourceID]refreshEve
 		}
 		out[e.Source] = e
 		return nil
-	}, int(catalogue.Updated))
+	}, int(fetch.Updated))
 	return out, err
 }
 
@@ -1345,8 +1346,8 @@ func (q *queries) refreshes(ctx context.Context, source domain.SourceID, limit i
 	err := scanAll(ctx, q.reader, `SELECT at, outcome, failure, wan_excluded, added, changed, missing FROM refresh_events WHERE source=? ORDER BY at DESC, id DESC LIMIT ?`, func(r *sql.Rows) error {
 		var e RefreshEventDTO
 		var at int64
-		var outcome catalogue.Outcome
-		var failure catalogue.FailureCode
+		var outcome fetch.Outcome
+		var failure fetch.FailureCode
 		if err := r.Scan(&at, &outcome, &failure, &e.WANExcluded, &e.Added, &e.Changed, &e.Missing); err != nil {
 			return err
 		}

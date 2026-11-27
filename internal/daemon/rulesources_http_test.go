@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -87,7 +87,7 @@ func (rs *reads) count() int {
 func okRead(t *testing.T, req rulelist.SourceRequest, text string) rulelist.SourceRead {
 	t.Helper()
 	snap := parsedList(t, text)
-	read := rulelist.SourceRead{Outcome: catalogue.Updated, Next: domain.RuleSourceFetchState{ETag: `"v"`, CheckedAt: time.Now(), UpdatedAt: time.Now(), Outcome: domain.OutcomeOK}}
+	read := rulelist.SourceRead{Outcome: fetch.Updated, Next: domain.RuleSourceFetchState{ETag: `"v"`, CheckedAt: time.Now(), UpdatedAt: time.Now(), Outcome: domain.OutcomeOK}}
 	switch req.Shape {
 	case domain.ShapeSingle:
 		read.Single = snap
@@ -95,7 +95,7 @@ func okRead(t *testing.T, req rulelist.SourceRequest, text string) rulelist.Sour
 		read.Bundle, read.Lists = domain.BundleGeoSite, map[domain.RuleListID]rulelist.ListRead{}
 		for id, tags := range req.Picks {
 			if slices.Contains(tags, "deadtag") {
-				read.Lists[id] = rulelist.ListRead{Failure: catalogue.FailMissingTag, Missing: []string{"deadtag"}}
+				read.Lists[id] = rulelist.ListRead{Failure: rulelist.FailMissingTag, Missing: []string{"deadtag"}}
 				continue
 			}
 			read.Lists[id] = rulelist.ListRead{Snapshot: parsedList(t, strings.Join(tags, ".example\n")+".example")}
@@ -353,7 +353,7 @@ func TestAFailingTagsReadARefreshOutranRetriesInsteadOfSaving422(t *testing.T) {
 				}
 			}
 			stale := okRead(t, req, "x.example")
-			stale.Lists[video.ID] = rulelist.ListRead{Failure: catalogue.FailMissingTag, Missing: []string{"hulu"}}
+			stale.Lists[video.ID] = rulelist.ListRead{Failure: rulelist.FailMissingTag, Missing: []string{"hulu"}}
 			return stale
 		}
 		return okRead(t, req, "x.example")
@@ -399,7 +399,7 @@ func TestASourcesNewURLIsReadFirst(t *testing.T) {
 	rs.read = func(req rulelist.SourceRequest) rulelist.SourceRead {
 		read := okRead(t, req, "x.example")
 		for id := range read.Lists {
-			read.Lists[id] = rulelist.ListRead{Failure: catalogue.FailMissingTag, Missing: []string{"netflix"}}
+			read.Lists[id] = rulelist.ListRead{Failure: rulelist.FailMissingTag, Missing: []string{"netflix"}}
 		}
 		return read
 	}

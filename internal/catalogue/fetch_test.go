@@ -7,9 +7,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 func testFetcher(t *testing.T, limits Limits) *Fetcher {
@@ -26,8 +27,9 @@ func testFetcher(t *testing.T, limits Limits) *Fetcher {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.allow = func(netip.Addr) bool { return true } // httptest listens on loopback.
-	f.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: testRoots}
+	transport := f.client.Transport.(*http.Transport)
+	transport.DialContext = (&net.Dialer{}).DialContext // httptest listens on loopback.
+	transport.TLSClientConfig = &tls.Config{RootCAs: testRoots}
 	f.now = func() time.Time { return t0 }
 	return f
 }
@@ -45,7 +47,7 @@ var testBasis = Basis{Source: "source-a", Revision: 3}
 
 const testUserAgent = "Happ/1.0"
 
-func fetch(t *testing.T, f *Fetcher, location string, hwid string, state FetchState) Refresh {
+func fetchSource(t *testing.T, f *Fetcher, location string, hwid string, state FetchState) Refresh {
 	t.Helper()
 	return f.Fetch(context.Background(), NewRequest(testBasis, testUserAgent, domain.NewSecret(location), domain.NewSecret(hwid), state))
 }
@@ -109,8 +111,8 @@ func TestFetchUpdatedThenUnchanged(t *testing.T) {
 	defer srv.Close()
 	f := testFetcher(t, Limits{})
 
-	first := fetch(t, f, srv.URL+"/source/token", "hwid-123", FetchState{})
-	if first.Outcome != Updated || first.Basis != (Basis{Source: "source-a", Revision: 3}) {
+	first := fetchSource(t, f, srv.URL+"/source/token", "hwid-123", FetchState{})
+	if first.Outcome != fetch.Updated || first.Basis != (Basis{Source: "source-a", Revision: 3}) {
 		t.Fatalf("first = %v %+v, want Updated for source-a@3 (status %+v)", first.Outcome, first.Basis, first.Next.Status())
 	}
 	if got := len(first.Document.Entries()); got != 4 {
@@ -140,12 +142,12 @@ func TestFetchUpdatedThenUnchanged(t *testing.T) {
 	}
 
 	f.now = func() time.Time { return t0.Add(time.Hour) }
-	second := fetch(t, f, srv.URL+"/source/token", "hwid-123", first.Next)
+	second := fetchSource(t, f, srv.URL+"/source/token", "hwid-123", first.Next)
 	h = rec.seen(1)
 	if h.Get("If-None-Match") != `"v1"` || h.Get("If-Modified-Since") != "Tue, 03 Nov 2026 10:00:00 GMT" {
 		t.Fatalf("validators not sent: %v", h)
 	}
-	if second.Outcome != Unchanged || len(second.Document.Entries()) != 0 {
+	if second.Outcome != fetch.Unchanged || len(second.Document.Entries()) != 0 {
 		t.Fatalf("second = %v with %d entries, want Unchanged and no document", second.Outcome, len(second.Document.Entries()))
 	}
 	meta = second.Next.Provider()
@@ -155,7 +157,7 @@ func TestFetchUpdatedThenUnchanged(t *testing.T) {
 	if s := second.Next.Status(); !s.CheckedAt.Equal(t0.Add(time.Hour)) || !s.UpdatedAt.Equal(t0) {
 		t.Fatalf("status = %+v", s)
 	}
-	fetch(t, f, srv.URL+"/source/token", "", second.Next)
+	fetchSource(t, f, srv.URL+"/source/token", "", second.Next)
 	if h := rec.seen(2); h.Get("If-None-Match") != `"v1"` || h.Get("X-Hwid") != "" {
 		t.Fatalf("third request headers = %v, want kept validators and no HWID", h)
 	}
@@ -179,19 +181,19 @@ func TestFetchFailuresKeepTheLastGoodState(t *testing.T) {
 	srv := httptest.NewTLSServer(rec)
 	defer srv.Close()
 	f := testFetcher(t, Limits{})
-	good := fetch(t, f, srv.URL, "", FetchState{})
-	unusable := fetch(t, f, srv.URL, "", good.Next)
-	if unusable.Outcome != FetchFailed || unusable.Next.Status().FailureCode != FailNoUsableEntries {
+	good := fetchSource(t, f, srv.URL, "", FetchState{})
+	unusable := fetchSource(t, f, srv.URL, "", good.Next)
+	if unusable.Outcome != fetch.FetchFailed || unusable.Next.Status().FailureCode != fetch.FailNoUsableEntries {
 		t.Fatalf("unusable = %v %+v", unusable.Outcome, unusable.Next.Status())
 	}
-	bad := fetch(t, f, srv.URL, "", unusable.Next)
+	bad := fetchSource(t, f, srv.URL, "", unusable.Next)
 	if bad.Next.Status().FailureCode != "http_502" || bad.Next.Status().Failures != 2 {
 		t.Fatalf("status = %+v, want two failures ending in http_502", bad.Next.Status())
 	}
 	if bad.Next.Provider().Title != "Good" {
 		t.Fatal("a failure dropped the last good metadata")
 	}
-	fetch(t, f, srv.URL, "", bad.Next)
+	fetchSource(t, f, srv.URL, "", bad.Next)
 	if got := rec.seen(3).Get("If-None-Match"); got != `"good"` {
 		t.Fatalf("If-None-Match = %q, want the validator of the last applied body", got)
 	}
@@ -204,10 +206,10 @@ func TestFetchRetryAfter(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 		}))
 		f := testFetcher(t, Limits{})
-		r := fetch(t, f, srv.URL, "", FetchState{})
+		r := fetchSource(t, f, srv.URL, "", FetchState{})
 		srv.Close()
 		floor := t0.Add(10 * time.Minute)
-		if r.Outcome != FetchFailed || !r.Next.ManualDue(t0).Equal(floor) || r.Next.Due(testBasis.Source, domain.Remote{UserAgent: testUserAgent}).Before(floor) {
+		if r.Outcome != fetch.FetchFailed || !r.Next.ManualDue(t0).Equal(floor) || r.Next.Due(testBasis.Source, domain.Remote{UserAgent: testUserAgent}).Before(floor) {
 			t.Fatalf("Retry-After %q: manual %v, due %v; want both at or after %v", value, r.Next.ManualDue(t0), r.Next.Due(testBasis.Source, domain.Remote{UserAgent: testUserAgent}), floor)
 		}
 		if got := r.Next.ManualDue(floor.Add(time.Second)); !got.Equal(floor.Add(time.Second)) {
@@ -250,29 +252,29 @@ func TestFetchGuards(t *testing.T) {
 	small := testFetcher(t, Limits{DecodedBytes: 4096})
 	cases := []struct {
 		name, location string
-		code           FailureCode
+		code           fetch.FailureCode
 		f              *Fetcher
 	}{
-		{"decoded size", srv.URL + "/big", FailTooLarge, small},
-		{"gzip expansion", srv.URL + "/gzip", FailTooLarge, small},
-		{"corrupt DEFLATE block", srv.URL + "/corrupt-gzip", FailBadEncoding, testFetcher(t, Limits{})},
-		{"redirect loop", srv.URL + "/loop", FailTooManyRedirects, testFetcher(t, Limits{})},
-		{"redirect off the web", srv.URL + "/ftp", FailRedirectRefused, testFetcher(t, Limits{})},
-		{"redirect to plain HTTP", srv.URL + "/plain", FailRedirectRefused, testFetcher(t, Limits{})},
-		{"plain HTTP", plain.URL + "/source", FailInvalidLocation, testFetcher(t, Limits{})},
-		{"credentials in authority", strings.Replace(srv.URL, "https://", "https://user:pass@", 1), FailInvalidLocation, testFetcher(t, Limits{})},
-		{"non-http scheme", "file:///etc/passwd", FailInvalidLocation, testFetcher(t, Limits{})},
+		{"decoded size", srv.URL + "/big", fetch.FailTooLarge, small},
+		{"gzip expansion", srv.URL + "/gzip", fetch.FailTooLarge, small},
+		{"corrupt DEFLATE block", srv.URL + "/corrupt-gzip", fetch.FailBadEncoding, testFetcher(t, Limits{})},
+		{"redirect loop", srv.URL + "/loop", fetch.FailTooManyRedirects, testFetcher(t, Limits{})},
+		{"redirect off the web", srv.URL + "/ftp", fetch.FailRedirectRefused, testFetcher(t, Limits{})},
+		{"redirect to plain HTTP", srv.URL + "/plain", fetch.FailRedirectRefused, testFetcher(t, Limits{})},
+		{"plain HTTP", plain.URL + "/source", fetch.FailInvalidLocation, testFetcher(t, Limits{})},
+		{"credentials in authority", strings.Replace(srv.URL, "https://", "https://user:pass@", 1), fetch.FailInvalidLocation, testFetcher(t, Limits{})},
+		{"non-http scheme", "file:///etc/passwd", fetch.FailInvalidLocation, testFetcher(t, Limits{})},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := fetch(t, c.f, c.location, "", FetchState{})
-			if r.Outcome != FetchFailed || r.Next.Status().FailureCode != c.code {
+			r := fetchSource(t, c.f, c.location, "", FetchState{})
+			if r.Outcome != fetch.FetchFailed || r.Next.Status().FailureCode != c.code {
 				t.Fatalf("outcome %v, status %+v; want %s", r.Outcome, r.Next.Status(), c.code)
 			}
 		})
 	}
 	t.Run("gzip within limits", func(t *testing.T) {
-		if r := fetch(t, testFetcher(t, Limits{}), srv.URL+"/gzip", "", FetchState{}); r.Outcome != Updated {
+		if r := fetchSource(t, testFetcher(t, Limits{}), srv.URL+"/gzip", "", FetchState{}); r.Outcome != fetch.Updated {
 			t.Fatalf("outcome %v, status %+v", r.Outcome, r.Next.Status())
 		}
 	})
@@ -288,16 +290,8 @@ func TestFetchRefusesNonPublicAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := f.Fetch(context.Background(), NewRequest(testBasis, testUserAgent, domain.NewSecret(srv.URL+"/s3cret-token"), domain.Secret{}, FetchState{}))
-	if r.Next.Status().FailureCode != FailAddressBlocked {
-		t.Fatalf("status = %+v, want %s", r.Next.Status(), FailAddressBlocked)
-	}
-	for _, a := range []string{"127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "0.0.0.0", "224.0.0.1"} {
-		if publicAddr(netip.MustParseAddr(a).Unmap()) {
-			t.Errorf("%s counts as public", a)
-		}
-	}
-	if !publicAddr(netip.MustParseAddr("1.1.1.1")) || !publicAddr(netip.MustParseAddr("2606:4700::1111")) {
-		t.Error("public addresses refused")
+	if r.Next.Status().FailureCode != fetch.FailAddressBlocked {
+		t.Fatalf("status = %+v, want %s", r.Next.Status(), fetch.FailAddressBlocked)
 	}
 }
 
@@ -312,8 +306,8 @@ func TestFetchCrossOriginRedirectDropsDeviceHeaders(t *testing.T) {
 	}))
 	defer origin.Close()
 	state := advance(FetchState{}, &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Etag": {`"v1"`}}}, nil, "", t0)
-	r := fetch(t, testFetcher(t, Limits{}), origin.URL, "hwid-123", state)
-	if r.Outcome != Updated {
+	r := fetchSource(t, testFetcher(t, Limits{}), origin.URL, "hwid-123", state)
+	if r.Outcome != fetch.Updated {
 		t.Fatalf("outcome %v, status %+v", r.Outcome, r.Next.Status())
 	}
 	h := target.seen(0)
@@ -340,8 +334,8 @@ func TestFetchRedirectsSendNoReferer(t *testing.T) {
 		}
 	}))
 	defer origin.Close()
-	r := fetch(t, testFetcher(t, Limits{}), origin.URL+"/sub/secret-token?key=hunter2", "", FetchState{})
-	if r.Outcome != Updated {
+	r := fetchSource(t, testFetcher(t, Limits{}), origin.URL+"/sub/secret-token?key=hunter2", "", FetchState{})
+	if r.Outcome != fetch.Updated {
 		t.Fatalf("outcome %v, status %+v", r.Outcome, r.Next.Status())
 	}
 	if hop == nil || hop.Get("Referer") != "" {
@@ -353,7 +347,7 @@ func TestFetchRedirectsSendNoReferer(t *testing.T) {
 }
 
 func failed(prev FetchState, status int, at time.Time) FetchState {
-	return advance(prev, &http.Response{StatusCode: status, Header: http.Header{}}, nil, HTTPFailure(status), at)
+	return advance(prev, &http.Response{StatusCode: status, Header: http.Header{}}, nil, fetch.HTTPFailure(status), at)
 }
 
 func TestDueBackoffAndCadence(t *testing.T) {
@@ -369,11 +363,11 @@ func TestDueBackoffAndCadence(t *testing.T) {
 		within(t, ok.Due("x", domain.Remote{RefreshEvery: 3 * time.Hour}), 3*time.Hour)
 	})
 	t.Run("clamped", func(t *testing.T) {
-		within(t, ok.Due("x", domain.Remote{RefreshEvery: time.Minute}), MinRefresh)
-		within(t, ok.Due("x", domain.Remote{RefreshEvery: 30 * 24 * time.Hour}), MaxRefresh)
+		within(t, ok.Due("x", domain.Remote{RefreshEvery: time.Minute}), fetch.MinRefresh)
+		within(t, ok.Due("x", domain.Remote{RefreshEvery: 30 * 24 * time.Hour}), fetch.MaxRefresh)
 	})
 	t.Run("default", func(t *testing.T) {
-		within(t, FetchState{checkedAt: t0}.Due("x", domain.Remote{}), DefaultRefresh)
+		within(t, FetchState{checkedAt: t0}.Due("x", domain.Remote{}), fetch.DefaultRefresh)
 	})
 	t.Run("never fetched", func(t *testing.T) {
 		if got := (FetchState{}).Due("x", domain.Remote{}); !got.IsZero() {
@@ -381,7 +375,7 @@ func TestDueBackoffAndCadence(t *testing.T) {
 		}
 	})
 	t.Run("paused", func(t *testing.T) {
-		if got := ok.Due("x", domain.Remote{Paused: true}); !got.Equal(Never) {
+		if got := ok.Due("x", domain.Remote{Paused: true}); !got.Equal(fetch.Never) {
 			t.Fatalf("due = %v, want Never", got)
 		}
 	})
@@ -394,7 +388,7 @@ func TestDueBackoffAndCadence(t *testing.T) {
 	})
 	t.Run("steps capped by interval", func(t *testing.T) {
 		s := failed(failed(failed(failed(ok, 502, t0), 502, t0), 502, t0), 502, t0)
-		within(t, s.Due("x", domain.Remote{RefreshEvery: MinRefresh}), MinRefresh)
+		within(t, s.Due("x", domain.Remote{RefreshEvery: fetch.MinRefresh}), fetch.MinRefresh)
 	})
 	t.Run("auth failure jumps to the last step", func(t *testing.T) {
 		within(t, failed(ok, http.StatusForbidden, t0).Due("x", domain.Remote{}), time.Hour)
@@ -404,7 +398,7 @@ func TestDueBackoffAndCadence(t *testing.T) {
 		if s.Status().Failures != 0 || s.Status().FailureCode != "" {
 			t.Fatalf("status = %+v", s.Status())
 		}
-		within(t, s.Due("x", domain.Remote{}), DefaultRefresh)
+		within(t, s.Due("x", domain.Remote{}), fetch.DefaultRefresh)
 	})
 	t.Run("jitter is keyed by id", func(t *testing.T) {
 		a := ok.Due("a", domain.Remote{})
@@ -476,9 +470,9 @@ func TestFetchRefusesA304ToAnUnconditionalRequest(t *testing.T) {
 	}))
 	defer origin.Close()
 	state := advance(FetchState{}, &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Etag": {`"v1"`}}}, nil, "", t0)
-	r := fetch(t, testFetcher(t, Limits{}), origin.URL, "", state)
-	if r.Outcome != FetchFailed || r.Next.Status().FailureCode != FailUnexpected304 {
-		t.Fatalf("outcome %v, status %+v, want FetchFailed %s", r.Outcome, r.Next.Status(), FailUnexpected304)
+	r := fetchSource(t, testFetcher(t, Limits{}), origin.URL, "", state)
+	if r.Outcome != fetch.FetchFailed || r.Next.Status().FailureCode != fetch.FailUnexpected304 {
+		t.Fatalf("outcome %v, status %+v, want FetchFailed %s", r.Outcome, r.Next.Status(), fetch.FailUnexpected304)
 	}
 }
 
@@ -489,8 +483,8 @@ func TestFetchIgnoresDatesItCannotStore(t *testing.T) {
 		w.Write([]byte(vless("DE")))
 	}))
 	defer srv.Close()
-	r := fetch(t, testFetcher(t, Limits{}), srv.URL, "", FetchState{})
-	if r.Outcome != Updated {
+	r := fetchSource(t, testFetcher(t, Limits{}), srv.URL, "", FetchState{})
+	if r.Outcome != fetch.Updated {
 		t.Fatalf("outcome %v, status %+v", r.Outcome, r.Next.Status())
 	}
 	q := r.Next.Provider().Quota
@@ -504,21 +498,6 @@ func TestFetchIgnoresDatesItCannotStore(t *testing.T) {
 	var back FetchState
 	if err := back.UnmarshalBinary(encoded); err != nil {
 		t.Fatalf("UnmarshalBinary = %v", err)
-	}
-}
-
-func TestPublicAddrChecksEmbeddedIPv4(t *testing.T) {
-	for _, a := range []string{"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::c0a8:101", "2002:7f00:1::1", "2002:c0a8:101::1", "2002:a9fe:a9fe::",
-		"2001:0:4136:e378:8000:63bf:80ff:fffe", // Teredo for client 127.0.0.1.
-	} {
-		if publicAddr(netip.MustParseAddr(a)) {
-			t.Errorf("%s embeds a non-public IPv4 but counts as public", a)
-		}
-	}
-	for _, a := range []string{"64:ff9b::101:101", "2002:101:101::1", "2001:0:4136:e378:8000:63bf:fefe:fefe"} {
-		if !publicAddr(netip.MustParseAddr(a)) {
-			t.Errorf("%s embeds 1.1.1.1 but is refused", a)
-		}
 	}
 }
 

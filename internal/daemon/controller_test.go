@@ -13,6 +13,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
 	gateway "sidegate/internal/runtime"
 )
@@ -542,11 +543,11 @@ func TestRefreshFailureTheWANExplainsBlamesNobody(t *testing.T) {
 		source := r.c.state.sources["s"]
 		r.c.startFetches(r.clock)
 		<-r.c.fetchJobs
-		return catalogue.Refresh{Basis: catalogue.Basis{Source: source.ID, Revision: source.Revision}, Outcome: catalogue.FetchFailed}
+		return catalogue.Refresh{Basis: catalogue.Basis{Source: source.ID, Revision: source.Revision}, Outcome: fetch.FetchFailed}
 	}
 	count := func() int {
 		var n int
-		if err := r.app.state.reader.QueryRowContext(ctx, `SELECT count(*) FROM refresh_events WHERE outcome=? AND wan_excluded=0`, int(catalogue.FetchFailed)).Scan(&n); err != nil {
+		if err := r.app.state.reader.QueryRowContext(ctx, `SELECT count(*) FROM refresh_events WHERE outcome=? AND wan_excluded=0`, int(fetch.FetchFailed)).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -600,11 +601,11 @@ func TestAFetchWaitsForTheWANToReadUp(t *testing.T) {
 		t.Fatal("no fetch started once the WAN read up")
 	}
 	r.clock = r.clock.Add(time.Second)
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: job.Basis(), Outcome: catalogue.FetchFailed}); err != nil {
+	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: job.Basis(), Outcome: fetch.FetchFailed}); err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err := r.app.state.reader.QueryRowContext(ctx, `SELECT count(*) FROM refresh_events WHERE outcome=? AND wan_excluded=0`, int(catalogue.FetchFailed)).Scan(&n); err != nil {
+	if err := r.app.state.reader.QueryRowContext(ctx, `SELECT count(*) FROM refresh_events WHERE outcome=? AND wan_excluded=0`, int(fetch.FetchFailed)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
@@ -622,7 +623,7 @@ func TestAFirstFetchStartsWhereNoRouteCanProveTheWAN(t *testing.T) {
 	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret("https://example.com/f")}}}); err != nil {
 		t.Fatal(err)
 	}
-	fetch := func(what string) catalogue.Request {
+	started := func(what string) catalogue.Request {
 		t.Helper()
 		r.c.startFetches(r.clock)
 		select {
@@ -633,20 +634,20 @@ func TestAFirstFetchStartsWhereNoRouteCanProveTheWAN(t *testing.T) {
 			return catalogue.Request{}
 		}
 	}
-	job := fetch("first")
+	job := started("first")
 	r.clock = r.clock.Add(time.Second)
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: job.Basis(), Outcome: catalogue.FetchFailed}); err != nil {
+	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: job.Basis(), Outcome: fetch.FetchFailed}); err != nil {
 		t.Fatal(err)
 	}
 	var blamed int
-	if err := r.app.state.reader.QueryRowContext(ctx, `SELECT count(*) FROM refresh_events WHERE outcome=? AND wan_excluded=0`, int(catalogue.FetchFailed)).Scan(&blamed); err != nil {
+	if err := r.app.state.reader.QueryRowContext(ctx, `SELECT count(*) FROM refresh_events WHERE outcome=? AND wan_excluded=0`, int(fetch.FetchFailed)).Scan(&blamed); err != nil {
 		t.Fatal(err)
 	}
 	if blamed != 0 {
 		t.Fatalf("a failure with the WAN unproven blamed the provider %d times", blamed)
 	}
 	r.clock = r.clock.Add(time.Minute)
-	fetch("second")
+	started("second")
 	refreshed(t, r.c, "acme", parsedAcme(t, acmeText(t)), r.clock)
 	if got := len(r.c.world.sourceMembers("acme")); got != 12 {
 		t.Fatalf("the first fetch brought %d servers, want 12", got)
@@ -662,9 +663,9 @@ func TestLastDiffSurvivesARestart(t *testing.T) {
 	defer st.close()
 	defer q.close()
 	if err := st.commit(ctx, transaction{RefreshEvents: []refreshEvent{
-		{Source: "s", At: t0, Outcome: catalogue.Updated, Added: 9},
-		{Source: "s", At: t0.Add(time.Hour), Outcome: catalogue.Updated, Added: 1, Missing: 2, Diagnostics: []catalogue.Diagnostic{{Entry: 3, Code: "c", Field: "f"}}},
-		{Source: "s", At: t0.Add(2 * time.Hour), Outcome: catalogue.FetchFailed},
+		{Source: "s", At: t0, Outcome: fetch.Updated, Added: 9},
+		{Source: "s", At: t0.Add(time.Hour), Outcome: fetch.Updated, Added: 1, Missing: 2, Diagnostics: []catalogue.Diagnostic{{Entry: 3, Code: "c", Field: "f"}}},
+		{Source: "s", At: t0.Add(2 * time.Hour), Outcome: fetch.FetchFailed},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +868,7 @@ func TestTrimEventsDropsOldHistoryOnly(t *testing.T) {
 			{ID: "old", Owner: domain.SlotOwner("s"), Slots: []domain.SlotID{"s"}, To: domain.Closed(domain.Deleting), RequestedAt: old, AppliedAt: &old},
 			{ID: "new", Owner: domain.SlotOwner("s"), Slots: []domain.SlotID{"s"}, To: domain.Closed(domain.Deleting), RequestedAt: recent, AppliedAt: &recent},
 		},
-		RefreshEvents: []refreshEvent{{Source: "x", At: old, Outcome: catalogue.FetchFailed}, {Source: "x", At: recent, Outcome: catalogue.FetchFailed}},
+		RefreshEvents: []refreshEvent{{Source: "x", At: old, Outcome: fetch.FetchFailed}, {Source: "x", At: recent, Outcome: fetch.FetchFailed}},
 	}); err != nil {
 		t.Fatal(err)
 	}

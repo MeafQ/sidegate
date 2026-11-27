@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
@@ -442,7 +441,7 @@ func TestRuleSourcesRoundTripThroughTheStore(t *testing.T) {
 	r.paste("pasted", "pasted.example")
 	r.clock = r.clock.Add(time.Hour)
 	r.applyRead("bundle", r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"streaming": lacked("youtube")}))
-	r.applyRead("profile", r.failedRead("profile", catalogue.FailMissingTag, "geosite:gone"))
+	r.applyRead("profile", r.failedRead("profile", rulelist.FailMissingTag, "geosite:gone"))
 	sources, lists := r.c.state.ruleSources, r.c.state.lists
 	again := r.reopened()
 	if !reflect.DeepEqual(again.c.state.ruleSources, sources) {

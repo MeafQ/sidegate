@@ -17,6 +17,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 func acmeText(t *testing.T) string {
@@ -52,7 +53,7 @@ func checkedAt(at time.Time) catalogue.FetchState {
 func refreshed(t *testing.T, c *controller, id domain.SourceID, doc catalogue.Document, at time.Time) {
 	t.Helper()
 	source := c.state.sources[id]
-	refresh := catalogue.Refresh{Basis: catalogue.Basis{Source: id, Revision: source.Revision}, Outcome: catalogue.Updated, Document: doc, Next: checkedAt(at)}
+	refresh := catalogue.Refresh{Basis: catalogue.Basis{Source: id, Revision: source.Revision}, Outcome: fetch.Updated, Document: doc, Next: checkedAt(at)}
 	if err := c.applyRefresh(context.Background(), refresh); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestASourceEditDropsARefreshInFlightAndFetchesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := r.c.state.catalogueRevision
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: job.Basis(), Outcome: catalogue.Updated, Document: parsedAcme(t, rotated(acmeText(t))), Next: checkedAt(r.clock)}); err != nil {
+	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: job.Basis(), Outcome: fetch.Updated, Document: parsedAcme(t, rotated(acmeText(t))), Next: checkedAt(r.clock)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.catalogueRevision; got != before {
@@ -145,7 +146,7 @@ func TestARefreshWithAUserAgentStoresItAndFetchesWithIt(t *testing.T) {
 		t.Errorf("after the refresh the source has agent %q at revision %d, want Hiddify/2.5.7 at 2", remote.UserAgent, stored.Revision)
 	}
 	before := r.c.state.catalogueRevision
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: inFlight.Basis(), Outcome: catalogue.Updated, Document: parsedAcme(t, rotated(acmeText(t))), Next: checkedAt(r.clock)}); err != nil {
+	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: inFlight.Basis(), Outcome: fetch.Updated, Document: parsedAcme(t, rotated(acmeText(t))), Next: checkedAt(r.clock)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.catalogueRevision; got != before {
@@ -796,7 +797,7 @@ func TestASourceSavedAgainMidFetchIsFetchedOnce(t *testing.T) {
 	default:
 	}
 	before := r.c.state.catalogueRevision
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: catalogue.Basis{Source: "acme", Revision: gone.Revision}, Outcome: catalogue.Updated, Document: parsedAcme(t, acmeText(t)), Next: checkedAt(r.clock)}); err != nil {
+	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: catalogue.Basis{Source: "acme", Revision: gone.Revision}, Outcome: fetch.Updated, Document: parsedAcme(t, acmeText(t)), Next: checkedAt(r.clock)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.c.state.catalogueRevision; got != before {
@@ -842,7 +843,7 @@ func TestAPausedSourceSavedAgainMidFetchKeepsItsRefresh(t *testing.T) {
 		t.Fatalf("a second fetch of the source started while its first was out: %+v", job.Basis())
 	default:
 	}
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: catalogue.Basis{Source: "acme", Revision: gone.Revision}, Outcome: catalogue.Updated, Document: parsedAcme(t, acmeText(t)), Next: checkedAt(r.clock)}); err != nil {
+	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: catalogue.Basis{Source: "acme", Revision: gone.Revision}, Outcome: fetch.Updated, Document: parsedAcme(t, acmeText(t)), Next: checkedAt(r.clock)}); err != nil {
 		t.Fatal(err)
 	}
 	var fetched []catalogue.Basis

@@ -6,8 +6,8 @@ import (
 	"regexp/syntax"
 	"strings"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 )
 
@@ -207,32 +207,32 @@ func entriesRefused(err error) *Answer {
 
 // fetchRefused maps a synchronous rule-source read failure to a validation refusal without ever
 // quoting the URL, headers, or body. missing names the picked tags a bundle lacked.
-func fetchRefused(code catalogue.FailureCode, missing []string) *Answer {
+func fetchRefused(code fetch.FailureCode, missing []string) *Answer {
 	return fetchRefusal(code, missing).answer()
 }
 
-func fetchRefusal(code catalogue.FailureCode, missing []string) *CommandError {
+func fetchRefusal(code fetch.FailureCode, missing []string) *CommandError {
 	invalid := func(reason Reason, message string) *CommandError {
 		return &CommandError{Kind: KindValidation, Reason: reason, Message: message}
 	}
 	switch code {
-	case catalogue.FailTooLarge:
+	case fetch.FailTooLarge:
 		return invalid(RefusedTooLarge, "The rule list is too large.")
-	case catalogue.FailTooManyEntries:
+	case fetch.FailTooManyEntries:
 		return invalid(RefusedTooManyEntries, "The rule list has too many entries.")
-	case catalogue.FailNoUsableEntries:
+	case fetch.FailNoUsableEntries:
 		return invalid(RefusedNoEntries, "No domains or IPv4 addresses were found.")
-	case catalogue.FailUnknownFormat:
+	case fetch.FailUnknownFormat:
 		return invalid(RefusedUnsupportedFormat, "That file isn't a rule list the gateway can read.")
-	case catalogue.FailMalformed:
+	case fetch.FailMalformed:
 		return invalid(RefusedUnsupportedFormat, "That routing profile is written wrong.")
-	case catalogue.FailFormatChanged:
+	case rulelist.FailFormatChanged:
 		return invalid(RefusedFormatChanged, "That URL holds something else now. Inspect it again.")
-	case catalogue.FailMissingTag:
+	case rulelist.FailMissingTag:
 		return &CommandError{Kind: KindValidation, Reason: RefusedMissingTag, Message: "Some picked tags aren't in the bundle.", Detail: strings.Join(missing, ", ")}
-	case catalogue.FailBudgetExceeded:
+	case rulelist.FailBudgetExceeded:
 		return invalid(RefusedBudgetExceeded, "The rule lists together would hold more than the gateway has room for.")
-	case catalogue.FailDeeplinkNotSupported:
+	case rulelist.FailDeeplinkNotSupported:
 		return invalid(RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
 	}
 	detail := fetchFailureDetail(code)
@@ -243,24 +243,24 @@ func deeplinkRefused() *Answer {
 	return invalid(RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
 }
 
-func fetchFailureDetail(code catalogue.FailureCode) string {
+func fetchFailureDetail(code fetch.FailureCode) string {
 	if status, ok := strings.CutPrefix(string(code), "http_"); ok {
 		return "HTTP " + status
 	}
 	switch code {
-	case catalogue.FailTimeout:
+	case fetch.FailTimeout:
 		return "Request timed out"
-	case catalogue.FailNetwork:
+	case fetch.FailNetwork:
 		return "Could not connect"
-	case catalogue.FailAddressBlocked:
+	case fetch.FailAddressBlocked:
 		return "Private address blocked"
-	case catalogue.FailRedirectRefused:
+	case fetch.FailRedirectRefused:
 		return "Redirect to plain HTTP refused"
-	case catalogue.FailTooManyRedirects:
+	case fetch.FailTooManyRedirects:
 		return "Too many redirects"
-	case catalogue.FailBadEncoding:
+	case fetch.FailBadEncoding:
 		return "Unsupported content encoding"
-	case catalogue.FailInvalidLocation:
+	case fetch.FailInvalidLocation:
 		return "Must start with https://"
 	default:
 		return "Fetch failed"
