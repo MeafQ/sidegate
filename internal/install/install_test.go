@@ -85,11 +85,11 @@ func newInstallRig(t *testing.T) *installRig {
 	}
 	t.Cleanup(func() { listener.Close() })
 	// The daemon that answers is the one a restart started, and names the release it runs from, as
-	// api/session does. A release named broken never answers.
+	// api/session does. A release named broken, or a candidate whose head names it so, never answers.
 	go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		raw, err := os.ReadFile(r.daemonRuns())
 		path, held, _ := strings.Cut(string(raw), "\n")
-		if err != nil || strings.HasPrefix(held, "broken") {
+		if err != nil || strings.HasPrefix(strings.TrimPrefix(held, candidateHead), "broken") {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
