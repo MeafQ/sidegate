@@ -114,7 +114,7 @@ func HoldLifecycle(path string, fd int) (*os.File, error) {
 			return lock, nil
 		}
 		lock.Close()
-		if err := errors.Join(err, aerr); !errors.Is(err, os.ErrNotExist) {
+		if err := errors.Join(err, aerr); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("the lifecycle lock: %w", err)
 		}
 	}

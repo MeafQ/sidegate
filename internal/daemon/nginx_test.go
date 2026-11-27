@@ -322,3 +322,45 @@ func TestALockWhoseFileWentIsNoLock(t *testing.T) {
 		t.Errorf("a third command takes the lock while the second holds it: %v", err)
 	}
 }
+
+// A command whose opened lock file was removed and recreated at the same path with a new inode
+// retries and locks the replacement rather than failing with a nil error.
+func TestALockWhoseFileWasReplacedReopens(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lifecycle.lock")
+	replaced := false
+	lockOpened = func() {
+		if replaced {
+			return
+		}
+		replaced = true
+		lock, err := HoldLifecycle(path, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := DropLifecycle(lock, path); err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fresh.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { lockOpened = func() {} }()
+	held, err := HoldLifecycle(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if !replaced {
+		t.Fatal("the lock file wasn't replaced mid-open, so this proves nothing")
+	}
+	if other, err := HoldLifecycle(path, 0); !errors.Is(err, ErrLifecycleBusy) {
+		if other != nil {
+			other.Close()
+		}
+		t.Errorf("another command took the replaced lock while it was held: %v", err)
+	}
+}
