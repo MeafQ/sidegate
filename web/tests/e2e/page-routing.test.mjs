@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: rule lists, first-class split routes, All servers, and how sure Stability is.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, remoteRuleList, ruleList, ruleView, seedRules, server, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { groupView, pickedList, remoteRuleList, ruleList, ruleSource, ruleView, seedRules, server, slotView, splitRouteView } from "./fake-daemon.mjs"
 import { BASE, board, card, daemon, dot, nav, open, opened, readsAnswered, requests, rowOf, rule, servePage, shownWords, tile, toast, toneOf, until } from "./page-harness.mjs"
 
 servePage()
@@ -1041,6 +1041,47 @@ describe("how sure Stability is", () => {
       await far.waitFor()
       assert.equal(await far.locator("[data-slot=bars]").count(), 0)
       assert.match(await far.innerText(), /—/, "the ping's dash")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("a routing profile's new split route", () => {
+  /** A profile of a Block bucket and two Proxy ones, whose default is `defaultExit`. */
+  const seedProfile = (defaultExit) => {
+    const source = ruleSource("roscom", "RoscomVPN", { url: "https://lists.example/roscomvpn.json", holds: { kind: "profile", profileName: "RoscomVPN", order: ["block", "proxy", "direct"], defaultExit } })
+    const lists = [
+      pickedList("p-block", "RoscomVPN · Block sites", "roscom", { kind: "bucket", bucket: "BlockSites" }, { entries: 743 }),
+      pickedList("p-proxy", "RoscomVPN · Proxy sites", "roscom", { kind: "bucket", bucket: "ProxySites" }, { entries: 1210 }),
+      pickedList("p-pip", "RoscomVPN · Proxy IPs", "roscom", { kind: "bucket", bucket: "ProxyIp" }, { entries: 0, ipCount: 512 }),
+    ]
+    daemon.set(seedRules({ source, lists }))
+  }
+  const proxyAll = (page) => main(page).locator("[data-slot=proxy-all]")
+  const words = (page) => proxyAll(page).locator("> span").innerText()
+
+  test("Proxy exit for all names the rules it fills, and Everything else while the profile proxies the rest, as their picks go", async () => {
+    seedProfile("proxy")
+    const { page, close } = await open("split-route/new?fromProfile=roscom", { width: 1280 })
+    try {
+      await proxyAll(page).waitFor()
+      assert.equal(await words(page), "Rules 2, 3 and Everything else need a server. Pick one exit for all 3, or each below.")
+      await pickExit(page, 2, "All Aurora")
+      await until(async () => (await words(page)) === "Rule 3 and Everything else need a server. Pick one exit for both, or each below.", "the rule picked leaves the list")
+      await pickExit(page, 3, "All Aurora")
+      await until(async () => (await proxyAll(page).count()) === 0, "one left has its own picker")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a profile whose default is Direct names only its proxied rules", async () => {
+    seedProfile("direct")
+    const { page, close } = await open("split-route/new?fromProfile=roscom", { width: 1280 })
+    try {
+      await proxyAll(page).waitFor()
+      assert.equal(await words(page), "Rules 2 and 3 need a server. Pick one exit for both, or each below.")
     } finally {
       await close()
     }

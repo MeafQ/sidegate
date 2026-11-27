@@ -9,7 +9,7 @@ import { NameEdit } from "@/components/name-edit"
 import { Loaded, useRead, type Read } from "@/components/page"
 import { ExitMenu } from "@/components/exit-menu"
 import { complete, MOST_RULES, PipelineCard, type DraftRule, type Servers } from "@/components/pipeline-card"
-import { anyLists, CompleteRule, FROM_PROFILE, LeaveDialog, MatchingHelp, MatchingToggle, profileLists, useRulePipeline, WriteTrouble } from "@/components/rule-pipeline"
+import { anyLists, CompleteRule, FROM_PROFILE, LeaveDialog, MatchingHelp, MatchingToggle, profileLists, proxiesWords, useRulePipeline, WriteTrouble } from "@/components/rule-pipeline"
 import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
@@ -210,10 +210,10 @@ function startOf(view: View, from: string | null): NewStart {
 const shapeOf = ({ default: def, rules }: Pick<NewDraft, "default" | "rules">) => JSON.stringify([def, rules.map((r) => [r.list, r.exit])])
 
 /** Over a profile's rules while two or more proxies are still to pick: one server's Exit for all of them, or each its own below. */
-function ProxyAll({ count, view, servers, list, busy, onPick }: { count: number; view: View; servers: Servers; list: Read<unknown>; busy: boolean; onPick: (exit: ServerExit) => void }) {
+function ProxyAll({ words, view, servers, list, busy, onPick }: { words: string; view: View; servers: Servers; list: Read<unknown>; busy: boolean; onPick: (exit: ServerExit) => void }) {
   return (
     <div data-slot="proxy-all" className="bg-muted/35 flex flex-col gap-2 rounded-lg border px-3 py-2 text-xs sm:flex-row sm:items-center sm:gap-3">
-      <span className="text-muted-foreground min-w-0 flex-1">{count} proxied rows need a server. Pick one exit for all of them, or each below.</span>
+      <span className="text-muted-foreground min-w-0 flex-1">{words}</span>
       <ExitMenu serverOnly value={null} onChange={onPick} busy={busy} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
         label="Proxy exit for all" placeholder="Proxy exit for all" align="end" className="h-9 w-full sm:h-7 sm:w-56" />
     </div>
@@ -282,7 +282,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
     else form.press()
   }
   /* The proxies still to pick: a profile's proxied rules with no Exit, and its default while it proxies the rest. */
-  const unpicked = rules.filter((r) => r.serverOnly && r.exit === null).length + (defaultExit === null ? 1 : 0)
+  const unpicked = proxiesWords(rules, defaultExit === null)
   const proxyAll = (exit: ServerExit) => {
     filled.current = true
     form.edit({ rules: rules.map((r) => (r.serverOnly && r.exit === null ? { ...r, exit } : r)), ...(defaultExit === null ? { default: exit } : {}) })
@@ -328,7 +328,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
       {helpOpen && <MatchingHelp />}
 
       <OpenMenus>
-        {unpicked >= 2 && <ProxyAll count={unpicked} view={view} servers={servers} list={list} busy={out} onPick={proxyAll} />}
+        {unpicked !== null && <ProxyAll words={unpicked} view={view} servers={servers} list={list} busy={out} onPick={proxyAll} />}
         <div ref={cardBox}>
           <PipelineCard {...card} defaultExit={defaultExit} defaultServerOnly={start.defaultServerOnly} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} dirty={false} flagIncomplete={prompts}
             onChangeDefault={(to) => form.edit({ default: to })} menuKey={(k) => k} keyOf={({ slot, rule }) => (rule ? `${slot.id}:${rule.id}` : slot.id)} />

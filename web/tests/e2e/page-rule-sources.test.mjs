@@ -155,6 +155,68 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
+  test("a failing source's row is amber in a scan, its words reading 4.8:1 on it in either theme, and a header that fails is too", async () => {
+    for (const theme of ["light", "dark"]) {
+      daemon.reset()
+      seed(US, profile(), COMMUNITY)
+      daemon.fetchedSource("community", { failureCode: "timeout" })
+      const { page, close } = await open("rule-lists", { theme, width: 1280 })
+      try {
+        const failing = listRow(page, "Community")
+        await failing.getByRole("button", { name: "Refresh failing: Timeout" }).waitFor()
+        assert.match(await failing.getAttribute("class"), /bg-warning\/\[0\.06\]/, `${theme}: the failing row is tinted`)
+        assert.doesNotMatch(await listRow(page, "US streaming").getAttribute("class"), /bg-warning/, `${theme}: a fine row is not`)
+        const ground = (row) => row.evaluate((el) => getComputedStyle(el).backgroundColor)
+        assert.notEqual(await ground(failing), await ground(listRow(page, "US streaming")), `${theme}: its ground is its own`)
+        const ratios = await failing.evaluate(wordsContrast)
+        assert.ok(ratios.length >= 4, `${theme}: its words are read: ${JSON.stringify(ratios)}`)
+        assert.deepEqual(ratios.filter(([, r]) => r < 4.8), [], `${theme}: every word of the failing row reads 4.8:1`)
+      } finally {
+        await close()
+      }
+    }
+    daemon.reset()
+    seed(profile())
+    daemon.fetchedSource("roscom", { failureCode: "timeout" })
+    const { page, close } = await open("rule-lists", { width: 1280 })
+    try {
+      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
+      await header.getByRole("button", { name: /^Refresh failing/ }).waitFor()
+      assert.match(await header.getAttribute("class"), /bg-warning\/\[0\.06\]/, "a failing profile's header is amber, not its muted tint")
+      assert.doesNotMatch(await header.getAttribute("class"), /bg-muted\/45/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone a profile's Create split route is a button under its name, one press, and only one of it shows at any width", async () => {
+    seed(bundle(), profile())
+    const { page, close } = await open("rule-lists", { width: 360 })
+    try {
+      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
+      const make = header.getByRole("button", { name: "Create split route" })
+      await make.waitFor()
+      assert.equal(await make.count(), 1, "one Create split route on a phone")
+      const [w, h] = await make.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
+      assert.ok(w >= 40 && h >= 40, `a 40px press: ${w}×${h}`)
+      assert.equal(await make.getAttribute("data-variant"), "outline")
+      const under = await Promise.all([make, header.getByText("Profile · 3 lists · ")].map((el) => el.evaluate((n) => n.getBoundingClientRect().top)))
+      assert.ok(under[0] > under[1], "under the profile's address")
+      assert.equal(await rows(page).filter({ hasText: "Bundle · 1 list" }).getByRole("button", { name: "Create split route" }).count(), 0, "a bundle makes none")
+      await page.getByRole("button", { name: "More for RoscomVPN" }).click()
+      assert.equal(await page.getByRole("menuitem", { name: "Create split route" }).count(), 0, "its menu leaves it to the button")
+      await page.keyboard.press("Escape")
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await until(async () => (await make.count()) === 1 && (await make.getAttribute("data-variant")) === "ghost", "wider, the row's own quiet one is the only one")
+      await page.setViewportSize({ width: 360, height: 900 })
+      await until(async () => (await make.getAttribute("data-variant")) === "outline", "narrow again, the phone's")
+      await make.click()
+      await until(() => fromProfileOf(page) === "roscom", "one press opens a new split route of the profile")
+    } finally {
+      await close()
+    }
+  })
+
   test("a .dat URL is a bundle: Next picks its tags in a second step, the list named of them, and Add list makes the source and its first list", async () => {
     const { page, close } = await open("rule-lists")
     try {
@@ -416,6 +478,8 @@ describe("a routing profile", () => {
       const create = main(page).getByRole("button", { name: "Create", exact: true })
       assert.equal(await create.isDisabled(), true, "its proxies need an Exit")
       await main(page).getByText("Complete rule 2 to create", { exact: true }).waitFor()
+      assert.equal(await main(page).locator("[data-slot=proxy-all] > span").innerText(), "Rule 2 and Everything else need a server. Pick one exit for both, or each below.",
+        "it names the rule and Everything else it fills")
       await main(page).getByRole("combobox", { name: "Proxy exit for all" }).click()
       await opened(page).getByRole("option").filter({ hasText: "All Aurora" }).first().click()
       await until(async () => (await exitOfRule(page, 2).innerText()) === "All Aurora" && (await fallback.innerText()) === "All Aurora", "one pick for every proxy")
@@ -706,3 +770,29 @@ describe("a split route's rule lists", () => {
     }
   })
 })
+
+/** Each run of words in a row with the WCAG contrast it has on the grounds under it, each ground composited in turn on a canvas the way
+ * the screen paints them. */
+function wordsContrast(row) {
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  const over = (colour) => {
+    paint.fillStyle = colour
+    paint.fillRect(0, 0, 1, 1)
+    return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3)
+  }
+  const lum = (rgb) => {
+    const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const inks = [...row.querySelectorAll("*")].filter((el) => el.checkVisibility() && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== ""))
+  return inks.map((el) => {
+    const grounds = []
+    for (let at = el; at; at = at.parentElement) grounds.unshift(getComputedStyle(at).backgroundColor)
+    let under = over("#fff")
+    for (const g of grounds) under = over(g)
+    const ground = lum(under)
+    const ink = lum(over(getComputedStyle(el).color))
+    const words = el.textContent.trim().slice(0, 30)
+    return [words, Math.round(((Math.max(ground, ink) + 0.05) / (Math.min(ground, ink) + 0.05)) * 100) / 100]
+  })
+}

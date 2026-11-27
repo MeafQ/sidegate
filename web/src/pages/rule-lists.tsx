@@ -36,6 +36,8 @@ const ICON = "text-muted-foreground hover:text-foreground"
 const SLOT = "size-7"
 /* On a phone a fact's press is 40px tall, and its line keeps its height. */
 const PHONE_FACT = "max-sm:-my-3 max-sm:min-h-10 max-sm:min-w-10"
+/** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan. */
+const FAILING = "bg-warning/[0.06] hover:bg-warning/[0.10] has-aria-expanded:bg-warning/[0.10] dark:bg-warning/[0.08] dark:hover:bg-warning/[0.12] dark:has-aria-expanded:bg-warning/[0.12]"
 
 /** A source's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
 function Address({ source }: { source: RuleSourceView }) {
@@ -186,7 +188,7 @@ function PlainCells({ list, source, refresh, view, opener }: { list: RuleListVie
   const remove = () => opener.deleteList(list.id)
   const controls = [actions.ruleList(list.id).control, ...(source ? [actions.ruleSource(source.id).control, actions.refreshRuleSource(source.id).control] : [])].join(" ")
   return (
-    <TableRow data-control={controls} data-entry="list" className="sm:h-11">
+    <TableRow data-control={controls} data-entry="list" className={cn("sm:h-11", source !== null && sourceFailing(source) && FAILING)}>
       <TableCell className="max-w-0 py-2">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="max-w-full truncate font-medium" title={list.name}>{list.name}</span>
@@ -232,13 +234,14 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   const lead = kind === "bundle"
     ? <Button variant="ghost" className={LEAD} title="Add list" onClick={() => opener.addTo(source)}><ListPlusIcon aria-hidden /><span className={LEAD_WORDS}>Add list</span></Button>
     : <Button variant="ghost" className={LEAD} title={canSplit ? "Create split route" : NO_SPLIT} disabled={!canSplit} onClick={() => opener.split(source.id)}><SplitIcon aria-hidden /><span className={LEAD_WORDS}>Create split route</span></Button>
+  /* On a phone a profile's Create split route is a button under its name, one press as it is wider; the menu says why there is none. */
   const leadItem = kind === "bundle"
     ? <DropdownMenuItem onSelect={() => opener.addTo(source)}><ListPlusIcon />Add list</DropdownMenuItem>
-    : <DropdownMenuItem disabled={!canSplit} onSelect={() => opener.split(source.id)}><SplitIcon />Create split route</DropdownMenuItem>
+    : !canSplit && <DropdownMenuItem disabled title={NO_SPLIT}><SplitIcon />Create split route</DropdownMenuItem>
   const Chevron = shown ? ChevronDownIcon : ChevronRightIcon
   return (
     <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
-      className="bg-muted/45 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/40 dark:has-aria-expanded:bg-muted/40 sm:h-11">
+      className={cn("sm:h-11", sourceFailing(source) ? FAILING : "bg-muted/45 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/40 dark:has-aria-expanded:bg-muted/40")}>
       <TableCell className="max-w-0 py-2 pl-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
@@ -253,6 +256,13 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
             <Subtitle className="pl-7"><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
             <span className={cn("pl-7 text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
             <UsedByLine lists={lists} view={view} className="pl-7" />
+            {canSplit && (
+              <span className={cn("pt-1 pl-7", NARROW)}>
+                <Button variant="outline" size="sm" className="text-muted-foreground hover:text-foreground font-normal max-sm:min-h-10" onClick={() => opener.split(source.id)}>
+                  <SplitIcon aria-hidden />Create split route
+                </Button>
+              </span>
+            )}
           </span>
           <span className={cn("shrink-0", WIDE)}>{lead}</span>
         </span>

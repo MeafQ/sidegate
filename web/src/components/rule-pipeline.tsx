@@ -87,6 +87,17 @@ export const anyLists = (view: View) => view.ruleLists.some((l) => l.domainCount
 export const profileLists = (source: RuleSourceView, lists: readonly RuleListView[]) =>
   listsOf(source, lists).filter((l) => !l.state?.removedUpstream && l.domainCount + l.ipCount > 0)
 
+/** What Proxy exit for all says it fills: the proxied rules still without an Exit by number, a few at most, and Everything else while
+ * it proxies the rest too, so the reader finds each one below. Null while fewer than two wait, as one has its own picker. */
+export function proxiesWords(rules: readonly DraftRule[], defaultOpen: boolean): string | null {
+  const numbers = rules.flatMap((r, i) => (r.serverOnly && r.exit === null ? [i + 1] : []))
+  const total = numbers.length + (defaultOpen ? 1 : 0)
+  if (total < 2) return null
+  const named = numbers.length === 1 ? `Rule ${numbers[0]}` : numbers.length <= 3 ? `Rules ${numbers.join(", ")}` : counted(numbers.length, "rule")
+  const which = !defaultOpen ? named.replace(/, (\d+)$/, " and $1") : numbers.length === 0 ? "Everything else" : `${named} and Everything else`
+  return `${which} need a server. Pick one exit for ${total === 2 ? "both" : `all ${total}`}, or each below.`
+}
+
 /** The search a new split route reads a routing profile's id of, to open on its lists' rules. */
 export const FROM_PROFILE = "fromProfile"
 export const fromProfileRoute = (source: RuleSourceId) => `${NEW_SPLIT_ROUTE}?${new URLSearchParams({ [FROM_PROFILE]: source })}`
