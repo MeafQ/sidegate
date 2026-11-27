@@ -94,7 +94,7 @@ export const cardLines = (stability: Stability): Line[] => [
   ...stability.lines.map(({ name, value }) => ({ name, words: value })),
 ]
 
-/** A server's mark, against the column's right edge, in a faint pill that darkens under the pointer. A tap or keyboard focus opens
+/** A server's mark, bare against the column's right edge, on the muted ground under the pointer. A tap or keyboard focus opens
  * its card beside it, and a screen reader hears its level and its card. Its tap area is 28px tall, and takes no more of the row's height than its line. */
 export function StabilityCell({ stability, className }: { stability: Stability; className?: string }) {
   return (

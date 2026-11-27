@@ -114,7 +114,7 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
           </Detail>
           <Detail label="Connect p50 / p95">{msPair(h.newConnectionP50Ms, h.newConnectionP95Ms)}</Detail>
           <Detail label="UDP">{{ passed: "Passed", failed: "Failed", unknown: "—" }[server.udp]}</Detail>
-          <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} className="ml-0 justify-start" /></Detail>
+          <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} className="-ml-1.5 mr-0 justify-start" /></Detail>
         </div>
         <ServerStats server={server} week={week} retry={retry} />
       </DialogContent>

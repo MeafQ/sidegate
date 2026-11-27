@@ -121,14 +121,14 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
       const reading = (manual: string | null = null) => (
         <Quiet title={route.leavingBy ? undefined : pingTitle(state.server)} className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{manual && !route.leavingBy ? ms(state.server.health.pingP50Ms) : readingOf(route, state.server)}</Quiet>
       )
-      /* The Exit above already names the server, its flag with it: the line is its ping and stability at the line's end. The
-       * pill is as tall as the table's, and on a phone its 40px stays inside the tile, not pulled out to the edge as the table's is. */
+      /* The Exit above already names the server, its flag with it: the line is its ping and stability at the line's end, the bars
+       * against the line's right edge as the table's are, their tap area as tall as the table's. */
       if (route.exit.kind === "server") {
         return (
           <>
             {state.lastKnown ? <LastActive label={label} /> : <span className="flex-1" />}
             {reading()}
-            <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 max-sm:mr-0 sm:h-7 sm:min-h-7" />
+            <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 sm:h-7 sm:min-h-7" />
           </>
         )
       }

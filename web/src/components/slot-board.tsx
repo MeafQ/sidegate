@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -16,6 +16,7 @@ import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UnifiCard } from "@/components/app-shell"
 import { ServerName } from "@/components/server"
+import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, type Line } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
@@ -312,30 +313,57 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   )
 }
 
-/** What a route of a split route does now, beside its Exit in the tile's routes: the server it is on, its ping and, while a manual
- * pick of its pool holds, what is left of it; or what stands in its way. */
-function RouteNow({ route, owner, view, servers, now, waits }: { route: Route; owner: Owner | null; view: View; servers: Map<ServerView["id"], ServerView>; now: number; waits: boolean }) {
+/** What a route of a split route does now, at its row's end, as the split route's page shows it: Switching while it moves; on a
+ * pool, the flag and ping of the server it is on and, while a manual pick of the pool holds, what is left of it; on a server, its
+ * ping; or Offline or Checking. Block and Direct say no more than their Exit does, so they have nothing here. */
+function routeNow(route: Route, owner: Owner | null, servers: Map<ServerView["id"], ServerView>, now: number, waits: boolean) {
   if (waits || route.pending) return <Quiet className="whitespace-nowrap">Switching…</Quiet>
-  const on = drawnServer(route)
-  const server = on === null ? undefined : servers.get(on)
-  const pick = owner && heldPick(owner.view.preferred, now)
+  if (route.exit.kind === "block" || route.exit.kind === "direct") return null
   switch (route.status) {
     case "failed": return <Toned tone="bad">Offline</Toned>
     case "checking": return <Quiet>Checking…</Quiet>
-    case "direct": return <Quiet>Direct to WAN</Quiet>
-    case "block": return <Quiet>Traffic dropped</Quiet>
-    case "serving": return (
-      <>
-        {server && owner && <span className="flex min-w-0"><ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} /></span>}
-        <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
-        {pick && (
-          <span data-slot="manual-left" className="text-foreground flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums" title={`Manual · ends in ${timeLeft(pick.endsAt, now).shown}`}>
-            <TimerIcon aria-hidden className="size-3.5 shrink-0" />{timeLeft(pick.endsAt, now).shown} left
-          </span>
-        )}
-      </>
-    )
+    case "serving": {
+      const on = drawnServer(route)
+      const server = on === null ? undefined : servers.get(on)
+      const pick = owner && heldPick(owner.view.preferred, now)
+      return (
+        <>
+          {server && route.exit.kind !== "server" && <Flag code={server.country.code} />}
+          <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
+          {pick && (
+            <span data-slot="manual-left" className="text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
+              <TimerIcon aria-hidden className="size-3.5 shrink-0" />{timeLeft(pick.endsAt, now).shown} left
+            </span>
+          )}
+        </>
+      )
+    }
+    default: return null
   }
+}
+
+/** A route's row in words, for its title and a screen reader: its Exit, then the server it is on with its ping and what is left of a
+ * manual pick, or what stands in its way. */
+function routeWords(route: Route, owner: Owner | null, exit: string, servers: Map<ServerView["id"], ServerView>, now: number, waits: boolean) {
+  if (waits || route.pending) return `${exit} · Switching…`
+  if (route.status === "failed") return `${exit} · Offline`
+  if (route.status === "checking") return `${exit} · Checking…`
+  if (route.status !== "serving") return exit
+  const on = drawnServer(route)
+  const server = on === null ? undefined : servers.get(on)
+  const pick = owner && heldPick(owner.view.preferred, now)
+  return [exit, route.exit.kind !== "server" && server?.label, ms(server?.health.pingP50Ms ?? null), pick && `Manual, ${timeLeft(pick.endsAt, now).shown} left`].filter(Boolean).join(" · ")
+}
+
+/** A route's Exit as the split route's page draws it: Block and Direct with their marks, a server by its flag and name, a pool by its name. */
+function RouteExit({ route, view, servers }: { route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
+  const { exit } = route
+  if (exit.kind === "block" || exit.kind === "direct") {
+    const Icon = exit.kind === "block" ? BanIcon : GlobeIcon
+    return <span className="text-muted-foreground flex min-w-0 items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? "Block" : "Direct"}</span></span>
+  }
+  if (exit.kind === "server") return <span className="flex min-w-0"><ServerName id={exit.server} servers={servers} sources={view.sources} withProvider={false} /></span>
+  return <span className="text-foreground min-w-0 truncate">{exitWords(exit, view.groups, view.sources, servers)}</span>
 }
 
 /** Where a split route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
@@ -362,9 +390,15 @@ function splitRows(slot: SlotView, view: View): SplitRow[] {
   ]
 }
 
-/** The tile's split routes, in the popover its last line opens: the split route's name, then every rule and Everything else, each
- * with its Exit and what it does now. A route on a pool with servers is a press that opens that pool's servers in the popover's
- * place; any other is read-only. The way to the split route's page ends it. */
+/** The rows of the tile's routes share one set of columns on a wide screen, as the split route's page lines its rules up: the rule's
+ * number, its list, the arrow, its Exit and what it does now. On a phone a route on Block or Direct keeps one line, and any other
+ * takes two, its Exit under its list as the page's are. */
+const ROUTE_COLUMNS = "sm:grid sm:min-h-9 sm:grid-cols-[1.25rem_minmax(0,0.85fr)_auto_minmax(0,1fr)_minmax(8.75rem,max-content)] sm:items-center sm:gap-x-2 sm:px-3 sm:py-2"
+const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 sm:size-3.5"
+
+/** The tile's split routes, in the popover its last line opens: the split route's name, then every rule and Everything else as its
+ * page lists them, each with its Exit and what it does now. A route on a pool with servers is a press that opens that pool's servers
+ * in the popover's place; any other is read-only. The way to the split route's page ends it. */
 function SplitRoutes({ slot, rows, name, view, servers, now, onDrill, onClose }: {
   slot: SlotView; rows: readonly SplitRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; now: number; onDrill: (key: string) => void; onClose: () => void
 }) {
@@ -372,26 +406,53 @@ function SplitRoutes({ slot, rows, name, view, servers, now, onDrill, onClose }:
   const splitId = slot.exit.kind === "split" ? slot.exit.split : null
   return (
     <>
-      <div className="flex h-9 min-w-0 shrink-0 items-center border-b px-3"><span className="text-muted-foreground truncate font-medium">{name}</span></div>
-      <div data-slot="split-routes" role="list" aria-label={`Routes of ${slot.name}`} className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col overflow-y-auto overscroll-contain p-1">
-        {rows.map((row) => {
+      <div className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b px-3">
+        <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+        <span className="truncate font-medium">{name}</span>
+      </div>
+      <div data-slot="split-routes" role="list" aria-label={`Routes of ${slot.name}`} className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain">
+        {rows.map((row, i) => {
           const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.splitRoutes)
           const waits = row.owner !== null && controls.shown(actions.switchTo(row.owner.exit)).phase === "out"
-          const body = (
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
-              <span className="min-w-0 truncate sm:flex-1">{row.name}<Quiet> → </Quiet>{exit}</span>
-              <span className="flex min-w-0 items-center gap-1.5 text-xs sm:ml-auto sm:max-w-[60%] sm:text-sm"><RouteNow route={row.route} owner={row.owner} view={view} servers={servers} now={now} waits={waits} /></span>
+          const fallback = i === rows.length - 1
+          const flat = row.route.exit.kind === "block" || row.route.exit.kind === "direct"
+          const status = routeNow(row.route, row.owner, servers, now, waits)
+          const mark = fallback
+            ? <span className="flex w-4 shrink-0 sm:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
+            : <span className="text-muted-foreground w-4 shrink-0 text-[11px] font-medium tabular-nums sm:w-auto">{i + 1}</span>
+          const list = <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{row.name}</span>
+          const end = (status !== null || row.owner) && (
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 sm:ml-0 sm:justify-end">
+              {status}
+              {row.owner && <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />}
             </span>
           )
-          const rowClass = "flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left"
-          if (!row.owner) return <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} className={rowClass}>{body}</div>
+          const body = flat ? (
+            <>
+              {mark}{list}<ArrowRightIcon aria-hidden className={ROUTE_ARROW} />
+              <span className="flex shrink-0 sm:min-w-0"><RouteExit route={row.route} view={view} servers={servers} /></span>
+              {end}
+            </>
+          ) : (
+            <>
+              <span className="flex min-w-0 items-center gap-2 sm:contents">{mark}{list}</span>
+              <span className="flex min-w-0 items-center gap-2 sm:contents">
+                <CornerDownRightIcon className="text-muted-foreground/60 ml-1 size-3.5 shrink-0 sm:hidden" aria-hidden />
+                <ArrowRightIcon aria-hidden className={cn(ROUTE_ARROW, "max-sm:hidden")} />
+                <span className="flex min-w-0 flex-1"><RouteExit route={row.route} view={view} servers={servers} /></span>
+                {end}
+              </span>
+            </>
+          )
+          const rowClass = cn("w-full min-w-0 text-left", ROUTE_COLUMNS, flat ? "flex min-h-10 items-center gap-2 px-3 py-2" : "flex flex-col gap-1 px-3 py-2", fallback && "bg-muted/20")
+          if (!row.owner) return <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} title={routeWords(row.route, null, exit, servers, now, false)} className={rowClass}>{body}</div>
+          const words = routeWords(row.route, row.owner, exit, servers, now, waits)
           return (
             <div key={row.key} role="listitem" className="flex">
-              <button type="button" data-slot="split-route-row" data-route={row.key} aria-label={`${row.name} → ${exit}: switch server`} aria-disabled={waits || undefined}
-                className={cn(rowClass, "hover:bg-muted focus-visible:ring-ring/50 pr-1 outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent")}
+              <button type="button" data-slot="split-route-row" data-route={row.key} title={words} aria-label={`${row.name} → ${words}: switch server`} aria-disabled={waits || undefined}
+                className={cn(rowClass, "hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-ring/50 min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:hover:bg-transparent")}
                 onKeyDown={heldEnter} onClick={() => { if (!waits) onDrill(row.key) }}>
                 {body}
-                <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
               </button>
             </div>
           )
@@ -459,7 +520,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
       {drilled?.owner ? (
         <PoolPicker usage={drilled.usage} owner={drilled.owner} view={view} servers={servers} back={{ label: name, onBack: returnTo }} onPicked={() => toggle(false)} />
       ) : (
-        <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(32rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+        <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(31rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
           onOpenAutoFocus={(e) => {
             drilling.current = false
             const from = back.current
