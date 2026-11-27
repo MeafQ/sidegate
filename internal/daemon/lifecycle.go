@@ -78,12 +78,12 @@ var (
 	}
 )
 
-func bootstrapPath(dataDir string) string { return filepath.Join(dataDir, "bootstrap.json") }
+func BootstrapPath(dataDir string) string { return filepath.Join(dataDir, "bootstrap.json") }
 
 // LoadBootstrap reads bootstrap.json under dataDir. A missing file means the defaults.
 func LoadBootstrap(dataDir string) (Bootstrap, error) {
 	b := Bootstrap{DataDir: dataDir}
-	data, err := os.ReadFile(bootstrapPath(dataDir))
+	data, err := os.ReadFile(BootstrapPath(dataDir))
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &b); err != nil {

@@ -186,15 +186,13 @@ func (h *pageDaemon) seedUpdates(app *App) {
 		h.t.Fatal(err)
 	}
 	release := harnessRelease
-	core := filepath.Join(coreDir(dir, harnessCore), bundleCore)
-	for _, err := range []error{os.MkdirAll(filepath.Dir(core), 0o700), os.WriteFile(core, nil, 0o700), os.MkdirAll(releaseDir(dir, release), 0o700),
-		os.Symlink(core, filepath.Join(releaseDir(dir, release), bundleCore)), os.Symlink(releaseDir(dir, release), filepath.Join(dir, "current"))} {
+	for _, err := range []error{os.MkdirAll(ReleaseDir(dir, release), 0o700), os.Symlink(ReleaseDir(dir, release), filepath.Join(dir, "current"))} {
 		if err != nil {
 			h.t.Fatal(err)
 		}
 	}
 	h.job = &fakeSystemd{show: unitGone}
-	u := newUpdater(dir, Build{Version: "v0.1.0", Releases: h.releases.address()}, &release)
+	u := newUpdater(dir, Build{Version: "v0.1.0", Releases: h.releases.address()}, &release, fakeInstaller{core: harnessCore})
 	u.source, u.run, u.lockPath, u.proc = h.releases.source(), h.job.run, filepath.Join(dir, "lifecycle.lock"), filepath.Join(dir, "proc")
 	app.updates = u
 	h.latest("v0.1.0")
@@ -761,7 +759,7 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		if raw, ok := in["version"]; ok {
 			var version string
 			json.Unmarshal(raw, &version)
-			h.paused(func(app *App) { app.SetBuild(Build{Version: version}) })
+			h.paused(func(app *App) { app.SetBuild(Build{Version: version}, nil) })
 		}
 		if raw, ok := in["switches"]; ok {
 			var events []SwitchEvent

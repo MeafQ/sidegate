@@ -1,4 +1,4 @@
-package daemon
+package install
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"sidegate/internal/domain"
+	"sidegate/internal/daemon"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -26,7 +26,7 @@ import (
 // whose own binary is broken, can't stop it, and the code that reads the record is the code that
 // wrote it. The directory is built under rollback.new and renamed into place, and goes by one rename
 // to rollback.old, so a kill leaves it whole or gone. It exists only while a switch is unfinished.
-func journalDir(dataDir string) string { return filepath.Join(dataDir, "rollback") }
+func journalDir(dataDir string) string { return daemon.JournalDir(dataDir) }
 
 func journalRecord(dataDir string) string { return filepath.Join(journalDir(dataDir), "record.json") }
 
@@ -92,9 +92,9 @@ func (w was) putBack(path string) error {
 	case w.Link != nil:
 		return symlinkAtomic(*w.Link, path)
 	case w.Text != nil:
-		return writeFileAtomic(path, []byte(*w.Text), 0o644)
+		return daemon.WriteFileAtomic(path, []byte(*w.Text), 0o644)
 	}
-	return removeIfPresent(path)
+	return daemon.RemoveIfPresent(path)
 }
 
 // rollbackRecord is record.json. Selected is the releases each switch under it selected: a
@@ -159,7 +159,7 @@ func (r rollbackRecord) began(dataDir string) bool {
 	case phasePlanned:
 		return false
 	case phaseSwitching:
-		return slices.Contains(r.Selected, currentRelease(dataDir))
+		return slices.Contains(r.Selected, daemon.CurrentRelease(dataDir))
 	}
 	return true
 }
@@ -199,7 +199,7 @@ func (r rollbackRecord) write(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(journalRecord(dataDir), append(data, '\n'), 0o600)
+	return daemon.WriteFileAtomic(journalRecord(dataDir), append(data, '\n'), 0o600)
 }
 
 // enter writes that the switch is in p. A start counts for a put-back only once it is restored.
@@ -208,7 +208,7 @@ func (r *rollbackRecord) enter(dataDir string, p phase) error {
 		return nil
 	}
 	if p == phaseRestored {
-		if err := removeIfPresent(startedMark(dataDir)); err != nil {
+		if err := daemon.RemoveIfPresent(startedMark(dataDir)); err != nil {
 			return err
 		}
 	}
@@ -267,13 +267,13 @@ func recordSwitch(dataDir, binary string, record rollbackRecord) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(staged, "record.json"), append(data, '\n'), 0o600); err != nil {
+	if err := daemon.WriteFileAtomic(filepath.Join(staged, "record.json"), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, dir); err != nil {
 		return err
 	}
-	return syncDir(dataDir)
+	return daemon.SyncDir(dataDir)
 }
 
 func copyFile(from, to string) error {
@@ -282,7 +282,7 @@ func copyFile(from, to string) error {
 		return err
 	}
 	defer file.Close()
-	return copyAtomic(to, file, 0o755)
+	return daemon.CopyAtomic(to, file, 0o755)
 }
 
 // begins is the first step past the boundary, with the record saying so before it changes anything.
@@ -313,7 +313,7 @@ func dropJournal(dataDir string) error {
 	if err := os.Rename(dir, gone); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := syncDir(dataDir); err != nil {
+	if err := daemon.SyncDir(dataDir); err != nil {
 		return err
 	}
 	return os.RemoveAll(gone)
@@ -328,7 +328,7 @@ func setJournalAside(dataDir string) (bool, error) {
 	if err := os.Rename(journalDir(dataDir), asideJournal(dataDir)); err != nil {
 		return false, err
 	}
-	return true, syncDir(dataDir)
+	return true, daemon.SyncDir(dataDir)
 }
 
 // bringJournalBack undoes setJournalAside. Only the command that moved it may, before its switch and
@@ -341,7 +341,7 @@ func bringJournalBack(dataDir string) error {
 	if err := os.Rename(asideJournal(dataDir), journalDir(dataDir)); err != nil {
 		return err
 	}
-	return syncDir(dataDir)
+	return daemon.SyncDir(dataDir)
 }
 
 // putBack puts back all the record holds, whatever it looks like now and whatever an earlier run put
@@ -370,7 +370,7 @@ func putBack(dataDir string) error {
 
 // journalState is state.db as the release a switch replaces left it. A put-back gives that release the
 // file back, since the release that replaced it may have migrated the file into a form it can't read.
-func journalState(dataDir string) string { return filepath.Join(journalDir(dataDir), stateName) }
+func journalState(dataDir string) string { return filepath.Join(journalDir(dataDir), daemon.StateName) }
 
 // keepState copies state.db into the journal while no daemon holds it, unless the journal holds a copy
 // already: a switch retried keeps the one of the release it puts back. VACUUM INTO reads through the WAL a
@@ -380,15 +380,15 @@ func keepState(ctx context.Context, dataDir string) error {
 	if _, err := os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if _, err := os.Stat(statePath(dataDir)); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(daemon.StatePath(dataDir)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	staged := kept + ".new"
-	if err := removeIfPresent(staged); err != nil {
+	if err := daemon.RemoveIfPresent(staged); err != nil {
 		return err
 	}
-	if err := copyState(ctx, dataDir, staged); err != nil {
-		return errors.Join(err, removeIfPresent(staged))
+	if err := daemon.CopyState(ctx, dataDir, staged); err != nil {
+		return errors.Join(err, daemon.RemoveIfPresent(staged))
 	}
 	file, err := os.OpenFile(staged, os.O_RDWR, 0)
 	if err != nil {
@@ -399,20 +399,9 @@ func keepState(ctx context.Context, dataDir string) error {
 		err = os.Rename(staged, kept)
 	}
 	if err != nil {
-		return errors.Join(err, removeIfPresent(staged))
+		return errors.Join(err, daemon.RemoveIfPresent(staged))
 	}
-	return syncDir(journalDir(dataDir))
-}
-
-// copyState writes state.db whole into path, as of its last commit and without changing it. The last
-// connection to close takes away the WAL and shared memory a read-only one would leave behind.
-func copyState(ctx context.Context, dataDir, path string) error {
-	db, err := openState(statePath(dataDir), "_pragma=busy_timeout(5000)")
-	if err != nil {
-		return err
-	}
-	_, err = db.ExecContext(ctx, `VACUUM INTO ?`, path)
-	return errors.Join(err, db.Close())
+	return daemon.SyncDir(journalDir(dataDir))
 }
 
 // restoreState moves the journal's copy of state.db back into place, once, while sidegated runs no
@@ -426,19 +415,19 @@ func restoreState(ctx context.Context, dataDir string) error {
 	if running, err := daemonRunning(ctx); err != nil || running {
 		return err
 	}
-	path := statePath(dataDir)
-	if err := errors.Join(removeIfPresent(path+"-wal"), removeIfPresent(path+"-shm")); err != nil {
+	path := daemon.StatePath(dataDir)
+	if err := errors.Join(daemon.RemoveIfPresent(path+"-wal"), daemon.RemoveIfPresent(path+"-shm")); err != nil {
 		return err
 	}
 	if err := os.Rename(kept, path); err != nil {
 		return err
 	}
-	return errors.Join(syncDir(dataDir), syncDir(journalDir(dataDir)))
+	return errors.Join(daemon.SyncDir(dataDir), daemon.SyncDir(journalDir(dataDir)))
 }
 
 // daemonRunning says systemd holds a main process for sidegated. Its own pre-start runs before it has one.
 func daemonRunning(ctx context.Context) (bool, error) {
-	out, err := runTool(ctx, "systemctl", "show", daemonUnitName, "-p", "MainPID")
+	out, err := daemon.RunTool(ctx, "systemctl", "show", daemonUnitName, "-p", "MainPID")
 	if err != nil {
 		return false, err
 	}
@@ -450,7 +439,7 @@ func daemonRunning(ctx context.Context) (bool, error) {
 }
 
 func reloadUnits(ctx context.Context) error {
-	_, err := runTool(ctx, "systemctl", "daemon-reload")
+	_, err := daemon.RunTool(ctx, "systemctl", "daemon-reload")
 	return err
 }
 
@@ -467,7 +456,7 @@ func bootID(proc string) string {
 
 // coreProcess is the core's MainPID, 0 when nothing runs, and the digest of the core it runs.
 func coreProcess(ctx context.Context, proc string) (int, liveCore, error) {
-	out, err := runTool(ctx, "systemctl", "show", gateway.CoreUnitName, "-p", "MainPID")
+	out, err := daemon.RunTool(ctx, "systemctl", "show", gateway.CoreUnitName, "-p", "MainPID")
 	if err != nil {
 		return 0, coreUnknown, err
 	}
@@ -525,14 +514,14 @@ func coreOnto(ctx context.Context, proc, digest, env string) (liveCore, error) {
 	if string(runs) == digest && (env == "" || !gateway.LacksEnv(proc, pid, env)) {
 		return runs, nil
 	}
-	_, err = runTool(ctx, "systemctl", "try-restart", gateway.CoreUnitName)
+	_, err = daemon.RunTool(ctx, "systemctl", "try-restart", gateway.CoreUnitName)
 	return runs, err
 }
 
 // coreEnv is the environment the core unit a release writes gives the core, empty when bootstrap.json
 // can't say where its run dir is.
 func coreEnv(dataDir string) string {
-	b, err := LoadBootstrap(dataDir)
+	b, err := daemon.LoadBootstrap(dataDir)
 	if err != nil {
 		return ""
 	}
@@ -566,41 +555,12 @@ func switchCore(ctx context.Context, dataDir, proc, digest string, required, isN
 // coreRequired decides, before anything is touched, whether a core must be up once the switch is over:
 // one runs now, and the stored configuration needs it. A core that runs over a configuration that can't
 // be read is taken to be needed.
-func coreRequired(ctx context.Context, dataDir string, live liveCore) bool {
+func coreRequired(ctx context.Context, coreNeeded func(context.Context, string) (bool, error), dataDir string, live liveCore) bool {
 	if live == coreStopped {
 		return false
 	}
 	needed, err := coreNeeded(ctx, dataDir)
 	return needed || err != nil
-}
-
-// coreNeeded says whether the stored slots and sources give the core anything to run, as
-// controller.desired plans it: a probe route of an Exit in use, a server a route still serves on, or a
-// route off the VPN whose slot's VPN Client is there when UniFi makes them.
-func coreNeeded(ctx context.Context, dataDir string) (bool, error) {
-	b, err := LoadBootstrap(dataDir)
-	if err != nil {
-		return false, err
-	}
-	state, world, err := storedState(ctx, dataDir)
-	if err != nil || len(world.routes) > 0 {
-		return len(world.routes) > 0, err
-	}
-	syncer, _ := openSyncer(b)
-	for _, row := range state.slots {
-		for _, use := range row.uses(world.splits) {
-			selection := row.route(use.Rule).Selection
-			ref, serving := selection.Server()
-			l, known := world.catalogue.Lookup(ref.Lineage)
-			switch {
-			case serving && known && l.Ref == ref && l.Presence != domain.Tombstone:
-				return true, nil
-			case selection.OffVPN() && (syncer == nil || row.Slot.Allocation.NetworkID != ""):
-				return true, nil
-			}
-		}
-	}
-	return false, nil
 }
 
 // coreBack makes the core run the core current names again, within the boot the record was written in:
@@ -616,8 +576,8 @@ func coreBack(ctx context.Context, dataDir, proc string) error {
 		return err
 	}
 	// A core that kept failing may have reached its start limit.
-	runTool(ctx, "systemctl", "reset-failed", gateway.CoreUnitName)
-	_, err = runTool(ctx, "systemctl", "start", gateway.CoreUnitName)
+	daemon.RunTool(ctx, "systemctl", "reset-failed", gateway.CoreUnitName)
+	_, err = daemon.RunTool(ctx, "systemctl", "start", gateway.CoreUnitName)
 	return err
 }
 
@@ -677,7 +637,7 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 		if said, _ := os.ReadFile(record.Outcome); !bytes.Contains(said, []byte(string(outcomePutBackFailed))) {
 			plan.steps = append(plan.steps, tell(outcomePutBackFailed, message))
 		}
-	case slices.Contains(record.Selected, currentRelease(dataDir)), record.Phase == phaseRestoring && record.back(dataDir):
+	case slices.Contains(record.Selected, daemon.CurrentRelease(dataDir)), record.Phase == phaseRestoring && record.back(dataDir):
 		goes := "nothing is current again"
 		if prior != "" {
 			goes = "release " + prior + " is current again"
@@ -716,7 +676,7 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 			}
 		}
 	default:
-		plan.steps = []lifecycleStep{tell(outcomePutBackFailed, fmt.Sprintf("current names release %s, which the switch to release %s neither selected nor put back", currentRelease(dataDir), candidate)), forget}
+		plan.steps = []lifecycleStep{tell(outcomePutBackFailed, fmt.Sprintf("current names release %s, which the switch to release %s neither selected nor put back", daemon.CurrentRelease(dataDir), candidate)), forget}
 	}
 	return plan, nil
 }
@@ -732,7 +692,7 @@ func restoringState(dataDir, prior string) lifecycleStep {
 // recover put back is rolledBack only then. No other process says it, so it is owed until it is said or
 // another command ends the switch: a try that met the lock held, as the update's stop-post holds it to look
 // at the record, or that couldn't write, is made again until ctx ends.
-func ConfirmPutBack(ctx context.Context, dataDir, lockPath string, running *string) {
+func (Installer) ConfirmPutBack(ctx context.Context, dataDir, lockPath string, running *string) {
 	for logged := ""; ; {
 		err := confirmPutBack(dataDir, lockPath, running)
 		if err != nil && outcomeOf(err) != outcomeBusy && err.Error() != logged {
@@ -763,11 +723,11 @@ func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
 	if _, err := os.Stat(journalDir(dataDir)); err != nil {
 		return nil
 	}
-	lock, err := holdLifecycle(lockPath, 0)
+	lock, err := daemon.HoldLifecycle(lockPath, 0)
 	if err != nil {
 		return owedError{err}
 	}
-	defer func() { err = errors.Join(err, dropLifecycle(lock, lockPath)) }()
+	defer func() { err = errors.Join(err, daemon.DropLifecycle(lock, lockPath)) }()
 	record, err := readRecord(dataDir)
 	if err != nil {
 		return err

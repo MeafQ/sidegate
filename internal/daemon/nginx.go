@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -29,10 +30,10 @@ const (
 
 var authIncludeLine = regexp.MustCompile(`(?m)^\s*(include\s+\S*auth\.conf\s*;)\s*$`)
 
-// readAuthInclude reads the login from the generated network file beside the hook, so the
+// ReadAuthInclude reads the login from the generated network file beside the hook, so the
 // page's login is whatever UniFi's own apps use. Finding none, or more than one, means the
 // contract changed, and no hook is better than a guessed one.
-func readAuthInclude(hookDir string) (string, error) {
+func ReadAuthInclude(hookDir string) (string, error) {
 	files, err := filepath.Glob(filepath.Join(hookDir, "shared-runnable-*network*.conf"))
 	if err != nil {
 		return "", err
@@ -55,6 +56,45 @@ func readAuthInclude(hookDir string) (string, error) {
 	return includes[0], nil
 }
 
+// HookPath is our hook in unifi-core's directory.
+func HookPath(hookDir string) string { return filepath.Join(hookDir, hookName) }
+
+// InstallHook is install's: the proof, made once, and the hook nginx validated and reloaded. It is the
+// operator asking again, whenever nginx last refused it, and a hook nginx refuses is removed.
+func InstallHook(ctx context.Context, dataDir, hookDir string) error {
+	proof, err := ensureProof(dataDir)
+	if err != nil {
+		return err
+	}
+	if err := ForgetHookRefusal(dataDir); err != nil {
+		return err
+	}
+	keeper := nginxKeeper{hookDir: hookDir, dataDir: dataDir, proof: proof}
+	if err := keeper.ensureNginx(ctx); err != nil {
+		return errors.Join(err, RemoveIfPresent(HookPath(hookDir)))
+	}
+	return nil
+}
+
+// ForgetHookRefusal lets the next daemon try at once a hook nginx refused.
+func ForgetHookRefusal(dataDir string) error { return RemoveIfPresent(refusedPath(dataDir)) }
+
+// RemoveHook is uninstall's: the hook goes, and nginx reloads only if it validates without it. What
+// nginx says is reported, and fails nothing.
+func RemoveHook(ctx context.Context, hookDir string, out io.Writer) error {
+	if err := RemoveIfPresent(HookPath(hookDir)); err != nil {
+		return err
+	}
+	if _, err := runNginx(ctx, nil, "-t"); err != nil {
+		fmt.Fprintf(out, "nginx doesn't validate without our hook, so it wasn't reloaded: %v\n", err)
+		return nil
+	}
+	if _, err := runNginx(ctx, nil, "-s", "reload"); err != nil {
+		fmt.Fprintf(out, "nginx wasn't reloaded, so it serves the old location until it is: %v\n", err)
+	}
+	return nil
+}
+
 func renderHook(authInclude string, proof []byte) []byte {
 	return []byte(strings.NewReplacer("@AUTH_INCLUDE@", authInclude, "@PROOF@", string(proof),
 		"@AUTH_HEADER@", AuthHeader, "@PROOF_HEADER@", ProofHeader, "@SOCKET@", DefaultListenSocket,
@@ -63,7 +103,7 @@ func renderHook(authInclude string, proof []byte) []byte {
 
 // runNginx runs nginx with the proof kept out of whatever it prints.
 func runNginx(ctx context.Context, proof []byte, args ...string) (string, error) {
-	out, err := runTool(ctx, "nginx", args...)
+	out, err := RunTool(ctx, "nginx", args...)
 	if len(proof) > 0 {
 		out = strings.ReplaceAll(out, string(proof), "<proof>")
 		if err != nil {
@@ -90,16 +130,6 @@ func refusedBy(err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() > 0
 }
 
-func runTool(ctx context.Context, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
-}
-
 // nginxKeeper keeps our hook in unifi-core's directory, which unifi-core may rewrite.
 type nginxKeeper struct {
 	hookDir string
@@ -117,7 +147,7 @@ func (k *nginxKeeper) owedPath() string { return owedPath(k.dataDir) }
 
 func owedPath(dataDir string) string { return filepath.Join(dataDir, "nginx-owed") }
 
-func (k *nginxKeeper) owe() error { return writeFileAtomic(k.owedPath(), []byte(k.hookDir), 0o600) }
+func (k *nginxKeeper) owe() error { return WriteFileAtomic(k.owedPath(), []byte(k.hookDir), 0o600) }
 
 func (k *nginxKeeper) owed() bool {
 	_, err := os.Stat(k.owedPath())
@@ -151,7 +181,7 @@ func (k *nginxKeeper) refusedAgo(hook []byte) (time.Duration, bool) {
 // hook goes too, which closes the page.
 func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 	path := filepath.Join(k.hookDir, hookName)
-	include, contractErr := readAuthInclude(k.hookDir)
+	include, contractErr := ReadAuthInclude(k.hookDir)
 	var want []byte
 	if contractErr == nil {
 		want = renderHook(include, k.proof)
@@ -177,7 +207,7 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 		if err := k.owe(); err != nil {
 			return err
 		}
-		if err := writeFileAtomic(path, want, 0o600); err != nil {
+		if err := WriteFileAtomic(path, want, 0o600); err != nil {
 			return err
 		}
 	}
@@ -192,7 +222,7 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 	}
 	refused, err = k.settle(ctx)
 	if refused {
-		err = errors.Join(err, writeFileAtomic(refusedPath(k.dataDir), hookDigest(want), 0o600))
+		err = errors.Join(err, WriteFileAtomic(refusedPath(k.dataDir), hookDigest(want), 0o600))
 	}
 	return err
 }
@@ -206,10 +236,10 @@ func (k *nginxKeeper) settle(ctx context.Context) (refused bool, err error) {
 		if !refused {
 			failure = fmt.Errorf("the hook's test didn't run, so it's removed: %w", err)
 		}
-		if err := removeIfPresent(filepath.Join(k.hookDir, hookName)); err != nil {
+		if err := RemoveIfPresent(filepath.Join(k.hookDir, hookName)); err != nil {
 			return refused, errors.Join(failure, err)
 		}
-		return refused, errors.Join(failure, removeIfPresent(k.owedPath()))
+		return refused, errors.Join(failure, RemoveIfPresent(k.owedPath()))
 	}
 	return false, k.reload(ctx)
 }
@@ -218,24 +248,12 @@ func (k *nginxKeeper) reload(ctx context.Context) error {
 	if _, err := runNginx(ctx, k.proof, "-s", "reload"); err != nil {
 		return err
 	}
-	return removeIfPresent(k.owedPath())
+	return RemoveIfPresent(k.owedPath())
 }
 
 func rootOnly(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().Perm()&0o077 == 0
-}
-
-// removeIfPresent syncs the directory after a removal, so it lasts past a power cut.
-func removeIfPresent(path string) error {
-	err := os.Remove(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil
-	case err != nil:
-		return err
-	}
-	return syncDir(filepath.Dir(path))
 }
 
 // keepsNginx says whether the nginx actor runs. A daemon that doesn't keep the hook leaves nginx

@@ -49,7 +49,8 @@ Server switches are hitless: add new outbound → switch balancer override → r
 | `internal/runtime` | The single Worker actor managing Xray, WireGuard links, `iptables`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client (manages only sidegate-owned VPN Clients; reads routes to guard deletions) |
 | `internal/metrics` | `metrics.db` storage: batched samples, rollups, retention |
-| `internal/daemon` | Controller, `state.db`, probing loop, selection policy, HTTP API, lifecycle, and updater |
+| `internal/daemon` | Controller, `state.db`, probing loop, selection policy, HTTP API, nginx hook, and updater (release check and the update job) |
+| `internal/install` | CLI `install`, `upgrade`, `uninstall` and `recover`: bundles, systemd units, the switch journal and its rollback. It imports `internal/daemon`, and hands the daemon what an update asks of it through `daemon.Installer` |
 
 State ownership is single-writer: the controller owns `state.db` (committing intent before acting), the metrics writer batches writes to `metrics.db` to reduce flash wear, and the runtime Worker keeps no durable state and reconstructs reality from Xray and the kernel.
 

@@ -1,4 +1,4 @@
-package daemon
+package install
 
 import (
 	"archive/tar"
@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"sidegate/internal/daemon"
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
@@ -142,7 +143,7 @@ func (r *installRig) release(daemon string) string {
 
 func (r *installRig) request(action Action, bundle string) LifecycleRequest {
 	return LifecycleRequest{Action: action, DataDir: r.data, BundlePath: bundle, unitDir: r.units, hookDir: r.hooks, syncer: r.syncer, proc: filepath.Join(r.root, "proc"), lockPath: r.lockPath(),
-		teardown: func(context.Context, Bootstrap) error { r.tornDown++; return nil }, answering: 50 * time.Millisecond,
+		teardown: func(context.Context, daemon.Bootstrap) error { r.tornDown++; return nil }, coreNeeded: r.coreNeeded, answering: 50 * time.Millisecond,
 		steady: steadiness{settle: 20 * time.Millisecond, limit: 200 * time.Millisecond}, recoveryBinary: r.recoveryBinary()}
 }
 
@@ -334,19 +335,19 @@ func TestInstallPutsEverythingInPlaceInOrder(t *testing.T) {
 		t.Error("the core must not start at boot on its own")
 	}
 
-	proof, err := os.ReadFile(ProofPath(r.data))
+	proof, err := os.ReadFile(daemon.ProofPath(r.data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(proof) < 40 {
 		t.Errorf("proof %q is short", proof)
 	}
-	hookPath := filepath.Join(r.hooks, hookName)
+	hookPath := daemon.HookPath(r.hooks)
 	hook, err := os.ReadFile(hookPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"include /data/unifi-core/config/http/auth.conf;", ProofHeader + ` "` + string(proof) + `"`} {
+	for _, want := range []string{"include /data/unifi-core/config/http/auth.conf;", daemon.ProofHeader + ` "` + string(proof) + `"`} {
 		if !strings.Contains(string(hook), want) {
 			t.Errorf("hook lacks %q:\n%s", want, hook)
 		}
@@ -354,19 +355,19 @@ func TestInstallPutsEverythingInPlaceInOrder(t *testing.T) {
 	if strings.Contains(string(hook), "@") {
 		t.Errorf("hook has an unfilled placeholder:\n%s", hook)
 	}
-	for _, path := range []string{hookPath, ProofPath(r.data), filepath.Join(r.data, networkKeyName), filepath.Join(r.data, "bootstrap.json")} {
+	for _, path := range []string{hookPath, daemon.ProofPath(r.data), filepath.Join(r.data, daemon.NetworkKeyName), filepath.Join(r.data, "bootstrap.json")} {
 		if mode := r.mode(path); mode != 0o600 {
 			t.Errorf("%s has mode %o", path, mode)
 		}
 	}
-	if raw, _ := os.ReadFile(filepath.Join(r.data, networkKeyName)); string(raw) != "the-api-key" {
+	if raw, _ := os.ReadFile(filepath.Join(r.data, daemon.NetworkKeyName)); string(raw) != "the-api-key" {
 		t.Errorf("key file holds %q", raw)
 	}
-	b, err := LoadBootstrap(r.data)
+	b, err := daemon.LoadBootstrap(r.data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.NginxHookDir != r.hooks || b.ListenGroup == "" || b.NetworkCredentialFile != filepath.Join(r.data, networkKeyName) {
+	if b.NginxHookDir != r.hooks || b.ListenGroup == "" || b.NetworkCredentialFile != filepath.Join(r.data, daemon.NetworkKeyName) {
 		t.Errorf("bootstrap: %+v", b)
 	}
 	if b.ClientDNS != "9.9.9.9" {
@@ -398,7 +399,7 @@ func TestInstallPutsEverythingInPlaceInOrder(t *testing.T) {
 	if !sameTree(before, r.tree()) {
 		t.Error("installing the same bundle again changed a file")
 	}
-	if again, _ := os.ReadFile(ProofPath(r.data)); !bytes.Equal(again, proof) {
+	if again, _ := os.ReadFile(daemon.ProofPath(r.data)); !bytes.Equal(again, proof) {
 		t.Error("a second install changed the proof")
 	}
 }
@@ -410,7 +411,7 @@ func TestInstallLeavesNginxAloneWhenItRefusesTheHook(t *testing.T) {
 	if err == nil {
 		t.Fatalf("install passed: %s", out)
 	}
-	if _, err := os.Stat(filepath.Join(r.hooks, hookName)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(daemon.HookPath(r.hooks)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the refused hook stayed: %v", err)
 	}
 	if log := r.callLog(); strings.Contains(log, "nginx -s") || strings.Contains(log, "systemctl") {
@@ -421,7 +422,7 @@ func TestInstallLeavesNginxAloneWhenItRefusesTheHook(t *testing.T) {
 			t.Errorf("%s was written before nginx validated", name)
 		}
 	}
-	proof, _ := os.ReadFile(ProofPath(r.data))
+	proof, _ := os.ReadFile(daemon.ProofPath(r.data))
 	if len(proof) > 0 && strings.Contains(err.Error(), string(proof)) {
 		t.Error("the proof reached an error")
 	}
@@ -469,9 +470,9 @@ func TestInstallWithNoBundleRepairsAfterAFirmwareUpdate(t *testing.T) {
 	r.mustRun(r.request(Install, r.release("one")))
 	os.Remove(filepath.Join(r.units, daemonUnitName))
 	os.Remove(filepath.Join(r.units, gateway.CoreUnitName))
-	os.Remove(filepath.Join(r.hooks, hookName))
+	os.Remove(daemon.HookPath(r.hooks))
 	r.mustRun(r.request(Install, ""))
-	for _, path := range []string{filepath.Join(r.units, daemonUnitName), filepath.Join(r.units, gateway.CoreUnitName), filepath.Join(r.hooks, hookName)} {
+	for _, path := range []string{filepath.Join(r.units, daemonUnitName), filepath.Join(r.units, gateway.CoreUnitName), daemon.HookPath(r.hooks)} {
 		if _, err := os.Stat(path); err != nil {
 			t.Error(err)
 		}
@@ -485,7 +486,7 @@ func TestUpgradeKeepsTheCoreAndItsPath(t *testing.T) {
 	}
 	r.mustRun(r.request(Install, r.release("one")))
 	corePath, _ := filepath.EvalSymlinks(filepath.Join(r.data, "current", bundleCore))
-	old := currentRelease(r.data)
+	old := daemon.CurrentRelease(r.data)
 	r.clearCalls()
 
 	plan, _ := r.mustRun(r.request(Upgrade, r.release("two")))
@@ -506,7 +507,7 @@ func TestUpgradeKeepsTheCoreAndItsPath(t *testing.T) {
 	if string(raw) != "two" {
 		t.Errorf("current daemon %q", raw)
 	}
-	if _, err := os.Stat(releaseDir(r.data, old)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(daemon.ReleaseDir(r.data, old)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the old release stayed: %v", err)
 	}
 }
@@ -560,13 +561,13 @@ func TestANewCoreThatDoesntStayUpRollsBack(t *testing.T) {
 		t.Run(fmt.Sprintf("the core runs %v", running), func(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := currentRelease(r.data)
+			one := daemon.CurrentRelease(r.data)
 			r.coreBytes = []byte("core two")
 			if running {
 				r.runCore()
 				r.coreBytes = []byte("core two dies")
 			}
-			r.storeSlot(domain.BlockExit(), domain.Blocked())
+			r.needCore()
 			oldCore := r.coreExe()
 			r.pinCore()
 			request := r.request(Upgrade, r.release("two"))
@@ -590,8 +591,8 @@ func TestANewCoreThatDoesntStayUpRollsBack(t *testing.T) {
 			if outcomeOf(err) != outcomeRolledBack || !strings.Contains(err.Error(), "core") {
 				t.Fatalf("an upgrade whose new core fails: %v\n%s", err, out.String())
 			}
-			if currentRelease(r.data) != one {
-				t.Errorf("release %s is current", currentRelease(r.data))
+			if daemon.CurrentRelease(r.data) != one {
+				t.Errorf("release %s is current", daemon.CurrentRelease(r.data))
 			}
 			if running && r.coreExe() != oldCore {
 				t.Errorf("the core runs %q, not the old release's %s", r.coreExe(), oldCore)
@@ -620,10 +621,10 @@ func (r *installRig) earlierUnits() map[string]string {
 // its units are back in their files and in systemd.
 func (r *installRig) wantReleaseBack(release string, units map[string]string) {
 	r.t.Helper()
-	if got := currentRelease(r.data); got != release {
+	if got := daemon.CurrentRelease(r.data); got != release {
 		r.t.Errorf("release %s is current, want %s back", got, release)
 	}
-	if want, _ := filepath.EvalSymlinks(filepath.Join(releaseDir(r.data, release), bundleDaemon)); r.runningDaemon() != want || want == "" {
+	if want, _ := filepath.EvalSymlinks(filepath.Join(daemon.ReleaseDir(r.data, release), bundleDaemon)); r.runningDaemon() != want || want == "" {
 		r.t.Errorf("the daemon runs %q, want release %s's", r.runningDaemon(), release)
 	}
 	for name, want := range units {
@@ -645,7 +646,7 @@ func (r *installRig) wantReleaseBack(release string, units map[string]string) {
 func TestAnUpgradeWhoseDaemonDoesntAnswerPutsTheOldReleaseBack(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	r.clearCalls()
 
@@ -669,7 +670,7 @@ func TestAnUpgradeWhoseDaemonDoesntAnswerPutsTheOldReleaseBack(t *testing.T) {
 func TestAnInterruptedUpgradeRunAgainPutsBackTheReleaseThatAnswered(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	broken := r.release("broken")
 	plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, broken))
@@ -681,7 +682,7 @@ func TestAnInterruptedUpgradeRunAgainPutsBackTheReleaseThatAnswered(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	if currentRelease(r.data) == one {
+	if daemon.CurrentRelease(r.data) == one {
 		t.Fatal("the new release isn't current yet, so this test proves nothing")
 	}
 
@@ -894,7 +895,7 @@ func TestAKillWhileKeepingTheNewReleaseKeepsIt(t *testing.T) {
 			if _, out, err := r.run(recover); err != nil {
 				t.Fatalf("recover: %v\n%s", err, out)
 			}
-			if got := currentRelease(r.data); got != r.releaseOf("two") {
+			if got := daemon.CurrentRelease(r.data); got != r.releaseOf("two") {
 				t.Errorf("release %s is current after recovery, want two kept", got)
 			}
 			if ended := r.readOutcome(); ended.Outcome != outcomeLanded {
@@ -1045,122 +1046,14 @@ func TestLifecycleRefusesADataDirThatIsntPlainlyOurs(t *testing.T) {
 	}
 }
 
-func TestEnsureNginxPutsTheHookBack(t *testing.T) {
-	r := newInstallRig(t)
-	keeper := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-	path := filepath.Join(r.hooks, hookName)
-	ctx := context.Background()
-
-	if err := keeper.ensureNginx(ctx); err != nil {
-		t.Fatal(err)
-	}
-	inOrder(t, r.callLog(), "nginx -t", "nginx -s reload")
-	hook, _ := os.ReadFile(path)
-	if !strings.Contains(string(hook), "location ^~ "+DefaultBasePath+" {") || strings.Contains(string(hook), "@") {
-		t.Errorf("the hook doesn't serve %s, or keeps a placeholder:\n%s", DefaultBasePath, hook)
-	}
-
-	r.clearCalls()
-	if err := keeper.ensureNginx(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if r.callLog() != "" {
-		t.Errorf("a right hook still called:\n%s", r.callLog())
-	}
-
-	os.Remove(path)
-	if err := keeper.ensureNginx(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Error("the hook didn't come back")
-	}
-	inOrder(t, r.callLog(), "nginx -t", "nginx -s reload")
-
-	r.clearCalls()
-	os.Chmod(path, 0o644)
-	if err := keeper.ensureNginx(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if mode := r.mode(path); mode != 0o600 {
-		t.Errorf("a hook others could read stayed at %o", mode)
-	}
-}
-
-func TestEnsureNginxReloadsOnlyWhatValidates(t *testing.T) {
-	r := newInstallRig(t)
-	keeper := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-	path := filepath.Join(r.hooks, hookName)
-	ctx := context.Background()
-	os.WriteFile(filepath.Join(r.root, "nginx-refuses"), nil, 0o644)
-
-	if err := keeper.ensureNginx(ctx); err == nil {
-		t.Error("a refused hook passed")
-	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Error("a refused hook stayed, and would fail UniFi's own next reload")
-	}
-	if strings.Contains(r.callLog(), "nginx -s") {
-		t.Errorf("reloaded:\n%s", r.callLog())
-	}
-
-	r.clearCalls()
-	if err := keeper.ensureNginx(ctx); err == nil {
-		t.Error("a hook refused a moment ago was taken")
-	}
-	if r.callLog() != "" {
-		t.Errorf("a refused hook was written again at once, and flash wears:\n%s", r.callLog())
-	}
-
-	hourAgo := time.Now().Add(-2 * hookRetryEvery)
-	if err := os.Chtimes(refusedPath(r.data), hourAgo, hourAgo); err != nil {
-		t.Fatal(err)
-	}
-	os.Remove(filepath.Join(r.root, "nginx-refuses"))
-	if err := keeper.ensureNginx(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Error("the hook didn't come back after nginx recovered")
-	}
-}
-
-// A daemon that crash-loops starts every 10 s, and each start is a new keeper. A hook nginx refused
-// within the hour isn't written again by any of them, so the flash doesn't wear.
-func TestARefusedHookOutlivesTheDaemonThatRefusedIt(t *testing.T) {
-	r := newInstallRig(t)
-	ctx := context.Background()
-	os.WriteFile(filepath.Join(r.root, "nginx-refuses"), nil, 0o644)
-	first := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-	if err := first.ensureNginx(ctx); err == nil {
-		t.Fatal("a refused hook passed")
-	}
-	r.clearCalls()
-	next := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-	if err := next.ensureNginx(ctx); err == nil {
-		t.Error("the next daemon took a hook refused a moment ago")
-	}
-	if log := r.callLog(); log != "" {
-		t.Errorf("the next daemon wrote the refused hook again:\n%s", log)
-	}
-	if _, err := os.Stat(filepath.Join(r.hooks, hookName)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the refused hook is back: %v", err)
-	}
-}
-
 // An upgrade is the operator asking, as an install is: the daemon it starts tries a hook nginx
 // refused a moment ago at once, rather than leaving the page closed for the rest of the hour.
 func TestAnUpgradeTriesARefusedHookAgainAtOnce(t *testing.T) {
 	r := newInstallRig(t)
-	ctx := context.Background()
 	r.mustRun(r.request(Install, r.release("one")))
-	running := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: loadProof(r.data)}
-	os.Remove(filepath.Join(r.hooks, hookName))
-	os.WriteFile(filepath.Join(r.root, "nginx-refuses-hook"), nil, 0o644)
-	if err := running.ensureNginx(ctx); err == nil {
-		t.Fatal("a refused hook passed")
-	}
-	os.Remove(filepath.Join(r.root, "nginx-refuses-hook"))
+	// The running daemon's keeper marks a hook nginx refused, and the page stays closed for the hour.
+	os.Remove(daemon.HookPath(r.hooks))
+	os.WriteFile(filepath.Join(r.data, "nginx-refused"), []byte("a refused hook's digest"), 0o600)
 	r.clearCalls()
 
 	plan, _ := r.mustRun(r.request(Upgrade, r.release("two")))
@@ -1168,64 +1061,6 @@ func TestAnUpgradeTriesARefusedHookAgainAtOnce(t *testing.T) {
 	plan.Print(&printed)
 	inOrder(t, printed.String(), "forget that nginx refused the hook", "restart sidegated.service only")
 	inOrder(t, r.callLog(), "systemctl restart sidegated.service\nrefused no")
-	upgraded := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: loadProof(r.data)}
-	if err := upgraded.ensureNginx(ctx); err != nil {
-		t.Errorf("the upgraded daemon kept the page closed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(r.hooks, hookName)); err != nil {
-		t.Errorf("the upgraded daemon didn't put the hook back: %v", err)
-	}
-}
-
-// A test of the hook that never ran is no refusal: the next daemon, with nginx healthy, puts the
-// hook in at once.
-func TestAHookTestThatDidntRunIsTriedAgain(t *testing.T) {
-	for name, cut := range map[string]func(t *testing.T) context.Context{
-		"cancelled": func(t *testing.T) context.Context {
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			return ctx
-		},
-		"nginx won't start": func(t *testing.T) context.Context {
-			t.Setenv("PATH", t.TempDir())
-			return context.Background()
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newInstallRig(t)
-			path := os.Getenv("PATH")
-			first := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-			if err := first.ensureNginx(cut(t)); err == nil {
-				t.Fatal("a hook whose test didn't run passed")
-			}
-			os.Setenv("PATH", path)
-			next := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-			if err := next.ensureNginx(context.Background()); err != nil {
-				t.Errorf("the next daemon, with nginx healthy: %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(r.hooks, hookName)); err != nil {
-				t.Errorf("the hook isn't back: %v", err)
-			}
-		})
-	}
-}
-
-func TestEnsureNginxClosesThePageWhenTheLoginContractGoes(t *testing.T) {
-	r := newInstallRig(t)
-	keeper := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
-	ctx := context.Background()
-	if err := keeper.ensureNginx(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.clearCalls()
-	os.Remove(filepath.Join(r.hooks, "shared-runnable-network.conf"))
-	if err := keeper.ensureNginx(ctx); err == nil {
-		t.Error("no error with no network file")
-	}
-	if _, err := os.Stat(filepath.Join(r.hooks, hookName)); !errors.Is(err, os.ErrNotExist) {
-		t.Error("the hook outlived the login it copied")
-	}
-	inOrder(t, r.callLog(), "nginx -t", "nginx -s reload")
 }
 
 // installKilledAtTest runs install in a process of its own, which the stand-in nginx kills at
@@ -1259,8 +1094,8 @@ func TestKilledInstaller(t *testing.T) {
 }
 
 // An install killed between writing a hook nginx refuses and testing it leaves a hook that would
-// fail UniFi's own next reload. The next install, uninstall or daemon start tests it, after a first
-// install too, which was killed before it wrote bootstrap.json's hook dir.
+// fail UniFi's own next reload. The next install or uninstall tests it, after a first install too, which
+// was killed before it wrote bootstrap.json's hook dir. internal/daemon's tests take the daemon's start.
 func TestAHookAKilledInstallLeftIsTestedByTheNextRun(t *testing.T) {
 	ctx := context.Background()
 	for name, next := range map[string]func(*installRig){
@@ -1270,60 +1105,25 @@ func TestAHookAKilledInstallLeftIsTestedByTheNextRun(t *testing.T) {
 				t.Errorf("uninstall: %v\n%s", err, out)
 			}
 		},
-		"daemon start": func(r *installRig) {
-			b, err := LoadBootstrap(r.data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			app := &App{bootstrap: b, proof: loadProof(r.data)}
-			if app.keepsNginx(ctx) {
-				keeper := nginxKeeper{hookDir: b.NginxHookDir, dataDir: b.DataDir, proof: app.proof}
-				keeper.ensureNginx(ctx)
-			}
-		},
 	} {
 		for _, first := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, first install %t", name, first), func(t *testing.T) {
 				r := newInstallRig(t)
 				if !first {
 					r.mustRun(r.request(Install, r.release("one")))
-					os.Remove(filepath.Join(r.hooks, hookName))
+					os.Remove(daemon.HookPath(r.hooks))
 				}
 				os.WriteFile(filepath.Join(r.root, "nginx-refuses-hook"), nil, 0o644)
 				r.installKilledAtTest(r.release("one"))
-				if _, err := runTool(ctx, "nginx", "-t"); err == nil {
+				if _, err := daemon.RunTool(ctx, "nginx", "-t"); err == nil {
 					t.Fatal("nginx takes what the killed install left, so this test proves nothing")
 				}
 
 				next(r)
-				if _, err := runTool(ctx, "nginx", "-t"); err != nil {
+				if _, err := daemon.RunTool(ctx, "nginx", "-t"); err != nil {
 					t.Errorf("after the next %s, nginx -t still fails: %v", name, err)
 				}
 			})
-		}
-	}
-}
-
-func TestReadAuthInclude(t *testing.T) {
-	for name, c := range map[string]struct {
-		files map[string]string
-		want  string
-	}{
-		"as the gateway has it": {map[string]string{"shared-runnable-network.conf": networkFile}, "include /data/unifi-core/config/http/auth.conf;"},
-		"a relative include":    {map[string]string{"shared-runnable-network.conf": "  include auth.conf;\n"}, "include auth.conf;"},
-		"the same in two files": {map[string]string{"shared-runnable-network.conf": networkFile, "shared-runnable-network-v2.conf": networkFile}, "include /data/unifi-core/config/http/auth.conf;"},
-		"two different logins":  {map[string]string{"shared-runnable-network.conf": "include a/auth.conf;\ninclude b/auth.conf;\n"}, ""},
-		"none":                  {map[string]string{"shared-runnable-network.conf": "include cors.conf;\n"}, ""},
-		"only another app's":    {map[string]string{"shared-runnable-protect.conf": networkFile}, ""},
-		"a commented one":       {map[string]string{"shared-runnable-network.conf": "# include auth.conf;\n"}, ""},
-	} {
-		dir := t.TempDir()
-		for file, text := range c.files {
-			os.WriteFile(filepath.Join(dir, file), []byte(text), 0o644)
-		}
-		got, err := readAuthInclude(dir)
-		if got != c.want || (err != nil) != (c.want == "") {
-			t.Errorf("%s: %q, %v", name, got, err)
 		}
 	}
 }

@@ -175,7 +175,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(), manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
 		loop: newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 	}
-	a.SetBuild(Build{})
+	a.SetBuild(Build{}, nil)
 	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
 	a.control.key.syncer = syncer
 	if a.control.diffs, err = q.lastDiffs(ctx); err != nil {
@@ -320,8 +320,10 @@ func (a *App) send(ctx context.Context, e envelope) (Receipt, error) {
 func (a *App) SetPage(page fs.FS) { a.page = page }
 
 // SetBuild says what this build was linked as: its version, which api/session answers, and where a
-// release updates from.
-func (a *App) SetBuild(build Build) { a.updates = newUpdater(a.bootstrap.DataDir, build, a.release) }
+// release updates from, with the installer its updates and put-backs ask. A nil installer takes no update.
+func (a *App) SetBuild(build Build, installer Installer) {
+	a.updates = newUpdater(a.bootstrap.DataDir, build, a.release, installer)
+}
 
 // Snapshot returns the latest published view, which the controller replaced after its
 // last commit, so a read after a 2xx shows that write or a later one.

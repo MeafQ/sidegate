@@ -103,7 +103,7 @@ func TestHandlerRefusesARequestNginxDidNotVouchFor(t *testing.T) {
 func TestTheSessionNamesTheVersionAndNoReleaseOutsideReleases(t *testing.T) {
 	h, server := newPageDaemon(t)
 	app, _ := h.current()
-	app.SetBuild(Build{Version: "dev-7990743"})
+	app.SetBuild(Build{Version: "dev-7990743"}, nil)
 	got := read(t, server.URL, "api/session")
 	var session Session
 	if err := json.Unmarshal([]byte(got.body), &session); err != nil || got.status != http.StatusOK {

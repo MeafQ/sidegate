@@ -52,13 +52,20 @@ func (b Build) release() (releaseVersion, bool) {
 	return v, ok && err == nil && address.Scheme == "https" && address.Host != ""
 }
 
+// Supersedes says b is a release newer than installed, which is one that takes updates.
+func (b Build) Supersedes(installed Build) bool {
+	now, updates := installed.release()
+	next, released := b.release()
+	return updates && released && next.above(now)
+}
+
 // guide is a release's own copy of docs/operate.md, in the repository whose releases address it was linked with.
 func (b Build) guide() string {
 	return strings.TrimSuffix(b.Releases, "/releases") + "/blob/" + b.Version + "/docs/operate.md"
 }
 
-// versionOf asks a sidegated what it was linked as.
-func versionOf(ctx context.Context, binary string) (Build, error) {
+// VersionOf asks a sidegated what it was linked as.
+func VersionOf(ctx context.Context, binary string) (Build, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, "version").Output()
@@ -130,7 +137,7 @@ func (m manifest) validate() error {
 		return fmt.Errorf("version %q isn't a release's", m.Version)
 	case m.Bundle != bundleName(m.Version):
 		return fmt.Errorf("bundle %q isn't %s", m.Bundle, bundleName(m.Version))
-	case m.Size <= 0 || m.Size > maxBundleFile:
+	case m.Size <= 0 || m.Size > MaxBundleFile:
 		return fmt.Errorf("size %d isn't a bundle's", m.Size)
 	case !sha256Text.MatchString(m.SHA256) || !sha256Text.MatchString(m.Core):
 		return errors.New("its digests aren't SHA-256")

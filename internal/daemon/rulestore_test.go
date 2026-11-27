@@ -40,7 +40,7 @@ func hasRuleColumn(t *testing.T, db *sql.DB) bool {
 func v15State(t *testing.T, add ...string) string {
 	t.Helper()
 	dir := releaseState(t)
-	db, err := openState(statePath(dir), "")
+	db, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ var kept = []string{"slots", "owners", "pending", "landings", "switch_events", "
 func TestAStoreFromBeforeRulesUpgradesWithEveryRow(t *testing.T) {
 	ctx := context.Background()
 	dir := releaseState(t)
-	old, err := openState(statePath(dir), "")
+	old, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestAnUpgradeRetiresTheOldRuleLists(t *testing.T) {
 	statements = append(statements, `INSERT INTO secrets VALUES('list/stray/url/0000', 'https://lists.example/stray?token=stray-token')`,
 		`INSERT INTO split_routes VALUES('sr-empty', 2, '{"name":"Empty","default":{"direct":true}}')`)
 	dir := v15State(t, statements...)
-	old, err := openState(statePath(dir), "")
+	old, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestAnUpgradeRefusesRulesOfTheOldLists(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := v15State(t, append(oldList("old", "list/old/url/abcd", 2), c.rows...)...)
-			before, err := os.ReadFile(statePath(dir))
+			before, err := os.ReadFile(StatePath(dir))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -264,7 +264,7 @@ func TestAnUpgradeRefusesRulesOfTheOldLists(t *testing.T) {
 					t.Errorf("%v doesn't name %q", err, want)
 				}
 			}
-			db, err := openState(statePath(dir), "")
+			db, err := openState(StatePath(dir), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -318,7 +318,7 @@ func TestARulesLandingThatFailsToCommitIsOwedStill(t *testing.T) {
 func secretsOnDisk(t *testing.T, dir string) string {
 	t.Helper()
 	var all strings.Builder
-	files, err := filepath.Glob(statePath(dir) + "*")
+	files, err := filepath.Glob(StatePath(dir) + "*")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,13 +388,12 @@ func TestARuleSourcesURLIsASecretThatIsErased(t *testing.T) {
 // A stored rule on the WAN needs the core, though its slot's default is closed and no server is left.
 func TestACoreIsNeededForARuleAlone(t *testing.T) {
 	ctx := context.Background()
-	r := newInstallRig(t)
-	r.mustRun(r.request(Install, r.release("one")))
-	r.storeSlot(domain.SourceExit("aurora"), domain.Closed(domain.NoUsableServer))
-	if needed, err := coreNeeded(ctx, r.data); err != nil || needed {
+	dir := t.TempDir()
+	storeSlot(t, dir, domain.SourceExit("aurora"), domain.Closed(domain.NoUsableServer))
+	if needed, err := CoreNeeded(ctx, dir); err != nil || needed {
 		t.Fatalf("with nothing to run the core is needed: %t, %v", needed, err)
 	}
-	st, q, err := openStore(ctx, r.data)
+	st, q, err := openStore(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +420,7 @@ func TestACoreIsNeededForARuleAlone(t *testing.T) {
 	}
 	st.close()
 	q.close()
-	if needed, err := coreNeeded(ctx, r.data); err != nil || !needed {
+	if needed, err := CoreNeeded(ctx, dir); err != nil || !needed {
 		t.Errorf("with a rule on the WAN the core isn't needed: %t, %v", needed, err)
 	}
 }

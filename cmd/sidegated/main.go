@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/install"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -84,7 +85,7 @@ func main() {
 		bundle, yes := bundle(), yes()
 		keyFromStdin := flags.Bool("api-key-stdin", false, "install reads UniFi's API key from stdin")
 		run = func() error {
-			request := daemon.LifecycleRequest{Action: daemon.Install, DataDir: *dataDir, BundlePath: *bundle, Build: build}
+			request := install.LifecycleRequest{Action: install.Install, DataDir: *dataDir, BundlePath: *bundle, Build: build}
 			if *keyFromStdin {
 				request.APIKey = os.Stdin
 			}
@@ -105,28 +106,30 @@ func main() {
 		lockFD := flags.Int("lock-fd", 0, "the caller holds the lifecycle lock on this descriptor")
 		outcome := flags.String("outcome", "", "upgrade writes {outcome, message} to this file when it ends")
 		run = func() error {
-			return lifecycle(ctx, daemon.LifecycleRequest{Action: daemon.Upgrade, DataDir: *dataDir, BundlePath: *bundle,
+			return lifecycle(ctx, install.LifecycleRequest{Action: install.Upgrade, DataDir: *dataDir, BundlePath: *bundle,
 				Expect: *expect, RestartsCore: restartsCore, LockFD: *lockFD, Outcome: *outcome}, *yes)
 		}
 	case "uninstall":
 		yes := yes()
 		purge := flags.Bool("purge", false, "uninstall also removes saved sources, keys and our VPN Clients no route targets")
 		run = func() error {
-			return lifecycle(ctx, daemon.LifecycleRequest{Action: daemon.Uninstall, DataDir: *dataDir, Purge: *purge}, *yes)
+			return lifecycle(ctx, install.LifecycleRequest{Action: install.Uninstall, DataDir: *dataDir, Purge: *purge}, *yes)
 		}
 	case "recover":
 		yes := yes()
 		run = func() error {
-			return lifecycle(ctx, daemon.LifecycleRequest{Action: daemon.Recover, DataDir: *dataDir}, *yes)
+			return lifecycle(ctx, install.LifecycleRequest{Action: install.Recover, DataDir: *dataDir}, *yes)
 		}
 	case "update":
 		yes := yes()
-		run = func() error { return daemon.RunUpdate(ctx, *dataDir, build, *yes, os.Stdout) }
+		run = func() error { return daemon.RunUpdate(ctx, *dataDir, build, install.Installer{}, *yes, os.Stdout) }
 	case "apply-update":
 		attempt := flags.String("attempt", "", "the attempt to apply, whose record names the rest")
-		run = func() error { return daemon.ApplyUpdate(ctx, *dataDir, build, *attempt, os.Stdout) }
+		run = func() error {
+			return daemon.ApplyUpdate(ctx, *dataDir, build, install.Installer{}, *attempt, os.Stdout)
+		}
 	case "settle-update":
-		run = func() error { return daemon.SettleUpdate(ctx, *dataDir, os.Stdout) }
+		run = func() error { return install.SettleUpdate(ctx, *dataDir, os.Stdout) }
 	case "version":
 		run = func() error {
 			fmt.Println(version)
@@ -176,7 +179,7 @@ func open(ctx context.Context, dataDir string) (*daemon.App, error) {
 		return nil, err
 	}
 	app.SetPage(page)
-	app.SetBuild(build)
+	app.SetBuild(build, install.Installer{})
 	return app, nil
 }
 
@@ -192,7 +195,7 @@ func closeGates(ctx context.Context, runDir string) error {
 // status asks the running daemon over its socket with the hook's own proof, which only
 // root can read.
 func status(ctx context.Context, dataDir string, out io.Writer) error {
-	daemon.InstallStatus(ctx, dataDir, out)
+	install.Status(ctx, dataDir, out)
 	b, err := daemon.LoadBootstrap(dataDir)
 	if err != nil {
 		return err
@@ -258,15 +261,15 @@ func printStatus(out io.Writer, view daemon.View) {
 }
 
 // lifecycle with --yes plans again under the lifecycle lock, so the plan it prints is the one it runs.
-func lifecycle(ctx context.Context, request daemon.LifecycleRequest, apply bool) error {
+func lifecycle(ctx context.Context, request install.LifecycleRequest, apply bool) error {
 	request.Out = os.Stdout
 	if apply {
 		if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 			return errors.New("applying a lifecycle plan needs root on the gateway")
 		}
-		return daemon.RunLifecycle(ctx, request)
+		return install.RunLifecycle(ctx, request)
 	}
-	plan, err := daemon.PlanLifecycle(ctx, request)
+	plan, err := install.PlanLifecycle(ctx, request)
 	if err != nil {
 		return err
 	}

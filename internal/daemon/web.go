@@ -800,7 +800,7 @@ func (w *web) press(owner func(*http.Request) domain.Owner) http.Handler {
 }
 
 // maxKeyBody holds { "key": ... } around the longest key install takes.
-const maxKeyBody = maxAPIKey + 64
+const maxKeyBody = MaxAPIKey + 64
 
 // unifiKey tries the owner's key on UniFi with one read, and the controller stores it only if UniFi
 // accepted it, so a mistyped paste never replaces a key that works. A refusal is remembered under the
@@ -1241,7 +1241,9 @@ func (a *App) serveHTTP(ctx context.Context) error {
 	defer confirming.Wait()
 	defer end()
 	// The socket listens, so a release a recovery put back answers.
-	confirming.Go(func() { ConfirmPutBack(ctx, a.bootstrap.DataDir, a.updates.lockPath, a.release) })
+	if u := a.updates; u.installer != nil {
+		confirming.Go(func() { u.installer.ConfirmPutBack(ctx, a.bootstrap.DataDir, u.lockPath, a.release) })
+	}
 	server := &http.Server{Handler: a.Handler(a.page), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	stop := context.AfterFunc(ctx, func() { server.Close() })

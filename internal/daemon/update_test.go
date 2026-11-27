@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -179,7 +178,7 @@ func (f *fakeSystemd) run(_ context.Context, name string, args ...string) (strin
 
 // updateRig is a gateway with release one installed as v0.0.1, and v0.0.2 the latest of its releases.
 type updateRig struct {
-	*installRig
+	*releaseRig
 	u       *updater
 	server  *releaseServer
 	systemd *fakeSystemd
@@ -187,79 +186,11 @@ type updateRig struct {
 	m       manifest
 }
 
-// candidate is the bundle of a release whose sidegated says version, and whose upgrade is the real one,
-// run in a process of its own by TestCandidateUpgrade. then is what its upgrade does first.
-func (r *installRig) candidate(version, releases, then string) string {
-	self, err := os.Executable()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	script := fmt.Sprintf(`#!/bin/sh
-case "$1" in
-version) printf '%s\n%s\n';;
-upgrade) %s
-    CANDIDATE_ROOT=%q CANDIDATE_SOCKET=%q CANDIDATE_ARGS="$*" exec %q -test.run='^TestCandidateUpgrade$';;
-esac
-`, version, releases, then, r.root, r.socket, self)
-	sum := sha256.Sum256([]byte(script + string(r.coreBytes)))
-	return r.bundle(version+"-"+hex.EncodeToString(sum[:4]), map[string][]byte{bundleDaemon: []byte(script), bundleCore: r.coreBytes})
-}
-
-// TestCandidateUpgrade is the candidate's sidegated upgrade, as the job runs it.
-func TestCandidateUpgrade(t *testing.T) {
-	root := os.Getenv("CANDIDATE_ROOT")
-	if root == "" {
-		t.Skip("the update job's tests run this in a process of its own")
-	}
-	r := rigAt(t, root)
-	r.pinCore()
-	if raw, err := os.ReadFile(filepath.Join(root, "core-bytes")); err == nil {
-		r.coreBytes = raw
-		r.pinCore()
-	}
-	request := r.request(Upgrade, "")
-	request.answering = 5 * time.Second
-	fields := strings.Fields(os.Getenv("CANDIDATE_ARGS"))[1:]
-	for i := 0; i < len(fields); i++ {
-		name, value, joined := strings.Cut(fields[i], "=")
-		if !joined && name != "--yes" {
-			i++
-			value = fields[i]
-		}
-		switch name {
-		case "--data-dir", "--yes":
-		case "--bundle":
-			request.BundlePath = value
-		case "--expect":
-			request.Expect = value
-		case "--outcome":
-			request.Outcome = value
-		case "--restarts-core":
-			yes := value == "yes"
-			request.RestartsCore = &yes
-		case "--lock-fd":
-			fmt.Sscan(value, &request.LockFD)
-		default:
-			t.Fatalf("the job gave its upgrade %s", name)
-		}
-	}
-	request.Out = os.Stdout
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-	defer stop()
-	if err := RunLifecycle(ctx, request); err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
-	os.Exit(0)
-}
-
 func newUpdateRig(t *testing.T) *updateRig {
 	t.Helper()
-	r := &updateRig{installRig: newInstallRig(t), server: newReleaseServer(t), systemd: &fakeSystemd{show: unitGone}, clock: time.Now().UTC().Truncate(time.Second)}
-	r.mustRun(r.request(Install, r.release("one")))
-	r.m = r.server.publish(t, "v0.0.2", r.installRig.candidate("v0.0.2", r.server.address(), ":"), pinnedCore)
+	r := &updateRig{releaseRig: newReleaseRig(t), server: newReleaseServer(t), systemd: &fakeSystemd{show: unitGone}, clock: time.Now().UTC().Truncate(time.Second)}
+	r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), ":"), installedCore)
 	r.u = r.updater()
-	r.clearCalls()
 	return r
 }
 
@@ -270,20 +201,19 @@ func (r *updateRig) again(t *testing.T) *updateRig {
 		t.Fatal(err)
 	}
 	next := *r
-	next.installRig = &installRig{}
-	*next.installRig = *r.installRig
+	next.releaseRig = &releaseRig{}
+	*next.releaseRig = *r.releaseRig
 	next.t = t
-	next.m = next.server.publish(t, "v0.0.2", r.installRig.candidate("v0.0.2", r.server.address(), ":"), pinnedCore)
+	next.m = next.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), ":"), installedCore)
 	next.systemd.says(unitGone)
 	next.u = next.updater()
-	next.clearCalls()
 	return &next
 }
 
 // updater is a new process's, over the same data dir.
 func (r *updateRig) updater() *updater {
-	release := currentRelease(r.data)
-	u := newUpdater(r.data, Build{Version: "v0.0.1", Releases: r.server.address()}, &release)
+	release := CurrentRelease(r.data)
+	u := newUpdater(r.data, Build{Version: "v0.0.1", Releases: r.server.address()}, &release, fakeInstaller{core: installedCore})
 	u.source, u.lockPath, u.proc, u.run = r.server.source(), r.lockPath(), filepath.Join(r.root, "proc"), r.systemd.run
 	u.now, u.lockWait = func() time.Time { return r.clock }, 300*time.Millisecond
 	return u
@@ -335,13 +265,8 @@ func (r *updateRig) wantLast(outcome UpdateOutcome, reason UpdateReason) UpdateL
 // wantUntouched says nothing the gateway runs from changed since the rig was made.
 func (r *updateRig) wantUntouched(one string) {
 	r.t.Helper()
-	if now := currentRelease(r.data); now != one {
+	if now := CurrentRelease(r.data); now != one {
 		r.t.Errorf("current names %s, want %s", now, one)
-	}
-	for _, call := range strings.Split(strings.TrimSpace(r.callLog()), "\n") {
-		if call != "" && !strings.HasPrefix(call, "systemctl show") {
-			r.t.Errorf("a failed update ran %s", call)
-		}
 	}
 	if releases, _ := os.ReadDir(filepath.Join(r.data, "releases")); len(releases) != 1 {
 		r.t.Errorf("a failed update left %d releases", len(releases))
@@ -476,7 +401,7 @@ func TestEachCheckFailure(t *testing.T) {
 		"another release's bundle":  {CheckMalformed, with(func(m *manifest) { m.Bundle = bundleName("v0.0.3") })},
 		"a bundle that is a path":   {CheckMalformed, with(func(m *manifest) { m.Bundle = "../" + m.Bundle })},
 		"a size of nothing":         {CheckMalformed, with(func(m *manifest) { m.Size = 0 })},
-		"a size no bundle has":      {CheckMalformed, with(func(m *manifest) { m.Size = maxBundleFile + 1 })},
+		"a size no bundle has":      {CheckMalformed, with(func(m *manifest) { m.Size = MaxBundleFile + 1 })},
 		"a checksum that isn't one": {CheckMalformed, with(func(m *manifest) { m.SHA256 = "abc" })},
 		"a core that isn't one":     {CheckMalformed, with(func(m *manifest) { m.Core = "" })},
 	} {
@@ -632,25 +557,14 @@ func TestTheOfferIsNewerAndSaysWhatTheUpgradeWould(t *testing.T) {
 			t.Errorf("%s offered %+v", version, got)
 		}
 	}
-	r.server.latest(r.m)
-	r.mustCheck(false)
-	r.runCore()
-	for _, core := range []string{"", "another core"} {
-		bundle := r.release("two")
-		if core != "" {
-			r.coreBytes = []byte(core)
-			r.pinCore()
-			bundle = r.release("three")
-			r.m.Core = pinnedCore
-			r.server.latest(r.m)
-			r.mustCheck(false)
-		}
-		plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, bundle))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := r.mustView().Offer; got == nil || got.RestartsCore != plan.RestartsCore || got.RestartsCore != (core != "") {
-			t.Errorf("core %q: the offer says %+v, the upgrade %t", core, got, plan.RestartsCore)
+	// The offer says of the core what the installer says an upgrade would, which internal/install's tests
+	// hold to the upgrade's plan.
+	for core, restarts := range map[string]bool{installedCore: false, strings.Repeat("d", 64): true} {
+		r.m.Core = core
+		r.server.latest(r.m)
+		r.mustCheck(false)
+		if got := r.mustView().Offer; got == nil || got.RestartsCore != restarts {
+			t.Errorf("core %s: the offer says %+v", core, got)
 		}
 	}
 }
@@ -714,7 +628,7 @@ func TestTheViewReadsTheJobAndItsFiles(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := shared.again(t)
-			os.Remove(journalDir(r.data))
+			os.Remove(JournalDir(r.data))
 			id := r.launched()
 			a, _ := readAttempt(r.data)
 			a.Started = c.started
@@ -725,7 +639,7 @@ func TestTheViewReadsTheJobAndItsFiles(t *testing.T) {
 				os.WriteFile(attemptOutcome(r.data, id), []byte(c.outcome), 0o600)
 			}
 			if c.journal {
-				os.Mkdir(journalDir(r.data), 0o700)
+				os.Mkdir(JournalDir(r.data), 0o700)
 			}
 			r.systemd.says(c.unit)
 			// A daemon that restarted knows the same.
@@ -853,7 +767,7 @@ func TestAReadTakesTheFilesAsOneMomentsOwn(t *testing.T) {
 		}()
 	}
 	write := func(path, text string) {
-		if err := writeFileAtomic(path, []byte(text), 0o600); err != nil {
+		if err := WriteFileAtomic(path, []byte(text), 0o600); err != nil {
 			t.Error(err)
 		}
 	}
@@ -864,13 +778,13 @@ func TestAReadTakesTheFilesAsOneMomentsOwn(t *testing.T) {
 		a.Started = true
 		writeJSON(attemptFile(r.data), a)
 		r.systemd.says(unitGone)
-		os.Mkdir(journalDir(r.data), 0o700)
+		os.Mkdir(JournalDir(r.data), 0o700)
 		outcome := attemptOutcome(r.data, id)
 		// The first read of it finds nothing, and the put-back falls in the second.
 		during(t, outcome, "", func() {
 			during(t, outcome, "", func() {
 				write(outcome, `{"outcome":"rolledBack","message":"x"}`)
-				os.Remove(journalDir(r.data))
+				os.Remove(JournalDir(r.data))
 			})
 		})
 		r.wantLast(UpdateRolledBack, "")
@@ -916,7 +830,7 @@ func TestAPressStartsOneJob(t *testing.T) {
 		t.Fatalf("%+v %+v", view, refused)
 	}
 	first := view.Running.Attempt
-	if before == nil || before.Attempt != first || before.Version != "v0.0.2" || before.Expect != currentRelease(r.data) || before.Started {
+	if before == nil || before.Attempt != first || before.Version != "v0.0.2" || before.Expect != CurrentRelease(r.data) || before.Started {
 		t.Errorf("at the launch the attempt on disk was %+v", before)
 	}
 	if !locked {
@@ -925,7 +839,7 @@ func TestAPressStartsOneJob(t *testing.T) {
 	if _, err := os.Stat(r.lockPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the press left the lock's file: %v", err)
 	}
-	if got, want := r.systemd.launches()[0], jobLine(r.data, filepath.Join(releaseDir(r.data, currentRelease(r.data)), bundleDaemon), first); !slices.Equal(got, want) {
+	if got, want := r.systemd.launches()[0], jobLine(r.data, filepath.Join(ReleaseDir(r.data, CurrentRelease(r.data)), BinaryName), first); !slices.Equal(got, want) {
 		t.Errorf("systemd-run %q", got)
 	}
 	// The job holds the lock as it runs.
@@ -1046,8 +960,8 @@ func TestTheJobsLine(t *testing.T) {
 	if !slices.Equal(line, want) {
 		t.Errorf("the job's line is\n%s", strings.Join(line, "\n"))
 	}
-	if updateStopLimit < rollbackLimit+time.Minute || updateStopLimit <= time.Minute {
-		t.Errorf("a stopped job has %s, and its rollback may take %s", updateStopLimit, rollbackLimit)
+	if updateStopLimit < RollbackLimit+time.Minute || updateStopLimit <= time.Minute {
+		t.Errorf("a stopped job has %s, and its rollback may take %s", updateStopLimit, RollbackLimit)
 	}
 }
 

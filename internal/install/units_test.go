@@ -1,4 +1,4 @@
-package daemon
+package install
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sidegate/internal/daemon"
 
 	gateway "sidegate/internal/runtime"
 )
@@ -123,14 +125,14 @@ func TestAPathNoUnitCarriesIsRefused(t *testing.T) {
 		}
 	}
 	r.mustRun(r.request(Install, r.release("one")))
-	bootstrap, _ := os.ReadFile(bootstrapPath(r.data))
+	bootstrap, _ := os.ReadFile(daemon.BootstrapPath(r.data))
 	for _, name := range names {
 		fields := map[string]any{}
 		json.Unmarshal(bootstrap, &fields)
 		fields["runDir"] = filepath.Join(r.root, name, "sidegate")
 		raw, _ := json.Marshal(fields)
-		os.WriteFile(bootstrapPath(r.data), raw, 0o600)
-		if b, _ := LoadBootstrap(r.data); b.RunDir != fields["runDir"] {
+		os.WriteFile(daemon.BootstrapPath(r.data), raw, 0o600)
+		if b, _ := daemon.LoadBootstrap(r.data); b.RunDir != fields["runDir"] {
 			continue // JSON can't hold it either.
 		}
 		refused(r.request(Install, r.release("one")), fmt.Sprintf("the run dir %q", fields["runDir"]))

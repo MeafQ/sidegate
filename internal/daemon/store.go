@@ -331,12 +331,12 @@ func openState(path, query string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+path+"?"+query)
 }
 
-const stateName = "state.db"
+const StateName = "state.db"
 
-func statePath(dir string) string { return filepath.Join(dir, stateName) }
+func StatePath(dir string) string { return filepath.Join(dir, StateName) }
 
 func openStore(ctx context.Context, dir string) (*store, *queries, error) {
-	path := statePath(dir)
+	path := StatePath(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -364,7 +364,7 @@ func openStore(ctx context.Context, dir string) (*store, *queries, error) {
 }
 
 func openQueries(dir string) (*queries, error) {
-	reader, err := openState(statePath(dir), "mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)&_pragma=cache_size(-256)")
+	reader, err := openState(StatePath(dir), "mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)&_pragma=cache_size(-256)")
 	if err != nil {
 		return nil, err
 	}

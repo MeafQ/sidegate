@@ -108,12 +108,12 @@ func keyedDaemon(t *testing.T, unifi *fakeUniFi, stored string) (*pageDaemon, *h
 	app.bootstrap.NetworkEndpoint, app.bootstrap.NetworkSite = unifi.URL, "default"
 	app.control.key.syncer = nil
 	if stored != "" {
-		path := filepath.Join(app.bootstrap.DataDir, networkKeyName)
+		path := filepath.Join(app.bootstrap.DataDir, NetworkKeyName)
 		if err := os.WriteFile(path, []byte(stored), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		app.bootstrap.NetworkCredentialFile = path
-		syncer, err := openSyncer(app.bootstrap)
+		syncer, err := OpenSyncer(app.bootstrap)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func keyedDaemon(t *testing.T, unifi *fakeUniFi, stored string) (*pageDaemon, *h
 
 func storedKey(t *testing.T, app *App) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(app.bootstrap.DataDir, networkKeyName))
+	raw, err := os.ReadFile(filepath.Join(app.bootstrap.DataDir, NetworkKeyName))
 	if os.IsNotExist(err) {
 		return ""
 	}
@@ -203,7 +203,7 @@ func TestAnAcceptedKeyIsStoredAndStartsTheSyncer(t *testing.T) {
 	if a.status != http.StatusOK {
 		t.Fatalf("an accepted key answered %+v", a)
 	}
-	path := filepath.Join(app.bootstrap.DataDir, networkKeyName)
+	path := filepath.Join(app.bootstrap.DataDir, NetworkKeyName)
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 || storedKey(t, app) != "the-new-key" {
 		t.Fatalf("the key file: %v, %v, %q", info, err, storedKey(t, app))
@@ -220,7 +220,7 @@ func TestAnAcceptedKeyIsStoredAndStartsTheSyncer(t *testing.T) {
 		}
 	})
 	waitFor(t, "the new key's syncer never read UniFi", func() bool { return unifi.asked("the-new-key") >= 2 && app.Snapshot().VPNClients.Known })
-	reopened, err := openSyncer(b)
+	reopened, err := OpenSyncer(b)
 	if err != nil || reopened == nil {
 		t.Errorf("the next start opens no syncer: %v", err)
 	}
@@ -311,13 +311,13 @@ func TestAKeyCommittedBeforeACrashIsInPlaceAfterTheNextStart(t *testing.T) {
 				t.Fatalf("the save answered %+v", a)
 			}
 			revision, _ := strconv.ParseUint(a.revision, 10, 64)
-			path := filepath.Join(app.bootstrap.DataDir, networkKeyName)
+			path := filepath.Join(app.bootstrap.DataDir, NetworkKeyName)
 			b := app.bootstrap
 			if stored == "" {
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(bootstrapPath(b.DataDir), []byte("{}\n"), 0o600); err != nil {
+				if err := os.WriteFile(BootstrapPath(b.DataDir), []byte("{}\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				b.NetworkCredentialFile = ""
@@ -333,7 +333,7 @@ func TestAKeyCommittedBeforeACrashIsInPlaceAfterTheNextStart(t *testing.T) {
 			if got := storedKey(t, app); got != "the-new-key" {
 				t.Errorf("the next start found %q", got)
 			}
-			if files := holding(t, b.DataDir, "the-new-key"); !slices.Equal(files, []string{networkKeyName}) {
+			if files := holding(t, b.DataDir, "the-new-key"); !slices.Equal(files, []string{NetworkKeyName}) {
 				t.Errorf("the accepted key is in %v", files)
 			}
 			if files := holding(t, b.DataDir, "a-key-never-committed"); len(files) > 0 {
@@ -353,7 +353,7 @@ func TestAStartComesUpWhenTheAcceptedKeyCantBePutInPlace(t *testing.T) {
 	unifi := newFakeUniFi(t, "the-blocked-key", "the-next-key")
 	h, server := keyedDaemon(t, unifi, "")
 	app, _ := h.current()
-	path := filepath.Join(app.bootstrap.DataDir, networkKeyName)
+	path := filepath.Join(app.bootstrap.DataDir, NetworkKeyName)
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestTheKeyAppearsInNoLogRefusalEventOrRead(t *testing.T) {
 	}
 	h.paused(func(app *App) {
 		err := filepath.WalkDir(app.bootstrap.DataDir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || filepath.Base(path) == networkKeyName {
+			if err != nil || d.IsDir() || filepath.Base(path) == NetworkKeyName {
 				return err
 			}
 			raw, err := os.ReadFile(path)

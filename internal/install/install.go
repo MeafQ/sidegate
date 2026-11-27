@@ -1,12 +1,10 @@
-package daemon
+package install
 
 import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,7 +22,7 @@ import (
 	"time"
 
 	"sidegate/deploy"
-	"sidegate/internal/domain"
+	"sidegate/internal/daemon"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
@@ -47,21 +45,16 @@ const (
 	daemonUnitName    = "sidegated.service"
 	defaultUnitDir    = "/etc/systemd/system"
 	defaultHookDir    = "/data/unifi-core/config/http"
-	networkKeyName    = "network-key"
-	bundleDaemon      = "sidegated"
+	bundleDaemon      = daemon.BinaryName
 	bundleCore        = "xray"
-	maxBundleFile     = 256 << 20
-	maxAPIKey         = 4 << 10
 	teardownLimit     = 90 * time.Second
 	answeringLimit    = 45 * time.Second
 	unifiInspectLimit = 20 * time.Second
-	rollbackLimit     = 2 * time.Minute
-	lifecycleLockPath = "/run/sidegate-lifecycle.lock"
 )
 
 // keptWithoutPurge is the owner's saved work. Uninstall leaves it unless asked: sources
 // and WireGuard keys in state.db, and the API key.
-var keptWithoutPurge = []string{stateName, stateName + "-wal", stateName + "-shm", networkKeyName}
+var keptWithoutPurge = []string{daemon.StateName, daemon.StateName + "-wal", daemon.StateName + "-shm", daemon.NetworkKeyName}
 
 // pinnedCore is a variable only so a test can bundle a stand-in core.
 var pinnedCore = deploy.XraySHA256
@@ -72,9 +65,9 @@ type LifecycleRequest struct {
 	Action     Action
 	DataDir    string
 	BundlePath string
-	Build      Build     // What this sidegated was linked as, which is the bundle's, whose own it is.
-	Purge      bool      // Uninstall also removes saved sources, keys and owned VPN Clients.
-	APIKey     io.Reader // Where install reads UniFi's API key from: stdin, never an argument.
+	Build      daemon.Build // What this sidegated was linked as, which is the bundle's, whose own it is.
+	Purge      bool         // Uninstall also removes saved sources, keys and owned VPN Clients.
+	APIKey     io.Reader    // Where install reads UniFi's API key from: stdin, never an argument.
 	Out        io.Writer
 	// Upgrade only. Expect refuses with moved unless it is the current release, and RestartsCore with
 	// planChanged unless the plan agrees, so a plan the owner confirmed elsewhere is the plan that runs.
@@ -86,11 +79,13 @@ type LifecycleRequest struct {
 	lockPath  string
 	unitDir   string
 	hookDir   string
-	teardown  func(context.Context, Bootstrap) error
+	teardown  func(context.Context, daemon.Bootstrap) error
 	syncer    unifi.Syncer
 	answering time.Duration
 	proc      string
 	steady    steadiness
+	// Whether state.db gives the core anything to run.
+	coreNeeded func(ctx context.Context, dataDir string) (bool, error)
 	// The sidegated a switch's journal carries to put it back: this process's own binary.
 	recoveryBinary string
 }
@@ -108,8 +103,8 @@ type installation struct {
 }
 
 func readInstallation(dataDir string) (installation, error) {
-	state := installation{release: currentRelease(dataDir)}
-	if daemon, err := os.Stat(filepath.Join(dataDir, "current", bundleDaemon)); err != nil || !daemon.Mode().IsRegular() {
+	state := installation{release: daemon.CurrentRelease(dataDir)}
+	if binary, err := os.Stat(filepath.Join(dataDir, "current", bundleDaemon)); err != nil || !binary.Mode().IsRegular() {
 		state.release = ""
 	}
 	_, err := os.Stat(journalDir(dataDir))
@@ -214,6 +209,9 @@ func PlanLifecycle(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 	if request.proc == "" {
 		request.proc = "/proc"
 	}
+	if request.coreNeeded == nil {
+		request.coreNeeded = daemon.CoreNeeded
+	}
 	if request.steady == (steadiness{}) {
 		request.steady = coreSteadiness
 	}
@@ -270,7 +268,7 @@ func (e outcomeError) Error() string { return e.err.Error() }
 func (e outcomeError) Unwrap() error { return e.err }
 
 // outcomeOf reads an error RunLifecycle returned. One with no outcome of its own came from planning
-// or a step before the switch, so nothing switched.
+// or a step before the switch, so nothing switched, or from the lock another command holds.
 func outcomeOf(err error) outcome {
 	var ended outcomeError
 	switch {
@@ -278,6 +276,8 @@ func outcomeOf(err error) outcome {
 		return outcomeLanded
 	case errors.As(err, &ended):
 		return ended.outcome
+	case errors.Is(err, daemon.ErrLifecycleBusy):
+		return outcomeBusy
 	}
 	return outcomeRefused
 }
@@ -295,81 +295,7 @@ func writeOutcome(path string, err error) error {
 	if merr != nil {
 		return merr
 	}
-	return writeFileAtomic(path, append(data, '\n'), 0o600)
-}
-
-// holdLifecycle holds the lock install, upgrade and uninstall run under, from planning to the last
-// step, so no two of them, nor the updater, change the release at once. It is flock's and not
-// fcntl's, so it belongs to the open file: the updater's copy and the copy its upgrade child gets on
-// fd are one lock, and closing either releases nothing while the other is open. Nobody unlocks
-// it, since that would release the other copy too: it goes when the last copy closes.
-//
-// A command that took it by its path removes the file as it lets go (dropLifecycle), so the file
-// another opened may be gone or replaced by the time it locks it. Only the file at the path is the
-// lock: a taker that locked any other opens the path again.
-func holdLifecycle(path string, fd int) (*os.File, error) {
-	if fd != 0 {
-		// An inherited descriptor survives exec, and a tool this run starts and leaves running
-		// would hold the lock after it.
-		syscall.CloseOnExec(fd)
-		lock := os.NewFile(uintptr(fd), path)
-		held, err := lock.Stat()
-		want, werr := os.Stat(path)
-		if err = errors.Join(err, werr); err == nil && !os.SameFile(held, want) {
-			err = errors.New("it is another file")
-		}
-		if err != nil {
-			lock.Close()
-			return nil, fmt.Errorf("descriptor %d isn't the lifecycle lock %s: %w", fd, path, err)
-		}
-		if err := flockLifecycle(lock, path); err != nil {
-			return nil, err
-		}
-		return lock, nil
-	}
-	for {
-		lock, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-		if err != nil {
-			return nil, fmt.Errorf("the lifecycle lock: %w", err)
-		}
-		lockOpened()
-		if err := flockLifecycle(lock, path); err != nil {
-			return nil, err
-		}
-		held, err := lock.Stat()
-		at, aerr := os.Stat(path)
-		if err == nil && aerr == nil && os.SameFile(held, at) {
-			return lock, nil
-		}
-		lock.Close()
-		if err := errors.Join(err, aerr); !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("the lifecycle lock: %w", err)
-		}
-	}
-}
-
-// lockOpened runs between opening the lock's file and locking it. It is a variable only so a test
-// can run an uninstall there.
-var lockOpened = func() {}
-
-func flockLifecycle(lock *os.File, path string) error {
-	err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if err == nil {
-		return nil
-	}
-	lock.Close()
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return outcomeError{outcomeBusy, fmt.Errorf("another install, upgrade or uninstall holds %s", path)}
-	}
-	return fmt.Errorf("the lifecycle lock: %w", err)
-}
-
-// dropLifecycle lets go of a lock this process took by its path and handed to no one. It removes
-// the file while it still holds it, so an uninstall leaves nothing in /run, and the next command
-// makes the file again.
-func dropLifecycle(lock *os.File, path string) error {
-	defer lock.Close()
-	return removeIfPresent(path)
+	return daemon.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 // sameFile compares files, not spellings, so a hard link or another path to a file is that file. A
@@ -392,7 +318,7 @@ func RunLifecycle(ctx context.Context, request LifecycleRequest) (err error) {
 		request.Out = io.Discard
 	}
 	if request.lockPath == "" {
-		request.lockPath = lifecycleLockPath
+		request.lockPath = daemon.LifecycleLockPath
 	}
 	if request.Outcome != "" {
 		// Writing the outcome renames a new file over its path, which would split the lock in two.
@@ -401,12 +327,12 @@ func RunLifecycle(ctx context.Context, request LifecycleRequest) (err error) {
 		}
 		defer func() { err = errors.Join(err, writeOutcome(request.Outcome, err)) }()
 	}
-	lock, err := holdLifecycle(request.lockPath, request.LockFD)
+	lock, err := daemon.HoldLifecycle(request.lockPath, request.LockFD)
 	if err != nil {
 		return err
 	}
 	if request.LockFD == 0 {
-		defer func() { err = errors.Join(err, dropLifecycle(lock, request.lockPath)) }()
+		defer func() { err = errors.Join(err, daemon.DropLifecycle(lock, request.lockPath)) }()
 	} else {
 		// The caller that handed the lock holds it on and owns its file.
 		defer lock.Close()
@@ -458,7 +384,7 @@ func (p LifecyclePlan) refuse(err error) error {
 }
 
 func rollBack(ctx context.Context, plan LifecyclePlan, out io.Writer, failed error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackLimit)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), daemon.RollbackLimit)
 	defer cancel()
 	for _, r := range plan.rollback {
 		fmt.Fprintf(out, "- %s\n", r.say)
@@ -512,7 +438,7 @@ func walkBundle(path string, visit func(name string, content io.Reader) error) e
 		if name == "." || name == "" {
 			continue
 		}
-		if header.Typeflag != tar.TypeReg || (name != bundleDaemon && name != bundleCore) || header.Size > maxBundleFile {
+		if header.Typeflag != tar.TypeReg || (name != bundleDaemon && name != bundleCore) || header.Size > daemon.MaxBundleFile {
 			return fmt.Errorf("%s holds %q, which no bundle should", path, header.Name)
 		}
 		if err := visit(name, reader); err != nil {
@@ -546,8 +472,6 @@ func inspectBundle(path string) (bundle, error) {
 	return b, nil
 }
 
-func releaseDir(dataDir, release string) string { return filepath.Join(dataDir, "releases", release) }
-
 func coreDir(dataDir, digest string) string { return filepath.Join(dataDir, "cores", digest) }
 
 // place makes releases/<id> whole: its daemon, and a link to its core under cores/<digest>, and with
@@ -556,21 +480,21 @@ func coreDir(dataDir, digest string) string { return filepath.Join(dataDir, "cor
 // directory itself is never replaced, so a release current names is never missing while it is put
 // right, and an entry already right is left as it is.
 func (b bundle) place(dataDir string, withCore bool) error {
-	release := releaseDir(dataDir, b.release())
+	release := daemon.ReleaseDir(dataDir, b.release())
 	core := filepath.Join(coreDir(dataDir, b.coreSHA), bundleCore)
 	for _, dir := range []string{filepath.Dir(core), release} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 	}
-	daemon := filepath.Join(release, bundleDaemon)
+	binary := filepath.Join(release, bundleDaemon)
 	_, coreErr := os.Stat(core)
-	right := map[string]bool{bundleDaemon: fileSHA(daemon) == b.daemonSHA, bundleCore: coreErr == nil || !withCore}
+	right := map[string]bool{bundleDaemon: fileSHA(binary) == b.daemonSHA, bundleCore: coreErr == nil || !withCore}
 	err := walkBundle(b.path, func(name string, content io.Reader) error {
 		if right[name] {
 			return nil
 		}
-		return copyAtomic(map[string]string{bundleDaemon: daemon, bundleCore: core}[name], content, 0o755)
+		return daemon.CopyAtomic(map[string]string{bundleDaemon: binary, bundleCore: core}[name], content, 0o755)
 	})
 	if err != nil {
 		return err
@@ -590,45 +514,6 @@ func fileSHA(path string) string {
 		return ""
 	}
 	return hex.EncodeToString(hash.Sum(nil))
-}
-
-func copyAtomic(path string, content io.Reader, mode os.FileMode) error {
-	temp := path + ".new"
-	file, err := os.OpenFile(temp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(file, content)
-	if err == nil {
-		err = file.Sync()
-	}
-	if closed := file.Close(); err == nil {
-		err = closed
-	}
-	if err != nil {
-		os.Remove(temp)
-		return err
-	}
-	if err := os.Rename(temp, path); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
-}
-
-// writeFileAtomic's temporary name starts with a dot, so nginx's shared-runnable-*.conf can
-// never include it half written.
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	temp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".new")
-	if err := copyAtomic(temp, strings.NewReader(string(data)), mode); err != nil {
-		return err
-	}
-	if err := os.Chmod(temp, mode); err != nil {
-		return err
-	}
-	if err := os.Rename(temp, path); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
 }
 
 func setCurrent(dataDir, release string) error {
@@ -651,35 +536,7 @@ func symlinkAtomic(target, link string) error {
 	if err := os.Rename(temp, link); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(link))
-}
-
-// currentRelease is empty when nothing is installed.
-func currentRelease(dataDir string) string {
-	target, err := os.Readlink(filepath.Join(dataDir, "current"))
-	if err != nil {
-		return ""
-	}
-	return filepath.Base(target)
-}
-
-// runningRelease names the release under releases/ this process runs from, or is nil for a
-// daemon run from anywhere else. It reads the executable, not current, which an upgrade moves
-// before it restarts the daemon.
-func runningRelease(dataDir string) *string {
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
-	if err != nil {
-		return nil
-	}
-	releases, err := filepath.EvalSymlinks(filepath.Join(dataDir, "releases"))
-	if err != nil || filepath.Base(exe) != bundleDaemon || filepath.Dir(filepath.Dir(exe)) != releases {
-		return nil
-	}
-	release := filepath.Base(filepath.Dir(exe))
-	return &release
+	return daemon.SyncDir(filepath.Dir(link))
 }
 
 func currentCore(dataDir string) string { return linkedCore(filepath.Join(dataDir, "current")) }
@@ -712,7 +569,7 @@ func readLiveCore(ctx context.Context, proc string) liveCore {
 // none goes.
 func pruneReleases(ctx context.Context, dataDir, proc string) error {
 	used := map[string]func(name string) bool{
-		"releases": func(name string) bool { return name == currentRelease(dataDir) },
+		"releases": func(name string) bool { return name == daemon.CurrentRelease(dataDir) },
 		"cores": func(name string) bool {
 			live := readLiveCore(ctx, proc)
 			return live == coreUnknown || name == string(live) || name == currentCore(dataDir)
@@ -734,35 +591,21 @@ func pruneReleases(ctx context.Context, dataDir, proc string) error {
 	return nil
 }
 
-func ensureProof(dataDir string) ([]byte, error) {
-	if proof, err := readProof(dataDir); err == nil {
-		return proof, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, err
-	}
-	proof := []byte(base64.RawURLEncoding.EncodeToString(raw))
-	return proof, writeFileAtomic(ProofPath(dataDir), proof, 0o600)
-}
-
 func storeAPIKey(dataDir string, source io.Reader) error {
-	raw, err := io.ReadAll(io.LimitReader(source, maxAPIKey+1))
+	raw, err := io.ReadAll(io.LimitReader(source, daemon.MaxAPIKey+1))
 	if err != nil {
 		return fmt.Errorf("reading the API key: %w", err)
 	}
 	key := strings.TrimSpace(string(raw))
-	if key == "" || len(raw) > maxAPIKey || strings.ContainsAny(key, " \t\r\n") {
+	if key == "" || len(raw) > daemon.MaxAPIKey || strings.ContainsAny(key, " \t\r\n") {
 		return errors.New("the API key on stdin must be one non-empty line")
 	}
-	return writeFileAtomic(filepath.Join(dataDir, networkKeyName), []byte(key), 0o600)
+	return daemon.WriteFileAtomic(filepath.Join(dataDir, daemon.NetworkKeyName), []byte(key), 0o600)
 }
 
 // writeBootstrap sets only what install owns, and keeps whatever else the owner put there.
 func writeBootstrap(dataDir, hookDir, group string) error {
-	path := bootstrapPath(dataDir)
+	path := daemon.BootstrapPath(dataDir)
 	fields := map[string]any{}
 	raw, err := os.ReadFile(path)
 	switch {
@@ -774,7 +617,7 @@ func writeBootstrap(dataDir, hookDir, group string) error {
 		return err
 	}
 	fields["listenGroup"], fields["nginxHookDir"] = group, hookDir
-	key := filepath.Join(dataDir, networkKeyName)
+	key := filepath.Join(dataDir, daemon.NetworkKeyName)
 	if _, err := os.Stat(key); err == nil {
 		fields["networkCredentialFile"] = key
 	}
@@ -782,7 +625,7 @@ func writeBootstrap(dataDir, hookDir, group string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, append(data, '\n'), 0o600)
+	return daemon.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 var nginxUserLine = regexp.MustCompile(`(?m)^\s*user\s+([^\s;]+)(?:\s+([^\s;]+))?\s*;`)
@@ -790,7 +633,7 @@ var nginxUserLine = regexp.MustCompile(`(?m)^\s*user\s+([^\s;]+)(?:\s+([^\s;]+))
 // nginxWorkerGroup reads who nginx's workers run as, since they must reach the socket.
 // nginx's own default applies when its config names nobody.
 func nginxWorkerGroup(ctx context.Context) (string, error) {
-	config, err := runTool(ctx, "nginx", "-T")
+	config, err := daemon.RunTool(ctx, "nginx", "-T")
 	if err != nil {
 		return "", err
 	}
@@ -860,7 +703,7 @@ func unitsCarry(dataDir string) error {
 	if err := gateway.UnitCarries(dataDir); err != nil {
 		return fmt.Errorf("data dir %w", err)
 	}
-	b, err := LoadBootstrap(dataDir)
+	b, err := daemon.LoadBootstrap(dataDir)
 	if err != nil {
 		return err
 	}
@@ -873,24 +716,24 @@ func unitsCarry(dataDir string) error {
 }
 
 func writeUnits(ctx context.Context, request LifecycleRequest) error {
-	b, err := LoadBootstrap(request.DataDir)
+	b, err := daemon.LoadBootstrap(request.DataDir)
 	if err != nil {
 		return err
 	}
 	coreText := gateway.CoreUnit(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir})
 	for name, text := range map[string][]byte{daemonUnitName: daemonUnit(request.DataDir), gateway.CoreUnitName: coreText} {
-		if err := writeFileAtomic(filepath.Join(request.unitDir, name), text, 0o644); err != nil {
+		if err := daemon.WriteFileAtomic(filepath.Join(request.unitDir, name), text, 0o644); err != nil {
 			return err
 		}
 	}
-	_, err = runTool(ctx, "systemctl", "daemon-reload")
+	_, err = daemon.RunTool(ctx, "systemctl", "daemon-reload")
 	return err
 }
 
 // waitAnswering waits for release's daemon to answer api/session on the socket. Another release
 // answering is not it.
 func waitAnswering(ctx context.Context, dataDir, release string, limit time.Duration) error {
-	b, err := LoadBootstrap(dataDir)
+	b, err := daemon.LoadBootstrap(dataDir)
 	if err != nil {
 		return err
 	}
@@ -905,7 +748,7 @@ func waitAnswering(ctx context.Context, dataDir, release string, limit time.Dura
 		if err != nil {
 			return err
 		}
-		if err := VouchLocally(dataDir, req.Header); err != nil {
+		if err := daemon.VouchLocally(dataDir, req.Header); err != nil {
 			return err
 		}
 		resp, err := client.Do(req)
@@ -943,16 +786,15 @@ func waitAnswering(ctx context.Context, dataDir, release string, limit time.Dura
 // release is update's, and anything else is the bundle's own upgrade. A sidegated that isn't the bundle's
 // own can't say the bundle's version.
 func installedOther(request LifecycleRequest, installed string, from bundle) error {
-	is, this := Build{Version: "release " + installed}, Build{Version: "release " + from.release()}
-	if said, err := versionOf(context.Background(), filepath.Join(releaseDir(request.DataDir, installed), bundleDaemon)); err == nil {
+	is, this := daemon.Build{Version: "release " + installed}, daemon.Build{Version: "release " + from.release()}
+	if said, err := daemon.VersionOf(context.Background(), filepath.Join(daemon.ReleaseDir(request.DataDir, installed), bundleDaemon)); err == nil {
 		is = said
 	}
 	if fileSHA(request.recoveryBinary) == from.daemonSHA {
 		this = request.Build
 	}
 	says := fmt.Sprintf("sidegate %s is installed, and this is %s.", is.Version, this.Version)
-	now, updates := is.release()
-	if next, released := this.release(); updates && released && next.above(now) {
+	if this.Supersedes(is) {
 		return fmt.Errorf("%s Update it: %s update --yes", says, filepath.Join(request.DataDir, "current", bundleDaemon))
 	}
 	return fmt.Errorf("%s To change to it, run upgrade --bundle with the bundle's own sidegated", says)
@@ -974,7 +816,7 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 	} else if installed == "" {
 		return plan, errors.New("nothing is installed yet, so install needs --bundle")
 	}
-	if _, err := readAuthInclude(request.hookDir); err != nil {
+	if _, err := daemon.ReadAuthInclude(request.hookDir); err != nil {
 		return plan, err
 	}
 	dataDir := request.DataDir
@@ -991,28 +833,14 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 	}
 	if request.APIKey != nil {
 		plan.steps = append(plan.steps, lifecycleStep{
-			fmt.Sprintf("read UniFi's API key from stdin into root-only %s", filepath.Join(dataDir, networkKeyName)),
+			fmt.Sprintf("read UniFi's API key from stdin into root-only %s", filepath.Join(dataDir, daemon.NetworkKeyName)),
 			func(context.Context) error { return storeAPIKey(dataDir, request.APIKey) },
 		})
 	}
 	plan.steps = append(plan.steps,
 		lifecycleStep{
-			fmt.Sprintf("write %s and root-only %s, validate with nginx -t, then reload nginx. If nginx refuses it, remove it and stop", ProofPath(dataDir), filepath.Join(request.hookDir, hookName)),
-			func(ctx context.Context) error {
-				proof, err := ensureProof(dataDir)
-				if err != nil {
-					return err
-				}
-				// The operator asks again now, whenever nginx last refused it.
-				if err := removeIfPresent(refusedPath(dataDir)); err != nil {
-					return err
-				}
-				keeper := nginxKeeper{hookDir: request.hookDir, dataDir: dataDir, proof: proof}
-				if err := keeper.ensureNginx(ctx); err != nil {
-					return errors.Join(err, removeIfPresent(filepath.Join(request.hookDir, hookName)))
-				}
-				return nil
-			},
+			fmt.Sprintf("write %s and root-only %s, validate with nginx -t, then reload nginx. If nginx refuses it, remove it and stop", daemon.ProofPath(dataDir), daemon.HookPath(request.hookDir)),
+			func(ctx context.Context) error { return daemon.InstallHook(ctx, dataDir, request.hookDir) },
 		},
 		// After the hook's test, since nginx -T also validates, and a refused hook a killed run
 		// left would otherwise stop every install before the step that removes it.
@@ -1059,7 +887,7 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 			selects = record.begins(dataDir, selects)
 		}
 		plan.steps = append(plan.steps, selects)
-		put := lifecycleStep{"remove current again: nothing was current", func(context.Context) error { return removeIfPresent(current) }}
+		put := lifecycleStep{"remove current again: nothing was current", func(context.Context) error { return daemon.RemoveIfPresent(current) }}
 		plan.back = "Nothing is current again"
 		if err == nil {
 			plan.Prior = filepath.Base(was)
@@ -1069,7 +897,7 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 		plan.rollback = []lifecycleStep{put}
 		if installed == "" {
 			plan.rollback = append(plan.rollback, lifecycleStep{fmt.Sprintf("stop %s: no release of ours ran before", daemonUnitName), func(ctx context.Context) error {
-				_, err := runTool(ctx, "systemctl", "stop", daemonUnitName)
+				_, err := daemon.RunTool(ctx, "systemctl", "stop", daemonUnitName)
 				return err
 			}})
 		}
@@ -1085,10 +913,10 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 		lifecycleStep{
 			fmt.Sprintf("enable %s at boot and start it. It starts the core. %s stays not enabled", daemonUnitName, gateway.CoreUnitName),
 			func(ctx context.Context) error {
-				if _, err := runTool(ctx, "systemctl", "enable", daemonUnitName); err != nil {
+				if _, err := daemon.RunTool(ctx, "systemctl", "enable", daemonUnitName); err != nil {
 					return err
 				}
-				_, err := runTool(ctx, "systemctl", "restart", daemonUnitName)
+				_, err := daemon.RunTool(ctx, "systemctl", "restart", daemonUnitName)
 				return err
 			},
 		},
@@ -1150,7 +978,7 @@ func readSwitchBase(ctx context.Context, dataDir, proc string, state installatio
 	switch base.live {
 	case coreStopped:
 		// Not what current names: after a cut-short switch that is a core nothing has judged.
-		base.running = liveCore(linkedCore(releaseDir(dataDir, base.prior)))
+		base.running = liveCore(linkedCore(daemon.ReleaseDir(dataDir, base.prior)))
 	case coreUnknown:
 		base.running = liveCore(currentCore(dataDir))
 	}
@@ -1199,9 +1027,9 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	}
 	// A switch cut short has already disturbed the core, so what it runs now decides nothing.
 	if !takenOver {
-		record.CoreRequired = coreRequired(ctx, dataDir, live)
+		record.CoreRequired = coreRequired(ctx, request.coreNeeded, dataDir, live)
 	}
-	newCore := from.coreSHA != linkedCore(releaseDir(dataDir, prior))
+	newCore := from.coreSHA != linkedCore(daemon.ReleaseDir(dataDir, prior))
 	record.Outcome, record.Boot = outcomePath, bootID(request.proc)
 	if !slices.Contains(record.Selected, plan.Release) {
 		record.Selected = append(slices.Clip(record.Selected), plan.Release)
@@ -1216,7 +1044,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	core := filepath.Join(coreDir(dataDir, from.coreSHA), bundleCore)
 	coreLive := false
 	if link, err := os.Readlink(filepath.Join(dataDir, "current", bundleCore)); err == nil {
-		coreLive = filepath.Join(releaseDir(dataDir, installed), link) == core
+		coreLive = filepath.Join(daemon.ReleaseDir(dataDir, installed), link) == core
 	}
 	if !placedLive {
 		plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("unpack release %s beside %s", plan.Release, installed), func(context.Context) error { return from.place(dataDir, !coreLive) }})
@@ -1232,7 +1060,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		fmt.Sprintf("record release %s to put back, with this sidegated to put it back at the next start: current, its core link and the units. Flush it all to disk", prior),
 		func(context.Context) error {
 			current := filepath.Join(dataDir, "current")
-			paths := []string{current, filepath.Join(releaseDir(dataDir, prior), bundleCore)}
+			paths := []string{current, filepath.Join(daemon.ReleaseDir(dataDir, prior), bundleCore)}
 			var errs []error
 			for _, path := range paths {
 				errs = append(errs, remember(record.Links, path))
@@ -1242,7 +1070,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 			}
 			if !takenOver {
 				// A copy of state.db only a switch under this record may put back.
-				errs = append(errs, removeIfPresent(journalState(dataDir)))
+				errs = append(errs, daemon.RemoveIfPresent(journalState(dataDir)))
 			}
 			if err := errors.Join(errs...); err != nil {
 				return err
@@ -1256,7 +1084,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		},
 	})
 	created := []string{}
-	for _, dir := range []string{releaseDir(dataDir, plan.Release), coreDir(dataDir, from.coreSHA)} {
+	for _, dir := range []string{daemon.ReleaseDir(dataDir, plan.Release), coreDir(dataDir, from.coreSHA)} {
 		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 			created = append(created, dir)
 		}
@@ -1268,7 +1096,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 			errs = append(errs, bringJournalBack(dataDir))
 		case unparsed:
 		case kept != nil:
-			errs = append(errs, writeFileAtomic(journalRecord(dataDir), kept, 0o600))
+			errs = append(errs, daemon.WriteFileAtomic(journalRecord(dataDir), kept, 0o600))
 		default:
 			errs = append(errs, dropJournal(dataDir))
 		}
@@ -1279,13 +1107,13 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	}
 
 	restart := func(ctx context.Context) error {
-		_, err := runTool(ctx, "systemctl", "restart", daemonUnitName)
+		_, err := daemon.RunTool(ctx, "systemctl", "restart", daemonUnitName)
 		return err
 	}
 	// Each daemon starts on its own release's state.db: the candidate once the journal has a copy of what
 	// the prior release left, and the prior release on that copy again.
 	stopped := func(ctx context.Context, between func(context.Context, string) error) error {
-		if _, err := runTool(ctx, "systemctl", "stop", daemonUnitName); err != nil {
+		if _, err := daemon.RunTool(ctx, "systemctl", "stop", daemonUnitName); err != nil {
 			return err
 		}
 		if err := between(ctx, dataDir); err != nil {
@@ -1306,7 +1134,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	plan.steps = append(plan.steps,
 		lifecycleStep{fmt.Sprintf("make release %s current", plan.Release), func(context.Context) error { return setCurrent(dataDir, plan.Release) }},
 		lifecycleStep{"rewrite the units", func(ctx context.Context) error { return writeUnits(ctx, request) }},
-		lifecycleStep{"forget that nginx refused the hook, if it did, so the new daemon tries it again at once", func(context.Context) error { return removeIfPresent(refusedPath(dataDir)) }},
+		lifecycleStep{"forget that nginx refused the hook, if it did, so the new daemon tries it again at once", func(context.Context) error { return daemon.ForgetHookRefusal(dataDir) }},
 		lifecycleStep{fmt.Sprintf("restart %s only, keeping a copy of state.db as release %s left it once it stops. It adopts the running core and its gates, and puts the hook right", daemonUnitName, prior), func(ctx context.Context) error {
 			return stopped(ctx, keepState)
 		}},
@@ -1365,20 +1193,20 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 
 func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan, error) {
 	dataDir := request.DataDir
-	b, err := LoadBootstrap(dataDir)
+	b, err := daemon.LoadBootstrap(dataDir)
 	if err != nil {
 		return LifecyclePlan{}, err
 	}
 	if !strings.HasPrefix(filepath.Base(b.RunDir), "sidegate") {
 		return LifecyclePlan{}, fmt.Errorf("bootstrap.json's run dir %q isn't plainly ours, and uninstall would delete it", b.RunDir)
 	}
-	key := filepath.Join(dataDir, networkKeyName)
+	key := filepath.Join(dataDir, daemon.NetworkKeyName)
 	if _, err := os.Stat(key); b.NetworkCredentialFile == "" && err == nil {
 		b.NetworkCredentialFile = key
 	}
 	syncer := request.syncer
 	if syncer == nil {
-		if syncer, err = openSyncer(b); err != nil {
+		if syncer, err = daemon.OpenSyncer(b); err != nil {
 			fmt.Fprintf(request.Out, "UniFi can't be asked about routes: %v\n", err)
 			syncer = nil
 		}
@@ -1395,21 +1223,11 @@ func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 			if _, err := os.Stat(filepath.Join(request.unitDir, daemonUnitName)); errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
-			_, err := runTool(ctx, "systemctl", "disable", "--now", daemonUnitName)
+			_, err := daemon.RunTool(ctx, "systemctl", "disable", "--now", daemonUnitName)
 			return err
 		}},
-		{fmt.Sprintf("remove %s and reload nginx if it validates", filepath.Join(request.hookDir, hookName)), func(ctx context.Context) error {
-			if err := removeIfPresent(filepath.Join(request.hookDir, hookName)); err != nil {
-				return err
-			}
-			if _, err := runNginx(ctx, nil, "-t"); err != nil {
-				fmt.Fprintf(request.Out, "nginx doesn't validate without our hook, so it wasn't reloaded: %v\n", err)
-				return nil
-			}
-			if _, err := runNginx(ctx, nil, "-s", "reload"); err != nil {
-				fmt.Fprintf(request.Out, "nginx wasn't reloaded, so it serves the old location until it is: %v\n", err)
-			}
-			return nil
+		{fmt.Sprintf("remove %s and reload nginx if it validates", daemon.HookPath(request.hookDir)), func(ctx context.Context) error {
+			return daemon.RemoveHook(ctx, request.hookDir, request.Out)
 		}},
 		{"remove every slot's links, rules and firewall chains, and stop the core", func(ctx context.Context) error {
 			return request.teardown(ctx, b)
@@ -1483,24 +1301,24 @@ func removeUnits(ctx context.Context, unitDir string) error {
 		if _, err := os.Stat(path); err == nil {
 			removed = true
 		}
-		if err := removeIfPresent(path); err != nil {
+		if err := daemon.RemoveIfPresent(path); err != nil {
 			return err
 		}
 	}
 	if !removed {
 		return nil
 	}
-	if _, err := runTool(ctx, "systemctl", "daemon-reload"); err != nil {
+	if _, err := daemon.RunTool(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
 	// A unit that failed stays listed until this, and a snapshot must not see it. It answers
 	// an error for a unit systemd has already forgotten, which is the state we want.
-	runTool(ctx, "systemctl", "reset-failed", daemonUnitName, gateway.CoreUnitName)
+	daemon.RunTool(ctx, "systemctl", "reset-failed", daemonUnitName, gateway.CoreUnitName)
 	return nil
 }
 
-func removeFiles(request LifecycleRequest, b Bootstrap) error {
-	if err := errors.Join(os.RemoveAll(b.RunDir), removeIfPresent(b.ListenSocket)); err != nil {
+func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
+	if err := errors.Join(os.RemoveAll(b.RunDir), daemon.RemoveIfPresent(b.ListenSocket)); err != nil {
 		return err
 	}
 	// The socket's directory goes only if nothing else is in it: bootstrap.json names it.
@@ -1529,10 +1347,10 @@ func removeFiles(request LifecycleRequest, b Bootstrap) error {
 // tearDownRuntime converges an empty plan with the real Worker: the core stops and every
 // link, rule and chain of ours goes. Naming the stored slots also removes a rule whose
 // link someone else deleted. It leaves the owner's rules and links alone, as any plan does.
-func tearDownRuntime(ctx context.Context, b Bootstrap) error {
+func tearDownRuntime(ctx context.Context, b daemon.Bootstrap) error {
 	ctx, cancel := context.WithTimeout(ctx, teardownLimit)
 	defer cancel()
-	plan, err := gateway.NewPlan(1, nil, nil, storedSlots(ctx, b.DataDir))
+	plan, err := gateway.NewPlan(1, nil, nil, daemon.StoredSlots(ctx, b.DataDir))
 	if err != nil {
 		return err
 	}
@@ -1570,64 +1388,25 @@ func tearDownRuntime(ctx context.Context, b Bootstrap) error {
 	}
 }
 
-// storedState reads state.db, and is empty where there is none. It reads a copy: opening the file
-// itself would migrate it, and a switch keeps state.db as the release it replaces left it.
-func storedState(ctx context.Context, dataDir string) (durableState, world, error) {
-	if _, err := os.Stat(statePath(dataDir)); errors.Is(err, os.ErrNotExist) {
-		return durableState{}, world{}, nil
-	} else if err != nil {
-		return durableState{}, world{}, err
-	}
-	dir, err := os.MkdirTemp("", "sidegate-state-")
-	if err != nil {
-		return durableState{}, world{}, err
-	}
-	defer os.RemoveAll(dir)
-	if err := copyState(ctx, dataDir, statePath(dir)); err != nil {
-		return durableState{}, world{}, err
-	}
-	st, q, err := openStore(ctx, dir)
-	if err != nil {
-		return durableState{}, world{}, err
-	}
-	defer st.close()
-	defer q.close()
-	return st.recover(ctx, time.Now(), defaultTimings())
-}
-
-// storedSlots is best effort: without state.db, teardown still removes whatever is in
-// our link group.
-func storedSlots(ctx context.Context, dataDir string) []domain.Slot {
-	state, _, err := storedState(ctx, dataDir)
-	if err != nil {
-		return nil
-	}
-	var slots []domain.Slot
-	for _, row := range state.slots {
-		slots = append(slots, row.Slot)
-	}
-	return slots
-}
-
-// InstallStatus says what is installed, whether or not the daemon is up.
-func InstallStatus(ctx context.Context, dataDir string, out io.Writer) {
-	release := currentRelease(dataDir)
+// Status says what is installed, whether or not the daemon is up.
+func Status(ctx context.Context, dataDir string, out io.Writer) {
+	release := daemon.CurrentRelease(dataDir)
 	if release == "" {
 		release = "none"
 	}
 	fmt.Fprintf(out, "release %s\n", release)
 	for _, unit := range []string{daemonUnitName, gateway.CoreUnitName} {
-		enabled, _ := runTool(ctx, "systemctl", "is-enabled", unit)
-		active, _ := runTool(ctx, "systemctl", "is-active", unit)
+		enabled, _ := daemon.RunTool(ctx, "systemctl", "is-enabled", unit)
+		active, _ := daemon.RunTool(ctx, "systemctl", "is-active", unit)
 		fmt.Fprintf(out, "%s: %s, %s\n", unit, strings.TrimSpace(firstLine(enabled)), strings.TrimSpace(firstLine(active)))
 	}
-	b, err := LoadBootstrap(dataDir)
+	b, err := daemon.LoadBootstrap(dataDir)
 	if err == nil {
 		dir := b.NginxHookDir
 		if dir == "" {
 			dir = defaultHookDir
 		}
-		if _, err := os.Stat(filepath.Join(dir, hookName)); err == nil {
+		if _, err := os.Stat(daemon.HookPath(dir)); err == nil {
 			fmt.Fprintln(out, "nginx hook: present")
 		} else {
 			fmt.Fprintln(out, "nginx hook: missing")

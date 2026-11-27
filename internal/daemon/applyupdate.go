@@ -18,16 +18,16 @@ import (
 // upgrade or an uninstall during it is busy, and touches nothing of update/ before that: an uninstall that
 // came first left no attempt, and then it does nothing. Everything up to the candidate's own upgrade
 // leaves the gateway as it was and ends the attempt failed. The upgrade owns the switch and its rollback.
-func ApplyUpdate(ctx context.Context, dataDir string, build Build, attempt string, out io.Writer) error {
-	return newUpdater(dataDir, build, runningRelease(dataDir)).apply(ctx, attempt, out)
+func ApplyUpdate(ctx context.Context, dataDir string, build Build, installer Installer, attempt string, out io.Writer) error {
+	return newUpdater(dataDir, build, runningRelease(dataDir), installer).apply(ctx, attempt, out)
 }
 
 func (u *updater) apply(ctx context.Context, attempt string, out io.Writer) error {
-	lock, err := waitLifecycle(ctx, u.lockPath, jobLockWait)
+	lock, err := WaitLifecycle(ctx, u.lockPath, jobLockWait)
 	if err != nil {
 		return err
 	}
-	defer dropLifecycle(lock, u.lockPath)
+	defer DropLifecycle(lock, u.lockPath)
 	a, end := readAttempt(u.dataDir)
 	if a == nil || a.Attempt != attempt || a.Started || end != nil {
 		return fmt.Errorf("no update %s is to be applied", attempt)
@@ -39,7 +39,7 @@ func (u *updater) apply(ctx context.Context, attempt string, out io.Writer) erro
 	staged := attemptStaged(u.dataDir, attempt)
 	bundle, err := u.stage(ctx, *a, staged, out)
 	if err == nil {
-		err = runUpgrade(ctx, *a, u.dataDir, filepath.Join(staged, bundleDaemon), bundle, lock, out)
+		err = runUpgrade(ctx, *a, u.dataDir, filepath.Join(staged, BinaryName), bundle, lock, out)
 	}
 	// First, since a full disk may have room for the outcome only then.
 	removed := os.RemoveAll(staged)
@@ -60,7 +60,7 @@ func (u *updater) stage(ctx context.Context, a updateAttempt, dir string, out io
 	fail := func(reason UpdateReason, err error) (string, error) { return "", updateFailure{reason, err} }
 	say := func(format string, args ...any) { fmt.Fprintf(out, "- "+format+"\n", args...) }
 
-	if current := currentRelease(u.dataDir); current != a.Expect {
+	if current := CurrentRelease(u.dataDir); current != a.Expect {
 		return fail(ReasonMoved, fmt.Errorf("release %q is current, not %s", current, a.Expect))
 	}
 	say("read the latest release's %s", manifestName)
@@ -92,33 +92,18 @@ func (u *updater) stage(ctx context.Context, a updateAttempt, dir string, out io
 	if err := u.source.download(ctx, m, path); err != nil {
 		return "", err
 	}
-	say("check that its own %s is %s", bundleDaemon, m.Version)
-	candidate := filepath.Join(dir, bundleDaemon)
-	if err := unpackDaemon(path, candidate); err != nil {
+	say("check that its own %s is %s", BinaryName, m.Version)
+	candidate := filepath.Join(dir, BinaryName)
+	if err := u.installer.UnpackDaemon(path, candidate); err != nil {
 		return fail(ReasonWrongRelease, err)
 	}
-	switch said, err := versionOf(ctx, candidate); {
+	switch said, err := VersionOf(ctx, candidate); {
 	case err != nil:
 		return fail(ReasonWrongRelease, err)
 	case said != Build{Version: m.Version, Releases: u.build.Releases}:
-		return fail(ReasonWrongRelease, fmt.Errorf("the bundle's own %s says %s from %q, not %s from %q", bundleDaemon, said.Version, said.Releases, m.Version, u.build.Releases))
+		return fail(ReasonWrongRelease, fmt.Errorf("the bundle's own %s says %s from %q, not %s from %q", BinaryName, said.Version, said.Releases, m.Version, u.build.Releases))
 	}
 	return path, nil
-}
-
-func unpackDaemon(bundle, to string) error {
-	found := false
-	err := walkBundle(bundle, func(name string, content io.Reader) error {
-		if name != bundleDaemon {
-			return nil
-		}
-		found = true
-		return copyAtomic(to, content, 0o755)
-	})
-	if err == nil && !found {
-		err = fmt.Errorf("%s has no %s", bundle, bundleDaemon)
-	}
-	return err
 }
 
 // runUpgrade runs the candidate's own upgrade under the job's lock, its fd 3. A SIGTERM goes on to it, and
@@ -141,68 +126,24 @@ func runUpgrade(ctx context.Context, a updateAttempt, dataDir, candidate, bundle
 	if end := readEnd(dataDir, a.Attempt); end != nil {
 		return err
 	}
-	if _, journal := os.Stat(journalDir(dataDir)); journal == nil {
+	if _, journal := os.Stat(JournalDir(dataDir)); journal == nil {
 		return errors.Join(errors.New("the upgrade ended in its switch"), err)
 	}
 	return updateFailure{ReasonStopped, fmt.Errorf("the upgrade ended without its outcome: %w", err)}
 }
 
-// SettleUpdate is the update job's stop-post, which the journal's own sidegated runs. A journal that is
-// still there once the job is gone is a switch nobody finishes: the candidate's daemon may run and never
-// answer, which systemd never restarts. Restarting it runs the recovery before its start. Another
-// lifecycle command owns the journal while it holds the lock, and one that ends without finishing it is
-// waited out. A put-back release that only has to answer is owed nothing more.
-func SettleUpdate(ctx context.Context, dataDir string, out io.Writer) error {
-	return settleUpdate(ctx, dataDir, lifecycleLockPath, out)
-}
-
-const settleTries = 5
-
-// settlePause is a variable only so a test needn't wait it out.
-var settlePause = time.Second
-
-func settleUpdate(ctx context.Context, dataDir, lockPath string, out io.Writer) error {
-	for range settleTries {
-		// The lock is only looked at. The recovery takes it itself.
-		lock, err := waitLifecycle(ctx, lockPath, 0)
-		if err != nil {
-			return err
-		}
-		record, rerr := readRecord(dataDir)
-		if err := dropLifecycle(lock, lockPath); err != nil {
-			return err
-		}
-		if _, err := os.Stat(journalDir(dataDir)); errors.Is(err, os.ErrNotExist) || rerr == nil && record.Phase == phaseRestored {
-			return nil
-		}
-		if rerr != nil {
-			return rerr
-		}
-		fmt.Fprintf(out, "- restart %s, so its recovery puts back the switch to release %s the update left\n", daemonUnitName, record.candidate())
-		if _, err := runTool(ctx, "systemctl", "restart", daemonUnitName); err != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(settlePause):
-		}
-	}
-	return fmt.Errorf("the switch the update left is still to be put back: %s recover --yes", journalBinary(dataDir))
-}
-
 // RunUpdate is update over SSH, with no daemon in it: the check, the plan, and with apply the same job a
 // press on the page starts, followed to its end. Its error is an update that didn't land.
-func RunUpdate(ctx context.Context, dataDir string, build Build, apply bool, out io.Writer) error {
-	return newUpdater(dataDir, build, runningRelease(dataDir)).update(ctx, apply, out)
+func RunUpdate(ctx context.Context, dataDir string, build Build, installer Installer, apply bool, out io.Writer) error {
+	return newUpdater(dataDir, build, runningRelease(dataDir), installer).update(ctx, apply, out)
 }
 
 func (u *updater) update(ctx context.Context, apply bool, out io.Writer) error {
 	if _, release := u.build.release(); !release {
 		return fmt.Errorf("sidegate %s is a development build, which takes no updates", u.build.Version)
 	}
-	if u.release == nil || currentRelease(u.dataDir) != *u.release {
-		return fmt.Errorf("run the installed sidegated: %s update", filepath.Join(u.dataDir, "current", bundleDaemon))
+	if u.release == nil || CurrentRelease(u.dataDir) != *u.release {
+		return fmt.Errorf("run the installed sidegated: %s update", filepath.Join(u.dataDir, "current", BinaryName))
 	}
 	m, err := u.source.latest(ctx)
 	if err != nil {

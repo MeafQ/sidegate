@@ -1,38 +1,51 @@
-package daemon
+package install
 
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
+	"sidegate/internal/daemon"
+
 	gateway "sidegate/internal/runtime"
 )
 
-// writeMark gives state.db a mark, as a daemon writes it: on a file whose WAL the next open reads.
-func (r *installRig) writeMark(value int) {
+// state opens state.db as a daemon does, in WAL mode. What a release keeps in it is internal/daemon's: here
+// it holds only what the tests mark.
+func (r *installRig) state(dataDir string) *sql.DB {
 	r.t.Helper()
-	st, q, err := openStore(context.Background(), r.data)
+	db, err := sql.Open("sqlite", "file:"+daemon.StatePath(dataDir)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer q.close()
-	defer st.close()
-	mustExec(r.t, st.writer, `INSERT INTO meta VALUES('mark',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, value)
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value)`); err != nil {
+		r.t.Fatal(err)
+	}
+	return db
+}
+
+// writeMark gives state.db a mark, as a daemon writes it.
+func (r *installRig) writeMark(value int) {
+	r.t.Helper()
+	db := r.state(r.data)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO meta VALUES('mark',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, value); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *installRig) mark() int {
 	r.t.Helper()
-	st, q, err := openStore(context.Background(), r.data)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	defer q.close()
-	defer st.close()
+	db := r.state(r.data)
+	defer db.Close()
 	var value int
-	if err := st.writer.QueryRow(`SELECT value FROM meta WHERE key='mark'`).Scan(&value); err != nil {
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key='mark'`).Scan(&value); err != nil {
 		r.t.Fatal(err)
 	}
 	return value
@@ -63,7 +76,7 @@ func (r *installRig) migrating(bundle string) LifecyclePlan {
 func TestARollbackPutsBackTheStateItsReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	r.writeMark(1)
 
@@ -95,7 +108,7 @@ func TestARollbackPutsBackTheStateItsReleaseLeft(t *testing.T) {
 func TestRecoverPutsBackTheStateItsReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	r.writeMark(1)
 	request := r.request(Upgrade, r.release("broken"))
 	r.cutAfter(request, "restart "+daemonUnitName)
@@ -104,7 +117,7 @@ func TestRecoverPutsBackTheStateItsReleaseLeft(t *testing.T) {
 	if out, err := r.recover(); err != nil {
 		t.Fatalf("recover while the candidate's daemon runs: %v\n%s", err, out)
 	}
-	if got := currentRelease(r.data); got != one {
+	if got := daemon.CurrentRelease(r.data); got != one {
 		t.Fatalf("release %s is current, want %s back", got, one)
 	}
 	if got := r.mark(); got != 2 {
@@ -138,7 +151,7 @@ func TestAnUpgradeRestartsACoreAnOlderUnitStarted(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
 			r.runCore()
-			b, err := LoadBootstrap(r.data)
+			b, err := daemon.LoadBootstrap(r.data)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,71 +178,66 @@ func TestAnUpgradeRestartsACoreAnOlderUnitStarted(t *testing.T) {
 	}
 }
 
-// oldRuleLists counts what a state.db an older release left holds of its rule lists, and the schema
-// it is at. It reads the file without migrating it.
-func oldRuleLists(t *testing.T, dataDir string) (version, lists int) {
-	t.Helper()
-	db, err := openState(statePath(dataDir), "mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
+// schema is the version state.db is at, and how many rows its table of lists holds.
+func (r *installRig) schema() (version, lists int) {
+	r.t.Helper()
+	db := r.state(r.data)
 	defer db.Close()
-	version = schemaVersion(t, db)
-	var exists bool
-	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='rule_lists' AND sql LIKE '%body%')`).Scan(&exists); err != nil {
-		t.Fatal(err)
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		r.t.Fatal(err)
 	}
-	if exists {
-		if err := db.QueryRow(`SELECT count(*) FROM rule_lists`).Scan(&lists); err != nil {
-			t.Fatal(err)
-		}
+	if err := db.QueryRow(`SELECT count(*) FROM meta WHERE key LIKE 'list/%'`).Scan(&lists); err != nil {
+		r.t.Fatal(err)
 	}
 	return version, lists
 }
 
-// An upgrade's plan reads state.db without migrating it, so a preview leaves the file as it was and the
+// An upgrade's plan reads state.db without changing it, so a preview leaves the file as it was and the
 // copy the switch keeps is the one the release it replaces left: a rollback gives that release back its
-// schema and its rule lists.
+// schema and its lists, whatever the candidate's daemon migrated. What a plan reads of the file is
+// internal/daemon's CoreNeeded, which reads a copy.
 func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	r.runCore()
 
-	old, err := os.ReadFile(statePath(v15State(t, oldList("streaming", "list/streaming/url/abcd", 2)...)))
-	if err != nil {
-		t.Fatal(err)
+	db := r.state(r.data)
+	for _, q := range []string{`PRAGMA user_version = 15`, `INSERT INTO meta VALUES('list/streaming', 'abcd')`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(statePath(r.data), old, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(statePath(r.data))
+	db.Close()
+	before, err := os.ReadFile(daemon.StatePath(r.data))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("broken")))
+	request := r.request(Upgrade, r.release("broken"))
+	request.coreNeeded = daemon.CoreNeeded
+	plan, err := PlanLifecycle(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after, err := os.ReadFile(statePath(r.data)); err != nil || !bytes.Equal(before, after) {
+	if after, err := os.ReadFile(daemon.StatePath(r.data)); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("planning the upgrade changed state.db: %v", err)
 	}
-	if version, lists := oldRuleLists(t, r.data); version != upgradableVersion || lists != 1 {
-		t.Fatalf("after the plan: version %d, %d rule lists, want %d and 1", version, lists, upgradableVersion)
-	}
 
-	// The candidate's daemon upgrades state.db once it starts, as a boot of this release does.
+	// The candidate's daemon migrates state.db once it starts.
 	at := stepAt(t, plan, "restart "+daemonUnitName)
 	starts := plan.steps[at].do
 	plan.steps[at].do = func(ctx context.Context) error {
 		if err := starts(ctx); err != nil {
 			return err
 		}
-		newRig(t, r.data).close()
-		if version, lists := oldRuleLists(t, r.data); version != stateSchemaVersion || lists != 0 {
-			t.Errorf("the candidate's daemon left version %d and %d old rule lists, want it to upgrade them", version, lists)
+		db := r.state(r.data)
+		defer db.Close()
+		for _, q := range []string{`PRAGMA user_version = 16`, `DELETE FROM meta WHERE key LIKE 'list/%'`} {
+			if _, err := db.Exec(q); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -238,7 +246,7 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 		t.Fatalf("upgrade to a daemon that doesn't answer: %v", err)
 	}
 	r.wantReleaseBack(one, units)
-	if version, lists := oldRuleLists(t, r.data); version != upgradableVersion || lists != 1 {
-		t.Errorf("release %s is back on version %d with %d rule lists, want %d and 1", one, version, lists, upgradableVersion)
+	if version, lists := r.schema(); version != 15 || lists != 1 {
+		t.Errorf("release %s is back on version %d with %d lists, want 15 and 1", one, version, lists)
 	}
 }

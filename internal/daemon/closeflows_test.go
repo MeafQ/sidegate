@@ -255,7 +255,7 @@ func releaseState(t *testing.T) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(statePath(dir), data, 0o600); err != nil {
+	if err := os.WriteFile(StatePath(dir), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return dir

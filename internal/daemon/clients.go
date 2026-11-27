@@ -23,11 +23,14 @@ const (
 	// clientRetryAfter is how soon a pass UniFi didn't answer runs again. UniFi can be busy for seconds
 	// with a client the daemon has just made, and one such pass is not shown.
 	clientRetryAfter = 5 * time.Second
+	// NetworkKeyName is the API key's file beside state.db, unless bootstrap.json names another, and MaxAPIKey its most.
+	NetworkKeyName = "network-key"
+	MaxAPIKey      = 4 << 10
 )
 
-// openSyncer builds the UniFi client from bootstrap. With no credential file there is
+// OpenSyncer builds the UniFi client from bootstrap. With no credential file there is
 // none, and the page says so.
-func openSyncer(b Bootstrap) (unifi.Syncer, error) {
+func OpenSyncer(b Bootstrap) (unifi.Syncer, error) {
 	if b.NetworkCredentialFile == "" {
 		return nil, nil
 	}
@@ -51,7 +54,7 @@ func startSyncer(b *Bootstrap, accepted uint64) unifi.Syncer {
 		log.Printf("unifi key: this start runs with no key, since the accepted one can't be put in place: %v", err)
 		return nil
 	}
-	syncer, err := openSyncer(*b)
+	syncer, err := OpenSyncer(*b)
 	if err != nil {
 		log.Printf("unifi key: this start runs with no key: %v", err)
 		return nil
@@ -165,7 +168,7 @@ func keyPath(b Bootstrap) string {
 	if b.NetworkCredentialFile != "" {
 		return b.NetworkCredentialFile
 	}
-	return filepath.Join(b.DataDir, networkKeyName)
+	return filepath.Join(b.DataDir, NetworkKeyName)
 }
 
 // enablingMeta starts the meta row of each slot whose client the owner asked to turn back on, so a
@@ -199,19 +202,7 @@ func writeWaiting(path string, key domain.Secret) error {
 		err = closed
 	}
 	if err == nil {
-		err = syncDir(filepath.Dir(path))
-	}
-	return err
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	if closed := dir.Close(); err == nil {
-		err = closed
+		err = SyncDir(filepath.Dir(path))
 	}
 	return err
 }
@@ -246,7 +237,7 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 		return nil
 	}
 	fields := map[string]any{}
-	raw, err := os.ReadFile(bootstrapPath(b.DataDir))
+	raw, err := os.ReadFile(BootstrapPath(b.DataDir))
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(raw, &fields); err != nil {
@@ -260,7 +251,7 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(bootstrapPath(b.DataDir), append(data, '\n'), 0o600); err != nil {
+	if err := WriteFileAtomic(BootstrapPath(b.DataDir), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	b.NetworkCredentialFile = path

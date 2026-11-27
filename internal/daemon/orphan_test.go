@@ -22,7 +22,7 @@ const testCredential = "11111111-2222-4333-8444-555555555555"
 
 func rowsHolding(t *testing.T, dir, text string) []string {
 	t.Helper()
-	db, err := openState(statePath(dir), "mode=ro")
+	db, err := openState(StatePath(dir), "mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package daemon
+package install
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"sidegate/internal/domain"
+	"sidegate/internal/daemon"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -19,7 +19,7 @@ import (
 func (r *installRig) coreSwitched() (one, oldCore string, units map[string]string) {
 	r.t.Helper()
 	r.mustRun(r.request(Install, r.release("one")))
-	one = currentRelease(r.data)
+	one = daemon.CurrentRelease(r.data)
 	units = r.earlierUnits()
 	r.runCore()
 	oldCore = r.coreExe()
@@ -53,7 +53,7 @@ func (r *installRig) wantUnsaid() {
 // wantPutBack checks what a finished recovery leaves, and that one's daemon then says so.
 func (r *installRig) wantPutBack(one, oldCore string, units map[string]string) {
 	r.t.Helper()
-	if got := currentRelease(r.data); got != one {
+	if got := daemon.CurrentRelease(r.data); got != one {
 		r.t.Errorf("release %s is current, want %s back", got, one)
 	}
 	for name, want := range units {
@@ -83,7 +83,7 @@ func (r *installRig) wantPutBack(one, oldCore string, units map[string]string) {
 func TestRecoverPutsBackWithTheCandidatesDirectoryGone(t *testing.T) {
 	r := newInstallRig(t)
 	one, units := r.broken()
-	if err := os.RemoveAll(releaseDir(r.data, r.releaseOf("broken"))); err != nil {
+	if err := os.RemoveAll(daemon.ReleaseDir(r.data, r.releaseOf("broken"))); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := r.recover(); err != nil {
@@ -129,7 +129,7 @@ func TestRecoverPutsTheSelectionBackFirst(t *testing.T) {
 	if out, err := r.recover(); err == nil {
 		t.Fatalf("recover passed over a unit it can't write, so this proves nothing:\n%s", out)
 	}
-	if got := currentRelease(r.data); got != one {
+	if got := daemon.CurrentRelease(r.data); got != one {
 		t.Errorf("with a unit that can't be put back, release %s is current, want %s", got, one)
 	}
 	if ended := r.readOutcome(); ended.Outcome != outcomePutBackFailed {
@@ -223,7 +223,7 @@ func TestTheOwnersUpgradeLandsOverADamagedJournal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newInstallRig(t)
 			r.broken()
-			bad := currentRelease(r.data)
+			bad := daemon.CurrentRelease(r.data)
 			damage(r)
 			plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("three")))
 			if err != nil {
@@ -257,13 +257,13 @@ func TestTheOwnersUpgradeLandsOverADamagedJournal(t *testing.T) {
 					t.Errorf("an upgrade stopped after %q changed a file", landsIn.say)
 				}
 			}
-			if currentRelease(r.data) != bad {
+			if daemon.CurrentRelease(r.data) != bad {
 				t.Fatal("the bad release isn't current, so this proves nothing")
 			}
 			three := r.request(Upgrade, r.release("three"))
 			three.Outcome = r.outcomeFile()
 			r.mustRun(three)
-			if got := currentRelease(r.data); got != r.releaseOf("three") {
+			if got := daemon.CurrentRelease(r.data); got != r.releaseOf("three") {
 				t.Errorf("release %s is current, want three", got)
 			}
 			if ended := r.readOutcome(); ended.Outcome != outcomeLanded || !r.journalGone() {
@@ -285,40 +285,23 @@ func TestTheOwnersInstallLandsOverADamagedJournalWithNoDaemon(t *testing.T) {
 	os.Remove(filepath.Join(r.data, "current", bundleDaemon))
 	os.WriteFile(journalRecord(r.data), []byte("{"), 0o600)
 	r.mustRun(r.request(Install, r.release("three")))
-	if got := currentRelease(r.data); got != r.releaseOf("three") || !r.journalGone() {
+	if got := daemon.CurrentRelease(r.data); got != r.releaseOf("three") || !r.journalGone() {
 		t.Errorf("release %s is current, the journal gone %v", got, r.journalGone())
 	}
 }
 
-// storeSlot stores one slot in state.db, with the selection its daemon last gave it.
-func (r *installRig) storeSlot(exit domain.Exit, selection domain.Selection) {
+// needCore is the owner's slots and sources giving the core something to run, as state.db would say.
+// Which do is CoreNeeded's, which internal/daemon's tests read.
+func (r *installRig) needCore() {
 	r.t.Helper()
-	ctx := context.Background()
-	st, q, err := openStore(ctx, r.data)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(r.root, "core-needed"), nil, 0o644); err != nil {
 		r.t.Fatal(err)
 	}
-	defer st.close()
-	defer q.close()
-	intent, err := domain.NewIntent("EU", exit, nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	allocation, err := domain.Allocate(nil, domain.SlotKeys{})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	row := slotRow{Slot: domain.Slot{ID: "eu", Version: 1, Intent: intent, Allocation: allocation}, routeState: routeState{Selection: selection}}
-	tx := transaction{Slots: []slotRow{row}}
-	if id, ok := exit.Server(); ok {
-		tx.Lineages = []domain.Lineage{lineage(r.t, string(id), "aurora", "NL", "a.example")}
-		url := domain.SecretRef("source/aurora/url")
-		tx.Sources = []domain.Source{{ID: "aurora", Revision: 1, Name: "Aurora", Origin: domain.RemoteOrigin(domain.Remote{Location: url, UserAgent: "x", RefreshEvery: time.Hour})}}
-		tx.Secrets = map[domain.SecretRef]domain.Secret{url: domain.NewSecret("https://aurora.example/source")}
-	}
-	if err := st.commit(ctx, tx); err != nil {
-		r.t.Fatal(err)
-	}
+}
+
+func (r *installRig) coreNeeded(context.Context, string) (bool, error) {
+	_, err := os.Stat(filepath.Join(r.root, "core-needed"))
+	return err == nil, nil
 }
 
 // Whether the new core must run is decided when the upgrade is planned, by what ran then and what the
@@ -327,24 +310,24 @@ func (r *installRig) storeSlot(exit domain.Exit, selection domain.Selection) {
 // the upgrade back onto the old core. One the daemon then starts lands, and one nothing asks for is only
 // checked.
 func TestACoreTheConfigurationNeedsMustComeUp(t *testing.T) {
-	closed := domain.Closed(domain.NoUsableServer)
 	for name, c := range map[string]struct {
-		exit      domain.Exit
-		selection domain.Selection
-		core      string
-		starts    bool
-		landed    bool
+		needed bool
+		core   string
+		starts bool
+		landed bool
 	}{
-		"a slot off the VPN, and its core exits at once":    {domain.BlockExit(), domain.Blocked(), "core two dies", true, false},
-		"a probe route of a closed slot, and no core comes": {domain.ServerExit("a"), closed, "core two", false, false},
-		"a slot off the VPN, and the daemon starts it":      {domain.BlockExit(), domain.Blocked(), "core two", true, true},
-		"a source Exit with no servers asks for none":       {domain.SourceExit("aurora"), closed, "core two", false, true},
+		"a slot off the VPN, and its core exits at once":    {true, "core two dies", true, false},
+		"a probe route of a closed slot, and no core comes": {true, "core two", false, false},
+		"a slot off the VPN, and the daemon starts it":      {true, "core two", true, true},
+		"a source Exit with no servers asks for none":       {false, "core two", false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := currentRelease(r.data)
-			r.storeSlot(c.exit, c.selection)
+			one := daemon.CurrentRelease(r.data)
+			if c.needed {
+				r.needCore()
+			}
 			r.runCore()
 			oldCore := r.coreExe()
 			r.coreBytes = []byte(c.core)
@@ -367,7 +350,7 @@ func TestACoreTheConfigurationNeedsMustComeUp(t *testing.T) {
 					defer close(started)
 					if c.starts {
 						time.Sleep(50 * time.Millisecond)
-						runTool(ctx, "systemctl", "start", gateway.CoreUnitName)
+						daemon.RunTool(ctx, "systemctl", "start", gateway.CoreUnitName)
 					}
 				}()
 				err := check(ctx)
@@ -377,13 +360,13 @@ func TestACoreTheConfigurationNeedsMustComeUp(t *testing.T) {
 			var out strings.Builder
 			err = applyLifecycle(context.Background(), plan, &out)
 			if c.landed {
-				if err != nil || currentRelease(r.data) != r.releaseOf("two") {
-					t.Errorf("release %s is current: %v\n%s", currentRelease(r.data), err, out.String())
+				if err != nil || daemon.CurrentRelease(r.data) != r.releaseOf("two") {
+					t.Errorf("release %s is current: %v\n%s", daemon.CurrentRelease(r.data), err, out.String())
 				}
 				return
 			}
-			if outcomeOf(err) != outcomeRolledBack || !strings.Contains(err.Error(), "didn't stay up") || currentRelease(r.data) != one {
-				t.Errorf("release %s is current: %v\n%s", currentRelease(r.data), err, out.String())
+			if outcomeOf(err) != outcomeRolledBack || !strings.Contains(err.Error(), "didn't stay up") || daemon.CurrentRelease(r.data) != one {
+				t.Errorf("release %s is current: %v\n%s", daemon.CurrentRelease(r.data), err, out.String())
 			}
 			if r.coreExe() != oldCore {
 				t.Errorf("the core runs %q, not the old release's %s", r.coreExe(), oldCore)
@@ -397,16 +380,16 @@ func TestACoreTheConfigurationNeedsMustComeUp(t *testing.T) {
 func TestARetryJudgesTheCoreTheCutUpgradeDidnt(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
-	r.storeSlot(domain.BlockExit(), domain.Blocked())
+	one := daemon.CurrentRelease(r.data)
+	r.needCore()
 	r.runCore()
 	r.coreBytes = []byte("core two dies")
 	r.pinCore()
 	two := r.release("two")
 	r.cutAfter(r.request(Upgrade, two), "wait for release")
 	os.Remove(filepath.Join(r.root, "core-pid"))
-	if _, out, err := r.run(r.request(Upgrade, two)); outcomeOf(err) != outcomeRolledBack || currentRelease(r.data) != one {
-		t.Errorf("release %s is current: %v\n%s", currentRelease(r.data), err, out)
+	if _, out, err := r.run(r.request(Upgrade, two)); outcomeOf(err) != outcomeRolledBack || daemon.CurrentRelease(r.data) != one {
+		t.Errorf("release %s is current: %v\n%s", daemon.CurrentRelease(r.data), err, out)
 	}
 }
 
@@ -452,8 +435,8 @@ func TestARetryOwesTheCoreTheCutSwitchOwed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := currentRelease(r.data)
-			r.storeSlot(domain.BlockExit(), domain.Blocked())
+			one := daemon.CurrentRelease(r.data)
+			r.needCore()
 			r.runCore()
 			oldCore := r.coreExe()
 			r.coreBytes = []byte("core two")
@@ -472,8 +455,8 @@ func TestARetryOwesTheCoreTheCutSwitchOwed(t *testing.T) {
 			during(t, plan, "wait for release", r.coreDies)
 			var out strings.Builder
 			err = applyLifecycle(context.Background(), plan, &out)
-			if outcomeOf(err) != outcomeRolledBack || currentRelease(r.data) != one {
-				t.Errorf("a retry whose core died: release %s is current, want %s: %v\n%s", currentRelease(r.data), one, err, out.String())
+			if outcomeOf(err) != outcomeRolledBack || daemon.CurrentRelease(r.data) != one {
+				t.Errorf("a retry whose core died: release %s is current, want %s: %v\n%s", daemon.CurrentRelease(r.data), one, err, out.String())
 			}
 			if r.coreExe() != oldCore {
 				t.Errorf("the core runs %q, not the old release's %s", r.coreExe(), oldCore)
@@ -489,10 +472,10 @@ func TestACoreThatWasDownVetoesNothing(t *testing.T) {
 	arrange := func(t *testing.T) (*installRig, string) {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		r.storeSlot(domain.ServerExit("a"), domain.Closed(domain.NoUsableServer))
+		r.needCore()
 		r.coreBytes = []byte("core two")
 		r.pinCore()
-		return r, currentRelease(r.data)
+		return r, daemon.CurrentRelease(r.data)
 	}
 	runsForAMoment := func(r *installRig) {
 		core, err := filepath.EvalSymlinks(filepath.Join(r.data, "current", bundleCore))
@@ -522,8 +505,8 @@ func TestACoreThatWasDownVetoesNothing(t *testing.T) {
 				}
 				during(t, plan, "wait for release", func() { core(r) })
 				var out strings.Builder
-				if err := applyLifecycle(context.Background(), plan, &out); err != nil || currentRelease(r.data) != r.releaseOf("two") {
-					t.Errorf("cut %q: release %s is current: %v\n%s", cut, currentRelease(r.data), err, out.String())
+				if err := applyLifecycle(context.Background(), plan, &out); err != nil || daemon.CurrentRelease(r.data) != r.releaseOf("two") {
+					t.Errorf("cut %q: release %s is current: %v\n%s", cut, daemon.CurrentRelease(r.data), err, out.String())
 				}
 			}
 			r, one := arrange(t)
@@ -543,8 +526,8 @@ func TestACoreThatWasDownVetoesNothing(t *testing.T) {
 func TestAServingCoreTheNewDaemonLosesRollsBack(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
-	r.storeSlot(domain.BlockExit(), domain.Blocked())
+	one := daemon.CurrentRelease(r.data)
+	r.needCore()
 	r.runCore()
 	plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("two")))
 	if err != nil {
@@ -555,8 +538,8 @@ func TestAServingCoreTheNewDaemonLosesRollsBack(t *testing.T) {
 	}
 	during(t, plan, "wait for release", r.coreDies)
 	var out strings.Builder
-	if err := applyLifecycle(context.Background(), plan, &out); outcomeOf(err) != outcomeRolledBack || currentRelease(r.data) != one {
-		t.Errorf("release %s is current: %v\n%s", currentRelease(r.data), err, out.String())
+	if err := applyLifecycle(context.Background(), plan, &out); outcomeOf(err) != outcomeRolledBack || daemon.CurrentRelease(r.data) != one {
+		t.Errorf("release %s is current: %v\n%s", daemon.CurrentRelease(r.data), err, out.String())
 	}
 	if _, live, _ := coreProcess(context.Background(), filepath.Join(r.root, "proc")); live == coreStopped {
 		t.Error("the rollback left the core down")
@@ -567,7 +550,7 @@ func TestAServingCoreTheNewDaemonLosesRollsBack(t *testing.T) {
 func TestPlanningTheCoreRequirementChangesNothing(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	r.storeSlot(domain.BlockExit(), domain.Blocked())
+	r.needCore()
 	r.runCore()
 	before := r.tree()
 	if _, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("two"))); err != nil || !sameTree(before, r.tree()) {
@@ -610,9 +593,9 @@ func TestARestoredReleaseFailsOnlyOnceItWasStarted(t *testing.T) {
 func TestARecoveryCutInItsWaitForTheCoreOwesIt(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	units := r.earlierUnits()
-	r.storeSlot(domain.BlockExit(), domain.Blocked())
+	r.needCore()
 	r.runCore()
 	oldCore := r.coreExe()
 	r.coreBytes = []byte("core two")
@@ -731,12 +714,12 @@ func TestAJournalSetAsideNeverComesBack(t *testing.T) {
 			}
 			// The next start, which can make nothing of the harmed record, and one once it reads again.
 			r.recover()
-			if got := currentRelease(r.data); got != r.releaseOf("two") {
+			if got := daemon.CurrentRelease(r.data); got != r.releaseOf("two") {
 				t.Fatalf("release %s is current, want %s, which landed", got, r.releaseOf("two"))
 			}
 			undo()
-			if out, err := r.recover(); err != nil || currentRelease(r.data) != r.releaseOf("two") {
-				t.Errorf("release %s is current, want %s, which landed: %v\n%s", currentRelease(r.data), r.releaseOf("two"), err, out)
+			if out, err := r.recover(); err != nil || daemon.CurrentRelease(r.data) != r.releaseOf("two") {
+				t.Errorf("release %s is current, want %s, which landed: %v\n%s", daemon.CurrentRelease(r.data), r.releaseOf("two"), err, out)
 			}
 			r.mustRun(r.request(Upgrade, r.release("three")))
 			if entries, _ := filepath.Glob(journalDir(r.data) + "*"); len(entries) > 0 {

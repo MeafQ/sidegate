@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -24,6 +26,21 @@ func loadProof(dataDir string) []byte {
 		return nil
 	}
 	return proof
+}
+
+// ensureProof makes the proof once, and keeps the one there.
+func ensureProof(dataDir string) ([]byte, error) {
+	if proof, err := readProof(dataDir); err == nil {
+		return proof, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	proof := []byte(base64.RawURLEncoding.EncodeToString(raw))
+	return proof, WriteFileAtomic(ProofPath(dataDir), proof, 0o600)
 }
 
 func readProof(dataDir string) ([]byte, error) {

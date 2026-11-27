@@ -1,4 +1,4 @@
-package daemon
+package install
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sidegate/internal/daemon"
 
 	gateway "sidegate/internal/runtime"
 )
@@ -43,12 +45,12 @@ func (r *installRig) recover() (string, error) {
 func (r *installRig) broken() (one string, units map[string]string) {
 	r.t.Helper()
 	r.mustRun(r.request(Install, r.release("one")))
-	one = currentRelease(r.data)
+	one = daemon.CurrentRelease(r.data)
 	units = r.earlierUnits()
 	request := r.request(Upgrade, r.release("broken"))
 	request.Outcome = r.outcomeFile()
 	r.cutAfter(request, "restart "+daemonUnitName)
-	if currentRelease(r.data) == one {
+	if daemon.CurrentRelease(r.data) == one {
 		r.t.Fatal("broken isn't current, so this proves nothing")
 	}
 	return one, units
@@ -172,7 +174,7 @@ func TestRecoverPutsBackASwitchCutShort(t *testing.T) {
 			owners := filepath.Join(r.root, "owners-core.service")
 			os.WriteFile(owners, []byte("the owner's own core unit"), 0o644)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := currentRelease(r.data)
+			one := daemon.CurrentRelease(r.data)
 			daemonText := "as release one wrote " + daemonUnitName
 			os.WriteFile(filepath.Join(r.units, daemonUnitName), []byte(daemonText), 0o644)
 			coreUnit := filepath.Join(r.units, gateway.CoreUnitName)
@@ -185,14 +187,14 @@ func TestRecoverPutsBackASwitchCutShort(t *testing.T) {
 			case "the candidate's daemon is gone":
 				os.Remove(filepath.Join(r.data, "current", bundleDaemon))
 			case "the old release's daemon is broken":
-				os.WriteFile(filepath.Join(releaseDir(r.data, one), bundleDaemon), []byte("broken"), 0o755)
+				os.WriteFile(filepath.Join(daemon.ReleaseDir(r.data, one), bundleDaemon), []byte("broken"), 0o755)
 			}
 			r.clearCalls()
 
 			if out, err := r.recover(); err != nil {
 				t.Fatalf("recover: %v\n%s", err, out)
 			}
-			if got := currentRelease(r.data); got != one {
+			if got := daemon.CurrentRelease(r.data); got != one {
 				t.Errorf("release %s is current, want %s back", got, one)
 			}
 			if raw, _ := os.ReadFile(filepath.Join(r.units, daemonUnitName)); string(raw) != daemonText {
@@ -280,7 +282,7 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 	t.Run("before the switch", func(t *testing.T) {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := currentRelease(r.data)
+		one := daemon.CurrentRelease(r.data)
 		request := r.request(Upgrade, r.release("two"))
 		request.Outcome = r.outcomeFile()
 		r.cutAfter(request, "record release")
@@ -293,18 +295,18 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover: %v\n%s", err, out)
 		}
-		if ended := r.readOutcome(); ended.Outcome != outcomeRefused || currentRelease(r.data) != one || !r.journalGone() {
-			t.Errorf("an upgrade cut short before its switch: %+v, current %s", ended, currentRelease(r.data))
+		if ended := r.readOutcome(); ended.Outcome != outcomeRefused || daemon.CurrentRelease(r.data) != one || !r.journalGone() {
+			t.Errorf("an upgrade cut short before its switch: %+v, current %s", ended, daemon.CurrentRelease(r.data))
 		}
 	})
 	t.Run("a journal cut short while written", func(t *testing.T) {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := currentRelease(r.data)
+		one := daemon.CurrentRelease(r.data)
 		os.MkdirAll(journalDir(r.data)+".new", 0o700)
 		os.WriteFile(filepath.Join(journalDir(r.data)+".new", "record.json"), []byte(`{"phase": "swi`), 0o600)
 		before := r.tree()
-		if out, err := r.recover(); err != nil || !sameTree(before, r.tree()) || currentRelease(r.data) != one {
+		if out, err := r.recover(); err != nil || !sameTree(before, r.tree()) || daemon.CurrentRelease(r.data) != one {
 			t.Errorf("recover over a half-written journal: %v\n%s", err, out)
 		}
 		r.mustRun(r.request(Upgrade, r.release("two")))
@@ -325,8 +327,8 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover: %v\n%s", err, out)
 		}
-		if currentRelease(r.data) != b.release() {
-			t.Errorf("recover moved current from the owner's choice to %s (from %s)", currentRelease(r.data), one)
+		if daemon.CurrentRelease(r.data) != b.release() {
+			t.Errorf("recover moved current from the owner's choice to %s (from %s)", daemon.CurrentRelease(r.data), one)
 		}
 		for path := range before {
 			if _, kept := r.tree()[path]; !kept && !strings.HasPrefix(path, journalDir(r.data)) {
@@ -343,7 +345,7 @@ func TestALaterDeliberateUpgradeAfterACutShortSwitch(t *testing.T) {
 	for _, lands := range []bool{true, false} {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := currentRelease(r.data)
+		one := daemon.CurrentRelease(r.data)
 		r.cutAfter(r.request(Upgrade, r.release("two")), "wait for release")
 		three := r.request(Upgrade, r.release("three"))
 		if lands {
@@ -355,8 +357,8 @@ func TestALaterDeliberateUpgradeAfterACutShortSwitch(t *testing.T) {
 			if out, err := r.recover(); err != nil || !sameTree(before, r.tree()) {
 				t.Errorf("the next start after a landed upgrade: %v\n%s", err, out)
 			}
-			if currentRelease(r.data) != r.releaseOf("three") {
-				t.Errorf("release %s is current", currentRelease(r.data))
+			if daemon.CurrentRelease(r.data) != r.releaseOf("three") {
+				t.Errorf("release %s is current", daemon.CurrentRelease(r.data))
 			}
 			continue
 		}
@@ -364,8 +366,8 @@ func TestALaterDeliberateUpgradeAfterACutShortSwitch(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover: %v\n%s", err, out)
 		}
-		if currentRelease(r.data) != one {
-			t.Errorf("after two cut-short upgrades, release %s is current, want %s", currentRelease(r.data), one)
+		if daemon.CurrentRelease(r.data) != one {
+			t.Errorf("after two cut-short upgrades, release %s is current, want %s", daemon.CurrentRelease(r.data), one)
 		}
 	}
 }
@@ -380,7 +382,7 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 		os.MkdirAll(filepath.Dir(bootID), 0o755)
 		os.WriteFile(bootID, []byte("boot one\n"), 0o644)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := currentRelease(r.data)
+		one := daemon.CurrentRelease(r.data)
 		r.runCore()
 		old := r.coreExe()
 		r.coreBytes = []byte("core two")
@@ -397,8 +399,8 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover, rebooted %v: %v\n%s", rebooted, err, out)
 		}
-		if currentRelease(r.data) != one {
-			t.Errorf("rebooted %v: release %s is current", rebooted, currentRelease(r.data))
+		if daemon.CurrentRelease(r.data) != one {
+			t.Errorf("rebooted %v: release %s is current", rebooted, daemon.CurrentRelease(r.data))
 		}
 		switch {
 		case rebooted && strings.Contains(r.callLog(), "start sidegate-core.service"):
@@ -414,7 +416,7 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	r := newInstallRig(t)
 	r.cutAfter(r.request(Install, r.release("one")), "enable")
-	if currentRelease(r.data) == "" {
+	if daemon.CurrentRelease(r.data) == "" {
 		t.Fatal("one isn't current, so this proves nothing")
 	}
 	if out, err := r.recover(); err != nil {
@@ -441,7 +443,7 @@ func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 func TestAnAnswerFromAnotherReleaseIsNoAnswer(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	request := r.request(Upgrade, r.release("two"))
 	plan, err := PlanLifecycle(context.Background(), request)
 	if err != nil {
@@ -461,14 +463,14 @@ func TestAnAnswerFromAnotherReleaseIsNoAnswer(t *testing.T) {
 func TestARetryAfterACutShortSwitchGoesBackToTheReleaseThatAnswered(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
+	one := daemon.CurrentRelease(r.data)
 	broken := r.release("broken")
 	r.cutAfter(r.request(Upgrade, broken), "make release")
 	r.pointCoreElsewhere()
 	if _, out, err := r.run(r.request(Upgrade, broken)); outcomeOf(err) != outcomeRolledBack {
 		t.Fatalf("the retry: %v\n%s", err, out)
 	}
-	if currentRelease(r.data) != one {
-		t.Errorf("release %s is current, want %s", currentRelease(r.data), one)
+	if daemon.CurrentRelease(r.data) != one {
+		t.Errorf("release %s is current, want %s", daemon.CurrentRelease(r.data), one)
 	}
 }

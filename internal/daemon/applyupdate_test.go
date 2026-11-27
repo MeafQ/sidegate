@@ -12,9 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"sidegate/internal/domain"
 )
+
+// The job's tests run a stand-in candidate, whose upgrade is a script: internal/install's tests run the
+// real one under the job's lock and outcome file, and its recovery and put-back.
 
 func TestAnUpdateLands(t *testing.T) {
 	r := newUpdateRig(t)
@@ -24,8 +25,8 @@ func TestAnUpdateLands(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	r.systemd.says(unitGone)
-	if now := currentRelease(r.data); now == r.releaseOf("one") || !strings.HasSuffix(r.runningDaemon(), filepath.Join("releases", now, bundleDaemon)) {
-		t.Errorf("current names %s, and %s runs", now, r.runningDaemon())
+	if now := CurrentRelease(r.data); now != "v0.0.2" {
+		t.Errorf("current names %s", now)
 	}
 	if last := r.wantLast(UpdateLanded, ""); last.Attempt != id || last.Version != "v0.0.2" || last.Message != nil {
 		t.Errorf("last %+v", last)
@@ -33,8 +34,8 @@ func TestAnUpdateLands(t *testing.T) {
 	if _, err := os.Stat(attemptStaged(r.data, id)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("what it staged stayed: %v", err)
 	}
-	if !r.lockIsFree() || !r.journalGone() {
-		t.Error("its lock or journal stayed")
+	if !r.lockIsFree() {
+		t.Error("its lock stayed")
 	}
 	// The same job again, as a unit started twice would be, applies nothing.
 	before := r.tree()
@@ -43,20 +44,11 @@ func TestAnUpdateLands(t *testing.T) {
 	}
 }
 
+// A release whose core differs restarts the core, and the job runs only the update the owner confirmed so.
 func TestAnUpdateWithANewCoreLandsAsConfirmed(t *testing.T) {
 	r := newUpdateRig(t)
-	r.runCore()
-	old := r.coreBytes
-	r.coreBytes = []byte("core two")
-	r.pinCore()
-	r.m = r.server.publish(t, "v0.0.2", r.installRig.candidate("v0.0.2", r.server.address(), ":"), pinnedCore)
-	newPin := pinnedCore
-	if err := os.WriteFile(filepath.Join(r.root, "core-bytes"), r.coreBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.coreBytes = old
-	r.pinCore()
-	one := currentRelease(r.data)
+	r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), ":"), strings.Repeat("d", 64))
+	one := CurrentRelease(r.data)
 	r.mustCheck(false)
 	if offer := r.mustView().Offer; offer == nil || !offer.RestartsCore {
 		t.Fatalf("offered %+v", offer)
@@ -76,12 +68,9 @@ func TestAnUpdateWithANewCoreLandsAsConfirmed(t *testing.T) {
 	}
 	r.systemd.says(unitGone)
 	r.wantLast(UpdateLanded, "")
-	if exe := r.coreExe(); filepath.Base(filepath.Dir(exe)) != newPin {
-		t.Errorf("the core runs %s", exe)
-	}
 }
 
-// Every refusal up to the candidate's own upgrade leaves the gateway, its daemon and its core as they were.
+// Every refusal up to the candidate's own upgrade leaves the gateway as it was.
 func TestEachRefusalOfTheJob(t *testing.T) {
 	manifestSays := func(change func(*manifest)) func(*updateRig) {
 		return func(r *updateRig) {
@@ -94,7 +83,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 		return func(r *updateRig) { r.server.answer("/download/v0.0.2/"+r.m.Bundle, f) }
 	}
 	candidateIs := func(entries func(r *updateRig) string) func(*updateRig) {
-		return func(r *updateRig) { r.m = r.server.publish(r.t, "v0.0.2", entries(r), pinnedCore) }
+		return func(r *updateRig) { r.m = r.server.publish(r.t, "v0.0.2", entries(r), installedCore) }
 	}
 	shared := newUpdateRig(t)
 	for name, c := range map[string]struct {
@@ -104,14 +93,17 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 		"the latest release moved on": {ReasonOfferChanged, manifestSays(func(m *manifest) { m.Version, m.Bundle = "v0.0.3", bundleName("v0.0.3") })},
 		"no manifest":                 {ReasonDownloadFailed, func(r *updateRig) { r.server.answer("/latest/download/"+manifestName, http.NotFound) }},
 		"a manifest that isn't one":   {ReasonDownloadFailed, manifestSays(func(m *manifest) { m.SHA256 = "x" })},
-		"a core restart nobody saw":   {ReasonPlanChanged, manifestSays(func(m *manifest) { m.Core = strings.Repeat("c", 64) })},
+		"a core restart nobody saw":   {ReasonPlanChanged, manifestSays(func(m *manifest) { m.Core = strings.Repeat("d", 64) })},
+		"a core nobody can judge": {ReasonPlanChanged, func(r *updateRig) {
+			r.u.installer = fakeInstaller{core: installedCore, err: errors.New("the journal can't be read")}
+		}},
 		"no room": {ReasonNoRoom, func(r *updateRig) {
 			r.u.free = func(string) (uint64, error) { return 3*uint64(r.m.Size) + 64<<20 - 1, nil }
 		}},
 		"room that can't be read": {ReasonNoRoom, func(r *updateRig) { r.u.free = func(string) (uint64, error) { return 1 << 40, errors.New("statfs") } }},
 		"no bundle":               {ReasonDownloadFailed, bundleIs(http.NotFound)},
 		"a bundle redirected to http": {ReasonDownloadFailed, func(r *updateRig) {
-			body, _ := os.ReadFile(r.installRig.candidate("v0.0.2", r.server.address(), ":"))
+			body, _ := os.ReadFile(r.candidate("v0.0.2", r.server.address(), ":"))
 			r.server.redirect("/download/v0.0.2/"+r.m.Bundle, plainly(r.t, body))
 		}},
 		"a bundle cut short": {ReasonDownloadFailed, bundleIs(func(w http.ResponseWriter, _ *http.Request) {
@@ -123,22 +115,21 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 			bundleIs(func(w http.ResponseWriter, _ *http.Request) { w.Write(make([]byte, r.m.Size)) })(r)
 		}},
 		"a bundle that never ends":      {ReasonChecksum, bundleIs(func(w http.ResponseWriter, _ *http.Request) { io.Copy(w, zeroes{}) })},
-		"a tag that isn't the bundle's": {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.installRig.candidate("v0.0.3", r.server.address(), ":") })},
+		"a tag that isn't the bundle's": {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.candidate("v0.0.3", r.server.address(), ":") })},
 		"another releases address": {ReasonWrongRelease, candidateIs(func(r *updateRig) string {
-			return r.installRig.candidate("v0.0.2", "https://elsewhere.test/releases", ":")
+			return r.candidate("v0.0.2", "https://elsewhere.test/releases", ":")
 		})},
-		"no releases address":          {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.installRig.candidate("v0.0.2", "", ":") })},
-		"a sidegated that doesn't run": {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.release("not a program") })},
+		"no releases address":          {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.candidate("v0.0.2", "", ":") })},
+		"a sidegated that doesn't run": {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.bundle("not a program", []byte("not a program")) })},
 		"a bundle that isn't one": {ReasonWrongRelease, candidateIs(func(r *updateRig) string {
 			path := filepath.Join(r.root, "junk")
 			os.WriteFile(path, []byte("junk"), 0o600)
 			return path
 		})},
-		"a bundle with no sidegated": {ReasonWrongRelease, candidateIs(func(r *updateRig) string { return r.bundle("coreonly", map[string][]byte{bundleCore: r.coreBytes}) })},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := shared.again(t)
-			one := currentRelease(r.data)
+			one := CurrentRelease(r.data)
 			r.mustCheck(false)
 			c.arrange(r)
 			if err := r.applied(); err == nil {
@@ -164,7 +155,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 
 	t.Run("not newer", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := currentRelease(r.data)
+		one := CurrentRelease(r.data)
 		r.u.build.Version = "v0.0.2"
 		if err := r.applied(); err == nil {
 			t.Error("the job passed")
@@ -172,14 +163,11 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 		r.wantLast(UpdateFailed, ReasonNotNewer)
 		r.wantUntouched(one)
 	})
-	// The candidate's bundle is right, and its own upgrade refuses it, as one whose core isn't its pin.
+	// The candidate's bundle is right, and its own upgrade refuses it.
 	t.Run("refused by the upgrade", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := currentRelease(r.data)
-		good := r.coreBytes
-		r.coreBytes = []byte("not pinned")
-		r.server.publish(t, "v0.0.2", r.installRig.candidate("v0.0.2", r.server.address(), ":"), pinnedCore)
-		r.coreBytes = good
+		one := CurrentRelease(r.data)
+		r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), `printf '{"outcome":"refused","message":"not pinned"}\n' >"$outcome"; exit 1`), installedCore)
 		if err := r.applied(); err == nil {
 			t.Error("the job passed")
 		}
@@ -225,7 +213,7 @@ func TestADownloadReadsAtMostItsSize(t *testing.T) {
 // command changed decides. An uninstall leaves it nothing to do, and an upgrade over SSH makes it moved.
 func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 	start := func(r *updateRig) (release func(), ended chan error) {
-		lock, err := holdLifecycle(r.lockPath(), 0)
+		lock, err := HoldLifecycle(r.lockPath(), 0)
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -237,7 +225,7 @@ func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 		if !sameTree(before, r.tree()) {
 			r.t.Error("the job changed a file before it held the lock")
 		}
-		return func() { dropLifecycle(lock, r.lockPath()) }, ended
+		return func() { DropLifecycle(lock, r.lockPath()) }, ended
 	}
 	t.Run("uninstalled", func(t *testing.T) {
 		r := newUpdateRig(t)
@@ -261,22 +249,24 @@ func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 		r := newUpdateRig(t)
 		r.launched()
 		release, ended := start(r)
-		other, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("by hand")))
-		if err != nil {
+		// The upgrade by hand makes another release current under the lock.
+		if err := os.MkdirAll(ReleaseDir(r.data, "by-hand"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := applyLifecycle(context.Background(), other, io.Discard); err != nil {
+		if err := os.Remove(filepath.Join(r.data, "current")); err != nil {
 			t.Fatal(err)
 		}
-		hand := currentRelease(r.data)
-		r.clearCalls()
+		if err := os.Symlink(filepath.Join("releases", "by-hand"), filepath.Join(r.data, "current")); err != nil {
+			t.Fatal(err)
+		}
+		os.RemoveAll(ReleaseDir(r.data, "one"))
 		release()
 		if err := <-ended; err == nil {
 			t.Error("the job ran")
 		}
 		r.systemd.says(unitGone)
 		r.wantLast(UpdateFailed, ReasonMoved)
-		r.wantUntouched(hand)
+		r.wantUntouched("by-hand")
 		if n := r.server.asked(manifestName); n != 0 {
 			t.Errorf("it asked %d times for a release it can't install", n)
 		}
@@ -306,10 +296,8 @@ func TestTheJobHoldsTheLockWhileItDownloads(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- r.u.apply(context.Background(), id, io.Discard) }()
 	<-asked
-	for _, request := range []LifecycleRequest{r.request(Upgrade, r.release("by hand")), r.request(Uninstall, ""), r.request(Install, r.release("one"))} {
-		if err := RunLifecycle(context.Background(), request); outcomeOf(err) != outcomeBusy {
-			t.Errorf("%s during the download: %v", request.Action, err)
-		}
+	if _, err := HoldLifecycle(r.lockPath(), 0); !errors.Is(err, ErrLifecycleBusy) {
+		t.Errorf("a lifecycle command during the download: %v", err)
 	}
 	close(answer)
 	<-ended
@@ -320,7 +308,7 @@ func TestTheJobHoldsTheLockWhileItDownloads(t *testing.T) {
 func TestAStoppedJob(t *testing.T) {
 	t.Run("in the download", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := currentRelease(r.data)
+		one := CurrentRelease(r.data)
 		ctx, stop := context.WithCancel(context.Background())
 		r.server.answer("/download/v0.0.2/"+r.m.Bundle, func(w http.ResponseWriter, r *http.Request) {
 			stop()
@@ -335,15 +323,15 @@ func TestAStoppedJob(t *testing.T) {
 	})
 	t.Run("in the upgrade", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := currentRelease(r.data)
-		r.runCore()
-		// The core never stays up, so the switch waits for it, past its boundary.
-		os.WriteFile(filepath.Join(r.root, "core-flaps"), nil, 0o600)
-		r.storeSlot(domain.DirectExit(), domain.Direct())
+		one := CurrentRelease(r.data)
+		// Past its boundary the upgrade puts the old release back on a SIGTERM, and says so.
+		r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), `trap 'ln -sfn releases/one "$data/current"; printf '"'"'{"outcome":"rolledBack","message":"stopped"}\n'"'"' >"$outcome"; exit 1' TERM
+    ln -sfn releases/v0.0.2 "$data/current"
+    while :; do sleep 0.01; done`), installedCore)
 		ctx, stop := context.WithCancel(context.Background())
 		defer stop()
 		go func() {
-			for currentRelease(r.data) == one {
+			for CurrentRelease(r.data) == one {
 				time.Sleep(time.Millisecond)
 			}
 			stop()
@@ -353,24 +341,23 @@ func TestAStoppedJob(t *testing.T) {
 			t.Error("the job passed")
 		}
 		r.systemd.says(unitGone)
-		if end := r.mustView().Last; end == nil || (end.Outcome != UpdateRolledBack && end.Outcome != UpdatePutBackFailed) {
+		if end := r.mustView().Last; end == nil || end.Outcome != UpdateRolledBack {
 			t.Fatalf("it ended %+v\n%s", end, out.String())
 		}
-		if now := currentRelease(r.data); now != one {
+		if now := CurrentRelease(r.data); now != one {
 			t.Errorf("current names %s", now)
 		}
 	})
 }
 
 // An upgrade that dies before it says how it ended: with no journal it changed nothing, and the attempt is
-// stopped. With one, the attempt says nothing yet, the stop-post restarts the daemon, and the recovery and
-// the put-back daemon say how it ended.
+// stopped. With one, the attempt says nothing yet: it was cut short in its switch, which the stop-post and
+// the recovery put back, as internal/install's tests take it.
 func TestAnUpgradeThatDiesWithoutAWord(t *testing.T) {
-	quickSettle(t)
 	t.Run("before its journal", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := currentRelease(r.data)
-		r.m = r.server.publish(t, "v0.0.2", r.installRig.candidate("v0.0.2", r.server.address(), "kill -9 $$"), pinnedCore)
+		one := CurrentRelease(r.data)
+		r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), "kill -9 $$"), installedCore)
 		if err := r.applied(); err == nil {
 			t.Error("the job passed")
 		}
@@ -381,181 +368,12 @@ func TestAnUpgradeThatDiesWithoutAWord(t *testing.T) {
 	})
 	t.Run("in its switch", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := currentRelease(r.data)
-		id := r.launched()
-		a, _ := readAttempt(r.data)
-		a.Started = true
-		writeJSON(attemptFile(r.data), a)
-		request := r.request(Upgrade, r.release("broken"))
-		request.Outcome = attemptOutcome(r.data, id)
-		r.cutAfter(request, "restart "+daemonUnitName)
-		r.systemd.says(unitGone)
+		r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), `mkdir "$data/rollback"; kill -9 $$`), installedCore)
+		if err := r.applied(); err == nil || !strings.Contains(err.Error(), "ended in its switch") {
+			t.Errorf("the job: %v", err)
+		}
 		r.wantLast(UpdateFailed, ReasonInterrupted)
-		if err := settleUpdate(context.Background(), r.data, r.lockPath(), io.Discard); err == nil {
-			t.Error("the stub systemctl runs no pre-start, so the switch is still owed")
-		}
-		if !strings.Contains(r.callLog(), "systemctl restart "+daemonUnitName) {
-			t.Errorf("the stop-post didn't restart the daemon:\n%s", r.callLog())
-		}
-		if _, err := r.recover(); err != nil {
-			t.Fatal(err)
-		}
-		r.clearCalls()
-		if err := settleUpdate(context.Background(), r.data, r.lockPath(), io.Discard); err != nil || r.callLog() != "" {
-			t.Errorf("a put-back release that only has to answer: %v %s", err, r.callLog())
-		}
-		if err := confirmPutBack(r.data, r.lockPath(), &one); err != nil {
-			t.Fatal(err)
-		}
-		r.wantLast(UpdateRolledBack, "")
 	})
-}
-
-// The put-back release's daemon says rolledBack whatever it met first: the stop-post holding the lock on its
-// next look at the record, or an outcome it couldn't write. One that stops meanwhile doesn't wait for either,
-// and one whose switch another command ended says nothing.
-func TestAPutBackIsSaidOnceNothingStandsInItsWay(t *testing.T) {
-	serve := func(t *testing.T, r *updateRig) {
-		h, _ := newPageDaemon(t)
-		app, _ := h.current()
-		app.bootstrap.DataDir, app.release, app.updates = r.data, r.u.release, r.u
-		serveOnSocket(t, app)
-	}
-	putBack := func(t *testing.T) (*updateRig, string) {
-		r := newUpdateRig(t)
-		id := r.launched()
-		a, _ := readAttempt(r.data)
-		a.Started = true
-		writeJSON(attemptFile(r.data), a)
-		request := r.request(Upgrade, r.release("broken"))
-		request.Outcome = attemptOutcome(r.data, id)
-		r.cutAfter(request, "restart "+daemonUnitName)
-		r.systemd.says(unitGone)
-		if _, err := r.recover(); err != nil {
-			t.Fatal(err)
-		}
-		return r, id
-	}
-	said := func(t *testing.T, r *updateRig) {
-		t.Helper()
-		for until := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if last := r.mustView().Last; last != nil && last.Outcome == UpdateRolledBack || time.Now().After(until) {
-				break
-			}
-		}
-		r.wantLast(UpdateRolledBack, "")
-	}
-	t.Run("the stop-post holds the lock", func(t *testing.T) {
-		r, _ := putBack(t)
-		lock := r.holdLock()
-		serve(t, r)
-		time.Sleep(200 * time.Millisecond)
-		r.wantLast(UpdateFailed, ReasonInterrupted)
-		dropLifecycle(lock, r.lockPath())
-		said(t, r)
-		for until := time.Now().Add(5 * time.Second); (!r.journalGone() || !r.lockIsFree()) && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
-		}
-		if !r.journalGone() || !r.lockIsFree() {
-			t.Error("its journal or its lock stayed")
-		}
-	})
-	t.Run("its outcome can't be written", func(t *testing.T) {
-		r, id := putBack(t)
-		// A directory takes no file's place.
-		blocked := filepath.Join(attemptOutcome(r.data, id), "held")
-		if err := os.MkdirAll(blocked, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		serve(t, r)
-		time.Sleep(200 * time.Millisecond)
-		if r.journalGone() {
-			t.Fatal("the journal went unsaid")
-		}
-		os.RemoveAll(filepath.Dir(blocked))
-		said(t, r)
-	})
-	t.Run("another command holds the lock and ends its switch", func(t *testing.T) {
-		r, _ := putBack(t)
-		lock := r.holdLock()
-		serve(t, r)
-		if err := removeJournal(r.data); err != nil {
-			t.Fatal(err)
-		}
-		dropLifecycle(lock, r.lockPath())
-		time.Sleep(confirmPause + 200*time.Millisecond)
-		if _, end := readAttempt(r.data); end != nil {
-			t.Errorf("the daemon said %+v over that command's switch", end)
-		}
-	})
-	t.Run("the daemon stops while the lock is held", func(t *testing.T) {
-		r, _ := putBack(t)
-		r.holdLock()
-		serve(t, r)
-	})
-}
-
-// The stop-post does nothing where no journal is left, and never restarts the daemon under another command
-// that holds the lock and owns its own switch.
-func TestTheStopPostLeavesAnotherCommandsSwitchAlone(t *testing.T) {
-	quickSettle(t)
-	r := newUpdateRig(t)
-	if err := settleUpdate(context.Background(), r.data, r.lockPath(), io.Discard); err != nil || r.callLog() != "" {
-		t.Errorf("with no journal: %v %s", err, r.callLog())
-	}
-	r.cutAfter(r.request(Upgrade, r.release("two")), "restart "+daemonUnitName)
-	r.clearCalls()
-	lock := r.holdLock()
-	ended := make(chan error, 1)
-	go func() { ended <- settleUpdate(context.Background(), r.data, r.lockPath(), io.Discard) }()
-	time.Sleep(250 * time.Millisecond)
-	if strings.Contains(r.callLog(), "restart") {
-		t.Errorf("it restarted the daemon under the lock:\n%s", r.callLog())
-	}
-	// That command ends its switch.
-	if err := removeJournal(r.data); err != nil {
-		t.Fatal(err)
-	}
-	dropLifecycle(lock, r.lockPath())
-	if err := <-ended; err != nil || strings.Contains(r.callLog(), "restart") {
-		t.Errorf("after it: %v %s", err, r.callLog())
-	}
-
-	// One that ended without finishing it leaves it to the stop-post.
-	r.cutAfter(r.request(Upgrade, r.release("three")), "restart "+daemonUnitName)
-	r.clearCalls()
-	lock = r.holdLock()
-	time.AfterFunc(200*time.Millisecond, func() { dropLifecycle(lock, r.lockPath()) })
-	settleUpdate(context.Background(), r.data, r.lockPath(), io.Discard)
-	if !strings.Contains(r.callLog(), "systemctl restart "+daemonUnitName) {
-		t.Errorf("a switch another command left wasn't taken up:\n%s", r.callLog())
-	}
-}
-
-func quickSettle(t *testing.T) {
-	old := settlePause
-	settlePause = 10 * time.Millisecond
-	t.Cleanup(func() { settlePause = old })
-}
-
-// A switch whose outcome file's directory is gone, as a later attempt or a reboot removes one, still ends.
-func TestASwitchWhoseOutcomeHasNoPlaceLeftEnds(t *testing.T) {
-	r := newUpdateRig(t)
-	one := currentRelease(r.data)
-	gone := filepath.Join(r.root, "gone")
-	os.Mkdir(gone, 0o700)
-	request := r.request(Upgrade, r.release("broken"))
-	request.Outcome = filepath.Join(gone, "outcome.json")
-	r.cutAfter(request, "restart "+daemonUnitName)
-	os.RemoveAll(gone)
-	if _, err := r.recover(); err != nil {
-		t.Fatal(err)
-	}
-	if err := confirmPutBack(r.data, r.lockPath(), &one); err != nil {
-		t.Fatal(err)
-	}
-	if !r.journalGone() {
-		t.Error("the journal stayed")
-	}
 }
 
 // update over SSH: the plan changes nothing, --yes follows the job to its end, and only a landing is success.
@@ -623,42 +441,6 @@ func TestUpdateOverSSH(t *testing.T) {
 	bad.server.answer("/download/v0.0.2/"+bad.m.Bundle, http.NotFound)
 	if out, err := follow(bad); err == nil || !strings.Contains(err.Error(), "downloadFailed") {
 		t.Errorf("followed to its failure: %v %s", err, out)
-	}
-}
-
-// An install over another release names the versions and the command that works.
-func TestAnInstallOverAnotherReleaseSaysHowToMove(t *testing.T) {
-	const address = "https://example.test/OWNER/sidegate/releases"
-	for name, c := range map[string]struct {
-		installed, this string
-		own             bool
-		says            string
-	}{
-		"newer":                      {"v0.0.1\n" + address, "v0.0.2", true, "sidegate v0.0.1 is installed, and this is v0.0.2. Update it: %s update --yes"},
-		"older":                      {"v0.0.2\n" + address, "v0.0.1", true, "sidegate v0.0.2 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"},
-		"over a checkout":            {"dev-1234", "v0.0.1", true, "sidegate dev-1234 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"},
-		"not the bundle's own":       {"v0.0.1\n" + address, "v0.0.2", false, "sidegate v0.0.1 is installed, and this is release "},
-		"a daemon that says nothing": {"", "v0.0.2", true, "sidegate release "},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newInstallRig(t)
-			script := "#!/bin/sh\n[ -z '" + c.installed + "' ] || echo '" + c.installed + "'\n"
-			r.mustRun(r.request(Install, r.bundle("installed", map[string][]byte{bundleDaemon: []byte(script), bundleCore: r.coreBytes})))
-			request := r.request(Install, r.release("next"))
-			request.Build = Build{Version: c.this, Releases: address}
-			if c.own {
-				request.recoveryBinary = filepath.Join(r.root, "own")
-				os.WriteFile(request.recoveryBinary, []byte("next"), 0o755)
-			}
-			before := r.tree()
-			err := RunLifecycle(context.Background(), request)
-			if want := strings.ReplaceAll(c.says, "%s", filepath.Join(r.data, "current", bundleDaemon)); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("it says %v, want %s", err, want)
-			}
-			if !sameTree(before, r.tree()) {
-				t.Error("it changed a file")
-			}
-		})
 	}
 }
 
@@ -732,7 +514,7 @@ func TestTheUpdateRoutes(t *testing.T) {
 	}
 	r.systemd.showErr = nil
 
-	app.SetBuild(Build{Version: "dev-1234"})
+	app.SetBuild(Build{Version: "dev-1234"}, nil)
 	if view := body(read(t, server.URL, "api/update")); view != (UpdateView{Version: "dev-1234"}) {
 		t.Errorf("a development build says %+v", view)
 	}

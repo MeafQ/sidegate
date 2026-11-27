@@ -783,7 +783,7 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", version)) || !strings.Contains(err.Error(), "delete the file") {
 			t.Fatalf("version %d opened with %v, want a refusal that says to delete the file", version, err)
 		}
-		db, err := openState(statePath(dir), "")
+		db, err := openState(StatePath(dir), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -800,7 +800,7 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 func TestAnExistingStoreGainsTheAppliedIndex(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := openState(statePath(dir), "")
+	db, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}

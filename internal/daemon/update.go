@@ -43,7 +43,7 @@ const (
 	updateUnit     = "sidegate-update.service"
 	updateRunLimit = 20 * time.Minute
 	// How long systemd lets a stopped job end: its upgrade may have all of its rollback to run.
-	updateStopLimit = rollbackLimit + 3*time.Minute
+	updateStopLimit = RollbackLimit + 3*time.Minute
 	jobLockWait     = 5 * time.Minute
 	collectWait     = 3 * time.Second
 )
@@ -113,7 +113,7 @@ func writeJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, append(data, '\n'), 0o600)
+	return WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 // An attempt's id names its directory, so one that isn't an id of ours is no attempt.
@@ -229,7 +229,7 @@ func readUpdateFiles(dataDir string) updateFiles {
 	if a, _ := f.attempt(); a != nil {
 		f.endText = text(attemptOutcome(dataDir, a.Attempt))
 	}
-	_, err := os.Stat(journalDir(dataDir))
+	_, err := os.Stat(JournalDir(dataDir))
 	f.journal = err == nil
 	return f
 }
@@ -265,31 +265,32 @@ func (c checkRecord) due(now time.Time) bool {
 
 // updater is the check, the press and the job's state, for the daemon and for update over SSH.
 type updater struct {
-	dataDir  string
-	build    Build
-	release  *string // The release this process runs from.
-	source   releaseSource
-	lockPath string
-	proc     string
-	run      func(ctx context.Context, name string, args ...string) (string, error)
-	free     func(path string) (uint64, error)
-	now      func() time.Time
-	lockWait time.Duration // How long a launch waits for another command's lock.
+	dataDir   string
+	build     Build
+	release   *string // The release this process runs from.
+	installer Installer
+	source    releaseSource
+	lockPath  string
+	proc      string
+	run       func(ctx context.Context, name string, args ...string) (string, error)
+	free      func(path string) (uint64, error)
+	now       func() time.Time
+	lockWait  time.Duration // How long a launch waits for another command's lock.
 
 	mu       sync.Mutex
 	fetching chan struct{} // Closed when the check that runs ends. Nil when none does.
 	pressing sync.Mutex
 }
 
-func newUpdater(dataDir string, build Build, release *string) *updater {
-	return &updater{dataDir: dataDir, build: build, release: release, source: newReleaseSource(build.Releases, nil),
-		lockPath: lifecycleLockPath, proc: "/proc", run: runTool, free: freeSpace, now: time.Now, lockWait: 5 * time.Second}
+func newUpdater(dataDir string, build Build, release *string, installer Installer) *updater {
+	return &updater{dataDir: dataDir, build: build, release: release, installer: installer, source: newReleaseSource(build.Releases, nil),
+		lockPath: LifecycleLockPath, proc: "/proc", run: RunTool, free: freeSpace, now: time.Now, lockWait: 5 * time.Second}
 }
 
-// updates says this build takes updates: it is a release, and runs from releases/.
+// updates says this build takes updates: it is a release, runs from releases/, and has its installer.
 func (u *updater) updates() bool {
 	_, ok := u.build.release()
-	return ok && u.release != nil
+	return ok && u.release != nil && u.installer != nil
 }
 
 // freeSpace is what a process may still write to path's filesystem.
@@ -402,13 +403,10 @@ func (u *updater) offerOf(ctx context.Context, version, core string) *UpdateOffe
 
 // restartsCore is the upgrade's own answer for a release with this core.
 func (u *updater) restartsCore(ctx context.Context, core string) (bool, error) {
-	state, err := readInstallation(u.dataDir)
-	if err != nil {
-		return false, err
-	}
-	base, err := readSwitchBase(ctx, u.dataDir, u.proc, state)
-	return base.restartsCore(core), err
+	return u.installer.RestartsCore(ctx, u.dataDir, u.proc, core)
 }
+
+var saysCore = map[bool]string{true: "restarts the core", false: "keeps the core running"}
 
 // view is what api/update answers. Its error is systemd's: nothing says whether an update runs.
 func (u *updater) view(ctx context.Context) (UpdateView, error) {
@@ -500,8 +498,8 @@ var errUpdateRunning = errors.New("an update is running")
 // never starts loses it, and holds the lifecycle lock over both, so nothing comes between them: the job
 // waits for that lock. It answers with the attempt's id. A job that didn't start is an attempt that says so.
 func (u *updater) launch(ctx context.Context, version string, restartsCore bool) (string, error) {
-	lock, err := waitLifecycle(ctx, u.lockPath, u.lockWait)
-	if outcomeOf(err) == outcomeBusy {
+	lock, err := WaitLifecycle(ctx, u.lockPath, u.lockWait)
+	if errors.Is(err, ErrLifecycleBusy) {
 		if job, jerr := u.job(ctx); jerr == nil && job == jobRunning {
 			return "", errUpdateRunning
 		}
@@ -509,7 +507,7 @@ func (u *updater) launch(ctx context.Context, version string, restartsCore bool)
 	if err != nil {
 		return "", err
 	}
-	defer dropLifecycle(lock, u.lockPath)
+	defer DropLifecycle(lock, u.lockPath)
 	job, err := u.job(ctx)
 	for until := time.Now().Add(collectWait); err == nil && job == jobEnded && time.Now().Before(until); job, err = u.job(ctx) {
 		time.Sleep(100 * time.Millisecond)
@@ -532,7 +530,7 @@ func (u *updater) launch(ctx context.Context, version string, restartsCore bool)
 		return "", err
 	}
 	dropAttempts(u.dataDir, a.Attempt)
-	binary := filepath.Join(releaseDir(u.dataDir, a.Expect), bundleDaemon)
+	binary := filepath.Join(ReleaseDir(u.dataDir, a.Expect), BinaryName)
 	if _, err := u.run(ctx, "systemd-run", jobLine(u.dataDir, binary, a.Attempt)...); err != nil {
 		if job, jerr := u.job(context.WithoutCancel(ctx)); jerr != nil || job == jobRunning {
 			return a.Attempt, jerr
@@ -570,39 +568,6 @@ func jobLine(dataDir, binary, attempt string) []string {
 		"--", binary, "apply-update", "--data-dir", arg(dataDir), "--attempt", attempt}
 }
 
-// waitLifecycle takes the lifecycle lock, and waits as long as limit for another command to let it go. A
-// limit of 0 waits until ctx ends.
-func waitLifecycle(ctx context.Context, path string, limit time.Duration) (*os.File, error) {
-	until := time.Now().Add(limit)
-	for {
-		lock, err := holdLifecycle(path, 0)
-		if outcomeOf(err) != outcomeBusy || limit > 0 && !time.Now().Before(until) {
-			return lock, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-}
-
-// lifecycleHeld says whether a command holds the lifecycle lock. Its file is there only while one does, or
-// after one was killed, and only then is the lock itself tried, so a look gets in no command's way.
-func lifecycleHeld(path string) (bool, error) {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	lock, err := holdLifecycle(path, 0)
-	if outcomeOf(err) == outcomeBusy {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return false, dropLifecycle(lock, path)
-}
-
 // press starts the update the owner confirmed, as the last check offers it. One that runs already is the
 // answer, so two presses are one update.
 func (u *updater) press(ctx context.Context, version string, restartsCore bool) (*UpdateView, *Answer) {
@@ -627,7 +592,7 @@ func (u *updater) press(ctx context.Context, version string, restartsCore bool) 
 	// A press the owner left still starts whole, or not at all.
 	_, err = u.launch(context.WithoutCancel(ctx), version, restartsCore)
 	switch {
-	case outcomeOf(err) == outcomeBusy:
+	case errors.Is(err, ErrLifecycleBusy):
 		return nil, webRefusal(http.StatusConflict, string(KindCapacity), RefusedLifecycle, "Another install, upgrade or uninstall is running.")
 	case err != nil && !errors.Is(err, errUpdateRunning):
 		log.Printf("update to %s: %v", version, err)

@@ -1,4 +1,4 @@
-package daemon
+package install
 
 import (
 	"context"
@@ -8,28 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"sidegate/internal/domain"
+	"sidegate/internal/daemon"
 	gateway "sidegate/internal/runtime"
 )
 
-// dropSlot is the owner deleting the slot storeSlot made, and the daemon then stopping the core, which has
+// dropSlot is the owner deleting what needCore stands for, and the daemon then stopping the core, which has
 // nothing left to run.
 func (r *installRig) dropSlot() {
 	r.t.Helper()
-	ctx := context.Background()
-	st, q, err := openStore(ctx, r.data)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	defer st.close()
-	defer q.close()
-	if err := st.commit(ctx, transaction{DeletedSlots: []domain.SlotID{"eu"}}); err != nil {
-		r.t.Fatal(err)
-	}
+	os.Remove(filepath.Join(r.root, "core-needed"))
 	r.coreDies()
-	if needed, err := coreNeeded(ctx, r.data); needed || err != nil {
-		r.t.Fatalf("the core is still needed: %v, %v, so this proves nothing", needed, err)
-	}
 }
 
 // cutBeforeTheSwitch runs all of the steps before the boundary.
@@ -70,7 +58,7 @@ func TestARetryOverASwitchThatNeverBeganDecidesAfresh(t *testing.T) {
 			t.Run(name+", then "+retry, func(t *testing.T) {
 				r := newInstallRig(t)
 				r.mustRun(r.request(Install, r.release("one")))
-				r.storeSlot(domain.DirectExit(), domain.Direct())
+				r.needCore()
 				r.runCore()
 				cut(r)
 				if record, err := readRecord(r.data); err != nil || !record.CoreRequired {
@@ -80,8 +68,8 @@ func TestARetryOverASwitchThatNeverBeganDecidesAfresh(t *testing.T) {
 				request := r.request(Upgrade, r.release(retry))
 				request.Outcome = r.outcomeFile()
 				_, out, err := r.run(request)
-				if err != nil || currentRelease(r.data) != r.releaseOf(retry) {
-					t.Errorf("the retry: release %s is current: %v\n%s", currentRelease(r.data), err, out)
+				if err != nil || daemon.CurrentRelease(r.data) != r.releaseOf(retry) {
+					t.Errorf("the retry: release %s is current: %v\n%s", daemon.CurrentRelease(r.data), err, out)
 				}
 				if ended := r.readOutcome(); ended.Outcome != outcomeLanded || !r.journalGone() {
 					t.Errorf("the retry says %+v, its journal gone %v", ended, r.journalGone())
@@ -98,7 +86,7 @@ func TestARetryOverASwitchThatNeverBeganRecordsAfresh(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := currentRelease(r.data)
+			one := daemon.CurrentRelease(r.data)
 			r.cutBeforeTheSwitch(r.request(Upgrade, r.release(first)))
 			// The owner changes one unit and links the other before the retry.
 			owners := filepath.Join(r.root, "owners-core.service")
@@ -108,7 +96,7 @@ func TestARetryOverASwitchThatNeverBeganRecordsAfresh(t *testing.T) {
 			os.WriteFile(owners, []byte("the owner's own core unit"), 0o644)
 			os.Remove(coreUnit)
 			os.Symlink(owners, coreUnit)
-			r.storeSlot(domain.BlockExit(), domain.Blocked())
+			r.needCore()
 			r.runCore()
 
 			plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("broken")))
@@ -118,8 +106,8 @@ func TestARetryOverASwitchThatNeverBeganRecordsAfresh(t *testing.T) {
 			var record rollbackRecord
 			during(t, plan, "record release", func() { record, err = readRecord(r.data) })
 			var out strings.Builder
-			if err := applyLifecycle(context.Background(), plan, &out); outcomeOf(err) != outcomeRolledBack || currentRelease(r.data) != one {
-				t.Errorf("a retry whose daemon doesn't answer: release %s is current: %v\n%s", currentRelease(r.data), err, out.String())
+			if err := applyLifecycle(context.Background(), plan, &out); outcomeOf(err) != outcomeRolledBack || daemon.CurrentRelease(r.data) != one {
+				t.Errorf("a retry whose daemon doesn't answer: release %s is current: %v\n%s", daemon.CurrentRelease(r.data), err, out.String())
 			}
 			if err != nil || !slices.Equal(record.Selected, []string{r.releaseOf("broken")}) || !record.CoreRequired {
 				t.Errorf("the retry's record holds %+v: %v", record, err)
@@ -169,8 +157,8 @@ func TestARetryRefusedOverASwitchThatNeverBeganLeavesIt(t *testing.T) {
 func TestRecoverOverASwitchThatNeverBeganOnlySaysSo(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := currentRelease(r.data)
-	r.storeSlot(domain.DirectExit(), domain.Direct())
+	one := daemon.CurrentRelease(r.data)
+	r.needCore()
 	r.runCore()
 	request := r.request(Upgrade, r.release("one"))
 	request.Outcome = r.outcomeFile()
@@ -180,8 +168,8 @@ func TestRecoverOverASwitchThatNeverBeganOnlySaysSo(t *testing.T) {
 	if out, err := r.recover(); err != nil {
 		t.Errorf("recover: %v\n%s", err, out)
 	}
-	if ended := r.readOutcome(); ended.Outcome != outcomeRefused || currentRelease(r.data) != one || !r.journalGone() {
-		t.Errorf("recover said %+v, with release %s current and the journal gone %v", ended, currentRelease(r.data), r.journalGone())
+	if ended := r.readOutcome(); ended.Outcome != outcomeRefused || daemon.CurrentRelease(r.data) != one || !r.journalGone() {
+		t.Errorf("recover said %+v, with release %s current and the journal gone %v", ended, daemon.CurrentRelease(r.data), r.journalGone())
 	}
 	if log := r.callLog(); strings.Contains(log, "systemctl") {
 		t.Errorf("recover touched systemd:\n%s", log)
@@ -207,13 +195,13 @@ func TestAnInstallOverASwitchThatNeverBeganJournalsItsOwn(t *testing.T) {
 			r := newInstallRig(t)
 			was := arrange(r)
 			r.cutAfter(r.request(Install, r.release("broken")), "make release")
-			if currentRelease(r.data) != r.releaseOf("broken") {
+			if daemon.CurrentRelease(r.data) != r.releaseOf("broken") {
 				t.Fatal("broken isn't current, so this proves nothing")
 			}
 			if out, err := r.recover(); err != nil {
 				t.Errorf("recover: %v\n%s", err, out)
 			}
-			if got := currentRelease(r.data); got != was {
+			if got := daemon.CurrentRelease(r.data); got != was {
 				t.Errorf("release %q is current, want %q back", got, was)
 			}
 		})
