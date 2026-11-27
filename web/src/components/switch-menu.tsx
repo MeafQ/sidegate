@@ -74,6 +74,8 @@ const PIN_TITLE = "Pin server (failover stays active)"
 const PIN_LABEL = "Pin server"
 const pinnedTitle = (left: string) => `Pinned · ends ${left} (failover stays active)`
 const pinFor = (server: string, seconds: HoldSeconds) => `Pin ${server} for ${holdWords(seconds)} (failover stays active)`
+/** What is left of a pin, as a timed switch's timer says it: "4h left". */
+const pinLeft = (ends: string) => `${ends.replace(/^in /, "")} left`
 
 /** How long the menu's next pin holds as it opens with no pin: the longest. */
 const DEFAULT_HOLD: HoldSeconds = 86400
@@ -169,10 +171,10 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
     </Button>
   ) : (
     <Button id={lineId} type="button" size={ends ? "default" : "icon"} variant="ghost" data-slot="switch-pin" aria-label={pinLabel} title={pinTitle} {...states} onKeyDown={keys}
-      className={cn("shrink-0", ends ? "max-sm:min-h-10 max-sm:min-w-10 tabular-nums" : "max-sm:size-10", pick ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
+      className={cn("shrink-0", ends ? "max-sm:min-h-10 max-sm:min-w-10 tabular-nums" : "max-sm:size-10", "hover:bg-accent hover:text-foreground dark:hover:bg-accent", pick ? "text-foreground" : "text-muted-foreground", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
       <PinMark pinned={pick !== null} spins={spins} />
       {/* What is left of the pin beside it, as a timed switch's timer says it; the label says it whole. */}
-      {ends && <span data-slot="pin-left" aria-hidden>{ends.shown.replace(/^in /, "")}</span>}
+      {ends && <span data-slot="pin-left" aria-hidden>{pinLeft(ends.shown)}</span>}
     </Button>
   )
   const tip = { lines: [moving ? { words: shows } : { name: LAST_KNOWN, words: shows }], opens: "hover" as const, held: { open: (lastKnown || moving) && card && !open, onOpenChange: setCard } }
@@ -261,7 +263,7 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
         return (
           <>
             <PinIcon aria-label="Pinned" className="text-foreground size-3.5 shrink-0 fill-current" />{name(server)}{dot}
-            <Quiet className="shrink-0 whitespace-nowrap tabular-nums" aria-label={`ends ${heard}`} title={pinnedTitle(shown)}>{shown.replace(/^in /, "")}</Quiet>
+            <Quiet className="shrink-0 whitespace-nowrap tabular-nums" aria-label={`ends ${heard}`} title={pinnedTitle(shown)}>{pinLeft(shown)}</Quiet>
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {reset && (
                 <Button type="button" size="sm" data-slot="switch-band-pin" className="shrink-0 tabular-nums" title={pinFor(label(server), hold)} disabled={clearing} onKeyDown={noRepeat} onClick={() => onPin(server)}>
@@ -297,8 +299,9 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
 }
 
 /** The line under the list that says how long a pin holds, and beside it that a press of a row pins it for that long, as the band's
- * Pin and Set to do. It opens on the pin's own length while one holds, and on 24h while none does. A length writes nothing alone. All servers
- * has no page of its own, so its footer ends in the way to every server. */
+ * Pin and Set to do. It opens on the pin's own length while one holds and on 24h while none does, and Return to auto leaves it on
+ * the length it had. A length writes nothing alone. All servers has no page of its own, so its footer ends in the way to every
+ * server. */
 function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: (hold: HoldSeconds) => void; all: boolean; onClose: () => void }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -337,13 +340,19 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
   pick: Preferred | null; clearing: boolean; result: ProbeResult | null; now: number; align?: "start" | "end"; factSide?: "left" | "right"; onPick: (server: LineageId, seconds: HoldSeconds) => void; onClear: (pick: Preferred) => void; onClose: () => void
 }) {
   const [search, setSearch] = useState("")
-  /* The length the reader chose in Pin for, and whether they have moved the highlight, both forgotten each time the menu opens. */
+  /* The length the reader chose in Pin for, and whether they have moved the highlight, both forgotten each time the menu opens. A
+   * pin dropped before its end while the menu is open, by Return to auto, leaves Pin for on its length, the one the reader saw. */
   const [chosen, setChosen] = useState<HoldSeconds | null>(null)
   const [moved, setMoved] = useState(false)
   const [wasOpen, setWasOpen] = useState(open)
+  const [wasPick, setWasPick] = useState(pick)
   if (wasOpen !== open) {
     setWasOpen(open)
     if (open) { setChosen(null); setMoved(false) }
+  }
+  if (wasPick?.endsAt !== pick?.endsAt) {
+    setWasPick(pick)
+    if (open && wasPick && !pick && chosen === null && Date.parse(wasPick.endsAt) > now) setChosen(pinHold(wasPick, now))
   }
   const bandRoot = useRef<HTMLDivElement>(null)
   /* How the last Return to auto was pressed: by touch the keys go to the band's Pin as it ends, so no keyboard rises over the list. */

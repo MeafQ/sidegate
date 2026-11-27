@@ -184,7 +184,7 @@ export function FilterHeader({ label, fields, icon: Icon }: { label: string; fie
   const on = anySet(fields)
   const Mark = Icon ?? (on ? ListFilterIcon : ChevronDownIcon)
   const button = (
-    <Button variant="ghost" size={Icon ? "icon" : "sm"} className={cn(Icon ? "w-9 gap-0.5 max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" size={Icon ? "icon" : "default"} className={cn(Icon ? "w-9 gap-0.5 max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && label}<Mark className={cn(!on && "text-muted-foreground")} />
       {Icon && <ChevronDownIcon aria-hidden className="size-2.5 opacity-60" />}
@@ -250,13 +250,15 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
             /* A refused chip takes the stock invalid ring, the whole chip, its × too. */
             const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
             return (
-              <ButtonGroup key={chip.id} className="max-w-full min-w-0" aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
+              /* On a phone the chip's Edit and its × stand 8px apart, each with its own frame, so a thumb on the chip's end never
+               * removes it. */
+              <ButtonGroup key={chip.id} className="max-w-full min-w-0 max-sm:gap-2" aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
                 <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-                  <Button variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
+                  <Button variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal max-sm:rounded-r-md!" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
                     <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
                   </Button>
                 </EditorPopover>
-                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 max-sm:rounded-l-md! max-sm:border-l!" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
               </ButtonGroup>
             )
           })}

@@ -54,6 +54,13 @@ function useKeptCarries(fresh: Map<ServerView["id"], Carry[]>): ReadonlyMap<Serv
 
 const NO_CARRIES: readonly Carry[] = []
 
+/** What makes a group of the filters, which stands as a button while it takes no press: a dashed frame and muted ink at full strength,
+ * not the half strength that fades a disabled button below a readable contrast, and its title, which says why, still under the
+ * pointer. Its span takes no box, so the button stays an item of the chip line. */
+function SavesNot({ children }: { children: ReactNode }) {
+  return <span className="contents [&>button:disabled]:text-muted-foreground [&>button:disabled]:pointer-events-auto [&>button:disabled]:cursor-not-allowed [&>button:disabled]:border-dashed [&>button:disabled]:opacity-100">{children}</span>
+}
+
 /** The filters that hide rows and are never saved: All servers'. */
 export type ViewKey = "name" | "status" | "country" | "source" | "protocol"
 
@@ -249,7 +256,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           </InputGroup>
         )}
         {unheaded.length > 0 && <SkippedMark entries={unheaded} withConfig fix={skipped?.fix} />}
-        {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
+        {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? <SavesNot>{filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}</SavesNot> : filters.end} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />

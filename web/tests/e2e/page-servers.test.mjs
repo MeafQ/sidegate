@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { acme, groupView, server } from "./fake-daemon.mjs"
+import { owners } from "./switch-harness.mjs"
 import {
   servePage, auroraWithDown, BASE, browser, card, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
   rowsOf, shownWords, showOthers, tableOf, toast, toneOf, until, weekButton, weekPlace,
@@ -1003,6 +1004,137 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       } finally {
         await close()
       }
+    }
+  })
+
+  test("17. from 640 px every filter button in the table's header row is 28px tall, Name, Source and Protocol as Status and Country", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await rowOf(page, "Paris").waitFor()
+      const heights = await page.locator("thead button").evaluateAll((buttons) => buttons.map((b) => [b.getAttribute("aria-label") ?? b.textContent, Math.round(b.getBoundingClientRect().height)]))
+      for (const column of ["Status", "Country", "Name", "Source", "Protocol"]) assert.ok(heights.some(([name]) => name === `Filter servers by ${column}`), `${column}'s header`)
+      assert.deepEqual(heights.filter(([, h]) => h !== 28), [], "one height")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. at 360 px a filter chip's Edit and × stand 8px apart, each in a frame of its own", async () => {
+    const { page, close } = await open("servers", { width: 360, height: 800 })
+    try {
+      await rowOf(page, "Paris").waitFor()
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /France/ }).click()
+      await page.keyboard.press("Escape")
+      const chip = page.getByRole("group", { name: "Country filter", exact: true })
+      const [edit, remove] = await chip.locator("button").evaluateAll((buttons) => buttons.map((b) => {
+        const r = b.getBoundingClientRect()
+        const c = getComputedStyle(b)
+        return { left: r.left, right: r.right, height: r.height, leftBorder: c.borderLeftWidth, rounded: [c.borderTopLeftRadius, c.borderTopRightRadius] }
+      }))
+      assert.ok(remove.left - edit.right >= 8, `${remove.left - edit.right}px between Edit and ×`)
+      assert.equal(remove.leftBorder, "1px", "× has its own left edge")
+      assert.ok([...edit.rounded, ...remove.rounded].every((r) => r !== "0px"), "every end rounded")
+      assert.ok(edit.height >= 40 && remove.height >= 40, "both 40px tall")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. at 360 px every control of the filter popover is 40px tall and the popover never scrolls sideways", async () => {
+    const { page, close } = await open("servers", { width: 360, height: 800 })
+    try {
+      await rowOf(page, "Paris").waitFor()
+      await page.getByRole("button", { name: "Filter", exact: true }).click()
+      const dialog = page.getByRole("dialog")
+      for (const tab of ["Status", "Country", "Name", "Source", "Protocol"]) {
+        await dialog.getByRole("radio", { name: tab, exact: true }).click()
+        await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+        /* A field is tapped anywhere in its frame. */
+        const short = await dialog.locator("button, [cmdk-item], input").evaluateAll((els) => els.map((e) => e.closest("[data-slot=input-group]") ?? e)
+          .filter((e) => e.offsetParent !== null && e.offsetHeight < 40 && !e.parentElement.closest("[cmdk-item]")).map((e) => `${e.textContent.trim() || e.getAttribute("aria-label")}: ${e.offsetHeight}px`))
+        assert.deepEqual(short, [], `${tab}: every tab, toggle, region and row 40px tall`)
+        assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${tab}: no sideways scroll`)
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, `${tab}: the page neither`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. In use wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
+    owners()
+    daemon.set({ slots: new Map(["eu", "home", "lab", "office", "kids"].map((id) => daemon.slot(id)).map((slot) => [slot.id, { ...slot, name: { eu: "Home", home: "Apple TV" }[slot.id] ?? slot.name }])) })
+    let wrapped = 0
+    for (const width of [900, 1024, 1100, 1280]) {
+      const { page, close } = await open("servers", { width })
+      try {
+        const cell = rowOf(page, "Amsterdam").locator("td[data-col=inUse]")
+        await cell.getByText(/Apple/).waitFor()
+        const [lines, apple] = await cell.evaluate((td) => {
+          const text = [...td.querySelectorAll("*")].flatMap((el) => [...el.childNodes]).find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.includes("Apple"))
+          const all = document.createRange()
+          all.selectNodeContents(text)
+          const at = text.textContent.indexOf("Apple")
+          const name = document.createRange()
+          name.setStart(text, at)
+          name.setEnd(text, at + "Apple TV".length)
+          const tops = (range) => new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size
+          return [tops(all), tops(name)]
+        })
+        if (lines > 1) wrapped++
+        assert.equal(apple, 1, `${width} px: Apple TV on one line`)
+      } finally {
+        await close()
+      }
+    }
+    assert.ok(wrapped > 0, "some width wraps the cell")
+  })
+
+  for (const theme of ["light", "dark"]) {
+    test(`17. in ${theme}, Save as group taking no press is a dashed button whose words read 4.5:1, its reason in its title`, async () => {
+      daemon.addAcme()
+      const { page, close } = await open("servers", { theme })
+      try {
+        await rowOf(page, "Amsterdam").waitFor()
+        await openFilter(page, "Country")
+        await page.getByRole("dialog").getByRole("option", { name: /Japan/ }).click()
+        await page.keyboard.press("Escape")
+        const save = page.getByRole("button", { name: "Save as group", exact: true })
+        await until(async () => save.isDisabled(), "Save as group takes no press")
+        assert.equal(await save.getAttribute("title"), "No servers match current filters")
+        const drawn = await save.evaluate(async (el) => {
+          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+          const c = getComputedStyle(el)
+          return { opacity: c.opacity, border: c.borderTopStyle, pointer: c.pointerEvents }
+        })
+        assert.deepEqual(drawn, { opacity: "1", border: "dashed", pointer: "auto" }, "full strength, a dashed frame, its title under the pointer")
+        const ratio = await contrastOf(save)
+        assert.ok(ratio >= 4.5, `its words read ${ratio.toFixed(2)}:1`)
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("17. a Test pressed with the daemon out of reach spins in the gauge's place at once, in the row and in the details", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const row = rowOf(page, "Frankfurt")
+      await row.waitFor()
+      await page.route("**/api/**", (route) => route.abort())
+      const gauge = row.getByRole("button", { name: "Test", exact: true })
+      await gauge.click()
+      assert.equal(await gauge.locator("[data-slot=spinner]").count(), 1, "the row's gauge spins")
+      assert.equal(await row.getByRole("status", { name: "Testing" }).count(), 1, "and says it")
+      await row.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      const test = dialog.getByRole("button", { name: "Test", exact: true })
+      assert.equal(await test.locator("[data-slot=spinner]").count(), 1, "the details' Test spins with the row's")
+      assert.equal(await test.getAttribute("aria-disabled"), "true", "and takes no press")
+      assert.equal(await test.evaluate((el) => getComputedStyle(el).opacity), "1", "at full strength")
+    } finally {
+      await close()
     }
   })
 

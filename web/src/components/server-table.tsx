@@ -19,9 +19,10 @@ import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } 
 import { carryCell, carryExit, carryName, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** The In use cell: the slots in ink, wrapped rather than cut, then one muted qualifier, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the keyboard's focus. */
+/** The In use cell: the slots in ink, wrapped rather than cut, then one muted qualifier, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the keyboard's focus.
+ * The slots wrap between names, never inside one, as "Apple TV", unless one alone is wider than the cell. */
 function InUseCell({ carries }: { carries: readonly Carry[] }) {
-  const cell = carryCell(carries)
+  const cell = carryCell(carries.map((c) => ({ ...c, slot: c.slot.replaceAll(" ", "\u00a0") })))
   if (!cell) return <Quiet>—</Quiet>
   if (cell.complete) return <span className="block min-w-0 whitespace-normal [overflow-wrap:anywhere]">{cell.lead}</span>
   const words = (

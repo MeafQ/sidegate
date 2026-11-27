@@ -287,14 +287,6 @@ const CLOSING_TAKES_NOTHING = {
   onMouseDownCapture: takeNothing, onMouseUpCapture: takeNothing, onClickCapture: takeNothing,
 }
 
-/** The list's height in what's left of the screen, by what stands around it. */
-const LIST_HEIGHT: Record<string, string> = {
-  "": "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-3rem))]",
-  footer: "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-5.5rem))]",
-  band: "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-5.75rem))]",
-  bandfooter: "max-h-[min(30rem,75vh,calc(var(--radix-popover-content-available-height)-8.25rem))]",
-}
-
 /** A menu's frame: the popover a phone gets 16px in from its edges, the search, the failed read of what it lists if it failed, and
  * the list in what's left of the screen, with one card of its rows open at a time. A tap or a click on that card's face closes it
  * and does nothing else: the card stands outside the menu's frame, and its click would reach its row through React's tree and
@@ -322,9 +314,9 @@ export function MenuFrame({ open, search, setSearch, cards, failed = null, align
   return (
     /* The popover's own first focus would land on the band's first button, Return to auto on a pinned menu, where a held Enter
      * unpins: the search takes it instead. */
-    <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu w-[min(32rem,calc(100vw-2rem))] p-0" onEscapeKeyDown={onEscapeKeyDown}
+    <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(32rem,calc(100vw-2rem))] p-0" onEscapeKeyDown={onEscapeKeyDown}
       onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }} {...CLOSING_TAKES_NOTHING}>
-      <Menu highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => { onKeyDown?.(e); setOpened(moves(e) ? { by: "keys" } : endKeys) }} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
+      <Menu className="min-h-0" highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => { onKeyDown?.(e); setOpened(moves(e) ? { by: "keys" } : endKeys) }} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
         onClickCapture={(e) => {
           if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
           e.stopPropagation()
@@ -333,8 +325,9 @@ export function MenuFrame({ open, search, setSearch, cards, failed = null, align
         {header}
         <ListSearch placeholder="Search" value={search} onValueChange={setSearch} />
         {failed && <FailedList {...failed} />}
-        {/* What's left of the screen after the band, the search and the footer. */}
-        <CommandList className={LIST_HEIGHT[`${header ? "band" : ""}${footer ? "footer" : ""}`]}>
+        {/* The frame stands in what's left of the screen, and the list alone gives way, so the band, the search and the footer
+         * stay whole however the footer wraps. */}
+        <CommandList className="max-h-[min(30rem,75vh)] min-h-0">
           <MenuFactSide value={factSide}>{children}</MenuFactSide>
         </CommandList>
         {footer && <div data-slot="menu-footer" className="mt-1 flex border-t p-1">{footer}</div>}
