@@ -102,11 +102,19 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			r.c.state.slots["eu"] = row
 			delete(r.c.owned, "eu")
 		}, command: func() Command { return RecreateClient{ID: "eu"} }},
-		{name: "a new rule list", command: func() Command { return PutRuleList{ID: "pasted", Input: pastedList(t, "Pasted", "a.example")} }},
-		{name: "a new remote rule list", command: func() Command {
-			return PutRuleList{ID: "fetched", Input: RuleListInput{Name: "Fetched", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/a"), RefreshEvery: time.Hour}}}
+		{name: "a new rule list", command: func() Command {
+			cmd := pastedList(t, "Pasted", "a.example")
+			cmd.ID = "pasted"
+			return cmd
 		}},
-		{name: "a rule list refreshed", command: func() Command { return RefreshRuleList{ID: "fetched"} }},
+		{name: "a new rule source", command: func() Command {
+			return CreateRuleSource{ID: "fetched", Name: "Fetched", URL: mustURL(t, "https://lists.example/a"), RefreshEvery: time.Hour,
+				Initial: SourceInitial{Shape: domain.ShapeSingle, ListID: "fetched-list"}, Read: r.singleRead("remote.example")}
+		}},
+		{name: "a rule source refreshed", command: func() Command { return RefreshRuleSource{ID: "fetched"} }},
+		{name: "a rule source renamed", command: func() Command {
+			return PutRuleSource{ID: "fetched", Expected: 1, Name: "Fetched again", RefreshEvery: time.Hour}
+		}},
 		{name: "a split route created", command: func() Command {
 			return PutSplitRoute{ID: "sr-lab", Name: "Lab split", Default: domain.DirectExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
 		}},
@@ -122,14 +130,19 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			return PutSplitRoute{ID: "sr-lab", Expected: 1, Name: "Lab split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
 		}},
 		{name: "a rule list edited", command: func() Command {
-			return PutRuleList{ID: "pasted", Expected: 1, Input: pastedList(t, "Pasted", "b.example")}
+			cmd := pastedList(t, "Pasted", "b.example")
+			cmd.ID, cmd.Expected = "pasted", 1
+			return cmd
 		}},
-		{name: "a profile imported", command: func() Command {
-			lists := importedLists(t, map[domain.ProfileBucket]string{domain.BlockSites: "ads.example", domain.DirectIP: "5.5.5.0/24"}, domain.BlockSites, domain.DirectIP)
-			return ImportProfile{URL: domain.NewSecret(profileURL), RefreshEvery: time.Hour, Lists: lists,
-				SplitRoute: &ImportedSplitRoute{ID: "sr-profile", Name: "Profile split", DefaultExit: domain.ActionDirect}}
+		{name: "a profile's rule source", command: func() Command {
+			return CreateRuleSource{ID: "profile", Name: "Profile", URL: mustURL(t, "https://profiles.example/p.json"), RefreshEvery: time.Hour,
+				Initial: SourceInitial{Shape: domain.ShapeProfile}, Read: r.profileRead(map[domain.ProfileBucket]string{domain.BlockSites: "ads.example", domain.DirectIP: "5.5.5.0/24"})}
 		}},
-		{name: "a rule list deleted", command: func() Command { return DeleteRuleList{ID: "fetched"} }},
+		{name: "a rule list deleted with its source", command: func() Command {
+			revision := r.c.state.ruleSources["fetched"].Revision
+			return DeleteRuleList{ID: "fetched-list", SourceRevision: &revision}
+		}},
+		{name: "a rule source deleted", command: func() Command { return DeleteRuleSource{ID: "profile"} }},
 		{name: "a slot deleted", command: func() Command { return DeleteSlot{ID: "lab", Expected: slot("lab").Slot.Version} }},
 		{name: "a split route deleted", command: func() Command { return DeleteSplitRoute{ID: "sr-lab", Expected: 2} }},
 		{name: "a key UniFi accepted", command: func() Command {

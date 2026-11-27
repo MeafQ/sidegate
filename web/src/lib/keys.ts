@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query"
-import type { AnalyticsQuery, Members, RuleListId, SourceId } from "./schema.ts"
+import type { AnalyticsQuery, Members, RuleListId, RuleSourceId, SourceId } from "./schema.ts"
 
 export const keys = {
   state: ["state"],
@@ -14,7 +14,7 @@ export const keys = {
   groupPreview: (members: Members, list: number) => ["groupPreview", members, list],
   analytics: (q: AnalyticsQuery) => ["analytics", q],
   ruleListText: (id: RuleListId, revision: number) => ["ruleListText", id, revision],
-  ruleListUrl: (id: RuleListId, revision: number) => ["ruleListUrl", id, revision],
+  ruleSourceUrl: (id: RuleSourceId, revision: number) => ["ruleSourceUrl", id, revision],
   sourceUrl: (id: SourceId, revision: number) => ["sourceUrl", id, revision],
 } as const
 

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -166,30 +165,31 @@ func TestAnUpgradeRestartsACoreAnOlderUnitStarted(t *testing.T) {
 	}
 }
 
-// legacyRules counts what a state.db an older release left holds of its per-slot rules: the rows of
-// slot_rules, split routes, and slots whose intent names one. It reads the file without migrating it.
-func legacyRules(t *testing.T, dataDir string) (rules, splits, splitSlots int) {
+// oldRuleLists counts what a state.db an older release left holds of its rule lists, and the schema
+// it is at. It reads the file without migrating it.
+func oldRuleLists(t *testing.T, dataDir string) (version, lists int) {
 	t.Helper()
 	db, err := openState(statePath(dataDir), "mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for query, n := range map[string]*int{
-		`SELECT count(*) FROM slot_rules`:                        &rules,
-		`SELECT count(*) FROM split_routes`:                      &splits,
-		`SELECT count(*) FROM slots WHERE intent LIKE '%split%'`: &splitSlots,
-	} {
-		if err := db.QueryRow(query).Scan(n); err != nil {
+	version = schemaVersion(t, db)
+	var exists bool
+	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='rule_lists' AND sql LIKE '%body%')`).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		if err := db.QueryRow(`SELECT count(*) FROM rule_lists`).Scan(&lists); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return rules, splits, splitSlots
+	return version, lists
 }
 
 // An upgrade's plan reads state.db without migrating it, so a preview leaves the file as it was and the
 // copy the switch keeps is the one the release it replaces left: a rollback gives that release back its
-// slot_rules and the slot intents that name no split route.
+// schema and its rule lists.
 func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
@@ -197,13 +197,13 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 	units := r.earlierUnits()
 	r.runCore()
 
-	old := newRig(t, r.data)
-	old.seed(lineage(t, "u1", "us", "US", "198.51.100.10"))
-	old.paste("streaming", "video.example")
-	old.putSlot("tv", exitIntent(t, "Apple TV", domain.DirectExit()))
-	exit, _ := encodeExit(domain.GroupExit(sourceGroup("us")))
-	mustExec(t, old.c.store.writer, `INSERT INTO slot_rules VALUES('tv', 0, 'r-streaming', 'streaming', ?)`, exit)
-	old.close()
+	old, err := os.ReadFile(statePath(v15State(t, oldList("streaming", "list/streaming/url/abcd", 2)...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath(r.data), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	before, err := os.ReadFile(statePath(r.data))
 	if err != nil {
 		t.Fatal(err)
@@ -216,11 +216,11 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 	if after, err := os.ReadFile(statePath(r.data)); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("planning the upgrade changed state.db: %v", err)
 	}
-	if rules, splits, splitSlots := legacyRules(t, r.data); rules != 1 || splits != 0 || splitSlots != 0 {
-		t.Fatalf("after the plan: %d slot_rules, %d split routes, %d slots on one, want 1, 0, 0", rules, splits, splitSlots)
+	if version, lists := oldRuleLists(t, r.data); version != upgradableVersion || lists != 1 {
+		t.Fatalf("after the plan: version %d, %d rule lists, want %d and 1", version, lists, upgradableVersion)
 	}
 
-	// The candidate's daemon migrates state.db once it starts, as a boot of this release does.
+	// The candidate's daemon upgrades state.db once it starts, as a boot of this release does.
 	at := stepAt(t, plan, "restart "+daemonUnitName)
 	starts := plan.steps[at].do
 	plan.steps[at].do = func(ctx context.Context) error {
@@ -228,8 +228,8 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 			return err
 		}
 		newRig(t, r.data).close()
-		if rules, splits, _ := legacyRules(t, r.data); rules != 0 || splits != 1 {
-			t.Errorf("the candidate's daemon left %d slot_rules and %d split routes, want it to migrate them", rules, splits)
+		if version, lists := oldRuleLists(t, r.data); version != stateSchemaVersion || lists != 0 {
+			t.Errorf("the candidate's daemon left version %d and %d old rule lists, want it to upgrade them", version, lists)
 		}
 		return nil
 	}
@@ -238,7 +238,7 @@ func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 		t.Fatalf("upgrade to a daemon that doesn't answer: %v", err)
 	}
 	r.wantReleaseBack(one, units)
-	if rules, splits, splitSlots := legacyRules(t, r.data); rules != 1 || splits != 0 || splitSlots != 0 {
-		t.Errorf("release %s is back on %d slot_rules, %d split routes, %d slots on one, want 1, 0, 0", one, rules, splits, splitSlots)
+	if version, lists := oldRuleLists(t, r.data); version != upgradableVersion || lists != 1 {
+		t.Errorf("release %s is back on version %d with %d rule lists, want %d and 1", one, version, lists, upgradableVersion)
 	}
 }

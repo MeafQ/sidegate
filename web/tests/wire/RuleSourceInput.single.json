@@ -1,0 +1,9 @@
+{
+  "name": "Ads",
+  "url": "https://lists.example/ads.txt",
+  "refreshEverySeconds": 21600,
+  "paused": false,
+  "initial": {
+    "kind": "single"
+  }
+}

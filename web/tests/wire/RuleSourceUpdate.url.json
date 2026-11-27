@@ -1,0 +1,6 @@
+{
+  "name": "Ads",
+  "url": "https://lists.example/other.txt",
+  "refreshEverySeconds": 3600,
+  "paused": false
+}

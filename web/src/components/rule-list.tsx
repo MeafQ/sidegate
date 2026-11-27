@@ -6,53 +6,53 @@ import { asked, type Asked } from "@/components/source-heading"
 import { ActionCard } from "@/components/card"
 import { actions } from "@/lib/api"
 import { listFailureWords } from "@/lib/format"
-import type { RuleListView } from "@/lib/schema"
+import type { RuleSourceView } from "@/lib/schema"
 import { REFRESH_FAILING } from "@/lib/troubles"
 import { isPending, useControls } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
 
-/** A fetched list's refresh, as every way into it draws it: whether one this page asked for runs, until the daemon has checked since, and
- * the press that asks. Null for a pasted list, which has none. */
-export function useListRefresh(list: RuleListView) {
+/** A rule source's refresh, as every way into it draws it: whether one this page asked for runs, until the daemon has checked since,
+ * and the press that asks. */
+export function useSourceRefresh(source: RuleSourceView) {
   const controls = useControls()
-  const action = actions.refreshRuleList(list.id)
+  const action = actions.refreshRuleSource(source.id)
   const write = controls.shown(action)
-  const remote = list.origin.kind === "remote" ? list.origin : null
   const [note, setNote] = useState<Asked | null>(null)
-  const next = asked(note, { ...write, way: null }, remote?.fetch.checkedAt ?? null)
+  const next = asked(note, { ...write, way: null }, source.fetch.checkedAt)
   if (next !== note) setNote(next)
-  if (!remote) return null
-  return { remote, running: isPending(write.phase) || next?.kind === "ran", go: () => controls.press(action, undefined, { what: list.name }) }
+  return { source, running: isPending(write.phase) || next?.kind === "ran", go: () => controls.press(action, undefined, { what: source.name }) }
 }
-export type ListRefresh = NonNullable<ReturnType<typeof useListRefresh>>
+export type SourceRefresh = ReturnType<typeof useSourceRefresh>
 
-/** Retry of a list's refresh, Pending while one runs. */
-export const RetryRefresh = ({ refresh: { running, go } }: { refresh: ListRefresh }) => (
+/** Retry of a source's refresh, Pending while one runs. */
+export const RetryRefresh = ({ refresh: { running, go } }: { refresh: SourceRefresh }) => (
   <Button size="sm" variant="outline" className="shrink-0" disabled={running} aria-busy={running || undefined} onClick={go}>
     {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry
   </Button>
 )
 
-/** A list's refresh, as its row has it. */
-export const RefreshButton = ({ name, refresh: { running, go }, disabled = false }: { name: string; refresh: ListRefresh; disabled?: boolean }) => (
+/** A source's refresh, as its row has it. */
+export const RefreshButton = ({ name, refresh: { running, go }, disabled = false }: { name: string; refresh: SourceRefresh; disabled?: boolean }) => (
   <Button size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" aria-label={`Refresh ${name}`} title="Refresh" disabled={running || disabled} aria-busy={running || undefined} onClick={go}>
     {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
   </Button>
 )
 
-/** A failing refresh, amber, whose card holds why and Retry: one that never worked has nothing to match. */
-export function RefreshTrouble({ refresh, inline = false }: { refresh: ListRefresh; inline?: boolean }) {
-  const words = failingWords()
-  const { failureCode } = refresh.remote.fetch
-  const why = failureCode ? listFailureWords(failureCode) : "Failed"
+/** Why a source's last read failed, in words: a profile's missing tags by name. */
+export function whyFailed({ fetch: { failureCode, missingTags } }: RuleSourceView): string {
+  if (missingTags.length > 0) return missingTags.length === 1 ? `Missing tag: ${missingTags[0]}` : `Missing tags: ${missingTags.join(", ")}`
+  return failureCode ? listFailureWords(failureCode) : "Failed"
+}
+
+/** A failing refresh, amber, whose card holds why and Retry. */
+export function RefreshTrouble({ refresh, inline = false }: { refresh: SourceRefresh; inline?: boolean }) {
+  const why = whyFailed(refresh.source)
   return (
-    <ActionCard label={`${words}: ${why}`} lines={[{ words: why }]}
+    <ActionCard label={`${REFRESH_FAILING}: ${why}`} lines={[{ words: why }]}
       className={cn("text-warning inline-flex items-center gap-1 underline-offset-4 hover:underline", inline && "relative min-h-0 shrink-0 text-[11px] leading-tight after:absolute after:-inset-x-1 after:-inset-y-2")}
       action={<RetryRefresh refresh={refresh} />}>
-      <span>{words}</span>
+      <span>{REFRESH_FAILING}</span>
       <InfoIcon className="size-3 shrink-0 opacity-75" aria-hidden />
     </ActionCard>
   )
 }
-
-export const failingWords = () => REFRESH_FAILING

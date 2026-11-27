@@ -285,7 +285,7 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
       </ScrollArea>
       <div className="flex flex-col gap-0.5">
         {/* Its trouble keeps no slot from serving, so the Menu button's dot leaves it out. */}
-        <ListItem to="/rule-lists" at={pathname === "/rule-lists"} label="Rule lists" count={view.data?.ruleLists.length || undefined} media={<ListTreeIcon />} troubles={listsFailing(view.data?.ruleLists ?? [])} />
+        <ListItem to="/rule-lists" at={pathname === "/rule-lists"} label="Rule lists" count={view.data?.ruleLists.length || undefined} media={<ListTreeIcon />} troubles={listsFailing(view.data?.ruleSources ?? [], view.data?.ruleLists ?? [])} />
         <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
         <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
       </div>

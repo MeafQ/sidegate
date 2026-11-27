@@ -15,6 +15,7 @@
   "moves7d": 2,
   "origin": {
     "kind": "remote",
+    "host": "sub.provider.example",
     "userAgent": "Happ/3.0.0",
     "refreshEverySeconds": 3600,
     "paused": false,

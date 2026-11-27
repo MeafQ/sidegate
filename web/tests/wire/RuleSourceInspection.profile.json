@@ -1,8 +1,14 @@
 {
+  "kind": "inspection",
   "format": "profile",
   "profile": {
     "name": "RoscomVPN",
     "defaultExit": "proxy",
+    "order": [
+      "block",
+      "proxy",
+      "direct"
+    ],
     "routeOrder": "block-proxy-direct",
     "domainStrategy": "IPIfNonMatch",
     "fingerprint": "5f2b0c3a9d6e4f1b8a7c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a",

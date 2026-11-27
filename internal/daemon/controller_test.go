@@ -804,7 +804,7 @@ func TestAnExistingStoreGainsTheAppliedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, db, strings.TrimSuffix(stateSchema, switchAppliedIndex))
-	mustExec(t, db, "PRAGMA user_version=15")
+	mustExec(t, db, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion))
 	mustExec(t, db, `INSERT INTO meta VALUES('revision', 7)`)
 	db.Close()
 	for range 2 { // The second open finds it made.

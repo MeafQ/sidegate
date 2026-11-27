@@ -3,14 +3,18 @@ package daemon
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -32,41 +36,60 @@ func hasRuleColumn(t *testing.T, db *sql.DB) bool {
 	return n > 0
 }
 
-// A state.db of the release before rules opens with every row it had, keeps rule lists and split routes
-// from then on, and stays at the schema version that release reads, with each of that release's own
-// statements still running on it.
-func TestAStoreFromBeforeRulesOpensAndStaysReadableByIt(t *testing.T) {
+// v15State is a data dir holding the release fixture, a schema 15 file of the release before rules,
+// with the rule tables schema 15 had and whatever rows add writes into them.
+func v15State(t *testing.T, add ...string) string {
+	t.Helper()
+	dir := releaseState(t)
+	db, err := openState(statePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mustExec(t, db, v15RuleTables)
+	for _, statement := range add {
+		mustExec(t, db, statement)
+	}
+	return dir
+}
+
+func tableCounts(t *testing.T, db *sql.DB, tables ...string) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, table := range tables {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out[table] = n
+	}
+	return out
+}
+
+// kept are the tables of a schema 15 file the upgrade leaves as they were.
+var kept = []string{"slots", "owners", "pending", "landings", "switch_events", "lineages", "groups", "sources", "fetch_state", "request_receipts", "records"}
+
+// A state.db of the release before rules upgrades to this schema with every row it had, and its rules
+// work from then on.
+func TestAStoreFromBeforeRulesUpgradesWithEveryRow(t *testing.T) {
 	ctx := context.Background()
 	dir := releaseState(t)
 	old, err := openState(statePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := schemaVersion(t, old); v != 15 || hasRuleColumn(t, old) {
+	if v := schemaVersion(t, old); v != upgradableVersion || hasRuleColumn(t, old) {
 		t.Fatalf("the stored file is at version %d, with the column %t", v, hasRuleColumn(t, old))
 	}
-	count := func(db *sql.DB, table string) (n int) {
-		t.Helper()
-		if err := db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	kept := map[string]int{}
-	for _, table := range []string{"slots", "owners", "pending", "landings", "switch_events", "lineages", "groups", "sources"} {
-		kept[table] = count(old, table)
-	}
-	var intent []byte
-	if err := old.QueryRow(`SELECT intent FROM slots WHERE id='eu'`).Scan(&intent); err != nil {
-		t.Fatal(err)
-	}
+	before := tableCounts(t, old, kept...)
 	old.Close()
 
 	r := newRigAt(t, dir, t0.Add(10*time.Minute))
-	for table, n := range kept {
-		if got := count(r.c.store.writer, table); got != n {
-			t.Errorf("%s holds %d rows, had %d", table, got, n)
-		}
+	if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion || !hasRuleColumn(t, r.c.store.writer) {
+		t.Errorf("the upgraded file is at version %d, with the column %t", v, hasRuleColumn(t, r.c.store.writer))
+	}
+	if got := tableCounts(t, r.c.store.writer, kept...); !reflect.DeepEqual(got, before) {
+		t.Errorf("rows %v, had %v", got, before)
 	}
 	if p, pending := r.c.state.pending[defaultOf("eu")]; !pending || p.Reason != domain.FailureMove || r.server("eu") != "b" {
 		t.Fatalf("pending %+v on %s", p, r.server("eu"))
@@ -93,72 +116,176 @@ func TestAStoreFromBeforeRulesOpensAndStaysReadableByIt(t *testing.T) {
 	r.runtimeReport("eu")
 	r.wantPending()
 	carried := r.on("eu", "streaming")
-	if carried != "a" && carried != "b" {
-		t.Fatalf("the rule is on %s", carried)
-	}
 	r = r.reopened()
-	if v := schemaVersion(t, r.c.store.writer); v != 15 {
-		t.Errorf("the file is at version %d", v)
-	}
 	if got := r.on("eu", "streaming"); got != carried {
 		t.Errorf("the rule came back on %s, was on %s", got, carried)
 	}
 	if got := r.targetOf("eu").Rules; len(got) != 1 || !slices.Equal(got[0].Domains, []string{"domain:video.example"}) || !slices.Equal(got[0].IPs, []string{"203.0.113.0/24"}) {
 		t.Errorf("the plan's rules came back %+v", got)
 	}
-	_ = intent
-	for _, statement := range []string{
-		`INSERT INTO slots SELECT 'copy', version, deleting, intent, allocation, carries, created FROM slots WHERE id='eu'`,
-		`INSERT INTO landings(slot, event, at) VALUES('copy', NULL, 1)`,
-		`INSERT INTO pending VALUES('copy', 'e')`,
-		`DELETE FROM landings WHERE seq IN (SELECT seq FROM landings l WHERE at<1 AND (event IS NULL AND NOT EXISTS (SELECT 1 FROM landings o WHERE o.slot=l.slot AND o.seq<l.seq)))`,
-	} {
-		mustExec(t, r.c.store.writer, statement)
-	}
-	var rule string
-	if err := r.c.store.writer.QueryRow(`SELECT rule FROM landings WHERE slot='copy'`).Scan(&rule); err != nil || rule != "" {
-		t.Errorf("a landing that release makes is of rule %q, %v", rule, err)
-	}
 }
 
-// A new file, one opened again, and one an interrupted open left without the column, all come out alike.
-func TestAStoreGainsItsRuleTablesOnce(t *testing.T) {
-	dir := t.TempDir()
-	db, err := openState(statePath(dir), "")
-	if err != nil {
+// schemaOf is every table and index a file holds, by name, with what made it.
+func schemaOf(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var out []string
+	if err := scanAll(context.Background(), db, `SELECT name, COALESCE(sql, '') FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name`, func(r *sql.Rows) error {
+		var name, text string
+		err := r.Scan(&name, &text)
+		out = append(out, name+": "+strings.Join(strings.Fields(text), " "))
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, db, stateSchema)
-	mustExec(t, db, "PRAGMA user_version=15")
-	mustExec(t, db, `CREATE TABLE rule_lists(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID`)
-	db.Close()
-	schema := func(dir string) string {
+	return strings.Join(out, "\n")
+}
+
+// A new file and an upgraded one hold the same tables and indexes, and opening either again changes
+// neither.
+func TestAnUpgradedStoreIsANewOne(t *testing.T) {
+	ctx := context.Background()
+	open := func(dir string) string {
 		t.Helper()
-		st, q, err := openStore(context.Background(), dir)
+		st, q, err := openStore(ctx, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer st.close()
 		defer q.close()
-		if v := schemaVersion(t, st.writer); v != 15 || !hasRuleColumn(t, st.writer) {
-			t.Errorf("version %d, column %t", v, hasRuleColumn(t, st.writer))
+		if v := schemaVersion(t, st.writer); v != stateSchemaVersion {
+			t.Errorf("version %d", v)
 		}
+		return schemaOf(t, st.writer)
+	}
+	tables := func(schema string) string {
 		var names []string
-		if err := scanAll(context.Background(), st.writer, `SELECT name FROM sqlite_schema ORDER BY name`, func(r *sql.Rows) error {
-			var name string
-			err := r.Scan(&name)
+		for _, line := range strings.Split(schema, "\n") {
+			name, _, _ := strings.Cut(line, ":")
 			names = append(names, name)
-			return err
-		}); err != nil {
-			t.Fatal(err)
 		}
 		return strings.Join(names, " ")
 	}
-	want := schema(t.TempDir())
-	for range 2 {
-		if got := schema(dir); got != want {
-			t.Errorf("schema\n%s\nwant\n%s", got, want)
+	fresh := t.TempDir()
+	want := open(fresh)
+	if again := open(fresh); again != want {
+		t.Errorf("a new file opened again:\n%s\nwant\n%s", again, want)
+	}
+	upgraded := v15State(t)
+	got := open(upgraded)
+	if tables(got) != tables(want) {
+		t.Errorf("an upgraded file holds\n%s\nwant\n%s", tables(got), tables(want))
+	}
+	for _, line := range strings.Split(want, "\n") {
+		if strings.HasPrefix(line, "rule_") && !strings.Contains(got, line) {
+			t.Errorf("the upgrade made %s otherwise", line)
 		}
+	}
+	if again := open(upgraded); again != got {
+		t.Error("an upgraded file changed when opened again")
+	}
+}
+
+// oldList is a schema 15 rule list of a URL, and the URL's secret.
+func oldList(id, ref string, revision int) []string {
+	return []string{
+		fmt.Sprintf(`INSERT INTO rule_lists VALUES('%s', %d, '{"name":"%s","remote":{"Location":"%s","RefreshEvery":3600000000000}}')`, id, revision, id, ref),
+		fmt.Sprintf(`INSERT INTO secrets VALUES('%s', 'https://lists.example/%s?token=old-%s-token')`, ref, id, id),
+		fmt.Sprintf(`INSERT INTO rule_list_fetch VALUES('%s', '{"etag":"e"}')`, id),
+		fmt.Sprintf(`INSERT INTO rule_list_entries VALUES('%s', 'd', 'domain:a.example', '')`, id),
+	}
+}
+
+// Rule lists no rule matches are retired by the upgrade, and the URLs they alone held forgotten and
+// erased, while every other row stays: a split route of no rules, every other secret, and the rest.
+func TestAnUpgradeRetiresTheOldRuleLists(t *testing.T) {
+	statements := append(oldList("old", "list/old/url/abcd", 3), oldList("other", "list/other/url/ef01", 1)...)
+	statements = append(statements, `INSERT INTO secrets VALUES('list/stray/url/0000', 'https://lists.example/stray?token=stray-token')`,
+		`INSERT INTO split_routes VALUES('sr-empty', 2, '{"name":"Empty","default":{"direct":true}}')`)
+	dir := v15State(t, statements...)
+	old, err := openState(statePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := tableCounts(t, old, kept...)
+	var secrets int
+	if err := old.QueryRow(`SELECT count(*) FROM secrets WHERE ref NOT LIKE 'list/old/%' AND ref NOT LIKE 'list/other/%'`).Scan(&secrets); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	r := newRigAt(t, dir, t0.Add(10*time.Minute))
+	if got := tableCounts(t, r.c.store.writer, kept...); !reflect.DeepEqual(got, before) {
+		t.Errorf("rows %v, had %v", got, before)
+	}
+	if got := countRows(t, r, `SELECT count(*) FROM secrets`); got != secrets {
+		t.Errorf("%d secrets, want the %d no old list held", got, secrets)
+	}
+	if r.c.state.retired[retiredList("old")] != 3 || r.c.state.retired[retiredList("other")] != 1 || len(r.c.state.lists) != 0 {
+		t.Errorf("retired %v, lists %v", r.c.state.retired, r.c.state.lists)
+	}
+	if _, kept := r.c.world.splits["sr-empty"]; !kept {
+		t.Error("the split route of no rules is gone")
+	}
+	if r.c.state.secrets["list/stray/url/0000"].IsZero() {
+		t.Error("a secret no old list held is gone")
+	}
+	r.settle()
+	if disk := secretsOnDisk(t, r.dir); strings.Contains(disk, "old-old-token") || strings.Contains(disk, "old-other-token") || !strings.Contains(disk, "stray-token") {
+		t.Error("the file holds an old list's URL, or lost one no list held")
+	}
+	r.paste("old", "a.example")
+	if got := r.c.state.lists["old"].Revision; got != 4 {
+		t.Errorf("a list made again under a retired id is at revision %d", got)
+	}
+}
+
+// An upgrade whose split routes, or legacy slot rules, still match an old rule list, or whose split
+// route doesn't decode, changes nothing and names each.
+func TestAnUpgradeRefusesRulesOfTheOldLists(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		rows  []string
+		names []string
+	}{
+		"a split route's rule": {[]string{`INSERT INTO split_routes VALUES('sr-tv', 1, '{"name":"TV","default":{"direct":true},"rules":[{"id":"r-old","list":"old","exit":{"block":true}}]}')`},
+			[]string{"split route sr-tv rule r-old matches rule list old"}},
+		"a legacy slot rule":                {[]string{`INSERT INTO slot_rules VALUES('eu', 0, 'r-old', 'old', '{"block":true}')`}, []string{"slot eu rule r-old matches rule list old"}},
+		"a split route that doesn't decode": {[]string{`INSERT INTO split_routes VALUES('sr-bad', 1, 'not json')`}, []string{"split route sr-bad doesn't decode"}},
+		"a split route with no default exit": {[]string{`INSERT INTO split_routes VALUES('sr-nodefault', 3, '{"name":"TV","rules":[]}')`},
+			[]string{"split route sr-nodefault doesn't decode"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := v15State(t, append(oldList("old", "list/old/url/abcd", 2), c.rows...)...)
+			before, err := os.ReadFile(statePath(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = openStore(ctx, dir)
+			if err == nil {
+				t.Fatal("upgraded")
+			}
+			for _, want := range c.names {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%v doesn't name %q", err, want)
+				}
+			}
+			db, err := openState(statePath(dir), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if v := schemaVersion(t, db); v != upgradableVersion {
+				t.Errorf("the file is at version %d", v)
+			}
+			if got := tableCounts(t, db, "rule_lists", "rule_list_entries", "rule_list_fetch"); got["rule_lists"] != 1 || got["rule_list_entries"] != 1 || got["rule_list_fetch"] != 1 {
+				t.Errorf("the old rule tables hold %v", got)
+			}
+			var sources int
+			if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name='rule_sources'`).Scan(&sources); err != nil || sources != 0 {
+				t.Errorf("the refused upgrade made rule_sources: %d, %v", sources, err)
+			}
+			_ = before
+		})
 	}
 }
 
@@ -171,7 +298,7 @@ func TestStoredRulesNeedTheirSlotAndTheirList(t *testing.T) {
 	if _, known := r.c.state.slots["gone"]; known || len(r.c.state.pending) != 0 {
 		t.Errorf("slots %v, pending %v", r.c.state.slots, r.c.state.pending)
 	}
-	mustExec(t, r.c.store.writer, `DELETE FROM rule_list_entries WHERE list='streaming'`)
+	mustExec(t, r.c.store.writer, `DELETE FROM rule_list_snapshots WHERE list_id='streaming'`)
 	if _, _, err := r.c.store.recover(context.Background(), r.clock, r.c.timings); err == nil || !strings.Contains(err.Error(), "streaming") {
 		t.Errorf("recovered a rule with no entries: %v", err)
 	}
@@ -210,49 +337,56 @@ func secretsOnDisk(t *testing.T, dir string) string {
 	return all.String()
 }
 
-// A remote list's URL is a secret: no row but the secrets table holds it, and a replaced one and a
-// deleted list's leave nothing of it in the file.
-func TestARuleListsURLIsASecretThatIsErased(t *testing.T) {
+// A rule source's URL is a secret: no row but the secrets table holds it, and a replaced one and a
+// deleted source's leave nothing of it in the file.
+func TestARuleSourcesURLIsASecretThatIsErased(t *testing.T) {
 	r := newRig(t, t.TempDir())
-	url := func(token string) domain.Secret { return domain.NewSecret("https://lists.example/a?token=" + token) }
-	remote := func(u domain.Secret) RuleListInput {
-		return RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{URL: u, RefreshEvery: time.Hour}}
-	}
-	r.putList("remote", remote(url("first-token")))
-	var body string
-	if err := r.c.store.writer.QueryRow(`SELECT body FROM rule_lists`).Scan(&body); err != nil || strings.Contains(body, "token") || strings.Contains(body, "lists.example") {
-		t.Errorf("the list's body holds %s, %v", body, err)
+	ctx := context.Background()
+	r.single("remote", "remote-list", "Remote", "https://lists.example/a?token=first-token", "remote.example")
+	for _, table := range []string{"rule_sources", "rule_source_fetches", "rule_lists"} {
+		if n := countRows(t, r, `SELECT count(*) FROM `+table+` WHERE CAST(`+map[string]string{"rule_sources": "name || location", "rule_source_fetches": "etag", "rule_lists": "name"}[table]+` AS TEXT) LIKE '%token%'`); n != 0 {
+			t.Errorf("%s holds the URL", table)
+		}
 	}
 	if n := countRows(t, r, `SELECT count(*) FROM secrets WHERE value LIKE '%first-token%'`); n != 1 {
 		t.Errorf("%d secrets hold the URL", n)
 	}
-	r.refreshList("remote", "remote.example")
-	r.putList("remote", remote(domain.Secret{}))
-	if got := r.c.state.lists["remote"].Fetch.ETag; got == "" {
+	if _, err := r.c.accept(ctx, PutRuleSource{ID: "remote", Expected: 1, Name: "Renamed", RefreshEvery: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.c.state.ruleSources["remote"].Fetch.ETag; got == "" {
 		t.Error("a save that kept the URL dropped its validators")
 	}
-	r.putList("remote", remote(url("second-token")))
-	list := r.c.state.lists["remote"]
-	if list.Fetch.ETag != "" || !list.Fetch.CheckedAt.IsZero() || list.Fetch.UpdatedAt.IsZero() || list.Snapshot.Empty() {
-		t.Errorf("a new URL left %+v with %d domains", list.Fetch, len(list.Snapshot.Domains))
+	read := r.singleRead("remote.example\nmore.example")
+	src := r.c.state.ruleSources["remote"]
+	read.Basis = rulelist.SourceBasis{Source: "remote", Revision: src.Revision, Members: membersOf(childrenOf(r.c.state.lists, "remote")), FetchGen: r.c.fetchGens["remote"]}
+	next := mustURL(t, "https://lists.example/a?token=second-token")
+	if _, err := r.c.accept(ctx, PutRuleSource{ID: "remote", Expected: 2, Name: "Renamed", URL: &next, RefreshEvery: time.Hour, Read: &read}); err != nil {
+		t.Fatal(err)
 	}
+	src = r.c.state.ruleSources["remote"]
+	if src.Fetch.ETag != "" || src.URLDigest != domain.URLDigest(next.Digest()) || len(r.c.state.lists["remote-list"].Snapshot.Domains) != 2 {
+		t.Errorf("a new URL left %+v, %+v", src.Fetch, r.c.state.lists["remote-list"].Snapshot)
+	}
+	r.settle()
 	if disk := secretsOnDisk(t, r.dir); strings.Contains(disk, "first-token") || !strings.Contains(disk, "second-token") {
 		t.Error("the file holds the replaced URL, or not the new one")
 	}
-	if _, err := r.c.accept(context.Background(), DeleteRuleList{ID: "remote"}); err != nil {
+	if _, err := r.c.accept(ctx, DeleteRuleSource{ID: "remote", Expected: 3}); err != nil {
 		t.Fatal(err)
 	}
+	r.settle()
 	if strings.Contains(secretsOnDisk(t, r.dir), "second-token") {
-		t.Error("the file holds a deleted list's URL")
+		t.Error("the file holds a deleted source's URL")
 	}
-	for _, table := range []string{"secrets", "rule_lists", "rule_list_fetch", "rule_list_entries"} {
+	for _, table := range []string{"secrets", "rule_sources", "rule_source_fetches", "rule_lists", "rule_list_snapshots", "rule_list_states"} {
 		if n := countRows(t, r, `SELECT count(*) FROM `+table); n != 0 {
 			t.Errorf("%d rows left in %s", n, table)
 		}
 	}
-	r.putList("remote", remote(url("third-token")))
-	if got := r.c.state.lists["remote"].Revision; got != 4 {
-		t.Errorf("a list made again is at revision %d, want one past the last", got)
+	r.single("remote", "remote-list", "Remote", "https://lists.example/a?token=third-token", "remote.example")
+	if got, list := r.c.state.ruleSources["remote"].Revision, r.c.state.lists["remote-list"].Revision; got != 4 || list != 3 {
+		t.Errorf("a source made again is at revision %d and its list at %d, want one past the last", got, list)
 	}
 }
 
@@ -283,10 +417,10 @@ func TestACoreIsNeededForARuleAlone(t *testing.T) {
 	}
 	input := pastedList(t, "streaming", "video.example")
 	err = st.commit(ctx, transaction{
-		SplitRoutes: []domain.SplitRoute{sr},
-		Slots:       []slotRow{row.withRoute(streaming.Rule, routeState{Selection: domain.Direct()})},
-		RuleLists:   []domain.RuleList{{ID: "streaming", Revision: 1, Name: "streaming", Origin: domain.ManualRuleList(domain.RuleListManual{Text: input.Manual.Text})}},
-		ListEntries: map[domain.RuleListID]domain.RuleListSnapshot{"streaming": *input.Manual.Parsed}})
+		SplitRoutes:   []domain.SplitRoute{sr},
+		Slots:         []slotRow{row.withRoute(streaming.Rule, routeState{Selection: domain.Direct()})},
+		RuleLists:     []domain.RuleList{{ID: "streaming", Revision: 1, Name: "streaming", Origin: domain.ManualRuleList(domain.RuleListManual{Text: input.Manual.Text})}},
+		ListSnapshots: map[domain.RuleListID]domain.RuleListSnapshot{"streaming": *input.Manual.Parsed}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,34 +431,33 @@ func TestACoreIsNeededForARuleAlone(t *testing.T) {
 	}
 }
 
-func TestRuleListsCodecRoundTrips(t *testing.T) {
-	for _, l := range []domain.RuleList{
-		{ID: "r", Revision: 2, Name: "R", Origin: domain.RemoteRuleList(domain.RuleListRemote{Location: "list/r/url", RefreshEvery: time.Hour, Paused: true})},
-		{ID: "m", Revision: 3, Name: "M", Origin: domain.ManualRuleList(domain.RuleListManual{Text: "a.example\n"})},
-	} {
-		body, err := encodeRuleList(l)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := decodeRuleList(l.ID, l.Revision, body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if again, _ := encodeRuleList(got); string(again) != string(body) || got.Name != l.Name {
-			t.Errorf("%+v came back %+v", l, got)
-		}
-	}
-	if _, err := decodeRuleList("x", 1, []byte(`{"name":"X"}`)); err == nil {
-		t.Error("a list of no origin decoded")
-	}
-	fetch := ruleListFetch{RuleListFetchState: domain.RuleListFetchState{ETag: "e", LastModified: "m", CheckedAt: t0, UpdatedAt: t0, Failures: 2, Failure: "timeout", RetryAfter: t0}, Skipped: 3}
-	body, err := encodeListFetch(fetch)
-	if err != nil {
+func TestRuleSourcesRoundTripThroughTheStore(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.single("one", "one-list", "One", "https://lists.example/one", "a.example\n198.51.100.0/24")
+	tags, _ := domain.TagsPick([]string{"netflix", "youtube"})
+	if err := r.makeSource("bundle", "Bundle", "https://lists.example/geo.dat", SourceInitial{Shape: domain.ShapeBundle, ListID: "streaming", ListName: "Streaming", Tags: tags.Tags()},
+		r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"streaming": r.took("netflix.example")})); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := decodeListFetch(body); err != nil || got != fetch {
-		t.Errorf("%+v came back %+v, %v", fetch, got, err)
+	if err := r.makeSource("profile", "Roscom", "https://lists.example/p.json", SourceInitial{Shape: domain.ShapeProfile},
+		r.profileRead(map[domain.ProfileBucket]string{domain.BlockSites: "ads.example", domain.DirectIP: "5.5.5.0/24"})); err != nil {
+		t.Fatal(err)
 	}
+	r.paste("pasted", "pasted.example")
+	r.clock = r.clock.Add(time.Hour)
+	r.applyRead("bundle", r.bundleRead(map[domain.RuleListID]rulelist.ListRead{"streaming": lacked("youtube")}))
+	r.applyRead("profile", r.failedRead("profile", catalogue.FailMissingTag, "geosite:gone"))
+	sources, lists := r.c.state.ruleSources, r.c.state.lists
+	again := r.reopened()
+	if !reflect.DeepEqual(again.c.state.ruleSources, sources) {
+		t.Errorf("sources came back\n%+v\nwant\n%+v", again.c.state.ruleSources, sources)
+	}
+	if !reflect.DeepEqual(again.c.state.lists, lists) {
+		t.Errorf("lists came back\n%+v\nwant\n%+v", again.c.state.lists, lists)
+	}
+}
+
+func TestTheStoreCodecsRoundTrip(t *testing.T) {
 	for _, exit := range []domain.Exit{domain.ServerExit("a"), domain.GroupExit("g"), domain.SourceExit("s"), domain.AllExit(), domain.DirectExit(), domain.BlockExit()} {
 		body, err := encodeExit(exit)
 		if err != nil {
@@ -338,7 +471,8 @@ func TestRuleListsCodecRoundTrips(t *testing.T) {
 		}
 	}
 	route := routeState{Selection: domain.Closed(domain.ConfirmedDead), LastServed: ref("a"), Owes: "o", Closed: "c"}
-	if body, err = encodeRoute(route); err != nil {
+	body, err := encodeRoute(route)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if got, err := decodeRoute(body); err != nil || got != route {

@@ -1,0 +1,30 @@
+{
+  "id": "bundle",
+  "revision": 4,
+  "name": "geosite.dat",
+  "address": "cdn.example/geosite.dat",
+  "hasHidden": true,
+  "holds": {
+    "kind": "bundle",
+    "bundleKind": "geosite"
+  },
+  "refreshEverySeconds": 86400,
+  "paused": false,
+  "dueAt": "2026-11-05T12:20:26.88Z",
+  "fetch": {
+    "outcome": "partial",
+    "checkedAt": "2026-11-04T12:00:00Z",
+    "updatedAt": "2026-11-04T12:00:00Z",
+    "failures": 0,
+    "failureCode": null,
+    "retryAfter": null,
+    "missingTags": []
+  },
+  "usedBy": [
+    {
+      "kind": "split",
+      "split": "sr-split",
+      "rule": "r-streaming"
+    }
+  ]
+}

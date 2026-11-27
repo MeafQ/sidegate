@@ -1,9 +1,0 @@
-{
-  "name": "L",
-  "origin": {
-    "kind": "remote",
-    "url": null,
-    "refreshEverySeconds": 3600,
-    "paused": true
-  }
-}

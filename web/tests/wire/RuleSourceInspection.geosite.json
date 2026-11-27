@@ -1,0 +1,18 @@
+{
+  "kind": "inspection",
+  "format": "geosite",
+  "tags": [
+    {
+      "name": "netflix",
+      "domains": 40,
+      "ips": 0,
+      "skipped": 3
+    },
+    {
+      "name": "youtube",
+      "domains": 120,
+      "ips": 0,
+      "skipped": 9
+    }
+  ]
+}

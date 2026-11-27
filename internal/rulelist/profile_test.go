@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -64,7 +65,7 @@ func TestTheRoscomvpnProfilesRead(t *testing.T) {
 			domain.ProxyIP:     nil,
 		} {
 			spec, present := p.Buckets[b]
-			if !present || !slices.Equal(spec.Tags, tags) || spec.Skipped != 0 {
+			if present != (tags != nil) || !slices.Equal(spec.Tags, tags) || spec.Skipped != 0 { // An empty bucket is none.
 				t.Errorf("%s: %s is %+v, %t", name, b, spec, present)
 			}
 		}
@@ -114,7 +115,7 @@ func TestADeeplinkIsRefused(t *testing.T) {
 		}
 	}
 	f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(link)) })
-	if got := fetch(f, srv.URL, domain.RuleListFetchState{}); got.Next.Failure != string(catalogue.FailDeeplinkNotSupported) {
+	if got := fetch(f, srv.URL, domain.RuleSourceFetchState{}); got.Next.Failure != string(catalogue.FailDeeplinkNotSupported) {
 		t.Errorf("fetched: %+v", got.Next)
 	}
 	if _, code := f.Inspect(context.Background(), domain.NewSecret(srv.URL)); code != catalogue.FailDeeplinkNotSupported {
@@ -130,8 +131,13 @@ func TestOnlyAProfileIsAProfile(t *testing.T) {
 			t.Errorf("%s: %v", text, err)
 		}
 	}
-	if p, err := ParseProfile(`{"blocksites":[]}`); err != nil || len(p.Buckets) != 1 || len(p.Order()) != 0 {
+	if p, err := ParseProfile(`{"blocksites":[],"ProxySites":null}`); err != nil || len(p.Buckets) != 0 || len(p.Order()) != 0 {
 		t.Errorf("an empty bucket by another case: %+v, %v", p, err)
+	}
+	for _, text := range []string{`{"BlockSites":["a.example"],"ProxySites":{}}`, `{"BlockSites":["a.example"],"DirectIp":7}`, `{"BlockSites":["a.example"],"BlockIp":"1.2.3.0/24"}`} {
+		if _, err := ParseProfile(text); !errors.Is(err, ErrMalformedProfile) {
+			t.Errorf("a bucket of the wrong type, %s: %v", text, err)
+		}
 	}
 	big := `{"BlockSites":["a.example"],"Pad":"` + strings.Repeat("x", MaxProfileBytes) + `"}`
 	if _, err := ParseProfile(big); !errors.Is(err, ErrTooLarge) {
@@ -223,55 +229,54 @@ func testBundles(ps *profileServer) {
 	ps.set("/geoip.dat", bundleOf(geoIP("direct", false, "5.5.5.0/24"), geoIP("private", false, "10.0.0.0/8")))
 }
 
-func members(buckets ...domain.ProfileBucket) []ProfileMember {
-	out := make([]ProfileMember, len(buckets))
-	for i, b := range buckets {
-		out[i] = ProfileMember{Basis: Basis{List: domain.RuleListID(fmt.Sprintf("l%d", i)), Revision: 1}, Bucket: b}
-	}
-	return out
+// read reads the server's profile at path as a rule source, by a URL that carries a token.
+func (ps *profileServer) read(f *Fetcher, path string) SourceRead {
+	return ps.readCtx(context.Background(), f, path)
 }
 
-func (ps *profileServer) fetchBuckets(f *Fetcher, ms []ProfileMember) ProfileRefresh {
-	return f.FetchProfileBuckets(context.Background(), ProfileRequest{Location: domain.NewSecret(ps.srv.URL + "/profile?token=secret-token"), Members: ms})
+func (ps *profileServer) readCtx(ctx context.Context, f *Fetcher, path string) SourceRead {
+	return f.Read(ctx, SourceRequest{Basis: SourceBasis{Source: "p", Revision: 1}, Location: domain.NewSecret(ps.srv.URL + path + "?token=secret-token"), Shape: domain.ShapeProfile})
 }
 
-// Three Sites buckets read geosite.dat once between them, and geoip.dat, which none of them picks of,
-// never.
+// Every bucket a profile holds is read of one fetch, each bundle once between them, and a bucket of
+// its own entries alone reads no bundle.
 func TestEachBundleIsReadOnceForEveryBucket(t *testing.T) {
 	f, ps := newProfileServer(t)
 	testBundles(ps)
-	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads","full:x.example"],"ProxySites":["geosite:video","geosite:ads"],"DirectSites":["geosite:ru"],"DirectIp":["geoip:direct","geoip:private","9.9.9.0/24"]`))
-	got := ps.fetchBuckets(f, members(domain.BlockSites, domain.ProxySites, domain.DirectSites))
-	if ps.count("/profile") != 1 || ps.count("/geosite.dat") != 1 || ps.count("/geoip.dat") != 0 {
+	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads","full:x.example"],"ProxySites":["geosite:video","geosite:ads"],"DirectSites":["geosite:ru"],"DirectIp":["geoip:direct","geoip:private","9.9.9.0/24"],"BlockIp":[]`))
+	got := ps.read(f, "/profile")
+	if ps.count("/profile") != 1 || ps.count("/geosite.dat") != 1 || ps.count("/geoip.dat") != 1 {
 		t.Fatalf("asked %v", ps.asked)
+	}
+	if got.Outcome != catalogue.Updated || got.Profile == nil || got.Next.ETag != "" || !got.Next.UpdatedAt.Equal(t0) || got.Next.Outcome != domain.OutcomeOK {
+		t.Fatalf("%+v", got)
 	}
 	want := map[domain.ProfileBucket][]string{
 		domain.BlockSites:  {"domain:ads.example", "full:x.example"},
 		domain.ProxySites:  {"domain:ads.example", "domain:video.example", "full:cdn.video.example"},
 		domain.DirectSites: {"domain:ru.example", "domain:yandex"},
 	}
-	for i, r := range got.Lists {
-		b := members(domain.BlockSites, domain.ProxySites, domain.DirectSites)[i].Bucket
-		if r.Outcome != catalogue.Updated || !slices.Equal(r.Snapshot.Domains, want[b]) || r.Snapshot.Digest == "" || r.Next.ETag != "" || !r.Next.UpdatedAt.Equal(t0) {
-			t.Errorf("%s: %+v", b, r)
+	buckets := got.Profile.Buckets
+	if len(buckets) != 4 {
+		t.Errorf("buckets %v", slices.Sorted(maps.Keys(buckets)))
+	}
+	for b, domains := range want {
+		if !slices.Equal(buckets[b].Domains, domains) || buckets[b].Digest == "" {
+			t.Errorf("%s: %+v", b, buckets[b])
 		}
 	}
-	if got.Lists[0].Snapshot.Skipped != 1 || got.Lists[1].Snapshot.Skipped != 1 {
-		t.Errorf("the pattern under ads is skipped once in each list that picks it: %d %d", got.Lists[0].Snapshot.Skipped, got.Lists[1].Snapshot.Skipped)
+	if buckets[domain.BlockSites].Skipped != 1 || buckets[domain.ProxySites].Skipped != 1 {
+		t.Errorf("the pattern under ads is skipped once in each list that picks it: %+v", buckets)
 	}
-	if got.Profile == nil || got.Profile.Name != "Test" {
-		t.Errorf("profile %+v", got.Profile)
-	}
-	ip := ps.fetchBuckets(f, members(domain.DirectIP, domain.DirectSites))
-	if ps.count("/geoip.dat") != 1 || ps.count("/geosite.dat") != 2 {
-		t.Fatalf("asked %v", ps.asked)
-	}
-	if l := ip.Lists[0]; l.Outcome != catalogue.Updated || !slices.Equal(l.Snapshot.IPs, []string{"5.5.5.0/24", "9.9.9.0/24"}) || l.Snapshot.Skipped != 1 {
+	if l := buckets[domain.DirectIP]; !slices.Equal(l.IPs, []string{"5.5.5.0/24", "9.9.9.0/24"}) || l.Skipped != 1 {
 		t.Errorf("ips %+v", l)
 	}
-	ps.set("/profile", ps.profile(`"BlockSites":["full:x.example"],"DirectIp":["geoip:direct"]`))
-	ps.fetchBuckets(f, members(domain.BlockSites))
-	if ps.count("/geosite.dat") != 2 || ps.count("/geoip.dat") != 1 {
+	if h := got.Profile.Holds; h.Name != "Test" || h.Order != DefaultRouteOrder || h.Default != domain.ActionDirect {
+		t.Errorf("holds %+v", h)
+	}
+	ps.set("/profile", ps.profile(`"BlockSites":["full:x.example"]`))
+	ps.read(f, "/profile")
+	if ps.count("/geosite.dat") != 1 || ps.count("/geoip.dat") != 1 {
 		t.Errorf("a bucket of its own entries alone read a bundle: %v", ps.asked)
 	}
 	for path, hs := range ps.headers {
@@ -297,12 +302,12 @@ func TestAMutableBundleIsReadAgainUnderAnUnchangedProfile(t *testing.T) {
 		w.Header().Set("ETag", `"p1"`)
 		w.Write(body)
 	}
-	ms := members(domain.BlockSites)
-	first := ps.fetchBuckets(f, ms).Lists[0]
+	first := ps.read(f, "/profile")
 	ps.set("/geosite.dat", geoSite("ads", site{geoRootDomain, "ads.example"}, site{geoRootDomain, "more-ads.example"}))
-	ms[0].State = domain.RuleListFetchState{ETag: `"p1"`, CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour)}
-	second := ps.fetchBuckets(f, ms).Lists[0]
-	if second.Outcome != catalogue.Updated || second.Snapshot.Digest == first.Snapshot.Digest || len(second.Snapshot.Domains) != 2 {
+	second := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(ps.srv.URL + "/profile"), Shape: domain.ShapeProfile, Conditional: true,
+		State: domain.RuleSourceFetchState{ETag: `"p1"`, CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour)}})
+	before, after := first.Profile.Buckets[domain.BlockSites], second.Profile.Buckets[domain.BlockSites]
+	if second.Outcome != catalogue.Updated || after.Digest == before.Digest || len(after.Domains) != 2 {
 		t.Errorf("the bundle's change was missed: %+v", second)
 	}
 	if ps.count("/geosite.dat") != 2 {
@@ -350,16 +355,13 @@ func TestANestedURLIsABundleOnTheGuardedClient(t *testing.T) {
 	} {
 		ps.set("/profile", fmt.Appendf(nil, `{"Geositeurl":%q,"BlockSites":["geosite:direct"]}`, c.geosite)) // A tag geoip.dat holds too.
 		ps.set("/list", []byte("a.example\n"))
-		got := ps.fetchBuckets(f, members(domain.BlockSites, domain.ProxySites))
-		for _, l := range got.Lists {
-			if l.Outcome != catalogue.FetchFailed || l.Next.Failure != string(c.want) {
-				t.Errorf("%s: %+v", c.name, l.Next)
-			}
+		if got := ps.read(f, "/profile"); got.Outcome != catalogue.FetchFailed || got.Next.Failure != string(c.want) || got.Profile != nil {
+			t.Errorf("%s: %+v", c.name, got.Next)
 		}
 	}
 	ps.serve["/hop"] = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/geosite.dat", http.StatusFound) }
 	ps.set("/profile", fmt.Appendf(nil, `{"Geositeurl":"%s/hop","BlockSites":["geosite:ads"]}`, ps.srv.URL))
-	if got := ps.fetchBuckets(f, members(domain.BlockSites)).Lists[0]; got.Outcome != catalogue.Updated {
+	if got := ps.read(f, "/profile"); got.Outcome != catalogue.Updated {
 		t.Fatalf("through a redirect: %+v", got)
 	}
 	ps.mu.Lock()
@@ -378,33 +380,57 @@ func TestAProfileIsBounded(t *testing.T) {
 	f, ps := newProfileServer(t)
 	testBundles(ps)
 	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads"],"Pad":"`+strings.Repeat("x", MaxProfileBytes)+`"`))
-	if got := ps.fetchBuckets(f, members(domain.BlockSites)).Lists[0]; got.Next.Failure != string(catalogue.FailTooLarge) || ps.count("/geosite.dat") != 0 {
+	if got := ps.read(f, "/profile"); got.Next.Failure != string(catalogue.FailTooLarge) || ps.count("/geosite.dat") != 0 {
 		t.Errorf("%+v, asked %v", got.Next, ps.asked)
 	}
 }
 
-// A tag a bundle lacks, and a bucket that holds nothing, fail every member alike.
+// A tag a bundle lacks, a bucket whose entries give nothing, and a bucket of the wrong type fail the
+// whole profile, so none of its lists is read as though the profile dropped it.
 func TestAProfileFailsWholeForOneBucket(t *testing.T) {
 	f, ps := newProfileServer(t)
 	testBundles(ps)
-	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads","geosite:nope"],"ProxySites":["geosite:video"],"BlockIp":[],"DirectSites":["regexp:x"],"ProxyIp":["geoip:gone"]`))
-	missing := ps.fetchBuckets(f, members(domain.BlockSites, domain.ProxySites, domain.ProxyIP))
-	for _, l := range missing.Lists {
-		if l.Outcome != catalogue.FetchFailed || l.Next.Failure != string(catalogue.FailMissingTag) || !slices.Equal(l.Missing, []string{"geoip:gone", "geosite:nope"}) || l.Next.Failures != 1 {
-			t.Errorf("missing: %+v", l)
-		}
+	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads","geosite:nope"],"ProxySites":["geosite:video"],"BlockIp":[],"ProxyIp":["geoip:gone"]`))
+	missing := ps.read(f, "/profile")
+	if missing.Outcome != catalogue.FetchFailed || missing.Next.Failure != string(catalogue.FailMissingTag) || !slices.Equal(missing.Next.MissingTags, []string{"geoip:gone", "geosite:nope"}) ||
+		missing.Next.Failures != 1 || missing.Next.Outcome != domain.OutcomeFailed || missing.Profile != nil {
+		t.Errorf("missing: %+v", missing)
 	}
-	for _, b := range []domain.ProfileBucket{domain.BlockIP, domain.DirectSites, domain.DirectIP} {
-		empty := ps.fetchBuckets(f, members(domain.ProxySites, b))
-		for _, l := range empty.Lists {
-			if l.Outcome != catalogue.FetchFailed || l.Next.Failure != string(catalogue.FailNoUsableEntries) {
-				t.Errorf("%s: %+v", b, l.Next)
-			}
+	for name, buckets := range map[string]string{
+		"a pattern alone":   `"BlockSites":["geosite:ads"],"DirectSites":["regexp:x"]`,
+		"IPv6 alone":        `"BlockSites":["geosite:ads"],"DirectIp":["2001:db8::/32"]`,
+		"an object":         `"BlockSites":["geosite:ads"],"DirectIp":{"a":1}`,
+		"a number of items": `"BlockSites":["geosite:ads"],"DirectSites":[1, 2]`,
+	} {
+		ps.set("/profile", ps.profile(buckets))
+		got := ps.read(f, "/profile")
+		if got.Outcome != catalogue.FetchFailed || got.Profile != nil {
+			t.Errorf("%s: %+v", name, got.Next)
 		}
 	}
 	ps.set("/profile", []byte(`{"BlockSites":["geosite:ads"]}`))
-	if l := ps.fetchBuckets(f, members(domain.BlockSites)).Lists[0]; l.Next.Failure != string(catalogue.FailMissingTag) || !slices.Equal(l.Missing, []string{"geosite:ads"}) {
+	if l := ps.read(f, "/profile"); l.Next.Failure != string(catalogue.FailMissingTag) || !slices.Equal(l.Next.MissingTags, []string{"geosite:ads"}) {
 		t.Errorf("no bundle URL: %+v", l)
+	}
+	ps.set("/profile", []byte(`{"BlockSites":[],"ProxySites":null}`))
+	if l := ps.read(f, "/profile"); l.Outcome != catalogue.Updated || len(l.Profile.Buckets) != 0 {
+		t.Errorf("a profile that holds no bucket now: %+v", l)
+	}
+}
+
+// A profile's URL that now holds one list or a bundle is a profile no more, and what it held stays.
+func TestAProfileThatChangedShapeFails(t *testing.T) {
+	f, ps := newProfileServer(t)
+	testBundles(ps)
+	ps.set("/list", []byte("a.example\n"))
+	for _, path := range []string{"/list", "/geosite.dat"} {
+		if got := ps.read(f, path); got.Next.Failure != string(catalogue.FailFormatChanged) {
+			t.Errorf("%s: %+v", path, got.Next)
+		}
+	}
+	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads"]`))
+	if got := fetch(f, ps.srv.URL+"/profile", domain.RuleSourceFetchState{}); got.Next.Failure != string(catalogue.FailFormatChanged) {
+		t.Errorf("a single list that is now a profile: %+v", got.Next)
 	}
 }
 
@@ -421,16 +447,14 @@ func TestAProfileFetchEndsWithItsContext(t *testing.T) {
 		<-r.Context().Done()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan ProfileRefresh, 1)
-	go func() {
-		done <- f.FetchProfileBuckets(ctx, ProfileRequest{Location: domain.NewSecret(ps.srv.URL + "/profile"), Members: members(domain.BlockSites)})
-	}()
+	done := make(chan SourceRead, 1)
+	go func() { done <- ps.readCtx(ctx, f, "/profile") }()
 	<-started
 	cancel()
 	select {
 	case got := <-done:
-		if got.Lists[0].Outcome != catalogue.FetchFailed {
-			t.Errorf("a cancelled download: %+v", got.Lists[0])
+		if got.Outcome != catalogue.FetchFailed {
+			t.Errorf("a cancelled download: %+v", got)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a cancelled download kept on")
@@ -440,37 +464,8 @@ func TestAProfileFetchEndsWithItsContext(t *testing.T) {
 	defer func() { <-f.heavy }()
 	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if got := f.FetchProfileBuckets(ctx, ProfileRequest{Location: domain.NewSecret(ps.srv.URL + "/profile"), Members: members(domain.BlockSites)}); got.Lists[0].Next.Failure != string(catalogue.FailTimeout) {
-		t.Errorf("waiting for the gate: %+v", got.Lists[0].Next)
-	}
-}
-
-// A list picks a profile's bucket, and a profile is never read as one list or a bundle's tags.
-func TestAProfileIsPickedByBucket(t *testing.T) {
-	f, ps := newProfileServer(t)
-	testBundles(ps)
-	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads"]`))
-	ps.set("/list", []byte("a.example\n"))
-	pick := func(path string, sel *domain.RuleListSelection) Refresh {
-		return f.Fetch(context.Background(), Request{Basis: Basis{List: "l", Revision: 2}, Location: domain.NewSecret(ps.srv.URL + path), Selection: sel})
-	}
-	bucket := &domain.RuleListSelection{Kind: domain.SelectProfileBucket, Bucket: domain.BlockSites}
-	if got := pick("/profile", bucket); got.Outcome != catalogue.Updated || !slices.Equal(got.Snapshot.Domains, []string{"domain:ads.example"}) || got.Basis.Revision != 2 {
-		t.Errorf("picked: %+v", got)
-	}
-	for _, c := range []struct {
-		path string
-		sel  *domain.RuleListSelection
-		want catalogue.FailureCode
-	}{
-		{"/profile", nil, catalogue.FailSelectionRequired},
-		{"/profile", picking("ads"), catalogue.FailSelectionNotSupported},
-		{"/list", bucket, catalogue.FailSelectionNotSupported},
-		{"/geosite.dat", bucket, catalogue.FailSelectionNotSupported},
-	} {
-		if got := pick(c.path, c.sel); got.Next.Failure != string(c.want) {
-			t.Errorf("%s %+v: %+v", c.path, c.sel, got.Next)
-		}
+	if got := ps.readCtx(ctx, f, "/profile"); got.Next.Failure != string(catalogue.FailTimeout) {
+		t.Errorf("waiting for the gate: %+v", got.Next)
 	}
 }
 
@@ -545,16 +540,11 @@ func TestAKnownProfileIsReadNoFurtherThanItsCap(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, ContentLength: -1, Request: r}, nil
 	})
 	location := domain.NewSecret("https://profile.test/routing.json")
-	got := f.FetchProfileBuckets(context.Background(), ProfileRequest{Location: location, Members: members(domain.BlockSites, domain.ProxySites)})
-	for _, l := range got.Lists {
-		if l.Outcome != catalogue.FetchFailed || l.Next.Failure != string(catalogue.FailTooLarge) {
-			t.Errorf("%+v", l.Next)
+	for range 2 {
+		got := f.Read(context.Background(), SourceRequest{Location: location, Shape: domain.ShapeProfile})
+		if got.Outcome != catalogue.FetchFailed || got.Next.Failure != string(catalogue.FailTooLarge) {
+			t.Errorf("%+v", got.Next)
 		}
-	}
-	picked := f.Fetch(context.Background(), Request{Basis: Basis{List: "l", Revision: 1}, Location: location,
-		Selection: &domain.RuleListSelection{Kind: domain.SelectProfileBucket, Bucket: domain.BlockSites}})
-	if picked.Next.Failure != string(catalogue.FailTooLarge) {
-		t.Errorf("one list's fetch: %+v", picked.Next)
 	}
 	if len(bodies) != 2 {
 		t.Fatalf("asked %d times", len(bodies))
@@ -600,10 +590,8 @@ func TestAProfileHoldsTheHeavyGateThroughEveryBundle(t *testing.T) {
 		<-release
 		w.Write(ip)
 	}
-	resolve := func(path string, into chan<- ProfileRefresh) {
-		into <- f.FetchProfileBuckets(context.Background(), ProfileRequest{Location: domain.NewSecret(ps.srv.URL + path), Members: members(domain.BlockSites, domain.DirectIP)})
-	}
-	first, second := make(chan ProfileRefresh, 1), make(chan ProfileRefresh, 1)
+	resolve := func(path string, into chan<- SourceRead) { into <- ps.read(f, path) }
+	first, second := make(chan SourceRead, 1), make(chan SourceRead, 1)
 	go resolve("/one", first)
 	<-asked // The first has decoded geosite.dat and waits on geoip.dat.
 	go resolve("/two", second)
@@ -616,13 +604,11 @@ func TestAProfileHoldsTheHeavyGateThroughEveryBundle(t *testing.T) {
 		t.Errorf("the second profile read a bundle while the first held collected entries: %v", ps.asked)
 	}
 	close(release)
-	for name, ch := range map[string]chan ProfileRefresh{"first": first, "second": second} {
+	for name, ch := range map[string]chan SourceRead{"first": first, "second": second} {
 		select {
 		case got := <-ch:
-			for _, l := range got.Lists {
-				if l.Outcome != catalogue.Updated {
-					t.Errorf("%s: %+v", name, l.Next)
-				}
+			if got.Outcome != catalogue.Updated {
+				t.Errorf("%s: %+v", name, got.Next)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatalf("%s never finished", name)
@@ -639,11 +625,8 @@ func TestOneURLIsNeverBothBundles(t *testing.T) {
 	f, ps := newProfileServer(t)
 	testBundles(ps)
 	ps.set("/profile", fmt.Appendf(nil, `{"Geositeurl":"%s/geosite.dat","Geoipurl":"%s/geosite.dat","BlockSites":["geosite:ads"],"DirectIp":["geoip:direct"]}`, ps.srv.URL, ps.srv.URL))
-	got := ps.fetchBuckets(f, members(domain.BlockSites, domain.DirectIP))
-	for _, l := range got.Lists {
-		if l.Outcome != catalogue.FetchFailed || l.Next.Failure != string(catalogue.FailUnknownFormat) {
-			t.Errorf("%+v", l.Next)
-		}
+	if got := ps.read(f, "/profile"); got.Outcome != catalogue.FetchFailed || got.Next.Failure != string(catalogue.FailUnknownFormat) {
+		t.Errorf("%+v", got.Next)
 	}
 	if _, code := f.Inspect(context.Background(), domain.NewSecret(ps.srv.URL+"/profile")); code != catalogue.FailUnknownFormat {
 		t.Errorf("inspect: %s", code)
@@ -651,7 +634,8 @@ func TestOneURLIsNeverBothBundles(t *testing.T) {
 	if n := ps.count("/geosite.dat"); n != 0 {
 		t.Errorf("read the shared URL %d times", n)
 	}
-	if one := ps.fetchBuckets(f, members(domain.BlockSites)).Lists[0]; one.Outcome != catalogue.Updated {
+	ps.set("/profile", fmt.Appendf(nil, `{"Geositeurl":"%s/geosite.dat","Geoipurl":"%s/geosite.dat","BlockSites":["geosite:ads"]}`, ps.srv.URL, ps.srv.URL))
+	if one := ps.read(f, "/profile"); one.Outcome != catalogue.Updated {
 		t.Errorf("a pick of one bundle alone: %+v", one.Next)
 	}
 }
@@ -678,13 +662,29 @@ func TestJSONThatIsBothFormatsIsRefusedAlike(t *testing.T) {
 	f, ps := newProfileServer(t)
 	ps.set("/both", []byte(both))
 	location := domain.NewSecret(ps.srv.URL + "/both")
-	if got := fetch(f, location.Reveal(), domain.RuleListFetchState{}); got.Next.Failure != string(catalogue.FailUnknownFormat) {
+	if got := fetch(f, location.Reveal(), domain.RuleSourceFetchState{}); got.Next.Failure != string(catalogue.FailUnknownFormat) {
 		t.Errorf("one list: %+v", got.Next)
 	}
-	if got := f.FetchProfileBuckets(context.Background(), ProfileRequest{Location: location, Members: members(domain.BlockSites)}).Lists[0]; got.Next.Failure != string(catalogue.FailUnknownFormat) {
+	if got := f.Read(context.Background(), SourceRequest{Location: location, Shape: domain.ShapeProfile}); got.Next.Failure != string(catalogue.FailUnknownFormat) {
 		t.Errorf("a profile: %+v", got.Next)
 	}
 	if _, code := f.Inspect(context.Background(), location); code != catalogue.FailUnknownFormat {
 		t.Errorf("inspect: %s", code)
+	}
+}
+
+// A bundle that asks the gateway to wait fails the profile on its own answer, so the source waits as
+// long as the bundle's host asked, though the profile itself was a 200.
+func TestABundlesRetryAfterHoldsItsProfile(t *testing.T) {
+	f, ps := newProfileServer(t)
+	testBundles(ps)
+	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads"]`))
+	ps.serve["/geosite.dat"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "7200")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	got := ps.read(f, "/profile")
+	if got.Outcome != catalogue.FetchFailed || got.Next.Failure != "http_429" || got.Next.RetryAfter.Before(t0.Add(2*time.Hour)) {
+		t.Errorf("a profile whose bundle answered 429: %+v", got.Next)
 	}
 }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useBlocker, useLocation, useNavigate, useParams } from "react-router"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, InfoIcon, PlusIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
+import { AlertCircleIcon, AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, InfoIcon, PencilIcon, PlusIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -15,7 +15,7 @@ import { NameEdit } from "@/components/name-edit"
 import { exitTroubles, useStandings } from "@/components/nav"
 import { Loaded, useRead, type Read } from "@/components/page"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
-import { AddRuleList } from "@/components/rule-list-dialog"
+import { AddRuleList, EditRuleList } from "@/components/rule-list-dialog"
 import { NotFound } from "@/components/slot-board"
 import { NoAnswer } from "@/components/source-details"
 import { DeleteButton } from "@/components/source-heading"
@@ -25,9 +25,10 @@ import { OpenMenus } from "@/components/switch-menu"
 import { say } from "@/components/toast"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
-import type { InsertedRule } from "@/lib/rule-profile"
+import { insertedRules, type InsertedRule } from "@/lib/rule-profile"
+import { listTrouble, sourceOf } from "@/lib/rule-sources"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
-import type { Exit, LeafExit, RuleId, RuleListId, ServerView, SlotRuleInput, SlotView, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
+import type { Exit, LeafExit, RuleId, RuleListId, RuleListView, ServerView, SlotRuleInput, SlotView, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, listName, ownerOf, routeLine, ruleRoute, sameExit, splitRouteAt, toRuleInput, type ExitSegment, type OwnerUsage, type Route } from "@/lib/slots"
 import { noServers, splitRouteRefusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
@@ -40,8 +41,13 @@ type Servers = Map<ServerView["id"], ServerView>
 const MOST_RULES = 32
 
 /** One rule as the page edits it: its list and Exit, null until picked, and its id, null until the daemon names it. `localKey` is the
- * page's alone and stays the rule's through every move, pick and Save, so its row and what is focused in it stay too. */
-type DraftRule = { readonly localKey: string; readonly id: RuleId | null; readonly list: RuleListId | null; readonly exit: LeafExit | null }
+ * page's alone and stays the rule's through every move, pick and Save, so its row and what is focused in it stay too. `serverOnly`:
+ * a profile's proxied list put in by an import, whose Exit is a server's until its list changes. */
+type DraftRule = { readonly localKey: string; readonly id: RuleId | null; readonly list: RuleListId | null; readonly exit: LeafExit | null; readonly serverOnly?: boolean }
+
+/** A rule with `patch` on it: a new list is no import's any more. */
+const patched = (rule: DraftRule, patch: Partial<DraftRule>): DraftRule =>
+  ({ ...rule, ...patch, serverOnly: patch.list !== undefined && patch.list !== rule.list ? undefined : rule.serverOnly })
 
 /** A split route as one form. */
 type SplitRouteDraft = { name: string; default: LeafExit; rules: readonly DraftRule[] }
@@ -56,20 +62,24 @@ const MATCHING: readonly Line[] = [
 
 const complete = (rule: DraftRule): rule is DraftRule & { list: RuleListId; exit: LeafExit } => rule.list !== null && rule.exit !== null
 
-/** The rules with an import's in place of the one whose New rule list made them, `to`, or after the rest while that rule is gone. The
- * first takes that rule's place and keeps its key, with the import's own Exit: a proxied list's is the owner's to pick, never the
- * Exit the rule had. Null when they no longer fit the cap: the draft then keeps every rule it has. */
-function withInserted(rules: readonly DraftRule[], to: string | null, made: readonly InsertedRule[]): DraftRule[] | null {
+/** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place
+ * and keeps its key, with the import's own Exit: a proxied list's is the owner's to pick, never the Exit the rule had. Otherwise they
+ * go in after it, and it stays as it is. Null when they no longer fit the cap: the draft then keeps every rule it has. */
+function withInserted(rules: readonly DraftRule[], to: string | null, made: readonly InsertedRule[], replace: boolean): DraftRule[] | null {
   const at = to === null ? -1 : rules.findIndex((r) => r.localKey === to)
-  if (rules.length - (at >= 0 ? 1 : 0) + made.length > MOST_RULES) return null
-  const fresh = made.map((r, i): DraftRule => (i === 0 && at >= 0 ? { ...rules[at], list: r.list, exit: r.exit } : { localKey: newId(), id: null, list: r.list, exit: r.exit }))
-  return at >= 0 ? rules.toSpliced(at, 1, ...fresh) : [...rules, ...fresh]
+  const takes = replace && at >= 0
+  if (rules.length - (takes ? 1 : 0) + made.length > MOST_RULES) return null
+  const fresh = made.map((r, i): DraftRule => {
+    const rule = { list: r.list, exit: r.exit, serverOnly: r.proxied || undefined }
+    return i === 0 && takes ? { ...rules[at], ...rule } : { localKey: newId(), id: null, ...rule }
+  })
+  return takes ? rules.toSpliced(at, 1, ...fresh) : at >= 0 ? rules.toSpliced(at + 1, 0, ...fresh) : [...rules, ...fresh]
 }
 
-/** Says an import's lists were made but not inserted, as the split route is full. */
+/** Says an import's lists, made now or before, were not inserted, as the split route is full. */
 const NO_ROOM = "split-route:no-room" as ControlKey
-const sayNoRoom = (made: readonly InsertedRule[]) => say({
-  id: NO_ROOM, mark: "danger", what: `${counted(made.length, "list")} added to Rule lists`,
+const sayNoRoom = (made: readonly InsertedRule[], added: boolean) => say({
+  id: NO_ROOM, mark: "danger", what: added ? `${counted(made.length, "list")} added to Rule lists` : `${counted(made.length, "list")} not inserted`,
   why: `This split route is at its ${MOST_RULES}-rule limit, so they weren't inserted.`, muted: null, button: null, stays: true,
 }, () => {})
 
@@ -113,7 +123,7 @@ const REMOVE_TARGET = "relative after:absolute max-sm:after:-inset-1.5"
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
 
 /** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes. */
-function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, menuKey, keyOf }: {
+function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onEditList, onInsertAll, menuKey, keyOf }: {
   rules: readonly DraftRule[]
   defaultExit: LeafExit
   activeSlot: SlotView | null
@@ -132,7 +142,9 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
   onMoveRule: (i: number, by: -1 | 1) => void
   onRemoveRule: (i: number) => void
   onChangeDefault: (exit: LeafExit) => void
-  onNewList: (ruleKey: string) => void
+  onNewList: (ruleKey: string, text: string) => void
+  onEditList: (id: RuleListId) => void
+  onInsertAll: (ruleKey: string, lists: readonly RuleListView[]) => void
   menuKey: (key: string) => string
   keyOf: (usage: OwnerUsage) => string
 }) {
@@ -183,6 +195,12 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
             const route = incomplete ? null : liveOf(activeSlot && live ? ruleRoute(activeSlot, live) : null, unchanged)
             const segment = segmentOf(rule.exit, route)
             const amber = flagIncomplete && incomplete
+            /* One ExitMenu either way, so a rule whose list changes keeps its Exit's control. */
+            const exitMenu = {
+              value: rule.exit, busy: locked, pending: applying(route), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
+              label: `Exit of rule ${n}`, align: "end", factSide: "left", className: cn("min-w-0 flex-1", TAP),
+            } as const
+            const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
             return (
               <li key={rule.localKey} data-rule={rule.localKey} aria-label={`Rule ${n}`} className={cn("flex", blocked && FAILED_TINT)}>
                 {rules.length > 1 ? (
@@ -203,13 +221,15 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
                 <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
                   <div className={PAIR}>
                     <div className="flex min-w-0 items-center gap-1.5" data-field="list">
-                      <ListPicker value={rule.list} lists={view.ruleLists} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("min-w-0 flex-1", TAP)} onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={() => onNewList(rule.localKey)} />
-                      {!dirty && live?.listPending && <span role="img" aria-label="Update pending" title="Update pending" className="text-muted-foreground flex shrink-0"><ClockIcon aria-hidden className="size-3.5" /></span>}
+                      <ButtonGroup className="w-full min-w-0 flex-1">
+                        <ListPicker value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("min-w-0 flex-1", TAP)}
+                          onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
+                        {rule.list !== null && <EditSegment list={view.ruleLists.find((l) => l.id === rule.list)} view={view} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
+                      </ButtonGroup>
                     </div>
                     {ARROW}
                     {exitColumn("exit",
-                      <ExitMenu value={rule.exit} onChange={(exit) => onChangeRule(rule.localKey, { exit })} busy={locked} pending={applying(route)} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-                        label={`Exit of rule ${n}`} align="end" factSide="left" className={cn("min-w-0 flex-1", TAP)} />,
+                      rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />,
                       segment, <RouteSegment segment={segment} route={route} menuKey={menuKey(rule.localKey)} keyOf={keyOf} view={view} servers={servers} />)}
                   </div>
                   <Button type="button" data-part="remove" variant="ghost" size="icon" className={cn("text-muted-foreground hover:text-destructive shrink-0 self-center", TRAIL, REMOVE_TARGET)} aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
@@ -221,10 +241,14 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
           })}
         </ol>
       )}
-      <button type="button" data-add-rule disabled={add.disabled} onClick={add.onPress}
-        className="text-muted-foreground hover:text-foreground hover:bg-muted/35 focus-visible:bg-muted/35 focus-visible:text-foreground focus-visible:ring-ring/50 flex w-full text-left text-xs/relaxed transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50">
-        <span className={cn(railBase, "items-center justify-center")}><PlusIcon className="size-3.5" aria-hidden /></span>
-        <span className="flex min-h-9 items-center px-2.5 sm:min-h-8 sm:px-4.5">{add.words}</span>
+      <button type="button" data-add-rule disabled={add.disabled} onClick={add.onPress} className="group/add flex w-full text-left text-xs outline-none disabled:pointer-events-none disabled:opacity-50">
+        <span aria-hidden className={railBase} />
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 p-2 sm:p-2.5">
+          <span className={cn(TAP, "border-foreground/25 text-foreground/75 flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-dashed px-2.5 font-medium transition-colors group-hover/add:border-foreground/45 group-hover/add:bg-muted/50 group-hover/add:text-foreground group-focus-visible/add:border-ring group-focus-visible/add:ring-ring/30 group-focus-visible/add:ring-2")}>
+            <PlusIcon className="size-3.5 shrink-0" aria-hidden /><span>{add.words}</span>
+          </span>
+          <span aria-hidden className={cn("shrink-0", TRAIL)} />
+        </span>
       </button>
       <section aria-label="Default" className={cn("bg-muted/20 flex", defBlocked && FAILED_TINT)}>
         <div className={cn(railBase, "items-center justify-center")}>
@@ -247,9 +271,37 @@ function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, server
   )
 }
 
-/** Add rule, or Create rule list while no list has entries and no rule stands yet. */
+/** Add rule, or Create rule list while no list has entries and no rule stands yet. At the cap it says so. */
 const addRow = (canRule: boolean, out: boolean, count: number, rule: () => void, newList: () => void): AddRow =>
-  canRule ? { words: "Add rule", disabled: out || count >= MOST_RULES, onPress: rule } : { words: "Create rule list", disabled: out, onPress: newList }
+  !canRule ? { words: "Create rule list", disabled: out, onPress: newList }
+    : count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule }
+    : { words: "Add rule", disabled: out, onPress: rule }
+
+const SEGMENT_TONES = {
+  bad: "text-destructive border-destructive/35 bg-destructive/10 hover:bg-destructive/15 hover:text-destructive",
+  warn: "text-warning border-warning/35 bg-warning/10 hover:bg-warning/15 hover:text-warning",
+  quiet: "text-muted-foreground hover:text-foreground",
+} as const
+
+/** The rule list's end of its picker: Edit, opened over the split route, which takes the list's trouble when it has one, or says its
+ * update is still to reach the core. */
+function EditSegment({ list, view, pending, disabled, onEdit }: { list: RuleListView | undefined; view: View; pending: boolean; disabled: boolean; onEdit: (id: RuleListId) => void }) {
+  if (list === undefined) return null
+  const trouble = listTrouble(list, sourceOf(list, view.ruleSources))
+  const [tone, icon, title] = trouble?.kind === "removed" ? ["bad", AlertCircleIcon, "Removed upstream · Review list"] as const
+    : trouble?.kind === "empty" ? ["bad", AlertCircleIcon, "No entries · Edit list"] as const
+    : trouble?.kind === "missing" ? [trouble.tone === "bad" ? "bad" : "warn", trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon, `${trouble.words} · Edit tags`] as const
+    : trouble?.kind === "failing" ? ["warn", AlertTriangleIcon, "Refresh failing · Review list"] as const
+    : pending ? ["quiet", ClockIcon, "Update pending · Edit list"] as const
+    : ["quiet", PencilIcon, `Edit ${list.name}`] as const
+  const Icon = icon
+  return (
+    <Button type="button" variant="outline" size="icon" data-part="edit-list" className={cn("size-9 shrink-0 sm:size-7", SEGMENT_TONES[tone])} aria-label={`Edit ${list.name}`} title={title} disabled={disabled}
+      onClick={() => onEdit(list.id)}>
+      <Icon aria-hidden className="size-3.5" />
+    </Button>
+  )
+}
 
 /** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. */
 function usePipelineFocus(container: HTMLElement | null) {
@@ -315,7 +367,8 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
 
   const [helpOpen, setHelpOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const [adding, setAdding] = useState<{ opening: string; to: string | null } | null>(null)
+  const [adding, setAdding] = useState<{ opening: string; to: string | null; text: string } | null>(null)
+  const [editing, setEditing] = useState<RuleListId | null>(null)
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
   const focus = usePipelineFocus(containerEl)
 
@@ -327,7 +380,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
     setDrafted(next)
     edit({ rules: next })
   }
-  const changeRule = (key: string, patch: Partial<DraftRule>) => editRules(rules.map((r) => (r.localKey === key ? { ...r, ...patch } : r)))
+  const changeRule = (key: string, patch: Partial<DraftRule>) => editRules(rules.map((r) => (r.localKey === key ? patched(r, patch) : r)))
   const addRule = (listId: RuleListId | null) => {
     const rule: DraftRule = { localKey: newId(), id: null, list: listId, exit: null }
     focus({ key: rule.localKey, part: listId === null ? "list" : "exit" })
@@ -353,14 +406,16 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       changeRule(adding.to, { list: id })
     }
   }
-  const insertRules = (made: readonly InsertedRule[]) => {
-    if (!adding) return
-    const next = withInserted(rules, adding.to, made)
-    if (next === null) return sayNoRoom(made)
+  const insertAt = (at: string | null, made: readonly InsertedRule[], replace: boolean, added: boolean) => {
+    const next = withInserted(rules, at, made, replace)
+    if (next === null) return sayNoRoom(made, added)
     const to = insertedFocus(next, rules)
     if (to) focus(to)
     editRules(next)
   }
+  const insertRules = (made: readonly InsertedRule[]) => { if (adding) insertAt(adding.to, made, true, true) }
+  /* Add all fills an empty rule, and goes in after one with a list, which it keeps. */
+  const insertAll = (key: string, made: readonly RuleListView[]) => insertAt(key, insertedRules(made), rules.find((r) => r.localKey === key)?.list === null, false)
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     (form.dirty || saving) && currentLocation.pathname !== nextLocation.pathname)
@@ -433,8 +488,8 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       <OpenMenus>
         <PipelineCard rules={rules} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} locked={out} dirty={form.dirty} flagIncomplete used={used}
           onChangeRule={changeRule} onMoveRule={moveRule} onRemoveRule={removeRule} onChangeDefault={(to) => edit({ default: to })}
-          add={addRow(anyLists || rules.length > 0, out, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null }))}
-          onNewList={(key) => setAdding({ opening: newId(), to: key })} menuKey={menuKey} keyOf={usageKey} />
+          add={addRow(anyLists || rules.length > 0, out, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null, text: "" }))}
+          onNewList={(key, text) => setAdding({ opening: newId(), to: key, text })} onEditList={setEditing} onInsertAll={insertAll} menuKey={menuKey} keyOf={usageKey} />
       </OpenMenus>
 
       {form.refusal !== null && <FieldError>{splitRouteRefusalWords(form.refusal)}</FieldError>}
@@ -477,7 +532,9 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
         </AlertDialogContent>
       </AlertDialog>
 
-      {adding && <AddRuleList key={adding.opening} opening={adding.opening} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)} onClose={() => setAdding(null)} />}
+      {adding && <AddRuleList key={adding.opening} opening={adding.opening} initialText={adding.text} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)}
+        used={used} current={rules.find((r) => r.localKey === adding.to)?.list ?? null} onClose={() => setAdding(null)} />}
+      {editing !== null && view.ruleLists.some((l) => l.id === editing) && <EditRuleList key={editing} list={view.ruleLists.find((l) => l.id === editing)!} view={view} focusEntries onClose={() => setEditing(null)} />}
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
     </div>
   )
@@ -512,14 +569,15 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
   const { name, rules, default: defaultExit } = form.shown
 
   const [helpOpen, setHelpOpen] = useState(false)
-  const [adding, setAdding] = useState<{ opening: string; to: string | null } | null>(null)
+  const [adding, setAdding] = useState<{ opening: string; to: string | null; text: string } | null>(null)
+  const [editing, setEditing] = useState<RuleListId | null>(null)
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
   const focus = usePipelineFocus(containerEl)
 
   const made = !out && form.made !== null && view.splitRoutes.some((s) => s.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) navigate(splitRouteAt(made), { replace: true }) }, [made, navigate])
 
-  const changeRule = (key: string, patch: Partial<DraftRule>) => form.edit({ rules: rules.map((r) => (r.localKey === key ? { ...r, ...patch } : r)) })
+  const changeRule = (key: string, patch: Partial<DraftRule>) => form.edit({ rules: rules.map((r) => (r.localKey === key ? patched(r, patch) : r)) })
   const addRule = (listId: RuleListId | null) => {
     const rule: DraftRule = { localKey: newId(), id: null, list: listId, exit: null }
     focus({ key: rule.localKey, part: listId === null ? "list" : "exit" })
@@ -545,14 +603,16 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
       changeRule(adding.to, { list: id })
     }
   }
-  const insertRules = (made: readonly InsertedRule[]) => {
-    if (!adding) return
-    const next = withInserted(rules, adding.to, made)
-    if (next === null) return sayNoRoom(made)
+  const insertAt = (at: string | null, made: readonly InsertedRule[], replace: boolean, added: boolean) => {
+    const next = withInserted(rules, at, made, replace)
+    if (next === null) return sayNoRoom(made, added)
     const to = insertedFocus(next, rules)
     if (to) focus(to)
     form.edit({ rules: next })
   }
+  const insertRules = (made: readonly InsertedRule[]) => { if (adding) insertAt(adding.to, made, true, true) }
+  /* Add all fills an empty rule, and goes in after one with a list, which it keeps. */
+  const insertAll = (key: string, made: readonly RuleListView[]) => insertAt(key, insertedRules(made), rules.find((r) => r.localKey === key)?.list === null, false)
 
   const typed = typing ?? name
   const edited = typed !== free || defaultExit.kind !== "direct" || rules.length !== initialRule.length || rules.some((r) => r.list !== null || r.exit !== null)
@@ -611,8 +671,8 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
       <OpenMenus>
         <PipelineCard rules={rules} defaultExit={defaultExit} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} locked={out} dirty={false} flagIncomplete={edited} used={used}
           onChangeRule={changeRule} onMoveRule={moveRule} onRemoveRule={removeRule} onChangeDefault={(to) => form.edit({ default: to })}
-          add={addRow(anyLists || rules.length > 0, out, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null }))}
-          onNewList={(key) => setAdding({ opening: newId(), to: key })} menuKey={(k) => k} keyOf={({ slot, rule }) => (rule ? `${slot.id}:${rule.id}` : slot.id)} />
+          add={addRow(anyLists || rules.length > 0, out, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null, text: "" }))}
+          onNewList={(key, text) => setAdding({ opening: newId(), to: key, text })} onEditList={setEditing} onInsertAll={insertAll} menuKey={(k) => k} keyOf={({ slot, rule }) => (rule ? `${slot.id}:${rule.id}` : slot.id)} />
       </OpenMenus>
 
       {form.refusal !== null && <FieldError>{splitRouteRefusalWords(form.refusal)}</FieldError>}
@@ -653,7 +713,9 @@ function NewSplitRoute({ view, servers, list }: { view: View; servers: Servers; 
         </AlertDialogContent>
       </AlertDialog>
 
-      {adding && <AddRuleList key={adding.opening} opening={adding.opening} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)} onClose={() => setAdding(null)} />}
+      {adding && <AddRuleList key={adding.opening} opening={adding.opening} initialText={adding.text} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)}
+        used={used} current={rules.find((r) => r.localKey === adding.to)?.list ?? null} onClose={() => setAdding(null)} />}
+      {editing !== null && view.ruleLists.some((l) => l.id === editing) && <EditRuleList key={editing} list={view.ruleLists.find((l) => l.id === editing)!} view={view} focusEntries onClose={() => setEditing(null)} />}
     </div>
   )
 }

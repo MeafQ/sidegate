@@ -33,7 +33,12 @@ const (
 	geoPlain, geoRegex, geoRootDomain, geoFull = 0, 1, 2, 3 // Domain.Type.
 
 	wireVarint, wireLen = 0, 2
+
+	maxField = 1<<29 - 1 // The largest field number protobuf has.
 )
+
+// fieldTag says tag names a field protobuf can: numbers 1 to maxField.
+func fieldTag(tag uint64) bool { return tag>>3 >= 1 && tag>>3 <= maxField }
 
 var (
 	ErrMissingTag  = errors.New("A picked tag isn't in the bundle")
@@ -162,7 +167,7 @@ func fieldsFrame(b []byte, cut, items bool) bool {
 		switch {
 		case k == 0:
 			return cut
-		case k < 0 || tag>>3 == 0:
+		case k < 0 || !fieldTag(tag):
 			return false
 		}
 		b = b[k:]
@@ -261,37 +266,44 @@ func ParseGeoDat(ctx context.Context, r io.Reader, pick []string) (Parsed, error
 	return c.finish()
 }
 
-// collectGeoDat reads, in one pass through a bundle of format want, the tags each list picks of it into
-// that list's collector, and names the picked tags the bundle lacks. A tag two lists pick is read once
-// into both. A bundle of the other format is ErrBinaryFormat.
-func collectGeoDat[K comparable](ctx context.Context, r io.Reader, want Format, picks map[K][]string, into map[K]*collector) ([]string, error) {
+// collectGeoDat reads, in one pass through a bundle, the tags each list picks of it into that list's
+// collector, and says the bundle's format, the picked tags it lacks, and each list that failed apart
+// from the rest: a collector that refuses an item takes no more, and the pass goes on for the others.
+// A tag two lists pick is read once into both. A bundle framed wrong anywhere, a context that ended, or
+// collectors past what they may hold together fail the whole pass.
+func collectGeoDat[K comparable](ctx context.Context, r io.Reader, picks map[K][]string, into map[K]*collector) (Format, []string, map[K]error, error) {
 	takers := map[string][]K{}
 	for list, tags := range picks {
 		for _, tag := range tags {
-			takers[TagKey(tag)] = append(takers[TagKey(tag)], list)
+			if key := TagKey(tag); !slices.Contains(takers[key], list) {
+				takers[key] = append(takers[key], list)
+			}
 		}
 	}
 	found := map[string]bool{}
+	broken := map[K]error{}
 	format, err := walkGeoDat(ctx, r, func(name string) geoVisitor {
 		lists := takers[name]
 		if len(lists) == 0 {
 			return skipTag{}
 		}
 		found[name] = true
-		each := make(fanout, len(lists))
-		for i, list := range lists {
-			each[i] = &tagCollector{c: into[list], prefixes: map[netip.Prefix]bool{}}
+		var each fanout
+		for _, list := range lists {
+			if broken[list] == nil {
+				each = append(each, isolated[K]{v: &tagCollector{c: into[list], prefixes: map[netip.Prefix]bool{}}, list: list, broken: broken})
+			}
 		}
-		if len(each) == 1 {
+		switch len(each) {
+		case 0:
+			return skipTag{}
+		case 1:
 			return each[0]
 		}
 		return each
 	})
-	switch {
-	case err != nil:
-		return nil, err
-	case format != "" && format != want:
-		return nil, ErrBinaryFormat
+	if err != nil {
+		return "", nil, nil, err
 	}
 	var missing []string
 	for name := range takers {
@@ -300,15 +312,51 @@ func collectGeoDat[K comparable](ctx context.Context, r io.Reader, want Format, 
 		}
 	}
 	slices.Sort(missing)
-	return missing, nil
+	return format, missing, broken, nil
+}
+
+// isolated hands a tagged list's items to one list until that list fails, which it then records for
+// the list alone. What no one list caused, a context that ended or the whole pass past its bound, still
+// fails the pass.
+type isolated[K comparable] struct {
+	v      geoVisitor
+	list   K
+	broken map[K]error
+}
+
+func (i isolated[K]) site(kind uint64, value []byte) error {
+	if i.broken[i.list] != nil {
+		return nil
+	}
+	return i.keep(i.v.site(kind, value))
+}
+
+func (i isolated[K]) ip(addr []byte, bits uint64, ok bool) error {
+	if i.broken[i.list] != nil {
+		return nil
+	}
+	return i.keep(i.v.ip(addr, bits, ok))
+}
+
+func (i isolated[K]) end(inverse bool) error {
+	if i.broken[i.list] != nil {
+		return nil
+	}
+	return i.keep(i.v.end(inverse))
+}
+
+func (i isolated[K]) keep(err error) error {
+	if err == nil || errors.Is(err, ErrOverBudget) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	i.broken[i.list] = err
+	return nil
 }
 
 // fanout hands one tagged list's items to each list that picks it.
 type fanout []geoVisitor
 
-func (f fanout) wants() bool { return true }
-
-func (f fanout) site(kind uint64, value string) error {
+func (f fanout) site(kind uint64, value []byte) error {
 	for _, v := range f {
 		if err := v.site(kind, value); err != nil {
 			return err
@@ -336,18 +384,17 @@ func (f fanout) end(inverse bool) error {
 }
 
 // geoVisitor takes one tagged list's items as they are read. inverse comes last, since a GeoIP holds
-// it after its ranges.
+// it after its ranges. Every item of every list is read and checked, whoever takes it, so a bundle
+// framed wrong in a list nobody picked fails too, and its format is known though no picked tag is in it.
 type geoVisitor interface {
-	wants() bool // False reads past the items unread.
-	site(kind uint64, value string) error
+	site(kind uint64, value []byte) error // value is the reader's, kept by none.
 	ip(addr []byte, bits uint64, ok bool) error
 	end(inverse bool) error
 }
 
 type skipTag struct{}
 
-func (skipTag) wants() bool                   { return false }
-func (skipTag) site(uint64, string) error     { return nil }
+func (skipTag) site(uint64, []byte) error     { return nil }
 func (skipTag) ip([]byte, uint64, bool) error { return nil }
 func (skipTag) end(bool) error                { return nil }
 
@@ -358,10 +405,8 @@ type tagCounter struct {
 	cidrs, prefixes, failed int // The CIDRs read, their public prefixes, and those IPv6, malformed or trimmed.
 }
 
-func (t *tagCounter) wants() bool { return true }
-
-func (t *tagCounter) site(kind uint64, value string) error {
-	name := strings.ToLower(value)
+func (t *tagCounter) site(kind uint64, value []byte) error {
+	name := strings.ToLower(string(value))
 	switch {
 	case kind == geoRootDomain && hostname(name), kind == geoFull && dottedHost(name):
 		t.info.Domains++
@@ -401,12 +446,10 @@ type tagCollector struct {
 	cidrs, failed int // As tagCounter counts them.
 }
 
-func (t *tagCollector) wants() bool { return true }
-
 // site stores a name only where it may become an entry, so the names c holds stay within a small
 // multiple of the entries they fold into, however often a bundle repeats them.
-func (t *tagCollector) site(kind uint64, value string) error {
-	name := strings.ToLower(value)
+func (t *tagCollector) site(kind uint64, value []byte) error {
+	name := strings.ToLower(string(value))
 	switch {
 	case kind == geoRootDomain && hostname(name):
 		return t.c.suffix(name)
@@ -424,18 +467,24 @@ func (t *tagCollector) ip(addr []byte, bits uint64, ok bool) error {
 		t.failed++
 	}
 	for _, p := range prefixes {
-		if t.over {
-			break
+		if t.over || t.prefixes[p] {
+			continue
 		}
 		t.prefixes[p] = true
 		if len(t.prefixes) > MaxEntries {
+			t.c.shared.release(len(t.prefixes) - 1)
 			t.over, t.prefixes = true, nil
+			break
+		}
+		if err := t.c.shared.hold(1); err != nil {
+			return err
 		}
 	}
 	return t.c.tick()
 }
 
 func (t *tagCollector) end(inverse bool) error {
+	t.c.shared.release(len(t.prefixes)) // Each moves to c, which holds it again once.
 	if inverse {
 		t.c.skipped += t.cidrs
 		return nil
@@ -485,6 +534,9 @@ func walkGeoDat(ctx context.Context, r io.Reader, visit func(name string) geoVis
 		if err != nil {
 			return "", err
 		}
+		if !fieldTag(tag) {
+			return "", ErrBinaryFormat
+		}
 		n, err := p.length(tag, 1<<62)
 		if err != nil {
 			return "", err
@@ -519,6 +571,9 @@ func (p *pbReader) entry(end int64, format *Format, visit func(string) geoVisito
 		if err != nil {
 			return truncated(err)
 		}
+		if !fieldTag(tag) {
+			return ErrBinaryFormat
+		}
 		n, err := p.length(tag, uint64(end-p.n))
 		if err != nil {
 			return err
@@ -537,10 +592,6 @@ func (p *pbReader) entry(end int64, format *Format, visit func(string) geoVisito
 			v = visit(name)
 		case tag == 2<<3|wireLen && v == nil:
 			return ErrBinaryFormat // Items before the name.
-		case tag == 2<<3|wireLen && !v.wants():
-			if err := p.skip(n); err != nil {
-				return err
-			}
 		case tag == 2<<3|wireLen:
 			if err := p.item(n, format, v); err != nil {
 				return err
@@ -571,19 +622,21 @@ func (p *pbReader) entry(end int64, format *Format, visit func(string) geoVisito
 }
 
 // item reads one Domain or CIDR, which say which they are by their fields: only a CIDR has bytes as
-// field 1, and only a Domain a varint there or bytes as field 2.
+// field 1, and only a Domain a varint there or bytes as field 2. Its bytes are the reader's to reuse
+// once v has them, so v keeps none of them. One too large to hold is framed as well, field by field
+// as it streams past, and counted as skipped.
 func (p *pbReader) item(n uint64, format *Format, v geoVisitor) error {
 	if n > maxGeoItem {
-		if err := p.skip(n); err != nil {
+		if err := p.bigItem(n, format); err != nil {
 			return err
 		}
 		return v.ip(nil, 0, false) // Counted as skipped, whichever it was.
 	}
-	raw, err := p.take(n, maxGeoItem)
+	raw, err := p.scratch(n)
 	if err != nil {
 		return err
 	}
-	w := &wire{b: raw}
+	w := wire{b: raw}
 	var kind, bits uint64
 	var value, addr []byte
 	site, cidr := false, false
@@ -608,7 +661,7 @@ func (p *pbReader) item(n uint64, format *Format, v geoVisitor) error {
 		if err := settle(format, FormatGeoSite); err != nil {
 			return err
 		}
-		return v.site(kind, string(value))
+		return v.site(kind, value)
 	case cidr:
 		if err := settle(format, FormatGeoIP); err != nil {
 			return err
@@ -616,6 +669,47 @@ func (p *pbReader) item(n uint64, format *Format, v geoVisitor) error {
 		return v.ip(addr, bits, true)
 	}
 	return v.ip(nil, 0, false) // Empty: no name and no address.
+}
+
+// bigItem reads past an item of n bytes, larger than maxGeoItem, keeping none of it: its fields frame
+// to its end, and it is a Domain or a CIDR, of the bundle's format, as item has it.
+func (p *pbReader) bigItem(n uint64, format *Format) error {
+	end := p.n + int64(n)
+	site, cidr := false, false
+	for p.n < end {
+		if err := p.tick(); err != nil {
+			return err
+		}
+		tag, err := p.uvarint()
+		if err != nil {
+			return truncated(err)
+		}
+		if !fieldTag(tag) || p.n > end {
+			return ErrBinaryFormat
+		}
+		m, err := p.length(tag, uint64(end-p.n))
+		if err != nil {
+			return err
+		}
+		switch tag {
+		case 1<<3 | wireVarint, 2<<3 | wireLen:
+			site = true
+		case 1<<3 | wireLen:
+			cidr = true
+		}
+		if err := p.skipField(tag, m); err != nil {
+			return err
+		}
+	}
+	switch {
+	case p.n != end || site && cidr:
+		return ErrBinaryFormat
+	case site:
+		return settle(format, FormatGeoSite)
+	case cidr:
+		return settle(format, FormatGeoIP)
+	}
+	return nil
 }
 
 // settle fixes the bundle's format, or fails a bundle of both.
@@ -633,6 +727,7 @@ type pbReader struct {
 	n     int64 // Bytes read.
 	ctx   context.Context
 	ticks int
+	buf   []byte // One item at a time.
 }
 
 // tick is ctx's error, looked at once in a while.
@@ -711,6 +806,23 @@ func (p *pbReader) skip(n uint64) error {
 	return nil
 }
 
+// scratch reads n bytes, at most maxGeoItem, into the buffer the last call gave.
+func (p *pbReader) scratch(n uint64) ([]byte, error) {
+	if n > maxGeoItem {
+		return nil, ErrBinaryFormat
+	}
+	if uint64(cap(p.buf)) < n {
+		p.buf = make([]byte, n, max(n, 256))
+	}
+	b := p.buf[:n]
+	got, err := io.ReadFull(p.r, b)
+	p.n += int64(got)
+	if err != nil {
+		return nil, truncated(readError(err))
+	}
+	return b, nil
+}
+
 func (p *pbReader) take(n uint64, limit int) ([]byte, error) {
 	if n > uint64(limit) {
 		return nil, ErrBinaryFormat
@@ -759,8 +871,12 @@ func (c *capped) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// skipField reads past a field of a message held whole.
+// skipField reads past a field of a message held whole. A tag no field can have fails it.
 func (w *wire) skipField(tag uint64) {
+	if !fieldTag(tag) {
+		w.fail()
+		return
+	}
 	switch tag & 7 {
 	case wireVarint:
 		w.uvarint()

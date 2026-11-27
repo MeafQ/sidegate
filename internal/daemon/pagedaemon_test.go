@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -84,12 +85,12 @@ type pageDaemon struct {
 	// an address nothing listens on.
 	keyTries map[string]string
 	// releases is the releases address, and job the update job's unit.
-	releases        *releaseServer
-	job             *fakeSystemd
-	listFetch       func(context.Context, rulelist.Request) rulelist.Refresh
+	releases *releaseServer
+	job      *fakeSystemd
+	// sourceRead plays a rule source's read. With none, a single list or every list of a bundle reads
+	// two entries, or fails as listFetchAnswer says, and a profile holds two buckets.
+	sourceRead      func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	listFetchAnswer string
-	// profileFetch plays a routing profile's fetch, and with none every profile is one list.
-	profileFetch func(context.Context, rulelist.ProfileRequest) rulelist.ProfileRefresh
 }
 
 // fakeSyncer plays UniFi: each want gets a client at once, and routes the test names
@@ -142,7 +143,7 @@ func (h *pageDaemon) reset() {
 		h.app.Close()
 	}
 	h.token, h.log, h.entries = 1, nil, map[*http.Request]*logEntry{}
-	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.trimNames, h.unifi, h.listFetch, h.listFetchAnswer, h.profileFetch = 0, 0, 0, false, false, "", nil, "", nil
+	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.trimNames, h.unifi, h.sourceRead, h.listFetchAnswer = 0, 0, 0, false, false, "", nil, ""
 	dir, err := os.MkdirTemp("", "page-daemon-")
 	if err != nil {
 		h.t.Fatal(err)
@@ -361,9 +362,9 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
 	wants, syncers := make(chan []unifi.Want, 1), make(chan unifi.Syncer, 1)
-	listJobs := make(chan listJob, fetchCapacity)
-	listResults := make(chan []rulelist.Refresh, fetchCapacity)
-	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, make(chan observationPlan, 1), jobs, listJobs
+	sourceJobs := make(chan sourceJob, fetchCapacity)
+	sourceResults := make(chan sourceResult, fetchCapacity)
+	c.goals, c.plans, c.fetchJobs, c.sourceJobs = goals, make(chan observationPlan, 1), jobs, sourceJobs
 	c.wants, c.syncers, c.clientReports = wants, syncers, make(chan clientReport, 1)
 	syncer := app.control.key.syncer
 	var wg sync.WaitGroup
@@ -438,50 +439,53 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 		}
 	})
 	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientReports, time.After) })
-	app.listFetch, app.profileFetch = h.fetchList, h.fetchProfile
-	actor(func() { fetching(ctx, listJobs, listResults, app.fetchListJob) })
-	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
+	app.sourceRead = h.readSource
+	actor(func() { fetching(ctx, sourceJobs, sourceResults, app.fetchSourceJob) })
+	actor(func() { c.run(ctx, app.commands, results, sourceResults, frames, reports) })
 	return func() {
 		cancel()
 		wg.Wait()
 	}
 }
 
-func (h *pageDaemon) fetchProfile(ctx context.Context, req rulelist.ProfileRequest) rulelist.ProfileRefresh {
+func (h *pageDaemon) readSource(ctx context.Context, req rulelist.SourceRequest) rulelist.SourceRead {
 	h.mu.Lock()
-	custom := h.profileFetch
+	custom, answer := h.sourceRead, h.listFetchAnswer
 	h.mu.Unlock()
 	if custom != nil {
 		return custom(ctx, req)
 	}
-	out := rulelist.ProfileRefresh{}
-	for _, m := range req.Members {
-		out.Lists = append(out.Lists, rulelist.Refresh{Basis: m.Basis, Outcome: catalogue.FetchFailed,
-			Next: domain.RuleListFetchState{CheckedAt: time.Now(), Failures: m.State.Failures + 1, Failure: string(catalogue.FailSelectionNotSupported)}})
-	}
-	return out
-}
-
-func (h *pageDaemon) fetchList(ctx context.Context, job rulelist.Request) rulelist.Refresh {
-	h.mu.Lock()
-	custom, answer := h.listFetch, h.listFetchAnswer
-	h.mu.Unlock()
-	if custom != nil {
-		return custom(ctx, job)
-	}
 	now := time.Now()
 	if answer != "" {
-		return rulelist.Refresh{
-			Basis:   job.Basis,
-			Outcome: catalogue.FetchFailed,
-			Next:    domain.RuleListFetchState{CheckedAt: now, Failures: job.State.Failures + 1, Failure: answer},
-		}
+		return rulelist.SourceRead{Basis: req.Basis, Outcome: catalogue.FetchFailed,
+			Next: domain.RuleSourceFetchState{CheckedAt: now, Failures: req.State.Failures + 1, Failure: answer, Outcome: domain.OutcomeFailed}}
 	}
 	snapshot, err := rulelist.Parse("example.com\n192.0.2.0/24", false)
 	if err != nil {
 		panic(err)
 	}
-	return rulelist.Refresh{Basis: job.Basis, Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{CheckedAt: now, UpdatedAt: now}}
+	read := rulelist.SourceRead{Basis: req.Basis, Outcome: catalogue.Updated, Next: domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, Outcome: domain.OutcomeOK}}
+	switch req.Shape {
+	case domain.ShapeSingle:
+		read.Single = snapshot
+	case domain.ShapeBundle:
+		read.Bundle, read.Lists = cmp.Or(req.Bundle, domain.BundleGeoSite), map[domain.RuleListID]rulelist.ListRead{}
+		for id := range req.Picks {
+			read.Lists[id] = rulelist.ListRead{Snapshot: snapshot}
+		}
+	case domain.ShapeProfile:
+		domains, err := rulelist.Parse("example.com", false)
+		if err != nil {
+			panic(err)
+		}
+		ips, err := rulelist.Parse("192.0.2.0/24", false)
+		if err != nil {
+			panic(err)
+		}
+		read.Profile = &rulelist.ProfileRead{Holds: domain.ProfileHolds{Name: "Lab", Order: rulelist.DefaultRouteOrder, Default: domain.ActionDirect},
+			Buckets: map[domain.ProfileBucket]domain.RuleListSnapshot{domain.ProxySites: domains, domain.DirectIP: ips}}
+	}
+	return read
 }
 
 // paused runs change with the controller stopped, for what no command can do.

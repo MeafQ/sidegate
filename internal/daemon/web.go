@@ -176,6 +176,7 @@ type web struct {
 	assets fs.FS
 	token  func() string
 	keys   keyLocks
+	urls   keyLocks // By a rule source's URL digest, so two writes of one URL read it one after the other.
 	// replayed is called for an answer given from the store. Only a test sets it.
 	replayed func(*http.Request)
 }
@@ -224,7 +225,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/sources/{id}/refreshes", w.refreshes)
 	read("api/sources/{id}/url", w.sourceURL)
 	read("api/rule-lists/{id}/text", w.ruleListText)
-	read("api/rule-lists/{id}/url", w.ruleListURL)
+	read("api/rule-sources/{id}/url", w.ruleSourceURL)
 	read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
@@ -245,16 +246,19 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
+	mux.Handle("POST "+base+"api/rule-sources/inspect", w.unkeyed(http.StatusOK, w.inspectRuleSource))
+	mux.Handle("PUT "+base+"api/rule-sources", w.createRuleSource())
+	mux.Handle("PUT "+base+"api/rule-sources/{id}", w.putRuleSource())
+	write("DELETE "+base+"api/rule-sources/{id}", parseDeleteRuleSource)
+	write("POST "+base+"api/rule-sources/{id}/refresh", func(r *http.Request, body []byte) (Command, *Answer) {
+		if len(body) > 0 {
+			return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "A refresh has no body.")
+		}
+		return RefreshRuleSource{ID: domain.RuleSourceID(r.PathValue("id"))}, nil
+	})
 	mux.Handle("PUT "+base+"api/rule-lists", w.createRuleList())
-	mux.Handle("POST "+base+"api/rule-lists/inspect", w.unkeyed(http.StatusOK, w.inspectRuleList))
-	mux.Handle("POST "+base+"api/rule-lists/import-profile", w.importProfile())
 	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.putRuleList())
-	write("DELETE "+base+"api/rule-lists/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
-		return DeleteRuleList{ID: domain.RuleListID(r.PathValue("id"))}, nil
-	})
-	write("POST "+base+"api/rule-lists/{id}/refresh", func(r *http.Request, _ []byte) (Command, *Answer) {
-		return RefreshRuleList{ID: domain.RuleListID(r.PathValue("id"))}, nil
-	})
+	write("DELETE "+base+"api/rule-lists/{id}", parseDeleteRuleList)
 	write("PUT "+base+"api/groups/{id}", parsePutGroup)
 	write("DELETE "+base+"api/groups/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteGroup{ID: domain.GroupID(r.PathValue("id"))}, nil
@@ -582,11 +586,20 @@ func readBody(rw http.ResponseWriter, r *http.Request, limit int64) ([]byte, boo
 	return body, true
 }
 
+// ruleReceipts partitions the fingerprints of rule-source and rule-list writes by the schema that made
+// them their present form.
+const ruleReceipts = "rule-sources"
+
 func fingerprint(r *http.Request, body []byte) []byte {
 	sum := sha256.New()
 	parts := []string{r.Method, r.URL.Path, r.Header.Get("If-Match"), r.Header.Get("If-None-Match")}
 	if r.URL.RawQuery != "" {
 		parts = append(parts, r.URL.RawQuery)
+	}
+	if strings.Contains(r.URL.Path, "/api/rule-") {
+		// Rule sources replaced rule lists of their own URL, so a key a list write took before them
+		// replays nothing of what it answered then.
+		parts = append(parts, ruleReceipts)
 	}
 	for _, part := range parts {
 		fmt.Fprintf(sum, "%d:%s,", len(part), part)
@@ -619,6 +632,14 @@ func (w *web) settle(rw http.ResponseWriter, r *http.Request, write pageWrite) {
 }
 
 func (w *web) deliver(rw http.ResponseWriter, r *http.Request, write pageWrite) {
+	if result, ok := w.send(rw, r, write); ok {
+		w.respond(rw, r, result)
+	}
+}
+
+// send hands write to the controller and gives back what it decided, and false once rw is answered or
+// the client left.
+func (w *web) send(rw http.ResponseWriter, r *http.Request, write pageWrite) (commandResult, bool) {
 	reply := make(chan commandResult, 1)
 	queued := time.NewTimer(enqueueLimit)
 	defer queued.Stop()
@@ -626,14 +647,15 @@ func (w *web) deliver(rw http.ResponseWriter, r *http.Request, write pageWrite) 
 	case w.app.commands <- envelope{page: &write, reply: reply}:
 	case <-queued.C:
 		writeAnswer(rw, webRefusal(http.StatusServiceUnavailable, "retryable", RefusedBusy, "The gateway is busy. Try again."))
-		return
+		return commandResult{}, false
 	case <-r.Context().Done():
-		return
+		return commandResult{}, false
 	}
 	select {
 	case result := <-reply:
-		w.respond(rw, r, result)
+		return result, true
 	case <-r.Context().Done():
+		return commandResult{}, false
 	}
 }
 
@@ -661,10 +683,14 @@ func setRevision(rw http.ResponseWriter, revision domain.IntentRevision) {
 	rw.Header().Set(RevisionHeader, strconv.FormatUint(uint64(revision), 10))
 }
 
+// outsideTries is how many times outside decides a write whose read a commit of its source outran.
+const outsideTries = 2
+
 // outside is a page write its handler decides outside the controller, since that takes seconds. It
 // runs under the key's lock, so a resend waits for the first rather than deciding again, and only when
 // the key has no receipt, which the controller replays instead. decide returns nil once it has
-// answered rw with something that promises nothing, such as a probe that didn't finish.
+// answered rw with something that promises nothing, such as a probe that didn't finish. A write whose
+// read a commit outran stored nothing, so it is decided again, of a fresh read.
 func (w *web) outside(name string, limit int64, decide func(http.ResponseWriter, *http.Request, []byte) pageDecision) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		key, body, ok := w.checked(rw, r, limit)
@@ -677,20 +703,41 @@ func (w *web) outside(name string, limit int64, decide func(http.ResponseWriter,
 			return
 		}
 		defer unlock()
-		write := pageWrite{Key: key, Fingerprint: fingerprint(r, body), Decision: replays{}}
-		_, _, found, err := w.app.Queries.state.receipt(r.Context(), key)
-		switch {
-		case err != nil:
-			log.Printf("%s: %v", name, err)
-			writeAnswer(rw, unavailable())
-			return
-		case !found:
-			if write.Decision = decide(rw, r, body); write.Decision == nil {
+		for try := 1; ; try++ {
+			result, ok := w.decideOutside(rw, r, name, key, body, decide)
+			switch {
+			case !ok:
 				return
+			case errors.Is(result.err, errReadOutrun) && try < outsideTries:
+				continue
 			}
+			w.respond(rw, r, result)
+			return
 		}
-		w.deliver(rw, r, write)
 	})
+}
+
+// decideOutside decides one write under its key's lock and hands it to the controller, releasing what
+// the decision held once the controller has answered.
+func (w *web) decideOutside(rw http.ResponseWriter, r *http.Request, name string, key domain.RequestID, body []byte,
+	decide func(http.ResponseWriter, *http.Request, []byte) pageDecision) (commandResult, bool) {
+	write := pageWrite{Key: key, Fingerprint: fingerprint(r, body), Decision: replays{}}
+	_, _, found, err := w.app.Queries.state.receipt(r.Context(), key)
+	switch {
+	case err != nil:
+		log.Printf("%s: %v", name, err)
+		writeAnswer(rw, unavailable())
+		return commandResult{}, false
+	case !found:
+		if write.Decision = decide(rw, r, body); write.Decision == nil {
+			return commandResult{}, false
+		}
+	}
+	if h, ok := write.Decision.(held); ok {
+		defer h.release()
+		write.Decision = h.pageDecision
+	}
+	return w.send(rw, r, write)
 }
 
 // probe's answer is the Test's result, which the controller only stores.

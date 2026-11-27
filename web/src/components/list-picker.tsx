@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link } from "react-router"
-import { CheckIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react"
+import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon, ListPlusIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -8,40 +8,62 @@ import { NO_TRAILING_CHECK } from "@/components/exit-menu"
 import { NoMatch } from "@/components/page"
 import { ListSearch, Menu } from "@/components/pickers"
 import { Quiet, Toned } from "@/components/status"
-import { compact, listFailureWords } from "@/lib/format"
-import type { RuleListId, RuleListView } from "@/lib/schema"
-import { listName } from "@/lib/slots"
-import { listFailing, REFRESH_FAILING } from "@/lib/troubles"
+import { compact, counted } from "@/lib/format"
+import { listTrouble, listsOf, qualifiedName, shortName, sourceOf } from "@/lib/rule-sources"
+import { startsList } from "@/lib/rule-text"
+import type { RuleListId, RuleListView, RuleSourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a list says under its name, when there is more to it than its entries. */
-function ListStatus({ list, empty }: { list: RuleListView; empty: boolean }) {
-  if (empty) {
-    const why = list.origin.kind === "remote" && list.origin.fetch.failureCode ? listFailureWords(list.origin.fetch.failureCode) : "No entries"
-    return <Toned tone="bad">{why}</Toned>
-  }
-  return listFailing(list) ? <Toned tone="warn">{REFRESH_FAILING}</Toned> : null
+function ListStatus({ list, source }: { list: RuleListView; source: RuleSourceView | null }) {
+  const trouble = listTrouble(list, source)
+  return trouble === null ? null : <Toned tone={trouble.tone}>{trouble.words}</Toned>
 }
 
-/** A rule's list, picked from every list by name. Lists already used in the slot or carrying zero entries can't be picked.
- * The footer creates a new list in place or jumps to Manage rule lists. */
-export function ListPicker({ value, lists, used, label, disabled, invalid = false, className, onChange, onNew }: {
-  value: RuleListId | null; lists: readonly RuleListView[]; used: ReadonlySet<RuleListId>; label: string; disabled: boolean; invalid?: boolean; className?: string
-  onChange: (list: RuleListId) => void; onNew: () => void
+/** A rule's list, picked from every list by name: pasted lists and single URLs first, then each bundle and profile, folded under its
+ * name until it holds the list picked, as each opening unfolds it, or the search finds one in it. A list another rule holds, one with no entries and, as a new
+ * pick, one its profile dropped can't be picked. The footer makes a new list, of what the search says when that could start one, or
+ * opens Rule lists. `onInsertAll` takes a profile's lists no rule here holds, as rules. */
+export function ListPicker({ value, lists, sources, used, label, disabled, invalid = false, className, onChange, onNew, onInsertAll }: {
+  value: RuleListId | null; lists: readonly RuleListView[]; sources: readonly RuleSourceView[]; used: ReadonlySet<RuleListId>; label: string; disabled: boolean; invalid?: boolean; className?: string
+  onChange: (list: RuleListId) => void; onNew: (text: string) => void; onInsertAll?: (lists: readonly RuleListView[]) => void
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const [highlighted, setHighlighted] = useState("")
-  const toggle = (on: boolean) => { if (!(on && disabled)) setOpen(on) }
+  const chosen = value === null ? undefined : lists.find((l) => l.id === value)
+  const chosenSource = chosen ? sourceOf(chosen, sources) : null
+  const held = chosenSource && chosenSource.holds.kind !== "single" ? chosenSource.id : null
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set(held === null ? [] : [held]))
+  /* Each opening unfolds the group of the list picked, whatever was folded since. */
+  const toggle = (on: boolean) => {
+    if (on && disabled) return
+    if (on && held !== null && !unfolded.has(held)) setUnfolded(new Set([...unfolded, held]))
+    setOpen(on)
+  }
   const close = () => { setOpen(false); setSearch("") }
   const taken = (list: RuleListView) => list.id !== value && used.has(list.id)
-  /* What can be picked first, and those another rule holds after, each in the order they came. */
-  const ordered = lists.toSorted((a, b) => Number(taken(a)) - Number(taken(b)))
+  const off = (list: RuleListView) => taken(list) || list.domainCount + list.ipCount === 0 || (list.id !== value && list.state?.removedUpstream === true)
+  const pick = (list: RuleListView) => { close(); if (list.id !== value) onChange(list.id) }
+  const grouped = sources.filter((s) => s.holds.kind !== "single")
+  const standalone = lists.filter((l) => {
+    const source = sourceOf(l, sources)
+    return source === null || source.holds.kind === "single"
+  }).toSorted((a, b) => Number(taken(a)) - Number(taken(b)) || a.name.localeCompare(b.name))
+  const searching = search.trim() !== ""
+  const row = (list: RuleListView, source: RuleSourceView | null, name: string) => (
+    <CommandItem key={list.id} value={list.id} keywords={[list.name, ...(source ? [source.name] : [])]} disabled={off(list)} className={cn(NO_TRAILING_CHECK, "items-start", source && source.holds.kind !== "single" && "pl-6")}
+      onSelect={() => pick(list)}>
+      <span className="flex h-[1.625em] w-3.5 shrink-0 items-center">{list.id === value && <CheckIcon className="size-3.5" aria-hidden />}</span>
+      <span className="flex min-w-0 flex-1 flex-col"><span className="truncate">{name}</span><ListStatus list={list} source={source} /></span>
+      <Quiet className="shrink-0 tabular-nums">{taken(list) ? "Used" : compact(list.domainCount + list.ipCount)}</Quiet>
+    </CommandItem>
+  )
   return (
     <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" role="combobox" aria-expanded={open} aria-label={label} aria-disabled={disabled || undefined} aria-invalid={invalid || undefined} className={cn("min-w-0 justify-between font-normal", className)}>
-          {value === null ? <Quiet className="truncate">Select rule list</Quiet> : <span className="truncate">{listName(value, lists)}</span>}
+          {value === null ? <Quiet className="truncate">Select rule list</Quiet> : <span className="truncate">{chosen ? qualifiedName(chosen, chosenSource) : "Removed list"}</span>}
           <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />
         </Button>
       </PopoverTrigger>
@@ -50,22 +72,32 @@ export function ListPicker({ value, lists, used, label, disabled, invalid = fals
           <ListSearch placeholder="Search" value={search} onValueChange={setSearch} />
           <CommandList className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">
             {lists.length > 0 && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
-            <CommandGroup>
-              {ordered.map((list) => {
-                const held = taken(list)
-                const empty = list.domainCount + list.ipCount === 0
-                return (
-                  <CommandItem key={list.id} value={list.id} keywords={[list.name]} disabled={held || empty} className={cn(NO_TRAILING_CHECK, "items-start")} onSelect={() => { close(); if (list.id !== value) onChange(list.id) }}>
-                    <span className="flex h-[1.625em] w-3.5 shrink-0 items-center">{list.id === value && <CheckIcon className="size-3.5" aria-hidden />}</span>
-                    <span className="flex min-w-0 flex-1 flex-col"><span className="truncate">{list.name}</span><ListStatus list={list} empty={empty} /></span>
-                    <Quiet className="shrink-0 tabular-nums">{held ? "Used" : compact(list.domainCount + list.ipCount)}</Quiet>
+            {standalone.length > 0 && <CommandGroup>{standalone.map((l) => row(l, sourceOf(l, sources), l.name))}</CommandGroup>}
+            {grouped.map((source) => {
+              const mine = listsOf(source, lists)
+              if (mine.length === 0) return null
+              const shown = searching || unfolded.has(source.id)
+              const free = mine.filter((l) => !used.has(l.id) && !off(l))
+              return (
+                <CommandGroup key={source.id}>
+                  <CommandItem value={`source:${source.id}`} keywords={[source.name, ...mine.map((l) => l.name)]} aria-expanded={shown} className={NO_TRAILING_CHECK}
+                    onSelect={() => setUnfolded((was) => { const next = new Set(was); if (next.has(source.id)) next.delete(source.id); else next.add(source.id); return next })}>
+                    <ChevronRightIcon aria-hidden className={cn("text-muted-foreground size-3.5 transition-transform", shown && "rotate-90")} />
+                    <span className="min-w-0 flex-1 truncate font-medium">{source.name}</span>
+                    <Quiet className="shrink-0 tabular-nums">{counted(mine.length, "list")}</Quiet>
                   </CommandItem>
-                )
-              })}
-            </CommandGroup>
+                  {shown && mine.map((l) => row(l, source, shortName(l, source)))}
+                  {shown && onInsertAll && source.holds.kind === "profile" && free.length > 1 && (
+                    <CommandItem value={`all:${source.id}`} keywords={[source.name]} className={cn(NO_TRAILING_CHECK, "text-muted-foreground pl-6")} onSelect={() => { close(); onInsertAll(free) }}>
+                      <ListPlusIcon aria-hidden className="size-3.5" />Add all {counted(free.length, "list")}
+                    </CommandItem>
+                  )}
+                </CommandGroup>
+              )
+            })}
           </CommandList>
           <div className="mt-1 flex items-center justify-between gap-2 border-t p-1">
-            <Button type="button" variant="ghost" size="sm" className="min-w-0 flex-1 justify-start font-normal" onClick={() => { close(); onNew() }}><PlusIcon />New rule list…</Button>
+            <Button type="button" variant="ghost" size="sm" className="min-w-0 flex-1 justify-start font-normal" onClick={() => { const text = startsList(search) ? search.trim() : ""; close(); onNew(text) }}><PlusIcon />New rule list…</Button>
             <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground shrink-0 font-normal">
               <Link to="/rule-lists" onClick={close}>Manage</Link>
             </Button>

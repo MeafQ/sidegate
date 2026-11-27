@@ -1,0 +1,11 @@
+{
+  "name": "L",
+  "origin": {
+    "kind": "from",
+    "sourceId": "bundle",
+    "pick": {
+      "kind": "bucket",
+      "bucket": "ProxySites"
+    }
+  }
+}

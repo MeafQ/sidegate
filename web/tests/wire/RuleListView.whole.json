@@ -1,0 +1,23 @@
+{
+  "id": "ads-list",
+  "revision": 2,
+  "name": "Ads",
+  "origin": {
+    "kind": "from",
+    "sourceId": "single",
+    "pick": {
+      "kind": "whole"
+    }
+  },
+  "domainCount": 1,
+  "ipCount": 1,
+  "skipped": 3,
+  "state": {
+    "updatedAt": "2026-11-04T11:00:00Z",
+    "addedAt": null,
+    "failureCode": null,
+    "missingTags": [],
+    "removedUpstream": false
+  },
+  "usedBy": []
+}

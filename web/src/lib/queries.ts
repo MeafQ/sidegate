@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, RefreshEvent, ReplacedEvent, RuleListText, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type Members, type RuleListId, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, RefreshEvent, ReplacedEvent, RuleListText, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type Members, type RuleListId, type RuleSourceId, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, or disconnected since the feed first failed. A
  * disconnected page knows whether the feed is back, and is connected again once a read of the state lands after that. */
@@ -100,9 +100,10 @@ const StoredUrl = z.strictObject({ url: z.string() })
  * forgotten once no one shows it. */
 export const useSourceUrl = (id: SourceId, revision: number, enabled: boolean) =>
   useQuery({ ...READ, queryKey: keys.sourceUrl(id, revision), queryFn: async ({ signal }) => (await read(StoredUrl, `api/sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
-/** A rule list's stored URL, as a source's. */
-export const useRuleListUrl = (id: RuleListId, revision: number, enabled: boolean) =>
-  useQuery({ ...READ, queryKey: keys.ruleListUrl(id, revision), queryFn: async ({ signal }) => (await read(StoredUrl, `api/rule-lists/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
+const SourceUrl = z.strictObject({ url: z.string(), revision: z.number().int().nonnegative() })
+/** A rule source's stored URL, as a source's, never cached. */
+export const useRuleSourceUrl = (id: RuleSourceId, revision: number, enabled: boolean) =>
+  useQuery({ ...READ, queryKey: keys.ruleSourceUrl(id, revision), queryFn: async ({ signal }) => (await read(SourceUrl, `api/rule-sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
 /** A pasted rule list's text and the revision it is of, read while its editor is open and forgotten after. */
 export const useRuleListText = (id: RuleListId, revision: number, enabled: boolean) =>
   useQuery({ ...READ, queryKey: keys.ruleListText(id, revision), queryFn: ({ signal }) => read(RuleListText, `api/rule-lists/${id}/text`, signal), enabled, gcTime: 0, staleTime: Infinity })

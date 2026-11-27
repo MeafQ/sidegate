@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ProfileImport, ProfileImportInput, ReplacedEvent, RuleListInput, RuleListInspection, RuleListText, RuleListView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
   SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
@@ -16,7 +16,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "enums.json").map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ProfileImport, ProfileImportInput, ReplacedEvent, RuleListInput, RuleListInspection, RuleListText, RuleListView, ServerPage, Session, SettingsView,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, ServerPage, Session, SettingsView,
   SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
@@ -86,11 +86,14 @@ test("every union arm has a sample", () => {
   arms(within("SplitRouteInput."), "kind", ["direct", "group", "all"])
   arms(within("GroupView."), "kind", ["slot", "split"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
-  arms(within("RuleListView."), "kind", ["remote", "manual"])
-  arms(within("RuleListInput."), "kind", ["remote", "manual", "profileBucket"])
-  arms(within("RuleListView."), "kind", ["geoTags", "profileBucket"])
-  arms(within("RuleListInspection."), "format", ["single", "geosite", "geoip", "profile"])
-  arms(within("RuleListInspection."), "action", ["block", "proxy", "direct"])
+  arms(within("RuleListView."), "kind", ["from", "manual", "whole", "tags", "bucket"])
+  arms(within("RuleListInput."), "kind", ["from", "manual", "whole", "tags", "bucket"])
+  arms(within("RuleSourceView."), "kind", ["single", "bundle", "profile", "split"])
+  arms(within("RuleSourceView."), "outcome", ["unchanged", "partial", "failed"])
+  arms(within("RuleSourceInput."), "kind", ["single", "bundle", "profile"])
+  arms(within("RuleSourceInspection."), "kind", ["existing", "inspection"])
+  arms(within("RuleSourceInspection."), "format", ["single", "geosite", "geoip", "profile"])
+  arms(within("RuleSourceInspection."), "action", ["block", "proxy", "direct"])
   arms(within("SwitchEvent."), "kind", ["up", "down", "slot", "group", "source", "builtin", "rule"])
   const unread = read("SourceView.unread.json") as { feed: unknown }
   assert.equal(unread.feed, null, "a source before its first parse has no feed")

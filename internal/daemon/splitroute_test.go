@@ -8,38 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
-	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 )
-
-// pastedList is a pasted list's input, as its handler parses it.
-func pastedList(t *testing.T, name, text string) RuleListInput {
-	t.Helper()
-	parsed, err := rulelist.Parse(text, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return RuleListInput{Name: name, Manual: &RuleListManualInput{Text: text, Parsed: &parsed}}
-}
-
-func (r *rig) putList(id domain.RuleListID, input RuleListInput) {
-	r.t.Helper()
-	cmd := PutRuleList{ID: id, Input: input}
-	if list, stored := r.c.state.lists[id]; stored {
-		cmd.Expected = domain.IntentRevision(list.Revision)
-	}
-	if _, err := r.c.accept(context.Background(), cmd); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-// paste makes a pasted list of each name, which is its id too, or pastes over it.
-func (r *rig) paste(id domain.RuleListID, text string) {
-	r.t.Helper()
-	r.putList(id, pastedList(r.t, string(id), text))
-}
 
 func on(list domain.RuleListID, exit domain.Exit) domain.SlotRule {
 	return domain.SlotRule{ID: domain.RuleID("r-" + string(list)), List: list, Exit: exit}
@@ -376,8 +347,7 @@ func TestWhatChangesARoutingOperation(t *testing.T) {
 	us, eu := domain.GroupExit(sourceGroup("us")), domain.GroupExit(sourceGroup("eu"))
 	r := newTV(t)
 	r.paste("third", "third.example")
-	r.putList("remote", RuleListInput{Name: "Remote", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/a"), RefreshEvery: time.Hour}})
-	r.refreshList("remote", "remote.example")
+	r.single("remote-source", "remote", "Remote", "https://lists.example/a", "remote.example")
 	if op := r.c.state.slots["tv"].RoutingOp; op != "" {
 		t.Fatalf("a new slot owes %q", op)
 	}
@@ -398,9 +368,9 @@ func TestWhatChangesARoutingOperation(t *testing.T) {
 		{"reorder", func() {
 			r.putSplit("tv", domain.BlockExit(), on("community", domain.BlockExit()), on("streaming", us), on("remote", domain.BlockExit()))
 		}, true},
-		{"a remote refresh", func() { r.refreshList("remote", "remote.example\nmore.example") }, false},
+		{"a remote refresh", func() { r.applyRead("remote-source", r.singleRead("remote.example\nmore.example")) }, false},
 		{"a remote list's rename", func() {
-			r.putList("remote", RuleListInput{Name: "Renamed", Remote: &RuleListRemoteInput{RefreshEvery: time.Hour}})
+			r.putList("remote", PutRuleList{Name: "Renamed", From: &RuleListFromInput{SourceID: "remote-source", Pick: domain.WholePick()}})
 		}, false},
 		{"a pasted edit", func() { r.paste("streaming", "video.example\nother.example") }, true},
 		{"a pasted edit that says the same", func() { r.paste("streaming", "# same\nother.example\nvideo.example") }, false},
@@ -462,25 +432,6 @@ func TestARoutingChangeIsNamedUntilItIsAttempted(t *testing.T) {
 	unnamed()
 }
 
-// refreshList plays a fetch of a list that answers text.
-func (r *rig) refreshList(id domain.RuleListID, text string) {
-	r.t.Helper()
-	snapshot, err := rulelist.Parse(text, false)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.applyList(rulelist.Refresh{Outcome: catalogue.Updated, Snapshot: snapshot, Next: domain.RuleListFetchState{ETag: "v" + text, CheckedAt: r.clock, UpdatedAt: r.clock}}, id)
-}
-
-func (r *rig) applyList(refresh rulelist.Refresh, id domain.RuleListID) {
-	r.t.Helper()
-	refresh.Basis = rulelist.Basis{List: id, Revision: r.c.state.lists[id].Revision}
-	if err := r.c.applyListRefreshes(context.Background(), []rulelist.Refresh{refresh}); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-// While the core still holds a list as it was, its rules say so. A read that says nothing of them
 // doesn't.
 func TestARuleSaysItsListIsPending(t *testing.T) {
 	r := newTV(t)
@@ -629,7 +580,7 @@ func TestServiceIsCountedByRoute(t *testing.T) {
 	if got, want := servedSeconds(t, r, "u1"), end.Sub(start).Seconds(); got != want {
 		t.Errorf("after the slot went u1 served %g s, want %g", got, want)
 	}
-	for _, table := range []string{"slots", "pending", "slot_rules", "rule_routes", "rule_pending"} {
+	for _, table := range []string{"slots", "pending", "rule_routes", "rule_pending"} {
 		if n := countRows(t, r, `SELECT count(*) FROM `+table); n != 0 {
 			t.Errorf("%d rows left in %s", n, table)
 		}
@@ -743,7 +694,7 @@ func TestATrimKeepsEachRoutesLastLanding(t *testing.T) {
 // A server only a rule names, by its Exit or by what it carries, is never collected.
 func TestARulesServerIsNamed(t *testing.T) {
 	r := newTV(t)
-	for table, id := range map[string]domain.LineageID{"slot_rules": "u2", "rule_routes": "e1"} {
+	for table, id := range map[string]domain.LineageID{"split_routes": "u2", "rule_routes": "e1"} {
 		r.putSplit("tv", domain.DirectExit(), on("streaming", domain.ServerExit("u2")), on("community", domain.GroupExit(sourceGroup("eu"))))
 		mustExec(t, r.c.store.writer, `DELETE FROM switch_events`)
 		mustExec(t, r.c.store.writer, `DELETE FROM owners`)
@@ -826,14 +777,17 @@ func TestARulesOwnSwitchNamesTheRule(t *testing.T) {
 func TestWhatASlotsRulesAreRefusedFor(t *testing.T) {
 	us := domain.GroupExit(sourceGroup("us"))
 	r := newTV(t)
-	r.putList("unread", RuleListInput{Name: "Unread", Remote: &RuleListRemoteInput{URL: domain.NewSecret("https://lists.example/b"), RefreshEvery: time.Hour}})
+	r.single("removed-source", "removed", "Removed", "https://profiles.example/r.json", "removed.example")
+	removed := r.c.state.lists["removed"]
+	removed.State.RemovedUpstream = true
+	r.c.state.lists["removed"] = removed
 	for _, c := range []struct {
 		name   string
 		rules  []domain.SlotRule
 		reason Reason
 	}{
 		{"a list that isn't there", []domain.SlotRule{on("nowhere", us)}, RefusedRuleListGone},
-		{"a list never read", []domain.SlotRule{on("unread", us)}, RefusedRuleListEmpty},
+		{"a list its profile removed", []domain.SlotRule{on("removed", us)}, RefusedBucketRemoved},
 		{"a group that isn't there", []domain.SlotRule{on("streaming", domain.GroupExit("gone"))}, RefusedGroupGone},
 		{"a source that isn't there", []domain.SlotRule{on("streaming", domain.SourceExit("gone"))}, RefusedSourceGone},
 		{"a server that isn't there", []domain.SlotRule{on("streaming", domain.ServerExit("gone"))}, RefusedServerGone},
@@ -967,83 +921,4 @@ func TestSharedSplitRouteAcrossTwoSlots(t *testing.T) {
 	r.wanReads(domain.WANUp)
 	r.settle()
 	r.wantOn("tv", map[domain.RuleListID]string{"": "block", "streaming": "u1"})
-}
-
-// A legacy state.db with rows in slot_rules migrates them cleanly into split_routes on open.
-func TestLegacySlotRulesMigrateToSplitRoutes(t *testing.T) {
-	r := newRig(t, t.TempDir())
-	r.seed(lineage(t, "u1", "us", "US", "198.51.100.10"))
-	r.paste("streaming", "video.example")
-	r.putSlot("tv", exitIntent(t, "Apple TV", domain.DirectExit()))
-	// Simulate an older release that stored per-slot rules directly in slot_rules.
-	exit, _ := encodeExit(domain.GroupExit(sourceGroup("us")))
-	mustExec(t, r.c.store.writer, `INSERT INTO slot_rules VALUES('tv', 0, 'r-streaming', 'streaming', ?)`, exit)
-
-	r = r.reopened()
-	sid, ok := r.c.state.slots["tv"].Slot.Intent.Exit().Split()
-	if !ok {
-		t.Fatalf("slot tv exit = %+v, want split", r.c.state.slots["tv"].Slot.Intent.Exit())
-	}
-	sr, exists := r.c.world.splits[sid]
-	if !exists || sr.Name != "Apple TV" || !sr.Default.Direct() || len(sr.Rules) != 1 || sr.Rules[0].List != "streaming" {
-		t.Fatalf("migrated split route = %+v (exists=%v)", sr, exists)
-	}
-	if n := countRows(t, r, `SELECT count(*) FROM slot_rules`); n != 0 {
-		t.Errorf("slot_rules still holds %d rows after migration", n)
-	}
-}
-
-// A boot interrupted while migrating slot_rules leaves the legacy rows as they were, and one that
-// finishes migrates them once: a slot the owner changes afterwards keeps the change on every later open.
-func TestLegacySlotRulesMigrateOnce(t *testing.T) {
-	ctx := context.Background()
-	r := newRig(t, t.TempDir())
-	r.seed(lineage(t, "u1", "us", "US", "198.51.100.10"))
-	r.paste("streaming", "video.example")
-	r.putSlot("tv", exitIntent(t, "Apple TV", domain.DirectExit()))
-	exit, _ := encodeExit(domain.GroupExit(sourceGroup("us")))
-	mustExec(t, r.c.store.writer, `INSERT INTO slot_rules VALUES('tv', 0, 'r-streaming', 'streaming', ?)`, exit)
-	mustExec(t, r.c.store.writer, `CREATE TRIGGER interrupt BEFORE DELETE ON slot_rules BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
-	r.close()
-
-	st, q, err := openStore(ctx, r.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := st.recover(ctx, r.clock, defaultTimings()); err == nil {
-		t.Fatal("a migration whose cleanup failed opened")
-	}
-	for query, want := range map[string]int{
-		`SELECT count(*) FROM split_routes`:                      0,
-		`SELECT count(*) FROM slot_rules`:                        1,
-		`SELECT count(*) FROM slots WHERE intent LIKE '%split%'`: 0,
-	} {
-		var n int
-		if err := st.writer.QueryRowContext(ctx, query).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n != want {
-			t.Errorf("%s = %d after an interrupted migration, want %d", query, n, want)
-		}
-	}
-	mustExec(t, st.writer, `DROP TRIGGER interrupt`)
-	st.close()
-	q.close()
-
-	r = newRigAt(t, r.dir, r.clock)
-	row := r.c.state.slots["tv"]
-	if !row.Slot.Intent.Exit().IsSplit() {
-		t.Fatalf("slot tv exit = %+v, want split", row.Slot.Intent.Exit())
-	}
-	if _, err := r.c.accept(ctx, PutSlot{ID: "tv", Expected: row.Slot.Version, Intent: exitIntent(t, "Apple TV", domain.BlockExit())}); err != nil {
-		t.Fatal(err)
-	}
-	r.settle()
-	r = r.reopened()
-	if exit := r.c.state.slots["tv"].Slot.Intent.Exit(); !exit.Block() {
-		t.Errorf("slot tv exit = %+v after reopening, want the Block the owner chose", exit)
-	}
-	if n := countRows(t, r, `SELECT count(*) FROM split_routes`); n != 1 {
-		t.Errorf("%d split routes, want the one migration made", n)
-	}
 }

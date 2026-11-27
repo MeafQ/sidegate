@@ -1,0 +1,14 @@
+{
+  "name": "geosite.dat",
+  "url": "https://lists.example/geosite.dat",
+  "refreshEverySeconds": 86400,
+  "paused": false,
+  "initial": {
+    "kind": "bundle",
+    "listName": "Streaming",
+    "tags": [
+      "netflix",
+      "youtube"
+    ]
+  }
+}

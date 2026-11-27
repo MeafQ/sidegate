@@ -21,7 +21,7 @@ import (
 	"sidegate/internal/domain"
 )
 
-const stateSchemaVersion = 15
+const stateSchemaVersion = 16
 
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
@@ -37,7 +37,7 @@ CREATE TABLE slots(id TEXT PRIMARY KEY, version INTEGER NOT NULL, deleting INTEG
 	allocation BLOB NOT NULL, carries BLOB NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE owners(id TEXT PRIMARY KEY, memory BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE pending(slot TEXT PRIMARY KEY, event TEXT NOT NULL) WITHOUT ROWID;
-CREATE TABLE landings(seq INTEGER PRIMARY KEY, slot TEXT NOT NULL, event TEXT, at INTEGER NOT NULL);
+CREATE TABLE landings(seq INTEGER PRIMARY KEY, slot TEXT NOT NULL, event TEXT, at INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '');
 CREATE INDEX landings_slot ON landings(slot, seq);
 CREATE TABLE switch_events(id TEXT PRIMARY KEY, owner TEXT NOT NULL, intent INTEGER NOT NULL, reason INTEGER NOT NULL,
 	requested_at INTEGER NOT NULL, applied_at INTEGER, body BLOB NOT NULL) WITHOUT ROWID;
@@ -52,7 +52,7 @@ CREATE INDEX request_receipts_time ON request_receipts(at);
 CREATE TABLE retired(id TEXT PRIMARY KEY, revision INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE records(lineage TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE ranking(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
-` + switchAppliedIndex
+` + routeTables + landingsRuleIndex + ruleSourceTables + switchAppliedIndex
 
 // switchAppliedIndex serves the reads of switches applied in a window. It changes no row, so a file
 // made without it gains it on open, at the same schema version.
@@ -60,24 +60,46 @@ const switchAppliedIndex = `
 CREATE INDEX IF NOT EXISTS switch_events_applied ON switch_events(applied_at);
 `
 
-// ruleTables hold the rule lists, and each slot's rules with their routes. Like switchAppliedIndex they
-// change no row an earlier build wrote, so a file made without them gains them on open and stays one
-// that build reads: a slot's rules are no part of its intent, and a landing with no rule is its default
-// route's.
-const ruleTables = `
-CREATE TABLE IF NOT EXISTS rule_lists(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_list_fetch(list TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_list_entries(list TEXT PRIMARY KEY, digest TEXT NOT NULL, domains BLOB NOT NULL, ips BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS split_routes(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS slot_rules(slot TEXT NOT NULL, pos INTEGER NOT NULL, id TEXT NOT NULL, list TEXT NOT NULL, exit BLOB NOT NULL,
-	PRIMARY KEY(slot, id)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_routes(slot TEXT NOT NULL, rule TEXT NOT NULL, carries BLOB NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rule_pending(slot TEXT NOT NULL, rule TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
+// routeTables hold the split routes, and what each slot's rules carry and owe. landings has its rule
+// column from the start.
+const routeTables = `
+CREATE TABLE split_routes(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE rule_routes(slot TEXT NOT NULL, rule TEXT NOT NULL, carries BLOB NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
+CREATE TABLE rule_pending(slot TEXT NOT NULL, rule TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(slot, rule)) WITHOUT ROWID;
 `
 
-const landingsRuleColumn = `ALTER TABLE landings ADD COLUMN rule TEXT NOT NULL DEFAULT ''`
+const landingsRuleIndex = `
+CREATE INDEX IF NOT EXISTS landings_slot_rule ON landings(slot, rule, seq);
+`
 
-const landingsRuleIndex = `CREATE INDEX IF NOT EXISTS landings_slot_rule ON landings(slot, rule, seq)`
+// ruleSourceTables hold the rule sources the gateway fetches, and the rule lists split routes match:
+// pasted, or picked of a source, whose lists go with it. Every source's URL is a secret of its own.
+const ruleSourceTables = `
+CREATE TABLE rule_sources(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL,
+	location TEXT NOT NULL UNIQUE REFERENCES secrets(ref) DEFERRABLE INITIALLY DEFERRED,
+	url_digest BLOB NOT NULL UNIQUE CHECK(typeof(url_digest)='blob' AND length(url_digest)=32),
+	refresh_seconds INTEGER NOT NULL, paused INTEGER NOT NULL, shape TEXT NOT NULL CHECK(shape IN ('single','bundle','profile')),
+	bundle_kind TEXT CHECK(bundle_kind IS NULL OR bundle_kind IN ('geosite','geoip')), profile_meta BLOB,
+	CHECK((shape='bundle') = (bundle_kind IS NOT NULL)), CHECK((shape='profile') = (profile_meta IS NOT NULL))) WITHOUT ROWID;
+CREATE TABLE rule_source_fetches(source_id TEXT PRIMARY KEY REFERENCES rule_sources(id) ON DELETE CASCADE, etag TEXT NOT NULL,
+	last_modified TEXT NOT NULL, checked_at INTEGER, updated_at INTEGER, failures INTEGER NOT NULL, failure TEXT NOT NULL,
+	retry_after INTEGER, outcome TEXT NOT NULL CHECK(outcome IN ('never','ok','unchanged','partial','failed')), missing_tags BLOB) WITHOUT ROWID;
+CREATE TABLE rule_lists(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, auto_named INTEGER NOT NULL,
+	kind TEXT NOT NULL CHECK(kind IN ('manual','from')), manual_text TEXT, source_id TEXT REFERENCES rule_sources(id) ON DELETE CASCADE,
+	pick TEXT CHECK(pick IS NULL OR pick IN ('whole','tags','bucket')), tags BLOB, bucket TEXT,
+	CHECK(kind<>'manual' OR (manual_text IS NOT NULL AND source_id IS NULL AND pick IS NULL AND tags IS NULL AND bucket IS NULL)),
+	CHECK(kind<>'from' OR (manual_text IS NULL AND source_id IS NOT NULL AND pick IS NOT NULL)),
+	CHECK(pick IS NOT 'whole' OR (tags IS NULL AND bucket IS NULL)),
+	CHECK(pick IS NOT 'tags' OR (tags IS NOT NULL AND bucket IS NULL)),
+	CHECK(pick IS NOT 'bucket' OR (tags IS NULL AND bucket IS NOT NULL))) WITHOUT ROWID;
+CREATE INDEX rule_lists_source ON rule_lists(source_id);
+CREATE UNIQUE INDEX rule_lists_whole ON rule_lists(source_id) WHERE pick='whole';
+CREATE UNIQUE INDEX rule_lists_bucket ON rule_lists(source_id, bucket) WHERE pick='bucket';
+CREATE TABLE rule_list_snapshots(list_id TEXT PRIMARY KEY REFERENCES rule_lists(id) ON DELETE CASCADE, digest TEXT NOT NULL,
+	domains BLOB, ips BLOB, skipped INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE rule_list_states(list_id TEXT PRIMARY KEY REFERENCES rule_lists(id) ON DELETE CASCADE, updated_at INTEGER,
+	added_at INTEGER, failure TEXT NOT NULL, missing_tags BLOB, removed_upstream INTEGER NOT NULL) WITHOUT ROWID;
+`
 
 // store is state.db: intent, decisions, and the events that explain them. Its write
 // connection is held only by the controller. queries gets a separate read-only pool,
@@ -263,13 +285,6 @@ func endOf(route domain.RouteKey, at time.Time) landing {
 	return landing{Slot: route.Slot, Rule: route.Rule, At: at}
 }
 
-// ruleListFetch is what is stored of one list's fetches beside its entries. Skipped is the accepted
-// snapshot's, which is no part of its digest.
-type ruleListFetch struct {
-	domain.RuleListFetchState
-	Skipped int
-}
-
 // transaction is one commit. Everything in it lands together or not at all.
 type transaction struct {
 	Request        *Receipt
@@ -290,10 +305,12 @@ type transaction struct {
 	Owners         map[domain.Owner]policyMemory
 	DeletedOwners  []domain.Owner
 	Pending        map[domain.RouteKey]domain.EventID
+	RuleSources    []ruleSourceState     // Each with its fetch state.
+	DeletedRules   []domain.RuleSourceID // With their lists.
 	RuleLists      []domain.RuleList
-	DeletedLists   []domain.RuleListID // With their fetches and entries.
-	ListFetches    map[domain.RuleListID]ruleListFetch
-	ListEntries    map[domain.RuleListID]domain.RuleListSnapshot
+	DeletedLists   []domain.RuleListID // With their snapshots and states.
+	ListSnapshots  map[domain.RuleListID]domain.RuleListSnapshot
+	ListStates     map[domain.RuleListID]domain.RuleListState
 	Landings       []landing
 	Switches       []domain.Switch
 	Secrets        map[domain.SecretRef]domain.Secret
@@ -304,9 +321,6 @@ type transaction struct {
 	Settings       *Settings
 	Meta           map[string]uint64
 	DeletedMeta    []string
-	// LegacyRulesMigrated empties slot_rules, whose rows a boot migrated into split routes in this same
-	// commit, so no later boot migrates them again over what the owner has since chosen.
-	LegacyRulesMigrated bool
 	// OwesErase is set on a commit that forgets credentials. A deleted row stays in the file's free
 	// pages and in the WAL's older frames until erase rebuilds the file and empties the WAL.
 	OwesErase bool
@@ -330,7 +344,7 @@ func openStore(ctx context.Context, dir string) (*store, *queries, error) {
 		return nil, nil, err
 	}
 	f.Close()
-	writer, err := openState(path, "_pragma=busy_timeout(5000)")
+	writer, err := openState(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -357,6 +371,8 @@ func openQueries(dir string) (*queries, error) {
 	return &queries{reader: reader}, nil
 }
 
+// migrate makes a new file at stateSchemaVersion, upgrades one at upgradableVersion in one
+// transaction or not at all, and refuses any other.
 func (s *store) migrate(ctx context.Context) error {
 	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512"} {
 		if _, err := s.writer.ExecContext(ctx, p); err != nil {
@@ -367,32 +383,25 @@ func (s *store) migrate(ctx context.Context) error {
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build knows only %d: delete the file", version, stateSchemaVersion)
+	if version != 0 && version != upgradableVersion && version != stateSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d: delete the file", version, stateSchemaVersion, upgradableVersion)
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if version == 0 {
+	switch version {
+	case 0:
 		if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, switchAppliedIndex+ruleTables); err != nil {
-		return err
-	}
-	var ruled bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('landings') WHERE name='rule')`).Scan(&ruled); err != nil {
-		return err
-	}
-	if !ruled {
-		if _, err := tx.ExecContext(ctx, landingsRuleColumn); err != nil {
+	case upgradableVersion:
+		if err := upgradeRuleSources(ctx, tx); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, landingsRuleIndex); err != nil {
+	if _, err := tx.ExecContext(ctx, switchAppliedIndex); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -418,16 +427,17 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	noGroups := map[domain.GroupID]domain.Group{}
 	noSplits := map[domain.SplitRouteID]domain.SplitRoute{}
 	state := durableState{
-		sources:  map[domain.SourceID]domain.Source{},
-		fetches:  map[domain.SourceID]catalogue.FetchState{},
-		slots:    map[domain.SlotID]slotRow{},
-		owners:   map[domain.Owner]policyMemory{},
-		enabling: map[domain.SlotID]bool{},
-		pending:  map[domain.RouteKey]domain.Switch{},
-		lists:    map[domain.RuleListID]ruleListState{},
-		secrets:  map[domain.SecretRef]domain.Secret{},
-		retired:  map[string]uint64{},
-		settings: DefaultSettings(),
+		sources:     map[domain.SourceID]domain.Source{},
+		fetches:     map[domain.SourceID]catalogue.FetchState{},
+		slots:       map[domain.SlotID]slotRow{},
+		owners:      map[domain.Owner]policyMemory{},
+		enabling:    map[domain.SlotID]bool{},
+		pending:     map[domain.RouteKey]domain.Switch{},
+		ruleSources: map[domain.RuleSourceID]ruleSourceState{},
+		lists:       map[domain.RuleListID]ruleListState{},
+		secrets:     map[domain.SecretRef]domain.Secret{},
+		retired:     map[string]uint64{},
+		settings:    DefaultSettings(),
 	}
 	var erasing uint64
 	meta := map[string]*uint64{"revision": (*uint64)(&state.revision), "runtime_generation": &state.runtimeGeneration,
@@ -590,15 +600,13 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}); err != nil {
 		return state, none, noGroups, noSplits, err
 	}
-	if err := s.loadLists(ctx, &state); err != nil {
+	if err := s.loadRuleSources(ctx, &state); err != nil {
 		return state, none, noGroups, noSplits, err
 	}
-	legacyRules, routes, err := s.loadRules(ctx)
+	routes, err := s.loadRoutes(ctx)
 	if err != nil {
 		return state, none, noGroups, noSplits, err
 	}
-	var migratedSplits []domain.SplitRoute
-	var migratedSlots []slotRow
 	if err := scanAll(ctx, s.writer, `SELECT id, version, deleting, intent, allocation, carries, created FROM slots`, func(r *sql.Rows) error {
 		var id string
 		var version, deleting, created int64
@@ -618,22 +626,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		if err := decodeCarries(carries, &row); err != nil {
 			return fmt.Errorf("slot %s: %w", id, err)
 		}
-		if held := legacyRules[row.Slot.ID]; len(held) > 0 && !row.Slot.Intent.Exit().IsSplit() {
-			sid := migratedSplitID(row.Slot.ID, splits)
-			sname := migratedSplitName(row.Slot.Intent.Name(), splits)
-			sr, err := domain.NewSplitRoute(sid, 1, sname, row.Slot.Intent.Exit(), held)
-			if err != nil {
-				return fmt.Errorf("migrate slot %s rules: %w", id, err)
-			}
-			splits[sr.ID] = sr
-			row.Slot.Intent, err = domain.NewIntent(row.Slot.Intent.Name(), domain.SplitExit(sr.ID))
-			if err != nil {
-				return fmt.Errorf("migrate slot %s intent: %w", id, err)
-			}
-			row.Rules = routes[row.Slot.ID]
-			migratedSplits = append(migratedSplits, sr)
-			migratedSlots = append(migratedSlots, row)
-		} else if sid, ok := row.Slot.Intent.Exit().Split(); ok {
+		if sid, ok := row.Slot.Intent.Exit().Split(); ok {
 			sr, known := splits[sid]
 			if !row.Deleting && !known {
 				return fmt.Errorf("slot %s names split route %s, which is gone", id, sid)
@@ -649,11 +642,6 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		return nil
 	}); err != nil {
 		return state, none, noGroups, noSplits, err
-	}
-	if len(legacyRules) > 0 {
-		if err := s.commit(ctx, transaction{SplitRoutes: migratedSplits, Slots: migratedSlots, LegacyRulesMigrated: true}); err != nil {
-			return state, none, noGroups, noSplits, err
-		}
 	}
 	normalized := map[domain.Owner]policyMemory{}
 	if err := scanAll(ctx, s.writer, `SELECT id, memory FROM owners`, func(r *sql.Rows) error {
@@ -737,83 +725,38 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	return state, catalogue, groups, splits, err
 }
 
-func migratedSplitID(slot domain.SlotID, taken map[domain.SplitRouteID]domain.SplitRoute) domain.SplitRouteID {
-	base := "sr-" + string(slot)
-	if len(base) > 28 {
-		base = base[:28]
-	}
-	id := domain.SplitRouteID(base)
-	for n := 2; ; n++ {
-		if _, exists := taken[id]; !exists {
-			return id
-		}
-		id = domain.SplitRouteID(fmt.Sprintf("%s-%d", base, n))
-	}
-}
-
-func migratedSplitName(slotName string, taken map[domain.SplitRouteID]domain.SplitRoute) string {
-	used := map[string]bool{}
-	for _, sr := range taken {
-		used[nameKey(sr.Name)] = true
-	}
-	base := strings.TrimSpace(slotName)
-	if base == "" {
-		base = "Split route"
-	}
-	name := base
-	for n := 2; used[nameKey(name)]; n++ {
-		name = fmt.Sprintf("%s %d", base, n)
-	}
-	return name
-}
-
-// loadLists reads each rule list with its accepted entries and its fetches.
-func (s *store) loadLists(ctx context.Context, state *durableState) error {
-	return scanAll(ctx, s.writer, `SELECT l.id, l.revision, l.body, f.body, COALESCE(e.digest, ''), e.domains, e.ips
-		FROM rule_lists l LEFT JOIN rule_list_fetch f ON f.list=l.id LEFT JOIN rule_list_entries e ON e.list=l.id`, func(r *sql.Rows) error {
-		var id, digest string
-		var revision int64
-		var body, fetch, domains, ips []byte
-		if err := r.Scan(&id, &revision, &body, &fetch, &digest, &domains, &ips); err != nil {
+// loadRuleSources reads each rule source with its fetches, and each rule list with its snapshot and
+// what was observed of it.
+func (s *store) loadRuleSources(ctx context.Context, state *durableState) error {
+	err := scanAll(ctx, s.writer, `SELECT r.id, r.revision, r.name, r.location, r.url_digest, r.refresh_seconds, r.paused, r.shape,
+		r.bundle_kind, r.profile_meta, f.etag, f.last_modified, f.checked_at, f.updated_at, f.failures, f.failure, f.retry_after, f.outcome, f.missing_tags
+		FROM rule_sources r LEFT JOIN rule_source_fetches f ON f.source_id=r.id`, func(r *sql.Rows) error {
+		src, err := scanRuleSource(r)
+		if err != nil {
 			return err
 		}
-		list, err := decodeRuleList(domain.RuleListID(id), domain.RuleListRevision(revision), body)
-		if err != nil {
-			return fmt.Errorf("rule list %s: %w", id, err)
-		}
-		held := ruleListState{RuleList: list, Snapshot: domain.RuleListSnapshot{Digest: digest, Domains: linesOf(domains), IPs: linesOf(ips)}}
-		if fetch != nil {
-			f, err := decodeListFetch(fetch)
-			if err != nil {
-				return fmt.Errorf("rule list %s fetch: %w", id, err)
-			}
-			held.Fetch, held.Snapshot.Skipped = f.RuleListFetchState, f.Skipped
-		}
-		state.lists[list.ID] = held
-		return nil
-	})
-}
-
-// loadRules reads any legacy slot_rules (for migration) and each slot's stored rule route states.
-func (s *store) loadRules(ctx context.Context) (map[domain.SlotID][]domain.SlotRule, map[domain.SlotID]map[domain.RuleID]routeState, error) {
-	rules, routes := map[domain.SlotID][]domain.SlotRule{}, map[domain.SlotID]map[domain.RuleID]routeState{}
-	err := scanAll(ctx, s.writer, `SELECT slot, id, list, exit FROM slot_rules ORDER BY slot, pos`, func(r *sql.Rows) error {
-		var slot, id, list string
-		var exit []byte
-		if err := r.Scan(&slot, &id, &list, &exit); err != nil {
-			return err
-		}
-		to, err := decodeExit(exit)
-		if err != nil {
-			return fmt.Errorf("slot %s rule %s: %w", slot, id, err)
-		}
-		rules[domain.SlotID(slot)] = append(rules[domain.SlotID(slot)], domain.SlotRule{ID: domain.RuleID(id), List: domain.RuleListID(list), Exit: to})
+		state.ruleSources[src.ID] = src
 		return nil
 	})
 	if err != nil {
-		return rules, routes, err
+		return err
 	}
-	err = scanAll(ctx, s.writer, `SELECT slot, rule, carries FROM rule_routes`, func(r *sql.Rows) error {
+	return scanAll(ctx, s.writer, `SELECT l.id, l.revision, l.name, l.auto_named, l.kind, l.manual_text, l.source_id, l.pick, l.tags, l.bucket,
+		n.digest, n.domains, n.ips, n.skipped, st.list_id, st.updated_at, st.added_at, st.failure, st.missing_tags, st.removed_upstream
+		FROM rule_lists l LEFT JOIN rule_list_snapshots n ON n.list_id=l.id LEFT JOIN rule_list_states st ON st.list_id=l.id`, func(r *sql.Rows) error {
+		list, err := scanRuleList(r)
+		if err != nil {
+			return err
+		}
+		state.lists[list.ID] = list
+		return nil
+	})
+}
+
+// loadRoutes reads what each slot's rules carry.
+func (s *store) loadRoutes(ctx context.Context) (map[domain.SlotID]map[domain.RuleID]routeState, error) {
+	routes := map[domain.SlotID]map[domain.RuleID]routeState{}
+	err := scanAll(ctx, s.writer, `SELECT slot, rule, carries FROM rule_routes`, func(r *sql.Rows) error {
 		var slot, id string
 		var carries []byte
 		if err := r.Scan(&slot, &id, &carries); err != nil {
@@ -830,7 +773,7 @@ func (s *store) loadRules(ctx context.Context) (map[domain.SlotID][]domain.SlotR
 		routes[sid][domain.RuleID(id)] = route
 		return nil
 	})
-	return rules, routes, err
+	return routes, err
 }
 
 // eventSequenceSQL reads the counter at the end of a switch_events row's ID, which orders events within
@@ -902,9 +845,6 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	}
 	for key, value := range tx.Meta {
 		exec(`INSERT INTO meta VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, int64(value))
-	}
-	if tx.LegacyRulesMigrated {
-		exec(`DELETE FROM slot_rules`)
 	}
 	for _, key := range tx.DeletedMeta {
 		exec(`DELETE FROM meta WHERE key=?`, key)
@@ -1010,33 +950,13 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 		}
 	}
 	for _, id := range tx.DeletedSlots {
-		for _, table := range []string{"pending", "slot_rules", "rule_routes", "rule_pending"} {
+		for _, table := range []string{"pending", "rule_routes", "rule_pending"} {
 			exec(`DELETE FROM `+table+` WHERE slot=?`, string(id))
 		}
 		exec(`DELETE FROM slots WHERE id=?`, string(id))
 	}
-	for _, l := range tx.RuleLists {
-		body, jerr := encodeRuleList(l)
-		if jerr != nil {
-			return jerr
-		}
-		exec(`INSERT INTO rule_lists VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body`, string(l.ID), int64(l.Revision), body)
-	}
-	for _, id := range tx.DeletedLists {
-		exec(`DELETE FROM rule_lists WHERE id=?`, string(id))
-		exec(`DELETE FROM rule_list_fetch WHERE list=?`, string(id))
-		exec(`DELETE FROM rule_list_entries WHERE list=?`, string(id))
-	}
-	for id, f := range tx.ListFetches {
-		body, jerr := encodeListFetch(f)
-		if jerr != nil {
-			return jerr
-		}
-		exec(`INSERT INTO rule_list_fetch VALUES(?,?) ON CONFLICT(list) DO UPDATE SET body=excluded.body`, string(id), body)
-	}
-	for id, e := range tx.ListEntries {
-		exec(`INSERT INTO rule_list_entries VALUES(?,?,?,?) ON CONFLICT(list) DO UPDATE SET digest=excluded.digest, domains=excluded.domains, ips=excluded.ips`,
-			string(id), e.Digest, lines(e.Domains), lines(e.IPs))
+	if jerr := writeRuleSources(tx, exec); jerr != nil {
+		return jerr
 	}
 	for route, event := range tx.Pending {
 		if route.Rule == "" {
@@ -1219,7 +1139,7 @@ func (s *store) trimEvents(ctx context.Context, before time.Time) error {
 // a key: a group's picks, a slot's Exit and what it carries, its rules' and what they carry, an owner's memory, a switch's servers
 // and evidence, and a refresh's replaced servers. A lineage's own row isn't one: its config keys
 // borrow lineage IDs and name configs.
-var namingColumns = [][2]string{{"groups", "body"}, {"split_routes", "body"}, {"slots", "intent"}, {"slots", "carries"}, {"slot_rules", "exit"}, {"rule_routes", "carries"},
+var namingColumns = [][2]string{{"groups", "body"}, {"split_routes", "body"}, {"slots", "intent"}, {"slots", "carries"}, {"rule_routes", "carries"},
 	{"owners", "memory"}, {"switch_events", "body"}, {"refresh_events", "replaced"}}
 
 func (s *store) named(ctx context.Context, ids []domain.LineageID) (map[domain.LineageID]bool, error) {

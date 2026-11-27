@@ -83,10 +83,44 @@ type collector struct {
 	keys, skipped          int
 	ctx                    context.Context
 	ticks                  int
+	shared                 *inflight // What the collectors of one read hold together, or nil for one alone.
 }
 
 func newCollector(ctx context.Context) *collector {
 	return &collector{suffixes: map[string]bool{}, below: map[string]bool{}, exact: map[string]bool{}, ips: map[string]bool{}, ctx: ctx}
+}
+
+// sharing counts what c holds against what every collector of its read holds together.
+func (c *collector) sharing(f *inflight) *collector {
+	c.shared = f
+	return c
+}
+
+// MaxHeld bounds the keys and prefixes every collector of one read holds together, so lists that pick
+// one bundle's tags many times over hold no more while it is read than one list as long as it may be.
+const MaxHeld = maxKeys
+
+// ErrOverBudget is a read whose lists together hold more than MaxHeld: more than the routing has room
+// for, whatever they would fold into.
+var ErrOverBudget = errors.New("The lists together would hold more than the gateway has room for")
+
+// inflight is what the collectors of one read hold together. A nil one counts nothing.
+type inflight struct{ held int }
+
+func (f *inflight) hold(n int) error {
+	if f == nil {
+		return nil
+	}
+	if f.held += n; f.held > MaxHeld {
+		return ErrOverBudget
+	}
+	return nil
+}
+
+func (f *inflight) release(n int) {
+	if f != nil {
+		f.held -= n
+	}
 }
 
 // tick is ctx's error, looked at once in a while.
@@ -100,6 +134,9 @@ func (c *collector) tick() error {
 func (c *collector) key() error {
 	if c.keys++; c.keys > maxKeys {
 		return ErrTooManyEntries
+	}
+	if err := c.shared.hold(1); err != nil {
+		return err
 	}
 	return c.tick()
 }
@@ -150,9 +187,14 @@ func (c *collector) ipRange(from, to netip.Addr) error {
 
 // prefix adds one public IPv4 prefix.
 func (c *collector) prefix(p netip.Prefix) error {
-	c.ips[p.String()] = true
-	if len(c.ips) > MaxEntries {
-		return ErrTooManyEntries
+	if key := p.String(); !c.ips[key] {
+		c.ips[key] = true
+		if len(c.ips) > MaxEntries {
+			return ErrTooManyEntries
+		}
+		if err := c.shared.hold(1); err != nil {
+			return err
+		}
 	}
 	return c.tick()
 }

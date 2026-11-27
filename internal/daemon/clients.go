@@ -480,6 +480,19 @@ func (c *controller) noteChanges(view View, now time.Time) {
 			c.change("ruleList", "", "")
 		}
 	}
+	rules := make(map[domain.RuleSourceID]string, len(view.RuleSources))
+	for _, src := range view.RuleSources {
+		encoded, _ := json.Marshal(src)
+		rules[src.ID] = string(encoded)
+		if c.seenRules != nil && c.seenRules[src.ID] != rules[src.ID] {
+			c.change("ruleList", "", "")
+		}
+	}
+	for id := range c.seenRules {
+		if _, kept := rules[id]; !kept {
+			c.change("ruleList", "", "")
+		}
+	}
 	builtIns, _ := json.Marshal(view.BuiltIns)
 	if c.seenBuiltIns != string(builtIns) {
 		if c.seenBuiltIns != "" {
@@ -506,7 +519,7 @@ func (c *controller) noteChanges(view View, now time.Time) {
 		}
 		c.seenServers = key
 	}
-	c.seenSlots, c.seenSubs, c.seenGroups, c.seenSplits, c.seenLists = slots, sources, groups, splits, lists
+	c.seenSlots, c.seenSubs, c.seenGroups, c.seenSplits, c.seenLists, c.seenRules = slots, sources, groups, splits, lists, rules
 	if c.state.settingsRevision != c.seenSettings {
 		c.seenSettings = c.state.settingsRevision
 		c.change("settings", "", "")

@@ -1,0 +1,9 @@
+{
+  "kind": "existing",
+  "existingSourceId": "bundle",
+  "name": "geosite.dat",
+  "holds": {
+    "kind": "bundle",
+    "bundleKind": "geosite"
+  }
+}

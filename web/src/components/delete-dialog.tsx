@@ -11,19 +11,21 @@ import { useSplitRouteWrite } from "@/components/split-route-write"
 import { Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
-import type { Exit, GroupView, RuleListView, ServerView, SlotView, SourceView, SplitRouteView, SplitRuleView, View } from "@/lib/schema"
+import type { Exit, GroupView, RuleListView, RuleSourceView, ServerView, SlotView, SourceView, SplitRouteView, SplitRuleView, View } from "@/lib/schema"
+import { deleteTakes } from "@/lib/rule-sources"
 import { isPending, useControl } from "@/lib/use-write"
-import type { Shown } from "@/lib/write"
+import type { Action, Shown } from "@/lib/write"
 import { counted } from "@/lib/format"
 import { listName, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** What a delete is of: a source, a group, a split route or a rule list, as the view has it now. */
+/** What a delete is of: a source, a group, a split route, a rule list or a bundle or profile with its lists, as the view has it now. */
 export type Doomed =
   | { readonly kind: "source"; readonly source: SourceView }
   | { readonly kind: "group"; readonly group: GroupView }
   | { readonly kind: "splitRoute"; readonly splitRoute: SplitRouteView }
   | { readonly kind: "ruleList"; readonly ruleList: RuleListView }
+  | { readonly kind: "ruleSource"; readonly ruleSource: RuleSourceView }
 
 const nameOf = (doomed: Doomed): string => {
   switch (doomed.kind) {
@@ -31,16 +33,30 @@ const nameOf = (doomed: Doomed): string => {
     case "group": return doomed.group.name
     case "splitRoute": return doomed.splitRoute.name
     case "ruleList": return doomed.ruleList.name
+    case "ruleSource": return doomed.ruleSource.name
   }
 }
 
-function deleteOf(doomed: Doomed) {
+/** The delete's action, and what its press sends: a list that takes its source with it names that source's revision. */
+function deleteOf(doomed: Doomed, view: View): { action: Action<unknown, unknown, ItemWay>; pressed: unknown } {
   switch (doomed.kind) {
-    case "source": return actions.deleteSource(doomed.source.id)
-    case "group": return actions.deleteGroup(doomed.group.id)
-    case "splitRoute": return actions.deleteSplitRoute(doomed.splitRoute.id)
-    case "ruleList": return actions.deleteRuleList(doomed.ruleList.id)
+    case "source": return { action: actions.deleteSource(doomed.source.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
+    case "group": return { action: actions.deleteGroup(doomed.group.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
+    case "splitRoute": return { action: actions.deleteSplitRoute(doomed.splitRoute.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
+    case "ruleSource": return { action: actions.deleteRuleSource(doomed.ruleSource.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
+    case "ruleList": return {
+      action: actions.deleteRuleList(doomed.ruleList.id) as Action<unknown, unknown, ItemWay>,
+      pressed: deleteTakes(doomed.ruleList, view.ruleSources, view.ruleLists)?.revision ?? null,
+    }
   }
+}
+
+/** What a list's delete takes with it: a single URL's, its URL; a bundle's last, the bundle. */
+function takesWords(doomed: Doomed, view: View): string | null {
+  if (doomed.kind !== "ruleList") return null
+  const source = deleteTakes(doomed.ruleList, view.ruleSources, view.ruleLists)
+  if (source === null) return null
+  return source.holds.kind === "single" ? "Its URL is deleted with it." : `This is the last list of ${source.name}, so the bundle is deleted with it.`
 }
 
 /** A route that would refuse the delete: a slot directly, or a split route's default (`rule: null`) or rule. */
@@ -56,7 +72,7 @@ function blockersOf(doomed: Doomed, view: View): Blocking[] {
       return slot ? [{ kind: "slot", slot }] : []
     })
   }
-  const refs = doomed.kind === "source" ? doomed.source.usedBy : doomed.kind === "group" ? doomed.group.usedBy : doomed.ruleList.usedBy
+  const refs = doomed.kind === "source" ? doomed.source.usedBy : doomed.kind === "group" ? doomed.group.usedBy : doomed.kind === "ruleSource" ? doomed.ruleSource.usedBy : doomed.ruleList.usedBy
   return refs.flatMap((ref): Blocking[] => {
     if (ref.kind === "slot") {
       const slot = view.slots.find((s) => s.id === ref.slot)
@@ -79,7 +95,7 @@ const doomedExitOf = (doomed: Doomed): Exit | undefined => {
     case "group": return { kind: "group", group: doomed.group.id }
     case "source": return { kind: "source", source: doomed.source.id }
     case "splitRoute": return { kind: "split", split: doomed.splitRoute.id }
-    case "ruleList": return undefined
+    case "ruleList": case "ruleSource": return undefined
   }
 }
 
@@ -89,7 +105,7 @@ function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], 
   switch (doomed.kind) {
     case "group": return (exit) => exit.kind === "group" && exit.group === doomed.group.id
     case "splitRoute": return (exit) => exit.kind === "split" && exit.split === doomed.splitRoute.id
-    case "ruleList": return undefined
+    case "ruleList": case "ruleSource": return undefined
     case "source": {
       const { id, removes, resolved } = doomed.source
       const lastOfAll = view.builtIns.find((b) => b.id === "all")?.resolved.every((s) => resolved.includes(s)) ?? false
@@ -202,9 +218,11 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
 }) {
   const source = doomed.kind === "source" ? doomed.source : null
   const name = nameOf(doomed)
-  const remove = useControl(deleteOf(doomed), "delete")
+  const { action, pressed } = deleteOf(doomed, view)
+  const remove = useControl(action, "delete")
   const blockers = blockersOf(doomed, view)
-  const ofList = doomed.kind === "ruleList"
+  const ofList = doomed.kind === "ruleList" || doomed.kind === "ruleSource"
+  const takes = takesWords(doomed, view)
   const allRules = blockers.length > 0 && blockers.every((b) => b.kind === "split" && b.rule !== null)
   const allSlots = blockers.length > 0 && blockers.every((b) => b.kind === "slot")
   const noun = allRules ? "rule" : allSlots ? "slot" : "route"
@@ -214,7 +232,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const unread = deleting.kind === "reading" || deleting.kind === "failed"
   const blocked = blockers.length > 0 || unread
   const busy = deleting.kind === "out" || deleting.kind === "reading"
-  const press = () => remove.press(undefined, { what: name, shows: (refusal) => refusal.code === "referenced" })
+  const press = () => remove.press(pressed, { what: name, shows: (refusal) => refusal.code === "referenced" })
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
       <AlertDialogContent className={cn(blocked && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}>
@@ -241,6 +259,8 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             )}
           </section>
         )}
+        {!blocked && takes !== null && <Quiet className="text-xs/relaxed">{takes}</Quiet>}
+        {!blocked && doomed.kind === "ruleSource" && <Quiet className="text-xs/relaxed">Its lists and its URL are deleted with it.</Quiet>}
         {!blocked && source && (
           <section aria-label="Removes" className="flex flex-col gap-1 text-xs/relaxed">
             <Quiet>Removes</Quiet>

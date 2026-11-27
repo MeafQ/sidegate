@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { countEntries, DEEPLINK_WORDS, isDeeplink, readRuleText } from "./rule-text.ts"
+import { countEntries, DEEPLINK_WORDS, isDeeplink, pastedName, readRuleText, startsList } from "./rule-text.ts"
 
 describe("Add rule list's one field", () => {
   test("is a URL when it is one https line, its space dropped", () => {
@@ -24,5 +24,24 @@ describe("Add rule list's one field", () => {
     }
     assert.equal(isDeeplink("https://lists.example/happ://x"), false)
     assert.deepEqual(readRuleText("https://lists.example/roscom.json"), { kind: "url", url: "https://lists.example/roscom.json" })
+  })
+})
+
+describe("pasted entries' name", () => {
+  test("is the first entry's host or range, its syntax dropped, and how many more", () => {
+    assert.equal(pastedName("example.com"), "example.com")
+    assert.equal(pastedName("example.com\nb.example\n1.1.1.1/32"), "example.com +2")
+    assert.equal(pastedName("# ads\n||ads.example^\n"), "ads.example")
+    assert.equal(pastedName("DOMAIN-SUFFIX,video.example"), "video.example")
+    assert.equal(pastedName("0.0.0.0 tracker.example"), "tracker.example")
+    assert.equal(pastedName("payload:\n  - '+.cdn.example'"), "cdn.example")
+    assert.equal(pastedName('{"rules":[]}'), "", "a rule-set has no first entry to name")
+  })
+})
+
+describe("a search that could start a list", () => {
+  test("is a URL, a domain or an IPv4 range, and nothing else", () => {
+    for (const text of ["example.com", " 1.1.1.0/24 ", "https://lists.example/ads.txt", "full:video.example"]) assert.equal(startsList(text), true, text)
+    for (const text of ["", "stream", "two words.example", "http://lists.example/a"]) assert.equal(startsList(text), false, text)
   })
 })

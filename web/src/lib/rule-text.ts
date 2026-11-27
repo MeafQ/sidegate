@@ -52,3 +52,35 @@ export function readRuleText(text: string): RuleText {
   }
   return { kind: "pasted", entries: lines.length }
 }
+
+/** The host or range an entry line names, its syntax dropped: `||ads.example^`, `DOMAIN-SUFFIX,ads.example`, `0.0.0.0 ads.example`,
+ * `- '+.ads.example'` and `domain:ads.example` all name `ads.example`. */
+function entryName(line: string): string {
+  const bare = line.replace(/\s+#.*$/, "").trim().replace(/^-\s*/, "").replace(/^['"]|['"]$/g, "")
+  const ruled = /^[A-Z-]+,([^,]+)/.exec(bare)?.[1] ?? bare
+  const hosted = /^(?:0\.0\.0\.0|127\.0\.0\.1)\s+(\S+)$/.exec(ruled)?.[1] ?? ruled
+  return hosted.replace(/^(?:domain:|full:|\|\||\+\.|\*\.|\.)/i, "").replace(/\^.*$/, "").trim()
+}
+
+/** A name for pasted entries the owner hasn't named: the first entry's host or range, and how many more, `example.com +2`. Empty for
+ * text with no entry the page can name, such as a sing-box rule-set. */
+export function pastedName(text: string): string {
+  const trimmed = text.replace(/^\uFEFF/, "").trim()
+  if (trimmed === "" || trimmed.startsWith("{")) return ""
+  const lines = entryLines(trimmed)
+  const first = lines.length === 0 ? "" : entryName(lines[0])
+  if (first === "") return ""
+  return lines.length > 1 ? `${first} +${lines.length - 1}` : first
+}
+
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i
+const RANGE = /^(\d{1,3})(\.\d{1,3}){3}(\/\d{1,2})?$/
+
+/** Whether a search is something a new list could start with: an https URL, a domain or an IPv4 range. */
+export function startsList(search: string): boolean {
+  const text = search.trim()
+  if (text === "" || /\s/.test(text)) return false
+  if (readRuleText(text).kind === "url") return true
+  const name = entryName(text)
+  return HOST.test(name) || RANGE.test(name)
+}

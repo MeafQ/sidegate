@@ -219,12 +219,12 @@ const (
 	FailTooManyEntries   FailureCode = "too_many_entries"
 	FailNoUsableEntries  FailureCode = "no_usable_entries"
 
-	// A rule list's own: a bundle of tagged lists fetched with no tags picked, tags picked of a URL that
-	// holds one list, a picked tag the bundle lacks, and a list the whole routing has no room for.
-	FailSelectionRequired     FailureCode = "selection_required"
-	FailSelectionNotSupported FailureCode = "selection_not_supported"
-	FailMissingTag            FailureCode = "missing_tag"
-	FailBudgetExceeded        FailureCode = "budget_exceeded"
+	// A rule source's own: a picked tag the bundle lacks, and lists the whole routing has no room for.
+	FailMissingTag     FailureCode = "missing_tag"
+	FailBudgetExceeded FailureCode = "budget_exceeded"
+	// A rule source whose URL now holds another shape than it did: a bundle where one list was, or a
+	// profile where a bundle was. What it held stays until the URL holds that again.
+	FailFormatChanged FailureCode = "format_changed"
 	// A Happ or INCY deeplink, whose lists are pinned, where a routing profile's URL belongs.
 	FailDeeplinkNotSupported FailureCode = "deeplink_not_supported"
 )

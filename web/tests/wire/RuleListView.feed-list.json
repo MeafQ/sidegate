@@ -1,0 +1,23 @@
+{
+  "id": "feed-list",
+  "revision": 1,
+  "name": "Ad feed",
+  "origin": {
+    "kind": "from",
+    "sourceId": "feed",
+    "pick": {
+      "kind": "whole"
+    }
+  },
+  "domainCount": 1,
+  "ipCount": 1,
+  "skipped": 0,
+  "state": {
+    "updatedAt": "2026-11-04T12:00:00Z",
+    "addedAt": null,
+    "failureCode": null,
+    "missingTags": [],
+    "removedUpstream": false
+  },
+  "usedBy": []
+}

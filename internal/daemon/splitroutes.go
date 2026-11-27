@@ -145,6 +145,7 @@ func (cmd PutSplitRoute) perform(c *controller, s *stage) error {
 	}
 	uses := usesOf(afterRows, nextSplits)
 	s.next = s.next.with(worldChange{splits: []domain.SplitRoute{sr}, uses: uses})
+	c.settleListUse(s, nextSplits)
 	return nil
 }
 
@@ -161,8 +162,9 @@ func splitRouteRefused(err error) error {
 	return refuse(KindValidation, RefusedMalformed, sentence(err))
 }
 
-// admitSplitRules refuses a rule on a list that isn't there or was never read, and one pointed newly at
-// an Exit a route can't take.
+// admitSplitRules refuses a rule on a list that isn't there or was never read, one newly on a list
+// whose bucket its profile no longer holds, and one pointed newly at an Exit a route can't take. A
+// rule the split route had on such a list, by its ID, keeps it.
 func (c *controller) admitSplitRules(before domain.SplitRoute, exists bool, rules []domain.SlotRule) error {
 	was := map[domain.RuleID]domain.SlotRule{}
 	if exists {
@@ -172,13 +174,16 @@ func (c *controller) admitSplitRules(before domain.SplitRoute, exists bool, rule
 	}
 	for _, rule := range rules {
 		list, known := c.state.lists[rule.List]
+		old, had := was[rule.ID]
 		switch {
 		case !known:
 			return refuse(KindValidation, RefusedRuleListGone, "That rule list is gone.")
 		case list.Snapshot.Empty():
 			return refuse(KindValidation, RefusedRuleListEmpty, "Rule list has no entries loaded yet.")
+		case list.State != nil && list.State.RemovedUpstream && (!had || old.List != rule.List):
+			return refuse(KindValidation, RefusedBucketRemoved, fmt.Sprintf("%s's bucket is no longer in its routing profile.", list.Name))
 		}
-		if old, had := was[rule.ID]; had && old.Exit == rule.Exit {
+		if had && old.Exit == rule.Exit {
 			continue
 		}
 		if err := admitLeafExit(rule.Exit, c.world, c.state.sources); err != nil {
@@ -214,6 +219,9 @@ func (cmd DeleteSplitRoute) perform(c *controller, s *stage) error {
 	s.tx.Retired = map[string]uint64{key: uint64(current.Revision)}
 	s.next = s.next.with(worldChange{removedSplits: []domain.SplitRouteID{cmd.ID}})
 	s.then(func() { c.state.retired[key] = uint64(current.Revision) })
+	rest := maps.Clone(c.world.splits)
+	delete(rest, cmd.ID)
+	c.settleListUse(s, rest)
 	return nil
 }
 

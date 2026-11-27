@@ -572,6 +572,7 @@ type DiagnosticDTO struct {
 // RemoteOriginDTO is what a fetched source shows. The URL and device ID are write-only and
 // never appear here.
 type RemoteOriginDTO struct {
+	Host                string      `json:"host"` // The URL's host alone, which carries no token.
 	UserAgent           string      `json:"userAgent"`
 	RefreshEverySeconds float64     `json:"refreshEverySeconds"`
 	Paused              bool        `json:"paused"`
@@ -669,6 +670,7 @@ type View struct {
 	Sources      []SourceView          `json:"sources"`
 	Groups       []GroupView           `json:"groups"`
 	SplitRoutes  []SplitRouteView      `json:"splitRoutes"`
+	RuleSources  []RuleSourceView      `json:"ruleSources"`
 	RuleLists    []RuleListView        `json:"ruleLists"`
 	BuiltIns     []BuiltInExitView     `json:"builtIns"`
 	WAN          string                `json:"wan"`
@@ -1326,7 +1328,7 @@ func diagnosticDTOs(diagnostics []catalogue.Diagnostic) []DiagnosticDTO {
 func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Time) *RemoteOriginDTO {
 	meta, status := fs.Provider(), fs.Status()
 	view := &RemoteOriginDTO{
-		UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
+		Host: catalogue.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
 		Provider: ProviderDTO{Title: meta.Title, Announcement: meta.Announcement, SupportURL: meta.SupportURL, ProfileURL: meta.ProfileURL,
 			Quota: QuotaDTO{Upload: meta.Quota.Upload, Download: meta.Quota.Download, Limit: meta.Quota.Limit, Expires: meta.Quota.Expires, Refills: meta.Quota.Refills}},
 		Fetch: fetchDTO(status.CheckedAt, status.UpdatedAt, status.Failures, status.FailureCode),
@@ -1361,14 +1363,18 @@ func (e *CommandError) Error() string { return fmt.Sprintf("%s: %s", e.Kind, e.M
 var refusalStatus = map[CommandKind]int{
 	KindValidation: http.StatusUnprocessableEntity, KindStale: http.StatusPreconditionFailed, KindUnsupported: http.StatusUnprocessableEntity,
 	KindCapacity: http.StatusConflict, KindReferenced: http.StatusConflict, KindUnavailable: http.StatusServiceUnavailable, KindNotFound: http.StatusNotFound,
+	KindConflict: http.StatusConflict, KindPrecondition: http.StatusPreconditionRequired,
 }
 
 // answer is the refusal as web/API.md words it. A missing item is a validation refusal
 // with a 404, which is how the page tells it from any other 404.
 func (e *CommandError) answer() *Answer {
-	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message}
-	if e.Kind == KindNotFound {
+	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail}
+	if e.Kind == KindNotFound || e.Kind == KindPrecondition {
 		body.Kind = string(KindValidation)
+	}
+	if x := e.ExistingSource; x != nil {
+		body.ExistingSourceID, body.ExistingName = x.ID, x.Name
 	}
 	a := &Answer{Status: refusalStatus[e.Kind]}
 	if e.Kind == KindStale {

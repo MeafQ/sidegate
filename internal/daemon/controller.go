@@ -70,26 +70,26 @@ const (
 // writes only through Execute.
 type App struct {
 	*Queries
-	bootstrap    Bootstrap
-	lock         *os.File
-	commands     chan envelope
-	view         atomic.Pointer[View]
-	published    atomic.Pointer[published]
-	control      *controller
-	loop         *signalLoop
-	writer       *metrics.Writer
-	worker       *gateway.Worker
-	fetcher      *catalogue.Fetcher
-	lists        *rulelist.Fetcher
-	listFetch    func(context.Context, rulelist.Request) rulelist.Refresh
-	listInspect  func(context.Context, domain.Secret) (rulelist.Inspection, catalogue.FailureCode)
-	profileFetch func(context.Context, rulelist.ProfileRequest) rulelist.ProfileRefresh
-	manual       chan manualProbe
-	feed         eventFeed
-	page         fs.FS
-	proof        []byte // Nil until the installer writes one, and then nobody is vouched for.
-	updates      *updater
-	release      *string
+	bootstrap Bootstrap
+	lock      *os.File
+	commands  chan envelope
+	view      atomic.Pointer[View]
+	published atomic.Pointer[published]
+	control   *controller
+	loop      *signalLoop
+	writer    *metrics.Writer
+	worker    *gateway.Worker
+	fetcher   *catalogue.Fetcher
+	lists     *rulelist.Fetcher
+	// sourceRead and sourceInspect play the rule-source fetcher, for a test.
+	sourceRead    func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
+	sourceInspect func(context.Context, domain.Secret) (rulelist.Inspection, catalogue.FailureCode)
+	manual        chan manualProbe
+	feed          eventFeed
+	page          fs.FS
+	proof         []byte // Nil until the installer writes one, and then nobody is vouched for.
+	updates       *updater
+	release       *string
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -208,9 +208,9 @@ func (a *App) Run(ctx context.Context) error {
 	frames := make(chan signalFrame, 64)
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
-	listJobs := make(chan listJob, fetchCapacity)
-	listResults := make(chan []rulelist.Refresh, fetchCapacity)
-	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, plans, jobs, listJobs
+	sourceJobs := make(chan sourceJob, fetchCapacity)
+	sourceResults := make(chan sourceResult, fetchCapacity)
+	c.goals, c.plans, c.fetchJobs, c.sourceJobs = goals, plans, jobs, sourceJobs
 
 	errs := make(chan error, 8)
 	actors := 0
@@ -233,7 +233,7 @@ func (a *App) Run(ctx context.Context) error {
 	start("signals", func() error { return a.loop.run(ctx, plans, a.manual, telemetry, frames) })
 	start("runtime", func() error { return a.worker.Run(ctx, goals, reports, telemetry) })
 	start("fetch", func() error { return fetching(ctx, jobs, results, a.fetcher.Fetch) })
-	start("rule lists", func() error { return fetching(ctx, listJobs, listResults, a.fetchListJob) })
+	start("rule sources", func() error { return fetching(ctx, sourceJobs, sourceResults, a.fetchSourceJob) })
 	start("http", func() error { return a.serveHTTP(ctx) })
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
@@ -241,7 +241,7 @@ func (a *App) Run(ctx context.Context) error {
 	c.clientReports = make(chan clientReport, 1)
 	syncer := c.key.syncer
 	start("unifi", func() error { return runClients(ctx, syncer, c.syncers, c.wants, c.clientReports, time.After) })
-	start("controller", func() error { return c.run(ctx, a.commands, results, listResults, frames, reports) })
+	start("controller", func() error { return c.run(ctx, a.commands, results, sourceResults, frames, reports) })
 	first := <-errs
 	cancel()
 	for range actors - 1 {
@@ -254,42 +254,6 @@ func (a *App) Run(ctx context.Context) error {
 		first = err
 	}
 	return first
-}
-
-func (a *App) fetchRuleList(ctx context.Context, req rulelist.Request) rulelist.Refresh {
-	if a.listFetch != nil {
-		return a.listFetch(ctx, req)
-	}
-	return a.lists.Fetch(ctx, req)
-}
-
-func (a *App) fetchProfile(ctx context.Context, req rulelist.ProfileRequest) rulelist.ProfileRefresh {
-	if a.profileFetch != nil {
-		return a.profileFetch(ctx, req)
-	}
-	return a.lists.FetchProfileBuckets(ctx, req)
-}
-
-// listJob is one fetch the rule-list worker makes: one list's, or one profile's for every list that
-// picks a bucket of it.
-type listJob struct {
-	list    *rulelist.Request
-	profile *rulelist.ProfileRequest
-}
-
-// fetchListJob is a job's refreshes, one per list it fetched for.
-func (a *App) fetchListJob(ctx context.Context, job listJob) []rulelist.Refresh {
-	if job.profile != nil {
-		return a.fetchProfile(ctx, *job.profile).Lists
-	}
-	return []rulelist.Refresh{a.fetchRuleList(ctx, *job.list)}
-}
-
-func (a *App) inspectRuleList(ctx context.Context, location domain.Secret) (rulelist.Inspection, catalogue.FailureCode) {
-	if a.listInspect != nil {
-		return a.listInspect(ctx, location)
-	}
-	return a.lists.Inspect(ctx, location)
 }
 
 // fetching answers each job in turn until ctx ends.
@@ -489,6 +453,7 @@ type durableState struct {
 	owners            map[domain.Owner]policyMemory     // Exactly the owners some route follows.
 	enabling          map[domain.SlotID]bool            // Clients the owner asked to turn back on, until a pass shows them on or gone.
 	pending           map[domain.RouteKey]domain.Switch // The move each route's readback hasn't shown yet.
+	ruleSources       map[domain.RuleSourceID]ruleSourceState
 	lists             map[domain.RuleListID]ruleListState
 	secrets           map[domain.SecretRef]domain.Secret
 	retired           map[string]uint64 // The last revision of each deleted id, so its next one is higher.
@@ -504,30 +469,28 @@ func retiredSplit(id domain.SplitRouteID) string { return "split/" + string(id) 
 func retiredList(id domain.RuleListID) string    { return "list/" + string(id) }
 
 type controller struct {
-	store     *store
-	state     durableState
-	served    usage              // The week of switches, read again after a switch and each minute.
-	tests     []domain.ServerRef // Servers a Test holds, which get a route until it answers.
-	probing   []domain.ServerRef // Servers a probe was in flight to as of the last frame, which keep theirs.
-	window    probeWindow        // The probe routes the core is to hold.
-	planned   sentPlan           // Which servers the runtime's newest plan holds, which a report's refusals answer for.
-	servedAt  time.Time
-	world     world
-	app       *App
-	targets   []probeTarget
-	timings   timings
-	queue     *catalogue.Queue[domain.SourceID]
-	listQueue *catalogue.Queue[domain.RuleListID]
-	goals     chan gateway.Plan
-	plans     chan observationPlan
-	fetchJobs chan catalogue.Request
-	listJobs  chan listJob
-	now       func() time.Time
-	newKeys   func() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
-
-	// profileFlights is, by a profile's URL, the one fetch of it in flight, so two never read one
-	// policy at once.
-	profileFlights map[string]*profileFlight
+	store      *store
+	state      durableState
+	served     usage              // The week of switches, read again after a switch and each minute.
+	tests      []domain.ServerRef // Servers a Test holds, which get a route until it answers.
+	probing    []domain.ServerRef // Servers a probe was in flight to as of the last frame, which keep theirs.
+	window     probeWindow        // The probe routes the core is to hold.
+	planned    sentPlan           // Which servers the runtime's newest plan holds, which a report's refusals answer for.
+	servedAt   time.Time
+	world      world
+	app        *App
+	targets    []probeTarget
+	timings    timings
+	queue      *catalogue.Queue[domain.SourceID]
+	ruleQueue  *catalogue.Queue[domain.RuleSourceID] // One read of a rule source in flight at most.
+	goals      chan gateway.Plan
+	plans      chan observationPlan
+	fetchJobs  chan catalogue.Request
+	sourceJobs chan sourceJob
+	now        func() time.Time
+	newKeys    func() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
+	pressed    map[domain.RuleSourceID]bool   // Rule sources the owner asked to read, paused or not, until one is handed out.
+	fetchGens  map[domain.RuleSourceID]uint64 // Each rule source's commits since start, so a read another commit outran is dropped.
 
 	evidence   *evidence
 	last       gateway.Report
@@ -562,6 +525,7 @@ type controller struct {
 	seenGroups   map[domain.GroupID]string
 	seenSplits   map[domain.SplitRouteID]string
 	seenLists    map[domain.RuleListID]string
+	seenRules    map[domain.RuleSourceID]string
 	seenBuiltIns string
 	seenServers  string
 	seenClients  string
@@ -575,7 +539,7 @@ type controller struct {
 
 func newController(st *store, state durableState, recovered world, app *App, targets []probeTarget) *controller {
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue[domain.SourceID](), listQueue: catalogue.NewQueue[domain.RuleListID](), profileFlights: map[string]*profileFlight{}, now: time.Now,
+		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: catalogue.NewQueue[domain.SourceID](), ruleQueue: catalogue.NewQueue[domain.RuleSourceID](), pressed: map[domain.RuleSourceID]bool{}, fetchGens: map[domain.RuleSourceID]uint64{}, now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -595,10 +559,8 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 			c.queue.Set(id, c.due(source, state.fetches[id]))
 		}
 	}
-	for id, list := range state.lists {
-		if _, remote := list.Origin.Remote(); remote {
-			c.listQueue.Set(id, list.due())
-		}
+	for id, src := range state.ruleSources {
+		c.ruleQueue.Set(id, src.due())
 	}
 	return c
 }
@@ -641,7 +603,7 @@ func (c *controller) due(source domain.Source, fs catalogue.FetchState) time.Tim
 	return fs.Due(source.ID, remote)
 }
 
-func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh, lists <-chan []rulelist.Refresh,
+func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh, reads <-chan sourceResult,
 	frames <-chan signalFrame, reports <-chan gateway.Report) error {
 	tick := time.NewTicker(evaluateEvery)
 	defer tick.Stop()
@@ -660,8 +622,8 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 			continue
 		case r := <-refreshes:
 			err = c.applyRefresh(ctx, r)
-		case r := <-lists:
-			err = c.applyListRefreshes(ctx, r)
+		case r := <-reads:
+			err = c.applySourceRead(ctx, r)
 		case f := <-frames:
 			c.ingest(f)
 		case r := <-reports:
@@ -1449,7 +1411,7 @@ func (c *controller) startFetches(now time.Time) {
 	if !c.evidence.wan.up() && len(c.world.routes) > 0 {
 		return
 	}
-	c.startListFetches(now)
+	c.startSourceFetches(now)
 	free := cap(c.fetchJobs) - len(c.fetchJobs)
 	if free <= 0 {
 		return
@@ -1638,7 +1600,7 @@ func (c *controller) erase(ctx context.Context, now time.Time) {
 // here from current observations, never stored.
 func (c *controller) publish(now time.Time) {
 	c.lastPub, c.behind = now, false
-	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{}, SplitRoutes: []SplitRouteView{}, RuleLists: []RuleListView{},
+	view := View{Revision: c.state.revision, GeneratedAt: now, Sources: []SourceView{}, Groups: []GroupView{}, SplitRoutes: []SplitRouteView{}, RuleSources: []RuleSourceView{}, RuleLists: []RuleListView{},
 		WAN: wanNames[c.evidence.wan.State], VPNClients: c.vpnClients(), Core: coreView(c.last.Core)}
 	if !c.key.answered.IsZero() {
 		at := c.key.answered
@@ -1667,14 +1629,17 @@ func (c *controller) publish(now time.Time) {
 	for _, id := range slices.Sorted(mapKeys(c.world.splits)) {
 		view.SplitRoutes = append(view.SplitRoutes, splitRouteView(c.world.splits[id], c.world))
 	}
-	lists := make(map[domain.RuleListID]domain.RuleList, len(c.state.lists))
+	hosts := subscriptionHosts(c.state.sources)
+	for _, id := range slices.Sorted(mapKeys(c.state.ruleSources)) {
+		src := c.state.ruleSources[id]
+		view.RuleSources = append(view.RuleSources, ruleSourceView(src, c.state.secrets[src.Location], hosts, childrenOf(c.state.lists, id), c.world))
+	}
 	for _, id := range slices.Sorted(mapKeys(c.state.lists)) {
-		lists[id] = c.state.lists[id].RuleList
 		view.RuleLists = append(view.RuleLists, ruleListView(c.state.lists[id], c.world))
 	}
 	view.BuiltIns = []BuiltInExitView{allView(c.world, c.facts(domain.AllOwner(), domain.AllExit(), c.world, now, view.Slots))}
 	c.app.view.Store(&view)
-	c.app.published.Store(&published{world: c.world, sources: maps.Clone(c.state.sources), lists: lists, slots: maps.Clone(c.state.slots), udp: c.evidence.udpStates(),
+	c.app.published.Store(&published{world: c.world, sources: maps.Clone(c.state.sources), ruleSources: maps.Clone(c.state.ruleSources), fetchGens: maps.Clone(c.fetchGens), lists: maps.Clone(c.state.lists), slots: maps.Clone(c.state.slots), udp: c.evidence.udpStates(),
 		records: c.evidence.book.snapshot(), site: c.evidence.book.sites[c.evidence.ranking]})
 	settings := SettingsView{Settings: c.state.settings, Revision: c.state.settingsRevision}
 	c.settingsView.Store(&settings)

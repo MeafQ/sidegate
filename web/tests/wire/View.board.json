@@ -1,5 +1,5 @@
 {
-  "revision": 17,
+  "revision": 18,
   "generatedAt": "2026-11-04T12:00:00Z",
   "slots": [
     {
@@ -595,6 +595,31 @@
       ]
     }
   ],
+  "ruleSources": [
+    {
+      "id": "feed",
+      "revision": 1,
+      "name": "Ad feed",
+      "address": "raw.githubusercontent.com/org/repo/main/ads.txt",
+      "hasHidden": false,
+      "holds": {
+        "kind": "single"
+      },
+      "refreshEverySeconds": 3600,
+      "paused": false,
+      "dueAt": "2026-11-04T13:02:38.94Z",
+      "fetch": {
+        "outcome": "ok",
+        "checkedAt": "2026-11-04T12:00:00Z",
+        "updatedAt": "2026-11-04T12:00:00Z",
+        "failures": 0,
+        "failureCode": null,
+        "retryAfter": null,
+        "missingTags": []
+      },
+      "usedBy": []
+    }
+  ],
   "ruleLists": [
     {
       "id": "ads",
@@ -606,6 +631,7 @@
       "domainCount": 1,
       "ipCount": 0,
       "skipped": 0,
+      "state": null,
       "usedBy": [
         {
           "kind": "split",
@@ -624,6 +650,7 @@
       "domainCount": 2,
       "ipCount": 0,
       "skipped": 0,
+      "state": null,
       "usedBy": [
         {
           "kind": "split",
@@ -631,6 +658,29 @@
           "rule": "r-community"
         }
       ]
+    },
+    {
+      "id": "feed-list",
+      "revision": 1,
+      "name": "Ad feed",
+      "origin": {
+        "kind": "from",
+        "sourceId": "feed",
+        "pick": {
+          "kind": "whole"
+        }
+      },
+      "domainCount": 1,
+      "ipCount": 1,
+      "skipped": 0,
+      "state": {
+        "updatedAt": "2026-11-04T12:00:00Z",
+        "addedAt": null,
+        "failureCode": null,
+        "missingTags": [],
+        "removedUpstream": false
+      },
+      "usedBy": []
     },
     {
       "id": "streaming",
@@ -642,6 +692,7 @@
       "domainCount": 2,
       "ipCount": 1,
       "skipped": 0,
+      "state": null,
       "usedBy": [
         {
           "kind": "split",

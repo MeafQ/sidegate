@@ -1,0 +1,35 @@
+{
+  "id": "streaming",
+  "revision": 3,
+  "name": "Streaming",
+  "origin": {
+    "kind": "from",
+    "sourceId": "bundle",
+    "pick": {
+      "kind": "tags",
+      "tags": [
+        "netflix",
+        "youtube"
+      ]
+    }
+  },
+  "domainCount": 2,
+  "ipCount": 0,
+  "skipped": 12,
+  "state": {
+    "updatedAt": "2026-11-03T12:00:00Z",
+    "addedAt": null,
+    "failureCode": "missing_tag",
+    "missingTags": [
+      "youtube"
+    ],
+    "removedUpstream": false
+  },
+  "usedBy": [
+    {
+      "kind": "split",
+      "split": "sr-split",
+      "rule": "r-streaming"
+    }
+  ]
+}

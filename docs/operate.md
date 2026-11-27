@@ -43,6 +43,12 @@ If a UniFi OS firmware update clears `/etc/systemd/system`, sidegate won't start
 /data/sidegate/current/sidegated install --yes
 ```
 
+## DNS with split routes
+
+sidegate renders no Xray `dns` block. A routing profile's DNS fields, such as `DnsHosts` or `FakeDNS`, are ignored. A client routed through a slot still resolves names with the DNS server UniFi gives it, which by default is the gateway's own resolver forwarding over the WAN.
+
+Domain rules match the name a connection asks for, but the connection still goes to the address the client's resolver returned, and IP rules match that address. If your ISP's resolver answers some names wrongly, those sites can fail even when their domains are routed through a proxy. To avoid that, turn on UniFi's **Encrypted DNS** (DNS over HTTPS) for the WAN, or set a public DNS server on the networks whose clients use split routes.
+
 ## Remove the nginx hook
 
 If the UniFi web UI breaks and you need to take `/sidegate/` out of nginx immediately, stop `sidegated` first (otherwise it re-installs the hook within a minute). Active proxy connections stay up via Xray without automatic failover.

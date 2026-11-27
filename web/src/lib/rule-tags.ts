@@ -1,25 +1,10 @@
-import { bucketLabel } from "./rule-profile.ts"
-import { MAX_SELECTED_TAGS, type RuleListBundle, type RuleListInspection, type RuleListSelection, type RuleListTag, type RuleListView } from "./schema.ts"
-
-/** Whether a URL's file says it may hold many lists, so the page reads what it holds at once: a bundle of tagged lists, a geosite.dat or
- * geoip.dat, or a routing profile's .json. */
-export function inspectsAtOnce(url: string): boolean {
-  try {
-    return /\.(dat|json)$/i.test(new URL(url).pathname)
-  } catch {
-    return false
-  }
-}
-
-/** The tags a selection picks, none for a bucket of a profile or for no selection. */
-export const pickedTags = (selection: RuleListSelection | undefined): readonly string[] => (selection?.kind === "geoTags" ? selection.tags : [])
+import { MAX_SELECTED_TAGS, type RuleListBundle, type RuleListTag, type RuleSourceRead } from "./schema.ts"
 
 /** The name a tag is matched and stored by, internal/rulelist's TagKey. */
 export const tagKey = (name: string) => name.trim().toLowerCase()
 
-/** The selection a write sends of the tags picked: null for none, as a URL that holds one list sends. */
-export const selectionOf = (picked: readonly string[]): RuleListSelection =>
-  (picked.length === 0 ? null : { kind: "geoTags", tags: [...new Set(picked.map(tagKey))].toSorted() })
+/** The tags a write sends of those picked: each by its key, once, sorted, as the daemon stores them. */
+export const tagKeys = (picked: readonly string[]): string[] => [...new Set(picked.map(tagKey))].toSorted()
 
 /** The picked tags with `tag` ticked or not. A tick past MAX_SELECTED_TAGS picks nothing more. */
 export function toggled(picked: readonly string[], tag: string, on: boolean): string[] {
@@ -30,7 +15,7 @@ export function toggled(picked: readonly string[], tag: string, on: boolean): st
 }
 
 /** The picked tags a read keeps: those its bundle holds, and none of a URL that holds one list. `picked` itself when it keeps all. */
-export function keptTags(picked: readonly string[], found: RuleListInspection): readonly string[] {
+export function keptTags(picked: readonly string[], found: RuleSourceRead): readonly string[] {
   if (found.format === "single" || found.format === "profile") return picked.length === 0 ? picked : []
   const held = new Set(found.tags.map((t) => tagKey(t.name)))
   return picked.every((t) => held.has(t)) ? picked : picked.filter((t) => held.has(t))
@@ -73,14 +58,8 @@ export function suggestedName(picked: readonly string[]): string {
   return picked.length > 1 ? `${head} +${picked.length - 1}` : head
 }
 
-/** What the table says of a list's origin under its name: "Remote · youtube, netflix", cut to `room` characters of tags, with every
- * tag in `title`, or "Remote · Proxy sites" for a profile's bucket. A list that picks nothing is its kind alone. */
-export function originWords(origin: RuleListView["origin"], room = 28): { words: string; title: string | null } {
-  if (origin.kind === "manual") return { words: "Manual", title: null }
-  if (origin.selection?.kind === "profileBucket") return { words: `Remote · ${bucketLabel(origin.selection.bucket)}`, title: null }
-  const tags = pickedTags(origin.selection)
-  if (tags.length === 0) return { words: "Remote", title: null }
+/** A bundle list's tags as its row says them, cut to `room` characters: "netflix, youtube", or "3 tags". */
+export function tagSummary(tags: readonly string[], room = 28): string {
   const all = tags.join(", ")
-  if (all.length <= room) return { words: `Remote · ${all}`, title: all }
-  return { words: `Remote · ${tags.length} tags`, title: all }
+  return all.length <= room ? all : `${tags.length} tags`
 }

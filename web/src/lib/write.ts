@@ -96,7 +96,7 @@ export type Answer =
   | { readonly kind: "conflict"; readonly revision: number; readonly stored: number }
   /** The daemon's own 4xx: it looked at the key and stored nothing under it. `reason` names why for the page to word, `detail`
    * is a refused pattern's cause, and `message` is the daemon's sentence for a reason the page doesn't know. */
-  | { readonly kind: "refused"; readonly revision: number; readonly status: number; readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string }
+  | { readonly kind: "refused"; readonly revision: number; readonly status: number; readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: Existing | null }
   /** A plain 4xx from in front of the daemon (413, 429): this attempt never reached it. `retry`: asking later may take. */
   | { readonly kind: "front"; readonly status: number; readonly retry: boolean }
   /** 401 or 403 from in front of the daemon, or the daemon's csrf refusal: this attempt stored nothing, and a session
@@ -124,10 +124,15 @@ export type ReadData = View | SettingsView
 /** The read a control waits on and the revision it must reach. Two numbers the daemon issued; the page only compares them. */
 export type Landmark = { readonly read: ReadName; readonly revision: number }
 
+/** The rule source a `duplicateUrl` refusal names: the one that reads the URL already. */
+export type Existing = { readonly sourceId: string; readonly name: string }
+
 /** A daemon refusal. `revision` is its `Sidegate-Revision`, the view revision it refused at: a view older than it may not show
  * what the refusal is about. */
 export type Refusal = {
   readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string; readonly status: number; readonly revision: number
+  /** The source that reads the URL already, on `duplicateUrl`. */
+  readonly existing?: Existing | null
   /** The form field it is about, fixed by the press: the one field a source's Save changed, the field an add's reason names.
    * Null: a control's press, or a reason about every field. */
   readonly field: string | null
@@ -372,7 +377,7 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       /* A replay would have answered this key's own delete, so a 404 to a replace or a delete is another writer's. */
       const removable = record.write.precondition?.kind === "replace" || record.write.method === "DELETE"
       if (answer.status === 404 && removable && landmark !== null) return wait(record, landmark, { kind: "gone" }, reads, event.at)
-      const refusal: Refusal = { code: answer.code, reason: answer.reason, detail: answer.detail, message: answer.message, status: answer.status, revision: answer.revision, field: record.how.about?.(answer.reason) ?? null }
+      const refusal: Refusal = { code: answer.code, reason: answer.reason, detail: answer.detail, message: answer.message, status: answer.status, revision: answer.revision, ...(answer.existing ? { existing: answer.existing } : {}), field: record.how.about?.(answer.reason) ?? null }
       /* The control draws its refusal over the view, which must reach the revision the daemon refused at to show what it names. */
       if (record.how.shows?.(refusal) && landmark !== null) {
         const told = said(record, { kind: "refused", refusal })

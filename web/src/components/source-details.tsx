@@ -290,7 +290,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
               <Field>
                 <FieldLabel htmlFor={`${f}-url`}>URL</FieldLabel>
                 <InputGroup>
-                  <InputGroupInput id={`${f}-url`} type="url" className="font-mono" autoComplete="off" value={shownUrl} placeholder="••••••••••••••••" readOnly={out}
+                  <InputGroupInput id={`${f}-url`} type="url" className="font-mono" autoComplete="off" value={shownUrl} placeholder={remote.host ? `https://${remote.host}/•••` : "••••••••••••••••"} readOnly={out}
                     aria-invalid={urlReason !== null || undefined} aria-describedby={urlReason !== null ? `${f}-url-error` : undefined}
                     onChange={(e) => typeUrl(e.target.value)} />
                   {(draft.url === null || !typed) && (

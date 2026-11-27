@@ -50,22 +50,27 @@ const (
 	RefusedSourcesGone Reason = "sourcesGone"
 
 	// A split route and the rule lists it matches.
-	RefusedBuiltInEmpty          Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
-	RefusedSplitRouteGone        Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
-	RefusedRuleListGone          Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
-	RefusedRuleListEmpty         Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
-	RefusedDuplicateList         Reason = "duplicateRuleList" // Two rules of one split route on one list.
-	RefusedTooManyRules          Reason = "tooManyRules"
-	RefusedTooManyEntries        Reason = "tooManyEntries"
-	RefusedNoEntries             Reason = "noUsableEntries"
-	RefusedUnsupportedFormat     Reason = "unsupportedFormat"     // Binary rule-set (.mrs/.srs) or unreadable archive.
-	RefusedFetchFailed           Reason = "fetchFailed"           // Synchronous remote rule-list fetch failed; Detail says why.
-	RefusedBadSelection          Reason = "badSelection"          // A selection of an unknown kind, or of no, too many, or malformed tags.
-	RefusedSelectionRequired     Reason = "selectionRequired"     // The URL holds a bundle of tagged lists and nothing was picked.
-	RefusedSelectionNotSupported Reason = "selectionNotSupported" // Tags were picked of a URL or text that holds one list.
-	RefusedMissingTag            Reason = "missingTag"            // A picked tag isn't in the bundle; Detail names each.
-	RefusedBudgetExceeded        Reason = "budgetExceeded"        // The lists together would pass the room the routing has.
-	RefusedDeeplink              Reason = "deeplinkNotSupported"  // A happ:// or incy:// link, whose lists are pinned, where a profile's URL belongs.
+	RefusedBuiltInEmpty      Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
+	RefusedSplitRouteGone    Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
+	RefusedRuleListGone      Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
+	RefusedRuleListEmpty     Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
+	RefusedDuplicateList     Reason = "duplicateRuleList" // Two rules of one split route on one list.
+	RefusedTooManyRules      Reason = "tooManyRules"
+	RefusedTooManyEntries    Reason = "tooManyEntries"
+	RefusedNoEntries         Reason = "noUsableEntries"
+	RefusedUnsupportedFormat Reason = "unsupportedFormat"     // Binary rule-set (.mrs/.srs) or unreadable archive.
+	RefusedFetchFailed       Reason = "fetchFailed"           // Synchronous remote rule-list fetch failed; Detail says why.
+	RefusedBadSelection      Reason = "badSelection"          // A selection of an unknown kind, or of no, too many, or malformed tags.
+	RefusedFormatChanged     Reason = "formatChanged"         // The URL holds another shape than the write was made for.
+	RefusedNotBundle         Reason = "notBundle"             // Tags were picked of a source that holds no bundle.
+	RefusedMissingTag        Reason = "missingTag"            // A picked tag isn't in the bundle; Detail names each.
+	RefusedBudgetExceeded    Reason = "budgetExceeded"        // The lists together would pass the room the routing has.
+	RefusedDeeplink          Reason = "deeplinkNotSupported"  // A happ:// or incy:// link, whose lists are pinned, where a profile's URL belongs.
+	RefusedRuleSourceGone    Reason = "ruleSourceGone"        // A write names a rule source that isn't there.
+	RefusedDuplicateURL      Reason = "duplicateUrl"          // Another rule source reads that URL; existingSourceId names it.
+	RefusedProfileManaged    Reason = "profileManaged"        // A routing profile's list, which the profile adds and takes away.
+	RefusedBucketRemoved     Reason = "bucketRemoved"         // A new rule on a list whose bucket its profile no longer holds.
+	RefusedSourceRevision    Reason = "sourceRevisionMissing" // Deleting a source's last list deletes the source: send ?sourceRevision.
 	// A pasted line that is no entry. Its detail says which line and why.
 	RefusedBadEntry Reason = "badRuleEntry"
 
@@ -118,6 +123,9 @@ const (
 	KindReferenced  CommandKind = "referenced"
 	KindUnavailable CommandKind = "unavailable"
 	KindNotFound    CommandKind = "notFound"
+	KindConflict    CommandKind = "conflict"
+	// KindPrecondition is a write that needs a precondition it didn't send, as precondition says.
+	KindPrecondition CommandKind = "precondition"
 )
 
 // CommandError is the daemon's own refusal. Message is for the CLI and the log, and the page words
@@ -127,6 +135,15 @@ type CommandError struct {
 	Reason   Reason
 	Message  string
 	Revision uint64
+	Detail   string
+	// ExistingSource is the rule source that already reads a URL, on a duplicateUrl refusal.
+	ExistingSource *ExistingSource
+}
+
+// ExistingSource names a rule source a refusal points at.
+type ExistingSource struct {
+	ID   domain.RuleSourceID
+	Name string
 }
 
 func refuse(kind CommandKind, reason Reason, message string) error {
@@ -136,12 +153,14 @@ func refuse(kind CommandKind, reason Reason, message string) error {
 // errorBody is every error's JSON, with revision only on a stale write, detail only on a pattern
 // Go can't read and a pasted rule list's line, and diagnostics only on pasted text with no usable servers.
 type errorBody struct {
-	Kind        string          `json:"kind"`
-	Reason      Reason          `json:"reason"`
-	Message     string          `json:"message"`
-	Detail      string          `json:"detail,omitempty"`
-	Revision    *uint64         `json:"revision,omitempty"`
-	Diagnostics []DiagnosticDTO `json:"diagnostics,omitempty"`
+	Kind             string              `json:"kind"`
+	Reason           Reason              `json:"reason"`
+	Message          string              `json:"message"`
+	Detail           string              `json:"detail,omitempty"`
+	Revision         *uint64             `json:"revision,omitempty"`
+	Diagnostics      []DiagnosticDTO     `json:"diagnostics,omitempty"`
+	ExistingSourceID domain.RuleSourceID `json:"existingSourceId,omitempty"`
+	ExistingName     string              `json:"existingName,omitempty"`
 }
 
 // admission refuses what a domain constructor wouldn't admit from the page: a pattern Go can't read
@@ -182,9 +201,16 @@ func entriesRefused(err error) *Answer {
 	return invalid(RefusedNoEntries, sentence(err))
 }
 
-// fetchRefused maps a synchronous remote rule-list fetch failure to a validation refusal without
-// ever quoting the URL, headers, or body. missing names the picked tags a bundle lacked.
+// fetchRefused maps a synchronous rule-source read failure to a validation refusal without ever
+// quoting the URL, headers, or body. missing names the picked tags a bundle lacked.
 func fetchRefused(code catalogue.FailureCode, missing []string) *Answer {
+	return fetchRefusal(code, missing).answer()
+}
+
+func fetchRefusal(code catalogue.FailureCode, missing []string) *CommandError {
+	invalid := func(reason Reason, message string) *CommandError {
+		return &CommandError{Kind: KindValidation, Reason: reason, Message: message}
+	}
 	switch code {
 	case catalogue.FailTooLarge:
 		return invalid(RefusedTooLarge, "The rule list is too large.")
@@ -194,22 +220,19 @@ func fetchRefused(code catalogue.FailureCode, missing []string) *Answer {
 		return invalid(RefusedNoEntries, "No domains or IPv4 addresses were found.")
 	case catalogue.FailUnknownFormat:
 		return invalid(RefusedUnsupportedFormat, "That file isn't a rule list the gateway can read.")
-	case catalogue.FailSelectionRequired:
-		return invalid(RefusedSelectionRequired, "That URL holds many tagged lists. Pick the tags to use.")
-	case catalogue.FailSelectionNotSupported:
-		return invalid(RefusedSelectionNotSupported, "That URL holds one list, so it has no tags to pick.")
+	case catalogue.FailMalformed:
+		return invalid(RefusedUnsupportedFormat, "That routing profile is written wrong.")
+	case catalogue.FailFormatChanged:
+		return invalid(RefusedFormatChanged, "That URL holds something else now. Inspect it again.")
 	case catalogue.FailMissingTag:
-		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedMissingTag,
-			Message: "Some picked tags aren't in the bundle.", Detail: strings.Join(missing, ", ")})
+		return &CommandError{Kind: KindValidation, Reason: RefusedMissingTag, Message: "Some picked tags aren't in the bundle.", Detail: strings.Join(missing, ", ")}
 	case catalogue.FailBudgetExceeded:
 		return invalid(RefusedBudgetExceeded, "The rule lists together would hold more than the gateway has room for.")
 	case catalogue.FailDeeplinkNotSupported:
-		return deeplinkRefused()
+		return invalid(RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
 	}
 	detail := fetchFailureDetail(code)
-	return answerOf(http.StatusUnprocessableEntity, errorBody{
-		Kind: string(KindValidation), Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail,
-	})
+	return &CommandError{Kind: KindValidation, Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail}
 }
 
 func deeplinkRefused() *Answer {

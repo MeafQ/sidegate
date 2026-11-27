@@ -8,6 +8,7 @@
   "domainCount": 2,
   "ipCount": 1,
   "skipped": 0,
+  "state": null,
   "usedBy": [
     {
       "kind": "split",

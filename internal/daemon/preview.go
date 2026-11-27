@@ -10,13 +10,15 @@ import (
 // published is what the controller last made readable to handlers outside it. Its values
 // are never changed once stored, so a preview can't wait on a commit.
 type published struct {
-	world   world
-	sources map[domain.SourceID]domain.Source
-	lists   map[domain.RuleListID]domain.RuleList
-	slots   map[domain.SlotID]slotRow
-	udp     map[domain.LineageID]udpState
-	records map[domain.LineageID]record
-	site    site
+	world       world
+	sources     map[domain.SourceID]domain.Source
+	ruleSources map[domain.RuleSourceID]ruleSourceState
+	fetchGens   map[domain.RuleSourceID]uint64
+	lists       map[domain.RuleListID]ruleListState
+	slots       map[domain.SlotID]slotRow
+	udp         map[domain.LineageID]udpState
+	records     map[domain.LineageID]record
+	site        site
 }
 
 // testRef is the revision of a lineage a Test probes: a present one the core hasn't refused, or one a

@@ -37,6 +37,8 @@ var (
 	// another profile too: a profile reads bundles one level down and no further.
 	ErrNestedNotBundle = errors.New("A routing profile's geosite and geoip URLs must hold .dat bundles")
 	ErrTooManyNested   = errors.New("A routing profile names too many bundles")
+	// ErrMalformedProfile is a profile whose bucket is neither a list of entries nor null.
+	ErrMalformedProfile = errors.New("A routing profile's bucket must be a list of entries")
 
 	// profileLimits bound the stream of a URL known to hold a profile, so one past MaxProfileBytes
 	// fails having read one byte more. A compressed one has room for gzip's framing.
@@ -70,18 +72,15 @@ type Profile struct {
 }
 
 // BucketSpec is what one bucket's entries say: tags of the bundle its kind reads, and entries of its
-// own, each checked as a pasted one would be. Skipped counts the entries that are neither.
+// own, each checked as a pasted one would be. Items counts what the profile wrote, and Skipped the
+// entries that are neither.
 type BucketSpec struct {
 	Tags     []string // Sorted, once each, as TagKey has them.
 	suffixes []string
 	exact    []string
 	ranges   []netip.Prefix
+	Items    int
 	Skipped  int
-}
-
-// Empty says the bucket names nothing a list could hold.
-func (b BucketSpec) Empty() bool {
-	return len(b.Tags) == 0 && len(b.suffixes) == 0 && len(b.exact) == 0 && len(b.ranges) == 0
 }
 
 // DefaultExit is where the profile sends what no bucket matches.
@@ -97,13 +96,13 @@ func (p Profile) RouteOrderText() string {
 	return string(p.RouteOrder[0]) + "-" + string(p.RouteOrder[1]) + "-" + string(p.RouteOrder[2])
 }
 
-// Order is the buckets that name something, in the order they are matched: every Sites bucket by the
+// Order is the buckets the profile holds, in the order they are matched: every Sites bucket by the
 // route order, then every Ip one by it. An IP rule never stands before a domain rule, so a name a
 // later Sites bucket holds is never caught by an address an earlier Ip bucket holds.
 func (p Profile) Order() []domain.ProfileBucket {
 	var out []domain.ProfileBucket
 	for _, b := range p.Ordered(domain.ProfileBuckets) {
-		if spec, ok := p.Buckets[b]; ok && !spec.Empty() {
+		if _, ok := p.Buckets[b]; ok {
 			out = append(out, b)
 		}
 	}
@@ -136,7 +135,8 @@ var applied = func() map[string]bool {
 // an array is ErrNotProfile, so a sing-box rule-set, which holds "version" and "rules", is never one,
 // and one that holds "rules" as an array too is ErrAmbiguousJSON, as Parse has it. A profile past
 // MaxProfileBytes is ErrTooLarge, known before any bucket is decoded. Field names match whatever their
-// case.
+// case. A bucket null, left out, or empty is one the profile doesn't hold; one of any other type is
+// ErrMalformedProfile, so a profile written wrong never reads as one that dropped a bucket.
 func ParseProfile(text string) (Profile, error) {
 	body := strings.TrimSpace(strings.TrimPrefix(text, "\xef\xbb\xbf"))
 	if !strings.HasPrefix(body, "{") {
@@ -165,13 +165,21 @@ func ParseProfile(text string) (Profile, error) {
 		fields[lower] = raw[key]
 	}
 	arrays := map[domain.ProfileBucket][]json.RawMessage{}
+	held := false
 	for _, b := range domain.ProfileBuckets {
+		value, ok := fields[strings.ToLower(string(b))]
+		if !ok || strings.TrimSpace(string(value)) == "null" {
+			continue
+		}
 		var entries []json.RawMessage
-		if value, ok := fields[strings.ToLower(string(b))]; ok && json.Unmarshal(value, &entries) == nil && entries != nil {
+		if json.Unmarshal(value, &entries) != nil {
+			return Profile{}, ErrMalformedProfile
+		}
+		if held = true; len(entries) > 0 {
 			arrays[b] = entries
 		}
 	}
-	if len(arrays) == 0 {
+	if !held {
 		return Profile{}, ErrNotProfile
 	}
 	p := Profile{Name: jsonString(fields["name"]), GlobalProxy: jsonTrue(fields["globalproxy"]), RouteOrder: routeOrder(jsonString(fields["routeorder"])),
@@ -223,7 +231,7 @@ func routeOrder(text string) [3]domain.ProfileAction {
 // and names, an Ip bucket "geoip:" tags and IPv4 ranges; anything else, a keyword, a pattern, an
 // attribute, an inverted tag, IPv6, or an entry of the other kind, is skipped and counted.
 func bucketSpec(kind domain.BucketKind, entries []json.RawMessage) BucketSpec {
-	var spec BucketSpec
+	spec := BucketSpec{Items: len(entries)}
 	tags := map[string]bool{}
 	ref := "geosite:"
 	if kind == domain.BucketIPs {
@@ -290,68 +298,6 @@ func fingerprint(p Profile) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ProfileMember is one list that picks a bucket of a profile, as its fetch began.
-type ProfileMember struct {
-	Basis  Basis
-	Bucket domain.ProfileBucket
-	State  domain.RuleListFetchState
-}
-
-// ProfileRequest is one fetch of a profile, and of the bundles it names, for every list that picks a
-// bucket of it.
-type ProfileRequest struct {
-	Location domain.Secret
-	Members  []ProfileMember
-}
-
-// ProfileRefresh is what one fetch of a profile gave: a Refresh for each member in order, every one
-// Updated or every one failed alike, and the profile itself whenever it was read.
-type ProfileRefresh struct {
-	Profile *Profile
-	Lists   []Refresh
-}
-
-// FetchProfileBuckets reads the profile at req.Location and, once each, the bundles its members'
-// buckets name tags of, picking every member's tags in that one pass through each. It never sends a
-// validator, the profile's or a bundle's: a bundle URL may be a mutable one the profile never
-// changes, so each is read again whenever the profile is. A picked tag a bundle lacks fails every
-// member as a MissingTagError, and so does a member's bucket that holds no entry, so lists made of
-// one profile change together or not at all. It never returns a location, a header, or body text.
-func (f *Fetcher) FetchProfileBuckets(ctx context.Context, req ProfileRequest) ProfileRefresh {
-	now := f.now()
-	buckets := make([]domain.ProfileBucket, 0, len(req.Members))
-	for _, m := range req.Members {
-		buckets = append(buckets, m.Bucket)
-	}
-	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
-	defer cancel()
-	p, lists, resp, err := f.profileLists(ctx, req.Location, buckets, true)
-	out := ProfileRefresh{Profile: p, Lists: make([]Refresh, len(req.Members))}
-	for i, m := range req.Members {
-		if err != nil {
-			out.Lists[i] = Refresh{Basis: m.Basis, Outcome: catalogue.FetchFailed, Next: failed(m.State, resp, err.code, now), Missing: err.missing}
-			continue
-		}
-		next := domain.RuleListFetchState{CheckedAt: now, UpdatedAt: now, RetryAfter: catalogue.Floor(m.State.RetryAfter, now)}
-		out.Lists[i] = Refresh{Basis: m.Basis, Outcome: catalogue.Updated, Snapshot: lists[m.Bucket].list, Next: next}
-	}
-	return out
-}
-
-// fetchFailure is why a profile's fetch failed, with the picked tags a bundle lacked when that did.
-type fetchFailure struct {
-	code    catalogue.FailureCode
-	missing []string
-}
-
-func failure(err error) *fetchFailure {
-	out := &fetchFailure{code: readFailure(err)}
-	if missing, ok := errors.AsType[MissingTagError](err); ok {
-		out.missing = missing.Tags
-	}
-	return out
-}
-
 // bucketList is one bucket as a list: what it holds, and the tags of it a bundle lacked, which only
 // an inspection keeps.
 type bucketList struct {
@@ -359,37 +305,20 @@ type bucketList struct {
 	missing []string
 }
 
-// profileLists reads the profile at location and the buckets asked of it. strict fails a lacking tag
-// or an empty bucket; otherwise each is said of its bucket, as an inspection shows it. resp is the
-// answer that failed it, when one did.
-func (f *Fetcher) profileLists(ctx context.Context, location domain.Secret, buckets []domain.ProfileBucket, strict bool) (*Profile, map[domain.ProfileBucket]bucketList, *http.Response, *fetchFailure) {
-	resp, code := f.get(ctx, location, domain.RuleListFetchState{})
-	if code != "" {
-		return nil, nil, resp, &fetchFailure{code: code}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil, resp, &fetchFailure{code: catalogue.FailUnexpected304}
-	}
-	body, bundle, code := open(resp, profileLimits)
-	switch {
-	case code != "":
-		return nil, nil, resp, &fetchFailure{code: code}
-	case bundle:
-		return nil, nil, resp, &fetchFailure{code: catalogue.FailSelectionNotSupported}
-	}
-	p, err := readProfile(body)
-	switch {
-	case errors.Is(err, ErrNotProfile):
-		return nil, nil, resp, &fetchFailure{code: catalogue.FailSelectionNotSupported}
-	case err != nil:
-		return nil, nil, resp, failure(err)
-	}
-	lists, resp, err := f.resolve(ctx, p, buckets, strict)
+// profileRead makes each bucket the profile holds a list, failing the whole profile on a tag a bundle
+// lacks, on a bucket whose entries give none, and on any list a bundle's read fails, so lists made of
+// one profile change together or not at all. A failure comes with the answer of the bundle that failed
+// it, if one did, whose Retry-After the source's next read waits for.
+func (f *Fetcher) profileRead(ctx context.Context, p Profile) (ProfileRead, *http.Response, error) {
+	lists, resp, err := f.resolve(ctx, p, p.Order(), true)
 	if err != nil {
-		return &p, nil, resp, failure(err)
+		return ProfileRead{}, resp, err
 	}
-	return &p, lists, nil, nil
+	out := ProfileRead{Holds: domain.ProfileHolds{Name: p.Name, Order: p.RouteOrder, Default: p.DefaultExit()}, Buckets: map[domain.ProfileBucket]Parsed{}}
+	for b, l := range lists {
+		out.Buckets[b] = l.list
+	}
+	return out, nil, nil
 }
 
 // readProfile reads a body known to be a routing profile, never more than MaxProfileBytes and one byte
@@ -423,6 +352,7 @@ type nested struct {
 // bundle read once for all of them.
 func (f *Fetcher) resolve(ctx context.Context, p Profile, buckets []domain.ProfileBucket, strict bool) (map[domain.ProfileBucket]bucketList, *http.Response, error) {
 	collectors := map[domain.ProfileBucket]*collector{}
+	shared := &inflight{}
 	sites := nested{url: p.GeositeURL, format: FormatGeoSite, picks: map[domain.ProfileBucket][]string{}}
 	addresses := nested{url: p.GeoIPURL, format: FormatGeoIP, picks: map[domain.ProfileBucket][]string{}}
 	for _, b := range buckets {
@@ -430,7 +360,7 @@ func (f *Fetcher) resolve(ctx context.Context, p Profile, buckets []domain.Profi
 			continue
 		}
 		spec := p.Buckets[b]
-		c := newCollector(ctx)
+		c := newCollector(ctx).sharing(shared)
 		if err := spec.into(c); err != nil {
 			return nil, nil, err
 		}
@@ -540,7 +470,7 @@ func (b BucketSpec) into(c *collector) error {
 // bundle reads one bundle a profile names, on the same guarded client, and says which tags picked of
 // it it lacks. It sends nothing of the profile's request. Its caller holds the heavy gate.
 func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileBucket]*collector) ([]string, *http.Response, error) {
-	resp, code := f.get(ctx, domain.NewSecret(n.url), domain.RuleListFetchState{})
+	resp, code := f.get(ctx, domain.NewSecret(n.url), domain.RuleSourceFetchState{})
 	if code != "" {
 		return nil, resp, codeError(code)
 	}
@@ -555,9 +485,17 @@ func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileB
 	case !isBundle:
 		return nil, resp, ErrNestedNotBundle
 	}
-	lacked, err := collectGeoDat(ctx, body, n.format, n.picks, into)
-	if err == nil {
+	format, lacked, broken, err := collectGeoDat(ctx, body, n.picks, into)
+	switch {
+	case err == nil && format != "" && format != n.format:
+		err = ErrBinaryFormat
+	case err == nil:
 		err = ctx.Err()
+	}
+	for _, b := range slices.Sorted(maps.Keys(broken)) {
+		if err == nil {
+			err = broken[b]
+		}
 	}
 	if err != nil {
 		return nil, resp, err

@@ -455,64 +455,6 @@ func decodeIntent(data []byte) (domain.SlotIntent, error) {
 	return domain.NewIntent(w.Name, w.Exit.exit())
 }
 
-// ruleListWire holds exactly one of Remote or Manual, as RuleListOrigin does. A remote one's URL is a
-// secret, so only its ref is here.
-type ruleListWire struct {
-	Name   string                 `json:"name"`
-	Remote *domain.RuleListRemote `json:"remote,omitempty"`
-	Manual *domain.RuleListManual `json:"manual,omitempty"`
-}
-
-func encodeRuleList(l domain.RuleList) ([]byte, error) {
-	w := ruleListWire{Name: l.Name}
-	if r, ok := l.Origin.Remote(); ok {
-		w.Remote = &r
-	}
-	if m, ok := l.Origin.Manual(); ok {
-		w.Manual = &m
-	}
-	return json.Marshal(w)
-}
-
-func decodeRuleList(id domain.RuleListID, revision domain.RuleListRevision, data []byte) (domain.RuleList, error) {
-	var w ruleListWire
-	if err := json.Unmarshal(data, &w); err != nil {
-		return domain.RuleList{}, err
-	}
-	l := domain.RuleList{ID: id, Revision: revision, Name: w.Name}
-	switch {
-	case w.Remote != nil && w.Manual == nil:
-		l.Origin = domain.RemoteRuleList(*w.Remote)
-	case w.Manual != nil && w.Remote == nil:
-		l.Origin = domain.ManualRuleList(*w.Manual)
-	default:
-		return domain.RuleList{}, errors.New("a rule list is exactly one of remote or manual")
-	}
-	return l, nil
-}
-
-type listFetchWire struct {
-	ETag         string    `json:"etag,omitempty"`
-	LastModified string    `json:"lastModified,omitempty"`
-	CheckedAt    time.Time `json:"checkedAt,omitzero"`
-	UpdatedAt    time.Time `json:"updatedAt,omitzero"`
-	Failures     uint32    `json:"failures,omitempty"`
-	Failure      string    `json:"failure,omitempty"`
-	RetryAfter   time.Time `json:"retryAfter,omitzero"`
-	Skipped      int       `json:"skipped,omitempty"`
-}
-
-func encodeListFetch(f ruleListFetch) ([]byte, error) {
-	return json.Marshal(listFetchWire{f.ETag, f.LastModified, f.CheckedAt, f.UpdatedAt, f.Failures, f.Failure, f.RetryAfter, f.Skipped})
-}
-
-func decodeListFetch(data []byte) (ruleListFetch, error) {
-	var w listFetchWire
-	err := json.Unmarshal(data, &w)
-	return ruleListFetch{RuleListFetchState: domain.RuleListFetchState{ETag: w.ETag, LastModified: w.LastModified, CheckedAt: w.CheckedAt, UpdatedAt: w.UpdatedAt,
-		Failures: w.Failures, Failure: w.Failure, RetryAfter: w.RetryAfter}, Skipped: w.Skipped}, err
-}
-
 // lines stores a list's entries one a line, since no entry holds a line break.
 func lines(entries []string) []byte { return []byte(strings.Join(entries, "\n")) }
 

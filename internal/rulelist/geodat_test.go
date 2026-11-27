@@ -229,6 +229,51 @@ func TestAMalformedBundleIsRefused(t *testing.T) {
 	}
 }
 
+// pickedBeside is a bundle whose tag "picked" holds 25 names, then a tag nobody picks holding item.
+func pickedBeside(item []byte) []byte {
+	var names []site
+	for i := range 25 {
+		names = append(names, site{geoRootDomain, fmt.Sprintf("d%02d.example", i)})
+	}
+	return bundleOf(geoSite("picked", names...), pbLen(1, slices.Concat(pbLen(1, []byte("junk")), pbLen(2, item))))
+}
+
+// malformedItems are items framed wrong, each in a way protobuf forbids, some too large to hold.
+func malformedItems() map[string][]byte {
+	big := bytes.Repeat([]byte("a"), maxGeoItem+1)
+	return map[string][]byte{
+		"field 0":                     {0x00, 0x00},
+		"field 0, too large to hold":  make([]byte, maxGeoItem+1),
+		"a field past the last":       slices.Concat(binary.AppendUvarint(nil, (maxField+1)<<3|wireVarint), []byte{0}),
+		"too large, a field past it":  slices.Concat(pbLen(2, big), binary.AppendUvarint(nil, (maxField+1)<<3|wireVarint), []byte{0}),
+		"too large, a group":          slices.Concat(pbLen(2, big), pbTag(4, 3)),
+		"too large, a site and an IP": slices.Concat(pbLen(1, big), pbLen(2, []byte("a.example"))),
+		"too large, cut short inside": slices.Concat(pbLen(2, big), pbTag(2, wireLen), []byte{9, 'x'}),
+	}
+}
+
+// Every item of a bundle is framed as protobuf frames it, whoever picks its tag, however large it is:
+// one framed wrong fails the bundle, while one framed right but too large to hold is read past.
+func TestAMalformedItemNobodyPickedFailsTheBundle(t *testing.T) {
+	for name, item := range malformedItems() {
+		if got, err := ParseGeoDat(context.Background(), bytes.NewReader(pickedBeside(item)), []string{"picked"}); !errors.Is(err, ErrBinaryFormat) {
+			t.Errorf("%s: picked %d names, %v", name, len(got.Domains), err)
+		}
+		if _, err := InspectGeoDat(context.Background(), bytes.NewReader(pickedBeside(item))); !errors.Is(err, ErrBinaryFormat) {
+			t.Errorf("%s: inspected, %v", name, err)
+		}
+	}
+	huge := pbLen(2, bytes.Repeat([]byte("a"), maxGeoItem+1))
+	got, err := ParseGeoDat(context.Background(), bytes.NewReader(pickedBeside(huge)), []string{"picked"})
+	if err != nil || len(got.Domains) != 25 {
+		t.Errorf("an item too large to hold: picked %d names, %v", len(got.Domains), err)
+	}
+	bundle, err := InspectGeoDat(context.Background(), bytes.NewReader(pickedBeside(huge)))
+	if err != nil || !slices.Contains(bundle.Tags, TagInfo{Name: "junk", Skipped: 1}) {
+		t.Errorf("an item too large to hold inspects as %+v, %v", bundle, err)
+	}
+}
+
 func TestABundleIsKnownByItsStart(t *testing.T) {
 	for name, c := range map[string]struct {
 		head string

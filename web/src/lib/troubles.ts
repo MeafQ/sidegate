@@ -1,7 +1,8 @@
 import { counted, DAY, noSize, REASON_WORDS, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, serverStanding, type Rating } from "./health.ts"
 import { DEEPLINK_WORDS } from "./rule-text.ts"
-import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
+import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, RuleSourceView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
+import { anyTrouble } from "./rule-sources.ts"
 
 /** Amber or red. */
 export type Tone = "warn" | "bad"
@@ -156,9 +157,14 @@ export const REFUSAL_WORDS = {
   unsupportedFormat: "Not a readable rule list",
   fetchFailed: "Fetch failed",
   badSelection: "Invalid tag selection",
-  selectionRequired: "Pick tags from this bundle",
-  selectionNotSupported: "This URL has no tags",
   missingTag: "Tag not in the bundle",
+  notBundle: "Not a bundle",
+  duplicateUrl: "URL already added",
+  formatChanged: "URL format changed",
+  ruleSourceGone: "Rule list gone",
+  profileManaged: "Managed by its profile",
+  bucketRemoved: "Removed upstream",
+  sourceRevisionMissing: "Out of date",
   budgetExceeded: "Lists too big for the gateway",
   deeplinkNotSupported: DEEPLINK_WORDS,
   inUse: "In use",
@@ -193,7 +199,8 @@ export const REFUSAL_WORDS = {
 
 /** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a
  * bundle lacks, or the daemon's own message for a reason the page doesn't know. */
-export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string }): string {
+export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: { readonly name: string } | null }): string {
+  if (refusal.reason === "duplicateUrl" && refusal.existing) return `Already added as ${refusal.existing.name}`
   if (refusal.reason === "badPattern" && refusal.detail) return refusal.detail.charAt(0).toUpperCase() + refusal.detail.slice(1)
   if ((refusal.reason === "badRuleEntry" || refusal.reason === "fetchFailed") && refusal.detail) return refusal.detail
   if (refusal.reason === "missingTag" && refusal.detail) return `Not in the bundle: ${refusal.detail}`
@@ -207,9 +214,9 @@ export const splitRouteRefusalWords = (refusal: Parameters<typeof refusalWords>[
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */
 export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
 
-/** A rule list's one trouble, as the lists' entry says it: a fetched one's last refresh failed. */
-export const listFailing = ({ origin }: Pick<RuleListView, "origin">) => origin.kind === "remote" && origin.fetch.failures > 0
-export const listsFailing = (lists: readonly RuleListView[]): Trouble[] => (lists.some(listFailing) ? [{ kind: "refresh", tone: "warn", words: REFRESH_FAILING }] : [])
+/** Rule lists' trouble, as their entry in the sidebar says it: a source whose reads fail, or a list its bundle or profile left behind. */
+export const listsFailing = (sources: readonly RuleSourceView[], lists: readonly RuleListView[]): Trouble[] =>
+  (anyTrouble(sources, lists) ? [{ kind: "refresh", tone: "warn", words: REFRESH_FAILING }] : [])
 
 /** The trouble of a kind, for the heading to draw where that fact stands. */
 export const troubleOf = (troubles: readonly Trouble[], kind: Trouble["kind"]) => troubles.find((t) => t.kind === kind) ?? null
@@ -236,7 +243,7 @@ const isDown = (s: ServerView) => rate(s).rating === "bad"
  * worked; a pasted one has worked. Of a source's three states with no servers, `first` is the only one that is waiting. */
 export type Fetched = "first" | "never" | "worked"
 
-export const fetchedOf = (origin: SourceView["origin"] | RuleListView["origin"]): Fetched =>
+export const fetchedOf = (origin: SourceView["origin"]): Fetched =>
   origin.kind !== "remote" || origin.fetch.updatedAt !== null ? "worked" : origin.fetch.failures === 0 ? "first" : "never"
 
 /** Everything a source's heading says, and the troubles its list entry repeats. `facts` is null for a subscription no refresh has

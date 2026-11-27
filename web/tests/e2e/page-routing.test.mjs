@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: rule lists, first-class split routes, All servers, and how sure Stability is.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, remoteRuleList, ruleList, ruleView, server, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { groupView, remoteRuleList, ruleList, ruleView, seedRules, server, slotView, splitRouteView } from "./fake-daemon.mjs"
 import { BASE, board, card, daemon, dot, nav, open, opened, readsAnswered, requests, rowOf, rule, servePage, shownWords, tile, toast, toneOf, until } from "./page-harness.mjs"
 
 servePage()
@@ -10,7 +10,7 @@ const GROUP = { kind: "group", group: "all-aurora" }
 const US = ruleList("us", "US streaming", "video.example\n1.1.1.1/32\n")
 const COMMUNITY = remoteRuleList("community", "Community", { entries: 1500 })
 const ADS = ruleList("ads", "Ads", "ads.example\n")
-const seedLists = (...lists) => daemon.set({ ruleLists: new Map(lists.map((l) => [l.id, l])) })
+const seedLists = (...lists) => daemon.set(seedRules(...lists))
 
 /** Seeds Apple TV pointing at split route `sr-tv` ("Home"), beside EU on All Aurora. */
 const seedSplit = (rules = [], { def = { kind: "direct" }, name = "Home", slotPatch = {}, attach = true } = {}) => {
@@ -48,7 +48,7 @@ const dialog = (page, name) => page.getByRole("dialog", { name, exact: true })
 const discards = (page) => page.getByRole("alertdialog", { name: "Discard changes?" })
 
 describe("rule lists", () => {
-  test("the list's entry opens the page, empty with its one action, and an add of pasted entries stays on it, its refused line named as the daemon names it", async () => {
+  test("the list's entry opens the page, empty with its one action, and an add of pasted entries stays on it, named of its first entry, its refused line named as the daemon names it", async () => {
     const { page, close } = await open("")
     try {
       await nav(page).getByRole("link", { name: "Rule lists", exact: true }).click()
@@ -58,19 +58,21 @@ describe("rule lists", () => {
       const add = dialog(page, "Add rule list")
       const text = add.getByRole("textbox", { name: "URL or entries" })
       assert.equal(await text.getAttribute("placeholder"), "https://…\nexample.com\n1.1.1.1/32")
+      assert.equal(await text.evaluate((el) => el === document.activeElement), true, "the text has the focus")
+      assert.equal(await add.getByRole("radio", { name: "6h" }).isDisabled(), true, "Refresh stands, off for pasted entries")
       const press = add.getByRole("button", { name: "Add", exact: true })
       await text.fill("video.example\n10.0.0.1\n")
-      assert.equal(await press.isDisabled(), true, "a list needs a name")
-      await add.getByRole("textbox", { name: "Name" }).fill("US streaming")
       await add.getByRole("img", { name: "2 entries" }).waitFor()
+      assert.equal(await add.getByRole("textbox", { name: "Name" }).inputValue(), "video.example +1", "named of its first entry")
       await press.click()
       await add.getByText("Private IP range on line 2", { exact: true }).waitFor()
+      await add.getByRole("textbox", { name: "Name" }).fill("US streaming")
       await text.fill("video.example\n1.1.1.1/32\n")
       await press.click()
       await add.waitFor({ state: "detached" })
       await listRow(page, "US streaming").waitFor()
       assert.equal(new URL(page.url()).pathname, `${BASE}rule-lists`)
-      const [made] = daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/rule-lists/`) && r.status === 200)
+      const [made] = daemon.log().filter((r) => r.method === "PUT" && r.path === `${BASE}api/rule-lists` && r.status === 200)
       assert.deepEqual([made.ifNoneMatch, JSON.parse(made.body)], ["*", { name: "US streaming", origin: { kind: "manual", text: "video.example\n1.1.1.1/32\n" } }])
       assert.match(await nav(page).getByRole("link", { name: /^Rule lists/ }).innerText(), /Rule lists\s+1/, "counted from one")
       const entries = listRow(page, "US streaming").getByRole("button", { name: /^2/ })
@@ -82,41 +84,49 @@ describe("rule lists", () => {
     }
   })
 
-  test("an add of a URL fetches before saving, refuses broken or binary URLs without storing a list, and shows populated entries immediately on success", async () => {
+  test("an add of a URL reads it first, says what it holds, refuses broken or binary URLs without storing a list, and shows populated entries on success", async () => {
     seedLists(US)
     const { page, close } = await open("rule-lists")
     try {
       await page.getByRole("button", { name: "Add rule list" }).click()
       const add = dialog(page, "Add rule list")
       const text = add.getByRole("textbox", { name: "URL or entries" })
-      await add.getByRole("textbox", { name: "Name" }).fill("us STREAMING")
-      await add.getByText("Name in use", { exact: true }).waitFor()
-      await add.getByRole("textbox", { name: "Name" }).fill("Community")
-      assert.equal(await add.getByRole("radiogroup", { name: "Refresh" }).count(), 0)
+      const name = add.getByRole("textbox", { name: "Name" })
+      const press = add.getByRole("button", { name: "Add", exact: true })
       await text.fill("http://lists.example/a")
       await add.getByText("Must start with https://", { exact: true }).waitFor()
+      const height = await add.evaluate((el) => el.offsetHeight)
+      daemon.set({ listFetchAnswer: "http_404" })
       await text.fill("https://lists.example/broken")
       await add.getByRole("img", { name: "URL" }).waitFor()
+      await add.getByText("Couldn't read the URL: HTTP 404", { exact: true }).waitFor()
+      assert.equal(await press.isDisabled(), true, "nothing is added of a URL that can't be read")
       assert.equal(await add.getByRole("radio", { name: "6h" }).getAttribute("aria-checked"), "true", "six hours unless another is picked")
       await add.getByRole("radio", { name: "12h" }).click()
-      daemon.set({ listFetchAnswer: "http_404" })
-      await add.getByRole("button", { name: "Add", exact: true }).click()
-      await add.getByText("HTTP 404", { exact: true }).waitFor()
-      assert.equal(await listRow(page, "Community").count(), 0, "a failing URL creates no zero-entry list")
+      daemon.set({ listFetchAnswer: null })
+      await add.getByRole("button", { name: "Retry" }).click()
+      await add.getByRole("status").filter({ hasText: "Single list · 2 entries" }).waitFor()
+      assert.equal(await name.inputValue(), "broken", "named of its file")
+      await name.fill("us STREAMING")
+      await add.getByText("Name in use", { exact: true }).waitFor()
+      await name.fill("Community")
+      assert.equal(await add.evaluate((el) => el.offsetHeight), height, "the dialog never jumps")
       daemon.set({ listFetchAnswer: "unknown_format" })
-      await text.fill("https://lists.example/rules.mrs")
-      await add.getByRole("button", { name: "Add", exact: true }).click()
+      await press.click()
       await add.getByText("Not a readable rule list", { exact: true }).waitFor()
+      assert.equal(await listRow(page, "Community").count(), 0, "a failing URL creates no zero-entry list")
       daemon.set({ listFetchAnswer: null, listFetchCounts: { domainCount: 1500, ipCount: 40, skipped: 2000 } })
       await text.fill("https://lists.example/a")
-      await add.getByRole("button", { name: "Add", exact: true }).click()
+      await add.getByRole("status").filter({ hasText: "Single list" }).waitFor()
+      await press.click()
       await add.waitFor({ state: "detached" })
       const row = listRow(page, "Community")
       await row.getByText("1.5k", { exact: true }).waitFor()
       assert.ok((await row.innerText()).includes("2k skipped"), "most of it skipped is said beside it")
-      const { id, origin } = [...(await fetch(`${daemon.url}api/state`).then((r) => r.json())).ruleLists].find((l) => l.name === "Community")
-      assert.equal(origin.refreshEverySeconds, 43_200)
-      daemon.fetchedList(id, { failureCode: "timeout" })
+      assert.deepEqual(JSON.parse(requests("PUT", "api/rule-sources").at(-1).body), { name: "Community", url: "https://lists.example/a", refreshEverySeconds: 43_200, paused: false, initial: { kind: "single" } })
+      const { id } = (await fetch(`${daemon.url}api/state`).then((r) => r.json())).ruleSources.find((x) => x.name === "Community")
+      await row.getByText("lists.example/a", { exact: true }).waitFor()
+      daemon.fetchedSource(id, { failureCode: "timeout" })
       await row.getByRole("button", { name: "Refresh failing: Timeout" }).first().waitFor()
       assert.equal(await toneOf(nav(page).getByText("Refresh failing", { exact: true })), "warn", "the list's entry says it")
       await page.setViewportSize({ width: 390, height: 844 })
@@ -126,22 +136,22 @@ describe("rule lists", () => {
     }
   })
 
-  test("a fetched list's refresh spins until the daemon has checked since, on a phone under its name and in its menu's place", async () => {
+  test("a fetched list's refresh spins until the daemon has checked since, on a phone in its menu's place", async () => {
     seedLists(COMMUNITY)
     const { page, close } = await open("rule-lists", { width: 390 })
     try {
       const row = listRow(page, "Community")
-      await row.getByRole("button", { name: "More for Community" }).click()
+      const more = row.getByRole("button", { name: "More for Community" })
+      await more.click()
       await page.getByRole("menuitem", { name: "Refresh" }).click()
-      await row.getByText("Refreshing…", { exact: true }).waitFor()
-      assert.equal(await row.getByRole("button", { name: "More for Community" }).getAttribute("aria-busy"), "true")
-      await until(() => requests("POST", "api/rule-lists/community/refresh").some((r) => r.status === 202), "the refresh is asked for")
-      daemon.fetchedList("community", {})
-      await row.getByText("Refreshing…", { exact: true }).waitFor({ state: "detached" })
-      daemon.fetchedList("community", { failureCode: "http_503" })
+      await until(async () => (await more.getAttribute("aria-busy")) === "true", "it spins")
+      await until(() => requests("POST", "api/rule-sources/community/refresh").some((r) => r.status === 202), "the refresh is asked for")
+      daemon.fetchedSource("community", {})
+      await until(async () => (await more.getAttribute("aria-busy")) === null, "it stops once the daemon has checked")
+      daemon.fetchedSource("community", { failureCode: "http_503" })
       await row.getByRole("button", { name: "Refresh failing: HTTP 503" }).first().click()
       await page.getByRole("button", { name: "Retry" }).click()
-      await until(() => requests("POST", "api/rule-lists/community/refresh").length === 2, "Retry asks again")
+      await until(() => requests("POST", "api/rule-sources/community/refresh").length === 2, "Retry asks again")
       const scrolls = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
       assert.equal(scrolls, false, "nothing runs past a phone's screen")
     } finally {
@@ -179,7 +189,7 @@ describe("rule lists", () => {
     }
   })
 
-  test("a rename of a pasted list sends no text, and a fetched one's URL is shown only when asked for", async () => {
+  test("a rename of a pasted list sends no text, and a single URL's list edits its source, its URL plain where the view hides none of it", async () => {
     seedLists(US, COMMUNITY)
     const { page, close } = await open("rule-lists")
     try {
@@ -191,14 +201,14 @@ describe("rule lists", () => {
       await edit.waitFor({ state: "detached" })
       assert.deepEqual(JSON.parse(requests("PUT", "api/rule-lists/us")[0].body), { name: "Streams", origin: { kind: "manual", text: null } })
       await page.getByRole("button", { name: "Edit Community" }).click()
-      assert.equal(requests("GET", "api/rule-lists/community/url").length, 0)
       await edit.getByText(/^Active: 1500 domains, 0 IPs · Updated/).waitFor()
-      await edit.getByRole("button", { name: "Show URL" }).click()
-      await until(async () => (await edit.getByRole("textbox", { name: "URL" }).inputValue()) === "https://lists.example/community", "the URL, asked for")
+      assert.equal(await edit.getByRole("textbox", { name: "URL" }).inputValue(), "https://lists.example/community", "shown as it is, with nothing hidden")
+      assert.equal(await edit.getByRole("button", { name: "Show URL" }).count(), 0, "and no eye")
+      assert.equal(requests("GET", "api/rule-sources/community/url").length, 0)
       await edit.getByRole("radio", { name: "Off" }).click()
       await edit.getByRole("button", { name: "Save", exact: true }).click()
       await edit.waitFor({ state: "detached" })
-      assert.deepEqual(JSON.parse(requests("PUT", "api/rule-lists/community")[0].body), { name: "Community", origin: { kind: "remote", url: null, refreshEverySeconds: 21_600, paused: true, selection: null } })
+      assert.deepEqual(JSON.parse(requests("PUT", "api/rule-sources/community")[0].body), { name: "Community", url: null, refreshEverySeconds: 21_600, paused: true })
     } finally {
       await close()
     }
@@ -543,13 +553,13 @@ describe("split routes", () => {
       await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
       const add = dialog(page, "Add rule list")
-      await add.getByRole("textbox", { name: "Name" }).fill("Fresh")
-      await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh")
       daemon.set({ listFetchAnswer: "timeout" })
-      await add.getByRole("button", { name: "Add", exact: true }).click()
-      await add.getByText("Request timed out", { exact: true }).waitFor()
+      await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh")
+      await add.getByText("Couldn't read the URL: Request timed out", { exact: true }).waitFor()
       daemon.set({ listFetchAnswer: null })
       await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh-ok")
+      await add.getByRole("status").filter({ hasText: "Single list" }).waitFor()
+      await add.getByRole("textbox", { name: "Name" }).fill("Fresh")
       await add.getByRole("button", { name: "Add", exact: true }).click()
       await add.waitFor({ state: "detached" })
       await until(async () => (await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).innerText()) === "Fresh", "the rule has it")
@@ -574,7 +584,7 @@ describe("split routes", () => {
     const { page, close } = await open("split-routes/sr-tv")
     try {
       await segmentOf(page, 1).getByText("9 / 13 ms").waitFor()
-      assert.equal(await ruleAt(page, 1).getByRole("img", { name: "Update pending" }).count(), 1, "the list's change still on its way")
+      assert.equal(await ruleAt(page, 1).getByRole("button", { name: "Edit US streaming" }).getAttribute("title"), "Update pending · Edit list", "the list's change still on its way")
       await until(async () => (await shownWords(segmentOf(page, 2))) === "Offline", "a full pool with no server up")
       assert.equal(await toneOf(segmentOf(page, 2)), "bad")
       assert.equal(await segmentOf(page, 2).evaluate((el) => el.matches("a, button") || el.querySelector("a, button") !== null), false, "Offline is read-only")
