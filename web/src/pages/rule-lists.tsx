@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react"
-import { Link, useNavigate, useSearchParams } from "react-router"
-import { AlertTriangleIcon, EllipsisIcon, InfoIcon, ListPlusIcon, ListTreeIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SplitIcon, Trash2Icon, XIcon } from "lucide-react"
+import { useState, type ReactNode } from "react"
+import { Link, useNavigate } from "react-router"
+import { AlertTriangleIcon, ChevronDownIcon, ChevronRightIcon, EllipsisIcon, InfoIcon, ListPlusIcon, ListTreeIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SplitIcon, Trash2Icon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
@@ -10,18 +10,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Fact, type Line } from "@/components/card"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
-import { CreateSplitRouteFromProfile } from "@/components/profile-split-route"
 import { RefreshButton, RefreshTrouble, useSourceRefresh, type SourceRefresh } from "@/components/rule-list"
 import { AddRuleList } from "@/components/add-rule-list-dialog"
 import { EditRuleList } from "@/components/edit-rule-list-dialog"
 import { EditRuleSource } from "@/components/edit-rule-source-dialog"
+import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
 import { Quiet, Toned } from "@/components/status"
 import { say } from "@/components/toast"
 import { actions, newId } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, counted, day, refreshWords, spanOf, spanWords } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
-import { addressParts, entriesOf, isNew, listTrouble, rolledUp, shortName, sourceFailing, tagsOf, type ListEntry } from "@/lib/rule-sources"
+import { addressParts, entriesOf, isNew, listsOf, listTrouble, rolledUp, shortName, sourceFailing, tagsOf, type ListEntry } from "@/lib/rule-sources"
 import { tagSummary } from "@/lib/rule-tags"
 import type { RuleListId, RuleListView, RuleSourceCreated, RuleSourceId, RuleSourceView, View } from "@/lib/schema"
 import { splitRouteAt } from "@/lib/slots"
@@ -45,10 +45,13 @@ const Subtitle = ({ children, className }: { children: ReactNode; className?: st
   <span className={cn("text-muted-foreground flex max-w-full min-w-0 items-baseline text-[11px] leading-tight", className)}>{children}</span>
 )
 
-/** How many entries a list matches. Skipped lines are no entries, and are said beside them once they are most of the list. */
-function Entries({ list, source }: { list: RuleListView; source: RuleSourceView | null }) {
-  if (source !== null && source.fetch.updatedAt === null && list.domainCount + list.ipCount === 0) return <Quiet className="block text-right">—</Quiet>
-  const { domainCount, ipCount, skipped } = list
+type Counts = Pick<RuleListView, "domainCount" | "ipCount" | "skipped">
+
+/** How many entries a list matches, or a bundle's or profile's lists together. Skipped lines are no entries, and are said beside them
+ * once they are most of the list. */
+function Entries({ counts, source }: { counts: Counts; source: RuleSourceView | null }) {
+  if (source !== null && source.fetch.updatedAt === null && counts.domainCount + counts.ipCount === 0) return <Quiet className="block text-right">—</Quiet>
+  const { domainCount, ipCount, skipped } = counts
   const entries = domainCount + ipCount
   const lines: Line[] = [
     { name: "Domains", words: domainCount.toLocaleString("en-US") }, { name: "IPv4 / CIDR", words: ipCount.toLocaleString("en-US") },
@@ -149,6 +152,7 @@ type Opener = {
   readonly deleteSource: (id: RuleSourceId) => void
   readonly addTo: (source: RuleSourceView) => void
   readonly split: (id: RuleSourceId) => void
+  readonly toggle: (id: RuleSourceId) => void
 }
 
 /** A pasted list, or a single URL's list with its source's address, schedule and refresh. */
@@ -176,7 +180,7 @@ function PlainCells({ list, source, refresh, view, opener }: { list: RuleListVie
           {refresh && <span className={cn("text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>}
         </span>
       </TableCell>
-      <TableCell className="py-2 pr-4 pl-3 text-right"><Entries list={list} source={source} /></TableCell>
+      <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={list} source={source} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}>{refresh ? <Updated refresh={refresh} /> : <Quiet>—</Quiet>}</TableCell>
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}><UsedBy lists={[list]} view={view} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><ActionSlots name={list.name} refresh={refresh} onEdit={edit} onDelete={remove} /></TableCell>
@@ -187,9 +191,20 @@ function PlainCells({ list, source, refresh, view, opener }: { list: RuleListVie
 
 const KIND_WORDS = { bundle: "Bundle", profile: "Profile" } as const
 
-/** A bundle's or a profile's header, tinted, over its lists: its name and what its lists' troubles roll up to, its format, count and
- * address, its schedule, and Add list or Create split route before its actions. */
-function GroupHeader({ source, lists, opener }: { source: RuleSourceView; lists: readonly RuleListView[]; opener: Opener }) {
+/** A source's lists summed, for its header's Entries. */
+const summed = (lists: readonly RuleListView[]): Counts =>
+  ({ domainCount: lists.reduce((n, l) => n + l.domainCount, 0), ipCount: lists.reduce((n, l) => n + l.ipCount, 0), skipped: lists.reduce((n, l) => n + l.skipped, 0) })
+
+/* Add list and Create split route say their words where the row has room, and are their icon alone where it hasn't. */
+const LEAD = "h-7 @max-[60rem]/main:w-7 @max-[60rem]/main:px-0"
+const LEAD_WORDS = "@max-[60rem]/main:sr-only"
+const NO_SPLIT = "No list of this profile has entries to match yet"
+
+/** A bundle's or a profile's header, tinted, over its lists, which it folds: its fold and name and what its lists' troubles roll up
+ * to, Add list or Create split route, its format, count and address, its lists' entries together, its schedule, the split routes any
+ * of its lists is in, and its actions. A search that finds it holds it open, and its fold does nothing until the search clears. A
+ * profile with no list to match on has no split route to make. */
+function GroupHeader({ source, lists, view, shown, held, opener }: { source: RuleSourceView; lists: readonly RuleListView[]; view: View; shown: boolean; held: boolean; opener: Opener }) {
   const now = useNow()
   const refresh = useSourceRefresh(source)
   const kind = source.holds.kind === "profile" ? "profile" : "bundle"
@@ -197,38 +212,46 @@ function GroupHeader({ source, lists, opener }: { source: RuleSourceView; lists:
   const fresh = lists.filter((l) => isNew(l, now)).length
   const edit = () => opener.settings(source.id)
   const remove = () => opener.deleteSource(source.id)
+  const canSplit = kind === "profile" && profileLists(source, lists).length > 0
   const lead = kind === "bundle"
-    ? <Button size="sm" variant="outline" className="h-7" onClick={() => opener.addTo(source)}><ListPlusIcon />Add list</Button>
-    : <Button size="sm" variant="outline" className="h-7" disabled={lists.length === 0} onClick={() => opener.split(source.id)}><SplitIcon />Create split route</Button>
+    ? <Button size="sm" variant="outline" className={LEAD} title="Add list" onClick={() => opener.addTo(source)}><ListPlusIcon aria-hidden /><span className={LEAD_WORDS}>Add list</span></Button>
+    : <Button size="sm" variant="outline" className={LEAD} title={canSplit ? "Create split route" : NO_SPLIT} disabled={!canSplit} onClick={() => opener.split(source.id)}><SplitIcon aria-hidden /><span className={LEAD_WORDS}>Create split route</span></Button>
   const leadItem = kind === "bundle"
     ? <DropdownMenuItem onSelect={() => opener.addTo(source)}><ListPlusIcon />Add list</DropdownMenuItem>
-    : <DropdownMenuItem disabled={lists.length === 0} onSelect={() => opener.split(source.id)}><SplitIcon />Create split route</DropdownMenuItem>
+    : <DropdownMenuItem disabled={!canSplit} onSelect={() => opener.split(source.id)}><SplitIcon />Create split route</DropdownMenuItem>
+  const Chevron = shown ? ChevronDownIcon : ChevronRightIcon
   return (
-    <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind} className="bg-muted/45 hover:bg-muted/45 dark:bg-muted/40 sm:h-11">
-      <TableCell className="max-w-0 py-2">
-        <span className="flex min-w-0 flex-col items-start gap-0.5">
-          <span className="flex max-w-full min-w-0 items-center gap-1.5">
-            <span className="truncate font-semibold" title={source.name}>{source.name}</span>
-            {trouble !== null ? (
-              <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
-            ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
+    <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
+      className="bg-muted/45 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/40 dark:has-aria-expanded:bg-muted/40 sm:h-11">
+      <TableCell className="max-w-0 py-2 pl-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+            <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
+              className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent">
+              <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
+              <span className="truncate font-semibold" title={source.name}>{source.name}</span>
+              {trouble !== null ? (
+                <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
+              ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
+            </button>
+            <Subtitle className="pl-7"><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
+            <span className={cn("pl-7 text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
           </span>
-          <Subtitle><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
-          <span className={cn("text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
+          <span className={cn("shrink-0", WIDE)}>{lead}</span>
         </span>
       </TableCell>
-      <TableCell className="py-2 pr-4 pl-3" />
+      <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={summed(lists)} source={source} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><Updated refresh={refresh} /></TableCell>
-      <TableCell colSpan={2} className={cn("py-2", WIDE)}>
-        <span className="flex items-center justify-end gap-2">{lead}<ActionSlots name={source.name} refresh={refresh} onEdit={edit} onDelete={remove} /></span>
-      </TableCell>
+      <TableCell className={cn("py-2 whitespace-normal", WIDE)}><UsedBy lists={lists} view={view} /></TableCell>
+      <TableCell className={cn("py-2", WIDE)}><ActionSlots name={source.name} refresh={refresh} onEdit={edit} onDelete={remove} /></TableCell>
       <TableCell className={cn("py-2 text-right", NARROW)}><RowMenu name={source.name} refresh={refresh} extra={leadItem} onEdit={edit} onDelete={remove} /></TableCell>
     </TableRow>
   )
 }
 
-/** A list of a bundle or a profile, under its header with a guide to its left: its short name, New while a profile added it lately,
- * and its trouble or, for a bundle's, its tags. A profile's list goes only as its bucket does, so it has no Delete. */
+/** A list of a bundle or a profile, unfolded under its header on a faint tint, its name under its header's: its short name, which
+ * opens it, New while a profile added it lately, and its trouble or, for a bundle's, its tags. Its actions are the list's alone, its
+ * header refreshing the source. A profile's list goes only as its bucket does, so it has no Delete. */
 function ChildRow({ list, source, view, opener }: { list: RuleListView; source: RuleSourceView; view: View; opener: Opener }) {
   const now = useNow()
   const trouble = listTrouble(list, null)
@@ -238,11 +261,11 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
   const remove = source.holds.kind === "profile" ? null : () => opener.deleteList(list.id)
   const name = shortName(list, source)
   return (
-    <TableRow data-control={actions.ruleList(list.id).control} data-entry="child" className="sm:h-11">
-      <TableCell className="max-w-0 py-0 pl-4">
-        <span className="border-border/80 flex min-w-0 flex-col items-start justify-center gap-0.5 border-l-2 py-2 pl-3">
+    <TableRow data-control={actions.ruleList(list.id).control} data-entry="child" className="bg-muted/20 hover:bg-muted/40 sm:h-11">
+      <TableCell className="max-w-0 py-2 pl-8">
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="flex max-w-full min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium" title={list.name}>{name}</span>
+            <button type="button" className="focus-visible:ring-ring/50 -mx-1 truncate rounded-sm px-1 text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2" title={list.name} onClick={edit}>{name}</button>
             {isNew(list, now) && <span className="bg-secondary text-secondary-foreground inline-flex h-4.5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-medium">New</span>}
           </span>
           {trouble !== null ? (
@@ -252,7 +275,7 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
           ) : tags.length > 0 && <Subtitle><span className="truncate" title={tags.join(", ")}>{tagSummary(tags)}</span></Subtitle>}
         </span>
       </TableCell>
-      <TableCell className="py-2 pr-4 pl-3 text-right"><Entries list={list} source={source} /></TableCell>
+      <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={list} source={source} /></TableCell>
       <TableCell className={cn("py-2", WIDE)} />
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}><UsedBy lists={[list]} view={view} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><ActionSlots name={name} refresh={null} onEdit={edit} onDelete={remove} /></TableCell>
@@ -270,8 +293,8 @@ function ListTable({ line, children }: { line?: ReactNode; children?: ReactNode 
           <TableRow>
             <TableHead className="w-auto">Name</TableHead>
             <TableHead className="w-36 pr-4 pl-3 text-right @max-[36rem]/main:w-24">Entries</TableHead>
-            <TableHead className={cn("w-48", WIDE)}>Updated</TableHead>
-            <TableHead className={cn("w-40", WIDE)}>Used by</TableHead>
+            <TableHead className={cn("w-44", WIDE)}>Updated</TableHead>
+            <TableHead className={cn("w-44", WIDE)}>Used by</TableHead>
             <TableHead className={cn("w-26", WIDE)}><span className="sr-only">Actions</span></TableHead>
             <TableHead className={cn("w-12", NARROW)}><span className="sr-only">Actions</span></TableHead>
           </TableRow>
@@ -309,16 +332,19 @@ function searched(entries: readonly ListEntry[], words: string): ListEntry[] {
 type Open =
   | { readonly kind: "add"; readonly opening: string; readonly into: RuleSourceView | null }
   | { readonly kind: "edit" | "delete"; readonly id: RuleListId }
-  | { readonly kind: "settings" | "deleteSource" | "split"; readonly source: RuleSourceId }
+  | { readonly kind: "settings" | "deleteSource"; readonly source: RuleSourceId }
   | null
 
 const ADDED = "rule-lists:added" as ControlKey
-/** The search that opens Create split route of a profile, by its source's id: a toast's, which outlives the page it was said on. */
-const CREATE_SPLIT = "createSplit"
 
 function Lists({ view }: { view: View }) {
   const [search, setSearch] = useState("")
   const [open, setOpen] = useState<Open>(null)
+  /* The bundles and profiles unfolded, none at first. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<RuleSourceId>>(() => new Set())
+  const navigate = useNavigate()
+  /* Create split route opens a new split route of the profile, from a toast too, which outlives the page it was said on. */
+  const split = (source: RuleSourceId) => void navigate(fromProfileRoute(source), { state: { inApp: true } })
   const servers = useServerIndex()
   const list = useRead(serversRead)
   const close = () => setOpen(null)
@@ -326,27 +352,16 @@ function Lists({ view }: { view: View }) {
   const opener: Opener = {
     editList: (id) => setOpen({ kind: "edit", id }), deleteList: (id) => setOpen({ kind: "delete", id }),
     settings: (source) => setOpen({ kind: "settings", source }), deleteSource: (source) => setOpen({ kind: "deleteSource", source }),
-    addTo: (source) => setOpen({ kind: "add", opening: newId(), into: source }), split: (source) => setOpen({ kind: "split", source }),
+    addTo: (source) => setOpen({ kind: "add", opening: newId(), into: source }), split,
+    toggle: (source) => setUnfolded((was) => { const next = new Set(was); if (!next.delete(source)) next.add(source); return next }),
   }
-  const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
   const profileAdded = (made: RuleSourceCreated) => say({
     id: ADDED, mark: "ok", what: `${made.source.name} added · ${counted(made.lists.length, "list")}`, why: null, muted: null, button: { word: "Create split route" }, stays: true,
-  }, () => void navigate({ pathname: "/rule-lists", search: `?${new URLSearchParams({ [CREATE_SPLIT]: made.source.id })}` }))
-  /* Create split route opens of the profile asked for while it stands, and the search is cleared either way. */
-  const asked = params.get(CREATE_SPLIT)
-  const [answered, setAnswered] = useState<string | null>(null)
-  if (asked !== answered) {
-    setAnswered(asked)
-    const source = view.ruleSources.find((s) => s.id === asked)
-    if (source) setOpen({ kind: "split", source: source.id })
-  }
-  useEffect(() => {
-    if (asked !== null) setParams((was) => { const next = new URLSearchParams(was); next.delete(CREATE_SPLIT); return next }, { replace: true })
-  }, [asked, setParams])
+  }, () => split(made.source.id))
   const openedList = open?.kind === "edit" || open?.kind === "delete" ? view.ruleLists.find((l) => l.id === open.id) : undefined
-  const openedSource = open?.kind === "settings" || open?.kind === "deleteSource" || open?.kind === "split" ? view.ruleSources.find((s) => s.id === open.source) : undefined
+  const openedSource = open?.kind === "settings" || open?.kind === "deleteSource" ? view.ruleSources.find((s) => s.id === open.source) : undefined
   const entries = entriesOf(view.ruleSources, view.ruleLists)
+  const searching = search.trim() !== ""
   const shown = searched(entries, search.trim().toLowerCase())
   return (
     <>
@@ -362,10 +377,14 @@ function Lists({ view }: { view: View }) {
           </Toolbar>
           <ListTable line={shown.length === 0 ? <NoMatch onClear={() => setSearch("")} /> : undefined}>
             <TableBody>
-              {shown.map((entry) => entry.kind === "group" ? [
-                <GroupHeader key={`source:${entry.source.id}`} source={entry.source} lists={entry.lists} opener={opener} />,
-                ...entry.lists.map((l) => <ChildRow key={l.id} list={l} source={entry.source} view={view} opener={opener} />),
-              ] : <PlainRow key={entry.list.id} list={entry.list} source={entry.kind === "single" ? entry.source : null} view={view} opener={opener} />)}
+              {shown.map((entry) => {
+                if (entry.kind !== "group") return <PlainRow key={entry.list.id} list={entry.list} source={entry.kind === "single" ? entry.source : null} view={view} opener={opener} />
+                const unfold = searching || unfolded.has(entry.source.id)
+                return [
+                  <GroupHeader key={`source:${entry.source.id}`} source={entry.source} lists={listsOf(entry.source, view.ruleLists)} view={view} shown={unfold} held={searching} opener={opener} />,
+                  ...(unfold ? entry.lists.map((l) => <ChildRow key={l.id} list={l} source={entry.source} view={view} opener={opener} />) : []),
+                ]
+              })}
             </TableBody>
           </ListTable>
         </div>
@@ -375,7 +394,6 @@ function Lists({ view }: { view: View }) {
       {openedList && open?.kind === "delete" && <DeleteDialog doomed={{ kind: "ruleList", ruleList: openedList }} view={view} servers={servers} list={list} onClose={close} />}
       {openedSource && open?.kind === "settings" && <EditRuleSource key={openedSource.id} source={openedSource} view={view} onClose={close} />}
       {openedSource && open?.kind === "deleteSource" && <DeleteDialog doomed={{ kind: "ruleSource", ruleSource: openedSource }} view={view} servers={servers} list={list} onClose={close} />}
-      {openedSource && open?.kind === "split" && <CreateSplitRouteFromProfile key={openedSource.id} source={openedSource} view={view} onClose={close} />}
     </>
   )
 }

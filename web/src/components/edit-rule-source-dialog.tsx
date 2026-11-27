@@ -121,7 +121,7 @@ export function EditRuleSource({ source, view, list = null, onClose }: { source:
   const title = list !== null ? "Edit rule list" : source.holds.kind === "profile" ? "Profile settings" : "Bundle settings"
   const splits = list !== null ? splitsOf(list, view).map((sr) => sr.name) : [...new Set(listsOf(source, view.ruleLists).flatMap((l) => splitsOf(l, view).map((sr) => sr.name)))]
   return (
-    <SettingsDialog title={title} description={source.name} held={form.sending && form.way === "save"} onClose={close} className="sm:max-w-lg">
+    <SettingsDialog title={title} description={source.name} held={form.sending && form.way === "save"} dirty={form.dirty} onClose={close} className="sm:max-w-lg">
       <div className="flex flex-col gap-4" data-control={actions.ruleSource(source.id).control}>
         {splits.length > 0 && <Quiet className="-mt-2 text-xs/relaxed [overflow-wrap:anywhere]">Used by {listed(splits)}</Quiet>}
         <FieldGroup className="gap-4">
@@ -137,7 +137,7 @@ export function EditRuleSource({ source, view, list = null, onClose }: { source:
             <Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button>
           </div>
         )}
-        <Actions word="Save" busy={form.way === "save"} held={form.sending && form.way === "save"} can={can} onCancel={close} onPress={save}><Limits /></Actions>
+        <Actions word="Save" busy={form.way === "save"} held={form.sending && form.way === "save"} can={can} onPress={save}><Limits /></Actions>
       </div>
     </SettingsDialog>
   )

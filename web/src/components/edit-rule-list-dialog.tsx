@@ -184,7 +184,7 @@ function EditPicked({ list, source, view, focusEntries, onClose }: { list: RuleL
     box.scrollTop = box.scrollHeight
   })
   return (
-    <SettingsDialog title="Edit rule list" description={list.name} held={form.sending && form.way === "save"} onClose={close} className="sm:max-w-lg">
+    <SettingsDialog title="Edit rule list" description={list.name} held={form.sending && form.way === "save"} dirty={form.dirty} onClose={close} className="sm:max-w-lg">
       <div className="flex flex-col gap-4" data-control={actions.ruleList(list.id).control}>
         {splits.length > 0 && <Quiet className="-mt-2 text-xs/relaxed [overflow-wrap:anywhere]">Used by {listed(splits)}{(manual || tagged) && " · Saving reconnects active connections"}</Quiet>}
         {list.state?.removedUpstream && source !== null && (
@@ -232,7 +232,7 @@ function EditPicked({ list, source, view, focusEntries, onClose }: { list: RuleL
             <Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button>
           </div>
         )}
-        <Actions word="Save" busy={form.way === "save"} held={form.sending && form.way === "save"} can={can} onCancel={close} onPress={save}><Limits /></Actions>
+        <Actions word="Save" busy={form.way === "save"} held={form.sending && form.way === "save"} can={can} onPress={save}><Limits /></Actions>
       </div>
     </SettingsDialog>
   )

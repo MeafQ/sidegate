@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -121,12 +122,17 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
 }
 
 /** The dialog a source's or a rule list's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
- * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. Its description is for a
- * screen reader. */
-export function SettingsDialog({ title, description, held, onClose, className, children }: { title: string; description: string; held: boolean; onClose: () => void; className?: string; children: ReactNode }) {
+ * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. While `dirty`, each of them asks
+ * before the draft goes, and Discard closes. A Cancel inside that is a `DialogClose` asks the same. Its description is for a screen
+ * reader. */
+export function SettingsDialog({ title, description, held, dirty = false, onClose, className, children }: {
+  title: string; description: string; held: boolean; dirty?: boolean; onClose: () => void; className?: string; children: ReactNode
+}) {
+  const [asking, setAsking] = useState(false)
   const stay = (e: Event) => { if (held) e.preventDefault() }
+  const leave = () => { if (dirty) setAsking(true); else onClose() }
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
+    <Dialog open onOpenChange={(o) => { if (!o && !held) leave() }}>
       <DialogContent showCloseButton={!held} onEscapeKeyDown={stay} onInteractOutside={stay} className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl", className)}>
         {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">Close</span></Button>}
         <DialogHeader>
@@ -134,6 +140,18 @@ export function SettingsDialog({ title, description, held, onClose, className, c
           <DialogDescription className="sr-only">{description}</DialogDescription>
         </DialogHeader>
         {children}
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent>
+            <AlertDialogHeader className="place-items-start text-left">
+              <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+              <AlertDialogDescription>What you typed or picked here is lost.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep editing</AlertDialogCancel>
+              <Button variant="destructive" onClick={() => { setAsking(false); onClose() }}>Discard</Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   )

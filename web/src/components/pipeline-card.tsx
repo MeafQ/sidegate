@@ -1,5 +1,5 @@
-import type { ReactNode } from "react"
-import { AlertCircleIcon, AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { useRef, useState, type PointerEvent, type ReactNode } from "react"
+import { AlertCircleIcon, AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, GripVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { ExitMenu } from "@/components/exit-menu"
@@ -32,23 +32,34 @@ export const complete = (rule: DraftRule): rule is DraftRule & { list: RuleListI
 /** What to focus once the pipeline has drawn what a press did: a control of the rule at a key, or Add rule. */
 export type Focus = { readonly key: string; readonly part: "up" | "down" | "remove" | "list" | "exit" } | "add"
 
+/** A rule dragged by its grip: where it was, where it goes as the pointer stands, the pointer's travel, and each rule's middle as the
+ * drag began, which the dragged rule's middle passes to take another's place. */
+type Drag = { readonly from: number; readonly to: number; readonly startY: number; readonly dy: number; readonly mids: readonly number[] }
+
 /** What the card's add row says and does. */
 export type AddRow = { words: string; disabled: boolean; onPress: () => void }
 
 /** Rule list → Exit, stacked on a phone. On a wider screen the two share the row, with the arrow between them. */
 const PAIR = "grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-start sm:gap-1.5"
 const ARROW = <span className="hidden h-7 items-center sm:flex" aria-hidden><ArrowRightIcon className="text-muted-foreground/60 size-3.5 shrink-0" /></span>
-/* A phone's selectors are 36px tall to tap. Remove is size-7 everywhere, with a hit area grown past 36px on a phone. */
+/* A phone's selectors and a rule's own buttons are 36px tall to tap, and 28px on a wider screen. */
 const TAP = "h-9 sm:h-7"
-const TRAIL = "size-7"
-const REMOVE_TARGET = "relative after:absolute max-sm:after:-inset-1.5"
+const TRAIL = "size-9 sm:size-7"
+/* A rule's ↑ ↓ and Remove, after its Exit: on a phone ↑ ↓ beside its rule list and Remove beside its Exit, wider in one row. Everything
+ * else keeps their width empty, so every Exit ends at one right edge. */
+const TRAILING = "flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center sm:gap-1 sm:self-center"
+const TRAILING_WIDTH = { moves: "w-18 sm:w-22", alone: "w-9 sm:w-7" } as const
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
+const MOVE = "text-muted-foreground hover:text-foreground"
 
 /** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes. */
-export function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onEditList, onInsertAll, menuKey, keyOf }: {
+export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onEditList, onInsertAll, menuKey, keyOf }: {
   rules: readonly DraftRule[]
-  defaultExit: LeafExit
+  /** Null on a new split route whose profile proxies the rest, until its Exit is picked. */
+  defaultExit: LeafExit | null
+  /** Everything else is a profile's proxy, so its Exit is a server's. */
+  defaultServerOnly?: boolean
   activeSlot: SlotView | null
   splitRoute: SplitRouteView | null
   view: View
@@ -59,10 +70,11 @@ export function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view,
   /** A rule still to complete has its number in amber: once the reader has edited the form, so a page that opens on one is quiet. */
   flagIncomplete: boolean
   used: ReadonlySet<RuleListId>
-  /** The row between the rules and Everything else: Add rule, or Create rule list while no list has entries to match. */
+  /** The row between the rules and Everything else: Add rule, or the limit it is at. */
   add: AddRow
   onChangeRule: (key: string, patch: Partial<DraftRule>) => void
-  onMoveRule: (i: number, by: -1 | 1) => void
+  /** A rule from its place to another, by its ↑ ↓ or dragged by its grip. */
+  onMoveRule: (from: number, to: number) => void
   onRemoveRule: (i: number) => void
   onChangeDefault: (exit: LeafExit) => void
   onNewList: (ruleKey: string, text: string) => void
@@ -87,13 +99,38 @@ export function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view,
     exitSegment(exit, { empty: exit !== null && emptyOwner(exit), line: live && routeLine(live, factsOf(live)), locked: dirty })
   /* A Direct or Block being applied spins in its Exit's chevron. */
   const applying = (live: Route | null) => live !== null && live.pending && (live.exit.kind === "direct" || live.exit.kind === "block")
-  const railBase = "bg-muted/25 flex w-8 sm:w-7 shrink-0 flex-col border-r select-none"
-  const railButton = "text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:bg-muted/60 flex h-5 w-full shrink-0 items-center justify-center outline-none transition-colors sm:h-4 disabled:pointer-events-none disabled:opacity-35"
-  const defUnchanged = splitRoute !== null && sameExit(splitRoute.default, defaultExit)
+  const railBase = "bg-muted/25 flex w-8 shrink-0 flex-col items-center justify-center border-r select-none"
+  const defUnchanged = splitRoute !== null && defaultExit !== null && sameExit(splitRoute.default, defaultExit)
   const defRoute = activeSlot ? defaultRoute(activeSlot, view.splitRoutes) : null
-  const defBlocked = (defUnchanged && defRoute?.status === "failed") || emptyOwner(defaultExit)
+  const defBlocked = (defUnchanged && defRoute?.status === "failed") || (defaultExit !== null && emptyOwner(defaultExit))
+  const moves = rules.length > 1
+  /* A rule's grip drags it: the pointer is held to the grip, the rule follows it, and a line says where it lands on release. */
+  const ruleRows = useRef<HTMLOListElement>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
+  const grab = (i: number, e: PointerEvent<HTMLElement>) => {
+    if (locked || !moves || e.button !== 0 || ruleRows.current === null) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const mids = [...ruleRows.current.children].map((el) => { const box = el.getBoundingClientRect(); return box.top + box.height / 2 })
+    setDrag({ from: i, to: i, startY: e.clientY, dy: 0, mids })
+  }
+  const pull = (e: PointerEvent<HTMLElement>) => setDrag((d) => {
+    if (d === null) return d
+    const dy = e.clientY - d.startY
+    return { ...d, dy, to: d.mids.filter((mid, j) => j !== d.from && mid < d.mids[d.from] + dy).length }
+  })
+  const drop = () => {
+    if (drag !== null && drag.to !== drag.from && !locked) onMoveRule(drag.from, drag.to)
+    setDrag(null)
+  }
+  /* The gap the dragged rule lands in, by the rules' places as they stand: before rule `gap`, or after the last. */
+  const gap = drag === null || drag.to === drag.from ? null : drag.to < drag.from ? drag.to : drag.to + 1
   const defLive = liveOf(defRoute, defUnchanged)
   const defSegment = segmentOf(defaultExit, defLive)
+  const defaultMenu = {
+    value: defaultExit, busy: locked, pending: applying(defLive), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
+    label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", factSide: "left", className: cn("min-w-0 flex-1", TAP),
+  } as const
   /* Exit's column: a phone stacks a rule's Exit under its rule list, after a ↳ that says where the match goes. Everything else's
    * rail already shows ↳, so its Exit has none. The live route's segment joins the Exit's end, so every row is one line. The group
    * stands with no segment too, so a change to Block or Direct keeps the Exit's control, and its focus, where it was. */
@@ -106,7 +143,7 @@ export function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view,
   return (
     <div className="divide-y overflow-hidden rounded-lg border">
       {rules.length > 0 && (
-        <ol aria-label="Rules" className="divide-y">
+        <ol ref={ruleRows} aria-label="Rules" className="divide-y">
           {rules.map((rule, i) => {
             const n = i + 1
             const stored = splitRoute?.rules.find((r) => r.id === rule.id)
@@ -125,22 +162,17 @@ export function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view,
             } as const
             const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
             return (
-              <li key={rule.localKey} data-rule={rule.localKey} aria-label={`Rule ${n}`} className={cn("flex", blocked && FAILED_TINT)}>
-                {rules.length > 1 ? (
-                  <div className={cn(railBase, "justify-center gap-0.5 py-1")}>
-                    <button type="button" data-part="up" aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, -1)} className={railButton}>
-                      <ChevronUpIcon className="size-3.5 sm:size-3" aria-hidden />
-                    </button>
-                    <span aria-hidden className={cn("text-center text-[10px] leading-none font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}>{n}</span>
-                    <button type="button" data-part="down" aria-label={`Move ${named} down`} title="Move down" disabled={locked || i === rules.length - 1} onClick={() => onMoveRule(i, 1)} className={railButton}>
-                      <ChevronDownIcon className="size-3.5 sm:size-3" aria-hidden />
-                    </button>
-                  </div>
-                ) : (
-                  <div className={cn(railBase, "items-center justify-center")}>
-                    <span aria-hidden className={cn("text-[11px] font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}>{n}</span>
-                  </div>
-                )}
+              <li key={rule.localKey} data-rule={rule.localKey} aria-label={`Rule ${n}`}
+                className={cn("relative flex", blocked && FAILED_TINT, drag?.from === i && "bg-background ring-ring/40 z-10 shadow-md ring-1",
+                  gap === i && "before:bg-primary before:absolute before:inset-x-0 before:-top-px before:z-20 before:h-0.5",
+                  gap === rules.length && i === rules.length - 1 && "after:bg-primary after:absolute after:inset-x-0 after:-bottom-px after:z-20 after:h-0.5")}
+                style={drag?.from === i ? { transform: `translateY(${drag.dy}px)` } : undefined}>
+                <div aria-hidden title={moves && !locked ? "Drag to reorder" : undefined}
+                  className={cn(railBase, "gap-0.5", moves && !locked && "cursor-grab touch-none", drag?.from === i && "cursor-grabbing")}
+                  onPointerDown={(e) => grab(i, e)} onPointerMove={drag?.from === i ? pull : undefined} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
+                  {moves && <GripVerticalIcon className={cn("text-muted-foreground/70 size-3.5", locked && "opacity-35")} />}
+                  <span className={cn("text-[11px] leading-none font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}>{n}</span>
+                </div>
                 <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
                   <div className={PAIR}>
                     <div className="flex min-w-0 items-center gap-1.5" data-field="list">
@@ -155,39 +187,45 @@ export function PipelineCard({ rules, defaultExit, activeSlot, splitRoute, view,
                       rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />,
                       segment, <RouteSegment segment={segment} route={route} menuKey={menuKey(rule.localKey)} keyOf={keyOf} view={view} servers={servers} />)}
                   </div>
-                  <Button type="button" data-part="remove" variant="ghost" size="icon" className={cn("text-muted-foreground hover:text-destructive shrink-0 self-center", TRAIL, REMOVE_TARGET)} aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
-                    <Trash2Icon className="size-3.5" />
-                  </Button>
+                  <div className={cn(TRAILING, !moves && "self-center")}>
+                    {moves && (
+                      <ButtonGroup>
+                        <Button type="button" data-part="up" variant="outline" size="icon" className={cn(MOVE, TRAIL)} aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, i - 1)}>
+                          <ChevronUpIcon aria-hidden />
+                        </Button>
+                        <Button type="button" data-part="down" variant="outline" size="icon" className={cn(MOVE, TRAIL)} aria-label={`Move ${named} down`} title="Move down" disabled={locked || i === rules.length - 1} onClick={() => onMoveRule(i, i + 1)}>
+                          <ChevronDownIcon aria-hidden />
+                        </Button>
+                      </ButtonGroup>
+                    )}
+                    <Button type="button" data-part="remove" variant="ghost" size="icon" className={cn("text-muted-foreground hover:text-destructive", TRAIL)} aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}>
+                      <Trash2Icon className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
               </li>
             )
           })}
         </ol>
       )}
-      <button type="button" data-add-rule disabled={add.disabled} onClick={add.onPress} className="group/add flex w-full text-left text-xs outline-none disabled:pointer-events-none disabled:opacity-50">
-        <span aria-hidden className={railBase} />
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 p-2 sm:p-2.5">
-          <span className={cn(TAP, "border-foreground/25 text-foreground/75 flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-dashed px-2.5 font-medium transition-colors group-hover/add:border-foreground/45 group-hover/add:bg-muted/50 group-hover/add:text-foreground group-focus-visible/add:border-ring group-focus-visible/add:ring-ring/30 group-focus-visible/add:ring-2")}>
-            <PlusIcon className="size-3.5 shrink-0" aria-hidden /><span>{add.words}</span>
-          </span>
-          <span aria-hidden className={cn("shrink-0", TRAIL)} />
+      <button type="button" data-add-rule disabled={add.disabled} onClick={add.onPress} className="group/add flex w-full p-2 text-xs outline-none disabled:pointer-events-none disabled:opacity-50 sm:p-2.5">
+        <span className={cn(TAP, "border-foreground/25 text-foreground/75 flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed px-2.5 font-medium transition-colors group-hover/add:border-foreground/45 group-hover/add:bg-muted/50 group-hover/add:text-foreground group-focus-visible/add:border-ring group-focus-visible/add:ring-ring/30 group-focus-visible/add:ring-2")}>
+          <PlusIcon className="size-3.5 shrink-0" aria-hidden /><span>{add.words}</span>
         </span>
       </button>
       <section aria-label="Default" className={cn("bg-muted/20 flex", defBlocked && FAILED_TINT)}>
-        <div className={cn(railBase, "items-center justify-center")}>
+        <div className={railBase}>
           <CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden />
         </div>
         <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
           <div className={PAIR}>
-            <span className="text-muted-foreground flex items-center text-xs sm:h-7 sm:px-2">Everything else</span>
+            <span className={cn("flex items-center text-xs sm:h-7 sm:px-2", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
             {ARROW}
             {exitColumn(undefined,
-              <ExitMenu value={defaultExit} onChange={onChangeDefault} busy={locked} pending={applying(defLive)} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-                label={`Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`} align="end" factSide="left" className={cn("min-w-0 flex-1", TAP)} />,
+              defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />,
               defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
           </div>
-          {/* Remove's place, so every Exit ends at one right edge. */}
-          <span aria-hidden className={cn("shrink-0", TRAIL)} />
+          <span aria-hidden className={cn("shrink-0", TRAILING_WIDTH[moves ? "moves" : "alone"])} />
         </div>
       </section>
     </div>

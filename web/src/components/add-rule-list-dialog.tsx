@@ -217,7 +217,7 @@ export function AddRuleList({ opening, initialText = "", into = null, onAdded, o
   /* Step 2 of a bundle the URL named, back to its text; of a bundle opened on, nothing comes before it. */
   const back = step === 2 && !into ? () => { setTo(null); setStep(1) } : undefined
   return (
-    <SettingsDialog title="Add rule list" description="A URL, or domains and IPs pasted as text" held={out} onClose={close} className="sm:max-w-lg">
+    <SettingsDialog title="Add rule list" description="A URL, or domains and IPs pasted as text" held={out} dirty={form.dirty} onClose={close} className="sm:max-w-lg">
       <div className="flex flex-col gap-4" data-control={actions.addRuleList(opening).control}>
         {step === 1 ? (
           <FieldGroup className="gap-4">
@@ -247,7 +247,7 @@ export function AddRuleList({ opening, initialText = "", into = null, onAdded, o
             </Field>
           </FieldGroup>
         )}
-        <Actions word={wordOf(plan, inserting)} busy={out} held={out} can={can} back={back} onCancel={close} onPress={press}><Limits /></Actions>
+        <Actions word={wordOf(plan, inserting)} busy={out} held={out} can={can} back={back} onPress={press}><Limits /></Actions>
       </div>
     </SettingsDialog>
   )

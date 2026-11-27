@@ -13,7 +13,9 @@ import { say } from "@/components/toast"
 import { newId } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { insertedRules, type InsertedRule } from "@/lib/rule-profile"
-import type { RuleListId, RuleListView, View } from "@/lib/schema"
+import { listsOf } from "@/lib/rule-sources"
+import type { RuleListId, RuleListView, RuleSourceId, RuleSourceView, View } from "@/lib/schema"
+import { NEW_SPLIT_ROUTE } from "@/lib/slots"
 import { splitRouteRefusalWords } from "@/lib/troubles"
 import type { ControlKey, Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -29,8 +31,8 @@ const MATCHING: readonly Line[] = [
 /** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place
  * and keeps its key, with the import's own Exit: a proxied list's is the owner's to pick, never the Exit the rule had. Otherwise they
  * go in after it, and it stays as it is. Null when they no longer fit the cap: the draft then keeps every rule it has. */
-function withInserted(rules: readonly DraftRule[], to: string | null, made: readonly InsertedRule[], replace: boolean): DraftRule[] | null {
-  const at = to === null ? -1 : rules.findIndex((r) => r.localKey === to)
+function withInserted(rules: readonly DraftRule[], to: string, made: readonly InsertedRule[], replace: boolean): DraftRule[] | null {
+  const at = rules.findIndex((r) => r.localKey === to)
   const takes = replace && at >= 0
   if (rules.length - (takes ? 1 : 0) + made.length > MOST_RULES) return null
   const fresh = made.map((r, i): DraftRule => {
@@ -48,7 +50,7 @@ const sayNoRoom = (made: readonly InsertedRule[], added: boolean) => say({
 }, () => {})
 
 /** How many rules a New rule list may insert: what the cap leaves, and the place of the rule it fills. */
-const roomFor = (rules: readonly DraftRule[], to: string | null) => MOST_RULES - rules.length + (to === null ? 0 : 1)
+const roomFor = (rules: readonly DraftRule[]) => MOST_RULES - rules.length + 1
 
 /** Where focus goes once an import's rules stand: the first whose Exit is still to pick, or else the first. */
 const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]): Focus | null => {
@@ -57,11 +59,9 @@ const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]
   return to ? { key: to.localKey, part: "exit" } : null
 }
 
-/** Add rule, or Create rule list while no list has entries and no rule stands yet. At the cap it says so. */
-const addRow = (canRule: boolean, out: boolean, count: number, rule: () => void, newList: () => void): AddRow =>
-  !canRule ? { words: "Create rule list", disabled: out, onPress: newList }
-    : count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule }
-    : { words: "Add rule", disabled: out, onPress: rule }
+/** Add rule, which says so at the cap. A rule with no list yet makes one from its picker. */
+const addRow = (out: boolean, count: number, rule: () => void): AddRow =>
+  count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule } : { words: "Add rule", disabled: out, onPress: rule }
 
 /** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. */
 function usePipelineFocus(container: HTMLElement | null) {
@@ -80,30 +80,39 @@ function usePipelineFocus(container: HTMLElement | null) {
   return (to: Focus) => { focus.current = to }
 }
 
-/** Whether some rule list has entries to match, so a rule can be added rather than a list made first. */
+/** Whether some rule list has entries to match, so a new split route opens on a rule to pick one for. */
 export const anyLists = (view: View) => view.ruleLists.some((l) => l.domainCount + l.ipCount > 0)
+
+/** A routing profile's lists a split route can match on, in the order its buckets match: those it still holds that have entries. */
+export const profileLists = (source: RuleSourceView, lists: readonly RuleListView[]) =>
+  listsOf(source, lists).filter((l) => !l.state?.removedUpstream && l.domainCount + l.ipCount > 0)
+
+/** The search a new split route reads a routing profile's id of, to open on its lists' rules. */
+export const FROM_PROFILE = "fromProfile"
+export const fromProfileRoute = (source: RuleSourceId) => `${NEW_SPLIT_ROUTE}?${new URLSearchParams({ [FROM_PROFILE]: source })}`
 
 /** A split route's rules as both its editor and its create page change them: add, move, remove, a list picked or made, an import's
  * lists inserted, and the rule list dialogs opened over the card. `onRules` hears the rules each press leaves. `container` is the ref
  * of the element the card is in, which focus after a press is found in. */
 export function useRulePipeline({ rules, view, locked, onRules }: { rules: readonly DraftRule[]; view: View; locked: boolean; onRules: (next: readonly DraftRule[]) => void }) {
-  const [adding, setAdding] = useState<{ opening: string; to: string | null; text: string } | null>(null)
+  const [adding, setAdding] = useState<{ opening: string; to: string; text: string } | null>(null)
   const [editing, setEditing] = useState<RuleListId | null>(null)
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
   const focus = usePipelineFocus(containerEl)
 
   const changeRule = (key: string, patch: Partial<DraftRule>) => onRules(rules.map((r) => (r.localKey === key ? patched(r, patch) : r)))
-  const addRule = (listId: RuleListId | null) => {
-    const rule: DraftRule = { localKey: newId(), id: null, list: listId, exit: null }
-    focus({ key: rule.localKey, part: listId === null ? "list" : "exit" })
+  const addRule = () => {
+    const rule: DraftRule = { localKey: newId(), id: null, list: null, exit: null }
+    focus({ key: rule.localKey, part: "list" })
     onRules([...rules, rule])
   }
-  const moveRule = (i: number, by: -1 | 1) => {
-    const to = i + by
-    const moved = rules.toSpliced(i, 1).toSpliced(to, 0, rules[i])
-    const end = by === -1 ? to === 0 : to === rules.length - 1
-    focus({ key: rules[i].localKey, part: (by === -1) === end ? "down" : "up" })
-    onRules(moved)
+  /* A moved rule keeps the focus on its arrow the way it went, or on the other once it is at that end. */
+  const moveRule = (from: number, to: number) => {
+    if (to === from || to < 0 || to >= rules.length) return
+    const up = to < from
+    const end = up ? to === 0 : to === rules.length - 1
+    focus({ key: rules[from].localKey, part: up === end ? "down" : "up" })
+    onRules(rules.toSpliced(from, 1).toSpliced(to, 0, rules[from]))
   }
   const removeRule = (i: number) => {
     const neighbour = rules[i + 1] ?? rules[i - 1]
@@ -112,13 +121,10 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
   }
   const madeList = (id: RuleListId) => {
     if (!adding) return
-    if (adding.to === null) addRule(id)
-    else {
-      focus({ key: adding.to, part: "exit" })
-      changeRule(adding.to, { list: id })
-    }
+    focus({ key: adding.to, part: "exit" })
+    changeRule(adding.to, { list: id })
   }
-  const insertAt = (at: string | null, made: readonly InsertedRule[], replace: boolean, added: boolean) => {
+  const insertAt = (at: string, made: readonly InsertedRule[], replace: boolean, added: boolean) => {
     const next = withInserted(rules, at, made, replace)
     if (next === null) return sayNoRoom(made, added)
     const to = insertedFocus(next, rules)
@@ -147,13 +153,13 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
     toIncomplete,
     card: {
       rules, used, locked,
-      add: addRow(anyLists(view) || rules.length > 0, locked, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null, text: "" })),
+      add: addRow(locked, rules.length, addRule),
       onChangeRule: changeRule, onMoveRule: moveRule, onRemoveRule: removeRule,
       onNewList: (key: string, text: string) => setAdding({ opening: newId(), to: key, text }), onEditList: setEditing, onInsertAll: insertAll,
     },
     dialogs: (
       <>
-        {adding && <AddRuleList key={adding.opening} opening={adding.opening} initialText={adding.text} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)}
+        {adding && <AddRuleList key={adding.opening} opening={adding.opening} initialText={adding.text} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules)}
           used={used} current={rules.find((r) => r.localKey === adding.to)?.list ?? null} onClose={() => setAdding(null)} />}
         {editingList && <EditRuleList key={editingList.id} list={editingList} view={view} focusEntries onClose={() => setEditing(null)} />}
       </>

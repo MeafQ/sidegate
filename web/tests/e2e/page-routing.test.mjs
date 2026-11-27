@@ -377,6 +377,48 @@ describe("split routes", () => {
     }
   })
 
+  test("a rule dragged by its grip lands where the line says, and its ↑ ↓ beside Remove are 28px to press, 36px on a phone", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" }), ruleView("r3", "community", { kind: "direct" })])
+    const { page, close } = await open("split-routes/sr-tv")
+    try {
+      const names = () => Promise.all([1, 2, 3].map((n) => ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` }).innerText()))
+      await until(async () => (await names()).join() === "US streaming,Ads,Community", "the rules")
+      const up = await ruleAt(page, 2).getByRole("button", { name: "Move rule 2, Ads up" }).boundingBox()
+      assert.deepEqual([up.width, up.height], [28, 28])
+      const grip = await ruleAt(page, 1).locator("[title='Drag to reorder']").boundingBox()
+      const last = await ruleAt(page, 3).boundingBox()
+      assert.ok(grip.height >= last.height - 1, "the grip is the rule's height")
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(grip.x + grip.width / 2, last.y + last.height - 4, { steps: 8 })
+      assert.equal(await main(page).locator("li[data-rule].after\\:bg-primary").count(), 1, "a line after the last rule says where it lands")
+      await page.mouse.up()
+      await until(async () => (await names()).join() === "Ads,Community,US streaming", "dragged after the last")
+      await save(page).click()
+      await save(page).waitFor({ state: "detached" })
+      assert.deepEqual(srSent().rules.map((r) => r.list), ["ads", "community", "us"])
+      await page.setViewportSize({ width: 360, height: 800 })
+      const tapped = () => Promise.all(["Move rule 1, Ads down", "Remove rule 1, Ads"].map((name) => ruleAt(page, 1).getByRole("button", { name }).boundingBox()))
+      await until(async () => (await tapped()).every((b) => b.width === 36 && b.height === 36), "36px on a phone")
+    } finally {
+      await close()
+    }
+  })
+
+  test("Add rule spans the card and adds a rule to pick a list for, a new one too, while no list has entries yet", async () => {
+    const { page, close } = await open("split-route/new")
+    try {
+      const add = main(page).getByRole("button", { name: "Add rule", exact: true })
+      const [row, frame] = await Promise.all([add.boundingBox(), main(page).locator("ol[aria-label=Rules], button[data-add-rule]").first().locator("..").boundingBox()])
+      assert.equal(Math.round(row.width), Math.round(frame.width) - 2, "the card's width, inside its border")
+      await add.click()
+      await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
+      await opened(page).getByRole("button", { name: "New rule list…" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
   test("removing a rule moves focus to its neighbour's Remove and then to Add rule", async () => {
     seedSplit([ruleView("r1", "ads", { kind: "block" }), ruleView("r2", "us", { kind: "direct" })])
     const { page, close } = await open("split-routes/sr-tv")

@@ -21,7 +21,8 @@ function ListStatus({ list, source }: { list: RuleListView; source: RuleSourceVi
 }
 
 /** A rule's list, picked from every list by name: pasted lists and single URLs first, then each bundle and profile, folded under its
- * name until it holds the list picked, as each opening unfolds it, or the search finds one in it. A list another rule holds, one with no entries and, as a new
+ * name until it holds the list picked, as each opening unfolds it, or the search finds one in it, which holds it open: its name folds
+ * nothing then, so the fold it had comes back as the search clears. A list another rule holds, one with no entries and, as a new
  * pick, one its profile dropped can't be picked. The footer makes a new list, of what the search says when that could start one, or
  * opens Rule lists. `onInsertAll` takes a profile's lists no rule here holds, as rules. */
 export function ListPicker({ value, lists, sources, used, label, disabled, invalid = false, className, onChange, onNew, onInsertAll }: {
@@ -81,7 +82,7 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
               return (
                 <CommandGroup key={source.id}>
                   <CommandItem value={`source:${source.id}`} keywords={[source.name, ...mine.map((l) => l.name)]} aria-expanded={shown} className={NO_TRAILING_CHECK}
-                    onSelect={() => setUnfolded((was) => { const next = new Set(was); if (next.has(source.id)) next.delete(source.id); else next.add(source.id); return next })}>
+                    onSelect={() => { if (!searching) setUnfolded((was) => { const next = new Set(was); if (next.has(source.id)) next.delete(source.id); else next.add(source.id); return next }) }}>
                     <ChevronRightIcon aria-hidden className={cn("text-muted-foreground size-3.5 transition-transform", shown && "rotate-90")} />
                     <span className="min-w-0 flex-1 truncate font-medium">{source.name}</span>
                     <Quiet className="shrink-0 tabular-nums">{counted(mine.length, "list")}</Quiet>

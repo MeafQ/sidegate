@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { InfoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { DialogClose } from "@/components/ui/dialog"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -47,15 +48,16 @@ export function NameField({ id, label = "Name", value, disabled, autoFocus = fal
   )
 }
 
-/** A dialog's last line. `busy`: its own write is out. `held`: no press closes it. `back`: the step before. */
-export function Actions({ word, busy, held, can, back, onCancel, onPress, children }: {
-  word: string; busy: boolean; held: boolean; can: boolean; back?: () => void; onCancel: () => void; onPress: () => void; children?: ReactNode
+/** A dialog's last line. `busy`: its own write is out. `held`: no press closes it. `back`: the step before. Cancel closes its
+ * `SettingsDialog` as × and Escape do, so a dirty draft asks first. */
+export function Actions({ word, busy, held, can, back, onPress, children }: {
+  word: string; busy: boolean; held: boolean; can: boolean; back?: () => void; onPress: () => void; children?: ReactNode
 }) {
   return (
     <div className="flex items-center justify-end gap-2">
       <span className="mr-auto flex min-w-0 items-center">{children}</span>
       {back && <Button variant="ghost" disabled={held} onClick={back}>Back</Button>}
-      <Button variant="outline" disabled={held} onClick={onCancel}>Cancel</Button>
+      <DialogClose asChild><Button variant="outline" disabled={held}>Cancel</Button></DialogClose>
       <Button disabled={!can} aria-busy={busy || undefined} onClick={onPress}>{busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{word}</Button>
     </div>
   )

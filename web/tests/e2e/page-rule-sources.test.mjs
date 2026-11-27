@@ -32,6 +32,19 @@ const sent = (method, path, n = -1) => JSON.parse(requests(method, path).at(n).b
 const main = (page) => page.locator("[data-slot=main]")
 const ruleAt = (page, n) => main(page).getByRole("listitem", { name: `Rule ${n}`, exact: true })
 const listOfRule = (page, n) => ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` })
+/** A bundle's or a profile's fold, by its name. */
+const fold = (page, name) => lists(page).getByRole("button", { name: new RegExp(`^${name.replaceAll(".", "\\.")}`) })
+const unfold = async (page, ...names) => {
+  for (const name of names) {
+    await fold(page, name).click()
+    await until(async () => (await fold(page, name).getAttribute("aria-expanded")) === "true", `${name} unfolded`)
+  }
+}
+/** The profile a new split route opened of, by its address: undefined off a new split route's page. */
+const fromProfileOf = (page) => {
+  const at = new URL(page.url())
+  return at.pathname === `${BASE}split-route/new` ? at.searchParams.get("fromProfile") : undefined
+}
 const openAdd = async (page) => {
   await page.getByRole("button", { name: "Add rule list" }).first().click()
   return dialog(page, "Add rule list")
@@ -54,14 +67,20 @@ const seedSplit = (rules) => {
 }
 
 describe("Rule lists, grouped by their source", () => {
-  test("a bundle and a profile are each a tinted header over their lists, by name, a profile's lists short and without Delete, and a search keeps a list's header", async () => {
+  test("a bundle and a profile are each a tinted header that folds its lists, folded at first, by name, a profile's lists short and without Delete, and a search unfolds a list's header", async () => {
     seed(US, bundle(), profile())
     const { page, close } = await open("rule-lists")
     try {
-      await listRow(page, "Proxy sites").waitFor()
+      await listRow(page, "US streaming").waitFor()
+      assert.deepEqual(await rows(page).evaluateAll((trs) => trs.map((tr) => tr.dataset.entry)), ["bundle", "profile", "list"], "folded at first")
+      assert.equal(await fold(page, "RoscomVPN").getAttribute("aria-expanded"), "false")
+      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
+      const cells = (row) => row.locator("td").evaluateAll((tds) => tds.map((td) => td.innerText.trim()))
+      const [, total, , usedBy] = await cells(header)
+      assert.deepEqual([total.split("\n")[0], usedBy], ["38.9k", "—"], "its lists' entries together, and the split routes they are in")
+      await unfold(page, "geosite.dat", "RoscomVPN")
       const entries = await rows(page).evaluateAll((trs) => trs.map((tr) => [tr.dataset.entry, tr.querySelector("td")?.innerText.split("\n")[0]]))
       assert.deepEqual(entries, [["bundle", "geosite.dat"], ["child", "Streaming"], ["profile", "RoscomVPN"], ["child", "Block sites"], ["child", "Proxy sites"], ["child", "Direct IPs"], ["list", "US streaming"]])
-      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
       assert.match(await header.getAttribute("class"), /bg-muted\/45/, "a header is tinted")
       const named = (row) => row.locator("td").first().evaluate((td) => td.textContent)
       assert.match(await named(header), /Profile · 3 lists · lists\.example\/roscomvpn\.json/, "its address whole, its two parts with no space between")
@@ -70,20 +89,32 @@ describe("Rule lists, grouped by their source", () => {
       await listRow(page, "Proxy sites").getByText("New", { exact: true }).waitFor()
       assert.equal(await page.getByRole("button", { name: "Delete Proxy sites" }).count(), 0, "a profile's list goes only as its bucket does")
       await page.getByRole("button", { name: "Delete Streaming" }).waitFor()
+      await listRow(page, "Proxy sites").getByRole("button", { name: "Proxy sites", exact: true }).click()
+      await dialog(page, "Edit rule list").getByRole("button", { name: "Cancel" }).click()
+      await dialog(page, "Edit rule list").waitFor({ state: "detached" })
       await header.getByRole("button", { name: "Create split route" }).click()
-      const make = dialog(page, "Create split route")
-      assert.equal(await make.getByRole("list", { name: "Rules" }).getByRole("listitem").count(), 4, "its lists with entries, and Everything else")
-      await make.getByRole("button", { name: "Cancel" }).click()
+      await until(() => fromProfileOf(page) === "roscom", "a new split route of the profile opens")
+      await until(async () => (await main(page).getByRole("listitem").filter({ has: page.locator("[data-field=list]") }).count()) === 3, "a rule of each of its lists")
+      await main(page).getByRole("button", { name: "Cancel", exact: true }).click()
+      await until(() => new URL(page.url()).pathname === `${BASE}rule-lists`, "Cancel goes back")
+      await unfold(page, "geosite.dat", "RoscomVPN")
       await rows(page).filter({ hasText: "Bundle · 1 list" }).getByRole("button", { name: "Add list" }).waitFor()
       const edits = await Promise.all(["Edit RoscomVPN", "Edit Proxy sites", "Edit US streaming", "Edit geosite.dat"].map((name) => left(page.getByRole("button", { name, exact: true }))))
       assert.equal(new Set(edits).size, 1, `every Edit lines up: ${edits}`)
       const deletes = await Promise.all(["Delete RoscomVPN", "Delete Streaming", "Delete US streaming"].map((name) => left(page.getByRole("button", { name, exact: true }))))
       assert.equal(new Set(deletes).size, 1, `every Delete lines up: ${deletes}`)
+      await fold(page, "RoscomVPN").click()
       await page.getByRole("textbox", { name: "Search" }).fill("proxy")
-      await until(async () => (await rows(page).count()) === 2, "the list found and its header")
+      await until(async () => (await rows(page).count()) === 2, "the list found and its header, unfolded")
       assert.deepEqual(await rows(page).evaluateAll((trs) => trs.map((tr) => tr.dataset.entry)), ["profile", "child"])
+      assert.equal(await fold(page, "RoscomVPN").getAttribute("aria-disabled"), "true", "its fold waits for the search to clear")
+      await fold(page, "RoscomVPN").click({ force: true })
+      assert.equal(await rows(page).count(), 2, "a search holds what it found open")
       await page.getByRole("textbox", { name: "Search" }).fill("cdn.example")
       await until(async () => (await rows(page).count()) === 2, "a source found by its address keeps its lists")
+      await page.getByRole("textbox", { name: "Search" }).fill("")
+      await until(async () => (await rows(page).count()) === 4, "the fold each had comes back as the search clears")
+      assert.deepEqual(await rows(page).evaluateAll((trs) => trs.map((tr) => tr.dataset.entry)), ["bundle", "child", "profile", "list"])
     } finally {
       await close()
     }
@@ -112,6 +143,7 @@ describe("Rule lists, grouped by their source", () => {
       await add.waitFor({ state: "detached" })
       assert.deepEqual(sent("PUT", "api/rule-sources"), { name: "geosite.dat", url: GEO_URL, refreshEverySeconds: 21_600, paused: false, initial: { kind: "bundle", listName: "Youtube +1", tags: ["netflix", "youtube"] } })
       await rows(page).filter({ hasText: "Bundle · 1 list" }).waitFor()
+      await unfold(page, "geosite.dat")
       await listRow(page, "Youtube +1").getByText("netflix, youtube", { exact: true }).waitFor()
     } finally {
       await close()
@@ -141,6 +173,8 @@ describe("Rule lists, grouped by their source", () => {
       await tagBox(again, "netflix").waitFor()
       assert.deepEqual(sent("POST", "api/rule-sources/inspect"), { sourceId: "geo" })
       await again.getByRole("button", { name: "Cancel" }).click()
+      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard" }).click()
+      await again.waitFor({ state: "detached" })
 
       const single = await openAdd(page)
       await single.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/community")
@@ -155,6 +189,7 @@ describe("Rule lists, grouped by their source", () => {
     seed(bundle({ ...STREAMING, state: { ...STREAMING.state, failureCode: "missing_tag", missingTags: ["youtube"] } }))
     const { page, close } = await open("rule-lists")
     try {
+      await unfold(page, "geosite.dat")
       const row = listRow(page, "Streaming")
       await row.getByText(/^Missing tag: youtube$/).waitFor()
       assert.match(await row.innerText(), /· cached /)
@@ -178,6 +213,7 @@ describe("Rule lists, grouped by their source", () => {
     seedSplit([ruleView("r1", "p-block", { kind: "block" })])
     const { page, close } = await open("rule-lists")
     try {
+      await unfold(page, "RoscomVPN")
       await listRow(page, "Block sites").getByText("Removed upstream", { exact: true }).waitFor()
       await page.getByRole("button", { name: "Edit Block sites" }).click()
       const edit = dialog(page, "Edit rule list")
@@ -194,6 +230,7 @@ describe("Rule lists, grouped by their source", () => {
     seed(bundle())
     const { page, close } = await open("rule-lists")
     try {
+      await unfold(page, "geosite.dat")
       await page.getByRole("button", { name: "Delete Streaming" }).click()
       const doomed = page.getByRole("alertdialog", { name: "Delete Streaming?" })
       await doomed.getByText("This is the last list of geosite.dat, so the bundle is deleted with it.", { exact: true }).waitFor()
@@ -292,7 +329,7 @@ describe("a routing profile", () => {
     }
   })
 
-  test("added over Rule lists, it makes a list of each bucket and offers its split route, each rule previewed, through the Exit picked for its proxy", async () => {
+  test("added over Rule lists, it makes a list of each bucket and offers its split route, a new one of its rules in its order, Block and Direct taken, one Exit for its proxies", async () => {
     daemon.set({ listProfiles: new Map([[PROFILE_URL, PROFILE]]) })
     const { page, close } = await open("rule-lists")
     try {
@@ -304,16 +341,21 @@ describe("a routing profile", () => {
       await add.waitFor({ state: "detached" })
       assert.deepEqual(sent("PUT", "api/rule-sources"), { name: "RoscomVPN", url: PROFILE_URL, refreshEverySeconds: 21_600, paused: false, initial: { kind: "profile" } })
       await toast(page, "RoscomVPN added · 4 lists").getByRole("button", { name: "Create split route" }).click()
-      const make = dialog(page, "Create split route")
-      assert.equal(await make.getByRole("textbox", { name: "Name" }).inputValue(), "RoscomVPN")
-      const preview = make.getByRole("list", { name: "Rules" }).getByRole("listitem")
-      assert.deepEqual(await preview.allInnerTexts(), ["Block sites\n743\nBlock", "Proxy sites\n1.2k\nProxy exit", "Direct sites\n50.2k\nDirect", "Direct IPs\n36.9k\nDirect", "Everything else\nProxy exit"].map((t) => t))
-      const arrows = await preview.locator("svg").evaluateAll((svgs) => new Set(svgs.map((s) => Math.round(s.getBoundingClientRect().left))).size)
-      assert.equal(arrows, 1, "the arrows line up")
-      const create = make.getByRole("button", { name: "Create split route", exact: true })
-      assert.equal(await create.isDisabled(), true, "its proxy needs an Exit")
-      await make.getByRole("combobox", { name: "Proxy goes to" }).click()
+      await until(() => typeof fromProfileOf(page) === "string", "a new split route of the profile opens")
+      await main(page).getByRole("textbox", { name: "Name of RoscomVPN" }).waitFor()
+      const names = await Promise.all([1, 2, 3, 4].map((n) => listOfRule(page, n).innerText()))
+      assert.deepEqual(names, ["RoscomVPN · Block sites", "RoscomVPN · Proxy sites", "RoscomVPN · Direct sites", "RoscomVPN · Direct IPs"])
+      const exits = await Promise.all([1, 2, 3, 4].map((n) => exitOfRule(page, n).innerText()))
+      assert.deepEqual(exits, ["Block", "Select exit", "Direct", "Direct"])
+      const fallback = main(page).getByRole("combobox", { name: "Default exit" })
+      assert.equal(await fallback.innerText(), "Select exit", "its default proxies, so its Exit is the owner's to pick")
+      const create = main(page).getByRole("button", { name: "Create", exact: true })
+      assert.equal(await create.isDisabled(), true, "its proxies need an Exit")
+      await main(page).getByText("Complete rule 2 to create", { exact: true }).waitFor()
+      await main(page).getByRole("combobox", { name: "Proxy exit for all" }).click()
       await opened(page).getByRole("option").filter({ hasText: "All Aurora" }).first().click()
+      await until(async () => (await exitOfRule(page, 2).innerText()) === "All Aurora" && (await fallback.innerText()) === "All Aurora", "one pick for every proxy")
+      assert.equal(await main(page).locator("[data-slot=proxy-all]").count(), 0, "nothing left to pick for all")
       await create.click()
       await until(() => new URL(page.url()).pathname.startsWith(`${BASE}split-routes/`), "the split route made opens")
       const [made] = daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/split-routes/`) && r.status === 200)
@@ -325,7 +367,7 @@ describe("a routing profile", () => {
     }
   })
 
-  test("its toast's Create split route opens it over Rule lists from any page", async () => {
+  test("its toast's Create split route opens a new split route of it from any page, whose Cancel goes back there", async () => {
     daemon.set({ listProfiles: new Map([[PROFILE_URL, PROFILE]]) })
     const { page, close } = await open("rule-lists")
     try {
@@ -338,12 +380,23 @@ describe("a routing profile", () => {
       await nav(page).getByRole("link", { name: /Events/ }).click()
       await until(() => new URL(page.url()).pathname === `${BASE}events`, "Events opens")
       await said.getByRole("button", { name: "Create split route" }).click()
-      const make = dialog(page, "Create split route")
+      await main(page).getByRole("textbox", { name: "Name of RoscomVPN" }).waitFor()
+      assert.equal(typeof fromProfileOf(page), "string")
+      await main(page).getByRole("button", { name: "Cancel", exact: true }).click()
+      await until(() => new URL(page.url()).pathname === `${BASE}events`, "back to Events")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a profile with no list to match on has no split route to make", async () => {
+    seed(profile({ ...BLOCK, domainCount: 0 }, { ...PROXY, state: { ...PROXY.state, removedUpstream: true } }))
+    const { page, close } = await open("rule-lists")
+    try {
+      const make = rows(page).filter({ hasText: "Profile · 2 lists" }).getByRole("button", { name: "Create split route" })
       await make.waitFor()
-      assert.equal(await make.getByRole("textbox", { name: "Name" }).inputValue(), "RoscomVPN")
-      await until(() => { const at = new URL(page.url()); return at.pathname === `${BASE}rule-lists` && at.search === "" }, "Rule lists, its search cleared")
-      await make.getByRole("button", { name: "Cancel" }).click()
-      await make.waitFor({ state: "detached" })
+      assert.equal(await make.isDisabled(), true)
+      assert.equal(await make.getAttribute("title"), "No list of this profile has entries to match yet")
     } finally {
       await close()
     }
@@ -556,6 +609,11 @@ describe("a split route's rule lists", () => {
       assert.equal(await add.getByRole("button", { name: "Use Community" }).count(), 0)
       assert.equal(await add.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
       await add.getByRole("button", { name: "Cancel" }).click()
+      const ask = page.getByRole("alertdialog", { name: "Discard unsaved changes?" })
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      assert.equal(await add.getByRole("textbox", { name: "URL or entries" }).inputValue(), "https://lists.example/community", "Keep editing keeps what was typed")
+      await page.keyboard.press("Escape")
+      await ask.getByRole("button", { name: "Discard" }).click()
       await add.waitFor({ state: "detached" })
 
       await listOfRule(page, 1).click()
