@@ -1610,3 +1610,29 @@ describe("a source's heading", () => {
     }
   })
 })
+
+describe("a source's switch and Used by", () => {
+  const usage = (page) => page.locator("[data-slot=pool-usage]")
+  const control = (page) => usage(page).locator("[data-slot=switch-line]")
+
+  test("17. a source no route takes as its Exit has neither; one a client is on has Used by and its switch under the heading, which opens its servers", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.locator("[data-slot=source-heading]").waitFor()
+      await page.locator("tbody tr").first().waitFor()
+      assert.equal(await usage(page).count(), 0, "EU is on a group of the source, not on the source")
+      daemon.changeSlot("eu", { exit: { kind: "source", source: "aurora" } })
+      await control(page).waitFor()
+      assert.equal((await usage(page).locator("[data-slot=used-by]").innerText()).replace(/\s+/g, " ").trim(), "Used by EU")
+      assert.match(await control(page).getAttribute("aria-label"), /^Server of Aurora: Amsterdam · /)
+      const [heading, under] = await Promise.all([page.locator("[data-slot=source-heading] > div").first().boundingBox(), usage(page).boundingBox()])
+      assert.ok(under.y >= heading.y + heading.height - 0.5, "under the heading's line")
+      await control(page).click()
+      const menu = page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
+      await menu.getByRole("radiogroup", { name: "Switch for", exact: true }).waitFor()
+      assert.equal(await menu.locator("[data-state=on]").innerText(), "1h")
+    } finally {
+      await close()
+    }
+  })
+})

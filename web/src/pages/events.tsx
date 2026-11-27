@@ -29,9 +29,9 @@ export function EventsPage() {
       {!none && (
         <Toolbar>
           <Select value={slot} onValueChange={setSlot}>
-            <SelectTrigger ref={slotFilter} aria-label="Slot" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger ref={slotFilter} aria-label="Client" className="min-w-28"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL}>Slot: all</SelectItem>
+              <SelectItem value={ALL}>Client: all</SelectItem>
               {slots.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
             </SelectContent>
           </Select>

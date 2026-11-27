@@ -575,7 +575,7 @@ describe("Events", () => {
     }
   })
 
-  test("17. a switch a person made reads Pinned beside the muted circle and names every slot it moved", async () => {
+  test("17. a switch a person made reads Manual beside the muted circle and names every slot it moved", async () => {
     const eu = daemon.slot("eu")
     daemon.set({
       slots: new Map([["eu", eu], ["home", { ...eu, id: "home", name: "Home" }]]),
@@ -583,7 +583,7 @@ describe("Events", () => {
     })
     const { page, close } = await open("events")
     try {
-      const row = page.locator("li").filter({ hasText: "Pinned" })
+      const row = page.locator("li").filter({ hasText: "Manual" })
       await row.getByText("EU and Home", { exact: true }).waitFor()
       assert.equal(await row.locator(".text-muted-foreground svg.lucide-circle").count(), 1, "the muted circle Exit changed has")
       assert.equal(await page.locator("li").filter({ hasText: "Server failed" }).getByText("EU", { exact: true }).count(), 1, "a slot's own move names it alone")
@@ -757,12 +757,12 @@ describe("Events at a glance", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. Events' Slot and Reason filters are a standard control's height, 28 px, on a wide screen and a phone", async () => {
+  test("17. Events' Client and Reason filters are a standard control's height, 28 px, on a wide screen and a phone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", [])] })
     for (const [width, height] of [[1280, 28], [360, 28]]) {
       const { page, close } = await open("events", { width, touch: width < 640 })
       try {
-        for (const name of ["Slot", "Reason"]) {
+        for (const name of ["Client", "Reason"]) {
           const filter = page.getByRole("combobox", { name, exact: true })
           await filter.waitFor()
           assert.equal((await filter.boundingBox()).height, height, `${width} px: ${name} is ${height} px tall`)
@@ -1289,7 +1289,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     }
   })
 
-  test("17. Events' Clear gives the keys to the Slot filter", async () => {
+  test("17. Events' Clear gives the keys to the Client filter", async () => {
     const at = new Date(Date.now() - 3600e3).toISOString()
     daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: at, appliedAt: at, evidence: [] }] })
     const { page, close } = await open("events", { width: 360, touch: true })
@@ -1300,7 +1300,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       await page.getByText("No match", { exact: true }).waitFor()
       await page.getByRole("button", { name: "Clear", exact: true }).click()
       await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Slot")
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Client")
     } finally {
       await close()
     }

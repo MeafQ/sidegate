@@ -438,8 +438,10 @@ function Announcement({ text }: { text: string }) {
  * too. A subscription no refresh has worked for yet shows its dot, name, Refresh and the actions alone. `servers` is null until the
  * server list is read. A source that lists none says so in the table's place, so its heading doesn't. Its Delete waits while
  * another write of the source is out (`deleteWaits`). */
-export function SourceHeading({ source, servers, refresh: r, name, openSettings, onDelete, deleteWaits = false }: {
+export function SourceHeading({ source, servers, refresh: r, name, openSettings, onDelete, deleteWaits = false, usage }: {
   source: SourceView; servers: readonly ServerView[] | null; refresh: Refreshing | null; name: ReactNode; openSettings: () => void; onDelete: () => void; deleteWaits?: boolean
+  /** What takes the source as its Exit and its switch, under the heading. */
+  usage?: ReactNode
 }) {
   const now = useNow()
   const { asked, answer } = useWeekRead()
@@ -471,6 +473,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>
+      {usage}
       {fetched === "worked" && remote?.provider.announcement && <Announcement text={remote.provider.announcement} />}
     </div>
   )

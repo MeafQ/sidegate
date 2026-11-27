@@ -25,7 +25,7 @@ const MATCHING: readonly Line[] = [
   { name: "Order", words: "First match wins; the rest goes to Everything else." },
   { name: "Domains & UDP", words: "Domains match on TCP; UDP 443 is blocked so browsers fall back. UDP matches IPv4 rules only." },
   { name: "Offline exits", words: "An offline exit blocks its traffic. All offline closes the VPN Client." },
-  { name: "Reconnects", words: "Saving rules or exits reconnects slots using this route. Renames and list refreshes don't." },
+  { name: "Reconnects", words: "Saving rules or exits reconnects clients using this route. Renames and list refreshes don't." },
 ]
 
 /** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place

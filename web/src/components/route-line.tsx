@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
-import { ChevronRightIcon, PinIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, TimerIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ButtonGroupText } from "@/components/ui/button-group"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -19,7 +19,7 @@ import { clock, ms } from "@/lib/format"
 import { pingPair } from "@/lib/health"
 import type { Exit, ServerView, View } from "@/lib/schema"
 import { useControls } from "@/lib/use-write"
-import { exitWords, ownerOf, poolOnline, type ExitSegment, type OwnerUsage, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
+import { exitWords, heldPick, ownerOf, poolOnline, type ExitSegment, type OwnerUsage, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -76,19 +76,19 @@ export const LastActive = ({ label }: { label: string }) => (
 )
 
 /** A route's line, in the state `routeLine` names. The Exit above names where the route is going, so the line names only the server the
- * daemon chose. On a group, a source or All servers the line is the server's readout with the pin at its end, which opens the
- * owner's servers, and is Switching to while it moves: one control from a press to its landing. Its offline pool says how many of
- * its servers are online, and its pin still opens them, so a pick can bring one back; an empty one says No servers and opens its
- * page. On one server the line's end is the server's ping and stability, where a pool's pin is. */
+ * daemon chose. On a group, a source or All servers the whole line is one control, the server's readout and the chevron, which opens
+ * the owner's servers, and is Switching to while it moves: one control from a press to its landing. Its offline pool says how many
+ * of its servers are online, and still opens them, so a pick can bring one back; an empty one says No servers and opens its page.
+ * On one server the line's end is the server's ping and stability. */
 export function RouteState({ route, line: state, menuKey, keyOf, view, servers, list, align }: {
   route: Route; line: RouteLine; menuKey: string; keyOf?: (usage: OwnerUsage) => string; view: View; servers: Servers; list: Read<unknown>
   align?: "start" | "end"
 }) {
   const now = useNow()
   const owner = ownerOf(route.exit, view)
-  const line = (shows: string, words: ReactNode, { lastKnown = false, moving = false } = {}) => (owner
+  const line = (shows: string, words: ReactNode | ((manual: string | null) => ReactNode), { lastKnown = false, moving = false } = {}) => (owner
     ? <SwitchLine menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving} align={align}>{words}</SwitchLine>
-    : words)
+    : typeof words === "function" ? words(null) : words)
   switch (state.kind) {
     case "picking": return <Pending words="Switching…" />
     case "switching": {
@@ -117,14 +117,17 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
     case "unplaced": return <Quiet>{route.exit.kind === "direct" ? "Direct to WAN" : route.exit.kind === "block" ? "Traffic dropped" : "—"}</Quiet>
     case "on": {
       const { label } = state.server
-      const reading = <Quiet title={route.leavingBy ? undefined : pingTitle(state.server)} className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
-      /* The Exit above already names the server, its flag with it: the line is its ping and stability, in the pool's pin's seat. The
+      /* While a manual pick holds, its timer stands beside the ping, so the ping is the typical figure alone and the name keeps its width. */
+      const reading = (manual: string | null = null) => (
+        <Quiet title={route.leavingBy ? undefined : pingTitle(state.server)} className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{manual && !route.leavingBy ? ms(state.server.health.pingP50Ms) : readingOf(route, state.server)}</Quiet>
+      )
+      /* The Exit above already names the server, its flag with it: the line is its ping and stability at the line's end. The
        * pill is as tall as the table's, and on a phone its 40px stays inside the tile, not pulled out to the edge as the table's is. */
       if (route.exit.kind === "server") {
         return (
           <>
             {state.lastKnown ? <LastActive label={label} /> : <span className="flex-1" />}
-            {reading}
+            {reading()}
             <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 max-sm:mr-0 sm:h-7 sm:min-h-7" />
           </>
         )
@@ -135,7 +138,7 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
       const shown = !state.lastKnown ? <span className="flex min-w-0 flex-1">{name}</span>
         : owner ? <Quiet className="flex min-w-0 flex-1">{name}</Quiet>
         : <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 min-w-0 flex-1 flex-row items-center"><Quiet className="flex min-w-0">{name}</Quiet></Fact>
-      return line(label, <>{shown}{reading}</>, { lastKnown: state.lastKnown })
+      return line(label, (manual) => <>{shown}{reading(manual)}</>, { lastKnown: state.lastKnown })
     }
   }
 }
@@ -194,12 +197,14 @@ export function RouteSegment({ segment, route, menuKey, keyOf, view, servers }: 
         return (
           <Button type="button" variant="outline" aria-disabled title="Save or discard changes to switch servers" aria-label={`${shows}. Save or discard changes to switch servers`}
             className={cn(SEGMENT, "bg-background hover:bg-background dark:bg-background dark:hover:bg-background tabular-nums")}>
-            {content}<PinIcon aria-hidden className="text-muted-foreground size-3.5" />
+            {content}
+            {heldPick(owner.view.preferred, now) && <TimerIcon aria-hidden className="text-foreground size-3.5" />}
+            <ChevronDownIcon aria-hidden className="text-muted-foreground size-3.5" />
           </Button>
         )
       }
       return (
-        <SwitchLine segment={{ className: SEGMENT }} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources}
+        <SwitchLine look="segment" className={SEGMENT} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources}
           shows={shows} lastKnown={line.kind === "on" && line.lastKnown} moving={line.kind === "switching"} align="end">
           {content}
         </SwitchLine>

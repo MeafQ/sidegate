@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: a group or a source switched to one of its servers from a slot's line.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { slotView } from "./fake-daemon.mjs"
+import { ruleList, seedRules, slotView, splitRouteView } from "./fake-daemon.mjs"
 import {
   servePage, addSlot, BASE, board, creates, daemon, ENGINES, fading, freeze, highlightOf, nav, newSlot, open, opened, requests, thaw,
   tile, toast, until,
@@ -43,9 +43,11 @@ describe("switching a group or a source to one of its servers", () => {
       await line(page, "EU").waitFor()
       assert.equal(await says(page, "Lab").getAttribute("title"), "Server of Aurora: Frankfurt", "a source is an owner as a group is, and the line's name holds what it shows")
       assert.equal(await says(page, "EU").getAttribute("title"), "Server of All Aurora: Amsterdam")
-      assert.equal(await line(page, "EU").getAttribute("aria-label"), "Pin server", "the pin at its end says what it does")
+      assert.equal(await line(page, "EU").getAttribute("aria-label"), "Server of All Aurora: Amsterdam", "the whole line is one control, named by what it shows")
+      assert.equal(await line(page, "EU").getAttribute("aria-haspopup"), "dialog", "and it opens the owner's servers")
       for (const slot of ["Office", "Kids"]) assert.equal(await line(page, slot).count(), 0, `${slot} has no line to open`)
-      assert.equal(await line(page, "EU").locator("svg.lucide-pin").count(), 1, "the line ends in the pin")
+      assert.equal(await line(page, "EU").locator("svg.lucide-chevron-down").count(), 1, "the line ends in the chevron")
+      assert.equal(await board(page).locator("svg.lucide-pin").count(), 0, "no pin anywhere on the board")
     } finally {
       await close()
     }
@@ -65,7 +67,7 @@ describe("switching a group or a source to one of its servers", () => {
       await menu(page).waitFor({ state: "detached" })
       for (const slot of ["EU", "Home"]) await says(page, slot).getByText("Paris").waitFor()
       assert.equal(presses("l-par").length, 1)
-      assert.deepEqual(pressedFor("l-par"), [86400], "for 24h, the length a menu opens with")
+      assert.deepEqual(pressedFor("l-par"), [3600], "for 1h, the length a menu opens with")
       assert.equal(presses("l-par")[0].contentType, "application/json")
       await tile(page, "Lab").getByText("Frankfurt").waitFor()
       assert.equal(await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).innerText(), "All Aurora", "the Exit stays the group")
@@ -74,7 +76,7 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  /** Each look the server lines of `slots` take from now on, as the page draws them: what the line says, its pins and its
+  /** Each look the server lines of `slots` take from now on, as the page draws them: what the line says, its chevrons and its
    * spinners, and the spinners in any open menu. */
   async function watchLines(page, slots) {
     await page.evaluate((names) => {
@@ -85,7 +87,7 @@ describe("switching a group or a source to one of its servers", () => {
         if (!at) return "no line"
         const says = at.querySelector("[role=status]")?.getAttribute("aria-label") ?? at.querySelector("[data-slot=switch-line]")?.getAttribute("title") ?? at.textContent
         const menus = [...document.querySelectorAll("[data-radix-popper-content-wrapper]")].reduce((n, m) => n + count(m, "[data-slot=spinner]"), 0)
-        return `${says} | pin ${count(at, "svg.lucide-pin")} | spinner ${count(at, "[data-slot=spinner]")} | menu spinner ${menus}`
+        return `${says} | chevron ${count(at, "svg.lucide-chevron-down")} | spinner ${count(at, "[data-slot=spinner]")} | menu spinner ${menus}`
       }
       const read = () => {
         for (const name of names) {
@@ -144,9 +146,9 @@ describe("switching a group or a source to one of its servers", () => {
         /* A line Switching to Paris already names Paris, so its landing is the Switching going. */
         await switching(page, "Home", "Paris").waitFor({ state: "detached" })
         const ONE_WAIT = [
-          "Server of All Aurora: Amsterdam | pin 1 | spinner 0 | menu spinner 0",
-          "Switching to Paris | pin 0 | spinner 1 | menu spinner 0",
-          "Server of All Aurora: Paris | pin 1 | spinner 0 | menu spinner 0",
+          "Server of All Aurora: Amsterdam | chevron 1 | spinner 0 | menu spinner 0",
+          "Switching to Paris | chevron 0 | spinner 1 | menu spinner 0",
+          "Server of All Aurora: Paris · Manual · ends in 1h (failover stays active) | chevron 1 | spinner 0 | menu spinner 0",
         ]
         assert.deepEqual(await lines(), { EU: ONE_WAIT, Home: ONE_WAIT }, "every look of each box's line from before the press to its landing")
       } finally {
@@ -404,7 +406,7 @@ describe("switching a group or a source to one of its servers", () => {
         assert.equal(await page.evaluate((el) => document.activeElement === el, focused), true, "the focus where the press left it")
         if (by === "keys") assert.equal(await line(page, "EU").evaluate((el) => el === document.activeElement), true, "on EU's line, so Enter opens its menu")
         assert.equal(await says(page, "EU").getByRole("img", { name: /Failed|Not run/ }).count(), 0, "no Test dot beside the ping of the server EU still serves")
-        assert.equal(await line(page, "EU").locator("svg.lucide-pin").count(), 1, "the line keeps its pin, the way to the answer")
+        assert.equal(await line(page, "EU").locator("svg.lucide-chevron-down").count(), 1, "the line keeps its chevron, the way to the answer")
         assert.equal(anyPress().length, 1)
       } finally {
         await close()
@@ -547,7 +549,7 @@ describe("switching a group or a source to one of its servers", () => {
   const slotWrites = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/"))
 
   for (const engine of ENGINES) {
-    test(`17. in ${engine}, on a phone a server double clicked where its menu covers Add is pinned by the first click, and its failed check is the toast alone: the menu fading out takes the second click and a double click more, and a click once it has gone opens the new slot's card and makes nothing`, async () => {
+    test(`17. in ${engine}, on a phone a server double clicked where its menu covers Add is switched to by the first click, and its failed check is the toast alone: the menu fading out takes the second click and a double click more, and a click once it has gone opens the new slot's card and makes nothing`, async () => {
       onAcme()
       daemon.set({ preferVerdict: "failed" })
       const { page, close } = await open("", { width: 390, engine })
@@ -587,7 +589,7 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  /** The menu's row over Add tapped, which pins it, then the same place tapped again `after` ms later and once more, on the menu
+  /** The menu's row over Add tapped, which switches to it, then the same place tapped again `after` ms later and once more, on the menu
    * fading or gone: those taps may open the new slot's card, and none makes a VPN Client. */
   const strayTaps = async (page, at, after) => {
     await page.mouse.click(at.x, at.y)
@@ -601,7 +603,7 @@ describe("switching a group or a source to one of its servers", () => {
   /** A phone's screen as Safari leaves it under its bars, where the middle of the screen is where Add stands. */
   const PHONE = { width: 390, height: 664 }
   for (const [engine, after] of [["chromium", 150], ["webkit", 500], ["chromium", 700]]) {
-    test(`19. in ${engine}, on a phone a server pinned where its menu covers Add, and the place tapped again ${after} ms later and once more, makes no VPN Client`, async () => {
+    test(`19. in ${engine}, on a phone a server switched to where its menu covers Add, and the place tapped again ${after} ms later and once more, makes no VPN Client`, async () => {
       onAcme()
       const { page, close } = await open("", { ...PHONE, engine })
       try {
@@ -640,7 +642,7 @@ describe("switching a group or a source to one of its servers", () => {
   }
 
   for (const end of ["failed", "landed"]) {
-    test(`17. Enter held on a row pins it once, and held on through its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
+    test(`17. Enter held on a row switches to it once, and held on through its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
       owners()
       daemon.set(end === "failed" ? { preferVerdict: "failed" } : { holdPreferLanding: true })
       const { page, close } = await open("")
@@ -937,7 +939,7 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  test("17. the row the slots are on stands where the daemon ranks it, marked by its check and the medium weight, and a press of it pins it there", async () => {
+  test("17. the row the slots are on stands where the daemon ranks it, marked by its check and the medium weight, and a press of it holds it there by hand", async () => {
     owners()
     const { page, close } = await open("")
     try {
@@ -949,8 +951,8 @@ describe("switching a group or a source to one of its servers", () => {
       assert.deepEqual(await ams.evaluate((o) => ({ current: o.dataset.current, weight: getComputedStyle(o).fontWeight, check: o.querySelector("svg.lucide-check") !== null })), { current: "true", weight: "500", check: true })
       await ams.click()
       await menu(page).waitFor({ state: "detached" })
-      await until(() => presses("l-ams").length === 1, "the press pins the row in use")
-      assert.deepEqual(pressedFor("l-ams"), [86400], "for 24h, the length a menu opens with")
+      await until(() => presses("l-ams").length === 1, "the press holds the row in use by hand")
+      assert.deepEqual(pressedFor("l-ams"), [3600], "for 1h, the length a menu opens with")
     } finally {
       await close()
     }
@@ -1005,7 +1007,7 @@ describe("switching a group or a source to one of its servers", () => {
       await pick(page, "Paris")
       await toast(page, "changed in another tab").waitFor()
       for (const slot of ["EU", "Home"]) assert.match(await says(page, slot).innerText(), /Amsterdam/)
-      for (const slot of ["EU", "Home"]) assert.equal(await line(page, slot).locator("svg.lucide-pin").count(), 1)
+      for (const slot of ["EU", "Home"]) assert.equal(await line(page, slot).locator("svg.lucide-chevron-down").count(), 1)
       await menu(page).waitFor({ state: "detached" })
       await painted(page)
       assert.equal(await menu(page).count(), 0, "a refusal opens no menu")
@@ -1041,6 +1043,27 @@ describe("Switch for in a slot's Exit menu", () => {
       await page.keyboard.press("Enter")
       await until(() => requests("PUT", "api/slots/eu").length === 1, "Enter switches")
       assert.deepEqual(JSON.parse(requests("PUT", "api/slots/eu")[0].body), { kind: "setExit", exit: { kind: "direct" }, duration: { seconds: 14_400 } }, "for 4 hours, not for good")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("what a press moves, named before it", () => {
+  test("17. one client with two rules on one group: the group's menu names both routes before a server is picked", async () => {
+    daemon.set(seedRules(ruleList("us", "US streaming"), ruleList("community", "Community")))
+    const group = { kind: "group", group: AURORA }
+    const rules = [{ id: "r1", list: "us", exit: group }, { id: "r2", list: "community", exit: group }]
+    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
+    daemon.set({ splitRoutes: splits, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits)]]) })
+    const { page, close } = await open("")
+    try {
+      await tile(page, "Apple TV").locator("[data-slot=split-state]").click()
+      await page.locator("[data-slot=split-route-row]").filter({ hasText: "US streaming" }).click()
+      const scope = menu(page).locator("[data-slot=switch-scope]")
+      await scope.waitFor()
+      assert.equal(await menu(page).locator("[cmdk-group-heading] > span > span").first().textContent(), "All Aurora · Switches Apple TV (US streaming) and Apple TV (Community)")
+      assert.equal(anyPress().length, 0, "named before any press")
     } finally {
       await close()
     }

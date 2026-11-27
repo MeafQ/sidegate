@@ -277,7 +277,7 @@ const namesTaken = (slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnC
 /** A new slot's name: the lowest "Slot N" no VPN Client on the board has. It reaches UniFi, so it stays plain. */
 export function nextSlotName(slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnClients, "foreign">): string {
   const taken = namesTaken(slots, clients)
-  for (let n = 1; ; n++) if (!taken.has(`slot ${n}`)) return `Slot ${n}`
+  for (let n = 1; ; n++) if (!taken.has(`client ${n}`)) return `Client ${n}`
 }
 
 /** Whether a VPN Client on the board has `name`, other than the slot `except`, which keeps its own. */

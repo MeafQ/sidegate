@@ -351,11 +351,11 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const takes = takesWords(doomed, view)
   const allRules = blockers.length > 0 && blockers.every((b) => b.kind === "split" && b.rule !== null)
   const allSlots = blockers.length > 0 && blockers.every((b) => b.kind !== "split")
-  const noun = allRules ? "rule" : allSlots ? "slot" : "route"
+  const noun = allRules ? "rule" : allSlots ? "client" : "route"
   const reverts = blockers.filter((b) => b.kind === "slotRevert").length
   const fix = reverts === 0 ? { saves: "Choosing a replacement exit", enables: "Choose a new exit for" }
-    : reverts === blockers.length ? { saves: "Keeping a timed switch", enables: "Keep the timed switch of" }
-    : { saves: "Choosing a replacement exit or keeping a timed switch", enables: "Choose a new exit or Keep for" }
+    : reverts === blockers.length ? { saves: "Keeping the current exit", enables: "Keep the current exit of" }
+    : { saves: "Choosing a replacement exit or keeping the current exit", enables: "Choose a new exit or keep the current exit for" }
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
   const failed = failureOf(useRead(stateRead))
   const deleting = deletingOf(remove, failed)

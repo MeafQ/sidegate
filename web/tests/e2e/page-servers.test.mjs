@@ -1137,3 +1137,73 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 })
+
+describe("a pool's switch and Used by under its heading", () => {
+  const usage = (page) => page.locator("[data-slot=pool-usage]")
+  const usedBy = async (page) => (await usage(page).locator("[data-slot=used-by]").innerText()).replace(/\s+/g, " ").trim()
+  const control = (page) => usage(page).locator("[data-slot=switch-line]")
+  const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
+  const presses = (owner, server) => requests("POST", `api/${owner}/preferred/${server}`)
+
+  test("17. a group's heading has Used by, every client on it, and its switch, which opens the group's servers, names every route it moves and switches them for 1h", async () => {
+    owners()
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await control(page).waitFor()
+      assert.equal(await usedBy(page), "Used by EU · Home")
+      assert.equal(await usage(page).getByRole("link", { name: "EU" }).getAttribute("href"), BASE.replace(/\/$/, ""), "a client leads to the board")
+      assert.match(await control(page).getAttribute("aria-label"), /^Server of All Aurora: Amsterdam · \d+ \/ \d+ ms$/)
+      assert.equal(await control(page).locator("svg.lucide-chevron-down").count(), 1, "the switch ends in the chevron")
+      assert.equal(await page.locator("[data-slot=group-heading] [data-slot=switch-line]").count(), 0, "the heading's own line keeps its name, troubles and Delete")
+      await control(page).click()
+      const head = menu(page).locator("[cmdk-group-heading]")
+      await head.waitFor()
+      assert.match(await head.innerText(), /^All Aurora · Switches EU and Home/)
+      await menu(page).getByRole("option").filter({ hasText: "Paris" }).click()
+      await until(() => presses("groups/all-aurora", "l-par").length === 1, "the press")
+      assert.deepEqual(presses("groups/all-aurora", "l-par").map((r) => JSON.parse(r.body)), [{ seconds: 3600 }])
+      await until(async () => (await control(page).getAttribute("data-manual")) === "true", "the switch shows the manual pick")
+      assert.equal(await usage(page).locator("[data-slot=manual-left]").innerText(), "1h left")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a group no route takes has no switch: Used by names a client that reverts to it, and a split route with a rule on it, each with the way to it", async () => {
+    owners()
+    const eu = daemon.slot("eu")
+    const home = daemon.slot("home")
+    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }]
+    daemon.set({
+      splitRoutes: new Map([["sr-tv", { id: "sr-tv", revision: 1, name: "Living Room", default: { kind: "direct" }, rules, usedBy: [] }]]),
+      slots: new Map([["eu", { ...eu, exit: { kind: "direct" }, status: "direct", revert: { exit: { kind: "group", group: "all-aurora" }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }], ["home", { ...home, exit: { kind: "direct" }, status: "direct" }]]),
+    })
+    const { page, close } = await open("groups/all-aurora")
+    try {
+      await usage(page).waitFor()
+      assert.equal(await usedBy(page), "Used by EU (reverts) · Living Room")
+      assert.equal(await usage(page).getByRole("link", { name: "Living Room" }).getAttribute("href"), `${BASE}split-routes/sr-tv`)
+      assert.equal(await control(page).count(), 0, "no switch while no route takes the group: a press would move nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. All servers heads its table with Used by and its switch while a client is on it, and with nothing while none is", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await page.locator("tbody tr").first().waitFor()
+      assert.equal(await usage(page).count(), 0, "nothing on All servers while no route takes it")
+      daemon.changeSlot("eu", { exit: { kind: "all" } })
+      await control(page).waitFor()
+      assert.equal(await usedBy(page), "Used by EU")
+      const [heading, table] = await Promise.all([usage(page).boundingBox(), page.locator("table").first().boundingBox()])
+      assert.ok(heading.y + heading.height <= table.y, "above the table")
+      await control(page).click()
+      await menu(page).getByRole("option").filter({ hasText: "Paris" }).click()
+      await until(() => presses("built-ins/all", "l-par").length === 1, "the press")
+    } finally {
+      await close()
+    }
+  })
+})

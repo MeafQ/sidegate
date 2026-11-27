@@ -84,7 +84,7 @@ export const tile = (page, name) => board(page).getByRole("group", { name, exact
 export const addSlot = (page) => board(page).getByRole("button", { name: "Add client", exact: true })
 
 /** The card the board's Add becomes, and its Create, which makes the slot. */
-export const newSlot = (page) => board(page).getByRole("group", { name: "New slot", exact: true })
+export const newSlot = (page) => board(page).getByRole("group", { name: "New client", exact: true })
 
 /** The slots a press of Add created: a create is a slot's PUT that names no stored revision. */
 export const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/") && r.ifNoneMatch === "*")

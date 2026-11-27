@@ -17,7 +17,7 @@ export const REASON_WORDS = {
   revisionChanged: "Server updated",
   recovery: "Recovered",
   udpMove: "UDP broken",
-  preferred: "Pinned",
+  preferred: "Manual",
 } as const satisfies Record<SwitchReason, string>
 
 export const REPLACED_WORDS = "Server replaced"

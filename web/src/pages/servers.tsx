@@ -15,6 +15,7 @@ import { GroupDot } from "@/components/server"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
+import { PoolUsage } from "@/components/pool-usage"
 import { SourceDetails } from "@/components/source-details"
 import { DeleteButton, RefreshFailure, SkippedMark, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
 import { RatingMark, Toned } from "@/components/status"
@@ -25,25 +26,30 @@ import { Protocol, type GroupView, type Members, type ServerView, type SourceId,
 import { groupState } from "@/lib/troubles"
 
 /** A group's heading, in one line: its dot, its name and its troubles in their words and colours, as a source's heading, then
- * Delete. The table below shows each server's dot and ping. A group has no week, so its failover trouble stands alone. */
-/** A group's heading. Its Delete waits while another write of the group is out (`deleteWaits`). */
-function GroupHeader({ group, name, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
+ * Delete; under it, while any route takes the group, what takes it and its switch. The table below shows each server's dot and
+ * ping. A group has no week, so its failover trouble stands alone. Its Delete waits while another write of the group is out
+ * (`deleteWaits`). */
+function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
   const state = groupState(group, servers)
+  const exit = { kind: "group", group: group.id } as const
   return (
-    <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-center gap-x-2">
-      <GroupDot state={state} />
-      {name}
-      {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3">{t.words}</Toned>)}
-      <span className="ml-auto shrink-0">
-        <DeleteButton name={group.name} disabled={deleteWaits} onDelete={onDelete} />
-      </span>
+    <div className="flex min-w-0 flex-col gap-1">
+      <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <GroupDot state={state} />
+        {name}
+        {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3">{t.words}</Toned>)}
+        <span className="ml-auto shrink-0">
+          <DeleteButton name={group.name} disabled={deleteWaits} onDelete={onDelete} />
+        </span>
+      </div>
+      <PoolUsage exit={exit} view={view} servers={servers} />
     </div>
   )
 }
 
 /** Every server, with filters that only hide. While one a rule can hold is set, the chip line ends in Save as group, which makes a
  * group of those conditions and opens it to be named. Status stays behind, since no rule holds one. */
-function AllServers({ servers, list, view }: { servers: ServerView[]; list: Read<unknown>; view: View }) {
+function AllServers({ servers, list, view, index }: { servers: ServerView[]; list: Read<unknown>; view: View; index: Map<ServerView["id"], ServerView> }) {
   const newGroup = useNewGroup()
   const [name, setName] = useState<Pattern>({ include: "", exclude: "" })
   const named = useNamed(name)
@@ -74,8 +80,17 @@ function AllServers({ servers, list, view }: { servers: ServerView[]; list: Read
       </span>
     )
   }
-  return <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched }} />
+  /* While a route takes All servers, what takes it and its switch head the table, as they stand under a group's heading. */
+  return (
+    <>
+      <PoolUsage exit={ALL} view={view} servers={index} />
+      <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched }} />
+    </>
+  )
 }
+
+/** All servers as an Exit. */
+const ALL = { kind: "all" } as const
 
 /** Which servers a name pattern matches, as the daemon reads it, so the rows it leaves are those a group saved from it holds.
  * The last answer stays while the next is read. `matched` is null while no pattern is set, before the first answer, and while
@@ -173,13 +188,17 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
   const r = useRefresh(here.source)
   const read = list.state === "read"
   const { id } = here.source
+  const exit = { kind: "source", source: id } as const
   const servers = useMemo(() => all.filter((s) => s.source === id), [all, id])
   const { loose, byConfig } = skippedOf(here.source)
   const skipped = [...loose, ...[...byConfig.values()].flat()]
   return (
     <>
     <SourceDetails sub={here.source}
-      heading={(name, openSettings, held) => <SourceHeading source={here.source} servers={read ? here.members : null} refresh={r} name={name} openSettings={openSettings} onDelete={() => setDeleting(true)} deleteWaits={held} />}
+      heading={(name, openSettings, held) => (
+        <SourceHeading source={here.source} servers={read ? here.members : null} refresh={r} name={name} openSettings={openSettings} onDelete={() => setDeleting(true)} deleteWaits={held}
+          usage={<PoolUsage exit={exit} view={view} servers={index} />} />
+      )}
       below={(_, pasteAgain) => (
         <div className="flex flex-col gap-3 border-t pt-4">
           {read && servers.length === 0 ? (
@@ -215,7 +234,7 @@ function GroupTab({ here, all, list, index, view, naming, onNamed }: {
   const [deleting, setDeleting] = useState(false)
   return (
     <>
-      <GroupDetails group={here.group} view={view} servers={list.state === "read" ? list.data : null} naming={naming} onNamed={onNamed} heading={(name, held) => <GroupHeader group={here.group} name={name} servers={index} onDelete={() => setDeleting(true)} deleteWaits={held} />}
+      <GroupDetails group={here.group} view={view} servers={list.state === "read" ? list.data : null} naming={naming} onNamed={onNamed} heading={(name, held) => <GroupHeader group={here.group} name={name} view={view} servers={index} onDelete={() => setDeleting(true)} deleteWaits={held} />}
         below={(shown) => <GroupServers shown={shown} all={all} list={list} view={view} here={here} />} />
       {deleting && <DeleteDialog doomed={{ kind: "group", group: here.group }} view={view} servers={index} list={list} onClose={() => setDeleting(false)} />}
     </>
@@ -258,7 +277,7 @@ export function ServersPage() {
           if (!selected) {
             if (rows.length === 0) return <EmptyState icon={<RssIcon />} title="No sources"><Button onClick={add}><PlusIcon />Add source</Button></EmptyState>
             if (list.state === "read" && all.length === 0) return <EmptyState icon={<ServerIcon />} title="No servers" />
-            return <AllServers servers={all} list={list} view={data} />
+            return <AllServers servers={all} list={list} view={data} index={index} />
           }
           if (selected.kind === "source") return <SourceTab key={selected.id} here={selected} all={all} list={list} index={index} view={data} />
           return <GroupTab key={selected.id} here={selected} all={all} list={list} index={index} view={data} naming={naming} onNamed={() => navigate(pathname, { replace: true, state: null })} />

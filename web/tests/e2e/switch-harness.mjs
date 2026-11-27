@@ -17,31 +17,35 @@ export function owners({ order = ["l-fra", "l-ams", "l-par"] } = {}) {
   daemon.set({ slots: new Map(slots.map((x) => [x.id, x])), groups: new Map([[AURORA, { ...aurora, order, firstChoice: order[0], usedBy: ["eu", "home"] }]]) })
 }
 
-/** The pin at the end of a box's server line: the line's one control, which opens its owner's servers. */
-export const line = (page, slot) => tile(page, slot).locator("[data-slot=switch-pin]")
-/** What a box's server line says beside its pin, named by its title, "Server of All Aurora: Amsterdam". */
-export const says = (page, slot) => tile(page, slot).locator("[data-slot=switch-line]")
+/** A box's server line: the whole last row, one control, which opens its owner's servers. */
+export const line = (page, slot) => tile(page, slot).locator("[data-slot=switch-line]")
+/** What a box's server line says, named by its title, "Server of All Aurora: Amsterdam": the same control. */
+export const says = line
+/** What is left of a manual pick on a box's line, beside its timer: "4h left". */
+export const manualLeft = (page, slot) => line(page, slot).locator("[data-slot=manual-left]")
 /** A box Switching to `server`, from a press of its owner's until its slot lands. */
 export const switching = (page, slot, server) => tile(page, slot).getByRole("status", { name: `Switching to ${server}`, exact: true })
 export const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
 export const row = (page, server) => menu(page).getByRole("option").filter({ hasText: server })
-/** The band atop the open menu, while a pin holds or no server carries the routes: on a pin, its Set to for a length other than
- * the pin's own, and Return to auto. On Auto with a server carrying them there is none. */
+/** The band atop the open menu, while a manual pick holds or no server carries the routes: on a manual pick, its Set to for a
+ * length other than the pick's own, and Back to Auto. On Auto with a server carrying them there is none. */
 export const band = (page) => menu(page).locator("[data-slot=switch-band]")
-/** The row the routes are on, on Auto: marked in place, its press pins it there. */
+/** The row the routes are on, on Auto: marked in place, its press switches to it by hand. */
 export const inUse = (page) => menu(page).locator("[cmdk-item][data-current=true]")
 export const setTo = (page, hold) => band(page).getByRole("button", { name: `Set to ${hold}`, exact: true })
-/** The footer's Pin for, 1h, 4h or 24h, and the one it has chosen. */
-export const pinFor = (page) => menu(page).getByRole("radiogroup", { name: "Pin for", exact: true })
-export const holdOf = (page, hold) => pinFor(page).getByRole("radio", { name: hold, exact: true })
-export const chosenHold = async (page) => (await pinFor(page).locator("[data-state=on]").innerText()).trim()
+/** The footer's Switch for, 1h, 4h or 24h, and the one it has chosen. */
+export const switchFor = (page) => menu(page).getByRole("radiogroup", { name: "Switch for", exact: true })
+export const holdOf = (page, hold) => switchFor(page).getByRole("radio", { name: hold, exact: true })
+export const chosenHold = async (page) => (await switchFor(page).locator("[data-state=on]").innerText()).trim()
+/** The band's Back to Auto, which ends a manual pick. */
+export const backToAuto = (page) => band(page).getByRole("button", { name: "Back to Auto", exact: true })
 /** How long each press of `server` asked to hold it, in seconds. */
 export const pressedFor = (server) => presses(server).map((r) => JSON.parse(r.body).seconds)
 
-/** Picks `server` in the open menu as a reader does: one press of its row pins it, for the length Pin for has chosen. */
+/** Picks `server` in the open menu as a reader does: one press of its row switches to it, for the length Switch for has chosen. */
 export const pick = (page, server) => row(page, server).click()
 
-/** Picks the server `typed` finds by keys: Enter on its row pins it. */
+/** Picks the server `typed` finds by keys: Enter on its row switches to it. */
 export async function pickByKeys(page, typed) {
   await page.keyboard.type(typed)
   await page.keyboard.press("Enter")

@@ -362,11 +362,11 @@ describe("exitServers", () => {
 
 describe("nextSlotName", () => {
   test("takes the lowest number no VPN Client on the board has", () => {
-    assert.equal(nextSlotName([], { foreign: [] }), "Slot 1")
-    assert.equal(nextSlotName([{ name: "Slot 1" }, { name: "EU" }], { foreign: [{ id: "n", name: "Slot 2", enabled: true, trouble: null }] }), "Slot 3")
+    assert.equal(nextSlotName([], { foreign: [] }), "Client 1")
+    assert.equal(nextSlotName([{ name: "Client 1" }, { name: "EU" }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null }] }), "Client 3")
   })
   test("passes a name whatever the case of its letters", () => {
-    assert.equal(nextSlotName([{ name: "SLOT 1" }], { foreign: [{ id: "n", name: "slot 2", enabled: true, trouble: null }] }), "Slot 3")
+    assert.equal(nextSlotName([{ name: "CLIENT 1" }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null }] }), "Client 3")
   })
 })
 

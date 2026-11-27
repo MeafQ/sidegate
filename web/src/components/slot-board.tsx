@@ -5,18 +5,19 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Card } from "@/components/ui/card"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
-import { OpenMenus, SwitchLine } from "@/components/switch-menu"
+import { OpenMenus, PoolPicker, SwitchLine, usageKey } from "@/components/switch-menu"
 import { NAME_REQUIRED, RenameButtons, useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UnifiCard } from "@/components/app-shell"
 import { ServerName } from "@/components/server"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, Tip, type Line } from "@/components/card"
+import { ActionCard, type Line } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -26,7 +27,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, ownerOf, poolOnline, routesOf, ruleRoute, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, clientLine, drawnServer, exitWords, heldPick, isNameTaken, listName, nextSlotName, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Owner, type OwnerUsage, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -148,7 +149,7 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   /* Every wait on the line, a pick or a move or a check, comes before the missing handshake, so the grace starts as the last one ends. */
   const connecting = useConnectingGrace(slot.createdAt, slotLine(slot, facts).kind === "notConnected")
   const state = slotLine(slot, { ...facts, connecting })
-  /* A failed route says its reason in the badge, and a pool's line keeps its pin, which can bring a server back. */
+  /* A failed route says its reason in the badge, and a pool's line still opens its servers, so a pick can bring one back. */
   if (state.kind === "failed" || state.kind === "ownerOffline") {
     const words = state.kind === "failed" ? state.reason : "Offline"
     const owner = ownerOf(slot.exit, view)
@@ -311,14 +312,29 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   )
 }
 
-/** What a rule's traffic does now, after its Exit in the hover card: its server's ping, or what stands in its way. */
-function RuleNow({ route, servers }: { route: Route; servers: Map<ServerView["id"], ServerView> }) {
+/** What a route of a split route does now, beside its Exit in the tile's routes: the server it is on, its ping and, while a manual
+ * pick of its pool holds, what is left of it; or what stands in its way. */
+function RouteNow({ route, owner, view, servers, now, waits }: { route: Route; owner: Owner | null; view: View; servers: Map<ServerView["id"], ServerView>; now: number; waits: boolean }) {
+  if (waits || route.pending) return <Quiet>Switching…</Quiet>
   const on = drawnServer(route)
+  const server = on === null ? undefined : servers.get(on)
+  const pick = owner && heldPick(owner.view.preferred, now)
   switch (route.status) {
     case "failed": return <Toned tone="bad">Offline</Toned>
-    case "checking": return <Quiet>Checking</Quiet>
-    case "serving": return <Quiet className="tabular-nums">{ms((on && servers.get(on)?.health.pingP50Ms) ?? null)}</Quiet>
-    case "direct": case "block": return null
+    case "checking": return <Quiet>Checking…</Quiet>
+    case "direct": return <Quiet>Direct to WAN</Quiet>
+    case "block": return <Quiet>Traffic dropped</Quiet>
+    case "serving": return (
+      <>
+        {server && owner && <span className="flex min-w-0"><ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} /></span>}
+        <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
+        {pick && (
+          <span data-slot="manual-left" className="text-foreground flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums" title={`Manual · ends in ${timeLeft(pick.endsAt, now).shown}`}>
+            <TimerIcon aria-hidden className="size-3.5 shrink-0" />{timeLeft(pick.endsAt, now).shown} left
+          </span>
+        )}
+      </>
+    )
   }
 }
 
@@ -333,15 +349,84 @@ function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Ro
   return <Quiet className="min-w-0 truncate">{exitWords(route.exit, view.groups, view.sources, servers)}</Quiet>
 }
 
+/** One route of a split-routed slot as its tile's routes name it: a rule by its list, Everything else, each with its Exit, its usage
+ * (the one a press of its pool moves, named as the pool's menu names it) and the pool it can switch, when its Exit is a pool with servers. */
+type SplitRow = { key: string; name: string; route: Route; usage: OwnerUsage; owner: Owner | null }
+
+function splitRows(slot: SlotView, view: View): SplitRow[] {
+  const [def, ...rules] = routesOf(slot, view.splitRoutes)
+  const pool = (route: Route) => { const owner = ownerOf(route.exit, view); return owner && owner.view.resolved.length > 0 ? owner : null }
+  return [
+    ...slot.rules.map((rule, i) => ({ key: usageKey({ slot, rule }), name: listName(rule.list, view.ruleLists), route: rules[i], usage: { slot, rule }, owner: pool(rules[i]) })),
+    { key: usageKey({ slot }), name: "Everything else", route: def, usage: { slot }, owner: pool(def) },
+  ]
+}
+
+/** The tile's split routes, in the popover its last line opens: the split route's name, then every rule and Everything else, each
+ * with its Exit and what it does now. A route on a pool with servers is a press that opens that pool's servers in the popover's
+ * place; any other is read-only. The way to the split route's page ends it. */
+function SplitRoutes({ slot, rows, name, view, servers, now, onDrill, onClose }: {
+  slot: SlotView; rows: readonly SplitRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; now: number; onDrill: (key: string) => void; onClose: () => void
+}) {
+  const controls = useControls()
+  const splitId = slot.exit.kind === "split" ? slot.exit.split : null
+  return (
+    <>
+      <div className="flex h-9 min-w-0 shrink-0 items-center border-b px-3"><span className="text-muted-foreground truncate font-medium">{name}</span></div>
+      <div data-slot="split-routes" role="list" aria-label={`Routes of ${slot.name}`} className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col overflow-y-auto overscroll-contain p-1">
+        {rows.map((row) => {
+          const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.splitRoutes)
+          const waits = row.owner !== null && controls.shown(actions.switchTo(row.owner.exit)).phase === "out"
+          const body = (
+            <>
+              <span className="min-w-32 flex-1 truncate">{row.name}<Quiet> → </Quiet>{exit}</span>
+              <span className="ml-auto flex max-w-full min-w-0 items-center gap-1.5"><RouteNow route={row.route} owner={row.owner} view={view} servers={servers} now={now} waits={waits} /></span>
+            </>
+          )
+          const rowClass = "flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-1.5 text-left"
+          if (!row.owner) return <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} className={rowClass}>{body}</div>
+          return (
+            <div key={row.key} role="listitem" className="flex">
+              <button type="button" data-slot="split-route-row" data-route={row.key} aria-label={`${row.name} → ${exit}: switch server`} aria-disabled={waits || undefined}
+                className={cn(rowClass, "hover:bg-muted focus-visible:ring-ring/50 pr-1 outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent")}
+                onKeyDown={heldEnter} onClick={() => { if (!waits) onDrill(row.key) }}>
+                {body}
+                <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      {splitId && (
+        <div className="flex border-t p-1">
+          <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground w-full justify-between font-normal">
+            <Link to={splitRouteAt(splitId)} state={{ inApp: true }} onClick={onClose}>Edit split route<ChevronRightIcon aria-hidden /></Link>
+          </Button>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** Row 3 on a split-routed tile: VPN Client troubles first; otherwise where Everything else goes, and at the end how many rules,
- * how many are offline, or Switching or Checking, with the rules in its hover card and the way to the split route's page. */
+ * how many are offline, or Switching or Checking. It is one control, as a pool's line is, that opens the split route's routes on the
+ * board; a route on a pool opens that pool's servers in the same popover, with the way back to the routes at its top, and a press
+ * there switches and closes it. */
 function SplitState({ slot, view, servers, list, out, rename }: {
   slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void
 }) {
+  const now = useNow()
   const splitId = slot.exit.kind === "split" ? slot.exit.split : null
   const client = clientLine(slot, view.unifiTrouble)
   const quiet = client === null && unestablished(slot)
   const connecting = useConnectingGrace(slot.createdAt, quiet)
+  const [open, setOpen] = useState(false)
+  /* The route whose pool's servers stand in the popover's place, and the one whose row takes the keys back when the reader returns. */
+  const [drill, setDrill] = useState<string | null>(null)
+  const back = useRef<string | null>(null)
+  /* Whether the routes give their place to a pool's servers, read as they go: the popover stays open then. */
+  const drilling = useRef(false)
+  const content = useRef<HTMLDivElement>(null)
   if (out === "exit") return <Pending words="Switching…" />
   if (client !== null || quiet || connecting || splitId === null) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.splitRoutes) }
@@ -350,42 +435,46 @@ function SplitState({ slot, view, servers, list, out, rename }: {
   const routes = routesOf(slot, view.splitRoutes)
   const defRoute = routes[0]
   const note = splitNote(routes)
-  const offline = routes.slice(1).filter((r) => r.status === "failed").length
   const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
-  const lines = () => [
-    ...(offline > 0 ? [{ words: `${offline} of ${counted(slot.rules.length, "rule")} offline`, drawn: <Toned tone="bad">{offline} of {counted(slot.rules.length, "rule")} offline</Toned> }] : []),
-    /* Every rule, in a list that scrolls past its height, so none is left out of the card however many there are. */
-    ...(slot.rules.length > 0 ? [{
-      words: slot.rules.map((rule) => `${listName(rule.list, view.ruleLists)} → ${exitWords(rule.exit, view.groups, view.sources, servers)}`).join(". "),
-      drawn: (
-        <span data-slot="split-rules" className="-mr-2 flex max-h-60 flex-col gap-1 overflow-y-auto overscroll-contain pr-2">
-          {slot.rules.map((rule) => (
-            <span key={rule.id} className="flex items-baseline gap-3">
-              <span className="min-w-0 flex-1">{listName(rule.list, view.ruleLists)}<Quiet> → </Quiet>{exitWords(rule.exit, view.groups, view.sources, servers)}</span>
-              <RuleNow route={ruleRoute(slot, rule)} servers={servers} />
-            </span>
-          ))}
-        </span>
-      ),
-    }] : []),
-    {
-      words: `Everything else → ${defExitWords}`,
-      drawn: <span className="flex items-baseline gap-3"><span className="min-w-0 flex-1"><Quiet>Everything else → </Quiet>{defExitWords}</span><RuleNow route={defRoute} servers={servers} /></span>,
-    },
-  ]
+  const name = view.splitRoutes.find((r) => r.id === splitId)?.name ?? "Split route"
+  const rows = splitRows(slot, view)
+  const drilled = rows.find((row) => row.key === drill && row.owner !== null)
   const words = splitNoteWords(note)
+  const toggle = (on: boolean) => { setOpen(on); if (!on) setDrill(null) }
+  const returnTo = () => { back.current = drill; setDrill(null) }
+  const drillTo = (key: string) => { drilling.current = true; setDrill(key) }
   return (
-    <Tip lines={lines}>
-      <Link to={splitRouteAt(splitId)} state={{ inApp: true }} data-slot="split-state"
-        aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Default offline" : defExitWords}, ${words}`}
-        className="hover:bg-muted/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
-        <span className="flex min-w-0 flex-1">
-          <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
-        </span>
-        {note.kind === "offline" ? <Toned tone="bad" className="shrink-0">{words}</Toned> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
-        <ChevronRightIcon className="text-muted-foreground -ml-1 size-3.5 shrink-0" aria-hidden />
-      </Link>
-    </Tip>
+    <Popover open={open} onOpenChange={toggle}>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" data-slot="split-state"
+          aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Default offline" : defExitWords}, ${words}`}
+          className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/50">
+          <span className="flex min-w-0 flex-1">
+            <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
+          </span>
+          {note.kind === "offline" ? <Toned tone="bad" className="shrink-0">{words}</Toned> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
+          <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      {drilled?.owner ? (
+        <PoolPicker usage={drilled.usage} owner={drilled.owner} view={view} servers={servers} back={{ label: name, onBack: returnTo }} onPicked={() => toggle(false)} />
+      ) : (
+        <PopoverContent ref={content} align="start" collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(28rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+          onOpenAutoFocus={(e) => {
+            drilling.current = false
+            const from = back.current
+            back.current = null
+            if (from === null) return
+            /* Back from a pool's servers: the keys go to its row, once the servers' popover has given them up. */
+            e.preventDefault()
+            setTimeout(() => content.current?.querySelector<HTMLElement>(`[data-route="${CSS.escape(from)}"]`)?.focus())
+          }}
+          /* Into a pool's servers, the popover stays open: the keys go to its search, not back to the tile. */
+          onCloseAutoFocus={(e) => { if (drilling.current) e.preventDefault() }}>
+          <SplitRoutes slot={slot} rows={rows} name={name} view={view} servers={servers} now={now} onDrill={drillTo} onClose={() => toggle(false)} />
+        </PopoverContent>
+      )}
+    </Popover>
   )
 }
 
@@ -597,13 +686,13 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
     if (e.key === "Escape" && !creating) cancel()
   }
   return (
-    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label="New slot" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
+    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label="New client" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <div className="flex h-6 items-center gap-2">
         <RatingMark rating="none" />
-        <Input autoFocus aria-label="New slot name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
+        <Input autoFocus aria-label="New client name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
       </div>
       {error !== null && <FieldError id={errorId}>{error}</FieldError>}
-      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new slot" className="w-full" />
+      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new client" className="w-full" />
       <div className="flex min-h-6 items-center justify-end gap-1.5">
         <Button type="button" size="sm" variant="outline" disabled={creating} onClick={cancel}>Cancel</Button>
         <Button type="button" size="sm" disabled={creating || taken || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
@@ -614,7 +703,7 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
   )
 }
 
-/** The board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the pin end uncut: three at 1280px,
+/** The board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the chevron end uncut: three at 1280px,
  * one on a phone. */
 const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
 

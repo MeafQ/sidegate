@@ -634,7 +634,7 @@ try {
       await board()
       const box = await add.boundingBox()
       await add.click()
-      const draft = page.getByRole("group", { name: "New slot" })
+      const draft = page.getByRole("group", { name: "New client" })
       await draft.waitFor()
       await save("add-card")
       assert.deepEqual(await draft.boundingBox(), box, `${at}: the new slot's card has the box's own place`)
