@@ -306,7 +306,8 @@ export function NewGroupDetails({ view, servers, heading, below }: {
           <AlertDialogHeader className="place-items-start text-left">
             <AlertDialogTitle>Discard {draft.name}?</AlertDialogTitle>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          {/* Cancel, the safe way, first on a phone as on a wide screen. */}
+          <AlertDialogFooter className="flex-col sm:flex-row">
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <Button variant="destructive" onClick={leave}>Discard</Button>
           </AlertDialogFooter>

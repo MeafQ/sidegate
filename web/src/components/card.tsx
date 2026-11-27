@@ -221,7 +221,7 @@ function CardContent({ scope, lines, side = "bottom", level = false, className, 
   return (
     <P.Portal {...scope}>
       <P.Content {...scope} side={beside ? side : "bottom"} align={beside && side === "bottom" ? "center" : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
-        className={cn("bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
+        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
         {lines.map((line, i) => line.name !== undefined
@@ -238,11 +238,12 @@ const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "funct
 
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
 
-/** How a fact says at rest that it opens a card: words under a dotted rule, which goes to the ink under the pointer, and a mark,
- * as Stability's bars, on a faint ground under the pointer. */
+/** How a fact says at rest that it opens a card: words under a dotted rule, kept clear of the box's edges so nothing cuts it, which
+ * goes to the ink under the pointer; and a mark, as Stability's bars, in a faint bordered pill that darkens under the pointer, its
+ * tap area 40px square on a phone. The pill stands out past its own inset, so the mark ends where the column's words do. */
 const FACT_CUE = {
-  words: "underline decoration-muted-foreground/45 decoration-dotted underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground",
-  mark: "-mr-1 rounded-sm px-1 transition-colors hover:bg-muted/60",
+  words: "py-0.5 underline decoration-muted-foreground/65 decoration-dotted underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground",
+  mark: "-mr-[7px] rounded-md border border-border/60 bg-muted/35 px-1.5 py-0.5 transition-colors hover:bg-muted/80 max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-end",
 } as const
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard

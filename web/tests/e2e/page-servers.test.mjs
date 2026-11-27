@@ -911,3 +911,116 @@ describe("the Servers table at rest", () => {
     }
   })
 })
+
+describe("the Servers table's rest cues, tap areas and keys", () => {
+  /** The contrast of an element's text against the grounds drawn under it, every ancestor's composited on a canvas. */
+  const contrastOf = (locator) => locator.evaluate((el) => {
+    const g = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })
+    const paint = (color) => { g.fillStyle = color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+    paint("#fff")
+    const grounds = []
+    for (let at = el; at; at = at.parentElement) grounds.unshift(getComputedStyle(at).backgroundColor)
+    let ground
+    for (const color of grounds) ground = paint(color)
+    const ink = paint(getComputedStyle(el).color)
+    const lum = (rgb) => { const [r, gr, b] = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * gr + 0.0722 * b }
+    const [hi, lo] = [lum(ink), lum(ground)].toSorted((a, b) => b - a)
+    return (hi + 0.05) / (lo + 0.05)
+  })
+  const size = (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
+
+  for (const [theme, least] of [["light", 5.5], ["dark", 7]]) {
+    test(`17. ${theme}: Offline beside a name reads at ${least}:1 or more on its tinted row`, async () => {
+      daemon.set({ catalogue: auroraWithDown("l-fra") })
+      const { page, close } = await open("servers", { theme })
+      try {
+        const tag = rowOf(page, "Frankfurt").locator("[data-slot=offline-tag]")
+        await tag.waitFor()
+        const ratio = await contrastOf(tag)
+        assert.ok(ratio >= least, `Offline at ${ratio.toFixed(2)}:1`)
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("17. a server's name is underlined at rest inside its own box, goes to the ink under the pointer on its row, and to the primary colour on itself", async () => {
+    const { page, close } = await open("servers", { theme: "light" })
+    try {
+      const name = rowOf(page, "Paris").locator("[data-slot=server-name]")
+      await name.waitFor()
+      const drawn = () => name.evaluate((el) => {
+        const s = getComputedStyle(el)
+        return { line: s.textDecorationLine, decoration: s.textDecorationColor, color: s.color }
+      })
+      const rest = await drawn()
+      assert.equal(rest.line, "underline", "an underline at rest")
+      assert.equal(await name.evaluate((el) => {
+        const words = el.firstElementChild
+        return getComputedStyle(words).overflow === "hidden" && parseFloat(getComputedStyle(words).paddingBottom) >= 2 && parseFloat(getComputedStyle(el).textUnderlineOffset) <= 2
+      }), true, "the words cut inside a box that keeps 2px under them, the rule 2px under the line, so nothing cuts the rule")
+      await rowOf(page, "Paris").locator("td").last().hover()
+      await until(async () => (await drawn()).decoration !== rest.decoration, "the row's hover inks the rule")
+      await page.waitForTimeout(300)
+      const onRow = await drawn()
+      await name.hover()
+      await until(async () => (await drawn()).color !== onRow.color, "the name's own hover takes another colour")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters, Stability's marks and header are 40px tall to tap; from 640 px the headers are 28px buttons inside their cells, as Test is", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-fra") })
+    for (const width of [360, 1280]) {
+      const { page, close } = await open("servers", { width })
+      try {
+        await rowOf(page, "Paris").waitFor()
+        for (const column of ["Status", "Country"]) {
+          const header = page.locator("thead").getByRole("button", { name: `Filter servers by ${column}`, exact: true })
+          const cell = page.locator("thead th").filter({ has: page.getByLabel(`Filter servers by ${column}`, { exact: true }) })
+          assert.equal(await header.isVisible(), width >= 640, `${width} px: ${column}'s header ${width >= 640 ? "is" : "is not"} a button`)
+          assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
+          if (width >= 640) {
+            assert.deepEqual(await size(header), [28, 28], `${column}'s header button`)
+            assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
+          }
+        }
+        const mark = rowOf(page, "Paris").locator("td[data-col=stability] button")
+        const [w, h] = await size(mark)
+        if (width < 640) {
+          assert.ok(w >= 40 && h >= 40, `360 px: Stability's mark is ${w}×${h}`)
+          assert.ok((await size(page.locator("thead").getByRole("button", { name: "Stability", exact: true })))[1] >= 40, "360 px: Stability's header is 40px tall")
+        } else {
+          assert.deepEqual(await size(rowOf(page, "Paris").getByRole("button", { name: "Test", exact: true })), [28, 28], "Test is a 28px icon button")
+          assert.equal(await mark.evaluate((el) => getComputedStyle(el).borderTopStyle), "solid", "Stability's mark is a bordered pill at rest")
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. an empty table's Clear gives the keys to what brings its rows back, Search or Filter, never to the page", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-fra") })
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Paris").waitFor()
+      const clear = (label) => page.locator("[data-slot=table-line]").getByRole("button", { name: label, exact: true })
+      const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent.trim())
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.keyboard.type("zzzz")
+      await clear("Clear search").click()
+      await rowOf(page, "Paris").waitFor()
+      assert.equal(await focused(), "Search", "Clear search gives the keys to Search")
+      const dialog = await openFilter(page, "Status")
+      await dialog.getByRole("option", { name: /Unchecked/ }).click()
+      await page.keyboard.press("Escape")
+      await clear("Clear filters").click()
+      await rowOf(page, "Paris").waitFor()
+      assert.equal(await focused(), "Filter", "Clear filters gives the keys to Filter")
+    } finally {
+      await close()
+    }
+  })
+})

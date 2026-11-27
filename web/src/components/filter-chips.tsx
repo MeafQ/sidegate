@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { useState, type ReactNode, type Ref } from "react"
 import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
@@ -173,18 +173,21 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   )
 }
 
-/** A column's header that opens its filters: its label, or over a narrow column `icon` alone, with the label as its title. */
+/** A column's header that opens its filters: its label, or over a narrow column `icon` alone, with the label as its title. On a phone
+ * a narrow column's header is its icon and opens nothing: the chip line's Filter, a full-size button over the table, opens it. */
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
   const Mark = Icon ?? (on ? ListFilterIcon : ChevronDownIcon)
   const button = (
-    <Button variant="ghost" size={Icon ? "icon-xs" : "sm"} className={cn(!Icon && "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" size={Icon ? "icon" : "sm"} className={cn(Icon ? "max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && label}<Mark className={cn(!on && "text-muted-foreground")} />
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */
-  return fields.length === 0 ? button : <EditorPopover fields={fields}>{button}</EditorPopover>
+  const control = fields.length === 0 ? button : <EditorPopover fields={fields}>{button}</EditorPopover>
+  if (!Icon) return control
+  return <>{control}<span aria-hidden data-slot="header-mark" className="flex size-7 items-center justify-center sm:hidden"><Icon className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} /></span></>
 }
 
 const oneDrawing = (field: Extract<FilterField, { kind: "one" }>): Drawing => {
@@ -222,17 +225,18 @@ function cleared({ field, side }: Chip) {
 /** The tab's filters behind one Filter button at the line's start, then those that are set as chips, each removable and opening its
  * editor. A chip stays while its editor is open, so emptying one doesn't drop it mid-edit. The chips wrap: where they don't fit
  * beside Filter they take a row of their own, and a chip wider than the screen is cut before its ×, so every × is in reach. A tab
- * whose filters are its saved rule puts what saves it at the line's end, as `end`. */
-export function FilterLine({ fields, end }: { fields: FilterField[]; end?: ReactNode }) {
+ * whose filters are its saved rule puts what saves it at the line's end, as `end`. `filterRef` is Filter's button, which takes the
+ * keys when what held them goes. */
+export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement> }) {
   const [editing, setEditing] = useState<string | null>(null)
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. */}
       <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2">
-        {fields.length === 0 ? <Button variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
+        {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
           <EditorPopover fields={fields}>
-            <Button variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
+            <Button ref={filterRef} variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
           </EditorPopover>
         )}
         <div role="group" aria-label="Filters" className="flex max-w-full min-w-0 flex-wrap items-center gap-2">

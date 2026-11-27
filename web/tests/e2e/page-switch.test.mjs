@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { slotView } from "./fake-daemon.mjs"
 import {
-  servePage, addSlot, BASE, board, creates, daemon, ENGINES, fading, freeze, highlightOf, nav, newSlot, open, opened, thaw,
+  servePage, addSlot, BASE, board, creates, daemon, ENGINES, fading, freeze, highlightOf, nav, newSlot, open, opened, requests, thaw,
   tile, toast, until,
 } from "./page-harness.mjs"
 import {
@@ -1014,6 +1014,31 @@ describe("switching a group or a source to one of its servers", () => {
       await line(page, "EU").click()
       assert.equal(await busy(row(page, "Paris")), false, "another pick is one row away")
       assert.equal(await row(page, "Paris").getByRole("img", { name: /Failed|Not run/ }).count(), 0, "a refusal is no Test's answer")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Switch for in a slot's Exit menu", () => {
+  test("17. Switch for is a radio group: the arrows choose the hold they reach, so leaving it for the search and Enter switches for that hold", async () => {
+    owners()
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).click()
+      const holds = opened(page).getByRole("radiogroup", { name: "Switch for", exact: true })
+      await holds.waitFor()
+      const checked = () => holds.locator("[aria-checked=true]").innerText()
+      await page.keyboard.type("Direct")
+      await holds.getByRole("radio", { name: "Always", exact: true }).focus()
+      await page.keyboard.press("ArrowRight")
+      await until(async () => (await checked()) === "1h", "ArrowRight chooses 1h")
+      await page.keyboard.press("ArrowRight")
+      await until(async () => (await checked()) === "4h", "ArrowRight again chooses 4h")
+      await opened(page).locator("[cmdk-input]").focus()
+      await page.keyboard.press("Enter")
+      await until(() => requests("PUT", "api/slots/eu").length === 1, "Enter switches")
+      assert.deepEqual(JSON.parse(requests("PUT", "api/slots/eu")[0].body), { kind: "setExit", exit: { kind: "direct" }, duration: { seconds: 14_400 } }, "for 4 hours, not for good")
     } finally {
       await close()
     }

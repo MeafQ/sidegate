@@ -141,6 +141,14 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     setServerOpen({ server, from: from.closest("tr")?.querySelector<HTMLElement>("[data-slot=server-name]") ?? from })
   }, [])
   const [showOthers, setShowOthers] = useState(false)
+  /* An empty table's Clear goes with what it cleared, so the keys go to the control that brings it back: Search, or Filter. */
+  const searchControl = useRef<HTMLElement>(null)
+  const filterButton = useRef<HTMLButtonElement>(null)
+  const [refocus, setRefocus] = useState<{ to: "search" | "filter" } | null>(null)
+  useLayoutEffect(() => {
+    if (refocus === null) return
+    ;(refocus.to === "filter" ? filterButton : searchControl).current?.focus({ preventScroll: true })
+  }, [refocus])
   const { sources } = view
   /* The ticks as one value, so a draw that moves none leaves what is built from them as it is. */
   const tickedKey = box ? pool.filter(box.isTicked).map((s) => s.id).join("\n") : null
@@ -186,10 +194,11 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
    * chips stay; filters that hide everything the search finds are; and where each alone empties the table, both are. */
   const emptiedBy = (): { label: string; clear: () => void } | undefined => {
     const searched = search !== ""
-    if (!anySet(hiding)) return searched ? { label: "Clear search", clear: () => setSearch("") } : undefined
-    const unfilter = () => clearFields(hiding)
+    const unsearch = () => { setSearch(""); setRefocus({ to: "search" }) }
+    if (!anySet(hiding)) return searched ? { label: "Clear search", clear: unsearch } : undefined
+    const unfilter = () => { clearFields(hiding); setRefocus({ to: "filter" }) }
     if (!searched) return { label: "Clear filters", clear: unfilter }
-    if (ordered.some(filterPasses)) return { label: "Clear search", clear: () => setSearch("") }
+    if (ordered.some(filterPasses)) return { label: "Clear search", clear: unsearch }
     if (found.length > 0) return { label: "Clear filters", clear: unfilter }
     return { label: "Clear search & filters", clear: () => { setSearch(""); unfilter() } }
   }
@@ -227,10 +236,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   return (
     <>
       <Toolbar>
-        {compactSearch && !searching && search === "" ? <Button variant="outline" size="icon" aria-label="Search" title="Search" onClick={() => setSearching(true)}><SearchIcon /></Button> : (
+        {compactSearch && !searching && search === "" ? <Button ref={(el) => { searchControl.current = el }} variant="outline" size="icon" aria-label="Search" title="Search" onClick={() => setSearching(true)}><SearchIcon /></Button> : (
           <InputGroup className={cn(compactSearch ? "w-40" : "w-56", "max-sm:w-32")}>
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput placeholder="Search" autoFocus={compactSearch} value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => setSearching(false)}
+            <InputGroupInput ref={(el) => { searchControl.current = el }} placeholder="Search" autoFocus={compactSearch} value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => setSearching(false)}
               onKeyDown={(e) => { if (e.key === "Escape" && compactSearch) { setSearch(""); e.currentTarget.blur() } }} />
             {search !== "" && (
               <InputGroupAddon align="inline-end">
@@ -240,13 +249,13 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           </InputGroup>
         )}
         {unheaded.length > 0 && <SkippedMark entries={unheaded} withConfig fix={skipped?.fix} />}
-        {filters && <FilterLine fields={lineFields} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
+        {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
-          <Button type="button" variant="ghost" size="sm" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground h-7 w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
+          <Button type="button" variant="ghost" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
             {showOthers ? "Hide" : "Show"} {others} other {others === 1 ? "server" : "servers"}
           </Button>
         )}>

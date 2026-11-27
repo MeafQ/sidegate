@@ -713,7 +713,8 @@ describe("the reference feed", () => {
           assert.ok(box.x >= 0 && box.x + box.width <= width, `${tab} at ${width} px: the popover fits the screen`)
           await page.keyboard.press("Escape")
           await dialog.waitFor({ state: "detached" })
-          assert.ok(await page.locator("thead").getByRole("button", { name: "Filter servers by Country", exact: true }).isVisible(), `${tab} at ${width} px: Country's header still opens its filter`)
+          /* On a phone a compact header is its icon alone, and Filter, over the table, opens its filter. */
+          assert.equal(await page.locator("thead").getByRole("button", { name: "Filter servers by Country", exact: true }).isVisible(), width >= 640, `${tab} at ${width} px: Country's header ${width >= 640 ? "still opens" : "leaves to Filter"} its filter`)
           assert.equal(await page.getByRole("button", { name: /^Filter servers by / }).evaluateAll((bs) => bs.filter((b) => !b.closest("thead")).length), 0, `${tab} at ${width} px: no column's filter is offered outside its header`)
         } finally {
           await close()

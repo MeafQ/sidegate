@@ -16,7 +16,7 @@ import { LAST_KNOWN, Quiet, Toned } from "@/components/status"
 import { actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { drawnServer, heldPick, listed, ownerUsages, pinHold, poolOnline, slotNames, switchBand, switchRow, usageName, usageRoute, type Owner, type OwnerUsage, type SwitchBand } from "@/lib/slots"
-import { holdWords, wearsOff } from "@/lib/format"
+import { holdWords, ms, wearsOff } from "@/lib/format"
 import { pingPair, testWords } from "@/lib/health"
 import { useControls } from "@/lib/use-write"
 import type { Phase } from "@/lib/write"
@@ -77,9 +77,6 @@ const pinFor = (server: string, seconds: HoldSeconds) => `Pin ${server} for ${ho
 
 /** How long the menu's next pin holds as it opens with no pin: the longest. */
 const DEFAULT_HOLD: HoldSeconds = 86400
-
-/** A pin's tap area on a phone, past its own edges. */
-const PIN_TARGET = "relative after:absolute max-sm:after:-inset-y-1.5 max-sm:after:-inset-x-1"
 
 /** The pin, outlined and muted on Auto, filled in the text's colour while a pin holds; a spinner in its place while the line moves
  * or the pin's Unpin is out. */
@@ -171,8 +168,8 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
       <span className={cn("flex shrink-0", pick ? "text-foreground" : "text-muted-foreground")}><PinMark pinned={pick !== null} spins={spins} /></span>
     </Button>
   ) : (
-    <Button id={lineId} type="button" size="icon-xs" variant="ghost" data-slot="switch-pin" aria-label={pinLabel} title={pinTitle} {...states} onKeyDown={keys}
-      className={cn("size-6 shrink-0", PIN_TARGET, pick ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
+    <Button id={lineId} type="button" size="icon" variant="ghost" data-slot="switch-pin" aria-label={pinLabel} title={pinTitle} {...states} onKeyDown={keys}
+      className={cn("shrink-0 max-sm:size-10", pick ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
       <PinMark pinned={pick !== null} spins={spins} />
     </Button>
   )
@@ -213,10 +210,11 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
  * one held on Return to auto would land on whatever takes the focus after it. */
 const noRepeat = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
-/** The pinned server's tag in the list, beside its numbers, so the pin reads in the list as well as in the band. */
+/** The pinned server's tag in the list, on a line of its own under its name and source, so the pin reads in the list as well as in
+ * the band and never takes width from the name. */
 function PinnedTag() {
   return (
-    <span data-slot="pinned-tag" className="bg-muted text-foreground inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5 text-[0.625rem] font-medium">
+    <span data-slot="pinned-tag" className="bg-muted text-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-sm px-1.5 text-[0.625rem] font-medium">
       <PinIcon aria-hidden className="size-3 fill-current" />Pinned
     </span>
   )
@@ -225,7 +223,8 @@ function PinnedTag() {
 /** The band atop the menu, above its search and outside its list, so it never moves and is in sight whatever the list scrolls to or
  * the search holds: what the owner is on, Auto or a pin. On Auto, Pin pins the server the routes are on where it is, for the length
  * Pin for has chosen. On a pin, Return to auto ends it, and once Pin for has a length other than the pin's own, Set to gives the pin
- * that length. `root` takes the keys back from a Return to auto pressed by touch, so no keyboard rises over the list. */
+ * that length. A Return to auto pressed by touch gives the keys to Auto's Pin, a button, so no keyboard rises over the list; `root`
+ * holds them where the band has no Pin. */
 function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin, onClear, onClearPress }: {
   band: SwitchBand; hold: HoldSeconds; reset: boolean; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; now: number; clearing: boolean
   root: RefObject<HTMLDivElement | null>; onPin: (server: LineageId) => void; onClear: (pick: Preferred) => void; onClearPress: (by: string) => void
@@ -235,7 +234,12 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
   const dot = <Quiet aria-hidden className="shrink-0">·</Quiet>
   const ping = (id: LineageId) => {
     const server = servers.get(id)
-    return server && <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{pingPair(server.health)}</Quiet>
+    /* On a phone the typical ping alone, so the server's name keeps its width. */
+    return server && (
+      <Quiet className="shrink-0 whitespace-nowrap tabular-nums" title={pingPair(server.health)}>
+        <span className="max-sm:hidden">{pingPair(server.health)}</span><span className="sm:hidden">{ms(server.health.pingP50Ms)}</span>
+      </Quiet>
+    )
   }
   const body = (() => {
     switch (band.kind) {
@@ -290,7 +294,8 @@ function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: 
         <Quiet className="shrink-0">Pin for</Quiet>
         <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Pin for" value={String(hold)} className="grid shrink-0 auto-cols-fr grid-flow-col"
           onValueChange={(value) => { const seconds = HOLD_SECONDS.find((s) => String(s) === value); if (seconds) onHold(seconds) }}>
-          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, "px-3 tabular-nums")}>{holdWords(h)}</ToggleGroupItem>)}
+          {/* The arrows choose the length they reach, as a radio group's do. */}
+          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, "px-3 tabular-nums")} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
         </ToggleGroup>
       </div>
       {all && (
@@ -328,7 +333,7 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
     if (open) { setChosen(null); setMoved(false) }
   }
   const bandRoot = useRef<HTMLDivElement>(null)
-  /* How the last Return to auto was pressed: by touch the keys go to the band as it ends, so no keyboard rises over the list. */
+  /* How the last Return to auto was pressed: by touch the keys go to the band's Pin as it ends, so no keyboard rises over the list. */
   const clearedBy = useRef("keys")
   const cards = useOptionCards()
   const usages = ownerUsages(owner.exit, slots, splitRoutes).map((usage) => ({ usage, route: usageRoute(usage, splitRoutes) }))
@@ -352,7 +357,8 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
   const pinned = band.kind === "pinned"
   useLayoutEffect(() => {
     if (pinned || !open || document.activeElement !== document.body) return
-    const to = clearedBy.current === "touch" || clearedBy.current === "pen" ? bandRoot.current : searchOf(bandRoot.current)
+    const touched = clearedBy.current === "touch" || clearedBy.current === "pen"
+    const to = touched ? bandRoot.current?.querySelector<HTMLElement>("[data-slot=switch-band-pin]") ?? bandRoot.current : searchOf(bandRoot.current)
     to?.focus({ preventScroll: true })
   }, [pinned, open])
   return (
@@ -370,11 +376,12 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
           const row = switchRow(s.id, { inUse: drawn, pick, clearing })
           const failure = result?.lineage === s.id ? testWords(result) : null
           const answer = failure && result && <span className="flex justify-end"><TestAnswer result={result} carded={false} /></span>
+          const pinnedHere = pick?.server === s.id
           const mark = inUse.has(s.id) ? <CarryingMark label={`In use: ${on(s.id)}`} /> : <span aria-hidden className="size-1.5 shrink-0" />
           return (
-            <ServerOption key={s.id} server={s} source={sourceName(s)} mark={mark} under={failure && <Quiet>{failure.reason}</Quiet>} disabled={row !== "open"} data-pinned={pick?.server === s.id || undefined}
+            <ServerOption key={s.id} server={s} source={sourceName(s)} mark={mark} disabled={row !== "open"} data-pinned={pinnedHere || undefined}
+              under={(pinnedHere || failure) && <>{pinnedHere && <PinnedTag />}{failure && <Quiet>{failure.reason}</Quiet>}</>}
               className={cn(row === "kept" && KEPT)} onSelect={() => pinIt(s.id)}>
-              {pick?.server === s.id && <PinnedTag />}
               {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
               <ServerStats server={s} now={now} hover={cards.held(`server:${s.id}`)} answer={answer} />
             </ServerOption>

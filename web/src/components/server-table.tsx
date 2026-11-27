@@ -226,7 +226,7 @@ function NameWeekCard({ server, opening, open, draw }: { server: ServerView; ope
 /** What says a server is offline beside its name, in words and an icon of its own, so it reads without the dot's colour. */
 function OfflineTag() {
   return (
-    <span data-slot="offline-tag" className="text-destructive bg-destructive/10 border-destructive/25 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium">
+    <span data-slot="offline-tag" className="bg-destructive/10 dark:bg-destructive/20 border-destructive/30 inline-flex text-red-800 dark:text-red-300 h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium">
       <CircleAlertIcon aria-hidden className="size-3" />Offline
     </span>
   )
@@ -235,8 +235,10 @@ function OfflineTag() {
 /** Whether a server's row says it is offline: its check failed in the last 10 minutes, as its dot says. */
 const isOffline = (server: ServerView) => rate(server).rating === "bad"
 
-/** The server's name, which opens its details as a press anywhere on the row does, so it underlines under the pointer anywhere on
- * the row. A row that is offline says so beside it. */
+/** The server's name, which opens its details as a press anywhere on the row does. At rest a faint rule under it says it opens
+ * something; the rule goes to the ink under the pointer anywhere on the row, and the name itself under the pointer takes the
+ * primary colour, so a press on it reads apart from one on the row. Its words cut inside it, clear of the rule. A row that is
+ * offline says so beside it. */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
   const { underHome } = r
@@ -251,8 +253,8 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className="focus-visible:ring-ring min-w-16 truncate rounded-sm text-left underline-offset-4 outline-none group-hover/row:text-foreground group-hover/row:underline hover:underline focus-visible:ring-2">
-          <NameWords server={server} underHome={underHome} />
+          className="focus-visible:ring-ring decoration-muted-foreground/40 group-hover/row:text-foreground group-hover/row:decoration-foreground/80 hover:text-primary hover:decoration-primary min-w-16 rounded-sm text-left underline underline-offset-2 transition-colors outline-none focus-visible:ring-2">
+          <span className="block truncate pb-0.5"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
       {isOffline(server) && <OfflineTag />}
@@ -282,14 +284,13 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
 }
 
 export const COLUMNS: Column[] = [
-  /* Like the dot's header, its button is pulled back over its own inset, so the icon's centre is the box's, 16px in. */
-  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-0.5",
+  /* A compact header's button, or its icon on a phone, fills its 28px cell, its centre within 2px of the cells' marks. */
+  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: "w-7", head: "px-0",
     cell: "overflow-visible pl-2 pr-1", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
-  /* The header's button is pulled back over its own inset, so its icon's centre is the dot's, 12px in. */
-  { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: "w-7", head: "pl-2 pr-0 [&_button]:-ml-1.5", cell: "pl-2 pr-1",
+  { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: "w-7", head: "px-0", cell: "pl-2 pr-1",
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7", head: "px-1", cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7", head: "px-0", cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-40 @min-[70rem]/main:w-44",
@@ -327,7 +328,7 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   const filtered = fields === null ? (col.filters?.length ?? 0) > 0 : fields.length > 0
   if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} />}</>
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
-  if (col.about) return <Fact lines={col.about} label={col.label} side="left" className="ml-auto w-fit items-end justify-center">{col.label}</Fact>
+  if (col.about) return <Fact lines={col.about} label={col.label} side="left" className="ml-auto w-fit items-end justify-center max-sm:min-h-10">{col.label}</Fact>
   return <>{col.label}{col.detail && <span className={PING_WIDE}> {col.detail}</span>}</>
 }
 

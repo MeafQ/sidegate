@@ -60,7 +60,7 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
       {testing ? <span className="text-muted-foreground flex size-6 items-center justify-center" role="status" aria-label="Testing"><Spinner /></span>
         : result && <TestAnswer result={result} />}
       {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}><GaugeIcon />Test</Button>
-        : <Button size="icon-xs" variant="ghost" aria-label="Test" title="Test" {...waits} onClick={run}><GaugeIcon /></Button>}
+        : <Button size="icon" variant="ghost" aria-label="Test" title="Test" {...waits} className={cn("-my-0.5", waits.className)} onClick={run}><GaugeIcon /></Button>}
     </span>
   )
 }

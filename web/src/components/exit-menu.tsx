@@ -568,8 +568,9 @@ function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; o
       <Quiet className="shrink-0">Switch for</Quiet>
       <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Switch for" value={String(hold)} className="shrink-0"
         onValueChange={(value) => { if (value) onHold(holdOf(value)) }}>
-        {/* The holds are as wide as each other; Always is as wide as its word. */}
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
+        {/* The holds are as wide as each other; Always is as wide as its word. The arrows choose the hold they reach, as a radio
+          * group's do. */}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")} onFocus={() => onHold(h)}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`Pick an exit · then back to ${back}`}>Pick an exit · then back to {back}</Quiet>}
     </div>
