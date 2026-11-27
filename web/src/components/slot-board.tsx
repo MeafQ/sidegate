@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { BanIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -105,7 +105,7 @@ function SlotName({ slot, name, out, rename: { text, error, refused, type, start
     return (
       <>
         <span className="min-w-0 truncate font-medium">{name}</span>
-        <Button ref={pencil} size="icon" variant="ghost" className={cn(TILE_ICON, "aria-disabled:hover:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent")} aria-label={`Rename ${slot.name}`} title="Rename"
+        <Button ref={pencil} size="icon" variant="ghost" className={cn(TILE_ICON, "aria-disabled:hover:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50")} aria-label={`Rename ${slot.name}`} title="Rename"
           aria-disabled={held || undefined} aria-busy={renaming || undefined} onClick={() => { if (!held) start() }}>
           {renaming ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>
@@ -286,7 +286,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
           <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
           <AlertDialogDescription>Removes the VPN Client from UniFi. Move any Policy Table routes off it first.</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
           <Button variant="destructive" disabled={removing} aria-busy={removing || undefined} onClick={remove}>
             {removing && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
@@ -364,7 +364,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
     <Tip lines={lines}>
       <Link to={splitRouteAt(splitId)} state={{ inApp: true }} data-slot="split-state"
         aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Default offline" : defExitWords}, ${words}`}
-        className="hover:bg-muted/50 focus-visible:ring-ring/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none focus-visible:ring-2">
+        className="hover:bg-muted/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none max-sm:min-h-10">
         <span className="flex min-w-0 flex-1">
           <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
         </span>
@@ -413,7 +413,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   )
   return (
     <ActionCard lines={lines} action={action} slot="timer-segment" label={`Temporary switch: reverts to ${back} in ${left.heard}`} title={`Reverts to ${back} at ${at}`}
-      className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
+      className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums max-sm:min-h-10")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
       <span ref={mark}>{left.shown} left</span>
     </ActionCard>
@@ -429,20 +429,33 @@ function OpenInUnifi({ name }: { name: string }) {
   )
 }
 
-/** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. */
+/** What a failed slot says on its tile, beside its header's buttons, in a red that reads 5.5:1 in both themes: the one word a glance
+ * finds, with its mark, apart from the line's reason under it. */
+function OfflineBadge() {
+  return (
+    <span data-slot="offline-badge" className="border-destructive/30 bg-destructive/10 dark:bg-destructive/20 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium text-red-800 dark:text-red-200">
+      <CircleAlertIcon aria-hidden className="size-3" />Offline
+    </span>
+  )
+}
+
+/** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. A failed
+ * slot's tile is red at its edge and faintly in its ground, with its Offline badge, so it stands out from the board at a glance. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
   const rename = useRename(slot, view, write)
   const errorId = useId()
   const client = useControl(actions.enableClient(slot.id))
   const split = slot.exit.kind === "split"
+  const failed = slot.status === "failed"
   return (
-    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+    <Card size="sm" data-failed={failed || undefined} className={cn("min-w-0 gap-2 p-3", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       <div className="flex min-h-6 items-center gap-2">
         <TileDot slot={slot} servers={servers} />
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         {rename.text === null && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-2">
+            {failed && <OfflineBadge />}
             <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
             <OpenInUnifi name={slot.name} />
           </span>
@@ -450,7 +463,8 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       </div>
       {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
       {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
-      <ButtonGroup className="w-full min-w-0">
+      {/* On a phone the timed switch's end stands 8px off the Exit, each with its own corners, so neither takes the other's tap. */}
+      <ButtonGroup className="w-full min-w-0 max-sm:gap-2 max-sm:[&>*]:rounded-md! max-sm:[&>*]:border-l!">
         <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
           label={`Exit of ${slot.name}`} className="min-w-0 flex-1" />
@@ -468,7 +482,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
  * one says in Trouble words what keeps it, which only UniFi can end. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="min-h-28 min-w-0 gap-2 border border-dashed p-3 ring-0" role="group" aria-label={name}>
+    <Card size="sm" className="bg-card/40 border-border min-h-28 min-w-0 gap-2 border border-dashed p-3 ring-0" role="group" aria-label={name}>
       <div className="flex min-h-6 items-center gap-2">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>
@@ -479,7 +493,8 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
   )
 }
 
-const ADD_BOX = "bg-muted text-foreground/70 dark:bg-card border-foreground/25 h-full min-h-29 w-full rounded-lg border border-dashed"
+/** The Add box, in both themes apart from a VPN Client managed in UniFi beside it: a muted ground and a stronger dashed edge. */
+const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inline-flex h-full min-h-29 w-full items-center justify-center gap-1 rounded-lg border border-dashed text-xs/relaxed font-medium [&_svg]:size-4 [&_svg]:shrink-0"
 
 /** The board's last box, which creates a slot. While UniFi can make no VPN Client it can't, and its card says why in UniFi's
  * Trouble words. */
@@ -488,7 +503,7 @@ function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["
   if (trouble) {
     return (
       <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add: UniFi ${UNIFI_TROUBLES[trouble].words}`}
-        className={cn(buttonVariants({ variant: "ghost" }), ADD_BOX, "cursor-not-allowed flex-row items-center opacity-50 hover:bg-muted dark:hover:bg-card")}>
+        className={cn(ADD_BOX, "cursor-not-allowed flex-row items-center opacity-50")}>
         <span className="flex items-center gap-1"><PlusIcon />Add</span>
       </UnifiCard>
     )
@@ -528,11 +543,11 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
   if (adding === null) {
     const offered = nextSlotName(view.slots, view.vpnClients)
     return (
-      <Button ref={box} variant="ghost" className={cn(ADD_BOX, "aria-disabled:pointer-events-none aria-disabled:opacity-50 hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_6%)] dark:hover:bg-[color-mix(in_oklch,var(--card),var(--foreground)_8%)]")}
+      <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 transition-colors outline-none select-none aria-disabled:pointer-events-none aria-disabled:opacity-50")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
         onClick={() => { if (!creating) setAdding({ offered, name: offered, exit: { kind: "block" }, pressedAt: null }) }}>
         {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add
-      </Button>
+      </button>
     )
   }
   /* The create that lands lists the slot under the name the card still holds, which then is its own. */

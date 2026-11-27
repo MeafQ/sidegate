@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -101,6 +101,38 @@ function blockersOf(doomed: Doomed, view: View): Blocking[] {
 
 /** A blocker's row's key, which outlives the view that drew it. */
 const keyOf = (b: Blocking) => b.kind === "split" ? `split:${b.splitRoute.id}/${b.rule?.id ?? ""}` : `${b.kind}:${b.slot.id}`
+
+/** A blocker the reader fixed, as the view has it now: its name, and the Exit its traffic goes to now, or null for a rule removed. */
+function movedOf(b: Blocking, view: View, servers: Map<ServerView["id"], ServerView>): { name: string; to: string | null } {
+  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.splitRoutes)
+  if (b.kind !== "split") {
+    const slot = view.slots.find((s) => s.id === b.slot.id) ?? b.slot
+    return { name: slot.name, to: words(slot.exit) }
+  }
+  const splitRoute = view.splitRoutes.find((s) => s.id === b.splitRoute.id) ?? b.splitRoute
+  if (b.rule === null) return { name: `${splitRoute.name} (Everything else)`, to: words(splitRoute.default) }
+  const ruleId = b.rule.id
+  const rule = splitRoute.rules.find((r) => r.id === ruleId)
+  return { name: `${splitRoute.name} (${listName(b.rule.list, view.ruleLists)})`, to: rule ? words(rule.exit) : null }
+}
+
+/** What the reader moved off the doomed item while the dialog is open, a line each: a tick, its name, and where its traffic goes
+ * now, or that its rule is removed. */
+function Moved({ moved }: { moved: readonly { key: string; name: string; to: string | null }[] }) {
+  return (
+    <div data-slot="repointed" className="flex flex-col gap-0.5">
+      {moved.map(({ key, name, to }) => (
+        <span key={key} className="text-muted-foreground flex min-w-0 items-center gap-1.5">
+          <CheckIcon aria-hidden className="text-success size-3.5 shrink-0" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {name}
+            {to === null ? " removed" : <>{" "}<ArrowRightIcon aria-label="to" className="inline size-3 align-[-1px]" />{" "}<span className="text-foreground">{to}</span></>}
+          </span>
+        </span>
+      ))}
+    </div>
+  )
+}
 
 /** A blocker's row: its words, and its control under them on a phone and at its end on a wider screen. */
 const ROW = "flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-2"
@@ -260,8 +292,9 @@ function giveFocusBack(opener: HTMLElement | null) {
 }
 
 /** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
- * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved. It is
- * opened by a press elsewhere, with no trigger of its own, so it keeps what had the focus then and gives the focus back to it. */
+ * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved, and the
+ * row's line says where its traffic goes now, under the rows still to fix, or on its own once none is. It is opened by a press
+ * elsewhere, with no trigger of its own, so it keeps what had the focus then and gives the focus back to it. */
 export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   doomed: Doomed
   view: View
@@ -291,15 +324,16 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const blocked = blockers.length > 0 || unread
   const busy = deleting.kind === "out" || deleting.kind === "reading"
   const press = () => remove.press(pressed, { what: name, shows: (refusal) => refusal.code === "referenced" })
-  const [fixing, setFixing] = useState<ReadonlySet<string>>(new Set())
+  const [fixing, setFixing] = useState<ReadonlyMap<string, Blocking>>(new Map())
   const [saved, setSaved] = useState(false)
   const keys = new Set(blockers.map(keyOf))
-  if (!saved && [...fixing].some((key) => !keys.has(key))) setSaved(true)
-  const fixes = (b: Blocking) => () => setFixing((was) => new Set(was).add(keyOf(b)))
+  const moved = [...fixing].filter(([key]) => !keys.has(key)).map(([key, b]) => ({ key, ...movedOf(b, view, servers) }))
+  if (!saved && moved.length > 0) setSaved(true)
+  const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
-      <AlertDialogContent className={cn(blocked && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
+      <AlertDialogContent className={cn((blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
         onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(opener) }}>
         <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
@@ -317,6 +351,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 : <SplitBlocker key={keyOf(b)} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)} />)}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
+            {moved.length > 0 && <Moved moved={moved} />}
             {blockers.length > 0 && (
               <Quiet className="text-warning pt-0.5">
                 {ofList ? `Remove ${counted(blockers.length, "rule")} to enable Delete.` : `${fix.enables} ${counted(blockers.length, noun)} to enable Delete.`}
@@ -324,6 +359,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             )}
           </section>
         )}
+        {!blocked && moved.length > 0 && <section aria-label="Moved" className="text-xs/relaxed"><Moved moved={moved} /></section>}
         {!blocked && takes !== null && <Quiet className="text-xs/relaxed">{takes}</Quiet>}
         {!blocked && doomed.kind === "ruleSource" && <Quiet className="text-xs/relaxed">Its lists and its URL are deleted with it.</Quiet>}
         {!blocked && source && (
@@ -335,7 +371,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             </span>
           </section>
         )}
-        <AlertDialogFooter>
+        <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
           <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
             {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete

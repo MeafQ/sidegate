@@ -18,7 +18,8 @@ export type Said = Omit<Toast, "button"> & { readonly button: { readonly word: k
 const shown = new Map<ControlKey, string>()
 let count = 0
 
-/** Rule 2's one toast: the mark, `what`, the why in muted words, an optional muted second line, three lines at most with the
+/** Rule 2's one toast: the mark (the amber warning for a conflict, which says the page was out of date, the red cross for a
+ * failure), `what`, the why in muted words, an optional muted second line, three lines at most with the
  * rest in its card, one button, and × on a toast that stays. A control has one toast at a time: a new one takes the place of its last,
  * and its next press dismisses it. */
 export function say(toast: Said, act: () => void): void {
@@ -74,7 +75,7 @@ function ToastBody({ toast, act, close }: { toast: Said; act: () => void; close:
   )
   const whole = [{ words: [toast.what, toast.why].filter((w) => w !== null).join(" ") }, ...(lines ? [{ words: toast.muted as string }] : [])]
   return (
-    <div role={toast.mark === "danger" ? "alert" : "status"} data-toast={toast.mark} data-reports={toast.id}
+    <div role={toast.mark === "ok" ? "status" : "alert"} data-toast={toast.mark} data-reports={toast.id}
       className="bg-popover text-popover-foreground flex w-full min-w-0 items-center gap-2.5 rounded-lg border py-2 pr-2.5 pl-3 text-xs/relaxed shadow-lg">
       <MarkIcon mark={toast.mark} />
       <div className="min-w-0 flex-1">{cut ? <Fact lines={whole} className="min-h-0 w-full">{words}</Fact> : words}</div>

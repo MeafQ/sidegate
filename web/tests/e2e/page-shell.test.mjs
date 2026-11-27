@@ -716,7 +716,7 @@ describe("Events", () => {
         const when = row.getByRole("button", { name: /^2h ago, / })
         await when.waitFor()
         const at = `${engine} ${width} px`
-        assert.match(await when.evaluate((el) => getComputedStyle(el).textDecorationStyle), /dotted/, `${at}: dotted under at rest`)
+        assert.deepEqual(await when.locator("span").first().evaluate((el) => { const s = getComputedStyle(el); return [s.textDecorationLine, s.textDecorationStyle] }), ["underline", "dotted"], `${at}: dotted under at rest`)
         if (touch) assert.equal((await when.boundingBox()).height, 40, `${at}: 40 px to a finger`)
         const shows = async (how) => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
@@ -737,6 +737,86 @@ describe("Events", () => {
           await page.waitForTimeout(150)
           await shows(`a second ${JSON.stringify(key)}`)
         }
+      } finally {
+        await close()
+      }
+    }
+  })
+})
+
+describe("Events at a glance", () => {
+  const at = new Date(Date.now() - 2 * 3600e3).toISOString()
+  const event = (id, reason, evidence) => ({
+    id, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason, requestedAt: at, appliedAt: at, evidence,
+  })
+  const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
+
+  test("17. on a 360 px phone a switch that opens is its words' press, 40 px and more to a finger, apart at rest from one that doesn't, and its arrow never stands alone", async () => {
+    daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
+    const { page, close } = await open("events", { width: 360, touch: true })
+    try {
+      const row = (words) => page.locator("li").filter({ hasText: words })
+      const press = row("Server failed").locator("[data-slot=row-press]")
+      await press.waitFor()
+      const box = await press.boundingBox()
+      assert.ok(box.height >= 40 && box.width >= 160, `the press is the words' whole column: ${box.width}x${box.height}`)
+      assert.equal(await press.getAttribute("aria-expanded"), "false", "it opens the signals")
+      const ground = (words) => row(words).locator("[data-slot=collapsible] > div").first().evaluate((el) => getComputedStyle(el).backgroundColor)
+      assert.notEqual(await ground("Server failed"), await ground("Exit changed"), "a row that opens rests on a ground of its own")
+      assert.equal(await row("Exit changed").locator("[data-slot=row-press]").count(), 0)
+      for (const words of ["Server failed", "Exit changed"]) {
+        const apart = await row(words).locator("svg[aria-label=to]").evaluate((arrow) => {
+          const [a, from] = [arrow.getBoundingClientRect(), arrow.previousElementSibling.getBoundingClientRect()]
+          return Math.abs((a.top + a.bottom) / 2 - (from.top + from.bottom) / 2)
+        })
+        assert.ok(apart < 3, `${words}: the arrow stands on its from's line`)
+      }
+      await press.tap()
+      await page.getByRole("columnheader", { name: "Server" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. where motion is reduced a time's card opens at its full strength at once, in either theme", async () => {
+    daemon.set({ switches: [event("s2", "failureMove", [probe])] })
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("events", { theme })
+      try {
+        await page.emulateMedia({ reducedMotion: "reduce" })
+        const when = page.locator("li").filter({ hasText: "Server failed" }).getByRole("button", { name: /^2h ago, / })
+        await when.click()
+        const shown = card(page)
+        await shown.waitFor()
+        const drawn = await shown.evaluate((wrapper) => {
+          const els = [wrapper, ...wrapper.querySelectorAll("*")]
+          return { faint: els.filter((el) => getComputedStyle(el).opacity !== "1").length, running: wrapper.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length }
+        })
+        assert.deepEqual(drawn, { faint: 0, running: 0 }, theme)
+      } finally {
+        await close()
+      }
+    }
+  })
+})
+
+describe("the list's page and the pointer", () => {
+  test("17. a hovered entry's fill is softer than the open page's, in either theme, so the two never look alike", async () => {
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("", { theme, width: 1280 })
+      try {
+        const [here, other] = [nav(page).getByRole("link", { name: "Dashboard" }), nav(page).getByRole("link", { name: "Events" })]
+        await here.waitFor()
+        const fill = (el) => el.evaluate(async (e) => {
+          await Promise.all(e.getAnimations().map((a) => a.finished.catch(() => {})))
+          return getComputedStyle(e).backgroundColor
+        })
+        const [open_, rest] = [await fill(here), await fill(other)]
+        await other.hover()
+        const hovered = await fill(other)
+        assert.notEqual(hovered, rest, `${theme}: the hovered entry answers`)
+        assert.notEqual(hovered, open_, `${theme}: and is not the open page's fill`)
+        assert.equal(await here.locator("span.font-medium").count(), 1, `${theme}: the open page's name in medium weight`)
       } finally {
         await close()
       }
@@ -886,6 +966,34 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
 describe("Delete's dialog and the focus", () => {
   /** What has the focus, by its tag and its name. */
   const focused = (page) => page.evaluate(() => { const el = document.activeElement; return `${el?.tagName} ${el?.getAttribute("aria-label") ?? el?.textContent?.trim()}` })
+
+  test("17. a delete's Cancel comes first and Delete second, on a phone and a wide screen, and a route moved off it says where it goes now", async () => {
+    const { page, close } = await open("sources/aurora", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog")
+      await dialog.getByRole("button", { name: "Cancel" }).waitFor()
+      for (const width of [1280, 360]) {
+        await page.setViewportSize({ width, height: 800 })
+        const order = await dialog.evaluate(async (el, wide) => {
+          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+          const [c, d] = [...el.querySelectorAll("[data-slot=alert-dialog-footer] > button")].map((b) => b.getBoundingClientRect())
+          return wide ? c.right <= d.left : c.bottom <= d.top
+        }, width >= 640)
+        assert.ok(order, `${width} px: Cancel before Delete`)
+      }
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await dialog.getByRole("combobox", { name: "Exit of EU" }).click()
+      await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+      const moved = dialog.getByRole("region", { name: "Moved" })
+      await moved.waitFor()
+      assert.equal((await moved.innerText()).replace(/\s+/g, " ").trim(), "EU Direct", "the slot and where it goes now")
+      assert.equal(await moved.getByRole("img", { name: "to" }).count(), 1)
+      await dialog.getByRole("button", { name: "Close" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
 
   test("17. Esc, Cancel and a Delete that lands each leave the focus on the page: back on what opened the dialog, or on the heading once that went with what was deleted", async () => {
     daemon.set({ groups: new Map([["all-aurora", daemon.group("all-aurora")], ["paris", groupView("paris", 1, { name: "Paris", members: rule(["aurora"], ["FR"]) })]]) })

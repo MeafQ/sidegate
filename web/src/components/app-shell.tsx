@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { GlobeIcon, GlobeOffIcon, MenuIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon } from "lucide-react"
+import { CheckIcon, GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -20,10 +20,12 @@ import { UNIFI_TROUBLES } from "@/lib/troubles"
 import { useUpdateWatch } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
+/** The WAN's globe in its colour, and a cue on its corner that says the same by its shape, so the state never rests on colour alone:
+ * a tick while up, a cross while down, a dash while unknown. */
 const WAN_STATES = {
-  up: { words: "Up", icon: <GlobeIcon aria-hidden className="text-success" /> },
-  down: { words: "Down", icon: <GlobeOffIcon aria-hidden className="text-destructive" /> },
-  unknown: { words: "Unknown", icon: <GlobeIcon aria-hidden className="text-muted-foreground" /> },
+  up: { words: "Up", icon: <GlobeIcon aria-hidden className="text-success size-4" />, cue: <CheckIcon aria-hidden className="text-success size-2 stroke-[4]" /> },
+  down: { words: "Down", icon: <GlobeOffIcon aria-hidden className="text-destructive size-4" />, cue: <XIcon aria-hidden className="text-destructive size-2 stroke-[4]" /> },
+  unknown: { words: "Unknown", icon: <GlobeIcon aria-hidden className="text-muted-foreground size-4" />, cue: <MinusIcon aria-hidden className="text-muted-foreground size-2 stroke-[4]" /> },
 } as const
 
 /** What the page shows while it has lost the daemon: kept in place, at half strength. */
@@ -32,9 +34,19 @@ const STALE = "opacity-50"
 /** A top bar mark: an icon with no words, whose card, the page's Card, says them. It is a 28px square, 40px on a phone. */
 const TOP_MARK = "min-w-7 items-center justify-center max-sm:min-h-10 max-sm:min-w-10 [&_svg]:size-4"
 
+/** The WAN's mark, in the Theme button's chrome beside it: an outline icon button, whose card, the page's Card, says the state. */
 export function WanStatus({ wan, stale = false }: { wan: keyof typeof WAN_STATES; stale?: boolean }) {
-  const { words, icon } = WAN_STATES[wan]
-  return <Fact label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} className={cn(TOP_MARK, "transition-opacity", stale && STALE)}>{icon}</Fact>
+  const { words, icon, cue } = WAN_STATES[wan]
+  return (
+    <Fact asChild label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} className={cn("shrink-0 transition-opacity", stale && STALE)}>
+      <Button variant="outline" size="icon">
+        <span className="relative inline-flex">
+          {icon}
+          <span data-slot="wan-cue" className="bg-background absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full">{cue}</span>
+        </span>
+      </Button>
+    </Fact>
+  )
 }
 
 /** Nothing while connected. Disconnected, the unplug mark, whose card names since when. */
@@ -165,7 +177,7 @@ export function AppShell() {
             {worst && <RatingMark rating={worst} className="absolute top-1 right-1 size-1.5" />}
           </Button>
           <h1 className="truncate text-base font-semibold">{title}</h1>
-          <span className="ml-auto flex items-center gap-3 max-sm:gap-1">
+          <span className="ml-auto flex items-center gap-2">
             <ConnectionMark connection={connection} />
             {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}

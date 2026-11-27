@@ -94,16 +94,17 @@ export function worstOf(standings: Map<string, Standing>): Extract<Rating, "bad"
 /** An entry's count: a number, a spinner while it is still to come, or the muted dash once the read that brings it failed. */
 type Count = number | "pending" | "failed"
 
-/** The page's own entry, apart from a hovered one beside it, whose fill is under half as strong: its full fill, hovered too, and the
- * sidebar's primary bar at its start. */
-const AT = "bg-sidebar-accent text-sidebar-accent-foreground [a]:hover:bg-sidebar-accent before:bg-sidebar-primary before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full"
+/** The page's own entry, apart from a hovered one beside it, whose fill is under half as strong (`HOVER`): its full fill, hovered
+ * too, its name in medium weight, and the sidebar's primary bar at its start. */
+const AT = "bg-sidebar-accent text-sidebar-accent-foreground [a]:hover:bg-sidebar-accent dark:[a]:hover:bg-sidebar-accent before:bg-sidebar-primary before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full"
+const HOVER = "[a]:hover:bg-sidebar-accent/45 dark:[a]:hover:bg-sidebar-accent/40"
 
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
  * order. Each wraps whole, and a muted " ·" ends the line it parts. `aside` is a control in the count's place, outside the link,
  * as a failed read's mark is. `offered` is the release a newer one's mark names there. */
 function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string }) {
   const item = (
-    <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6 [a]:hover:bg-sidebar-accent/45", at && AT)}>
+    <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
       <Link to={to} aria-current={at ? "page" : undefined}>
         {media && <ItemMedia className="h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5">{media}</ItemMedia>}
         <ItemContent className="min-w-0 gap-1">

@@ -78,7 +78,7 @@
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.541 0.281 293.009);
     --sidebar-primary-foreground: oklch(0.969 0.016 293.756);
-    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent: oklch(0.945 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.32 0.16 290);
@@ -110,7 +110,7 @@
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.606 0.25 292.717);
     --sidebar-primary-foreground: oklch(0.969 0.016 293.756);
-    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent: oklch(0.285 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.81 0.10 290);
@@ -163,11 +163,30 @@
 [data-slot="select-item"] {
   padding-right: 2rem;
 }
-/* Waiting stops moving where motion is reduced: every skeleton and spinner, the stock ones too. */
+/* Waiting stops moving where motion is reduced: every skeleton and spinner, the stock ones too. A popover, card, menu or dialog
+   opens and closes at once, at its final opacity, so a card read in the middle of its fade never shows the page through it. */
 @media (prefers-reduced-motion: reduce) {
   [data-slot="skeleton"], [data-slot="spinner"] {
     animation: none;
   }
+  [class*="animate-in"], [class*="animate-out"] {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+/* One focus ring on every control, bordered or not: a solid 2px ring 2px off its edge, in the ring colour, which stands well off
+   the page in both themes. The stock faint rings (`ring-ring/50`, `ring-ring/30`) and a control's own ring-2 give way to it. A
+   field inside an input group rings the group, as the stock group does, so the ring is around the whole field, and an event row's
+   press rings its whole row, which draws the same ring. A menu's search is where its keys live while it is open, so it has none. */
+:is(button, a, input, select, textarea, [role="combobox"], [role="radio"], [role="checkbox"], [data-slot="toggle-group-item"]):not([data-slot="input-group-control"], [data-slot="row-press"], [cmdk-input]):focus-visible,
+[data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  --tw-ring-shadow: 0 0 #0000;
+  --tw-ring-offset-shadow: 0 0 #0000;
+}
+:is([data-slot="input-group-control"], [data-slot="row-press"]):focus-visible {
+  outline: none;
 }
 /* A filled button (primary, destructive, secondary) that can't act is plainly off, never its colour at half strength, which still
    reads as a press: the muted surface, with the muted words at full strength, 4.5:1 on it. A press that is out (`aria-busy`) keeps
@@ -176,8 +195,49 @@
 button:is([data-variant="default"], [data-variant="destructive"], [data-variant="secondary"])[data-size]:not([data-slot="toggle-group-item"], [aria-busy="true"]):disabled {
   opacity: 1;
   color: var(--muted-foreground);
-  background-color: var(--muted);
-  border-color: var(--border);
+  background-color: color-mix(in oklch, var(--muted) 70%, var(--background));
+  border-color: transparent;
+  box-shadow: none;
+}
+/* A press shows while it is held, in both themes: a filled button goes darker and sinks under a faint inner shadow, an outline,
+   secondary or ghost button takes a fill plainly stronger than its hover. A control that can't act shows none. */
+:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in oklch, var(--primary) 72%, black);
+  box-shadow: inset 0 1px 2px oklch(0 0 0 / 25%);
+}
+.dark :is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in oklch, var(--primary) 75%, black);
+}
+:is(button, a):is([data-variant="outline"], [data-variant="ghost"]):not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active,
+[data-slot="toggle-group-item"]:not([data-state="on"], :disabled):active {
+  background-color: color-mix(in oklch, var(--foreground) 12%, var(--background));
+}
+.dark :is(button, a):is([data-variant="outline"], [data-variant="ghost"]):not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active,
+.dark [data-slot="toggle-group-item"]:not([data-state="on"], :disabled):active {
+  background-color: color-mix(in oklch, var(--foreground) 22%, var(--background));
+}
+:is(button, a)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):active {
+  background-color: color-mix(in oklch, var(--secondary), var(--foreground) 14%);
+}
+/* Dark's outline hover is the stock input tint, barely off the card: it takes the accent and a border that stands out. */
+.dark :is(button, a)[data-variant="outline"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
+  background-color: var(--accent);
+  border-color: color-mix(in oklch, var(--foreground) 30%, transparent);
+}
+/* A chosen choice under the pointer shifts off the primary it rests in, darker in light and paler in dark, and darker again
+   while pressed. */
+[data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
+  background-color: color-mix(in oklch, var(--primary) 80%, black);
+  border-color: color-mix(in oklch, var(--primary) 80%, black);
+}
+.dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
+  background-color: color-mix(in oklch, var(--primary) 82%, white);
+  border-color: color-mix(in oklch, var(--primary) 82%, white);
+}
+[data-slot="toggle-group-item"][data-state="on"]:not(:disabled):active {
+  background-color: color-mix(in oklch, var(--primary) 68%, black);
+  border-color: color-mix(in oklch, var(--primary) 68%, black);
+  box-shadow: inset 0 1px 2px oklch(0 0 0 / 25%);
 }
 /* On a phone every standard control is 40px tall, and an icon button 40px square, so a thumb finds it: buttons of the default, sm
    and lg sizes and their icon sizes, fields, selects and segmented controls. The xs sizes stay compact: they stand inside a field
@@ -190,6 +250,10 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   [data-slot="input-group"],
   [data-slot="select-trigger"] {
     min-height: 2.5rem;
+  }
+  /* A field inside an input group fills the group's 40px inside its 1px edge, so a tap anywhere in the frame lands on the field. */
+  [data-slot="input-group-control"] {
+    min-height: calc(2.5rem - 2px);
   }
   :is(button, a)[data-variant][data-size^="icon"]:not([data-size="icon-xs"], [class*="sm:size-"]) {
     min-width: 2.5rem;

@@ -1,10 +1,10 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { ArrowRightIcon, ChevronDownIcon, CircleDashedIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Fact, type Line } from "@/components/card"
-import type { Read } from "@/components/page"
+import { failureOf, type Read } from "@/components/page"
 import { ServerName, ServerNameWaiting } from "@/components/server"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -102,8 +102,8 @@ function When({ at }: { at: string }) {
   return (
     <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
-      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums underline decoration-muted-foreground/45 decoration-dotted underline-offset-4 max-sm:-my-1.5 max-sm:min-h-10">
-      {said}
+      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums no-underline max-sm:-my-1.5 max-sm:min-h-10">
+      <span className="decoration-muted-foreground/70 pb-0.5 underline decoration-dotted underline-offset-2">{said}</span>
     </Fact>
   )
 }
@@ -152,10 +152,44 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
   )
 }
 
-/** A switch, naming every slot it moved. One with signals opens on a click anywhere to show them; one without has nothing to open. */
+/** A move's from and to. The from keeps its arrow on its own line, so a narrow line wraps before the to and never leaves the arrow
+ * alone. */
+function Moved({ from, to }: { from: ReactNode; to: ReactNode }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+        {from}
+        <ArrowRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-label="to" />
+      </span>
+      {to}
+    </span>
+  )
+}
+
+/** A switch, naming every slot it moved. One with signals opens on a press anywhere on its row, its words the trigger, 40px tall
+ * to a finger on a phone; it rests on a faint ground with its chevron in a pill, apart from a row with nothing to open. The time sits
+ * above the row's press, so a press on it opens its own card. While the server list's read has failed, a server's name is a
+ * control of its own, so the trigger is the reason alone, its press still stretched over the row. */
 function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; moved: string; last: boolean }) {
   const [open, setOpen] = useState(false)
   const opens = event.evidence.length > 0
+  const nests = failureOf(names.list) !== null
+  const PRESS = "outline-none after:absolute after:inset-0 after:rounded-md"
+  const reason = opens && nests
+    ? <CollapsibleTrigger asChild><button type="button" data-slot="row-press" className={cn("text-left font-medium", PRESS)}>{REASON_WORDS[event.reason]}</button></CollapsibleTrigger>
+    : <span className="font-medium">{REASON_WORDS[event.reason]}</span>
+  const words = (
+    <>
+      <span className="flex flex-wrap items-center gap-x-2">
+        {reason}
+        {moved && <span className="text-muted-foreground">{moved}</span>}
+      </span>
+      {JSON.stringify(event.from) !== JSON.stringify(event.to) && (
+        <Moved from={<SelectionWords selection={event.from} names={names} />} to={<SelectionWords selection={event.to} names={names} />} />
+      )}
+    </>
+  )
+  const COLUMN = "flex min-w-0 flex-1 flex-col gap-0.5 text-left max-sm:min-h-10"
   return (
     <li className="relative flex gap-3">
       <div className="flex flex-col items-center pt-2.5">
@@ -164,28 +198,19 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
         {!last && <span className="bg-border mt-1 w-px flex-1" aria-hidden />}
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
-        {/* The trigger holds only the reason; its ::after stretches over the row so a click anywhere opens it, and the
-            time sits above that layer, so a press on it opens its own card. */}
-        <div className={cn("relative flex w-full min-w-0 items-start gap-3 rounded-md px-3 py-2 max-sm:min-h-10", opens && "hover:bg-muted/50 has-[[data-slot=row-press]:focus-visible]:ring-ring/50 has-[[data-slot=row-press]:focus-visible]:ring-2")}>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-x-2">
-              {opens ? (
-                <CollapsibleTrigger asChild>
-                  <button type="button" data-slot="row-press" className="text-left font-medium outline-none after:absolute after:inset-0 after:rounded-md">{REASON_WORDS[event.reason]}</button>
-                </CollapsibleTrigger>
-              ) : <span className="font-medium">{REASON_WORDS[event.reason]}</span>}
-              {moved && <span className="text-muted-foreground">{moved}</span>}
-            </div>
-            {JSON.stringify(event.from) !== JSON.stringify(event.to) && (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                <SelectionWords selection={event.from} names={names} />
-                <ArrowRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-label="to" />
-                <SelectionWords selection={event.to} names={names} />
-              </div>
-            )}
-          </div>
+        <div className={cn("relative flex w-full min-w-0 items-start gap-3 rounded-md px-3 py-2 max-sm:min-h-10",
+          opens && "bg-muted/25 hover:bg-muted/55 has-[[data-slot=row-press]:focus-visible]:outline-ring cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:outline-2 has-[[data-slot=row-press]:focus-visible]:outline-offset-2 has-[[data-slot=row-press]:focus-visible]:outline-solid")}>
+          {opens && !nests ? (
+            <CollapsibleTrigger asChild>
+              <button type="button" data-slot="row-press" className={cn(COLUMN, PRESS)}>{words}</button>
+            </CollapsibleTrigger>
+          ) : <div className={COLUMN}>{words}</div>}
           <When at={event.requestedAt} />
-          {opens && <ChevronDownIcon className={cn("text-muted-foreground mt-0.5 size-4 shrink-0 transition-transform", open && "rotate-180")} aria-hidden />}
+          {opens && (
+            <span aria-hidden className="bg-muted text-muted-foreground mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full">
+              <ChevronDownIcon className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+            </span>
+          )}
         </div>
         {opens && <CollapsibleContent><Evidence event={event} names={names} /></CollapsibleContent>}
       </Collapsible>
@@ -206,13 +231,7 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
             <span className="font-medium">{REPLACED_WORDS}</span>
             <span className="text-muted-foreground">{names.sources.find((s) => s.id === event.source)?.name}</span>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            {event.previousLabel !== event.label && <>
-              <span>{event.previousLabel}</span>
-              <ArrowRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-label="to" />
-            </>}
-            <span>{event.label}</span>
-          </div>
+          {event.previousLabel !== event.label ? <Moved from={<span className="min-w-0">{event.previousLabel}</span>} to={<span>{event.label}</span>} /> : <span>{event.label}</span>}
         </div>
         <When at={event.at} />
       </div>

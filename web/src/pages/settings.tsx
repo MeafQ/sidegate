@@ -167,16 +167,25 @@ function AnalyticsCard({ under, children }: { under?: ReactNode; children: React
   )
 }
 
+/** The stored choice's mark, after its word, as a source's Refresh marks its default. */
+const SavedMark = () => <span data-slot="saved-mark" className="size-1.5 rounded-full bg-current" aria-hidden />
+
+/** Retention's choices over what is stored, which keeps its dot whatever is picked, and Save. While the pick differs from it, Cancel
+ * after Save takes the pick back to it, so Save never moves. */
 function AnalyticsForm() {
   const form = useForm(SETTINGS)
+  const settings = useRead(settingsRead)
+  const saved = settings.state === "read" ? settings.data.analyticsRetentionDays : null
   const out = form.phase === "out"
   return (
     <AnalyticsCard under={noAnswer(form.phase) && <NoAnswer />}>
-      <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days]} value={String(form.shown.days)} disabled={out}
-        word={retentionWord} onPick={(v) => form.edit({ days: Number(v) })} />
+      <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
+        word={(n) => <>{retentionWord(n)}{n === saved && <SavedMark />}</>} title={(n) => (n === saved ? "Saved" : undefined)}
+        onPick={(v) => form.edit({ days: Number(v) })} />
       <Button disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => form.press()}>
         {out && <ButtonSpinner />}Save
       </Button>
+      {form.dirty && <Button variant="outline" disabled={out} onClick={form.discard}>Cancel</Button>}
     </AnalyticsCard>
   )
 }

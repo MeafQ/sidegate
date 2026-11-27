@@ -43,7 +43,7 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
           <AlertDialogTitle>{`Update to ${offer.version}?`}</AlertDialogTitle>
           {offer.restartsCore && <AlertDialogDescription>All slots will disconnect briefly.</AlertDialogDescription>}
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onUpdate}>Update</AlertDialogAction>
         </AlertDialogFooter>
@@ -83,7 +83,8 @@ function Check() {
 }
 
 /** sidegate's line: the version that runs, the release offered over it with its notes, and what can be pressed. It is as tall in
- * every state, 40px on a phone, where its buttons are. On a phone Update is a line of its own, full width. */
+ * every state, 40px on a phone, where its buttons are. Update is the page's one call to act while a release is offered, in the
+ * primary at Save's size; on a phone it is a line of its own, full width. */
 function UpdateLine({ standing }: { standing: Standing }) {
   const { version, to, ended, press, guide } = standing
   const update = useUpdate()
@@ -107,7 +108,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
       {press?.kind === "check" && <Check />}
       {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
       {drawn === "update" && (
-        <Button variant="outline" size="sm" className="max-md:mb-1 max-md:h-10 max-md:w-full" disabled={pending || ask === null} aria-busy={pending || undefined} onClick={ask ?? undefined}>
+        <Button className="max-md:mb-1 max-md:w-full" disabled={pending || ask === null} aria-busy={pending || undefined} onClick={ask ?? undefined}>
           {pending ? <ButtonSpinner /> : <CircleArrowUpIcon />}Update
         </Button>
       )}

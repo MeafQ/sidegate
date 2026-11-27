@@ -769,12 +769,13 @@ export type Act =
   | { readonly kind: "signIn" }
   | { readonly kind: "open"; readonly route: string }
 
-/** Rule 2's one toast. `mark` carries the colour. `why` is fixed per ending, or the words of the daemon's reason for its own refusal.
+/** Rule 2's one toast. `mark` carries the colour: a conflict is a warning, since nothing failed, the page was only out of date, and
+ * every other refusal or failure is danger. `why` is fixed per ending, or the words of the daemon's reason for its own refusal.
  * `muted` is a second line that wraps and is never cut. The button's word is short and fixed, and no name goes in it.
  * A toast with a button, or a form's conflict, stays until pressed or dismissed. */
 export type Toast = {
   readonly id: ControlKey
-  readonly mark: "danger" | "ok"
+  readonly mark: "danger" | "warning" | "ok"
   readonly what: string
   readonly why: string | null
   readonly muted: string | null
@@ -785,7 +786,9 @@ export type Toast = {
 /** The toast for an ending of `write`. Pure, so a table test reads every toast the page can say. */
 export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "refused" | "resentWhy">, ending: Ending, write: Write<unknown>): Toast {
   const what = how.what
-  const danger = (why: string, button: Toast["button"] = null, muted: string | null = null, stays = button !== null, named = what): Toast => ({ id, mark: "danger", what: named, why, muted, button, stays })
+  const said = (mark: Toast["mark"]) => (why: string, button: Toast["button"] = null, muted: string | null = null, stays = button !== null, named = what): Toast => ({ id, mark, what: named, why, muted, button, stays })
+  const danger = said("danger")
+  const warning = said("warning")
   switch (ending.kind) {
     case "noAnswer":
       return danger("timed out", { word: "Retry", act: { kind: "retry", write } })
@@ -802,9 +805,9 @@ export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "r
       return danger("was deleted")
     case "conflict": {
       const c = ending.conflicted
-      if (c === undefined) return danger("changed in another tab")
-      if (c.kind === "form") return danger(ending.resent && how.resentWhy !== undefined ? how.resentWhy : "changed in another tab", null, c.stored, true)
-      return danger(`changed to ${c.theirs}`, { word: "Keep mine", act: { kind: "useMine", pressed: c.again.pressed, precondition: c.again.precondition } }, `Your value: ${c.mine}`)
+      if (c === undefined) return warning("changed in another tab")
+      if (c.kind === "form") return warning(ending.resent && how.resentWhy !== undefined ? how.resentWhy : "changed in another tab", null, c.stored, true)
+      return warning(`changed to ${c.theirs}`, { word: "Keep mine", act: { kind: "useMine", pressed: c.again.pressed, precondition: c.again.precondition } }, `Your value: ${c.mine}`)
     }
     case "landed":
       return { id, mark: "ok", what, why: null, muted: null, button: { word: "Open", act: { kind: "open", route: ending.route } }, stays: true }

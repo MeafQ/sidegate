@@ -9,19 +9,32 @@ import { cn } from "@/lib/utils"
 /** A toggle group's chosen item, in the primary as Save beside it is: the outline variant's muted fill barely shows on a card. */
 export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/80"
 
+/** The keys that move the focus along a toggle group. */
+const STEPS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]
+
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
  * in order, and a value it doesn't offer, such as a provider's 2 hours or a retention set by hand, a button of its own in order
  * while it is `kept`. `children` are buttons after the numbers, such as Refresh's Off. Every button is as wide as the widest, and
- * as tall as a default button, so the group sits flush with the Save beside it. */
+ * as tall as a default button, so the group sits flush with the Save beside it. It is a radio group, so a key that moves the focus
+ * to another choice picks it too, as a radio's arrows do: the group moves the focus a moment after the key, and the choice the
+ * focus lands on is pressed then. */
 export function NumberChoices({ label, offered, kept, value, word, title, disabled, invalid = false, describedBy, onPick, children }: {
   label: string; offered: readonly number[]; kept: readonly (number | null)[]; value: string
   word: (n: number) => ReactNode; title?: (n: number) => string | undefined
   disabled: boolean; invalid?: boolean; describedBy?: string; onPick: (value: string) => void; children?: ReactNode
 }) {
   const choices = [...new Set([...offered, ...kept.filter((n): n is number => n !== null && n > 0)])].toSorted((a, b) => a - b)
+  const stepped = useRef(false)
   return (
     <ToggleGroup type="single" variant="outline" spacing={0} aria-label={label} disabled={disabled} value={value} className="grid auto-cols-fr grid-flow-col"
-      aria-invalid={invalid || undefined} aria-describedby={describedBy} onValueChange={(v) => { if (v) onPick(v) }}>
+      aria-invalid={invalid || undefined} aria-describedby={describedBy} onValueChange={(v) => { if (v) onPick(v) }}
+      onKeyDown={(e) => { stepped.current = STEPS.includes(e.key) && !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) }}
+      onPointerDown={() => { stepped.current = false }}
+      onFocus={(e) => {
+        if (!stepped.current) return
+        stepped.current = false
+        if (e.target instanceof HTMLButtonElement && e.target.getAttribute("aria-checked") === "false") e.target.click()
+      }}>
       {choices.map((n) => (
         <ToggleGroupItem key={n} className={cn(CHOSEN, "min-w-10 gap-1")} value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
       ))}

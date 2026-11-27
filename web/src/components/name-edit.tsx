@@ -134,7 +134,7 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
     return (
       <>
         <h2 className="truncate text-sm font-semibold">{shown}</h2>
-        <Button ref={pencil} size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent" aria-label={`Rename ${shown}`} title="Rename"
+        <Button ref={pencil} size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
           aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }}>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>
@@ -142,9 +142,9 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
     )
   }
   return (
-    <span className="flex min-w-0 flex-col gap-1">
+    <span className="flex min-w-0 flex-col gap-1 max-sm:flex-1">
       <span className="flex min-w-0 items-center gap-1">
-        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold" value={naming.text} placeholder={placeholder}
+        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold max-sm:w-auto max-sm:min-w-[8rem] max-sm:flex-1" value={naming.text} placeholder={placeholder}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }} onBlur={() => finish(true)}
           onKeyDown={(e) => {

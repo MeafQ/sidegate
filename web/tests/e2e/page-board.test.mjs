@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { server, slotView, source } from "./fake-daemon.mjs"
+import { ruleList, seedRules, server, slotView, source, splitRouteView } from "./fake-daemon.mjs"
 import {
   servePage, addSlot, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, nav,
   newSlot, open, opened, readsAnswered, requests, rowOf, saveButton, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
@@ -860,7 +860,7 @@ describe("the board", () => {
       withUnifi("eu")
       daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), leavingBy: null, status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
       await page.reload()
-      const reason = tile(page, "EU").getByText("Offline", { exact: true })
+      const reason = tile(page, "EU").locator("[data-slot=slot-line]").getByText("Offline", { exact: true })
       await reason.waitFor()
       assert.match(await reason.getAttribute("class"), /text-destructive/, "the reason is a status line, not muted words")
       assert.doesNotMatch(await dot(tile(page, "EU"), "Failed").getAttribute("class"), /bg-success/, "a failed slot never looks like it serves")
@@ -1416,7 +1416,7 @@ describe("Dashboard", () => {
       withUnifi("eu")
       daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
       await page.reload()
-      const reason = eu.getByText("Offline", { exact: true })
+      const reason = eu.locator("[data-slot=slot-line]").getByText("Offline", { exact: true })
       await reason.waitFor()
       assert.match(await reason.getAttribute("class"), /text-destructive/)
       assert.match(await dot(eu, "Failed").getAttribute("class"), /bg-destructive/, "the dot is as red as its words")
@@ -1622,7 +1622,9 @@ describe("Dashboard", () => {
         const icon = page.locator("header").getByRole("button", { name: words, exact: true })
         await icon.waitFor()
         assert.equal((await icon.innerText()).trim(), "")
-        assert.match(await icon.locator("svg").getAttribute("class"), colour)
+        assert.match(await icon.locator("svg").first().getAttribute("class"), colour)
+        assert.match(await icon.locator("[data-slot=wan-cue] svg").getAttribute("class"), colour, "its cue says it by its shape too, in the same colour")
+        assert.equal(await icon.getAttribute("data-variant"), "outline", "in the Theme button's chrome")
         await icon.hover()
         await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ") === `WAN ${said}`, "its card, the page's Card, says it")
       } finally {
@@ -1630,4 +1632,157 @@ describe("Dashboard", () => {
       }
     })
   }
+})
+
+/** The contrast of an element's words on the ground drawn under them, as WCAG has it: every ground from the page's down is painted in
+ * turn on a canvas, as the screen composites them, and the words over that. */
+const contrastOf = (locator) => locator.evaluate((el) => {
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  const read = (colour) => {
+    paint.fillStyle = colour
+    paint.fillRect(0, 0, 1, 1)
+    return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3)
+  }
+  const grounds = []
+  for (let at = el; at; at = at.parentElement) grounds.unshift(getComputedStyle(at).backgroundColor)
+  read("#fff")
+  for (const ground of grounds) read(ground)
+  const lum = (rgb) => {
+    const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const ground = lum(read(grounds.at(-1)))
+  const ink = lum(read(getComputedStyle(el).color))
+  return (Math.max(ground, ink) + 0.05) / (Math.min(ground, ink) + 0.05)
+})
+
+/** A colour as drawn once its transitions have ended. */
+const settled = (locator, property) => locator.evaluate(async (el, p) => {
+  await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+  return getComputedStyle(el)[p]
+}, property)
+
+describe("the board at a glance", () => {
+  const failEu = () => daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
+
+  test("17. a failed slot's tile is red at its edge and in its ground, with an Offline badge whose words read 5.5:1 in either theme; a serving one has neither", async () => {
+    for (const theme of ["light", "dark"]) {
+      daemon.reset()
+      const { page, close } = await open("", { theme, width: 1280 })
+      try {
+        const eu = tile(page, "EU")
+        await eu.waitFor()
+        assert.equal(await eu.locator("[data-slot=offline-badge]").count(), 0, `${theme}: a serving slot has no badge`)
+        const rest = await eu.evaluate((el) => getComputedStyle(el).backgroundColor)
+        failEu()
+        await page.reload()
+        const badge = eu.locator("[data-slot=offline-badge]")
+        await badge.waitFor()
+        assert.equal((await badge.innerText()).trim(), "Offline")
+        assert.equal(await badge.locator("svg").count(), 1, `${theme}: with its mark`)
+        const ratio = await contrastOf(badge)
+        assert.ok(ratio >= 5.5, `${theme}: the badge's words read ${ratio.toFixed(2)}:1`)
+        assert.equal(await eu.getAttribute("data-failed"), "true")
+        assert.notEqual(await eu.evaluate((el) => getComputedStyle(el).backgroundColor), rest, `${theme}: the failed tile's ground is its own`)
+        assert.match(await eu.evaluate((el) => getComputedStyle(el).boxShadow), /rgb|oklch|lab/, `${theme}: and its edge`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. Add is a plain button, no button primitive's, its dashed box apart from a VPN Client UniFi manages, in either theme", async () => {
+    for (const theme of ["light", "dark"]) {
+      daemon.reset()
+      daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n0", name: "Office WireGuard", enabled: true }] } })
+      const { page, close } = await open("", { theme, width: 1280 })
+      try {
+        const add = addSlot(page)
+        await add.waitFor()
+        assert.equal(await add.getAttribute("data-slot"), null, `${theme}: not the button primitive's`)
+        assert.equal(await add.getAttribute("type"), "button")
+        const office = tile(page, "Office WireGuard")
+        const look = (el) => el.evaluate((e) => { const s = getComputedStyle(e); return [s.backgroundColor, s.borderTopColor, s.borderTopStyle] })
+        const [addLook, officeLook] = [await look(add), await look(office)]
+        assert.equal(addLook[2], "dashed")
+        assert.notEqual(addLook[0], officeLook[0], `${theme}: Add's ground is not the managed client's`)
+        assert.notEqual(addLook[1], officeLook[1], `${theme}: nor its edge`)
+        await add.hover()
+        assert.notEqual(await settled(add, "backgroundColor"), addLook[0], `${theme}: Add answers the pointer`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. on a 360 px phone a split route's line is 40 px tall, a timed switch's end 40 px tall, 8 px off its Exit with corners of its own, and a tile's header buttons 8 px apart", async () => {
+    const US = ruleList("us", "US streaming")
+    daemon.set(seedRules(US))
+    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }]
+    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
+    const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits), createdAt: new Date(Date.now() + 60_000).toISOString() }
+    const eu = { ...daemon.slot("eu"), revert: { exit: { kind: "direct" }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }
+    daemon.set({ splitRoutes: splits, slots: new Map([["eu", eu], ["tv", tv]]) })
+    const { page, close } = await open("", { width: 360, touch: true })
+    try {
+      const line = tile(page, "Apple TV").locator("[data-slot=split-state]")
+      await line.waitFor()
+      assert.equal((await line.boundingBox()).height, 40, "the split route's line")
+      const timer = tile(page, "EU").locator("[data-slot=timer-segment]")
+      await timer.waitFor()
+      const exit = tile(page, "EU").getByRole("combobox", { name: "Exit of EU" })
+      const [t, x] = [await timer.boundingBox(), await exit.boundingBox()]
+      assert.equal(t.height, 40, "the timed switch's end")
+      assert.equal(Math.round(t.x - (x.x + x.width)), 8, "8 px off the Exit")
+      const corners = (el, side) => el.evaluate((e, s) => { const c = getComputedStyle(e); return [c[`borderTop${s}Radius`], c[`borderBottom${s}Radius`]] }, side)
+      assert.ok((await corners(timer, "Left")).every((r) => parseFloat(r) > 0), "the end's own corners")
+      assert.ok((await corners(exit, "Right")).every((r) => parseFloat(r) > 0), "the Exit's own corners")
+      const [del, unifi] = [await tile(page, "EU").getByRole("button", { name: "Delete EU" }).boundingBox(), await tile(page, "EU").getByRole("link", { name: "Open EU in UniFi" }).boundingBox()]
+      assert.equal(Math.round(unifi.x - (del.x + del.width)), 8, "Delete and Open in UniFi 8 px apart")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. while a slot's Exit pick is out its pencil dims as its Delete does", async () => {
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      const eu = tile(page, "EU")
+      const pencil = eu.getByRole("button", { name: "Rename EU" })
+      await pencil.waitFor()
+      assert.equal(await settled(pencil, "opacity"), "1", "at rest")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/eu", async (r) => { await held; await r.continue() }, { times: 1 })
+      await eu.getByRole("combobox", { name: "Exit of EU" }).click()
+      await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
+      const del = eu.getByRole("button", { name: "Delete EU" })
+      await until(() => del.isDisabled(), "Delete takes no press")
+      assert.equal(await pencil.getAttribute("aria-disabled"), "true")
+      assert.equal(await settled(pencil, "opacity"), await settled(del, "opacity"), "the pencil as dim as Delete")
+      release()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. on a 360 px phone a split route's name field leaves its heading's buttons on its line", async () => {
+    const US = ruleList("us", "US streaming")
+    daemon.set(seedRules(US))
+    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [] }, [])]])
+    daemon.set({ splitRoutes: splits })
+    const { page, close } = await open("split-routes/sr-tv", { width: 360, touch: true })
+    try {
+      const heading = page.locator("[data-slot=split-route-heading]")
+      await heading.getByRole("button", { name: "Rename Home" }).click()
+      const field = heading.getByLabel("Name of Home")
+      await field.waitFor()
+      const del = heading.getByRole("button", { name: "Delete Home" })
+      const [f, d] = [await field.boundingBox(), await del.boundingBox()]
+      assert.ok(Math.abs((f.y + f.height / 2) - (d.y + d.height / 2)) < 2, `the field and Delete on one line: ${JSON.stringify([f, d])}`)
+      assert.ok(f.width >= 128, `the field keeps room to type: ${f.width}`)
+    } finally {
+      await close()
+    }
+  })
 })
