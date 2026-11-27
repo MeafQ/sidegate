@@ -1,8 +1,8 @@
 import { counted, DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
-import { rate, serverStanding, type Rating } from "./health.ts"
+import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { DEEPLINK_WORDS } from "./rule-text.ts"
 import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, RuleSourceView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
-import { anyTrouble } from "./rule-sources.ts"
+import { listTrouble, refreshTroubled, sourceOf } from "./rule-sources.ts"
 
 /** Amber or red. */
 export type Tone = "warn" | "bad"
@@ -34,9 +34,11 @@ export type Traffic =
 export type Refresh = { failing: false; at: string | null } | { failing: true; code: Failure | null }
 
 /** What a source's or a group's troubles are read from. A group has servers and failovers alone. `failovers` is null until the
- * week is read. */
+ * week is read. `missing` counts the servers it keeps that its list no longer has. `initial`: a subscription whose first refresh
+ * failed, which has no servers and no refresh that worked, and says so once. */
 type Readings = {
-  servers: { listed: number; down: number } | null
+  initial: boolean
+  servers: { listed: number; down: number; missing: number } | null
   expiry: Expiry | null
   traffic: Traffic | null
   failovers: number | null
@@ -57,16 +59,22 @@ export const leftWords = (t: Left) => `${leftAmount(t)} left`
 export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_BAD ? "bad" : n >= FAILOVERS_WARN ? "warn" : null)
 export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
 
-/** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. */
-export type Trouble = { kind: (typeof TROUBLES)[number]["kind"]; tone: Tone; words: string }
+/** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. `lists` is
+ * Rule lists' own, a list's trouble in the sidebar. */
+export type Trouble = { kind: (typeof TROUBLES)[number]["kind"] | "lists"; tone: Tone; words: string }
 
 const NO_SERVERS = "No servers"
 export const REFRESH_FAILING = "Refresh failing"
+const INITIAL_FAILED = "Initial refresh failed"
+
+/** No server present: "No servers", or the missing ones it still shows, which the table right under it draws. */
+const emptyWords = (missing: number) => (missing === 0 ? NO_SERVERS : missing === 1 ? "1 server missing" : `All ${missing} missing`)
 
 /** Every trouble there is, in the one order the list and the heading both give them. A server not rated lately is neither up nor
  * down, since the daemon probes only when it needs the answer, so only every server down is "No server up". */
 const TROUBLES = [
-  { kind: "empty", of: ({ servers: s }: Readings): [Tone, string] | null => (s?.listed === 0 ? ["bad", NO_SERVERS] : null) },
+  { kind: "initial", of: ({ initial }: Readings): [Tone, string] | null => (initial ? ["bad", INITIAL_FAILED] : null) },
+  { kind: "empty", of: ({ servers: s }: Readings): [Tone, string] | null => (s?.listed === 0 ? ["bad", emptyWords(s.missing)] : null) },
   { kind: "servers", of: ({ servers: s }: Readings): [Tone, string] | null => (s && s.listed > 0 && s.down === s.listed ? ["bad", "No server up"] : null) },
   { kind: "expiry", of: ({ expiry: e }: Readings): [Tone, string] | null =>
     e?.kind === "expired" ? ["bad", expiryWords(e)] : e?.kind === "expires" && e.soon ? ["warn", expiryWords(e)] : null },
@@ -82,8 +90,8 @@ const TROUBLES = [
   { kind: "refresh", of: ({ refresh }: Readings): [Tone, string] | null => (refresh?.failing ? ["warn", REFRESH_FAILING] : null) },
 ] as const
 
-/** Whether a source or group lists no server at all, as its list entry and a slot's box on it both say. */
-export const noServers = (troubles: readonly Trouble[]) => troubles.some((t) => t.kind === "empty")
+/** Whether its troubles already say it has no server, so its count would say nothing more. */
+export const saysEmpty = (troubles: readonly Trouble[]) => troubles.some((t) => t.kind === "empty" || t.kind === "initial")
 
 function troublesOf(readings: Readings): Trouble[] {
   return TROUBLES.flatMap(({ kind, of }) => { const t = of(readings); return t ? [{ kind, tone: t[0], words: t[1] }] : [] })
@@ -210,9 +218,18 @@ export const splitRouteRefusalWords = (refusal: Parameters<typeof refusalWords>[
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */
 export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
 
-/** Rule lists' trouble, as their entry in the sidebar says it: a source whose reads fail, or a list its bundle or profile left behind. */
-export const listsFailing = (sources: readonly RuleSourceView[], lists: readonly RuleListView[]): Trouble[] =>
-  (anyTrouble(sources, lists) ? [{ kind: "refresh", tone: "warn", words: REFRESH_FAILING }] : [])
+/** Rule lists' trouble, as their entry in the sidebar says it: the worst of every list's and every source's, red before amber and,
+ * at one tone, a list's own trouble before a source's failing refresh. A source whose reads fail with no list picked of it yet
+ * still fails. */
+export function listsTrouble(sources: readonly RuleSourceView[], lists: readonly RuleListView[]): Trouble[] {
+  const found = [
+    ...lists.flatMap((l) => { const t = listTrouble(l, sourceOf(l, sources)); return t ? [t] : [] }),
+    ...(sources.some(refreshTroubled) ? [{ kind: "failing", tone: "warn", words: REFRESH_FAILING } as const] : []),
+  ]
+  const rank = (t: (typeof found)[number]) => (t.tone === "bad" ? 0 : 2) + (t.kind === "failing" ? 1 : 0)
+  const worst = found.toSorted((a, b) => rank(a) - rank(b))[0]
+  return worst ? [{ kind: worst.kind === "failing" ? "refresh" : "lists", tone: worst.tone, words: worst.words }] : []
+}
 
 /** The trouble of a kind, for the heading to draw where that fact stands. */
 export const troubleOf = (troubles: readonly Trouble[], kind: Trouble["kind"]) => troubles.find((t) => t.kind === kind) ?? null
@@ -223,6 +240,10 @@ export type Dot = { kind: "rated"; rating: Rating; why: string[] } | { kind: "fi
 
 /** A dot with nothing to say yet, as an entry the page hasn't rated draws. */
 export const UNRATED: Dot = { kind: "rated", rating: "none", why: [] }
+
+/** What a dot says: its reasons, which are a source's or group's own and never a server's Unstable or Offline; with none, its
+ * rating's word; and Refreshing… while the first refresh runs. */
+export const dotWords = (dot: Dot) => (dot.kind === "first" ? "Refreshing…" : dot.why.length > 0 ? dot.why.join(" · ") : RATING_WORDS[dot.rating])
 
 function dotOf(troubles: readonly Trouble[], up: boolean): Dot {
   const why = troubles.map((t) => t.words)
@@ -244,9 +265,11 @@ export const fetchedOf = (origin: SourceView["origin"]): Fetched =>
 
 /** Everything a source's heading says, and the troubles its list entry repeats. `facts` is null for a subscription no refresh has
  * worked for yet and none has read the quota of, whose heading is its name, Refresh and actions. `expiry` and `traffic` are a
- * subscription's, and `traffic` is null once it has expired. */
+ * subscription's, and `traffic` is null once it has expired. `autoOff`: a paused subscription with servers to use, whose failing
+ * refreshes are no trouble, since none runs until the owner asks. */
 export type Standing = {
   fetched: Fetched
+  autoOff: boolean
   facts: { expiry: Expiry | null; traffic: Traffic | null } | null
   refresh: Refresh | null
   troubles: Trouble[]
@@ -279,13 +302,21 @@ export function trafficOf({ upload, download, limit, expires, refills, observedA
   }
 }
 
+/** Whether a subscription has expired, as its heading says it: only once a refresh worked or read its quota. */
+export function isExpired(source: SourceView, now: number): boolean {
+  if (source.origin.kind !== "remote") return false
+  const { quota } = source.origin.provider
+  return (fetchedOf(source.origin) === "worked" || quota.observedAt !== null) && expiryOf(quota.expires, now).kind === "expired"
+}
+
 const refreshOf = ({ fetch }: Remote): Refresh => (fetch.failures > 0 ? { failing: true, code: fetch.failureCode } : { failing: false, at: fetch.checkedAt })
 
 /** A source as its heading, its list entry and its Exit option say it, from its servers and its week's failovers. Its dot is its
  * own troubles alone: no first choice, since the heading speaks of none. `servers` is null until the server list is read, and
  * `failovers` until the week is; until then neither the dot nor the list counts them. While its first refresh runs it has no
- * trouble and its dot is Pending. A refresh that failed before any worked lists no servers, which is a trouble. An expired
- * subscription says so once: its servers going down or away and its refreshes failing follow from it, so neither is a trouble. */
+ * trouble and its dot is Pending. A refresh that failed before any worked says so once, as Initial refresh failed. An expired
+ * subscription says so once: its servers going down or away and its refreshes failing follow from it, so neither is a trouble.
+ * A paused one with servers to use has no refresh trouble: its last refresh's failure stays in `refresh`, for Refresh's card. */
 export function standingOf(source: SourceView, servers: readonly ServerView[] | null, failovers: number | null, now = Date.now()): Standing {
   const present = (servers ?? []).filter((s) => s.presence === "present")
   const remote = source.origin.kind === "remote" ? source.origin : null
@@ -297,12 +328,16 @@ export function standingOf(source: SourceView, servers: readonly ServerView[] | 
     traffic: remote && expiry?.kind !== "expired" ? trafficOf(remote.provider.quota, now) : null,
   }
   const expired = facts?.expiry?.kind === "expired"
+  const initial = fetched === "never" && !expired
+  const autoOff = remote !== null && remote.paused && fetched === "worked" && (present.length > 0 || source.resolved.length > 0)
   const refresh = remote && refreshOf(remote)
+  const missing = (servers ?? []).filter((s) => s.presence === "missing").length
   const troubles = troublesOf({
-    servers: expired || fetched === "first" || servers === null ? null : { listed: present.length, down: present.filter(isDown).length },
-    expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null, failovers, refresh: expired ? null : refresh,
+    initial,
+    servers: expired || initial || fetched === "first" || servers === null ? null : { listed: present.length, down: present.filter(isDown).length, missing },
+    expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null, failovers, refresh: expired || initial || autoOff ? null : refresh,
   })
-  return { fetched, facts, refresh, troubles, dot: fetched === "first" ? { kind: "first", rating: "none", why: [] } : dotOf(troubles, present.some(isUp)) }
+  return { fetched, autoOff, facts, refresh, troubles, dot: fetched === "first" ? { kind: "first", rating: "none", why: [] } : dotOf(troubles, present.some(isUp)) }
 }
 
 /** How a set of ratings adds up: the highest of them. */
@@ -311,21 +346,24 @@ export const WORSE: Record<Rating, number> = { none: 0, good: 1, unstable: 2, ba
 export type GroupState = { first: ServerView | undefined; up: number; total: number; troubles: Trouble[] } & Extract<Dot, { kind: "rated" }>
 
 /** A group as a slot on it would find it: how many servers could take over now, whether all are down, failovers, and the server
- * a slot gets, which is its first row. The dot is that row's rating, Unchecked included, unless the group's own trouble is worse. `troubles` are its
- * own, for its list entry. `servers` is null until the server list is read, and until then the group has no servers trouble. */
+ * a slot gets, which is its first row. The dot is that row's rating, Unchecked included, unless the group's own trouble is worse;
+ * one it takes of that row says so, "First choice: Offline · Not responding", so the group never reads as Offline itself. `troubles`
+ * are its own, for its list entry. `servers` is null until the server list is read, and until then the group has no servers trouble. */
 export function groupState(group: Pick<GroupView, "resolved" | "firstChoice" | "moves7d">, servers: Map<LineageId, ServerView> | null): GroupState {
   const members = group.resolved.flatMap((id) => { const s = servers?.get(id); return s ? [s] : [] })
   const up = members.filter(isUp).length
   const total = group.resolved.length
   const first = group.firstChoice ? servers?.get(group.firstChoice) : undefined
   const troubles = troublesOf({
-    servers: servers && { listed: total, down: members.filter(isDown).length },
+    initial: false,
+    servers: servers && { listed: total, down: members.filter(isDown).length, missing: 0 },
     expiry: null, traffic: null, failovers: group.moves7d, refresh: null,
   })
   const own: Extract<Dot, { kind: "rated" }> = { kind: "rated", rating: troubles.some((t) => t.tone === "bad") ? "bad" : troubles.length > 0 ? "unstable" : "none", why: troubles.map((t) => t.words) }
   const row = first ? rate(first) : null
   const ownWins = row && WORSE[own.rating] > WORSE.good && WORSE[own.rating] >= WORSE[row.rating]
-  const judged = !row || ownWins ? own : { kind: "rated" as const, rating: row.rating, why: [...own.why, ...row.why.map((w) => `First choice: ${w}`)] }
+  const firstWhy = row && (row.rating === "good" && row.why.length === 0 ? [] : [`First choice: ${[RATING_WORDS[row.rating], ...row.why].join(" · ")}`])
+  const judged = !row || ownWins ? own : { kind: "rated" as const, rating: row.rating, why: [...own.why, ...(firstWhy ?? [])] }
   return { first, up, total, ...judged, troubles }
 }
 

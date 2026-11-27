@@ -781,7 +781,7 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a group's header dot is its first choice's, and its count agrees with its rows", async () => {
+  test("17. a group's header dot is its first choice's, said as its first choice's, never the group's own Offline, its card on a tap or the keys, and its count agrees with its rows", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     const { page, close } = await open("groups/all-aurora")
     try {
@@ -789,8 +789,11 @@ describe("the Servers table", () => {
       await until(async () => (await rows.count()) === 3, "the group's three rows")
       await rowOf(page, "Frankfurt").getByRole("img", { name: "Offline", exact: true }).waitFor()
       for (const name of ["Amsterdam", "Paris"]) await rowOf(page, name).getByRole("img", { name: "Online", exact: true }).waitFor()
-      const header = page.locator("[data-slot=group-heading]").getByRole("img").first()
-      await until(async () => (await header.getAttribute("title")) === "Offline · First choice: Not responding", "the dot is its first choice's")
+      const dot = page.locator("[data-slot=group-heading]").getByRole("button", { name: "First choice: Offline · Not responding", exact: true })
+      await dot.waitFor()
+      assert.equal(await dot.getAttribute("title"), null, "no hover-only title")
+      await dot.focus()
+      await page.locator("[data-radix-popper-content-wrapper]").getByText("First choice: Offline · Not responding", { exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -802,7 +805,7 @@ describe("the Servers table", () => {
     const { page, close } = await open("groups/all-aurora")
     try {
       await rowOf(page, "Frankfurt").getByRole("img", { name: "Unchecked", exact: true }).waitFor()
-      assert.equal(await page.locator("[data-slot=group-heading]").getByRole("img").first().getAttribute("title"), "Unchecked · First choice: Last checked 3h ago")
+      await page.locator("[data-slot=group-heading]").getByRole("button", { name: "First choice: Unchecked · Last checked 3h ago", exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -1066,7 +1069,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. a Save as group that takes no press is the stock disabled outline button, no dashed frame, and its reason stands under the pointer", async () => {
+  test("17. a Save as group that takes no press is the stock disabled outline button, no dashed frame, and its reason stands beside it in quiet words", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers", { width: 1280 })
     try {
@@ -1081,10 +1084,11 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         const c = getComputedStyle(el)
         const box = el.getBoundingClientRect()
         const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
-        return { border: c.borderTopStyle, variant: el.dataset.variant, why: under?.closest("[title]")?.getAttribute("title") }
+        const why = document.getElementById(el.getAttribute("aria-describedby") ?? "")
+        return { border: c.borderTopStyle, variant: el.dataset.variant, title: under?.closest("[title]")?.getAttribute("title") ?? null, why: why?.textContent, muted: why?.classList.contains("text-muted-foreground") }
       })
-      assert.deepEqual(drawn, { border: "solid", variant: "outline", why: "No servers match current filters" })
-      assert.equal(await saveAs.getAttribute("title"), "No servers match current filters")
+      assert.deepEqual(drawn, { border: "solid", variant: "outline", title: null, why: "No servers match", muted: true })
+      await page.getByText("No servers match", { exact: true }).waitFor()
     } finally {
       await close()
     }

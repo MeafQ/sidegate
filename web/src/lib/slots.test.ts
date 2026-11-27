@@ -76,10 +76,9 @@ describe("slotLine", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
-  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
+  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerServers: null }
   const kind = (slot: SlotView, patch: Partial<LineFacts> = {}) => slotLine(slot, { ...facts, ...patch }).kind
   const unifi = (patch: Partial<SlotView["unifi"]>): SlotView => ({ ...SLOT, unifi: { ...SLOT.unifi, ...patch } })
-  const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
 
   test("a failed slot says why, a pool's and a server's alike", () => {
     const dead = (exit: SlotView["exit"]) => slotLine({ ...SLOT, exit, status: "failed", downReason: "confirmedDead" }, facts)
@@ -104,8 +103,8 @@ describe("slotLine", () => {
   test("then the daemon's move, its checks and its failure, a failed slot whose Exit has no servers in the list's words", () => {
     assert.equal(kind({ ...SLOT, pending: true }), "switching")
     assert.equal(kind({ ...SLOT, status: "checking" }), "checking")
-    assert.equal(kind({ ...SLOT, status: "failed" }, { ownerTroubles: EMPTY }), "ownerEmpty")
-    assert.equal(kind({ ...SLOT, status: "failed", exit: { kind: "server", server: id("a") } }, { ownerTroubles: EMPTY }), "failed", "a server Exit has no owner")
+    assert.equal(kind({ ...SLOT, status: "failed" }, { ownerServers: 0 }), "ownerEmpty")
+    assert.equal(kind({ ...SLOT, status: "failed", exit: { kind: "server", server: id("a") } }, { ownerServers: 0 }), "failed", "a server Exit has no owner")
     assert.equal(kind({ ...SLOT, runtime: { ...SLOT.runtime, networkEstablished: false } }), "notConnected")
   })
   test("a serving slot with no handshake is connecting while that is new and then not connected, and every other state is its own meanwhile", () => {
@@ -132,7 +131,7 @@ describe("a settled slot no pass vouches for", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a"), id("b")] }]
-  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
+  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerServers: null }
   /* The runtime's last pass could vouch for no server: none applied, its phase unknown. */
   const unvouched: SlotView = { ...SLOT, appliedServer: null, runtime: { ...SLOT.runtime, phase: "unknown", applied: { kind: "down", reason: "unselected" } } }
 
@@ -271,8 +270,7 @@ describe("a slot's routes", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
-  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
-  const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
+  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerServers: null }
   const line = (route: Route, patch: Partial<LineFacts> = {}) => routeLine(route, { ...facts, ...patch })
 
   test("are its default and its rules in order", () => {
@@ -296,17 +294,16 @@ describe("a slot's routes", () => {
     assert.deepEqual(line(failed("noUsableServer"), { ownerServers: 3 }), { kind: "ownerOffline", exit: group }, "noUsableServer of a full pool")
     assert.deepEqual(line(failed("confirmedDead"), { ownerServers: 3 }), { kind: "ownerOffline", exit: group })
     assert.deepEqual(line(failed(null), { ownerServers: 3 }), { kind: "ownerOffline", exit: group })
-    assert.deepEqual(line(failed("noUsableServer"), { ownerServers: 3, ownerTroubles: EMPTY }), { kind: "ownerOffline", exit: group }, "members outrank the list's words")
     assert.deepEqual(line(failed("serverRefused"), { ownerServers: 3 }), { kind: "failed", reason: "Server unsupported" }, "a reason of its own stays")
     assert.deepEqual(slotLine(inState("failed", [], { exit: group, downReason: "noUsableServer" }), { ...facts, ownerServers: 2 }), { kind: "ownerOffline", exit: group })
   })
   test("All servers is an owner as a group is, empty or not", () => {
     const all = (status: SlotRuleView["status"], on: string | null) => ruleRoute(inState("direct"), ruleOf(status, on, { exit: { kind: "all" } }))
-    assert.deepEqual(line(all("failed", null), { ownerTroubles: EMPTY }), { kind: "ownerEmpty", exit: { kind: "all" } })
+    assert.deepEqual(line(all("failed", null), { ownerServers: 0 }), { kind: "ownerEmpty", exit: { kind: "all" } })
     assert.equal(line(all("failed", null)).kind, "failed")
     assert.equal(line(all("serving", "b")).kind, "on")
     const slot = inState("failed", [], { exit: { kind: "all" } })
-    assert.deepEqual(slotLine(slot, { ...facts, ownerTroubles: EMPTY }), { kind: "ownerEmpty", exit: { kind: "all" } })
+    assert.deepEqual(slotLine(slot, { ...facts, ownerServers: 0 }), { kind: "ownerEmpty", exit: { kind: "all" } })
   })
   test("a tunnel with no handshake is a trouble while any route needs it, and none for Direct and Block alone", () => {
     const without = (slot: SlotView) => ({ ...slot, runtime: { ...slot.runtime, networkEstablished: false } })

@@ -19,7 +19,7 @@ import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
-import { groupState, noServers, UNRATED } from "@/lib/troubles"
+import { groupState, UNRATED } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type RuleListView, type ServerExit, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
 import { exitServers, exitWords, listName, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -164,7 +164,7 @@ function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltIn
   const empty = all.resolved.length === 0
   return (
     <CommandItem {...current(chosen, empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}>
-      <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={groupState(all, list.state === "read" ? servers : null)} /></Lead></span>
+      <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={groupState(all, list.state === "read" ? servers : null)} said={empty ? ["No servers"] : undefined} /></Lead></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={all.name} held={all.resolved.length} muted={empty} />
         {empty && <Toned tone="bad">No servers</Toned>}
@@ -183,10 +183,10 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   row: Exitable; standing: Standing; chosen: boolean; stats: ReactNode; onPick: () => void; onOpen: () => void; list: Read<unknown>
 }) {
   const navigate = useNavigate()
+  /* Its servers are the ones the daemon resolves it to, read with the view, whatever its troubles say: a source whose first refresh
+   * failed, one that expired, and one whose every server is missing hold none, as one that lists none does. */
   const held = row.kind === "group" ? row.group.resolved.length : row.source.resolved.length
-  /* A source has none when its standing says so, which counts present servers once the server list answers, as the daemon
-   * does. A group's are its own rule's, read with the view. */
-  const empty = row.kind === "group" ? row.group.resolved.length === 0 : noServers(standing.troubles)
+  const empty = held === 0
   if (standing.dot.kind === "first") {
     return (
       <CommandItem {...current(chosen)} value={row.id} keywords={[row.name]} disabled>
@@ -199,7 +199,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   return (
     <CommandItem {...current(chosen, empty && "items-start")} value={row.id} keywords={[row.name]}
       onSelect={() => { if (!empty) return onPick(); onOpen(); navigate(row.to) }}>
-      <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={standing.dot} /></Lead></span>
+      <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={standing.dot} said={empty ? standing.troubles.map((t) => t.words) : undefined} /></Lead></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={row.name} held={held} muted={empty} />
         {empty && standing.troubles.length > 0 && (
@@ -397,7 +397,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
         <CommandGroup heading="Split routes">
           {splitRows.map((sr) => (
             <SplitOption key={sr.id} splitRoute={sr} chosen={value?.kind === "split" && value.split === sr.id}
-              troubled={splitRouteTroubles(sr, { slots, builtIns }, standings, list.state === "read" ? servers : null).length > 0} groups={groups} sources={sources} servers={servers} ruleLists={ruleLists}
+              troubled={splitRouteTroubles(sr, { slots, builtIns, groups, sources }).length > 0} groups={groups} sources={sources} servers={servers} ruleLists={ruleLists}
               hover={held(`split:${sr.id}`)} onPick={() => pick({ kind: "split", split: sr.id })} />
           ))}
         </CommandGroup>

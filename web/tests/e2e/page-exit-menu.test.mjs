@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: a slot's Exit menu.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, server, slotView } from "./fake-daemon.mjs"
+import { groupView, server, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
   servePage, BASE, daemon, ENGINES, highlightOf, manyServers, nav, open, readsAnswered, requests, shownWords, tile, toneOf,
   until,
@@ -113,15 +113,17 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. a source whose servers are all missing has no servers in the Exit menu as in the list: its row says No servers with Open, and a press opens its page and picks nothing", async () => {
+  test("17. a source whose servers are all missing has no servers in the Exit menu as in the list: its row says how many are missing with Open, and a press opens its page and picks nothing", async () => {
+    const n = daemon.catalogue().filter((l) => l.source === "aurora").length
+    const words = n === 1 ? "1 server missing" : `All ${n} missing`
     daemon.set({ catalogue: daemon.catalogue().map((l) => (l.source === "aurora" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l)) })
     const { page, close } = await open("")
     try {
-      await nav(page).locator('a[href$="/sources/aurora"]').getByText("No servers", { exact: true }).waitFor()
+      await nav(page).locator('a[href$="/sources/aurora"]').getByText(words, { exact: true }).waitFor()
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const option = page.getByRole("dialog").locator('[data-value="source:aurora"]')
       await option.getByRole("link", { name: "Open" }).waitFor({ timeout: 5000 })
-      assert.equal(await option.getByText("No servers", { exact: true }).count(), 1, "its words under its name")
+      assert.equal(await option.getByText(words, { exact: true }).count(), 1, "its words under its name")
       assert.equal(await option.getByText("—").count(), 0, "Open stands where the dashes stood")
       await option.getByText("Aurora", { exact: true }).click()
       await page.waitForURL(/\/sources\/aurora$/)
@@ -129,6 +131,46 @@ describe("the Exit menu", () => {
     } finally {
       await close()
     }
+  })
+
+  test("17. a source with no server to take over is never picked, whatever its words: its first refresh failed, it expired, all its servers are missing, or the server list is unread; Open and Enter open its page, and one whose first refresh runs takes no press", async () => {
+    const t = troubledSources()
+    const catalogue = t.servers.filter((l) => l.source !== "expired").map((l) => (l.source === "steady" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l))
+    daemon.set({
+      catalogue, sources: new Map(t.sources.map((x) => [x.id, x])), refreshes: t.refreshes, analytics: t.analytics,
+      slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "direct" } })]]),
+    })
+    const unpickable = [["broken", "Broken", /^Initial refresh failed$/], ["expired", "Northwind", /^Expired 2d ago/], ["steady", "Steady", /^All 3 missing$/]]
+    const check = async (read) => {
+      const { page, close } = await open("")
+      try {
+        const menu = page.getByRole("dialog")
+        const openMenu = async () => {
+          await page.getByRole("combobox", { name: "Exit of EU" }).click()
+          await menu.getByPlaceholder("Search").fill("")
+          await menu.locator('[data-value="source:broken"]').waitFor()
+        }
+        await openMenu()
+        assert.equal(await menu.locator('[data-value="source:new"]').getAttribute("aria-disabled"), "true", "the first refresh runs: no press")
+        for (const [id, name, words] of unpickable) {
+          const option = menu.locator(`[data-value="source:${id}"]`)
+          await option.getByRole("link", { name: "Open" }).waitFor({ timeout: 5000 })
+          if (read) assert.match((await option.locator("span.flex-col > span").nth(1).innerText()).replace(/\s+/g, " ").trim(), words, `${id}: its words under its name`)
+          await menu.getByPlaceholder("Search").fill(name)
+          await until(async () => (await option.getAttribute("data-selected")) === "true", `${id}: the search highlights it`)
+          await page.keyboard.press("Enter")
+          await page.waitForURL(new RegExp(`/sources/${id}$`))
+          await page.goBack()
+          await openMenu()
+        }
+        assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing is picked")
+      } finally {
+        await close()
+      }
+    }
+    await check(true)
+    daemon.set({ readFails: { "api/servers": 1000 } })
+    await check(false)
   })
 
   test("17. a failed box on an Exit with no servers says No servers in its Trouble words with Open to that Exit's page", async () => {

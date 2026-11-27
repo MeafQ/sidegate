@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { ActionCard, Fact, type Line } from "@/components/card"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
-import { Nav, useStandings, worstOf } from "@/components/nav"
+import { Nav, useListsTrouble, useStandings, worstOf } from "@/components/nav"
 import { splitRouteAt } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
@@ -152,7 +152,8 @@ export function AppShell() {
   const named = !view.data || !/^\/(sources|groups|split-routes)\//.test(pathname) || pathname === NEW_GROUP
     || rows.some((r) => r.to === pathname) || view.data.splitRoutes.some((sr) => splitRouteAt(sr.id) === pathname)
   const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]) || "Not found"
-  const worst = worstOf(standings)
+  const lists = useListsTrouble()
+  const worst = worstOf(standings, lists)
   const nav = (reveal: typeof worst) => <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} reveal={reveal} /></div>
 
   return (

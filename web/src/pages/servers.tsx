@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { ClipboardPasteIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon } from "lucide-react"
+import { ArrowUpRightIcon, ClipboardPasteIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon, UserIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -23,7 +23,7 @@ import { ApiError, errorWords } from "@/lib/api"
 import { skippedOf } from "@/lib/feed"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { Protocol, type GroupView, type Members, type ServerView, type SourceId, type SourceView, type View } from "@/lib/schema"
-import { groupState } from "@/lib/troubles"
+import { groupState, isExpired } from "@/lib/troubles"
 
 /** A group's heading, in one line: its dot, its name and its troubles in their words and colours, as a source's heading, then
  * Delete; under it, while any route takes the group, what takes it and its switch. The table below shows each server's dot and
@@ -35,7 +35,7 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-center gap-x-2">
-        <GroupDot state={state} />
+        <GroupDot state={state} said={state.troubles.map((t) => t.words)} card />
         {name}
         {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3">{t.words}</Toned>)}
         <span className="ml-auto shrink-0">
@@ -51,6 +51,7 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
  * group of those conditions and opens it to be named. Status stays behind, since no rule holds one. */
 function AllServers({ servers, list, view, index }: { servers: ServerView[]; list: Read<unknown>; view: View; index: Map<ServerView["id"], ServerView> }) {
   const newGroup = useNewGroup()
+  const whyId = useId()
   const [name, setName] = useState<Pattern>({ include: "", exclude: "" })
   const named = useNamed(name)
   const [status, setStatus] = useState(NOT_SET)
@@ -69,14 +70,13 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
     include: name.include, exclude: name.exclude, box: null,
   }
   /* A pattern Go refuses makes no group: its chip is ringed, its editor says why, and the line's end is empty. */
-  /* Filters that match no server make no group: Save as group stands, and says why it takes no press, in a title its span keeps
-   * under the pointer, since a disabled button takes none. */
+  /* Filters that match no server make no group: Save as group stands, and says why it takes no press in quiet words beside it. */
   const saveAs = (matches: number | null) => {
     if (!anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null) return null
-    const why = matches === 0 ? "No servers match current filters" : undefined
     return (
-      <span className="ml-auto flex" title={why}>
-        <Button variant="outline" disabled={newGroup.creating || !named.current || matches === 0} title={why} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
+      <span className="ml-auto flex items-center gap-2">
+        {matches === 0 && <span id={whyId} className="text-muted-foreground">No servers match</span>}
+        <Button variant="outline" disabled={newGroup.creating || !named.current || matches === 0} aria-describedby={matches === 0 ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
       </span>
     )
   }
@@ -150,13 +150,29 @@ function ServersWaiting({ tab }: { tab: Tab }) {
   )
 }
 
-/** A source that lists no servers, in its table's place. Its first refresh running is waiting: the table's rows Pending. A refresh
- * that failed is the failure's own rows, its User-Agents and Retry, as Refresh's card holds them. One that worked and listed none
- * is the empty block with what fills it: Refresh, or pasting the links again. */
-function NoServers({ refresh: r, pasteAgain }: { refresh: Refreshing | null; pasteAgain: () => void }) {
+/** A source that lists no servers, in its table's place. Its first refresh running is waiting: the table's rows Pending. An expired
+ * subscription's heading says Expired, so its place asks for the renewal calmly, with Refresh and the provider's Account and
+ * Support. A refresh that failed is the failure's own rows, its User-Agents and Retry, as Refresh's card holds them. One that
+ * worked and listed none is the empty block with what fills it: Refresh, or pasting the links again. */
+function NoServers({ source, refresh: r, pasteAgain }: { source: SourceView; refresh: Refreshing | null; pasteAgain: () => void }) {
   if (r?.run.kind === "first") {
     const columns = columnsOf("source")
     return <ServerTable columns={columns} header={(col) => headerOf(col, [])}><PendingRows columns={columns} count={2} /></ServerTable>
+  }
+  const block = r?.run.kind === "running" && r.run.by === "block"
+  const refreshButton = r && <Button variant="outline" disabled={r.run.kind !== "idle"} aria-busy={block || undefined} onClick={() => r.go("block")}>{block ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}Refresh</Button>
+  if (r && isExpired(source, r.now)) {
+    const { profileUrl, supportUrl } = r.remote.provider
+    const link = (href: string, label: string, Icon: typeof UserIcon) => (
+      <Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer"><Icon />{label}<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
+    )
+    return (
+      <EmptyState icon={<ServerIcon />} title="Renew the subscription, then refresh." className="flex-row flex-wrap justify-center">
+        {refreshButton}
+        {profileUrl && link(profileUrl, "Account", UserIcon)}
+        {supportUrl && link(supportUrl, "Support", LifeBuoyIcon)}
+      </EmptyState>
+    )
   }
   if (r?.refresh.failing) {
     return (
@@ -167,11 +183,9 @@ function NoServers({ refresh: r, pasteAgain }: { refresh: Refreshing | null; pas
       </EmptyState>
     )
   }
-  const block = r?.run.kind === "running" && r.run.by === "block"
   return (
     <EmptyState icon={<ServerIcon />} title="No servers">
-      {r ? <Button variant="outline" disabled={r.run.kind !== "idle"} aria-busy={block || undefined} onClick={() => r.go("block")}>{block ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}Refresh</Button>
-        : <Button variant="outline" onClick={pasteAgain}><ClipboardPasteIcon />Paste again</Button>}
+      {refreshButton || <Button variant="outline" onClick={pasteAgain}><ClipboardPasteIcon />Paste again</Button>}
     </EmptyState>
   )
 }
@@ -204,7 +218,7 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
           {read && servers.length === 0 ? (
             <>
               {skipped.length > 0 && <Toolbar><SkippedMark entries={skipped} withConfig fix={skippedFix(here.source, pasteAgain)} /></Toolbar>}
-              <NoServers refresh={r} pasteAgain={pasteAgain} />
+              <NoServers source={here.source} refresh={r} pasteAgain={pasteAgain} />
             </>
           )
             : <SourceServers here={here} servers={servers} list={list} view={view} pasteAgain={pasteAgain} />}

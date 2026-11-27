@@ -3,7 +3,6 @@ import { Link } from "react-router"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { exitTroubles, useStandings } from "@/components/nav"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { cardLines, ServerName, StabilityCell, StabilityMark } from "@/components/server"
@@ -47,12 +46,11 @@ export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group
 
 /** What a route's line reads beside the route. `picking`: an Exit pick of it is out. */
 export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>): (route: Route, picking?: boolean) => RouteFacts {
-  const { standings } = useStandings()
   return (route, picking = false) => {
     const owner = ownerOf(route.exit, view)
     return {
       picking, groups: view.groups, sources: view.sources, servers,
-      list: failureOf(list) ? "failed" : list.state, ownerTroubles: exitTroubles(route.exit, standings, view.builtIns, servers), ownerServers: owner && owner.view.resolved.length,
+      list: failureOf(list) ? "failed" : list.state, ownerServers: owner && owner.view.resolved.length,
     }
   }
 }

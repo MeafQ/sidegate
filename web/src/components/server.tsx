@@ -3,9 +3,9 @@ import { Flag } from "@/components/flag"
 import { FailedMark, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Quiet, RatingMark } from "@/components/status"
-import { RATING_WORDS, rate } from "@/lib/health"
+import { RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, type Stability, type StabilityMarked } from "@/lib/failures"
-import type { Dot } from "@/lib/troubles"
+import { dotWords, type Dot } from "@/lib/troubles"
 import type { LineageId, ServerView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
@@ -15,7 +15,8 @@ export function CarryingMark({ label }: { label: string }) {
   return <span role="img" aria-label={label} title={label} className="bg-success size-1.5 shrink-0 rounded-full" />
 }
 
-/** A server as people read it: its provider's label, and the provider's name in muted words after it. Until the server `list` is
+/** A server as people read it: its provider's label, and the provider's name in muted words after it. One a slot can't take over
+ * on has its name muted and its standing after it, Missing or Unsupported, in quiet words. Until the server `list` is
  * read it is Pending in its shape, a flag's place and its name's; once that read has failed, the muted cross stands in the name's
  * place, its card holding the reason and Retry. */
 export function ServerName({ id, servers, sources, active = false, withProvider = true, list }: {
@@ -27,12 +28,14 @@ export function ServerName({ id, servers, sources, active = false, withProvider 
   if (!server && list?.state === "waiting") return <span role="status" aria-label="Loading servers…" className="inline-flex"><ServerNameWaiting /></span>
   if (!server) return <Quiet>Unknown server</Quiet>
   const provider = sources.find((s) => s.id === server.source)
+  const standing = STANDING_WORDS[serverStanding(server)]
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       {active && <CarryingMark label="Carrying traffic" />}
       <Flag code={server.country.code} />
-      <span className={cn("truncate", server.presence !== "present" && "text-muted-foreground line-through")}>{server.label}</span>
+      <span className={cn("truncate", standing !== null && "text-muted-foreground")}>{server.label}</span>
       {withProvider && provider && <span className="text-muted-foreground shrink-0">· {provider.name}</span>}
+      {standing !== null && <span className="text-muted-foreground shrink-0">· {standing}</span>}
     </span>
   )
 }
@@ -56,14 +59,18 @@ export function RatingDot({ server }: { server: ServerView }) {
   )
 }
 
-/** A group's or source's dot, with the same reasons on hover. A source whose first refresh runs has the faint Pending dot. */
-export function GroupDot({ state }: { state: Dot }) {
-  const words = state.kind === "first" ? "Refreshing…" : RATING_WORDS[state.rating]
-  return (
-    <span className="flex shrink-0" role="img" aria-label={words} title={[words, ...state.why].join(" · ")}>
-      <RatingMark rating={state.rating} className={cn(state.kind === "first" && "motion-safe:animate-pulse")} />
-    </span>
-  )
+/** A group's or source's dot, heard and hovered as its reasons, the group's or source's own, or its rating's word while it has none.
+ * A source whose first refresh runs has the faint Pending dot. `said`: the words drawn beside it, and a dot whose every reason is
+ * among them is only drawn, so a screen reader hears them once. `card`: a dot that stands alone opens its reasons' card on hover,
+ * a tap or the keyboard; inside another control, such as a link or an option, it can't. */
+export function GroupDot({ state, said, card = false }: { state: Dot; said?: readonly string[]; card?: boolean }) {
+  const words = dotWords(state)
+  const mark = <RatingMark rating={state.rating} className={cn(state.kind === "first" && "motion-safe:animate-pulse")} />
+  if (said && state.why.length > 0 && state.why.every((w) => said.includes(w))) return <span aria-hidden className="flex shrink-0">{mark}</span>
+  if (card && state.why.length > 0) {
+    return <Fact lines={state.why.map((why) => ({ words: why }))} label={words} cue="box" className="-mx-2.5 size-7 shrink-0 items-center justify-center">{mark}</Fact>
+  }
+  return <span className="flex shrink-0" role="img" aria-label={words} title={words}>{mark}</span>
 }
 
 const BAR_HEIGHT = ["h-[3px]", "h-1.5", "h-[9px]", "h-3"] as const

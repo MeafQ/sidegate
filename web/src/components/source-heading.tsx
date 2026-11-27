@@ -16,13 +16,12 @@ import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, refreshWords, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
-import { RATING_WORDS } from "@/lib/health"
 import { analyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
 import { isPending, useControls } from "@/lib/use-write"
 import type { Shown } from "@/lib/write"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { fetchedOf, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
+import { dotWords, fetchedOf, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 type Remote = Extract<SourceView["origin"], { kind: "remote" }>
@@ -30,11 +29,11 @@ type Remote = Extract<SourceView["origin"], { kind: "remote" }>
 /** The refusals a provider gives a User-Agent it doesn't answer to. */
 const AGENT_REFUSALS: readonly Failure[] = ["http_401", "http_403", "http_404"]
 
-/** The dot: the worst trouble. Every reason stands beside it in the heading, so it opens no card and takes no focus. While the first
- * refresh runs it is the faint Pending dot. */
+/** The dot: the worst trouble, heard as the source's own reasons, never a server's Unstable or Offline. Every reason stands beside
+ * it in the heading, so it opens no card and takes no focus. While the first refresh runs it is the faint Pending dot. */
 function SourceDot({ dot }: { dot: Dot }) {
   return (
-    <span role="img" aria-label={dot.kind === "first" ? "Refreshing…" : RATING_WORDS[dot.rating]} className="flex h-5 shrink-0 items-center">
+    <span role="img" aria-label={dotWords(dot)} className="flex h-5 shrink-0 items-center">
       <RatingMark rating={dot.rating} className={cn(dot.kind === "first" && "motion-safe:animate-pulse")} />
     </span>
   )
@@ -338,10 +337,14 @@ export function RefreshFailure({ r, way }: { r: Refreshing; way: RefreshWay }) {
  * first refresh included, the button is at half strength and takes no press, as every button whose action is out, and the
  * spinner stands in its sign's place unless another way was pressed, as its card's Retry, which spins instead. The first says
  * nothing else, since nothing has worked yet. An expired subscription's refreshes failing follow from its expiry, which the
- * heading already says, so its Refresh is the one it is while refreshes work, to press once it is renewed. */
-function RefreshControl({ r, listsNone, expired }: { r: Refreshing; listsNone: boolean; expired: boolean }) {
+ * heading already says, so its Refresh is the one it is while refreshes work, to press once it is renewed. A paused subscription
+ * with servers to use says Auto-refresh off, quietly, in its age's place, and its Refresh is never amber, since none runs until it
+ * is pressed; while its last refresh failed a click still opens that failure's card. */
+function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; listsNone: boolean; expired: boolean; autoOff: boolean }) {
   const { remote, now, run, worked, nextIn } = r
   const failing = r.refresh.failing && !expired
+  /* Paused on servers it can use, a failing refresh is no trouble: its card still holds why and Retry. */
+  const amber = failing && !autoOff
   const { checkedAt } = remote.fetch
   const first = run.kind === "first"
   const turning = run.kind !== "idle"
@@ -350,28 +353,34 @@ function RefreshControl({ r, listsNone, expired }: { r: Refreshing; listsNone: b
   const next: Line[] = remote.paused ? [{ name: "Refresh", words: "Off" }]
     : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(interval)}` }]
   /* Until its refreshes are read, a failing button's age would be only a bound, so it waits with its sign alone. */
-  const shown = worked ? r.refreshesRead && worked.shown !== "—" && <>{worked.shown}</>
+  const shown = autoOff ? null
+    : worked ? r.refreshesRead && worked.shown !== "—" && <>{worked.shown}</>
     : first || checkedAt === null ? null
     : <>{ago(checkedAt, now)}</>
-  const heard = failing ? "Refresh failing"
+  const heard = amber ? "Refresh failing"
     : turning || checkedAt === null ? "Refreshing…"
+    : autoOff ? (failing ? "Refresh, auto-refresh off, last refresh failed" : "Refresh, auto-refresh off")
     : worked ? `Refresh, last worked ${worked.heard}`
     : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
   const button = (onClick?: () => void) => (
-    <Button variant="outline" size={shown || spinning ? "default" : "icon"} className={cn(failing && "text-warning")} aria-label={heard} disabled={turning} onClick={onClick}>
+    <Button variant="outline" size={shown || spinning ? "default" : "icon"} className={cn(amber && "text-warning")} aria-label={heard} disabled={turning} onClick={onClick}>
       {first || spinning ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}
       {shown && <span className={cn(spinning && "motion-reduce:hidden")}>{shown}</span>}
       {spinning && <span className="hidden motion-reduce:inline">Refreshing…</span>}
     </Button>
   )
-  if (!worked || !failing || listsNone) return <Tip lines={next}>{button(() => r.go("heading"))}</Tip>
+  const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
+  if (!worked || !failing || listsNone) return <>{off}<Tip lines={next}>{button(() => r.go("heading"))}</Tip></>
   return (
-    <Popover>
-      <PopoverTrigger asChild>{button()}</PopoverTrigger>
-      <PopoverContent align="end" collisionPadding={16} className="w-72 max-w-[calc(100vw-2rem)] gap-3 text-xs/relaxed">
-        <RefreshFailure r={r} way="card" />
-      </PopoverContent>
-    </Popover>
+    <>
+      {off}
+      <Popover>
+        <PopoverTrigger asChild>{button()}</PopoverTrigger>
+        <PopoverContent align="end" collisionPadding={16} className="w-72 max-w-[calc(100vw-2rem)] gap-3 text-xs/relaxed">
+          <RefreshFailure r={r} way="card" />
+        </PopoverContent>
+      </Popover>
+    </>
   )
 }
 
@@ -450,7 +459,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const now = useNow()
   const { asked, answer } = useWeekRead()
   const week = answer ? weekOf(answer.buckets, source, answer.at) : null
-  const { fetched, facts, troubles, dot } = standingOf(source, servers, week?.failovers ?? null, now)
+  const { fetched, autoOff, facts, troubles, dot } = standingOf(source, servers, week?.failovers ?? null, now)
   const remote = source.origin.kind === "remote" ? source.origin : null
   const servedTrouble = servers?.length === 0 ? null : troubles.find((t) => t.kind === "empty" || t.kind === "servers") ?? null
   const expiry = facts?.expiry?.kind === "expires" || facts?.expiry?.kind === "expired" ? facts.expiry : null
@@ -473,7 +482,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
           )}
         </div>
         <span className="flex shrink-0 items-center gap-1.5 @max-[30rem]/main:col-start-2 @max-[30rem]/main:row-start-1">
-          {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} />}
+          {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} autoOff={autoOff} />}
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>

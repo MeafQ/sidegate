@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { addressParts, anyTrouble, bucketOrder, deleteTakes, entriesOf, isNew, listTrouble, listsOf, maskedUrl, qualifiedName, rolledUp, shortName, subscriptionHosts, urlName } from "./rule-sources.ts"
+import { addressParts, bucketOrder, deleteTakes, entriesOf, isNew, listTrouble, listsOf, maskedUrl, qualifiedName, rolledUp, ruleTrouble, shortName, subscriptionHosts, urlName } from "./rule-sources.ts"
+import { listsTrouble } from "./troubles.ts"
 import { RuleListView, RuleSourceView, type ProfileBucket } from "./schema.ts"
 
 const wire = (name: string): unknown => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8"))
@@ -54,18 +55,50 @@ describe("a list's trouble", () => {
     assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), PROFILE)?.kind, "failing", "the profile's last read failed")
     assert.equal(listTrouble(WHOLE, SINGLE), null)
   })
-  test("rolls up to its header, and to the sidebar with a failing source", () => {
+  test("rolls up to its header", () => {
     assert.equal(rolledUp([WHOLE, BUCKET])?.words, "Removed upstream")
     assert.equal(rolledUp([WHOLE]), null)
-    assert.equal(anyTrouble([SINGLE], [WHOLE]), false)
-    assert.equal(anyTrouble([PROFILE], []), true)
-    assert.equal(anyTrouble([SINGLE], [TAGS]), true)
+  })
+  test("is no trouble from a paused source's failing read while it has what it cached", () => {
+    const paused = { ...PROFILE, paused: true }
+    assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), paused), null)
+    assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), { ...paused, fetch: { ...paused.fetch, updatedAt: null } })?.kind, "failing", "nothing cached, so the failure stays")
   })
   test("is new for a week after a profile added it, while no rule matches it", () => {
     const added = ofProfile("a", "R · P", "ProxySites", { state: { ...healthy, addedAt: "2026-11-04T12:00:00Z" } })
     assert.equal(isNew(added, Date.parse("2026-11-05T12:00:00Z")), true)
     assert.equal(isNew(added, Date.parse("2026-11-12T12:00:00Z")), false)
     assert.equal(isNew({ ...added, usedBy: [{ kind: "split", split: "s" as never, rule: null }] }, Date.parse("2026-11-05T12:00:00Z")), false)
+  })
+})
+
+describe("Rule lists' trouble in the sidebar", () => {
+  const sidebar = (sources: RuleSourceView[], lists: RuleListView[]) => listsTrouble(sources, lists).map((t) => [t.tone, t.words])
+  test("is nothing while every list and source is well", () => {
+    assert.deepEqual(sidebar([SINGLE], [WHOLE]), [])
+  })
+  test("is a failing source's refresh, with no list picked of it too", () => {
+    assert.deepEqual(sidebar([PROFILE], []), [["warn", "Refresh failing"]])
+  })
+  test("is the worst trouble, red before amber, a list's own before a failing refresh at one tone", () => {
+    assert.deepEqual(sidebar([SINGLE, BUNDLE], [TAGS]), [["warn", "Missing tag: youtube"]])
+    assert.deepEqual(sidebar([PROFILE, BUNDLE], [TAGS, ofProfile("a", "R · P", "ProxySites")]), [["warn", "Missing tag: youtube"]], "Missing tag before Refresh failing")
+    assert.deepEqual(sidebar([PROFILE, BUNDLE], [TAGS, BUCKET]), [["bad", "Removed upstream"]], "red before amber")
+    assert.deepEqual(sidebar([SINGLE], [{ ...WHOLE, domainCount: 0, ipCount: 0 }]), [["bad", "No entries"]])
+  })
+})
+
+describe("a split route's rule's mark of its list", () => {
+  test("is nothing for a failing source's list that still matches what it cached", () => {
+    assert.equal(ruleTrouble(ofProfile("a", "R · P", "ProxySites"), PROFILE), null)
+  })
+  test("is List unavailable for a failing source's list that never loaded", () => {
+    const never = { ...PROFILE, fetch: { ...PROFILE.fetch, updatedAt: null } }
+    assert.deepEqual(ruleTrouble(ofProfile("a", "R · P", "ProxySites", { domainCount: 0, ipCount: 0 }), never), { kind: "unavailable", tone: "bad", words: "List unavailable" })
+  })
+  test("keeps a list's own trouble", () => {
+    assert.equal(ruleTrouble(BUCKET, PROFILE)?.kind, "removed")
+    assert.equal(ruleTrouble(TAGS, BUNDLE)?.kind, "missing")
   })
 })
 

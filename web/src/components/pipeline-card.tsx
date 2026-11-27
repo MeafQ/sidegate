@@ -8,14 +8,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Fact } from "@/components/card"
 import { ExitMenu } from "@/components/exit-menu"
 import { ListPicker } from "@/components/list-picker"
-import { exitTroubles, useStandings } from "@/components/nav"
 import type { Read } from "@/components/page"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
 import { Quiet, TONE_TEXT } from "@/components/status"
-import { listTrouble, sourceOf, type ListTrouble } from "@/lib/rule-sources"
+import { ruleTrouble, sourceOf, type RuleTrouble } from "@/lib/rule-sources"
 import type { Exit, LeafExit, RuleId, RuleListId, RuleListView, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
 import { defaultRoute, exitSegment, listName, ownerOf, routeLine, ruleRoute, sameExit, type ExitSegment, type Route } from "@/lib/slots"
-import { noServers } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 export type Servers = Map<ServerView["id"], ServerView>
@@ -93,15 +91,9 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   onEditList: (id: RuleListId) => void
   onInsertAll: (ruleKey: string, lists: readonly RuleListView[]) => void
 }) {
-  const { standings } = useStandings()
   const factsOf = useRouteFacts(view, servers, list)
-  /* An owner is empty by its members: a full pool whose servers all failed is Offline, not empty. */
-  const emptyOwner = (exit: Exit) => {
-    const owner = ownerOf(exit, view)
-    if (owner) return owner.view.resolved.length === 0
-    const troubles = exitTroubles(exit, standings, view.builtIns, servers)
-    return troubles !== null && noServers(troubles)
-  }
+  /* An owner is empty by its members, whatever its troubles say: a full pool whose servers all failed is Offline, not empty. */
+  const emptyOwner = (exit: Exit) => ownerOf(exit, view)?.view.resolved.length === 0
   /* A route is live while a slot UniFi has carries it as the page shows it: stored, or changed elsewhere on the page. */
   const liveOf = (route: Route | null, unchanged: boolean): Route | null =>
     route !== null && activeSlot?.unifi.client === "present" && (!dirty || unchanged) ? route : null
@@ -163,7 +155,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     </div>
   )
   const listOf = (rule: (typeof rules)[number]) => (rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list))
-  const troubleOf = (list: RuleListView | undefined) => (list ? listTrouble(list, sourceOf(list, view.ruleSources)) : null)
+  const troubleOf = (list: RuleListView | undefined) => (list ? ruleTrouble(list, sourceOf(list, view.ruleSources)) : null)
   /* Where any rule's list has a trouble mark, the others keep its width on a wide page, so every picker's chevron is in one column. */
   const anyTrouble = rules.some((rule) => troubleOf(listOf(rule)) !== null)
   return (
@@ -195,7 +187,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                       <ListPicker variant="ghost" value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked}
                         className={cn(FLUSH, "aria-disabled:cursor-default aria-disabled:hover:bg-transparent")}
                         onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
-                      {ruleList !== undefined && trouble !== null && <RuleTrouble list={ruleList} trouble={trouble} />}
+                      {ruleList !== undefined && trouble !== null && <RuleTroubleMark list={ruleList} trouble={trouble} />}
                       {ruleList !== undefined && trouble === null && anyTrouble && <span aria-hidden className="hidden w-7 shrink-0 sm:block" />}
                       {ruleList !== undefined && <EditSegment list={ruleList} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
                     </div>
@@ -280,9 +272,9 @@ function RuleActions({ named, locked, first, last, onMove, onRemove }: {
 }
 
 /** What a rule's list's trouble is, and what fixes it, as its card says it. */
-function troubleWords(list: RuleListView, trouble: ListTrouble): { headline: string; fix: string } {
+function troubleWords(list: RuleListView, trouble: RuleTrouble): { headline: string; fix: string } {
   switch (trouble.kind) {
-    case "failing": return { headline: "Refresh failing", fix: "Its source can't be read. Review the list." }
+    case "unavailable": return { headline: trouble.words, fix: "Initial refresh failed. Review the list." }
     case "removed": return { headline: "Removed upstream", fix: "Its profile dropped this list. Pick another list, or remove the rule." }
     case "empty": return { headline: "No entries", fix: "The list matches nothing. Edit it." }
     case "missing": {
@@ -294,7 +286,7 @@ function troubleWords(list: RuleListView, trouble: ListTrouble): { headline: str
 
 /** A rule's list's trouble, its mark beside its picker, so every row keeps one line: its card says what the trouble is and what fixes
  * it, on hover, a tap or the focus. */
-function RuleTrouble({ list, trouble }: { list: RuleListView; trouble: ListTrouble }) {
+function RuleTroubleMark({ list, trouble }: { list: RuleListView; trouble: RuleTrouble }) {
   const { headline, fix } = troubleWords(list, trouble)
   const Icon = trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon
   const lines = [{ words: headline, drawn: <span className={TONE_TEXT[trouble.tone]}>{headline}</span> }, { words: fix, drawn: <Quiet>{fix}</Quiet> }]

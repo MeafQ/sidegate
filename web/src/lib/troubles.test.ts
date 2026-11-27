@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { groupState, lastWorked, refusalWords, splitRouteRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { dotWords, groupState, isExpired, lastWorked, refusalWords, splitRouteRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -143,10 +143,21 @@ describe("a source's servers", () => {
     assert.deepEqual(troubles(sub(), [unchecked("a"), down("b")]), [])
     assert.deepEqual(troubles(sub(), [server("a")]), [])
   })
-  test("none at all is red for a pasted source, for a subscription once a refresh worked, and for one whose refreshes failed before any worked", () => {
+  test("none at all is red for a pasted source and for a subscription once a refresh worked", () => {
     assert.deepEqual(troubles(MANUAL, []), ["bad No servers"])
     assert.deepEqual(troubles(sub(), []), ["bad No servers"])
-    assert.deepEqual(troubles(sub({ fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1, failureCode: "timeout" } }), []), ["bad No servers", "warn Refresh failing"])
+  })
+  test("a subscription whose first refresh failed says so once, not as no servers and a failing refresh", () => {
+    const never = of(sub({ fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1, failureCode: "timeout" } }), [])
+    assert.deepEqual([never.troubles.map((t) => `${t.tone} ${t.words}`), never.dot.rating], [["bad Initial refresh failed"], "bad"])
+    assert.deepEqual(never.refresh, { failing: true, code: "timeout" }, "the failure stays for its card")
+  })
+  test("none present while the missing ones stay says how many are missing, as the table under it draws them", () => {
+    const missing = (id: string) => ({ ...server(id), presence: "missing" }) as ServerView
+    assert.deepEqual(troubles(sub(), [missing("a")]), ["bad 1 server missing"])
+    assert.deepEqual(troubles(sub(), [missing("a"), missing("b"), missing("c")]), ["bad All 3 missing"])
+    assert.deepEqual(troubles(sub(), [server("a"), missing("b")]), [], "one present is no trouble")
+    assert.deepEqual(troubles(sub({ quota: { expires: at(-2) } }), [missing("a")]), ["bad Expired 2h ago"], "an expired one says only that")
   })
   test("while its first refresh runs a subscription has no trouble and its dot is Pending", () => {
     const first = of(sub({ fetch: { updatedAt: null, checkedAt: null } }), [])
@@ -169,10 +180,22 @@ describe("a source's refreshes", () => {
     const everything = sub({ quota: { expires: at(7), download: 100 * GB, limit: 100 * GB }, fetch: { failures: 2, failureCode: "http_503" } })
     assert.deepEqual(troubles(everything, [down("a"), down("b")], 13), ["bad No server up", "warn Expires in 7h", "bad 0 GB left", "warn 13 failovers in 7d", "warn Refresh failing"])
   })
-  test("until one worked or read its quota, a subscription has no facts, and a failing one says it has no servers and its refresh fails", () => {
+  test("until one worked or read its quota, a subscription has no facts, and a failing one says its first refresh failed", () => {
     const never = of(sub({ fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1, failureCode: "timeout" }, quota: { expires: at(-1) } }), [])
-    assert.deepEqual([never.facts, never.troubles.map((t) => t.words), never.dot.rating], [null, ["No servers", "Refresh failing"], "bad"])
+    assert.deepEqual([never.facts, never.troubles.map((t) => t.words), never.dot.rating], [null, ["Initial refresh failed"], "bad"])
     assert.deepEqual(never.refresh, { failing: true, code: "timeout" })
+    assert.equal(isExpired(sub({ fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1 }, quota: { expires: at(-1) } }), NOW), false, "an expiry no read vouches for")
+    assert.equal(isExpired(sub({ quota: { expires: at(-1) } }), NOW), true)
+  })
+  const paused = (fetch: Partial<Fetch>) => { const s = sub({ fetch }); return { ...s, origin: { ...s.origin, paused: true } } as SourceView }
+  test("a paused subscription with servers to use has no refresh trouble, and keeps the failure for its card", () => {
+    const off = of(paused({ failures: 3, failureCode: "http_503" }))
+    assert.deepEqual([off.autoOff, off.troubles, off.refresh], [true, [], { failing: true, code: "http_503" }])
+    assert.equal(of(sub({ fetch: { failures: 3, failureCode: "http_503" } })).autoOff, false, "one that refreshes by itself")
+  })
+  test("a paused subscription with nothing to use keeps its failure in sight", () => {
+    assert.deepEqual(troubles(paused({ failures: 3, failureCode: "http_503" }), []), ["bad No servers", "warn Refresh failing"])
+    assert.deepEqual(troubles(paused({ updatedAt: null, failures: 1, failureCode: "timeout" }), []), ["bad Initial refresh failed"])
   })
   test("a pasted source has no refresh, expiry or traffic", () => {
     const pasted = of(MANUAL)
@@ -378,7 +401,12 @@ describe("a group's dot agrees with its rows", () => {
   test("a group whose first choice nothing probed lately is Unchecked, with the reason", () => {
     const quiet = server("a", { current: false, checkedAt: new Date(Date.now() - 3 * 3600e3).toISOString() })
     const quietFirst = state([quiet, server("b"), server("c")])
-    assert.deepEqual([quietFirst.rating, quietFirst.why], ["none", ["First choice: Last checked 3h ago"]])
+    assert.deepEqual([quietFirst.rating, quietFirst.why], ["none", ["First choice: Unchecked · Last checked 3h ago"]])
+  })
+  test("a group whose first choice is down says it is the first choice, never that the group is Offline", () => {
+    const first = state([down("a"), server("b")])
+    assert.equal(first.rating, "bad")
+    assert.match(dotWords(first), /^First choice: Offline/)
   })
   test("a group's own trouble wins when it is worse, and its list entry names its own troubles", () => {
     const none = state([down("a"), down("b")], 9)
@@ -391,6 +419,18 @@ describe("a group's dot agrees with its rows", () => {
   test("a group with no server is Offline, \"No servers\", as a source with none is", () => {
     const empty = state([], 0)
     assert.deepEqual([empty.rating, empty.troubles.map((t) => `${t.tone} ${t.words}`)], ["bad", ["bad No servers"]])
+  })
+})
+
+describe("a dot's words", () => {
+  test("are its own reasons, never a server's Unstable or Offline, and its rating's word with none", () => {
+    const soon = of(sub({ quota: { expires: at(24 * 6) } }))
+    assert.deepEqual([soon.dot.rating, dotWords(soon.dot)], ["unstable", "Expires in 6d"])
+    const spent = of(sub({ quota: { download: 100 * GB, limit: 100 * GB } }))
+    assert.deepEqual([spent.dot.rating, dotWords(spent.dot)], ["bad", "0 GB left"])
+    assert.equal(dotWords(of(sub()).dot), "Online")
+    assert.equal(dotWords(of(sub(), [quiet("a")]).dot), "Unchecked")
+    assert.equal(dotWords(of(sub({ fetch: { updatedAt: null, checkedAt: null } }), []).dot), "Refreshing…")
   })
 })
 

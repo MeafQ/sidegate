@@ -76,6 +76,13 @@ export const isNew = (list: RuleListView, now: number) =>
 /** Whether a source's last read failed. */
 export const sourceFailing = (source: RuleSourceView) => source.fetch.failures > 0 || source.fetch.outcome === "failed"
 
+/** Whether a source's lists are paused on what it cached: no refresh runs until the owner asks, so a failed last read is no
+ * trouble and its row says Auto-refresh off. */
+export const autoOff = (source: RuleSourceView) => source.paused && source.fetch.updatedAt !== null
+
+/** Whether a source's failing reads are a trouble: they fail, and it is not paused on what it cached. */
+export const refreshTroubled = (source: RuleSourceView) => sourceFailing(source) && !autoOff(source)
+
 /** What is wrong with a list, worst first: its profile dropped its bucket, it holds nothing, its bundle lacks every tag or some of
  * them, or its source's reads fail. `severe` is what its own state says, which its header rolls up. */
 export type ListTrouble =
@@ -92,8 +99,18 @@ export function listTrouble(list: RuleListView, source: RuleSourceView | null): 
     return { kind: "missing", tone: all ? "bad" : "warn", tags: missing, words: all ? "All tags missing" : missing.length === 1 ? `Missing tag: ${missing[0]}` : `${missing.length} tags missing` }
   }
   if (list.domainCount + list.ipCount === 0 && (source === null || source.fetch.updatedAt !== null)) return { kind: "empty", tone: "bad", words: "No entries" }
-  if (source !== null && sourceFailing(source)) return { kind: "failing", tone: "warn", words: "Refresh failing" }
+  if (source !== null && refreshTroubled(source)) return { kind: "failing", tone: "warn", words: "Refresh failing" }
   return null
+}
+
+/** What a split route's rule says of its list's trouble. A list whose source fails still matches what it cached, and Rule lists says
+ * the failure, so the rule says nothing; one that never loaded matches nothing, and is unavailable. */
+export type RuleTrouble = Exclude<ListTrouble, { kind: "failing" }> | { readonly kind: "unavailable"; readonly tone: "bad"; readonly words: string }
+
+export function ruleTrouble(list: RuleListView, source: RuleSourceView | null): RuleTrouble | null {
+  const trouble = listTrouble(list, source)
+  if (trouble === null || trouble.kind !== "failing") return trouble
+  return list.domainCount + list.ipCount === 0 ? { kind: "unavailable", tone: "bad", words: "List unavailable" } : null
 }
 
 /** The trouble a source's header rolls up of its lists: the worst of their own, or null. */
@@ -101,10 +118,6 @@ export function rolledUp(lists: readonly RuleListView[]): ListTrouble | null {
   const troubles = lists.map((l) => listTrouble(l, null)).filter((t) => t?.kind === "removed" || t?.kind === "missing")
   return troubles.find((t) => t?.tone === "bad") ?? troubles[0] ?? null
 }
-
-/** Whether Rule lists has a trouble to show in the sidebar: a source whose reads fail, or a list its own state troubles. */
-export const anyTrouble = (sources: readonly RuleSourceView[], lists: readonly RuleListView[]) =>
-  sources.some(sourceFailing) || lists.some((l) => l.state !== null && (l.state.removedUpstream || l.state.missingTags.length > 0))
 
 /** A source's address, drawn in two spans so a narrow row cuts its middle: the host and folders, and the file with what is hidden after
  * it, `?•••` past a path or `/•••` past a host alone. */

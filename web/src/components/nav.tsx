@@ -8,7 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
-import { NEW_SPLIT_ROUTE, splitRouteAt } from "@/lib/slots"
+import { NEW_SPLIT_ROUTE, ownerOf, splitRouteAt } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
@@ -16,18 +16,15 @@ import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
-import { groupState, listsFailing, noServers, standingOf, UNRATED, weekOf, type Dot, type Trouble } from "@/lib/troubles"
+import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, type Dot, type Tone, type Trouble } from "@/lib/troubles"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
-import type { AnalyticsBucket, BuiltInExitView, Exit, GroupView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
+import type { AnalyticsBucket, Exit, GroupView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a slot can point at and holds servers: a whole subscription, or a set picked across them. */
 export type Exitable =
   | { kind: "source"; id: string; to: string; name: string; source: SourceView; members: ServerView[]; resolved: ServerView["id"][] }
   | { kind: "group"; id: string; to: string; name: string; group: GroupView; members: ServerView[]; resolved: ServerView["id"][] }
-
-/** The row an Exit stands on, by its id, when it is a source or a group. */
-export const exitableId = (exit: Exit): string | null => (exit.kind === "source" ? `source:${exit.source}` : exit.kind === "group" ? `group:${exit.group}` : null)
 
 /** Every source and group with the servers each holds now, as the list and the page both see them. */
 export function useExitables() {
@@ -78,16 +75,18 @@ export function useStandings() {
   return { ...exitables, standings }
 }
 
-/** The troubles of what an Exit is, where it is a source, a group or All servers. All servers has no entry in the list. */
-export function exitTroubles(exit: Exit, standings: Map<string, Standing>, builtIns: readonly BuiltInExitView[], servers: Map<ServerView["id"], ServerView>): Trouble[] | null {
-  if (exit.kind !== "all") return standings.get(exitableId(exit) ?? "")?.troubles ?? null
-  const all = builtIns.find((b) => b.id === "all")
-  return all ? groupState(all, servers).troubles : null
+/** A trouble's tone as a dot's colour. */
+const TONE_RATING = { bad: "bad", warn: "unstable" } as const satisfies Record<Tone, Rating>
+
+/** Rule lists' trouble, as its entry in the list says it. */
+export function useListsTrouble(): Trouble[] {
+  const view = useView()
+  return listsTrouble(view.data?.ruleSources ?? [], view.data?.ruleLists ?? [])
 }
 
-/** The list's worst dot, red before amber, or null while nothing in it is in trouble. */
-export function worstOf(standings: Map<string, Standing>): Extract<Rating, "bad" | "unstable"> | null {
-  const ratings = [...standings.values()].map((s) => s.dot.rating)
+/** The list's worst dot, Rule lists' trouble among them, red before amber, or null while nothing in it is in trouble. */
+export function worstOf(standings: Map<string, Standing>, lists: readonly Trouble[]): Extract<Rating, "bad" | "unstable"> | null {
+  const ratings = [...[...standings.values()].map((s) => s.dot.rating), ...lists.map((t) => TONE_RATING[t.tone])]
   return ratings.includes("bad") ? "bad" : ratings.includes("unstable") ? "unstable" : null
 }
 
@@ -192,18 +191,15 @@ function useFadedEdges() {
   return { ref, mask: `linear-gradient(to bottom, ${top}, ${bottom})`, clear }
 }
 
-/** Troubles of a split route in the sidebar: an offline exit on a slot using it, or an exit whose pool has no servers. */
-export function splitRouteTroubles(sr: SplitRouteView, view: { slots: readonly SlotView[]; builtIns: readonly BuiltInExitView[] }, standings: Map<string, Standing>, servers: Map<ServerView["id"], ServerView> | null): Trouble[] {
+/** Troubles of a split route in the sidebar: an offline exit on a slot using it, or an exit whose pool has no servers, by the
+ * servers it resolves to, whatever its troubles say. */
+export function splitRouteTroubles(sr: SplitRouteView, view: Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[] }): Trouble[] {
   const using = view.slots.filter((s) => s.exit.kind === "split" && s.exit.split === sr.id)
   if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
     return [{ kind: "servers", tone: "bad", words: "Exit offline" }]
   }
-  if (servers) {
-    const exits: Exit[] = [sr.default, ...sr.rules.map((r) => r.exit)]
-    if (exits.some((e) => { const t = exitTroubles(e, standings, view.builtIns, servers); return t !== null && noServers(t) })) {
-      return [{ kind: "empty", tone: "bad", words: "No servers" }]
-    }
-  }
+  const exits: Exit[] = [sr.default, ...sr.rules.map((r) => r.exit)]
+  if (exits.some((e) => ownerOf(e, view)?.view.resolved.length === 0)) return [{ kind: "empty", tone: "bad", words: "No servers" }]
   return []
 }
 
@@ -215,7 +211,8 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
   const view = useView()
   const offered = useOffered()
   const viewFailed = useRead(stateRead).state === "failed"
-  const { all, rows, standings, index, list: servers } = useStandings()
+  const { all, rows, standings, list: servers } = useStandings()
+  const lists = useListsTrouble()
   const listFailed = failureOf(servers)
   /* Until the server list lands every count waits alike, and once its read failed none does. */
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
@@ -238,9 +235,10 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
       <Quiet className="px-2 pb-1">{title}</Quiet>
       {list.map((row) => {
         const { dot, troubles } = standings.get(row.id) ?? { dot: UNRATED, troubles: [] }
-        /* "No servers" already says the count. */
-        const count = dot.kind === "first" && servers.state !== "failed" ? "pending" : noServers(troubles) ? undefined : listed(row.members.length)
-        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={<span className="inline-flex size-3.5 shrink-0 items-center justify-center"><GroupDot state={dot} /></span>} troubles={troubles} rating={dot.rating} />
+        /* "No servers", and what stands for it, already says the count. */
+        const count = dot.kind === "first" && servers.state !== "failed" ? "pending" : saysEmpty(troubles) ? undefined : listed(row.members.length)
+        const media = <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><GroupDot state={dot} said={troubles.map((t) => t.words)} /></span>
+        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={media} troubles={troubles} rating={dot.rating} />
       })}
     </div>
   )
@@ -267,7 +265,7 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
                   <Quiet className="px-2 pb-1">Split routes</Quiet>
                   {splitRoutes.map((sr) => {
                     const to = splitRouteAt(sr.id)
-                    const troubles = splitRouteTroubles(sr, view.data, standings, servers.state === "read" ? index : null)
+                    const troubles = splitRouteTroubles(sr, view.data)
                     const rating = troubles.length > 0 ? "bad" : undefined
                     return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<SplitIcon className={cn(rating === "bad" && "text-destructive")} />} troubles={troubles} rating={rating} />
                   })}
@@ -289,8 +287,7 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
         </div>
       </ScrollArea>
       <div className="flex flex-col gap-0.5">
-        {/* Its trouble keeps no slot from serving, so the Menu button's dot leaves it out. */}
-        <ListItem to="/rule-lists" at={pathname === "/rule-lists"} label="Rule lists" count={view.data?.ruleLists.length || undefined} media={<ListTreeIcon />} troubles={listsFailing(view.data?.ruleSources ?? [], view.data?.ruleLists ?? [])} />
+        <ListItem to="/rule-lists" at={pathname === "/rule-lists"} label="Rule lists" count={view.data?.ruleLists.length || undefined} media={<ListTreeIcon />} troubles={lists} rating={lists[0] && TONE_RATING[lists[0].tone]} />
         <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
         <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
       </div>

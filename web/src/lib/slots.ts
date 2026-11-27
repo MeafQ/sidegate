@@ -1,7 +1,7 @@
 import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, SplitRouteView, UnifiTrouble, VpnClients } from "./schema.ts"
-import { noServers, WORSE, type Trouble } from "./troubles.ts"
+import { WORSE } from "./troubles.ts"
 
 /** The address of a new split route before its Create: apart from every stored one's, which can be at any id, "new" too. */
 export const NEW_SPLIT_ROUTE = "/split-route/new"
@@ -138,8 +138,8 @@ export type ClientLine =
 export type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind: "notConnected" }
 
 /** What a route's line reads beside the route: whether an Exit pick of it is out, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
- * last over what it shows included), the troubles of the source, group or All servers its Exit is, and how many servers that owner
- * resolves to, null when its Exit is no owner the view has. A slot's line reads UniFi's
+ * last over what it shows included), and how many servers the source, group or All servers its Exit is resolves to, null when its
+ * Exit is no owner the view has. A slot's line reads UniFi's
  * own trouble too, and whether a tunnel with no handshake yet is new enough to still be connecting. */
 export type RouteFacts = {
   picking: boolean
@@ -147,7 +147,6 @@ export type RouteFacts = {
   sources: Pick<SourceView, "id" | "name">[]
   servers: Map<ServerView["id"], ServerView>
   list: "waiting" | "failed" | "read"
-  ownerTroubles: readonly Trouble[] | null
   ownerServers: number | null
 }
 export type LineFacts = RouteFacts & { unifiTrouble: UnifiTrouble | null; connecting?: boolean }
@@ -188,7 +187,7 @@ export function routeLine(route: Route, f: RouteFacts): RouteLine {
     const { exit } = route
     if (isOwner(exit)) {
       /* The daemon says noUsableServer of an empty pool and of a full one whose servers all failed: the pool's members tell them apart. */
-      if (f.ownerServers === null ? f.ownerTroubles !== null && noServers(f.ownerTroubles) : f.ownerServers === 0) return { kind: "ownerEmpty", exit }
+      if (f.ownerServers === 0) return { kind: "ownerEmpty", exit }
       if (f.ownerServers !== null && POOL_DOWN.has(route.downReason)) return { kind: "ownerOffline", exit }
     }
     return { kind: "failed", reason: failedReason(route) }

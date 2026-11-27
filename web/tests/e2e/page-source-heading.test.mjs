@@ -13,18 +13,18 @@ servePage()
 const STATES = {
   steady: { dot: "Online", words: "Expires in 40d 80.0 GB 10d 7d 24m ago Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes.",
     tones: { "Expires in": "muted", "Expires in 40d": "plain", "80.0 GB": "plain", "10d": "plain", "7d": "muted", "24m ago": "plain" }, list: "3" },
-  soon: { dot: "Unstable", words: "Expires in 3d 5.0 GB 7d 9 6h ago",
+  soon: { dot: "Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing", words: "Expires in 3d 5.0 GB 7d 9 6h ago",
     tones: { "Expires in 3d": "warn", "5.0 GB": "warn", "7d": "muted", "9": "warn", "6h ago": "warn" }, listTones: { "5.0 GB left": "warn", "9 failovers in 7d": "warn", "Refresh failing": "warn" }, list: "3 Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing" },
-  expired: { dot: "Offline", words: "Expired 2d ago 7d 25 24m ago",
+  expired: { dot: "Expired 2d ago · 25 failovers in 7d", words: "Expired 2d ago 7d 25 24m ago",
     tones: { "Expired 2d ago": "bad", "25": "bad" }, listTones: { "25 failovers in 7d": "bad" }, list: "3 Expired 2d ago · 25 failovers in 7d" },
-  limit: { dot: "Offline", words: "Expires in 30d 0 GB 6d 7d 6h ago",
+  limit: { dot: "0 GB left · Refresh failing", words: "Expires in 30d 0 GB 6d 7d 6h ago",
     tones: { "0 GB": "bad", "6d": "plain", "7d": "muted", "6h ago": "warn" }, listTones: { "0 GB left": "bad", "Refresh failing": "warn" }, list: "3 0 GB left · Refresh failing" },
   stale: { dot: "Online", words: "Expires in 40d — GB 7d 24m ago", tones: { "— GB": "muted", "7d": "muted" }, list: "3" },
   unlimited: { dot: "Online", words: "7d 24m ago", tones: { "7d": "muted" }, list: "3" },
   unreported: { dot: "Online", words: "7d 24m ago", tones: { "7d": "muted" }, list: "3" },
   new: { dot: "Refreshing…", week: false, words: "", tones: {}, list: "" },
-  broken: { dot: "Offline", week: false, words: "", tones: {}, listTones: { "No servers": "bad", "Refresh failing": "warn" }, list: "No servers · Refresh failing" },
-  pasted: { dot: "Offline", words: "7d", tones: { "7d": "muted" }, listTones: { "No servers": "bad" }, list: "No servers" },
+  broken: { dot: "Initial refresh failed", week: false, words: "", tones: {}, listTones: { "Initial refresh failed": "bad" }, list: "Initial refresh failed" },
+  pasted: { dot: "No servers", words: "7d", tones: { "7d": "muted" }, listTones: { "No servers": "bad" }, list: "No servers" },
 }
 
 /** A failing refresh's card as it reads: the reason, then each row, its name and its value. */
@@ -58,7 +58,8 @@ describe("a source's heading", () => {
           const after = async () => (await shownWords(heading)).slice(shown.length + 1)
           await until(async () => (await after()) === want.words, `${id} at ${width} px ${theme}: ${want.words}`).catch(() => {})
           assert.equal(await after(), want.words, `${id} at ${width} px ${theme}`)
-          assert.equal(await heading.getByRole("img", { name: /^(Online|Unstable|Offline|Unchecked|Refreshing…)$/ }).count(), 1, `${id}: one dot, the faint Pending one while the first refresh runs`)
+          assert.equal(await heading.getByRole("img", { name: want.dot, exact: true }).count(), 1, `${id}: one dot, heard as its own reasons, the faint Pending one while the first refresh runs`)
+          assert.equal(await heading.getByRole("img", { name: /^(Unstable|Offline)$/ }).count(), 0, `${id}: never a server's Unstable or Offline`)
           if (id === "new") {
             const refresh = heading.getByRole("button", { name: "Refreshing…" })
             assert.deepEqual([await refresh.locator("[data-slot=spinner]").count(), await refresh.locator("svg.lucide-refresh-cw").count(), await refresh.isDisabled()], [1, 0, true], "while the first refresh runs Refresh is Pending as any button whose action is out: the spinner, and no press")
@@ -100,7 +101,9 @@ describe("a source's heading", () => {
           const entry = list.locator(`a[href$="/sources/${id}"]`)
           const words = id === "limit" ? "3 Expires in 3d · 0 GB left · Refresh failing" : want.list
           assert.equal(await shownWords(entry), [t.sources.find((x) => x.id === id).name, words].filter(Boolean).join(" "), `${id}'s list entry at ${width} px`)
-          await entry.getByRole("img", { name: want.dot, exact: true }).waitFor()
+          /* A dot whose every reason stands under the name is only drawn, so its words are heard once. */
+          if (/[A-Za-z]/.test(words)) assert.equal(await entry.getByRole("img").count(), 0, `${id}: its dot is drawn, its troubles heard`)
+          else await entry.getByRole("img", { name: want.dot, exact: true }).waitFor()
           assert.equal(await entry.locator("[data-slot=spinner]").count(), want.list === "" ? 1 : 0, `${id}: a spinner where its count goes while its first refresh runs`)
           assert.equal(await entry.locator("svg:not([data-slot=spinner])").count(), 0, `${id}: no mark in the list`)
           assert.equal(await entry.locator("[data-slot=progress]").count(), 0, `${id}: no bar`)
@@ -141,7 +144,9 @@ describe("a source's heading", () => {
       await nav(page).locator('a[href$="/groups/void"]').waitFor()
       const waiting = await counts(page)
       assert.equal(waiting.length, troubledSources().sources.length + 3, "All servers, every source and both groups")
-      assert.deepEqual([...new Set(waiting.map((e) => e.count))], ["spinner 12pxx12px"], "every count, a group's and the longest name's too, is the same spinner")
+      /* A first refresh that failed is the view's own word, which waits on no list, and says the count. */
+      assert.deepEqual(waiting.filter((e) => e.troubles === "Initial refresh failed").map((e) => e.name), ["Broken"])
+      assert.deepEqual([...new Set(waiting.filter((e) => e.name !== "Broken").map((e) => e.count))], ["spinner 12pxx12px"], "every other count, a group's and the longest name's too, is the same spinner")
       assert.ok(waiting.every((e) => !/No servers?( up)?\b/.test(e.troubles)), `no entry reads as having no servers: ${JSON.stringify(waiting.filter((e) => /No server/.test(e.troubles)))}`)
       release()
       await until(async () => (await nav(page).locator("[data-slot=spinner]").count()) === troubledSources().sources.filter((x) => x.origin.kind === "remote" && x.origin.fetch.updatedAt === null && x.origin.fetch.failures === 0).length, "the counts landed")
@@ -159,7 +164,7 @@ describe("a source's heading", () => {
       await failed.page.waitForTimeout(200)
       assert.equal(await nav(failed.page).locator("[data-slot=spinner], [data-slot=skeleton]").count(), 0, "nothing in the list waits for a read that has failed")
       const shown = await counts(failed.page)
-      assert.deepEqual([...new Set(shown.filter((e) => e.name !== "All servers").map((e) => e.count))], ["—"], "every entry's count is the muted dash")
+      assert.deepEqual([...new Set(shown.filter((e) => e.name !== "All servers" && e.name !== "Broken").map((e) => e.count))], ["—"], "every entry's count is the muted dash")
       assert.ok(shown.every((e) => !/No server/.test(e.troubles)), "and no entry reads as having no servers")
       assert.equal(await failed.page.getByRole("alert").count(), 1, "the failure stands once in the page")
       for (const width of [1280, 390]) {
@@ -408,10 +413,10 @@ describe("a source's heading", () => {
       assert.match(await heading.getByRole("button", { name: /^80\.0 GB left/ }).evaluate((el) => el.textContent), /sent 2\.0 GB, received 18\.0 GB, resets [A-Z][a-z]{2} \d{1,2}/, "the signs are heard as words")
       await page.mouse.move(0, 0)
       await page.goto(daemon.url + "sources/soon")
-      await heading.getByRole("img", { name: "Unstable" }).hover()
+      await heading.getByRole("img", { name: STATES.soon.dot, exact: true }).hover()
       await page.waitForTimeout(600)
       assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "the dot opens no card: each reason stands beside it in the heading")
-      assert.equal(await heading.getByRole("img", { name: "Unstable" }).evaluate((el) => el.tabIndex), -1, "the dot takes no focus")
+      assert.equal(await heading.getByRole("img", { name: STATES.soon.dot, exact: true }).evaluate((el) => el.tabIndex), -1, "the dot takes no focus")
     } finally {
       await close()
     }
@@ -858,12 +863,12 @@ describe("a source's heading", () => {
       assert.equal(await shownWords(week), "7d 7", "the count follows the strip")
       assert.equal(await toneOf(week.getByText("7", { exact: true })), "warn")
       assert.equal(await toneOf(week.getByText("7d", { exact: true })), "muted")
-      await heading.getByRole("img", { name: "Unstable", exact: true }).waitFor()
+      await heading.getByRole("img", { name: "7 failovers in 7d", exact: true }).waitFor()
       await week.hover()
       assert.match(await weekPlace(page, { failover: 0 }), /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 7 /, "its card's six hours")
       const entry = nav(page).locator('a[href$="/sources/steady"]')
       await until(async () => (await shownWords(entry)) === "Steady 3 7 failovers in 7d", "the list says it as the heading does")
-      await entry.getByRole("img", { name: "Unstable", exact: true }).waitFor()
+      assert.match(await entry.locator("[aria-hidden] > .rounded-full").getAttribute("class"), /bg-warning/, "its dot amber, drawn beside the words that say it")
     } finally {
       await close()
     }
@@ -1440,11 +1445,39 @@ describe("a source's heading", () => {
   }
   const hoursAgo = (h) => new Date(Date.now() - h * 3600e3).toISOString()
 
+  test("17. an expired subscription with no servers says Expired in its heading alone, and its table's place asks for the renewal with Refresh, Account and Support, never a failing refresh's card", async () => {
+    const t = seedTroubled()
+    const x = daemon.source("expired")
+    const provider = { ...x.origin.provider, supportUrl: "https://support.example/help", profileUrl: "https://panel.example/me" }
+    daemon.set({
+      catalogue: t.servers.filter((l) => l.source !== "expired"),
+      sources: new Map(daemon.sources().map((y) => [y.id, y.id === "expired" ? { ...x, stored: 0, origin: { ...x.origin, provider, fetch: { ...x.origin.fetch, failures: 2, failureCode: "http_403" } } } : y])),
+    })
+    const { page, close } = await open("sources/expired", { width: 1280 })
+    try {
+      const main = page.getByRole("main")
+      await main.getByText("Renew the subscription, then refresh.", { exact: true }).waitFor()
+      await headingOf(page).getByText("Expired 2d ago", { exact: true }).waitFor()
+      assert.equal(await main.getByText("Refresh failing").count(), 0, "no failing refresh's words")
+      assert.equal(await main.getByRole("button", { name: "Retry" }).count(), 0, "nor its card's Retry")
+      await main.getByRole("button", { name: "Refresh", exact: true }).waitFor()
+      for (const [name, href] of [["Account", "https://panel.example/me"], ["Support", "https://support.example/help"]]) {
+        assert.equal(await main.getByRole("link", { name: new RegExp(`^${name}`) }).last().getAttribute("href"), href, name)
+      }
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a source whose whole refresh history the daemon deleted still says when a refresh last worked", async () => {
     retained("steady", { failures: 1, failureCode: "timeout", checkedAt: hoursAgo(24 * 40), updatedAt: hoursAgo(24 * 50) }, [])
     const { page, close } = await open("sources/steady", { width: 1280 })
     try {
       const why = page.getByRole("dialog")
+      await headingOf(page).getByText("Auto-refresh off", { exact: true }).waitFor()
+      assert.equal(await refreshButton(page).getAttribute("aria-label"), "Refresh, auto-refresh off, last refresh failed", "paused on servers it can use, its failing refresh is no trouble")
+      assert.equal(await toneOf(refreshButton(page)), "plain")
+      assert.equal(await nav(page).locator('a[href$="/sources/steady"]').getByText("Refresh failing").count(), 0, "nor in the list")
       await refreshButton(page).click()
       await until(() => requests("GET", "api/sources/steady/refreshes").length > 0, "the history is read")
       await why.getByText("40d+ ago", { exact: true }).waitFor({ timeout: 3000 })

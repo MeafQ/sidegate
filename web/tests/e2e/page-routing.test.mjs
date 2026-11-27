@@ -10,6 +10,8 @@ const GROUP = { kind: "group", group: "all-aurora" }
 const US = ruleList("us", "US streaming", "video.example\n1.1.1.1/32\n")
 const COMMUNITY = remoteRuleList("community", "Community", { entries: 1500 })
 const ADS = ruleList("ads", "Ads", "ads.example\n")
+/** Community as a list whose first read failed: its source never worked, and it holds nothing. */
+const NEVER_LOADED = remoteRuleList("community", "Community", { entries: 0, state: { updatedAt: null }, source: { fetch: { outcome: "failed", updatedAt: null, failures: 1, failureCode: "timeout" } } })
 const seedLists = (...lists) => daemon.set(seedRules(...lists))
 
 /** Seeds Apple TV pointing at split route `sr-tv` ("Home"), beside EU on All Aurora. */
@@ -139,7 +141,7 @@ describe("rule lists", () => {
       await row.getByRole("button", { name: "Refresh failing: Timeout" }).first().waitFor()
       assert.equal(await toneOf(nav(page).getByText("Refresh failing", { exact: true })), "warn", "the list's entry says it")
       await page.setViewportSize({ width: 390, height: 844 })
-      assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).locator(".bg-warning, .bg-destructive").count(), 0, "and the Menu button's dot leaves it out")
+      assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).locator(".bg-warning").count(), 1, "and the Menu button's dot says it in its tone")
     } finally {
       await close()
     }
@@ -479,15 +481,30 @@ describe("split routes", () => {
     }
   })
 
-  test("a rule whose list's refresh is failing keeps a quiet pencil on its Edit, its trouble a mark beside the picker whose card says what is wrong and what fixes it", async () => {
-    seedSplit([ruleView("r1", "community", { kind: "block" })])
+  test("a rule whose list's source fails while the list still matches what it cached has no mark, Rule lists saying the failure, and nothing kept in its place", async () => {
+    seedSplit([ruleView("r1", "community", { kind: "block" }), ruleView("r2", "us", { kind: "direct" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })
+    const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
+    try {
+      await nav(page).getByText("Refresh failing", { exact: true }).waitFor()
+      await ruleAt(page, 1).getByRole("button", { name: "Edit Community" }).waitFor()
+      assert.equal(await main(page).locator("[data-slot=rule-trouble]").count(), 0, "no mark")
+      const order = await ruleAt(page, 1).locator("[data-field=list] > *").evaluateAll((all) => all.map((el) => el.getAttribute("role") ?? el.dataset.part ?? el.dataset.slot))
+      assert.deepEqual(order, ["combobox", "edit-list"], "no spacer between the picker and Edit")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rule whose list never loaded keeps a quiet pencil on its Edit, its trouble a red mark beside the picker whose card says what is wrong and what fixes it", async () => {
+    seedSplit([ruleView("r1", "community", { kind: "block" })])
+    daemon.set(seedRules(US, NEVER_LOADED, ADS))
     const { page, close } = await open("split-routes/sr-tv")
     try {
       const mark = ruleAt(page, 1).locator("[data-field=list] [data-slot=rule-trouble]")
       await mark.waitFor()
-      assert.equal(await mark.getAttribute("data-tone"), "warn")
-      assert.equal(await mark.getAttribute("aria-label"), "Community: Refresh failing. Its source can't be read. Review the list.")
+      assert.equal(await mark.getAttribute("data-tone"), "bad")
+      assert.equal(await mark.getAttribute("aria-label"), "Community: List unavailable. Initial refresh failed. Review the list.")
       const edit = ruleAt(page, 1).getByRole("button", { name: "Edit Community" })
       assert.equal(await edit.getAttribute("title"), "Edit Community", "Edit stays quiet")
       assert.match(await edit.locator("svg").getAttribute("class"), /lucide-pencil/)
@@ -495,9 +512,9 @@ describe("split routes", () => {
       const order = await ruleAt(page, 1).locator("[data-field=list] > *").evaluateAll((all) => all.map((el) => el.getAttribute("role") ?? el.dataset.part ?? el.dataset.slot))
       assert.deepEqual(order, ["combobox", "rule-trouble", "edit-list"], "the picker first, then the mark, then Edit, none inside another")
       await mark.hover()
-      const face = card(page).filter({ hasText: "Refresh failing" })
+      const face = card(page).filter({ hasText: "List unavailable" })
       await face.waitFor()
-      assert.match((await face.innerText()).replace(/\s+/g, " "), /Refresh failing Its source can't be read\. Review the list\./)
+      assert.match((await face.innerText()).replace(/\s+/g, " "), /List unavailable Initial refresh failed\. Review the list\./)
     } finally {
       await close()
     }
@@ -505,7 +522,7 @@ describe("split routes", () => {
 
   test("on a wide screen a troubled rule is one line as tall as a healthy one, its mark's card opened by a tap or the keys too", async () => {
     seedSplit([ruleView("r1", "us", { kind: "block" }), ruleView("r2", "community", { kind: "direct" })])
-    daemon.fetchedSource("community", { failureCode: "timeout" })
+    daemon.set(seedRules(US, NEVER_LOADED, ADS))
     const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
     try {
       const mark = ruleAt(page, 2).locator("[data-slot=rule-trouble]")
@@ -517,9 +534,9 @@ describe("split routes", () => {
       const [list, markBox] = [await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).boundingBox(), await mark.boundingBox()]
       assert.equal(Math.round(markBox.y), Math.round(list.y), "the mark on the picker's line")
       await mark.focus()
-      const face = card(page).filter({ hasText: "Refresh failing" })
+      const face = card(page).filter({ hasText: "List unavailable" })
       await face.waitFor()
-      await face.getByText("Its source can't be read. Review the list.", { exact: true }).waitFor()
+      await face.getByText("Initial refresh failed. Review the list.", { exact: true }).waitFor()
     } finally {
       await close()
     }

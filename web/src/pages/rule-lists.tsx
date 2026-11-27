@@ -19,9 +19,9 @@ import { Quiet, Toned } from "@/components/status"
 import { say } from "@/components/toast"
 import { actions, newId } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { ago, compact, counted, day, refreshWords, spanOf, spanWords } from "@/lib/format"
+import { ago, compact, counted, refreshWords, spanOf, spanWords } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
-import { addressParts, entriesOf, isNew, listsOf, listTrouble, rolledUp, shortName, sourceFailing, tagsOf, type ListEntry } from "@/lib/rule-sources"
+import { addressParts, autoOff, entriesOf, isNew, listsOf, listTrouble, refreshTroubled, rolledUp, shortName, sourceFailing, tagsOf, type ListEntry } from "@/lib/rule-sources"
 import { tagSummary } from "@/lib/rule-tags"
 import type { RuleListId, RuleListView, RuleSourceCreated, RuleSourceId, RuleSourceView, View } from "@/lib/schema"
 import { splitRouteAt } from "@/lib/slots"
@@ -76,7 +76,8 @@ function Entries({ counts, source }: { counts: Counts; source: RuleSourceView | 
 }
 
 /** When a source's lists last changed, over a card of its checks, or what its reads came to: the first still running, or failing,
- * with what is cached under it, so it never runs into the next column. */
+ * with what is cached under it, so it never runs into the next column. Paused on what it cached it says Auto-refresh off, quietly,
+ * failing or not, over the same card: none runs until Refresh is pressed. */
 function Updated({ refresh }: { refresh: SourceRefresh }) {
   const now = useNow()
   const { source } = refresh
@@ -89,7 +90,7 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
       </span>
     )
   }
-  if (sourceFailing(source) || updatedAt === null) {
+  if (refreshTroubled(source) || updatedAt === null) {
     return (
       <span className="flex min-w-0 flex-col items-start">
         <RefreshTrouble refresh={refresh} />
@@ -102,6 +103,7 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
     ...(paused ? [{ name: "Refresh", words: "Off" }]
       : [{ name: "Next", words: `in ${spanWords(spanOf(Math.max(0, Date.parse(dueAt) - now)))}` }, { name: "Refresh", words: `every ${refreshWords(refreshEverySeconds)}` }]),
   ]
+  if (autoOff(source)) return <Fact lines={[{ name: "Updated", words: ago(updatedAt, now) }, ...lines]} className="-my-1.5 w-fit justify-center text-muted-foreground">Auto-refresh off</Fact>
   /* Its dots run on under the g of "ago", as under Entries' figures, rather than breaking round it and reading as no underline. */
   return <Fact lines={lines} className="-my-1.5 w-fit justify-center [text-decoration-skip-ink:none]">{ago(updatedAt, now)}</Fact>
 }
@@ -190,7 +192,7 @@ function PlainCells({ list, source, refresh, view, opener }: { list: RuleListVie
   const remove = () => opener.deleteList(list.id)
   const controls = [actions.ruleList(list.id).control, ...(source ? [actions.ruleSource(source.id).control, actions.refreshRuleSource(source.id).control] : [])].join(" ")
   return (
-    <TableRow data-control={controls} data-entry="list" className={cn("sm:h-11", source !== null && sourceFailing(source) && FAILING)}>
+    <TableRow data-control={controls} data-entry="list" className={cn("sm:h-11", source !== null && refreshTroubled(source) && FAILING)}>
       <TableCell className="max-w-0 py-2">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="max-w-full truncate font-medium" title={list.name}>{list.name}</span>
@@ -245,7 +247,7 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   const Chevron = shown ? ChevronDownIcon : ChevronRightIcon
   return (
     <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
-      className={cn("sm:h-11", sourceFailing(source) ? FAILING : HEADER, shown && "border-border/50")}>
+      className={cn("sm:h-11", refreshTroubled(source) ? FAILING : HEADER, shown && "border-border/50")}>
       <TableCell className="max-w-0 py-2">
         {/* The fold is both lines, its count of lists the mark beside the name, and the lead stands beside them, never over the
           * address. What a phone adds under them stays outside the fold, so no link or button is inside it. */}
@@ -294,7 +296,7 @@ function ChildRow({ list, source, last, view, opener }: { list: RuleListView; so
   const now = useNow()
   const trouble = listTrouble(list, null)
   const tags = tagsOf(list)
-  const cached = list.state?.updatedAt ? ` · cached ${day(list.state.updatedAt, now)}` : ""
+  const cached = list.state?.updatedAt ? ` · cached ${ago(list.state.updatedAt, now)}` : ""
   const edit = () => opener.editList(list.id)
   const remove = source.holds.kind === "profile" ? null : () => opener.deleteList(list.id)
   const name = shortName(list, source)
