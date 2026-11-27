@@ -871,7 +871,6 @@ describe("All servers", () => {
       const way = opened(page).getByRole("link", { name: "View servers" })
       await way.waitFor()
       await opened(page).getByRole("option").filter({ hasText: "Paris" }).click()
-      await opened(page).getByRole("button", { name: "Pin 24h", exact: true }).click()
       await until(() => requests("POST", "api/built-ins/all/preferred/l-par").some((r) => r.status === 200), "the press")
       await until(async () => /Paris/.test(await says.innerText()), "landed")
       await until(async () => (await line.getAttribute("aria-pressed")) === "true", "the pin held")

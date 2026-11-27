@@ -1,5 +1,5 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { CheckIcon, FlagIcon, ListFilterIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { CheckIcon, CircleAlertIcon, FlagIcon, ListFilterIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -61,7 +61,8 @@ type Row = {
   /** A slot uses it right now through the tab's own source or group. */
   inUse: boolean
   box: RowBox | null
-  open: (s: ServerView) => void
+  /** Opens the server's details, from the control the press was on, which takes the keys back when they close. */
+  open: (s: ServerView, from: HTMLElement) => void
   tick: (s: ServerView) => void
 }
 
@@ -222,6 +223,20 @@ function NameWeekCard({ server, opening, open, draw }: { server: ServerView; ope
   return open && week.state !== "loading" && week.state !== "empty" ? draw(<ServerStats server={server} week={week} card />) : null
 }
 
+/** What says a server is offline beside its name, in words and an icon of its own, so it reads without the dot's colour. */
+function OfflineTag() {
+  return (
+    <span data-slot="offline-tag" className="text-destructive bg-destructive/10 border-destructive/25 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium">
+      <CircleAlertIcon aria-hidden className="size-3" />Offline
+    </span>
+  )
+}
+
+/** Whether a server's row says it is offline: its check failed in the last 10 minutes, as its dot says. */
+const isOffline = (server: ServerView) => rate(server).rating === "bad"
+
+/** The server's name, which opens its details as a press anywhere on the row does, so it underlines under the pointer anywhere on
+ * the row. A row that is offline says so beside it. */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
   const { underHome } = r
@@ -235,10 +250,12 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       {r.inUse && <CarryingMark label={`In use: ${r.uses.map(carryName).join(", ")}`} />}
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
-        <button type="button" aria-label={underHome ? server.label : undefined} className="min-w-16 truncate text-left underline-offset-4 hover:underline" onClick={() => { setWanted(false); r.open(server) }}>
+        <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
+          className="focus-visible:ring-ring min-w-16 truncate rounded-sm text-left underline-offset-4 outline-none group-hover/row:text-foreground group-hover/row:underline hover:underline focus-visible:ring-2">
           <NameWords server={server} underHome={underHome} />
         </button>
       </Tip>
+      {isOffline(server) && <OfflineTag />}
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
       {words.length > 0 && (
         <Quiet className="min-w-0 shrink-[100] truncate [&>*+*]:ml-2">
@@ -254,10 +271,12 @@ const PING_WIDE = "@max-[49.5rem]/main:hidden"
 
 /** "25 / 35 ms", and the typical ping alone on a phone, against the column's right edge. A ping over a day old is muted, and its
  * card says how old. */
-function PingCell({ health }: { health: ServerView["health"] }) {
+function PingCell({ health, offline }: { health: ServerView["health"]; offline: boolean }) {
   const age = pingAge(health)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={PING_WIDE} />
+  /* An offline server's last ping is struck through: it says nothing of a server that answers no check now. */
+  if (offline) return <span title={`${pingPair(health)}, before it went offline`} className="text-muted-foreground line-through">{words}</span>
   if (!age) return <span title={pingPair(health)}>{words}</span>
   return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingPair(health)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span>{words}</span></Fact>
 }
@@ -278,7 +297,7 @@ export const COLUMNS: Column[] = [
   { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-36",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-28 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
-    render: (s) => <PingCell health={s.health} /> },
+    render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. */
   { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-24 @max-[51.5rem]/main:w-16", head: "text-right",
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
@@ -359,13 +378,15 @@ export function PendingRows({ columns, count = 3 }: { columns: Column[]; count?:
 const OWN_PRESS = "button, a, input, label, select, textarea, [role=checkbox], [role=button], [data-col=box]"
 
 /** One server's row, which draws again when something it shows moves, and not when another row does. A press anywhere on it but
- * a control opens its details, as its name does, and as its hover says; one that ends a text selection selects. */
+ * a control opens its details, as its name does, and as its hover says; one that ends a text selection selects. An offline row
+ * is tinted, in use or not, so it stands out before its dot is read. */
 export const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", ...read }: { server: ServerView; columns: Column[] } & Omit<Row, "box"> & Partial<RowBox>) {
   const r: Row = { ...read, box: ticked === undefined ? null : { ticked, waits, dimmed, control } }
   /* A press in a card the row holds lands outside its element, though React bubbles it here. */
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
-    <TableRow className={cn("cursor-pointer", r.inUse && "bg-success/15 hover:bg-success/20")} onClick={(e) => { if (opens(e)) r.open(server) }}>
+    <TableRow data-offline={isOffline(server) || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
+      className={cn("group/row cursor-pointer", isOffline(server) ? "bg-destructive/[0.04] hover:bg-destructive/[0.07]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
       {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>
   )

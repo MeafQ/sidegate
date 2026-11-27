@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, GroupView, LeafExit, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appliedOn, boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, bandPins, switchBand, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import { appliedOn, boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, pinHold, switchBand, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchRow, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -543,7 +543,7 @@ describe("a press on an owner's servers", () => {
     assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s, { clearing: true })), ["kept", "waiting", "waiting"])
   })
 
-  test("the pinned server's row takes no press though a failover has the slots elsewhere: the band's Pin starts its hold again", () => {
+  test("the pinned server's row takes no press though a failover has the slots elsewhere: the band's Set to gives the pin another length", () => {
     const pick = { server: "backup" as never, endsAt: "2026-11-27T00:00:00Z" }
     assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s, { pick })), ["kept", "kept", "open"])
     assert.deepEqual(["proxy", "backup", "limit"].map((s) => row(s, { pick, clearing: true })), ["kept", "kept", "waiting"])
@@ -577,17 +577,13 @@ describe("the owner's pick on a box", () => {
 describe("the band atop an owner's servers", () => {
   const id = (s: string) => s as ServerView["id"]
   const pick: Preferred = { server: id("a"), endsAt: "2026-11-27T00:00:00Z" }
-  const band = (patch: Partial<Parameters<typeof switchBand>[0]>) => switchBand({ pick: null, staged: null, serving: id("a"), checking: false, online: 3, of: 3, ...patch })
+  const band = (patch: Partial<Parameters<typeof switchBand>[0]>) => switchBand({ pick: null, serving: id("a"), checking: false, online: 3, of: 3, ...patch })
 
   test("is Auto on the server the routes are on, with no pin to press there", () => {
     assert.deepEqual(band({}), { kind: "auto", serving: id("a") })
   })
   test("is the pin while one holds", () => {
     assert.deepEqual(band({ pick }), { kind: "pinned", pick })
-  })
-  test("holds a staged server over Auto, and over the pin, keeping both", () => {
-    assert.deepEqual(band({ staged: id("b") }), { kind: "stagedAuto", candidate: id("b") })
-    assert.deepEqual(band({ pick, staged: id("b") }), { kind: "stagedPinned", pick, candidate: id("b") })
   })
   test("says the pool is offline, with how many are online, while nothing serves and nothing is checked", () => {
     assert.deepEqual(band({ serving: null, online: 0, of: 4 }), { kind: "offline", online: 0, of: 4 })
@@ -597,12 +593,18 @@ describe("the band atop an owner's servers", () => {
     assert.deepEqual(band({ serving: null, online: 0, of: 0 }), { kind: "empty" })
     assert.deepEqual(band({ serving: null, online: 0, of: 4 }).kind, "offline")
   })
-  test("its Pin pins the staged server, starts the pin's hold again, or pins Auto's server in place, and stands only for those", () => {
-    assert.equal(bandPins(band({ staged: id("b") })), id("b"))
-    assert.equal(bandPins(band({ pick, staged: id("b") })), id("b"))
-    assert.equal(bandPins(band({ pick: { ...pick, server: id("c") } })), id("c"), "the pin, wherever the routes are")
-    assert.equal(bandPins(band({})), id("a"), "the server Auto has the routes on")
-    for (const patch of [{ serving: null, checking: true }, { serving: null, online: 0, of: 0 }, { serving: null, online: 0, of: 4 }]) assert.equal(bandPins(band(patch)), null, JSON.stringify(patch))
+  test("a pin reads as the shortest length that covers what is left of it, so one just made for 4 hours is 4h", () => {
+    const at = Date.parse("2026-11-26T00:00:00Z")
+    const ends = (hours: number): Preferred => ({ ...pick, endsAt: new Date(at + hours * 3600e3).toISOString() })
+    assert.equal(pinHold(ends(24), at), 86400, "a day")
+    assert.equal(pinHold(ends(4), at), 14400, "4 hours to the second")
+    assert.equal(pinHold(ends(3.99), at), 14400)
+    assert.equal(pinHold(ends(4.05), at), 14400, "3 minutes past, as a clock behind the daemon's reads a pin just made")
+    assert.equal(pinHold(ends(4.1), at), 86400, "6 minutes past 4 hours, the day")
+    assert.equal(pinHold(ends(1.05), at), 3600)
+    assert.equal(pinHold(ends(1), at), 3600)
+    assert.equal(pinHold(ends(0.1), at), 3600)
+    assert.equal(pinHold(ends(30), at), 86400, "longer than any length: the longest")
   })
 })
 

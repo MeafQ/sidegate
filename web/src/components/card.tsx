@@ -238,11 +238,19 @@ const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "funct
 
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
 
+/** How a fact says at rest that it opens a card: words under a dotted rule, which goes to the ink under the pointer, and a mark,
+ * as Stability's bars, on a faint ground under the pointer. */
+const FACT_CUE = {
+  words: "underline decoration-muted-foreground/45 decoration-dotted underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground",
+  mark: "-mr-1 rounded-sm px-1 transition-colors hover:bg-muted/60",
+} as const
+
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard
- * in reading order. A screen reader hears its words and its card's lines. Its tap area is 28px tall. Each child is its own row, so a
- * run of words and elements goes in one element. `asChild` draws it as the one control it holds, as a chip's word is drawn, named
- * by `label`. */
-export function Fact({ lines, className, label, side, beside, level, held, onKeyDown, disabled, asChild = false, children }: {
+ * in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. A screen reader hears its words and its
+ * card's lines. Its tap area is 28px tall. Each child is its own row, so a run of words and elements goes in one element. `cue` says
+ * what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds, as a chip's word is drawn, named by
+ * `label`. */
+export function Fact({ lines, className, label, side, beside, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
   lines: Lines; className?: string; label?: string; side?: Side; beside?: Beside
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
@@ -251,15 +259,17 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
   level?: boolean
   /** A control that can't act now, whose card says why: it stays a stop, so the card opens as any fact's does. */
   disabled?: boolean
+  tabIndex?: number
+  cue?: keyof typeof FACT_CUE
   asChild?: boolean
   children: ReactNode
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard("fact", held)
-  const own = { "aria-label": label, "aria-disabled": disabled || undefined, onKeyDown, ...triggerProps }
+  const own = { "aria-label": label, "aria-disabled": disabled || undefined, tabIndex, onKeyDown, ...triggerProps }
   return (
     <>
       {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
-        <button type="button" {...own} className={cn("focus-visible:ring-ring/50 flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2", className)}>
+        <button type="button" {...own} className={cn("focus-visible:ring-ring flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2", FACT_CUE[cue], className)}>
           {children}
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
@@ -322,7 +332,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
   return (
     <>
       <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
-        className={cn("focus-visible:ring-ring/50 flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
+        className={cn("focus-visible:ring-ring flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (

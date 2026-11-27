@@ -307,7 +307,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. Enter on the Stability header one Tab from the Exit menu's search does what a press on it does and writes no Exit", async () => {
+  test("17. one Tab from the Exit menu's search goes past the headers' Stability to Switch for, and a press on Stability opens its card and writes no Exit", async () => {
     daemon.set(onAmsterdam())
     const { page, close } = await open("")
     try {
@@ -316,19 +316,32 @@ describe("the Exit menu", () => {
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-ams"]').waitFor()
       await page.keyboard.press("Tab")
+      assert.ok(await focused(menu.getByRole("radiogroup", { name: "Switch for" }).getByRole("radio", { name: "Always" })), "one Tab reaches Switch for")
       const stability = menu.locator('[cmdk-group-heading] button[aria-label="Stability"]').first()
-      assert.ok(await focused(stability), "one Tab from the search reaches a header's Stability")
+      assert.equal(await stability.getAttribute("tabindex"), "-1", "no header's Stability is a stop")
+      await stability.click()
       const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
       await card.waitFor()
-      await page.keyboard.press("Enter")
       await page.waitForTimeout(300)
       assert.equal(slotWrites().length, 0, "no slot write")
       assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-ams" }, "EU keeps its Exit")
       assert.equal(await menu.isVisible(), true, "the menu stays open")
-      assert.ok(await focused(stability), "the focus stays on Stability")
-      await card.waitFor({ state: "hidden" })
-      await page.keyboard.press("Enter")
-      await card.waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the Exit the route is on reads as current, in the medium weight beside the violet check, and no other row does", async () => {
+    daemon.set(onAmsterdam())
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const menu = page.getByRole("dialog")
+      await menu.locator('[data-value="server:l-ams"]').waitFor()
+      assert.deepEqual(await menu.locator("[cmdk-item][data-current=true]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-value"))), ["server:l-ams"])
+      const look = (value) => menu.locator(`[cmdk-item][data-value="${value}"]`).evaluate((r) => ({ weight: getComputedStyle(r).fontWeight, check: r.querySelector("svg.lucide-check.text-primary") !== null }))
+      assert.deepEqual(await look("server:l-ams"), { weight: "500", check: true })
+      assert.deepEqual(await look("direct"), { weight: "400", check: false }, "Direct, highlighted first, isn't taken for it")
     } finally {
       await close()
     }

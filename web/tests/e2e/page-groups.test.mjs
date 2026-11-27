@@ -338,6 +338,28 @@ describe("a group's page", () => {
     .filter((tr) => !held || !tr.cells[tr.cells.length - 1].className.includes(outside)).map((tr) => tr.querySelector("td button[type=button]:not([role=checkbox])").textContent).toSorted(), [held, OUTSIDE])
   const saveAs = (page) => page.getByRole("button", { name: "Save as group", exact: true })
 
+  test("17. on All servers, filters that match no server leave Save as group in place, taking no press and saying why", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /Japan/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 0, "no server in Japan")
+      assert.equal(await saveAs(page).isDisabled(), true, "Save as group takes no press")
+      assert.equal(await saveAs(page).getAttribute("title"), "No servers match current filters")
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 3, "Germany's servers")
+      assert.equal(await saveAs(page).isDisabled(), false, "a match makes it pressable again")
+      assert.equal(await saveAs(page).getAttribute("title"), null)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. on All servers, Country is Germany then Save as group opens a new group to name, whose members are the rows that were shown", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers")

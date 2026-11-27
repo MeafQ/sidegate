@@ -58,11 +58,11 @@ const NO_CARRIES: readonly Carry[] = []
 export type ViewKey = "name" | "status" | "country" | "source" | "protocol"
 
 /** What a tab's rule filters do, all alike, so a tab can't mix a filter that hides with one that saves. On All servers they
- * hide rows and nothing saves them, and `end` can make a group of them. On a group's tab they are its saved rule, the box
+ * hide rows and nothing saves them, and `end` can make a group of them, given how many servers they match once the list is read. On a group's tab they are its saved rule, the box
  * column's among them: they dim the rows it leaves out, and `end` saves it. Hiding rows there is the search's alone. A source's
  * tab has none. */
 type Filters =
-  | { kind: "view"; fields: FieldValue<ViewKey>[]; end: ReactNode; named: ReadonlySet<string> | null }
+  | { kind: "view"; fields: FieldValue<ViewKey>[]; end: (matches: number | null) => ReactNode; named: ReadonlySet<string> | null }
   | { kind: "rule"; fields: FieldValue<RuleKey>[]; end: ReactNode }
 
 /** A group's boxes: whether each server's row stands dimmed, whether it is ticked, whether its box is busy, and the click that
@@ -135,7 +135,11 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const compactSearch = filters !== undefined
   const [search, setSearch] = useState("")
   const [searching, setSearching] = useState(false)
-  const [serverOpen, setServerOpen] = useState<ServerView | null>(null)
+  /* The server whose details are open, and what they were opened from: the row's name, which takes the keys back when they close. */
+  const [serverOpen, setServerOpen] = useState<{ server: ServerView; from: HTMLElement } | null>(null)
+  const openDetails = useCallback((server: ServerView, from: HTMLElement) => {
+    setServerOpen({ server, from: from.closest("tr")?.querySelector<HTMLElement>("[data-slot=server-name]") ?? from })
+  }, [])
   const [showOthers, setShowOthers] = useState(false)
   const { sources } = view
   /* The ticks as one value, so a draw that moves none leaves what is built from them as it is. */
@@ -169,7 +173,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /* A rule's filters only dim what they leave out, so its rows stay in sight to be picked. */
   const hiding = filters?.kind === "view" ? filters.fields : []
   const named = filters?.kind === "view" ? filters.named : null
-  const matched = hiding.length === 0 ? found : found.filter((s) => hiding.every((field) => passes(field, s, named, names)))
+  const filterPasses = (s: ServerView) => hiding.every((field) => passes(field, s, named, names))
+  const matched = hiding.length === 0 ? found : found.filter(filterPasses)
   /* A member taken out on this tab keeps its row until the rule is saved, so no row goes from under the press that took it out. */
   const isOther = (s: ServerView) => order.kind === "group" && !order.saved(s) && box?.dimmed(s) === true
   const unticked = filters?.kind === "rule" && filters.fields.some((f) => f.kind === "one" && f.value === "unticked")
@@ -184,7 +189,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     if (!anySet(hiding)) return searched ? { label: "Clear search", clear: () => setSearch("") } : undefined
     const unfilter = () => clearFields(hiding)
     if (!searched) return { label: "Clear filters", clear: unfilter }
-    if (ordered.some((s) => hiding.every((field) => passes(field, s, named, names)))) return { label: "Clear search", clear: () => setSearch("") }
+    if (ordered.some(filterPasses)) return { label: "Clear search", clear: () => setSearch("") }
     if (found.length > 0) return { label: "Clear filters", clear: unfilter }
     return { label: "Clear search & filters", clear: () => { setSearch(""); unfilter() } }
   }
@@ -216,7 +221,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     const busy = box?.busy(server)
     return (
       <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
-        ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={setServerOpen} tick={tick} />
+        ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} />
     )
   }
   return (
@@ -235,7 +240,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           </InputGroup>
         )}
         {unheaded.length > 0 && <SkippedMark entries={unheaded} withConfig fix={skipped?.fix} />}
-        {filters && <FilterLine fields={lineFields} end={filters.end} />}
+        {filters && <FilterLine fields={lineFields} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
@@ -264,7 +269,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && <ServerDetails key={serverOpen.id} server={serverOpen} source={sourceName(sources, serverOpen.source)} onClose={() => setServerOpen(null)} />}
+      {serverOpen && <ServerDetails key={serverOpen.server.id} server={serverOpen.server} source={sourceName(sources, serverOpen.server.source)} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
     </>
   )
 }

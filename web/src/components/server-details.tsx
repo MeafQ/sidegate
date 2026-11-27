@@ -17,6 +17,7 @@ import { PROTOCOL_WORDS, TRANSPORT_WORDS, ago, countryName, ms, msPair } from "@
 import { useNow } from "@/lib/clock"
 import { isPending, useControl } from "@/lib/use-write"
 import type { ServerView, ProbeResult } from "@/lib/schema"
+import { cn } from "@/lib/utils"
 
 /** A Dot and its word, with the reason in its card under the Dot, where there is one. */
 function DotWord({ rating, words, reason }: { rating: ServerRating; words: string; reason: Line[] }) {
@@ -45,18 +46,21 @@ export function TestAnswer({ result, carded = true }: { result: ProbeResult; car
 /** Test: the gauge, and the answer standing beside it for the minute the store keeps it (`ANSWER_MS`). A Test is a write whose
  * answer is a result, not a change to the view: the store keeps the last one, and this place shows one that came while it was
  * open, so a reading taken before it opened never reads as current. While it is out the answer's place spins and the gauge takes
- * no press. In the details it is a button with its word; in the table, where its header names it, the gauge alone. */
+ * no press, but keeps the keys it has, so they never fall to the page as the Test ends. In the details it is a button with its
+ * word; in the table, where its header names it, the gauge alone. */
 export function ServerTest({ server, worded = false }: { server: Pick<ServerView, "id" | "label">; worded?: boolean }) {
   const test = useControl(actions.probe(server.id))
   const [before] = useState(test.answer)
   const result = test.answer !== before ? test.answer : null
-  const run = () => test.press(undefined, { what: server.label })
+  const testing = isPending(test.phase)
+  const run = () => { if (!testing) test.press(undefined, { what: server.label }) }
+  const waits = { "aria-disabled": testing || undefined, className: cn(testing && "cursor-default opacity-50") }
   return (
     <span className="flex h-6 items-center justify-end gap-1.5" data-control={actions.probe(server.id).control}>
-      {isPending(test.phase) ? <span className="text-muted-foreground flex size-6 items-center justify-center" role="status" aria-label="Testing"><Spinner /></span>
+      {testing ? <span className="text-muted-foreground flex size-6 items-center justify-center" role="status" aria-label="Testing"><Spinner /></span>
         : result && <TestAnswer result={result} />}
-      {worded ? <Button size="sm" variant="outline" disabled={isPending(test.phase)} onClick={run}><GaugeIcon />Test</Button>
-        : <Button size="icon-xs" variant="ghost" aria-label="Test" title="Test" disabled={isPending(test.phase)} onClick={run}><GaugeIcon /></Button>}
+      {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}><GaugeIcon />Test</Button>
+        : <Button size="icon-xs" variant="ghost" aria-label="Test" title="Test" {...waits} onClick={run}><GaugeIcon /></Button>}
     </span>
   )
 }
@@ -71,7 +75,8 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-export function ServerDetails({ server, source, onClose }: { server: ServerView; source: string; onClose: () => void }) {
+/** A server's details. Closed, by Esc or ×, they give the keys back to `from`, the control they were opened from, while it stands. */
+export function ServerDetails({ server, source, from, onClose }: { server: ServerView; source: string; from?: HTMLElement | null; onClose: () => void }) {
   const h = server.health
   const now = useNow()
   const [opening, setOpening] = useState(0)
@@ -85,7 +90,7 @@ export function ServerDetails({ server, source, onClose }: { server: ServerView;
   return (
     /* It opens at once. The week's block waits in its own frame, so the read that lands doesn't resize it. */
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); from.focus() } }}>
         <DialogHeader>
           <DialogTitle>{server.label}</DialogTitle>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">

@@ -824,3 +824,90 @@ describe("the Servers table", () => {
     }
   })
 })
+
+describe("the Servers table at rest", () => {
+  test("17. an offline server's row says Offline in words beside its name, is tinted and strikes its last ping, so it reads without the dot's colour", async () => {
+    const frankfurt = server("l-fra", "Frankfurt", "DE", 9)
+    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...frankfurt, health: { ...frankfurt.health, verdict: "failed" } }] })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const down = rowOf(page, "Frankfurt")
+      await down.locator("[data-slot=offline-tag]").waitFor()
+      assert.equal(await down.locator("[data-slot=offline-tag]").innerText(), "Offline")
+      assert.equal(await down.locator("[data-slot=offline-tag] svg.lucide-circle-alert").count(), 1, "an icon of its own, not a dot")
+      assert.equal(await down.getAttribute("data-offline"), "true")
+      assert.notEqual(await down.evaluate((tr) => getComputedStyle(tr).backgroundColor), "rgba(0, 0, 0, 0)", "the row tinted")
+      assert.equal(await down.locator("[data-col=ping] .line-through").count(), 1, "its last ping struck through")
+      const up = rowOf(page, "Amsterdam")
+      assert.equal(await up.locator("[data-slot=offline-tag]").count(), 0, "a server online has none")
+      assert.equal(await up.getAttribute("data-offline"), null)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a fact says at rest that it opens a card, words under a dotted rule and the bars on a ground under the pointer, and the name underlines anywhere on its row", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const row = rowOf(page, "Frankfurt")
+      await row.waitFor()
+      const header = page.locator("thead").getByRole("button", { name: "Stability", exact: true })
+      assert.equal(await header.evaluate((el) => getComputedStyle(el).textDecorationStyle), "dotted", "the Stability header's dotted rule")
+      const bars = row.locator("[data-col=stability] button")
+      const ground = () => bars.evaluate((el) => getComputedStyle(el).backgroundColor)
+      const before = await ground()
+      await bars.hover()
+      await until(async () => (await ground()) !== before, "the bars' ground under the pointer")
+      const name = row.getByRole("button", { name: "Frankfurt", exact: true })
+      await row.locator("[data-col=protocol]").hover()
+      await until(async () => (await name.evaluate((el) => getComputedStyle(el).textDecorationLine)) === "underline", "the name underlined from anywhere on its row")
+    } finally {
+      await close()
+    }
+  })
+
+  for (const from of ["its name", "its row"]) {
+    test(`17. a server's details opened from ${from} and closed by Esc or × give the keys back to the row's name`, async () => {
+      const { page, close } = await open("servers", { width: 1280 })
+      try {
+        const name = rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true })
+        const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+        for (const shut of ["Escape", "×"]) {
+          if (from === "its name") await name.click()
+          else await rowOf(page, "Frankfurt").locator("[data-col=protocol]").click()
+          await dialog.getByText("Country").waitFor()
+          if (shut === "Escape") await page.keyboard.press("Escape")
+          else await dialog.getByRole("button", { name: "Close" }).click()
+          await dialog.waitFor({ state: "detached" })
+          await until(() => name.evaluate((el) => el === document.activeElement), `the keys on Frankfurt's name after ${shut}`)
+        }
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("17. Test pressed by the keys in the details keeps them while it runs and once it answers, never dropping them to the page", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    let release
+    const released = new Promise((r) => { release = r })
+    await page.route((url) => url.pathname.endsWith("/probe"), async (route) => { await released; await route.continue().catch(() => {}) })
+    try {
+      await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      const test = dialog.getByRole("button", { name: "Test", exact: true })
+      await test.focus()
+      await page.keyboard.press("Enter")
+      await dialog.getByRole("status", { name: "Testing" }).waitFor()
+      assert.equal(await test.getAttribute("aria-disabled"), "true", "it takes no press while it runs")
+      assert.ok(await test.evaluate((el) => el === document.activeElement), "the keys stay on Test while it runs")
+      await page.keyboard.press("Enter")
+      release()
+      await dialog.getByText("222 ms", { exact: true }).waitFor()
+      assert.ok(await test.evaluate((el) => el === document.activeElement), "and once it answers")
+      assert.equal(requests("POST", "api/servers/l-fra/probe").length, 1, "the Enter while it ran pressed nothing")
+    } finally {
+      await close()
+    }
+  })
+})

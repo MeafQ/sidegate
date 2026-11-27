@@ -7,7 +7,7 @@ import {
   tile, toast, until,
 } from "./page-harness.mjs"
 import {
-  anyPress, AURORA, band, busy, failedToast, hold, line, menu, owners, painted, pick, pickByKeys, pinIt, pressedFor, presses, row, says, settled, switching,
+  anyPress, AURORA, busy, failedToast, hold, line, menu, owners, painted, pick, pickByKeys, pressedFor, presses, row, says, settled, switching,
 } from "./switch-harness.mjs"
 
 servePage()
@@ -340,8 +340,6 @@ describe("switching a group or a source to one of its servers", () => {
         if (by === "keys") {
           await page.keyboard.press("End")
           await page.keyboard.press("Enter")
-          await pinIt(page).waitFor()
-          await page.keyboard.press("Enter")
         } else await pick(page, "Paris")
         await freeze(page)
         if (verdict === "succeeded") {
@@ -428,8 +426,6 @@ describe("switching a group or a source to one of its servers", () => {
           await page.keyboard.type("Paris")
           await freezeAsItCloses(page)
           await page.keyboard.press("Enter")
-          await pinIt(page).waitFor()
-          await page.keyboard.press("Enter")
         } else {
           await line(page, "EU").click()
           await row(page, "Paris").waitFor()
@@ -486,7 +482,6 @@ describe("switching a group or a source to one of its servers", () => {
         await line(page, "EU").click()
         await menu(page).locator("[cmdk-item]").last().scrollIntoViewIfNeeded()
         await menu(page).locator("[cmdk-item]").last().click()
-        await menu(page).locator("[cmdk-item]").last().click()
         await toast(page, "failed").getByText("No response", { exact: true }).waitFor()
         await painted(page)
         await page.waitForTimeout(300)
@@ -525,8 +520,6 @@ describe("switching a group or a source to one of its servers", () => {
       await row(page, "Frankfurt").waitFor()
       assert.deepEqual(await highlightOf(menu(page)), { drawn: ["server:l-fra"], named: "server:l-fra" }, "the one match highlighted")
       await page.keyboard.press("Enter")
-      await pinIt(page).waitFor()
-      await page.keyboard.press("Enter")
       await failedToast(page, "Frankfurt").waitFor()
       await settled(page)
       await line(page, "EU").click()
@@ -554,7 +547,7 @@ describe("switching a group or a source to one of its servers", () => {
   const slotWrites = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/"))
 
   for (const engine of ENGINES) {
-    test(`17. in ${engine}, on a phone a server double clicked where its menu covers Add is staged by the first click and pinned by the second, and its failed check is the toast alone: the menu fading out takes a double click more, and a click once it has gone opens the new slot's card and makes nothing`, async () => {
+    test(`17. in ${engine}, on a phone a server double clicked where its menu covers Add is pinned by the first click, and its failed check is the toast alone: the menu fading out takes the second click and a double click more, and a click once it has gone opens the new slot's card and makes nothing`, async () => {
       onAcme()
       daemon.set({ preferVerdict: "failed" })
       const { page, close } = await open("", { width: 390, engine })
@@ -566,11 +559,9 @@ describe("switching a group or a source to one of its servers", () => {
         await page.mouse.move(at.x, at.y)
         await page.mouse.down({ clickCount: 1 })
         await page.mouse.up({ clickCount: 1 })
-        await pinIt(page).waitFor()
-        assert.equal(anyPress().length, 0, "the first click stages, and sends nothing")
+        await freeze(page)
         await page.mouse.down({ clickCount: 2 })
         await page.mouse.up({ clickCount: 2 })
-        await freeze(page)
         release()
         await failedToast(page, "").waitFor()
         assert.equal(await fading(page).count(), 1, "the menu still on screen, fading")
@@ -596,8 +587,8 @@ describe("switching a group or a source to one of its servers", () => {
     })
   }
 
-  /** The menu's row over Add tapped, which stages it, then the same place tapped again `after` ms later, which pins it, and once
-   * more, on the menu fading or gone: that tap may open the new slot's card, and none makes a VPN Client. */
+  /** The menu's row over Add tapped, which pins it, then the same place tapped again `after` ms later and once more, on the menu
+   * fading or gone: those taps may open the new slot's card, and none makes a VPN Client. */
   const strayTaps = async (page, at, after) => {
     await page.mouse.click(at.x, at.y)
     await page.waitForTimeout(after)
@@ -610,7 +601,7 @@ describe("switching a group or a source to one of its servers", () => {
   /** A phone's screen as Safari leaves it under its bars, where the middle of the screen is where Add stands. */
   const PHONE = { width: 390, height: 664 }
   for (const [engine, after] of [["chromium", 150], ["webkit", 500], ["chromium", 700]]) {
-    test(`19. in ${engine}, on a phone a server staged where its menu covers Add, pinned by the place tapped again ${after} ms later, and tapped once more makes no VPN Client`, async () => {
+    test(`19. in ${engine}, on a phone a server pinned where its menu covers Add, and the place tapped again ${after} ms later and once more, makes no VPN Client`, async () => {
       onAcme()
       const { page, close } = await open("", { ...PHONE, engine })
       try {
@@ -649,7 +640,7 @@ describe("switching a group or a source to one of its servers", () => {
   }
 
   for (const end of ["failed", "landed"]) {
-    test(`17. Enter held on a row stages it and pins nothing; a fresh Enter held through the pin and its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
+    test(`17. Enter held on a row pins it once, and held on through its ${end === "failed" ? "failed check" : "landing"} opens nothing, and pressed again it opens the menu`, async () => {
       owners()
       daemon.set(end === "failed" ? { preferVerdict: "failed" } : { holdPreferLanding: true })
       const { page, close } = await open("")
@@ -663,13 +654,7 @@ describe("switching a group or a source to one of its servers", () => {
         const release = await hold(page)
         await page.keyboard.down("Enter")
         await held(360)
-        await painted(page)
-        assert.equal(anyPress().length, 0, "the repeats of the Enter that staged Paris never reach Pin 24h")
-        assert.equal(await pinIt(page).evaluate((el) => el === document.activeElement), true, "the keys on Pin 24h")
-        assert.equal(await band(page).getAttribute("data-band"), "stagedAuto", "Paris waits in the band")
-        await page.keyboard.up("Enter")
-        await page.keyboard.down("Enter")
-        await held(360)
+        await menu(page).waitFor({ state: "detached" })
         release()
         if (end === "failed") await failedToast(page, "Paris").waitFor()
         else {
@@ -732,8 +717,6 @@ describe("switching a group or a source to one of its servers", () => {
       await line(page, "EU").tap()
       await menu(page).locator("[cmdk-input]").waitFor()
       await page.keyboard.press("End")
-      await page.keyboard.press("Enter")
-      await pinIt(page).waitFor()
       await page.keyboard.press("Enter")
       await toast(page, "failed").getByText("No response", { exact: true }).waitFor()
       await line(page, "EU").tap()

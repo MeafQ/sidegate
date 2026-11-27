@@ -208,7 +208,7 @@ describe("the Stability column", () => {
   const HEADER_CARD = /^High\nModerate\nLow\nLimited history\n—\n?Not checked$/
   const headerCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
 
-  test("17. the Stability header's card names the top, the start and the bottom by their bars, then the two marks that are no level, and nothing else, opened by the mouse and the keyboard, in the table and the Exit menu", async () => {
+  test("17. the Stability header's card names the top, the start and the bottom by their bars, then the two marks that are no level, and nothing else, opened by the mouse and the keyboard in the table and by the mouse in the Exit menu, whose headers are no stop for Tab", async () => {
     seed()
     const { page, close } = await open("servers", { width: 1280 })
     try {
@@ -229,9 +229,7 @@ describe("the Stability column", () => {
       await until(() => headerCard(page).isVisible().catch(() => false), "the mouse opens the menu header's card")
       await page.mouse.move(0, 0)
       await until(async () => !(await headerCard(page).isVisible().catch(() => false)), "it closes")
-      await page.getByPlaceholder("Search").focus()
-      for (let i = 0; i < 4 && (await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) !== "Stability"; i++) await page.keyboard.press("Tab")
-      await until(() => headerCard(page).isVisible().catch(() => false), "Tab from the search reaches a header, and focus opens its card")
+      assert.equal(await menu.getAttribute("tabindex"), "-1", "a menu header's Stability is no stop: each row's card says the same")
       assert.ok(await page.getByRole("listbox").isVisible(), "the menu stays open")
     } finally {
       await close()

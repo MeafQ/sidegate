@@ -9,9 +9,10 @@ import type { Dot } from "@/lib/troubles"
 import type { LineageId, ServerView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
-/** The mark of a server a slot is on now, before its name, so the row in use stands out at any width. */
+/** The mark of a server a slot is on now, before its name, so the row in use stands out at any width: green, as the row in use is
+ * tinted, since violet is for actions and what is chosen. */
 export function CarryingMark({ label }: { label: string }) {
-  return <span role="img" aria-label={label} title={label} className="bg-brand size-1.5 shrink-0 rounded-full" />
+  return <span role="img" aria-label={label} title={label} className="bg-success size-1.5 shrink-0 rounded-full" />
 }
 
 /** A server as people read it: its provider's label, and the provider's name in muted words after it. Until the server `list` is
@@ -92,11 +93,11 @@ export const cardLines = (stability: Stability): Line[] => [
   ...stability.lines.map(({ name, value }) => ({ name, words: value })),
 ]
 
-/** A server's mark, against the column's right edge. A tap or keyboard focus opens its card beside it, and a screen reader hears
- * its level and its card. Its tap area is 28px tall and takes no more of the row than the mark. */
+/** A server's mark, against the column's right edge, on a faint ground under the pointer. A tap or keyboard focus opens its card
+ * beside it, and a screen reader hears its level and its card. Its tap area is 28px tall and takes no more of the row than the mark. */
 export function StabilityCell({ stability, className }: { stability: Stability; className?: string }) {
   return (
-    <Fact lines={() => cardLines(stability)} label={stability.heard} side="left" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
+    <Fact lines={() => cardLines(stability)} label={stability.heard} side="left" cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
       <StabilityMark stability={stability} />
     </Fact>
   )

@@ -1,6 +1,6 @@
 import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
-import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, Preferred, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, SplitRouteView, UnifiTrouble, VpnClients } from "./schema.ts"
+import { HOLD_SECONDS, type BuiltInExitView, type ClientTrouble, type DownReason, type Exit, type GroupView, type HoldSeconds, type LineageId, type Preferred, type RuleListId, type ServerView, type SlotRuleInput, type SlotRuleView, type SlotView, type SourceView, type SplitRouteView, type UnifiTrouble, type VpnClients } from "./schema.ts"
 import { noServers, WORSE, type Trouble } from "./troubles.ts"
 
 /** The address of a new split route before its Create: apart from every stored one's, which can be at any id, "new" too. */
@@ -358,10 +358,10 @@ export const appliedOn = (slot: Route): LineageId | null => {
 /** Whether a route is on its owner's pick: applied on the picked server, as its line draws it, and not still landing there. */
 export const onPick = (slot: Route, pick: Preferred | null): boolean => pick !== null && appliedOn(slot) === pick.server
 
-/** What a server's row in the menu of an owner's servers does with a press. `open` stages it for Pin. `kept`, a server the slots
- * are on or the pin that holds, takes none at full strength: the band's own Pin pins it in place or starts its hold again. While
- * Clear is out the kept rows stay, and every other is `waiting`, at half strength. A press closes the menu, so no row stands
- * while one is out. */
+/** What a server's row in the menu of an owner's servers does with a press. `open` pins it for the length Pin for has chosen.
+ * `kept`, a server the slots are on or the pin that holds, takes none at full strength: the band's own Pin pins it in place, and
+ * its Set to gives the pin that holds another length. While Clear is out the kept rows stay, and every other is `waiting`, at half
+ * strength. A press closes the menu, so no row stands while one is out. */
 export type SwitchRow = "open" | "kept" | "waiting"
 
 export function switchRow(server: LineageId, { inUse, pick, clearing }: { inUse: ReadonlySet<LineageId>; pick: Preferred | null; clearing: boolean }): SwitchRow {
@@ -369,38 +369,34 @@ export function switchRow(server: LineageId, { inUse, pick, clearing }: { inUse:
   return clearing ? "waiting" : "open"
 }
 
-/** What the band atop the menu of an owner's servers says, the first of these that holds: a server picked in the menu and waiting
- * for Pin, over the pin that holds or over Auto; the pin that holds, whose Pin starts its hold again for the length chosen; Auto
- * on the server the routes are drawn on, whose Pin pins it where it is; Auto while the routes are checked; the pool with no
- * servers; or the pool offline, with how many of its servers are online. */
+/** What the band atop the menu of an owner's servers says, the first of these that holds: the pin that holds, with Return to auto
+ * and, once Pin for has another length, Set to it; Auto on the server the routes are drawn on, whose Pin pins it where it is; Auto
+ * while the routes are checked; the pool with no servers; or the pool offline, with how many of its servers are online. */
 export type SwitchBand =
-  | { kind: "stagedPinned"; pick: Preferred; candidate: LineageId }
-  | { kind: "stagedAuto"; candidate: LineageId }
   | { kind: "pinned"; pick: Preferred }
   | { kind: "auto"; serving: LineageId }
   | { kind: "checking" }
   | { kind: "empty" }
   | { kind: "offline"; online: number; of: number }
 
-export function switchBand({ pick, staged, serving, checking, online, of }: {
-  pick: Preferred | null; staged: LineageId | null; serving: LineageId | null; checking: boolean; online: number; of: number
+export function switchBand({ pick, serving, checking, online, of }: {
+  pick: Preferred | null; serving: LineageId | null; checking: boolean; online: number; of: number
 }): SwitchBand {
-  if (staged !== null) return pick ? { kind: "stagedPinned", pick, candidate: staged } : { kind: "stagedAuto", candidate: staged }
   if (pick) return { kind: "pinned", pick }
   if (serving !== null) return { kind: "auto", serving }
   if (checking) return { kind: "checking" }
   return of === 0 ? { kind: "empty" } : { kind: "offline", online, of }
 }
 
-/** The server the band's Pin pins: the one staged, the pin that holds, or the one Auto has the routes on. None while the routes are
- * checked or the pool has none up. */
-export function bandPins(band: SwitchBand): LineageId | null {
-  switch (band.kind) {
-    case "stagedPinned": case "stagedAuto": return band.candidate
-    case "pinned": return band.pick.server
-    case "auto": return band.serving
-    default: return null
-  }
+/** How far past a length what is left of a pin can read and still be that length: the page's clock moves each half minute and
+ * can stand minutes off the daemon's. */
+const PIN_SLACK_S = 300
+
+/** The length a pin that holds is on, as Pin for offers lengths: the shortest that still covers what is left of it, so a pin just
+ * made for 4 hours reads 4h, never the 24h the menu offers with no pin. */
+export function pinHold(pick: Preferred, now: number): HoldSeconds {
+  const left = (Date.parse(pick.endsAt) - now) / 1000
+  return HOLD_SECONDS.find((seconds) => left <= seconds + PIN_SLACK_S) ?? HOLD_SECONDS[HOLD_SECONDS.length - 1]
 }
 
 /** What stands beside a split route rule's Exit, in one segment on its line: nothing, for Direct, Block, an idle route or a changed

@@ -63,8 +63,9 @@ function AllServers({ servers, list, view }: { servers: ServerView[]; list: Read
     include: name.include, exclude: name.exclude, box: null,
   }
   /* A pattern Go refuses makes no group: its chip is ringed, its editor says why, and the line's end is empty. */
-  const saveAs = !anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null ? null
-    : <Button variant="outline" className="ml-auto" disabled={newGroup.creating || !named.current} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
+  /* Filters that match no server make no group: Save as group stands, and says why it takes no press. */
+  const saveAs = (matches: number | null) => !anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null ? null
+    : <Button variant="outline" className="ml-auto" disabled={newGroup.creating || !named.current || matches === 0} title={matches === 0 ? "No servers match current filters" : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
   return <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched }} />
 }
 

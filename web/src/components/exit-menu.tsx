@@ -36,10 +36,14 @@ const BESIDE_HEAD = besideMenu("[cmdk-group-heading]")
 /* The item adds its own invisible check after the row, which would push the columns out of line with the headers. */
 export const NO_TRAILING_CHECK = "[&>svg:last-child]:hidden"
 
+/** The Exit the route is on: its row in the medium weight beside the violet check, so cmdk's highlight, on the first row as the
+ * menu opens, is never taken for it. */
+const current = (chosen: boolean, ...classes: Parameters<typeof cn>) => ({ "data-current": chosen || undefined, className: cn(NO_TRAILING_CHECK, chosen && "font-medium", ...classes) })
+
 /** What starts an option: its dot, or Direct's and Block's mark, and on the picked option the check in its place, so the check
  * takes no room of its own from the name. */
 export function Lead({ chosen, children }: { chosen: boolean; children: ReactNode }) {
-  return <span className="flex w-2 shrink-0 justify-center">{chosen ? <CheckIcon className="size-3.5 shrink-0" aria-hidden /> : children}</span>
+  return <span className="flex w-2 shrink-0 justify-center">{chosen ? <CheckIcon className="text-primary size-3.5 shrink-0" aria-hidden /> : children}</span>
 }
 
 /** The side of the menu its cards open on, when there is room beside it: away from what the menu hangs over. */
@@ -54,7 +58,7 @@ export function Head({ title }: { title: ReactNode }) {
       <span className="flex-1 self-center">{title}</span>
       <span className={CELLS}>
         <span className={COL.ping}>Ping</span>
-        <Fact lines={STABILITY_HEADER} label="Stability" side={side} beside={BESIDE_HEAD} className={cn(COL.stability, "-my-1.5 shrink-0 items-end justify-center")}>Stability</Fact>
+        <Fact lines={STABILITY_HEADER} label="Stability" side={side} beside={BESIDE_HEAD} tabIndex={-1} className={cn(COL.stability, "-my-1.5 shrink-0 items-end justify-center")}>Stability</Fact>
       </span>
     </span>
   )
@@ -166,7 +170,7 @@ const ALL: OwnerExit = { kind: "all" }
 function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltInExitView; servers: Map<ServerView["id"], ServerView>; chosen: boolean; stats: ReactNode; onPick: () => void; list: Read<unknown> }) {
   const empty = all.resolved.length === 0
   return (
-    <CommandItem className={cn(NO_TRAILING_CHECK, empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}>
+    <CommandItem {...current(chosen, empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}>
       <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={groupState(all, list.state === "read" ? servers : null)} /></Lead></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={all.name} held={all.resolved.length} muted={empty} />
@@ -192,7 +196,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   const empty = row.kind === "group" ? row.group.resolved.length === 0 : noServers(standing.troubles)
   if (standing.dot.kind === "first") {
     return (
-      <CommandItem className={NO_TRAILING_CHECK} value={row.id} keywords={[row.name]} disabled>
+      <CommandItem {...current(chosen)} value={row.id} keywords={[row.name]} disabled>
         <Lead chosen={chosen}><GroupDot state={standing.dot} /></Lead>
         <span className="text-muted-foreground min-w-0 flex-1 truncate">{row.name}</span>
         <PendingStats />
@@ -200,7 +204,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
     )
   }
   return (
-    <CommandItem className={cn(NO_TRAILING_CHECK, empty && "items-start")} value={row.id} keywords={[row.name]}
+    <CommandItem {...current(chosen, empty && "items-start")} value={row.id} keywords={[row.name]}
       onSelect={() => { if (!empty) return onPick(); onOpen(); navigate(row.to) }}>
       <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={standing.dot} /></Lead></span>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -230,7 +234,7 @@ export function ServerOption({ server, source, chosen = false, mark, under, clas
   server: ServerView; source: string; chosen?: boolean; mark?: ReactNode; under?: ReactNode; children: ReactNode
 } & Omit<ComponentProps<typeof CommandItem>, "value" | "keywords" | "children">) {
   return (
-    <CommandItem className={cn(NO_TRAILING_CHECK, "items-start", className)} value={optionValue(server)} keywords={optionKeywords(server, source)} {...item}>
+    <CommandItem {...current(chosen, "items-start", className)} value={optionValue(server)} keywords={optionKeywords(server, source)} {...item}>
       <span className="flex h-[1.625em] shrink-0 items-center gap-2"><Lead chosen={chosen}><RatingDot server={server} /></Lead><Flag code={server.country.code} />{mark}</span>
       {/* The source truncates first, as a provider's name is wider than its server's remarks in a narrow menu. */}
       <span className="flex min-w-0 flex-1 flex-col">
@@ -298,13 +302,15 @@ const LIST_HEIGHT: Record<string, string> = {
  * it fades as every popover does and takes no key or press until it has gone. The popover's own state says the menu is closing,
  * so the rule needs no word from a pick, and a list a pick leaves open, as a filter's checklist, takes its next pick. Opened, the
  * menu has the keys in its search, opened again as it fades too, where the popover, still mounted, gives the focus nothing. */
-export function MenuFrame({ open, search, setSearch, cards, failed = null, align = "start", factSide = "right", header, onEscapeKeyDown, footer, children }: {
+export function MenuFrame({ open, search, setSearch, cards, failed = null, align = "start", factSide = "right", header, onEscapeKeyDown, onKeyDown, footer, children }: {
   open: boolean; search: string; setSearch: (search: string) => void; cards: OptionCards; failed?: ListFailure | null
   align?: "start" | "end"; factSide?: FactSide
   /** A band over the search, in sight whatever the list scrolls to or the search holds. */
   header?: ReactNode
   /** Esc in the menu, which closes it unless this prevents it. */
   onEscapeKeyDown?: (e: KeyboardEvent) => void
+  /** A key in the menu, before cmdk's: one this prevents, cmdk leaves alone. */
+  onKeyDown?: (e: KeyEvent) => void
   /** A line under the list, in sight whatever the list scrolls to. */
   footer?: ReactNode
   children: ReactNode
@@ -318,7 +324,7 @@ export function MenuFrame({ open, search, setSearch, cards, failed = null, align
      * unpins: the search takes it instead. */
     <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu w-[min(32rem,calc(100vw-2rem))] p-0" onEscapeKeyDown={onEscapeKeyDown}
       onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }} {...CLOSING_TAKES_NOTHING}>
-      <Menu highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
+      <Menu highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => { onKeyDown?.(e); setOpened(moves(e) ? { by: "keys" } : endKeys) }} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
         onClickCapture={(e) => {
           if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
           e.stopPropagation()
@@ -361,7 +367,7 @@ function SplitOption({ splitRoute, chosen, troubled, groups, sources, servers, r
     { words: `Everything else → ${defaultWords}`, drawn: <span><Quiet>Everything else → </Quiet>{defaultWords}</span> },
   ]
   return (
-    <CommandItem className={NO_TRAILING_CHECK} value={`split:${splitRoute.id}`} keywords={[splitRoute.name, "split", defaultWords]} onSelect={onPick}>
+    <CommandItem {...current(chosen)} value={`split:${splitRoute.id}`} keywords={[splitRoute.name, "split", defaultWords]} onSelect={onPick}>
       <Lead chosen={chosen}><SplitIcon className={cn("-mx-0.5 size-3.5", troubled ? "text-destructive" : "text-muted-foreground")} aria-hidden /></Lead>
       <span className="min-w-0 flex-1 truncate">{splitRoute.name}</span>
       <OptionFact lines={lines} side={side} beside={BESIDE_OPTION} {...hover} className="-my-1.5 flex shrink-0 items-center py-1.5">
@@ -399,11 +405,11 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   return (
     <>
       {!serverOnly && <CommandGroup>
-        <CommandItem className={NO_TRAILING_CHECK} value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })}>
+        <CommandItem {...current(value?.kind === "direct")} value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })}>
           <Lead chosen={value?.kind === "direct"}><GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
           <span className="flex-1">Direct</span>
         </CommandItem>
-        <CommandItem className={NO_TRAILING_CHECK} value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })}>
+        <CommandItem {...current(value?.kind === "block")} value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })}>
           <Lead chosen={value?.kind === "block"}><BanIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
           <span className="flex-1">Block</span>
         </CommandItem>
@@ -560,12 +566,12 @@ function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; o
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs">
       <Quiet className="shrink-0">Switch for</Quiet>
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Switch for" value={String(hold)} className="shrink-0"
+      <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Switch for" value={String(hold)} className="shrink-0"
         onValueChange={(value) => { if (value) onHold(holdOf(value)) }}>
         {/* The holds are as wide as each other; Always is as wide as its word. */}
         {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
       </ToggleGroup>
-      {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`then back to ${back}`}>then back to {back}</Quiet>}
+      {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`Pick an exit · then back to ${back}`}>Pick an exit · then back to {back}</Quiet>}
     </div>
   )
 }
