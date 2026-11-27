@@ -162,6 +162,10 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
         : hasStatus && <span aria-hidden className="hidden sm:block sm:border-l sm:border-border" />}
     </div>
   )
+  const listOf = (rule: (typeof rules)[number]) => (rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list))
+  const troubleOf = (list: RuleListView | undefined) => (list ? listTrouble(list, sourceOf(list, view.ruleSources)) : null)
+  /* Where any rule's list has a trouble mark, the others keep its width on a wide page, so every picker's chevron is in one column. */
+  const anyTrouble = rules.some((rule) => troubleOf(listOf(rule)) !== null)
   return (
     <div className="overflow-hidden rounded-lg border">
       {rules.length > 0 && (
@@ -176,8 +180,8 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                   label: `Exit of rule ${n}`, align: "end", variant: "ghost", className: FLUSH,
                 } as const
                 const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
-                const ruleList = rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list)
-                const trouble = ruleList ? listTrouble(ruleList, sourceOf(ruleList, view.ruleSources)) : null
+                const ruleList = listOf(rule)
+                const trouble = troubleOf(ruleList)
                 return (
                   <SortableRuleRow key={rule.localKey} rule={rule} n={n} named={named} still={locked || !moves} className={cn(columns, blocked && FAILED_TINT)}>
                     <div className="flex h-8 min-w-0 items-stretch sm:contents">
@@ -192,6 +196,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                         className={cn(FLUSH, "aria-disabled:cursor-default aria-disabled:hover:bg-transparent")}
                         onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
                       {ruleList !== undefined && trouble !== null && <RuleTrouble list={ruleList} trouble={trouble} />}
+                      {ruleList !== undefined && trouble === null && anyTrouble && <span aria-hidden className="hidden w-7 shrink-0 sm:block" />}
                       {ruleList !== undefined && <EditSegment list={ruleList} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
                     </div>
                     {ARROW}
@@ -261,7 +266,7 @@ function RuleActions({ named, locked, first, last, onMove, onRemove }: {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground h-8 w-8 shrink-0 rounded-none focus-visible:ring-inset sm:hidden" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
+        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground h-8 w-9 shrink-0 rounded-none focus-visible:ring-inset sm:hidden" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>

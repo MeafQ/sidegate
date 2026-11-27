@@ -108,6 +108,18 @@ describe("a source's expiry", () => {
     assert.equal(expired.facts?.traffic, null)
     assert.equal(expired.dot.rating, "bad")
   })
+  test("once passed it is the one trouble: its servers down or gone and its refresh failing follow from it", () => {
+    const lapsed = sub({ quota: { expires: at(-48), observedAt: at(-1) }, fetch: { failures: 3, failureCode: "http_403" } })
+    for (const servers of [[down("a"), down("b")], []]) {
+      const expired = of(lapsed, servers, 0)
+      assert.deepEqual([expired.troubles.map((t) => `${t.kind} ${t.words}`), expired.dot.rating], [["expiry Expired 2d ago"], "bad"])
+      assert.deepEqual(expired.refresh, { failing: true, code: "http_403" })
+    }
+  })
+  test("read from a refresh whose servers were all notices, it shows before any refresh worked, and says it alone", () => {
+    const fresh = of(sub({ quota: { expires: at(-48), observedAt: at(-0.1) }, fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1, failureCode: "no_usable_entries" } }), [])
+    assert.deepEqual([fresh.fetched, fresh.facts, fresh.troubles.map((t) => t.kind)], ["never", { expiry: { kind: "expired", at: at(-48), ago: { n: 2, unit: "d" } }, traffic: null }, ["expiry"]])
+  })
   test("none sent is unreported", () => {
     assert.deepEqual(of(sub()).facts?.expiry, { kind: "unreported" })
   })
@@ -157,7 +169,7 @@ describe("a source's refreshes", () => {
     const everything = sub({ quota: { expires: at(7), download: 100 * GB, limit: 100 * GB }, fetch: { failures: 2, failureCode: "http_503" } })
     assert.deepEqual(troubles(everything, [down("a"), down("b")], 13), ["bad No server up", "warn Expires in 7h", "bad 0 GB left", "warn 13 failovers in 7d", "warn Refresh failing"])
   })
-  test("until one worked, a subscription has no facts, and a failing one says it has no servers and its refresh fails", () => {
+  test("until one worked or read its quota, a subscription has no facts, and a failing one says it has no servers and its refresh fails", () => {
     const never = of(sub({ fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1, failureCode: "timeout" }, quota: { expires: at(-1) } }), [])
     assert.deepEqual([never.facts, never.troubles.map((t) => t.words), never.dot.rating], [null, ["No servers", "Refresh failing"], "bad"])
     assert.deepEqual(never.refresh, { failing: true, code: "timeout" })

@@ -16,7 +16,8 @@ export type SkippedEntry = { config: string | null; name: string; reason: string
 
 /** A source's refused entries, each once: under the key of the config that lists it, or loose for a config with no server, which
  * has no heading, and for a diagnostic no config lists. A diagnostic numbers the proxy roots of the whole document from 0, in
- * document order, so its number finds the config's refusal it repeats. Helpers and hops are parts of a config, never skipped. */
+ * document order, placeholders among them, so its number finds the config's refusal it repeats. Helpers and hops are parts of a
+ * config, and a placeholder is a notice, so none is skipped. */
 export function skippedOf({ feed, diagnostics }: Pick<SourceView, "feed" | "diagnostics">): { byConfig: Map<LineageId, SkippedEntry[]>; loose: SkippedEntry[] } {
   const byConfig = new Map<LineageId, SkippedEntry[]>()
   const loose: SkippedEntry[] = []
@@ -28,7 +29,8 @@ export function skippedOf({ feed, diagnostics }: Pick<SourceView, "feed" | "diag
       listed.add(`${roots + skip.position - 1} ${skip.code}`)
       return { config: config.name || "Unnamed", name: skip.tag || `#${skip.position}`, reason: skipReason(skip.code, skip.field) }
     })
-    roots += config.servers + refused.length
+    const placeholders = config.skipped.filter((skip) => skip.reason === "placeholder").length
+    roots += config.servers + refused.length + placeholders
     if (entries.length === 0) continue
     if (config.key === null) loose.push(...entries)
     else byConfig.set(config.key, entries)

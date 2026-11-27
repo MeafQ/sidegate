@@ -302,11 +302,13 @@ export type Diagnostic = z.infer<typeof Diagnostic>
 
 /** One outbound of a config that became no server of its own, by why. index is its place in the config's outbound list from 1.
  * A helper such as freedom or blackhole is never a server. A hop is an outbound another dials through, so it is part of that server.
- * A refused root is a proxy the core can't run: position is its place among the roots, which it keeps, and code and field the parser's. */
+ * A refused root is a proxy the core can't run: position is its place among the roots, which it keeps, and code and field the parser's.
+ * A placeholder is a root at an unspecified address, such as 0.0.0.0 or ::, which panels send to show a notice, never a server. */
 export const Skip = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("helper"), index: z.number().int().min(1), tag: z.string(), protocol: z.string() }),
   z.strictObject({ reason: z.literal("hop"), index: z.number().int().min(1), tag: z.string() }),
   z.strictObject({ reason: z.literal("refused"), index: z.number().int().min(1), tag: z.string(), position: z.number().int().min(1), code: DiagnosticCode, field: z.string() }),
+  z.strictObject({ reason: z.literal("placeholder"), index: z.number().int().min(1), tag: z.string() }),
 ])
 export type Skip = z.infer<typeof Skip>
 

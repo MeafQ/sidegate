@@ -55,6 +55,18 @@ describe("a source's skipped entries", () => {
     const reasons = (...fields: string[]) => skippedOf({ feed: null, diagnostics: fields.map((field) => ({ entry: 1, code: "malformed_entry" as const, field })) }).loose.map((s) => s.reason)
     assert.deepEqual(reasons("shortId", ""), ["Malformed (shortId)", "Malformed"])
   })
+  test("a placeholder is a notice, never a skipped entry, though it keeps its place among the roots", () => {
+    const placeholder = (index: number, tag: string) => ({ reason: "placeholder", index, tag }) as const
+    const noticed = {
+      configs: [
+        { key: null, place: 1, name: "🚨 Expired", servers: 0, skipped: [placeholder(1, "notice"), placeholder(2, "renew")] },
+        { key: "b" as LineageId, place: 2, name: "Sweden", servers: 1, skipped: [refused(2, "proxy", 2, "insecure_tls", "allowInsecure")] },
+      ],
+    }
+    assert.deepEqual(skippedOf({ feed: { configs: [noticed.configs[0]] }, diagnostics: [] }), { byConfig: new Map(), loose: [] })
+    const { byConfig, loose } = skippedOf({ feed: noticed, diagnostics: [{ entry: 3, code: "insecure_tls", field: "allowInsecure" }] })
+    assert.deepEqual([[...byConfig], loose], [[["b", [{ config: "Sweden", name: "proxy", reason: "Insecure TLS" }]]], []])
+  })
   test("before a feed is read, every diagnostic is loose", () => {
     assert.deepEqual(skippedOf({ feed: null, diagnostics: [{ entry: 3, code: "unresolved_dialer", field: "dialerProxy" }] }).loose, [{ config: null, name: "Entry 3", reason: "Unusable dialer" }])
   })

@@ -243,8 +243,8 @@ export const fetchedOf = (origin: SourceView["origin"]): Fetched =>
   origin.kind !== "remote" || origin.fetch.updatedAt !== null ? "worked" : origin.fetch.failures === 0 ? "first" : "never"
 
 /** Everything a source's heading says, and the troubles its list entry repeats. `facts` is null for a subscription no refresh has
- * worked for yet, whose heading is its name, Refresh and actions. `expiry` and `traffic` are a subscription's, and `traffic` is
- * null once it has expired. */
+ * worked for yet and none has read the quota of, whose heading is its name, Refresh and actions. `expiry` and `traffic` are a
+ * subscription's, and `traffic` is null once it has expired. */
 export type Standing = {
   fetched: Fetched
   facts: { expiry: Expiry | null; traffic: Traffic | null } | null
@@ -284,20 +284,23 @@ const refreshOf = ({ fetch }: Remote): Refresh => (fetch.failures > 0 ? { failin
 /** A source as its heading, its list entry and its Exit option say it, from its servers and its week's failovers. Its dot is its
  * own troubles alone: no first choice, since the heading speaks of none. `servers` is null until the server list is read, and
  * `failovers` until the week is; until then neither the dot nor the list counts them. While its first refresh runs it has no
- * trouble and its dot is Pending. A refresh that failed before any worked lists no servers, which is a trouble. */
+ * trouble and its dot is Pending. A refresh that failed before any worked lists no servers, which is a trouble. An expired
+ * subscription says so once: its servers going down or away and its refreshes failing follow from it, so neither is a trouble. */
 export function standingOf(source: SourceView, servers: readonly ServerView[] | null, failovers: number | null, now = Date.now()): Standing {
   const present = (servers ?? []).filter((s) => s.presence === "present")
   const remote = source.origin.kind === "remote" ? source.origin : null
   const fetched = fetchedOf(source.origin)
   const expiry = remote && expiryOf(remote.provider.quota.expires, now)
-  const facts: Standing["facts"] = fetched !== "worked" ? null : {
+  const read = remote !== null && remote.provider.quota.observedAt !== null
+  const facts: Standing["facts"] = fetched !== "worked" && !read ? null : {
     expiry,
     traffic: remote && expiry?.kind !== "expired" ? trafficOf(remote.provider.quota, now) : null,
   }
+  const expired = facts?.expiry?.kind === "expired"
   const refresh = remote && refreshOf(remote)
   const troubles = troublesOf({
-    servers: fetched === "first" || servers === null ? null : { listed: present.length, down: present.filter(isDown).length },
-    expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null, failovers, refresh,
+    servers: expired || fetched === "first" || servers === null ? null : { listed: present.length, down: present.filter(isDown).length },
+    expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null, failovers, refresh: expired ? null : refresh,
   })
   return { fetched, facts, refresh, troubles, dot: fetched === "first" ? { kind: "first", rating: "none", why: [] } : dotOf(troubles, present.some(isUp)) }
 }

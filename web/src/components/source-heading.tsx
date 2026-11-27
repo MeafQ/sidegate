@@ -337,9 +337,11 @@ export function RefreshFailure({ r, way }: { r: Refreshing; way: RefreshWay }) {
  * work, as beside the empty block's Refresh. Until the daemon has checked again, the
  * first refresh included, the button is at half strength and takes no press, as every button whose action is out, and the
  * spinner stands in its sign's place unless another way was pressed, as its card's Retry, which spins instead. The first says
- * nothing else, since nothing has worked yet. */
-function RefreshControl({ r, listsNone }: { r: Refreshing; listsNone: boolean }) {
-  const { remote, refresh, now, run, worked, nextIn } = r
+ * nothing else, since nothing has worked yet. An expired subscription's refreshes failing follow from its expiry, which the
+ * heading already says, so its Refresh is the one it is while refreshes work, to press once it is renewed. */
+function RefreshControl({ r, listsNone, expired }: { r: Refreshing; listsNone: boolean; expired: boolean }) {
+  const { remote, now, run, worked, nextIn } = r
+  const failing = r.refresh.failing && !expired
   const { checkedAt } = remote.fetch
   const first = run.kind === "first"
   const turning = run.kind !== "idle"
@@ -351,17 +353,18 @@ function RefreshControl({ r, listsNone }: { r: Refreshing; listsNone: boolean })
   const shown = worked ? r.refreshesRead && worked.shown !== "—" && <>{worked.shown}</>
     : first || checkedAt === null ? null
     : <>{ago(checkedAt, now)}</>
-  const heard = refresh.failing ? "Refresh failing"
+  const heard = failing ? "Refresh failing"
     : turning || checkedAt === null ? "Refreshing…"
+    : worked ? `Refresh, last worked ${worked.heard}`
     : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
   const button = (onClick?: () => void) => (
-    <Button variant="outline" size={shown || spinning ? "default" : "icon"} className={cn(refresh.failing && "text-warning")} aria-label={heard} disabled={turning} onClick={onClick}>
+    <Button variant="outline" size={shown || spinning ? "default" : "icon"} className={cn(failing && "text-warning")} aria-label={heard} disabled={turning} onClick={onClick}>
       {first || spinning ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}
       {shown && <span className={cn(spinning && "motion-reduce:hidden")}>{shown}</span>}
       {spinning && <span className="hidden motion-reduce:inline">Refreshing…</span>}
     </Button>
   )
-  if (!worked || !refresh.failing || listsNone) return <Tip lines={next}>{button(() => r.go("heading"))}</Tip>
+  if (!worked || !failing || listsNone) return <Tip lines={next}>{button(() => r.go("heading"))}</Tip>
   return (
     <Popover>
       <PopoverTrigger asChild>{button()}</PopoverTrigger>
@@ -435,7 +438,8 @@ function Announcement({ text }: { text: string }) {
 /** A source's heading: the dot, the name, the facts, Refresh and the actions on one centre line, the actions at its right end. The
  * facts are server trouble, expiry, traffic and the week, in that order, and each fact the page doesn't have is left out. When they
  * don't all fit beside the name they go under it together, on a centre line of their own; on a phone they run under the actions
- * too. A subscription no refresh has worked for yet shows its dot, name, Refresh and the actions alone. `servers` is null until the
+ * too. A subscription no refresh has worked for yet shows its dot, name, Refresh and the actions alone, unless a refresh read its
+ * quota, whose expiry and traffic it then shows, and the provider's announcement, without the week. `servers` is null until the
  * server list is read. A source that lists none says so in the table's place, so its heading doesn't. Its Delete waits while
  * another write of the source is out (`deleteWaits`). */
 export function SourceHeading({ source, servers, refresh: r, name, openSettings, onDelete, deleteWaits = false, usage }: {
@@ -459,22 +463,22 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
             <SourceDot dot={dot} />
             {name}
           </span>
-          {fetched === "worked" && (
+          {facts && (
             <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 @max-[30rem]/main:col-span-2 @max-[30rem]/main:row-start-2">
               {servedTrouble && <span className={ON_LINE}><Toned tone={servedTrouble.tone}>{servedTrouble.words}</Toned></span>}
               {expiry && <ExpiryFact expiry={expiry} trouble={troubleOf(troubles, "expiry")} />}
               {traffic && <TrafficFact traffic={traffic} trouble={troubleOf(troubles, "traffic")} />}
-              <WeekFact week={week} asked={asked} trouble={troubleOf(troubles, "failovers")} />
+              {fetched === "worked" && <WeekFact week={week} asked={asked} trouble={troubleOf(troubles, "failovers")} />}
             </div>
           )}
         </div>
         <span className="flex shrink-0 items-center gap-1.5 @max-[30rem]/main:col-start-2 @max-[30rem]/main:row-start-1">
-          {r && <RefreshControl r={r} listsNone={servers?.length === 0} />}
+          {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} />}
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>
       {usage}
-      {fetched === "worked" && remote?.provider.announcement && <Announcement text={remote.provider.announcement} />}
+      {remote?.provider.announcement && <Announcement text={remote.provider.announcement} />}
     </div>
   )
 }

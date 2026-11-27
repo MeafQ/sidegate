@@ -317,7 +317,7 @@ function MenuFrame({ open, search, setSearch, cards, failed = null, align = "sta
         <CommandList className="max-h-[min(30rem,75vh)] min-h-0">
           {children}
         </CommandList>
-        {footer && <div data-slot="menu-footer" className="mt-1 flex border-t p-1">{footer}</div>}
+        {footer && <div data-slot="menu-footer" className="mt-1 flex border-t px-1 pt-1 pb-0">{footer}</div>}
       </Menu>
     </PopoverContent>
   )
