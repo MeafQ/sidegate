@@ -706,7 +706,7 @@ describe("Events", () => {
     }
   })
 
-  test("17. an event's time is dotted under, and a press, a tap, or the keys' Enter or Space opens its card with the exact time, never the row's signals", async () => {
+  test("17. an event's time is bare at rest with a ghost hover, and a press, a tap, or the keys' Enter or Space opens its card with the exact time, never the row's signals", async () => {
     daemon.set({ switches: [event("s2", "failureMove", [probe])] })
     for (const [engine, width] of [["chromium", 1280], ["chromium", 360], ["webkit", 1280], ["webkit", 360]]) {
       const touch = width < 640
@@ -716,14 +716,18 @@ describe("Events", () => {
         const when = row.getByRole("button", { name: /^2h ago, / })
         await when.waitFor()
         const at = `${engine} ${width} px`
+        const ground = () => when.evaluate((el) => getComputedStyle(el).backgroundColor)
         const cue = await when.evaluate((el) => {
           const s = getComputedStyle(el)
-          const muted = document.body.appendChild(Object.assign(document.createElement("i"), { style: "color: var(--muted-foreground)" }))
-          const ink = getComputedStyle(muted).color
-          muted.remove()
-          return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationColor === ink]
+          return [s.textDecorationLine, s.backgroundColor]
         })
-        assert.deepEqual(cue, ["underline", "dotted", true], `${at}: dotted under at rest, at the muted words' full strength`)
+        assert.deepEqual(cue, ["none", "rgba(0, 0, 0, 0)"], `${at}: bare at rest, with no line under and no ground`)
+        if (!touch) {
+          await when.hover()
+          await until(async () => (await ground()) !== "rgba(0, 0, 0, 0)", `${at}: a hover gives it a ghost ground`)
+          await page.mouse.move(0, 0)
+          await until(async () => (await ground()) === "rgba(0, 0, 0, 0)", `${at}: the ghost ground leaves with the pointer`)
+        }
         const shows = async (how) => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
           assert.equal(await row.getByRole("table").count(), 0, `${at}: ${how} opens its card, not the row`)
