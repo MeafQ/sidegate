@@ -20,6 +20,16 @@ function ListStatus({ list, source }: { list: RuleListView; source: RuleSourceVi
   return trouble === null ? null : <Toned tone={trouble.tone}>{trouble.words}</Toned>
 }
 
+/** The list picked, by its name whole. A profile's list is cut from its start as the row narrows, its profile's name muted, so its
+ * own part stays in sight. */
+function ChosenName({ list, source }: { list: RuleListView; source: RuleSourceView | null }) {
+  const name = qualifiedName(list, source)
+  const own = shortName(list, source)
+  const lead = own !== name && name.endsWith(own) ? name.slice(0, name.length - own.length) : ""
+  if (lead === "") return <span className="truncate">{name}</span>
+  return <span className="truncate text-left [direction:rtl]" title={name}><span dir="ltr"><Quiet>{lead}</Quiet>{own}</span></span>
+}
+
 /** A rule's list, picked from every list by name: pasted lists and single URLs first, then each bundle and profile, folded under its
  * name until it holds the list picked, as each opening unfolds it, or the search finds one in it, which holds it open: its name folds
  * nothing then, so the fold it had comes back as the search clears. A list another rule holds, one with no entries and, as a new
@@ -64,7 +74,7 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
     <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" role="combobox" aria-expanded={open} aria-label={label} aria-disabled={disabled || undefined} aria-invalid={invalid || undefined} className={cn("min-w-0 justify-between font-normal", className)}>
-          {value === null ? <Quiet className="truncate">Select rule list</Quiet> : <span className="truncate">{chosen ? qualifiedName(chosen, chosenSource) : "Removed list"}</span>}
+          {value === null ? <Quiet className="truncate">Select rule list</Quiet> : chosen ? <ChosenName list={chosen} source={chosenSource} /> : <span className="truncate">Removed list</span>}
           <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />
         </Button>
       </PopoverTrigger>

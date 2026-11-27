@@ -313,6 +313,35 @@ describe("Add rule list and Edit, as they name and check what is typed", () => {
       await close()
     }
   })
+
+  test("a dirty edit's Keep editing goes back to the field, Keep editing first at either width, and Discard back to the Edit it opened from", async () => {
+    seed(US)
+    for (const width of [1280, 360]) {
+      const { page, close } = await open("rule-lists", { width })
+      const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id ?? document.activeElement?.tagName)
+      try {
+        const opener = width === 360 ? page.getByRole("button", { name: "More for US streaming" }) : page.getByRole("button", { name: "Edit US streaming" })
+        await opener.click()
+        if (width === 360) await page.getByRole("menuitem", { name: "Edit" }).click()
+        const edit = dialog(page, "Edit rule list")
+        const name = edit.getByRole("textbox", { name: "Name" })
+        await name.fill("US streaming 2")
+        await page.keyboard.press("Escape")
+        const ask = page.getByRole("alertdialog")
+        await ask.waitFor()
+        const tops = await ask.getByRole("button").evaluateAll((bs) => bs.map((b) => [b.textContent, b.getBoundingClientRect().top, b.getBoundingClientRect().left]))
+        assert.equal(tops[0][0], "Keep editing")
+        assert.ok(tops[0][1] < tops[1][1] || (tops[0][1] === tops[1][1] && tops[0][2] < tops[1][2]), `Keep editing before Discard at ${width}`)
+        await ask.getByRole("button", { name: "Keep editing" }).click()
+        await until(async () => (await name.evaluate((el) => el === document.activeElement)), `the field focused again at ${width}`)
+        await page.keyboard.press("Escape")
+        await ask.getByRole("button", { name: "Discard", exact: true }).click()
+        await until(async () => (await opener.evaluate((el) => el === document.activeElement)), `${await focused()} focused, not what it opened from, at ${width}`)
+      } finally {
+        await close()
+      }
+    }
+  })
 })
 
 describe("a routing profile", () => {

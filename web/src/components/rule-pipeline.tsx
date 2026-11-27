@@ -170,9 +170,9 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
 /** The heading's info button, which shows and hides how matching works. */
 export function MatchingToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <Button type="button" variant="ghost" size="icon-sm" aria-label="How matching works" title="How matching works" aria-expanded={open}
-      className={cn("text-muted-foreground hover:text-foreground", open && "bg-muted text-foreground")} onClick={onToggle}>
-      <InfoIcon className="size-3.5" />
+    <Button type="button" variant="outline" size="icon" aria-label="How matching works" title="How matching works" aria-expanded={open}
+      className={cn("text-muted-foreground hover:text-foreground", open && "text-foreground")} onClick={onToggle}>
+      <InfoIcon />
     </Button>
   )
 }
@@ -206,19 +206,26 @@ export const CompleteRule = ({ at, verb, onPress }: { at: number; verb: string; 
   </button>
 )
 
-/** Asks before a blocked leave drops the draft. Discard drops it and goes on; `keep` closes the ask and stays. */
-export function LeaveDialog({ open, blocker, title, keep, onDiscard }: { open: boolean; blocker: Blocker; title: string; keep: string; onDiscard: () => void }) {
+/** Asks before a blocked leave drops the draft. Discard drops it and goes on; `keep` closes the ask and stays, focus going back to
+ * what `back` finds in the editor. */
+export function LeaveDialog({ open, blocker, title, keep, back, onDiscard }: { open: boolean; blocker: Blocker; title: string; keep: string; back: () => HTMLElement | null; onDiscard: () => void }) {
   const leave = () => {
     onDiscard()
     if (blocker.state === "blocked") blocker.proceed()
   }
+  const backToEditor = (e: Event) => {
+    const to = back()
+    if (!to?.isConnected) return
+    e.preventDefault()
+    to.focus()
+  }
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={backToEditor}>
         <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle>{title}</AlertDialogTitle>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel>{keep}</AlertDialogCancel>
           <Button variant="destructive" onClick={leave}>Discard</Button>
         </AlertDialogFooter>

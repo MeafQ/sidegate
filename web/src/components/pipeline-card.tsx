@@ -7,7 +7,7 @@ import { ListPicker } from "@/components/list-picker"
 import { exitTroubles, useStandings } from "@/components/nav"
 import type { Read } from "@/components/page"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
-import { listTrouble, sourceOf } from "@/lib/rule-sources"
+import { listTrouble, sourceOf, type ListTrouble } from "@/lib/rule-sources"
 import type { Exit, LeafExit, RuleId, RuleListId, RuleListView, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
 import { defaultRoute, exitSegment, listName, ownerOf, routeLine, ruleRoute, sameExit, type ExitSegment, type OwnerUsage, type Route } from "@/lib/slots"
 import { noServers } from "@/lib/troubles"
@@ -45,10 +45,17 @@ const ARROW = <span className="hidden h-7 items-center sm:flex" aria-hidden><Arr
 /* A phone's selectors and a rule's own buttons are 36px tall to tap, and 28px on a wider screen. */
 const TAP = "h-9 sm:h-7"
 const TRAIL = "size-9 sm:size-7"
-/* A rule's ↑ ↓ and Remove, after its Exit: on a phone ↑ ↓ beside its rule list and Remove beside its Exit, wider in one row. Everything
- * else keeps their width empty, so every Exit ends at one right edge. */
-const TRAILING = "flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center sm:gap-1 sm:self-center"
-const TRAILING_WIDTH = { moves: "w-18 sm:w-22", alone: "w-9 sm:w-7" } as const
+/* A rule on a phone is a bar of its number, grip, ↑ ↓ and Remove over its rule list and its Exit, which take the card's whole width.
+ * Wider, the number and grip are its rail, and ↑ ↓ and Remove come after its Exit, Everything else keeping their width empty so every
+ * Exit ends at one right edge. The rule's own box is `contents` on a phone, so its parts are the rule's grid cells. */
+const RULE = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] sm:flex"
+const RULE_BODY = "contents sm:flex sm:min-w-0 sm:flex-1 sm:items-start sm:gap-1.5 sm:p-2.5"
+const RULE_RAIL = "max-sm:col-start-1 max-sm:row-start-1 max-sm:w-auto max-sm:flex-row max-sm:justify-start max-sm:gap-1 max-sm:self-center max-sm:border-r-0 max-sm:bg-transparent max-sm:py-1 max-sm:pl-2.5"
+const RULE_PAIR = "max-sm:col-span-3 max-sm:row-start-2 max-sm:px-2 max-sm:pb-2"
+const TRAILING = "flex shrink-0 items-center gap-1 max-sm:col-start-3 max-sm:row-start-1 max-sm:pt-1 max-sm:pr-2 sm:self-center"
+const TRAILING_WIDTH = { moves: "w-22", alone: "w-7" } as const
+/* On a phone the live segment beside an Exit is as wide as what it says, so a ping is never cut. */
+const SEGMENT_FITS = "max-sm:[&>:not([role=combobox])]:w-auto max-sm:[&>:not([role=combobox])]:min-w-20"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
 const MOVE = "text-muted-foreground hover:text-foreground"
@@ -131,13 +138,13 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     value: defaultExit, busy: locked, pending: applying(defLive), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
     label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", factSide: "left", className: cn("min-w-0 flex-1", TAP),
   } as const
-  /* Exit's column: a phone stacks a rule's Exit under its rule list, after a ↳ that says where the match goes. Everything else's
-   * rail already shows ↳, so its Exit has none. The live route's segment joins the Exit's end, so every row is one line. The group
+  /* Exit's column: a phone stacks an Exit under its rule list or Everything else, after a ↳ that says where the match goes; wider,
+   * the rail shows Everything else's ↳. The live route's segment joins the Exit's end, so every row is one line. The group
    * stands with no segment too, so a change to Block or Direct keeps the Exit's control, and its focus, where it was. */
   const exitColumn = (field: string | undefined, menu: ReactNode, segment: ExitSegment, drawn: ReactNode) => (
     <div className="flex min-w-0 items-center gap-1.5" data-field={field}>
-      {field !== undefined && <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0 sm:hidden" aria-hidden />}
-      <ButtonGroup className="w-full min-w-0 flex-1">{menu}{segment.kind !== "none" && drawn}</ButtonGroup>
+      <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0 sm:hidden" aria-hidden />
+      <ButtonGroup className={cn("w-full min-w-0 flex-1", SEGMENT_FITS)}>{menu}{segment.kind !== "none" && drawn}</ButtonGroup>
     </div>
   )
   return (
@@ -161,33 +168,38 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
               label: `Exit of rule ${n}`, align: "end", factSide: "left", className: cn("min-w-0 flex-1", TAP),
             } as const
             const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
+            const ruleList = rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list)
+            const trouble = ruleList ? listTrouble(ruleList, sourceOf(ruleList, view.ruleSources)) : null
             return (
               <li key={rule.localKey} data-rule={rule.localKey} aria-label={`Rule ${n}`}
-                className={cn("relative flex", blocked && FAILED_TINT, drag?.from === i && "bg-background ring-ring/40 z-10 shadow-md ring-1",
+                className={cn(RULE, blocked && FAILED_TINT, drag?.from === i && "bg-background ring-ring/40 z-10 shadow-md ring-1",
                   gap === i && "before:bg-primary before:absolute before:inset-x-0 before:-top-px before:z-20 before:h-0.5",
                   gap === rules.length && i === rules.length - 1 && "after:bg-primary after:absolute after:inset-x-0 after:-bottom-px after:z-20 after:h-0.5")}
                 style={drag?.from === i ? { transform: `translateY(${drag.dy}px)` } : undefined}>
                 <div aria-hidden title={moves && !locked ? "Drag to reorder" : undefined}
-                  className={cn(railBase, "gap-0.5", moves && !locked && "cursor-grab touch-none", drag?.from === i && "cursor-grabbing")}
+                  className={cn(railBase, "gap-0.5", RULE_RAIL, moves && !locked && "cursor-grab touch-none", drag?.from === i && "cursor-grabbing")}
                   onPointerDown={(e) => grab(i, e)} onPointerMove={drag?.from === i ? pull : undefined} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
                   {moves && <GripVerticalIcon className={cn("text-muted-foreground/70 size-3.5", locked && "opacity-35")} />}
-                  <span className={cn("text-[11px] leading-none font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}>{n}</span>
+                  <span className={cn("text-[11px] leading-none font-medium tabular-nums", amber ? "text-warning" : "text-muted-foreground")}><span className="sm:hidden">Rule </span>{n}</span>
                 </div>
-                <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
-                  <div className={PAIR}>
-                    <div className="flex min-w-0 items-center gap-1.5" data-field="list">
-                      <ButtonGroup className="w-full min-w-0 flex-1">
-                        <ListPicker value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("min-w-0 flex-1", TAP)}
-                          onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
-                        {rule.list !== null && <EditSegment list={view.ruleLists.find((l) => l.id === rule.list)} view={view} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
-                      </ButtonGroup>
+                <div className={RULE_BODY}>
+                  <div className={cn(PAIR, RULE_PAIR)}>
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex min-w-0 items-center gap-1.5" data-field="list">
+                        <ButtonGroup className="w-full min-w-0 flex-1">
+                          <ListPicker value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked} className={cn("min-w-0 flex-1", TAP)}
+                            onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
+                          {ruleList !== undefined && <EditSegment list={ruleList} trouble={trouble} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
+                        </ButtonGroup>
+                      </div>
+                      {trouble !== null && <RuleTrouble trouble={trouble} />}
                     </div>
                     {ARROW}
                     {exitColumn("exit",
                       rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />,
                       segment, <RouteSegment segment={segment} route={route} menuKey={menuKey(rule.localKey)} keyOf={keyOf} view={view} servers={servers} />)}
                   </div>
-                  <div className={cn(TRAILING, !moves && "self-center")}>
+                  <div className={TRAILING}>
                     {moves && (
                       <ButtonGroup>
                         <Button type="button" data-part="up" variant="outline" size="icon" className={cn(MOVE, TRAIL)} aria-label={`Move ${named} up`} title="Move up" disabled={locked || i === 0} onClick={() => onMoveRule(i, i - 1)}>
@@ -214,7 +226,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
         </span>
       </button>
       <section aria-label="Default" className={cn("bg-muted/20 flex", defBlocked && FAILED_TINT)}>
-        <div className={railBase}>
+        <div className={cn(railBase, "max-sm:hidden")}>
           <CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden />
         </div>
         <div className="flex min-w-0 flex-1 items-start gap-1.5 p-2 sm:p-2.5">
@@ -225,7 +237,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
               defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />,
               defSegment, <RouteSegment segment={defSegment} route={defLive} menuKey={activeSlot?.id ?? "default"} keyOf={keyOf} view={view} servers={servers} />)}
           </div>
-          <span aria-hidden className={cn("shrink-0", TRAILING_WIDTH[moves ? "moves" : "alone"])} />
+          <span aria-hidden className={cn("shrink-0 max-sm:hidden", TRAILING_WIDTH[moves ? "moves" : "alone"])} />
         </div>
       </section>
     </div>
@@ -238,11 +250,22 @@ const SEGMENT_TONES = {
   quiet: "text-muted-foreground hover:text-foreground",
 } as const
 
+/** What a rule's list's trouble says under its picker, so its mark on Edit is never a guess. */
+const TROUBLE_WORDS = { removed: "List removed upstream", empty: "List has no entries", failing: "List refresh failing" } as const
+
+function RuleTrouble({ trouble }: { trouble: ListTrouble }) {
+  const Icon = trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon
+  return (
+    <span data-slot="rule-trouble" className={cn("flex min-w-0 items-center gap-1 text-[11px] leading-tight", trouble.tone === "bad" ? "text-destructive" : "text-warning")}>
+      <Icon aria-hidden className="size-3 shrink-0" />
+      <span className="truncate">{trouble.kind === "missing" ? trouble.words : TROUBLE_WORDS[trouble.kind]}</span>
+    </span>
+  )
+}
+
 /** The rule list's end of its picker: Edit, opened over the split route, which takes the list's trouble when it has one, or says its
  * update is still to reach the core. */
-function EditSegment({ list, view, pending, disabled, onEdit }: { list: RuleListView | undefined; view: View; pending: boolean; disabled: boolean; onEdit: (id: RuleListId) => void }) {
-  if (list === undefined) return null
-  const trouble = listTrouble(list, sourceOf(list, view.ruleSources))
+function EditSegment({ list, trouble, pending, disabled, onEdit }: { list: RuleListView; trouble: ListTrouble | null; pending: boolean; disabled: boolean; onEdit: (id: RuleListId) => void }) {
   const [tone, icon, title] = trouble?.kind === "removed" ? ["bad", AlertCircleIcon, "Removed upstream · Review list"] as const
     : trouble?.kind === "empty" ? ["bad", AlertCircleIcon, "No entries · Edit list"] as const
     : trouble?.kind === "missing" ? [trouble.tone === "bad" ? "bad" : "warn", trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon, `${trouble.words} · Edit tags`] as const

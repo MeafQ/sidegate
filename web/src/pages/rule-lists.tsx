@@ -70,7 +70,8 @@ function Entries({ counts, source }: { counts: Counts; source: RuleSourceView | 
   )
 }
 
-/** When a source's lists last changed, over a card of its checks, or what its reads came to: the first still running, or failing. */
+/** When a source's lists last changed, over a card of its checks, or what its reads came to: the first still running, or failing,
+ * with what is cached under it, so it never runs into the next column. */
 function Updated({ refresh }: { refresh: SourceRefresh }) {
   const now = useNow()
   const { source } = refresh
@@ -85,9 +86,9 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
   }
   if (sourceFailing(source) || updatedAt === null) {
     return (
-      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+      <span className="flex min-w-0 flex-col items-start">
         <RefreshTrouble refresh={refresh} />
-        {updatedAt !== null && <Quiet>· cached {ago(updatedAt, now)}</Quiet>}
+        {updatedAt !== null && <Quiet className="max-w-full truncate text-[11px] leading-tight">cached {ago(updatedAt, now)}</Quiet>}
       </span>
     )
   }
@@ -99,20 +100,30 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
   return <Fact lines={lines} className="-my-1.5 w-fit justify-center">{ago(updatedAt, now)}</Fact>
 }
 
+const splitsOf = (lists: readonly RuleListView[], view: View) =>
+  view.splitRoutes.filter((sr) => lists.some((l) => l.usedBy.some((use) => use.kind === "split" && use.split === sr.id)))
+
+function SplitLinks({ splits }: { splits: readonly View["splitRoutes"][number][] }) {
+  return splits.map((sr, i) => (
+    <span key={sr.id} className="inline-flex max-w-full min-w-0 items-baseline">
+      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="decoration-muted-foreground/50 hover:decoration-foreground max-w-full truncate underline underline-offset-4">{sr.name}</Link>
+      {i < splits.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
+    </span>
+  ))
+}
+
 /** The split routes a list's rules are in, each a link to it. */
 function UsedBy({ lists, view }: { lists: readonly RuleListView[]; view: View }) {
-  const splits = view.splitRoutes.filter((sr) => lists.some((l) => l.usedBy.some((use) => use.kind === "split" && use.split === sr.id)))
+  const splits = splitsOf(lists, view)
   if (splits.length === 0) return <Quiet>—</Quiet>
-  return (
-    <span className="flex flex-wrap items-baseline">
-      {splits.map((sr, i) => (
-        <span key={sr.id} className="inline-flex max-w-full items-baseline">
-          <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="max-w-full truncate underline-offset-4 hover:underline">{sr.name}</Link>
-          {i < splits.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
-        </span>
-      ))}
-    </span>
-  )
+  return <span className="flex flex-wrap items-baseline"><SplitLinks splits={splits} /></span>
+}
+
+/** Used by under a name on a phone, where its column is gone: nothing while no split route matches on the lists. */
+function UsedByLine({ lists, view, className }: { lists: readonly RuleListView[]; view: View; className?: string }) {
+  const splits = splitsOf(lists, view)
+  if (splits.length === 0) return null
+  return <Subtitle className={cn("flex-wrap", NARROW, className)}><span className="mr-1 shrink-0">Used by</span><SplitLinks splits={splits} /></Subtitle>
 }
 
 /** A row's three actions, each in its slot: Refresh, Edit, Delete, an empty slot where a row has none. */
@@ -178,10 +189,11 @@ function PlainCells({ list, source, refresh, view, opener }: { list: RuleListVie
           {source === null ? <Subtitle>Manual</Subtitle> : <Subtitle><Address source={source} /></Subtitle>}
           {trouble?.kind === "empty" && <Toned tone="bad" className="text-[11px] leading-tight">{trouble.words}</Toned>}
           {refresh && <span className={cn("text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>}
+          <UsedByLine lists={[list]} view={view} />
         </span>
       </TableCell>
       <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={list} source={source} /></TableCell>
-      <TableCell className={cn("py-2", WIDE)}>{refresh ? <Updated refresh={refresh} /> : <Quiet>—</Quiet>}</TableCell>
+      <TableCell className={cn("max-w-0 py-2", WIDE)}>{refresh ? <Updated refresh={refresh} /> : <Quiet>—</Quiet>}</TableCell>
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}><UsedBy lists={[list]} view={view} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><ActionSlots name={list.name} refresh={refresh} onEdit={edit} onDelete={remove} /></TableCell>
       <TableCell className={cn("py-2 text-right", NARROW)}><RowMenu name={list.name} refresh={refresh} onEdit={edit} onDelete={remove} /></TableCell>
@@ -236,12 +248,13 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
             </button>
             <Subtitle className="pl-7"><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
             <span className={cn("pl-7 text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
+            <UsedByLine lists={lists} view={view} className="pl-7" />
           </span>
           <span className={cn("shrink-0", WIDE)}>{lead}</span>
         </span>
       </TableCell>
       <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={summed(lists)} source={source} /></TableCell>
-      <TableCell className={cn("py-2", WIDE)}><Updated refresh={refresh} /></TableCell>
+      <TableCell className={cn("max-w-0 py-2", WIDE)}><Updated refresh={refresh} /></TableCell>
       <TableCell className={cn("py-2 whitespace-normal", WIDE)}><UsedBy lists={lists} view={view} /></TableCell>
       <TableCell className={cn("py-2", WIDE)}><ActionSlots name={source.name} refresh={refresh} onEdit={edit} onDelete={remove} /></TableCell>
       <TableCell className={cn("py-2 text-right", NARROW)}><RowMenu name={source.name} refresh={refresh} extra={leadItem} onEdit={edit} onDelete={remove} /></TableCell>
@@ -265,7 +278,11 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
       <TableCell className="max-w-0 py-2 pl-8">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="flex max-w-full min-w-0 items-center gap-1.5">
-            <button type="button" className="focus-visible:ring-ring/50 -mx-1 truncate rounded-sm px-1 text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2" title={list.name} onClick={edit}>{name}</button>
+            <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-9 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 sm:min-h-7"
+              title={list.name} onClick={edit}>
+              <span className="truncate">{name}</span>
+              <PencilIcon aria-hidden className="text-muted-foreground size-3 shrink-0 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100 @max-[36rem]/main:opacity-70" />
+            </button>
             {isNew(list, now) && <span className="bg-secondary text-secondary-foreground inline-flex h-4.5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-medium">New</span>}
           </span>
           {trouble !== null ? (
@@ -273,6 +290,7 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
               <Toned tone={trouble.tone}>{trouble.words}</Toned>{trouble.kind !== "empty" && <Quiet>{cached}</Quiet>}
             </span>
           ) : tags.length > 0 && <Subtitle><span className="truncate" title={tags.join(", ")}>{tagSummary(tags)}</span></Subtitle>}
+          <UsedByLine lists={[list]} view={view} />
         </span>
       </TableCell>
       <TableCell className="py-2 pr-4 pl-3 text-right"><Entries counts={list} source={source} /></TableCell>

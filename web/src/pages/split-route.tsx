@@ -41,6 +41,10 @@ function freeSplitName(splitRoutes: readonly SplitRouteView[]): string {
   return name
 }
 
+/** What focus goes back to as a leave is called off: the first of `at` that takes a press, a Save, Create or the name's control. */
+const firstEnabled = (...at: (HTMLElement | null | undefined)[]) => at.find((el) => el != null && !el.matches(":disabled, [aria-disabled=true]")) ?? null
+const nameControl = (box: HTMLElement | null) => box?.querySelector<HTMLElement>("[data-slot=split-route-heading] :is(input, button)")
+
 /** Editor for an existing stored split route at /split-routes/:id. */
 function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: SplitRouteView; view: View; servers: Servers; list: Read<unknown> }) {
   const [keys, setKeys] = useState<ReadonlyMap<RuleId, string>>(new Map())
@@ -92,6 +96,8 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const { container, card, incompleteAt, toIncomplete, dialogs } = useRulePipeline({ rules, view, locked: out, onRules: (next) => { setDrafted(next); edit({ rules: next }) } })
   const [helpOpen, setHelpOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     (form.dirty || saving) && currentLocation.pathname !== nextLocation.pathname)
@@ -114,7 +120,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const shownName = form.dirty ? form.shown.name : (renaming ? rename.shown.name : splitRoute.name)
 
   return (
-    <div ref={container} className="flex max-w-3xl flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
+    <div ref={(el) => { box.current = el; container(el) }} className="flex max-w-3xl flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
       <div className="flex flex-col gap-1">
         <div data-slot="split-route-heading" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
@@ -163,11 +169,11 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
           {incompleteAt >= 0 ? <CompleteRule at={incompleteAt} verb="save" onPress={toIncomplete} />
             : usingSlots.length > 0 ? <Quiet className="mr-auto text-xs">Saving reconnects connections</Quiet> : null}
           <Button variant="outline" disabled={out} onClick={form.discard}>Discard</Button>
-          <Button disabled={!canSave} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
+          <Button ref={saveButton} disabled={!canSave} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
         </div>
       )}
 
-      <LeaveDialog open={asks} blocker={blocker} title="Discard changes?" keep="Keep editing" onDiscard={form.discard} />
+      <LeaveDialog open={asks} blocker={blocker} title="Discard changes?" keep="Keep editing" back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={form.discard} />
 
       {dialogs}
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
@@ -239,6 +245,10 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   const { container, card, incompleteAt, toIncomplete, dialogs } = useRulePipeline({ rules, view, locked: out, onRules: (next) => form.edit({ rules: next }) })
   const [helpOpen, setHelpOpen] = useState(false)
   const cardBox = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const createButton = useRef<HTMLButtonElement>(null)
+  /* Proxy exit for all goes as its pick fills every proxy, so the focus it had moves on, once its menu has closed. */
+  const filled = useRef(false)
 
   const made = !out && form.made !== null && view.splitRoutes.some((s) => s.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) navigate(splitRouteAt(made), { replace: true }) }, [made, navigate])
@@ -267,15 +277,30 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   }
   /* The proxies still to pick: a profile's proxied rules with no Exit, and its default while it proxies the rest. */
   const unpicked = rules.filter((r) => r.serverOnly && r.exit === null).length + (defaultExit === null ? 1 : 0)
-  const proxyAll = (exit: ServerExit) => form.edit({ rules: rules.map((r) => (r.serverOnly && r.exit === null ? { ...r, exit } : r)), ...(defaultExit === null ? { default: exit } : {}) })
+  const proxyAll = (exit: ServerExit) => {
+    filled.current = true
+    form.edit({ rules: rules.map((r) => (r.serverOnly && r.exit === null ? { ...r, exit } : r)), ...(defaultExit === null ? { default: exit } : {}) })
+  }
   const toDefault = () => {
     const target = cardBox.current?.querySelector<HTMLElement>("section[aria-label=Default] [role=combobox]")
     target?.scrollIntoView({ behavior: "smooth", block: "center" })
     target?.focus({ preventScroll: true })
   }
+  /* Create once it takes a press, or else the first control still to pick. */
+  const toNext = () => {
+    if (canCreate) createButton.current?.focus()
+    else if (incompleteAt >= 0) toIncomplete()
+    else if (defaultExit === null) toDefault()
+    else nameControl(box.current)?.focus()
+  }
+  useEffect(() => {
+    if (!filled.current) return
+    filled.current = false
+    toNext()
+  })
 
   return (
-    <div ref={container} className="flex max-w-3xl flex-col gap-3" data-control={actions.createSplitRoute(opening).control}>
+    <div ref={(el) => { box.current = el; container(el) }} className="flex max-w-3xl flex-col gap-3" data-control={actions.createSplitRoute(opening).control}>
       <div data-slot="split-route-heading" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
         <NameEdit shown={name} start={name} startNaming waits={out}
@@ -309,10 +334,10 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
           : defaultExit === null ? <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={toDefault}>Pick Everything else&apos;s exit to create</button>
           : rules.length === 0 ? <Quiet className="text-warning mr-auto text-xs">Add at least one rule to create</Quiet> : null}
         <Button variant="outline" disabled={out} onClick={cancel}>Cancel</Button>
-        <Button disabled={!canCreate} aria-busy={out || undefined} onClick={create}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create</Button>
+        <Button ref={createButton} disabled={!canCreate} aria-busy={out || undefined} onClick={create}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create</Button>
       </div>
 
-      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} title={`Discard ${name}?`} keep="Cancel" onDiscard={form.discard} />
+      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} title={`Discard ${name}?`} keep="Cancel" back={() => firstEnabled(createButton.current, nameControl(box.current))} onDiscard={form.discard} />
 
       {dialogs}
     </div>
