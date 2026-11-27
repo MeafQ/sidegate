@@ -112,6 +112,7 @@ func wireSamples(t *testing.T) map[string]any {
 		Feed: &domain.Feed{Configs: []domain.FeedConfig{
 			{Key: "a", Place: 1, Name: "Sweden 🇸🇪", Servers: 2, Skipped: []domain.Skip{{Index: 2, Tag: "relay", Reason: domain.SkipHop}, {Index: 4, Tag: "DIRECT", Reason: domain.SkipHelper, Protocol: "freedom"}}},
 			{Place: 3, Name: "Warsaw", Skipped: []domain.Skip{{Index: 1, Tag: "proxy", Reason: domain.SkipRefused, Position: 1, Code: string(catalogue.CodeInsecureTLS), Field: "allowInsecure"}}},
+			{Place: 4, Name: "🚨 Subscription expired", Skipped: []domain.Skip{{Index: 1, Reason: domain.SkipPlaceholder}}},
 		}}, Added: at.Add(-72 * time.Hour)}
 	var fetchState catalogue.FetchState
 	body := fmt.Sprintf(`{"checked_at":%q,"updated_at":%q,"failures":2,"failure":"http_503"}`, at.Format(time.RFC3339), at.Format(time.RFC3339))

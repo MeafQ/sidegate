@@ -7,11 +7,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -546,5 +548,110 @@ func TestProviderMetadataNeverNamesTheLocation(t *testing.T) {
 	h.Set("Support-Url", "https://t.me/support")
 	if got := providerMetadata(h, t0, location).SupportURL; got != "https://t.me/support" {
 		t.Errorf("an unrelated link was dropped: %q", got)
+	}
+}
+
+// A provider that ends a subscription answers 200 with its notices for a body and the
+// expiry in its headers. The body is refused, but the headers still count; only a 200's.
+func TestFetchARefused200StillReadsItsHeaders(t *testing.T) {
+	future, past := t0.Add(30*24*time.Hour), t0.Add(-time.Hour)
+	notices := `[{"remarks":"🚨 Subscription expired","outbounds":[` + trojanAt("proxy", "0.0.0.0", 1) + `]},
+		{"remarks":"Renew at @bot","outbounds":[` + trojanAt("proxy", "0.0.0.0", 1) + `]}]`
+	rec := &recorder{handle: func(w http.ResponseWriter, r *http.Request, call int) {
+		h := w.Header()
+		switch call {
+		case 0:
+			h.Set("ETag", `"good"`)
+			h.Set("Profile-Title", "Good")
+			h.Set("Support-Url", "https://t.example.net/support")
+			h.Set("Subscription-Userinfo", fmt.Sprintf("upload=1; download=2; total=3; expire=%d", future.Unix()))
+			w.Write(fixture(t, "marzban.b64"))
+		case 1:
+			h.Set("ETag", `"expired"`)
+			h.Set("Subscription-Userinfo", fmt.Sprintf("expire=%d", past.Unix()))
+			h.Set("Profile-Announce", "Renew%20at%20%40bot")
+			w.Write([]byte(notices))
+		case 2:
+			w.Write([]byte("<html>junk</html>"))
+		case 3:
+			h.Set("Subscription-Userinfo", fmt.Sprintf("expire=%d", future.Unix()))
+			h.Set("Profile-Title", "Error page")
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			h.Set("Profile-Title", "Forbidden")
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}}
+	srv := httptest.NewTLSServer(rec)
+	defer srv.Close()
+	f := testFetcher(t, Limits{})
+	good := fetchSource(t, f, srv.URL, "", FetchState{})
+	expired := fetchSource(t, f, srv.URL, "", good.Next)
+	if expired.Outcome != fetch.FetchFailed || expired.Next.Status().FailureCode != fetch.FailNoUsableEntries {
+		t.Fatalf("expired = %v %+v, want a FailNoUsableEntries failure", expired.Outcome, expired.Next.Status())
+	}
+	meta := expired.Next.Provider()
+	if meta.Quota.Expires == nil || !meta.Quota.Expires.Equal(past) || meta.Quota.Upload != nil {
+		t.Fatalf("quota = %+v, want the 200's expiry alone", meta.Quota)
+	}
+	if meta.Title != "Good" || meta.SupportURL != "https://t.example.net/support" || meta.Announcement != "Renew at @bot" {
+		t.Fatalf("metadata = %+v, want the 200's announcement beside the fields it left out", meta)
+	}
+	if s := expired.Next.Status(); !s.UpdatedAt.Equal(good.Next.Status().UpdatedAt) || s.Failures != 1 {
+		t.Fatalf("status = %+v, want one failure and the last applied body's update time", s)
+	}
+	junk := fetchSource(t, f, srv.URL, "", expired.Next)
+	if junk.Outcome != fetch.FetchFailed || !reflect.DeepEqual(junk.Next.Provider(), meta) {
+		t.Fatalf("junk = %v %+v, want a failure that keeps %+v", junk.Outcome, junk.Next.Provider(), meta)
+	}
+	for _, code := range []fetch.FailureCode{"http_500", "http_403"} {
+		r := fetchSource(t, f, srv.URL, "", junk.Next)
+		if r.Next.Status().FailureCode != code || !reflect.DeepEqual(r.Next.Provider(), meta) {
+			t.Fatalf("%s: %+v %+v, want a failure that reads no headers", code, r.Next.Status(), r.Next.Provider())
+		}
+		junk = r
+	}
+	if got := rec.seen(4).Get("If-None-Match"); got != `"good"` {
+		t.Fatalf("If-None-Match = %q, want the validator of the last applied body", got)
+	}
+}
+
+// A refresh the controller declines keeps the last applied body's update time, takes the
+// check and the provider's word, and drops the validators.
+func TestFetchStateUnapplied(t *testing.T) {
+	past := t0.Add(-time.Hour)
+	rec := &recorder{handle: func(w http.ResponseWriter, r *http.Request, call int) {
+		h := w.Header()
+		switch call {
+		case 0:
+			h.Set("ETag", `"good"`)
+			h.Set("Last-Modified", "Tue, 03 Nov 2026 10:00:00 GMT")
+			h.Set("Profile-Title", "Good")
+		case 1:
+			h.Set("ETag", `"dummy"`)
+			h.Set("Last-Modified", "Wed, 04 Nov 2026 10:00:00 GMT")
+			h.Set("Subscription-Userinfo", fmt.Sprintf("expire=%d", past.Unix()))
+		}
+		w.Write(fixture(t, "marzban.b64"))
+	}}
+	srv := httptest.NewTLSServer(rec)
+	defer srv.Close()
+	f := testFetcher(t, Limits{})
+	good := fetchSource(t, f, srv.URL, "", FetchState{})
+	f.now = func() time.Time { return t0.Add(time.Hour) }
+	dummy := fetchSource(t, f, srv.URL, "", good.Next)
+	if dummy.Outcome != fetch.Updated {
+		t.Fatalf("dummy = %v, want Updated", dummy.Outcome)
+	}
+	kept := dummy.Next.Unapplied(good.Next)
+	if s := kept.Status(); !s.CheckedAt.Equal(t0.Add(time.Hour)) || !s.UpdatedAt.Equal(t0) || s.Failures != 0 || s.FailureCode != "" {
+		t.Fatalf("status = %+v, want this check over the applied body's update time", s)
+	}
+	if meta := kept.Provider(); meta.Title != "Good" || meta.Quota.Expires == nil || !meta.Quota.Expires.Equal(past) {
+		t.Fatalf("metadata = %+v, want the new expiry beside the old title", meta)
+	}
+	fetchSource(t, f, srv.URL, "", kept)
+	if h := rec.seen(2); h.Get("If-None-Match") != "" || h.Get("If-Modified-Since") != "" {
+		t.Fatalf("validators sent after a declined body: %v", h)
 	}
 }

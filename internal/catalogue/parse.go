@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -415,6 +416,10 @@ func (b *builder) add(at int, d draft, err error) error {
 		}
 		return refuse(r)
 	}
+	if slices.ContainsFunc(d.hops, placeholder) {
+		c.skipped = append(c.skipped, domain.Skip{Index: max(d.index, 1), Tag: strings.TrimSpace(d.label), Reason: domain.SkipPlaceholder})
+		return nil
+	}
 	if len(d.hops) > b.limits.GraphDepth {
 		return refuse(rejection{code: CodeInvalidServer, field: "depth"})
 	}
@@ -426,6 +431,13 @@ func (b *builder) add(at int, d draft, err error) error {
 	b.doc.entries = append(b.doc.entries, Entry{Identity: identify(server, d.providerID), Server: server,
 		Seen: []Sighting{{Config: at, ConfigName: c.name, ConfigPlace: c.place, Tag: strings.TrimSpace(d.label), Position: position}}})
 	return nil
+}
+
+// placeholder reports a hop at an unspecified address, which panels send to show a notice, such as
+// an expired subscription, as a server's name. Loopback and private addresses stay servers.
+func placeholder(h domain.Hop) bool {
+	ip, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(h.Endpoint.Host), "[]"))
+	return err == nil && ip.Unmap().IsUnspecified()
 }
 
 func (c *config) sortSkipped() {

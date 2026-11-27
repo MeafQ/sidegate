@@ -75,7 +75,16 @@ func (s FetchState) ManualDue(now time.Time) time.Time {
 	return now
 }
 
-// Provider is the metadata from the last validated 200 or 304.
+// Unapplied is s, a fetch whose document the controller declined, folded onto prev: the
+// check and the provider's word count, but the catalogue still holds what prev applied. The
+// validators go, so the provider's next answer is read in full rather than a 304 that would
+// keep the declined document out for good.
+func (s FetchState) Unapplied(prev FetchState) FetchState {
+	return FetchState{checkedAt: s.checkedAt, updatedAt: prev.updatedAt, retryAfter: s.retryAfter,
+		metadata: mergeMetadata(prev.metadata, s.metadata)}
+}
+
+// Provider is the metadata from the last 200 or 304.
 func (s FetchState) Provider() domain.ProviderMetadata { return s.metadata }
 
 // Status is the display-safe part of the state.
@@ -262,7 +271,9 @@ func webURL(u *url.URL) bool {
 // advance folds one response into the state. 304 is success and keeps prior
 // validators and metadata for fields the response omits; a validated 200 replaces
 // them, and absent fields clear the old value. Failures keep the last good
-// metadata and bump the failure count. 429/503 Retry-After, including the date
+// metadata and bump the failure count, though a 200 whose body is refused still
+// merges its headers as a 304 would: a provider that ended the subscription says so
+// there. 429/503 Retry-After, including the date
 // form, sets a floor that normal cadence never shortens. 401/403/404 jump to the
 // last backoff step. Userinfo upload/download/total/expire, refill date,
 // profile-update-interval (hours), plain or base64 title, announcement, support
@@ -274,6 +285,9 @@ func advance(prev FetchState, resp *http.Response, location *url.URL, failure fe
 	if failure != "" {
 		next.failure = failure
 		next.failures, next.retryAfter = fetch.Penalty(resp, prev.failures, next.retryAfter, now)
+		if resp != nil && resp.StatusCode == http.StatusOK {
+			next.metadata = mergeMetadata(prev.metadata, providerMetadata(resp.Header, now, location))
+		}
 		return next
 	}
 	next.failures, next.failure = 0, ""
@@ -350,7 +364,7 @@ func namesLocation(v string, location *url.URL) bool {
 	return false
 }
 
-// mergeMetadata keeps every field a 304 left out.
+// mergeMetadata keeps every field a 304, or a refused 200, left out.
 func mergeMetadata(prev, next domain.ProviderMetadata) domain.ProviderMetadata {
 	out := prev
 	for _, f := range []struct {

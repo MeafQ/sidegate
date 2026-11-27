@@ -1451,8 +1451,9 @@ func (c *controller) startFetches(now time.Time) {
 
 // applyRefresh commits a fetch's lineage changes, the source's feed, next fetch state and
 // event in one transaction, so a crash never keeps a validator whose body was not
-// applied. A refresh of a deleted source or an older revision is dropped, and the deadline
-// its save set meanwhile stands. A failure the WAN explains, because the WAN wasn't known up
+// applied. A document an ended subscription sent in place of the servers is declined: the
+// refresh counts as unchanged, with the provider's word and no validators. A refresh of a
+// deleted source or an older revision is dropped, and the deadline its save set meanwhile stands. A failure the WAN explains, because the WAN wasn't known up
 // at some moment since the fetch began, leaves the fetch state alone, so no provider is
 // backed off for it, and tries again soon.
 func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) error {
@@ -1467,8 +1468,14 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 	event := refreshEvent{Source: id, At: now, Outcome: r.Outcome}
 	switch r.Outcome {
 	case fetch.Updated:
+		rec := c.reconcile(source, r.Document, now)
+		if c.endedSubscription(id, r.Next.Provider(), rec, now) {
+			r.Next = r.Next.Unapplied(c.state.fetches[id])
+			st.tx.Fetches[id], event.Outcome = r.Next, fetch.Unchanged
+			break
+		}
 		parsed := source
-		c.applyDocument(st, &parsed, r.Document, now, &event)
+		c.applyDocument(st, &parsed, r.Document, rec, now, &event)
 		st.tx.Sources = []domain.Source{parsed}
 		source = parsed
 	case fetch.FetchFailed:
@@ -1487,7 +1494,7 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 		return nil
 	}
 	c.state.fetches[id] = r.Next
-	if r.Outcome == fetch.Updated {
+	if event.Outcome == fetch.Updated {
 		c.state.sources[id] = source
 		c.setWorld(st.next)
 		st.finish()

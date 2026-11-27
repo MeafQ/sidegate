@@ -73,9 +73,10 @@ type FeedConfig struct {
 type SkipReason uint8
 
 const (
-	SkipHelper  SkipReason = iota + 1 // A utility such as freedom or blackhole, never a server.
-	SkipHop                           // Another outbound dials through it, so it is part of that server.
-	SkipRefused                       // A proxy root the core can't run.
+	SkipHelper      SkipReason = iota + 1 // A utility such as freedom or blackhole, never a server.
+	SkipHop                               // Another outbound dials through it, so it is part of that server.
+	SkipRefused                           // A proxy root the core can't run.
+	SkipPlaceholder                       // An unspecified address (0.0.0.0 or ::), used by panels for status notices rather than servers.
 )
 
 // Skip is one outbound of a config that became no server of its own. Protocol is a helper's,

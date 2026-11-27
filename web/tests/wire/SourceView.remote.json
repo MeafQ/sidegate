@@ -74,6 +74,19 @@
             "field": "allowInsecure"
           }
         ]
+      },
+      {
+        "key": null,
+        "place": 4,
+        "name": "🚨 Subscription expired",
+        "servers": 0,
+        "skipped": [
+          {
+            "reason": "placeholder",
+            "index": 1,
+            "tag": ""
+          }
+        ]
       }
     ]
   },

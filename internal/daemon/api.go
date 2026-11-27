@@ -678,7 +678,7 @@ type SkipDTO struct {
 	Field    *string `json:"field,omitempty"`
 }
 
-var skipReasons = map[domain.SkipReason]string{domain.SkipHelper: "helper", domain.SkipHop: "hop", domain.SkipRefused: "refused"}
+var skipReasons = map[domain.SkipReason]string{domain.SkipHelper: "helper", domain.SkipHop: "hop", domain.SkipRefused: "refused", domain.SkipPlaceholder: "placeholder"}
 
 func feedDTO(f *domain.Feed) *FeedDTO {
 	if f == nil {

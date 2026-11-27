@@ -1,6 +1,8 @@
 package catalogue
 
 import (
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -23,6 +25,8 @@ func describeFeed(f domain.Feed) []string {
 				line += fmt.Sprintf(" | %d %s hop", s.Index, s.Tag)
 			case domain.SkipRefused:
 				line += fmt.Sprintf(" | %d %s refused at %d: %s %s", s.Index, s.Tag, s.Position, s.Code, s.Field)
+			case domain.SkipPlaceholder:
+				line += fmt.Sprintf(" | %d %s placeholder", s.Index, s.Tag)
 			}
 		}
 		out = append(out, line)
@@ -153,6 +157,54 @@ func TestFeedListsAConfigRefusedForADuplicateTag(t *testing.T) {
 	}
 	want := []string{"1 Good: 1 servers, keyed true",
 		"2 Refused config: 0 servers, keyed false | 1 duplicate refused at 1: duplicate_tag tag | 2 duplicate refused at 2: duplicate_tag tag | 3 direct helper freedom"}
+	if got := describeFeed(Reconcile(nil, doc, "s", 1, 1, t0, 0).Feed); !slices.Equal(got, want) {
+		t.Errorf("feed:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func trojanAt(tag, host string, port int) string {
+	return fmt.Sprintf(`{"tag":%q,"protocol":"trojan","settings":{"servers":[{"address":%q,"port":%d,"password":"pw"}]}}`, tag, host, port)
+}
+
+// A panel tells an expired subscription by configs at an unspecified address. They are no
+// servers and no defects, so a feed of nothing else is a feed with nothing usable.
+func TestPlaceholderNoticesAreNoServers(t *testing.T) {
+	xray := `[{"remarks":"🚨 Subscription expired","outbounds":[` + trojanAt("proxy", "0.0.0.0", 1) + `]},
+		{"remarks":"Renew at @bot","outbounds":[` + trojanAt("proxy", "::", 1) + `]}]`
+	links := base64.StdEncoding.EncodeToString([]byte(strings.Join([]string{
+		"vless://" + linkUUID + "@0.0.0.0:1?security=none#%F0%9F%9A%A8%20Subscription%20expired",
+		"vless://" + linkUUID + "@[::]:443?security=none#Renew",
+		"vless://" + linkUUID + "@[::ffff:0.0.0.0]:443?security=none#Mapped",
+	}, "\n")))
+	for name, body := range map[string]string{"xray": xray, "links": links} {
+		t.Run(name, func(t *testing.T) {
+			doc, err := Parse([]byte(body), Detect, Limits{})
+			if !errors.Is(err, ErrNoUsableEntries) {
+				t.Fatalf("err = %v, want ErrNoUsableEntries", err)
+			}
+			if diags := doc.Diagnostics(); len(diags) != 0 {
+				t.Fatalf("diagnostics = %+v, want none", diags)
+			}
+		})
+	}
+}
+
+func TestPlaceholderNoticesBesideServers(t *testing.T) {
+	data := []byte(`[{"remarks":"🚨 Expires soon","outbounds":[` + trojanAt("notice", "0.0.0.0", 1) + `]},
+		{"remarks":"Sweden","outbounds":[` + trojanAt("proxy", "s.example.net", 443) + `,` + trojanAt("notice", "[::]", 1) + `]},
+		{"remarks":"Local","outbounds":[` + trojanAt("loop", "127.0.0.1", 1080) + `,` + trojanAt("loop6", "::1", 1080) + `,` + trojanAt("lan", "192.168.1.2", 1080) + `]}]`)
+	doc, err := Parse(data, Detect, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diags := doc.Diagnostics(); len(diags) != 0 {
+		t.Fatalf("diagnostics = %+v, want none", diags)
+	}
+	if n := len(doc.Entries()); n != 4 {
+		t.Fatalf("entries = %d, want 4", n)
+	}
+	want := []string{"1 🚨 Expires soon: 0 servers, keyed false | 1 notice placeholder",
+		"2 Sweden: 1 servers, keyed true | 2 notice placeholder", "3 Local: 3 servers, keyed true"}
 	if got := describeFeed(Reconcile(nil, doc, "s", 1, 1, t0, 0).Feed); !slices.Equal(got, want) {
 		t.Errorf("feed:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

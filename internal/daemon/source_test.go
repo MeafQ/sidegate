@@ -859,3 +859,185 @@ func TestAPausedSourceSavedAgainMidFetchKeepsItsRefresh(t *testing.T) {
 		t.Fatalf("after the dropped fetch the source was fetched as %+v, want once as %+v", fetched, want)
 	}
 }
+
+const providerUUID = "c3c3c3c3-0000-4000-8000-000000000001"
+
+func providerLinks(t *testing.T, hosts ...string) catalogue.Document {
+	t.Helper()
+	lines := make([]string, 0, len(hosts))
+	for i, host := range hosts {
+		lines = append(lines, fmt.Sprintf("vless://%s@%s?security=none#Server%%20%d", providerUUID, host, i+1))
+	}
+	return parsedAcme(t, strings.Join(lines, "\n"))
+}
+
+// providerState is a fetch's state as the fetcher leaves it, the provider saying the
+// subscription ends at expires.
+func providerState(t *testing.T, checked, updated, expires time.Time, failure fetch.FailureCode) catalogue.FetchState {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"etag": `"v"`, "last_modified": "Tue, 03 Nov 2026 10:00:00 GMT", "checked_at": checked, "updated_at": updated,
+		"failures": map[bool]int{true: 1}[failure != ""], "failure": failure,
+		"metadata": map[string]any{"Title": "Provider", "Quota": map[string]any{"Expires": expires, "ObservedAt": checked}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fs catalogue.FetchState
+	if err := fs.UnmarshalBinary(body); err != nil {
+		t.Fatal(err)
+	}
+	return fs
+}
+
+func refreshedWith(t *testing.T, c *controller, id domain.SourceID, outcome fetch.Outcome, doc catalogue.Document, next catalogue.FetchState) {
+	t.Helper()
+	refresh := catalogue.Refresh{Basis: catalogue.Basis{Source: id, Revision: c.state.sources[id].Revision}, Outcome: outcome, Document: doc, Next: next}
+	if err := c.applyRefresh(context.Background(), refresh); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// presentHosts is each lineage of the source by ID, with its first hop's host while present.
+func presentHosts(c *controller, id domain.SourceID) map[domain.LineageID]string {
+	out := map[domain.LineageID]string{}
+	for _, l := range c.world.catalogue.Source(id) {
+		if l.Presence == domain.Present {
+			_, hops := l.Server.Closure()
+			out[l.ID] = hops[0].Endpoint.Host
+		} else {
+			out[l.ID] = ""
+		}
+	}
+	return out
+}
+
+func refreshOutcomes(t *testing.T, r *rig, outcome fetch.Outcome) int {
+	t.Helper()
+	var n int
+	if err := r.app.state.reader.QueryRowContext(context.Background(), `SELECT count(*) FROM refresh_events WHERE outcome=?`, int(outcome)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A panel answers an ended subscription with a dummy server in place of the fleet. The refresh
+// counts as unchanged: every server stays as it was, the expiry shows, and the validators go, so
+// the renewed feed applies at once.
+func TestAnEndedSubscriptionsDummyServerLeavesTheServersAlone(t *testing.T) {
+	cases := []struct {
+		name  string
+		fleet []string
+		dummy string
+	}{
+		{"its one server's credential at 1.1.1.1", []string{"s1.example.net:443"}, "1.1.1.1:1"},
+		{"at a name", []string{"s1.example.net:443", "s2.example.net:443"}, "example.com:443"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, t.TempDir())
+			remoteSource(t, r, "acme")
+			start := r.clock
+			refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, tc.fleet...), providerState(t, start, start, start.Add(30*24*time.Hour), ""))
+			before, feed, revision := presentHosts(r.c, "acme"), r.c.state.sources["acme"].Feed, r.c.state.catalogueRevision
+
+			r.clock = start.Add(time.Hour)
+			expired := start.Add(time.Hour / 2)
+			refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, tc.dummy), providerState(t, r.clock, r.clock, expired, ""))
+			if got := presentHosts(r.c, "acme"); !maps.Equal(got, before) {
+				t.Errorf("lineages = %v, want %v untouched", got, before)
+			}
+			if got := r.c.state.sources["acme"].Feed; !reflect.DeepEqual(got, feed) || r.c.state.catalogueRevision != revision {
+				t.Errorf("feed %+v at revision %d, want %+v at %d", got, r.c.state.catalogueRevision, feed, revision)
+			}
+			state := r.c.state.fetches["acme"]
+			if exp := state.Provider().Quota.Expires; exp == nil || !exp.Equal(expired) || state.Provider().Title != "Provider" {
+				t.Errorf("provider = %+v, want the expiry", state.Provider())
+			}
+			if s := state.Status(); !s.CheckedAt.Equal(r.clock) || !s.UpdatedAt.Equal(start) || s.Failures != 0 {
+				t.Errorf("status = %+v, want this check over the first update", s)
+			}
+			if body, _ := state.MarshalBinary(); strings.Contains(string(body), "etag") || strings.Contains(string(body), "last_modified") {
+				t.Errorf("state = %s, want no validators", body)
+			}
+			if n := refreshOutcomes(t, r, fetch.Unchanged); n != 1 {
+				t.Errorf("unchanged refreshes = %d, want 1", n)
+			}
+			if sourceViewOf(t, r, "acme").Feed.Configs[0].Key == nil {
+				t.Errorf("the view lost the feed")
+			}
+
+			r.clock = start.Add(2 * time.Hour)
+			moved := []string{"n1.example.net:443", "n2.example.net:443", "n3.example.net:443"}
+			refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, moved...), providerState(t, r.clock, r.clock, r.clock.Add(30*24*time.Hour), ""))
+			hosts := []string{}
+			for _, h := range presentHosts(r.c, "acme") {
+				if h != "" {
+					hosts = append(hosts, h)
+				}
+			}
+			if slices.Sort(hosts); !slices.Equal(hosts, []string{"n1.example.net", "n2.example.net", "n3.example.net"}) {
+				t.Errorf("present after renewal = %v, want the renewed fleet", hosts)
+			}
+		})
+	}
+}
+
+// An expired source the provider still serves is a refresh like any other.
+func TestAnExpiredSubscriptionStillServingApplies(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	remoteSource(t, r, "acme")
+	start := r.clock
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443", "s2.example.net:443"), providerState(t, start, start, start.Add(time.Hour), ""))
+	var kept domain.LineageID
+	for id, host := range presentHosts(r.c, "acme") {
+		if host == "s1.example.net" {
+			kept = id
+		}
+	}
+	r.clock = start.Add(2 * time.Hour)
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443", "1.1.1.1:1"), providerState(t, r.clock, r.clock, start.Add(time.Hour), ""))
+	after := presentHosts(r.c, "acme")
+	got := slices.Sorted(maps.Values(after))
+	if want := []string{"1.1.1.1", "s1.example.net"}; !slices.Equal(got, want) || after[kept] != "s1.example.net" {
+		t.Errorf("hosts = %v, want %v: the server still listed keeps its lineage, and its sibling's moves", got, want)
+	}
+	if s := r.c.state.fetches["acme"].Status(); !s.UpdatedAt.Equal(r.clock) {
+		t.Errorf("status = %+v, want the update applied", s)
+	}
+}
+
+// The first document of an expired source is all there is to show, so it applies.
+func TestAnExpiredSubscriptionsFirstDocumentApplies(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	remoteSource(t, r, "acme")
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "1.1.1.1:1"), providerState(t, r.clock, r.clock, r.clock.Add(-time.Hour), ""))
+	if got := slices.Collect(maps.Values(presentHosts(r.c, "acme"))); !slices.Equal(got, []string{"1.1.1.1"}) {
+		t.Errorf("hosts = %v, want the one server", got)
+	}
+}
+
+// A panel that sends notices at 0.0.0.0 for an ended subscription sends nothing usable: the fetch
+// fails, the servers stay, and the 200's expiry still shows.
+func TestAnEndedSubscriptionsNoticesKeepTheServers(t *testing.T) {
+	notices := `[{"remarks":"🚨 Subscription expired","outbounds":[{"tag":"proxy","protocol":"trojan","settings":{"servers":[{"address":"0.0.0.0","port":1,"password":"pw"}]}}]}]`
+	if doc, err := catalogue.Parse([]byte(notices), catalogue.Detect, catalogue.Limits{}); !errors.Is(err, catalogue.ErrNoUsableEntries) || len(doc.Diagnostics()) != 0 {
+		t.Fatalf("notices parse to %v with %+v, want nothing usable and no defect", err, doc.Diagnostics())
+	}
+	r := newRig(t, t.TempDir())
+	remoteSource(t, r, "acme")
+	start := r.clock
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443", "s2.example.net:443"), providerState(t, start, start, start.Add(time.Hour), ""))
+	before := presentHosts(r.c, "acme")
+	r.clock = start.Add(7 * time.Hour)
+	r.wanReads(domain.WANUp)
+	r.c.startFetches(r.clock)
+	<-r.c.fetchJobs
+	refreshedWith(t, r.c, "acme", fetch.FetchFailed, catalogue.Document{}, providerState(t, r.clock, start, start.Add(time.Hour+time.Minute), fetch.FailNoUsableEntries))
+	if got := presentHosts(r.c, "acme"); !maps.Equal(got, before) {
+		t.Errorf("lineages = %v, want %v untouched", got, before)
+	}
+	if exp := r.c.state.fetches["acme"].Provider().Quota.Expires; exp == nil || !exp.Equal(start.Add(time.Hour+time.Minute)) {
+		t.Errorf("expires = %v, want the 200's", exp)
+	}
+}

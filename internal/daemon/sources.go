@@ -17,11 +17,15 @@ import (
 	"sidegate/internal/fetch"
 )
 
+// reconcile is what doc would do to the source's lineages at the next catalogue revision.
+func (c *controller) reconcile(source domain.Source, doc catalogue.Document, now time.Time) catalogue.Reconciliation {
+	return catalogue.Reconcile(c.world.catalogue.All(), doc, source.ID, source.Revision, domain.CatalogueRevision(c.state.catalogueRevision+1), now, lineageGrace)
+}
+
 // applyDocument is the one path a parsed document takes into the catalogue, from a refresh or a
-// paste. It stages the lineages, and the source's Feed becomes what this document listed.
-func (c *controller) applyDocument(s *stage, source *domain.Source, doc catalogue.Document, now time.Time, event *refreshEvent) {
+// paste. It stages rec, doc's reconciliation, and the source's Feed becomes what doc listed.
+func (c *controller) applyDocument(s *stage, source *domain.Source, doc catalogue.Document, rec catalogue.Reconciliation, now time.Time, event *refreshEvent) {
 	revision := c.state.catalogueRevision + 1
-	rec := catalogue.Reconcile(c.world.catalogue.All(), doc, source.ID, source.Revision, domain.CatalogueRevision(revision), now, lineageGrace)
 	var next []domain.Lineage
 	introduced := map[domain.LineageID]record{}
 	for _, change := range rec.Changes {
@@ -56,6 +60,37 @@ func (c *controller) applyDocument(s *stage, source *domain.Source, doc catalogu
 			c.change("catalogue", "", "")
 		}
 	})
+}
+
+// endedSubscription reports a refresh to decline: the provider says the source has expired, and
+// rec, its document's reconciliation, keeps none of the source's present servers on a connection it
+// had. Each would go missing, or keep its identity at a new address, as when a panel answers an
+// ended subscription with a dummy server. The first document of an expired source still applies,
+// and so does one that keeps a server while the provider allows grace.
+func (c *controller) endedSubscription(id domain.SourceID, meta domain.ProviderMetadata, rec catalogue.Reconciliation, now time.Time) bool {
+	if exp := meta.Quota.Expires; exp == nil || exp.After(now) {
+		return false
+	}
+	lost := map[domain.LineageID]bool{}
+	for _, r := range rec.Replaced {
+		lost[r.Lineage] = true
+	}
+	for _, change := range rec.Changes {
+		if change.Lineage.Presence != domain.Present {
+			lost[change.Lineage.ID] = true
+		}
+	}
+	present := 0
+	for _, l := range c.world.catalogue.Source(id) {
+		if l.Presence != domain.Present {
+			continue
+		}
+		if !lost[l.ID] {
+			return false
+		}
+		present++
+	}
+	return present > 0
 }
 
 func (cmd PutSource) digest() string {
@@ -173,7 +208,8 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 		replace(&manual.Text, "text", in.Manual.Text)
 		source.Origin = domain.ManualOrigin(manual)
 		event := refreshEvent{Source: cmd.ID, At: s.now, Outcome: fetch.Updated}
-		c.applyDocument(s, &source, *in.Manual.Document, s.now, &event)
+		doc := *in.Manual.Document
+		c.applyDocument(s, &source, doc, c.reconcile(source, doc, s.now), s.now, &event)
 		s.tx.RefreshEvents = []refreshEvent{event}
 	case !exists:
 		return refuse(KindValidation, RefusedNoText, "A new source needs text.")
