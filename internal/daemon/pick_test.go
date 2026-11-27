@@ -15,10 +15,10 @@ func TestAPickStepsAsItsTableSays(t *testing.T) {
 	said := t0.Add(-time.Minute)
 	a, b := ref("a"), ref("b")
 	aAgain := domain.ServerRef{Lineage: a.Lineage, Digest: domain.Digest{9}}
-	live := hold{At: t0}
-	fresh := hold{At: now}
-	ended := hold{At: now.Add(-holdFor)}
-	ahead := hold{At: now.Add(time.Hour)}
+	live := hold{At: t0, For: pinFor}
+	fresh := hold{At: now, For: pinFor}
+	ended := hold{At: now.Add(-pinFor), For: pinFor}
+	ahead := hold{At: now.Add(time.Hour), For: pinFor}
 	queued := func(move domain.ServerRef, h hold) handPick {
 		return handPick{at: queuedPick{move: move, hold: h}, said: said}
 	}
@@ -34,12 +34,14 @@ func TestAPickStepsAsItsTableSays(t *testing.T) {
 		want     handPick
 		wantSaid time.Time
 	}{
-		{"a press on the server whose hold lasts keeps its deadline", held("a", live), pressed{a, began}, queued(a, live), began},
-		{"a press while queued on the same server keeps the hold", queued(a, live), pressed{aAgain, began}, queued(aAgain, live), began},
-		{"a press on another server starts its own day", held("a", live), pressed{b, began}, queued(b, fresh), began},
-		{"a press past the hold's day starts a new one", held("a", ended), pressed{a, began}, queued(a, fresh), began},
-		{"a press with nothing held holds its server", none, pressed{a, began}, queued(a, fresh), began},
-		{"a press on a move a Clear dropped holds it again", queued(a, hold{}), pressed{a, began}, queued(a, fresh), began},
+		{"a press on the server whose hold lasts restarts it from now", held("a", live), pressed{a, began, pinFor}, queued(a, fresh), began},
+		{"a shorter press on the held server restarts it shorter", held("a", live), pressed{a, began, time.Hour}, queued(a, hold{At: now, For: time.Hour}), began},
+		{"a longer press on the held server restarts it longer", held("a", hold{At: t0, For: 4 * time.Hour}), pressed{a, began, pinFor}, queued(a, fresh), began},
+		{"a press while queued on the same server restarts the hold", queued(a, live), pressed{aAgain, began, time.Hour}, queued(aAgain, hold{At: now, For: time.Hour}), began},
+		{"a press on another server starts its own hold", held("a", live), pressed{b, began, 4 * time.Hour}, queued(b, hold{At: now, For: 4 * time.Hour}), began},
+		{"a press past the hold's end starts a new one", held("a", ended), pressed{a, began, pinFor}, queued(a, fresh), began},
+		{"a press with nothing held holds its server", none, pressed{a, began, pinFor}, queued(a, fresh), began},
+		{"a press on a move a Clear dropped holds it again", queued(a, hold{}), pressed{a, began, pinFor}, queued(a, fresh), began},
 		{"a Clear of the held hold ends it", held("a", live), cleared{"a", live.endsAt()}, none, now},
 		{"a Clear of a queued hold keeps the move", queued(a, live), cleared{"a", live.endsAt()}, queued(a, hold{}), now},
 		{"a Clear of another server is no word", held("a", live), cleared{"b", live.endsAt()}, held("a", live), said},
@@ -74,21 +76,26 @@ func TestAPickStepsAsItsTableSays(t *testing.T) {
 	}
 }
 
-func TestAHoldLastsExactlyADay(t *testing.T) {
-	h := hold{At: t0}
-	for _, c := range []struct {
-		after time.Duration
-		want  bool
-	}{{-time.Hour, true}, {0, true}, {12 * time.Hour, true}, {holdFor - time.Nanosecond, true}, {holdFor, false}, {30 * time.Hour, false}} {
-		if got := h.holds(t0.Add(c.after)); got != c.want {
-			t.Errorf("after %s the hold holds %v, want %v", c.after, got, c.want)
+func TestAHoldLastsExactlyItsLength(t *testing.T) {
+	for _, length := range Holds {
+		h := hold{At: t0, For: length}
+		for _, c := range []struct {
+			after time.Duration
+			want  bool
+		}{{-time.Hour, true}, {0, true}, {length / 2, true}, {length - time.Nanosecond, true}, {length, false}, {length + time.Hour, false}} {
+			if got := h.holds(t0.Add(c.after)); got != c.want {
+				t.Errorf("a %s hold %s after it began holds %v, want %v", length, c.after, got, c.want)
+			}
 		}
-	}
-	if got := h.endsAt(); !got.Equal(t0.Add(24 * time.Hour)) {
-		t.Errorf("a hold ends at %s, want a day after it began", got)
+		if got := h.endsAt(); !got.Equal(t0.Add(length)) {
+			t.Errorf("a %s hold ends at %s, want %s after it began", length, got, length)
+		}
 	}
 	if (hold{}).holds(t0) {
 		t.Error("the zero hold holds")
+	}
+	if (hold{At: t0}).holds(t0) {
+		t.Error("a hold of no length, as a row stored before holds had one loads, holds")
 	}
 }
 

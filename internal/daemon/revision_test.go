@@ -70,9 +70,11 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a slot's timed switch returned", command: func() Command { return returnSlot{ID: "lab"} }},
 		{name: "a tick", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
 		{name: "a tick of a ticked server", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
-		{name: "a press", prepare: func() { r.frame(domain.WANUp, r.check("a", domain.Succeeded, 10)) }, command: func() Command { return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b")} }},
+		{name: "a press", prepare: func() { r.frame(domain.WANUp, r.check("a", domain.Succeeded, 10)) }, command: func() Command {
+			return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b"), For: pinFor}
+		}},
 		{name: "a press on the preferred server", command: func() Command {
-			return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b")}
+			return PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: pass("b"), For: pinFor}
 		}},
 		{name: "a stale clear", command: func() Command {
 			return ClearPreference{Owner: domain.GroupOwner(sourceGroup("good")), Server: "a", EndsAt: r.clock}
@@ -125,7 +127,7 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a slot split", command: func() Command {
 			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: SetSlotExit(domain.SplitExit("sr-lab"), 0)}
 		}},
-		{name: "a press on All servers", command: func() Command { return PreferServer{Owner: domain.AllOwner(), Signal: pass("b")} }},
+		{name: "a press on All servers", command: func() Command { return PreferServer{Owner: domain.AllOwner(), Signal: pass("b"), For: pinFor} }},
 		{name: "a split route edited", command: func() Command {
 			return PutSplitRoute{ID: "sr-lab", Expected: 1, Name: "Lab split", Default: domain.BlockExit(), Rules: []domain.SlotRule{on("pasted", domain.AllExit())}}
 		}},

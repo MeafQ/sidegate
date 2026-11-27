@@ -773,11 +773,17 @@ func (w *web) probe() http.Handler {
 }
 
 // press tests a server of a group, a source or All servers, as a Test does, and only a pass goes to the controller,
-// which moves the owner's routes to it. A failed or unknown Test moves nothing and is its answer.
+// which moves the owner's routes to it and holds it for the body's length. A failed or unknown Test moves
+// nothing and is its answer. A body out of shape is refused before any Test.
 func (w *web) press(owner func(*http.Request) domain.Owner) http.Handler {
 	return w.outside("press", maxBody, func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
-		if len(body) > 0 {
-			return webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "A press has no body.")
+		var in PreferInputDTO
+		if refused := decode(body, &in); refused != nil {
+			return refused
+		}
+		length, refused := in.admit()
+		if refused != nil {
+			return refused
 		}
 		sig, err := w.app.probe(r.Context(), domain.LineageID(r.PathValue("server")))
 		var refusal *CommandError
@@ -795,7 +801,7 @@ func (w *web) press(owner func(*http.Request) domain.Owner) http.Handler {
 			}
 			return &Answer{Status: http.StatusOK, Body: encoded}
 		}
-		return runs{PreferServer{Owner: owner(r), Signal: sig}}
+		return runs{PreferServer{Owner: owner(r), Signal: sig, For: length}}
 	})
 }
 

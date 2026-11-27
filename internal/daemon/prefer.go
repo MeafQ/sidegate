@@ -9,16 +9,17 @@ import (
 )
 
 // PreferServer is a press on one server of a group, a source or All servers whose Test passed: the owner's routes move
-// to it, and it holds that server against routine improvement for a day. Signal is that Test's pass.
+// to it, and it holds that server against routine improvement For, one of Holds. Signal is that Test's pass.
 type PreferServer struct {
 	Request domain.RequestID
 	Owner   domain.Owner
 	Signal  domain.Signal
+	For     time.Duration
 }
 
 func (cmd PreferServer) request() domain.RequestID { return cmd.Request }
 func (cmd PreferServer) digest() string {
-	return fmt.Sprintf("preferred %s %s %d", cmd.Owner, cmd.Signal.Server.Lineage, cmd.Signal.Stamp.At.UnixNano())
+	return fmt.Sprintf("preferred %s %s %d %d", cmd.Owner, cmd.Signal.Server.Lineage, cmd.Signal.Stamp.At.UnixNano(), cmd.For)
 }
 
 func (cmd PreferServer) answer(*controller, *stage) (int, any) {
@@ -79,8 +80,9 @@ func (c *controller) exitOf(o domain.Owner) (domain.Exit, error) {
 // perform stages the pick for the next evaluate, which moves every route of the owner. A press whose Test
 // began before the owner's last word landed is stale: the later press or Clear stands. The Test's pass
 // is in the picked record the receipt commits, and the book hears it once the commit lands, so it counts
-// once whether this or the signal loop's frame of it comes first. A press on the server already
-// held keeps its deadline, and one on another, the best or unpriced ones too, starts its own day.
+// once whether this or the signal loop's frame of it comes first. Every press holds its server For from
+// now: one on the server already held restarts its deadline, shorter or longer, and one on another, the
+// best or unpriced ones too, starts its own.
 func (cmd PreferServer) perform(c *controller, s *stage) error {
 	exit, err := c.exitOf(cmd.Owner)
 	if err != nil {
@@ -111,7 +113,7 @@ func (cmd PreferServer) perform(c *controller, s *stage) error {
 	}
 	wanDownAt := c.evidence.wan.LastDown
 	picked := c.evidence.book.heardBy(sig, wanDownAt)
-	m.Hand, m.Backoff = m.Hand.step(s.now, pressed{move: l.Ref, began: sig.Stamp.At}), m.Backoff.waived()
+	m.Hand, m.Backoff = m.Hand.step(s.now, pressed{move: l.Ref, began: sig.Stamp.At, For: cmd.For}), m.Backoff.waived()
 	c.stageOwner(s, cmd.Owner, m)
 	records := map[domain.LineageID]record{id: picked}
 	s.tx.Records = records

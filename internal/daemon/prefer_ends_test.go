@@ -42,7 +42,7 @@ func newPreferRigOn(t *testing.T, o preferOwner, first string, pings map[string]
 func (r *preferRig) pressed(id domain.LineageID) preference {
 	r.t.Helper()
 	m := r.memory("eu")
-	p := preference{Server: id, hold: hold{At: r.clock}}
+	p := preference{Server: id, hold: hold{At: r.clock, For: pinFor}}
 	m.Hand.at = heldPick{server: id, hold: p.hold}
 	if err := r.c.store.commit(context.Background(), transaction{Owners: map[domain.Owner]policyMemory{r.o.owner: m}}); err != nil {
 		r.t.Fatal(err)
@@ -155,7 +155,7 @@ func TestTheSameRivalWinsOnceTheHoldEnds(t *testing.T) {
 		for range compareWins - 1 {
 			r.compareRound(aBeatsB)
 		}
-		r.clock = r.clock.Add(holdFor)
+		r.clock = r.clock.Add(pinFor)
 		r.compareRound(aBeatsB)
 		if got := r.server("eu"); got != "b" {
 			t.Fatalf("moved to %s on the first round after the hold: rounds it held count toward no streak", got)
@@ -417,7 +417,7 @@ func TestAPreferenceEndsAtTwentyFourHoursWithoutARestart(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		r.pressed("b")
-		r.clock = r.clock.Add(holdFor - time.Second)
+		r.clock = r.clock.Add(pinFor - time.Second)
 		r.frame(domain.WANUp)
 		if r.preferred() == nil {
 			t.Fatal("the preference ended before its day was over")
@@ -452,7 +452,7 @@ func TestAPreferenceThatExpiredWhileDownIsGone(t *testing.T) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		r.pressed("b")
 		r.close()
-		again := newRigAt(t, r.dir, r.clock.Add(holdFor+time.Hour))
+		again := newRigAt(t, r.dir, r.clock.Add(pinFor+time.Hour))
 		if p := storedHold(again.c.state.owners[o.owner].Hand); p != nil {
 			t.Errorf("a preference whose day ran out while the daemon was down loaded: %+v", p)
 		}
@@ -480,7 +480,7 @@ func TestAClampedHoldStaysClampedAcrossASecondRestart(t *testing.T) {
 			r := newPreferRigOn(t, o, "b", slowB)
 			if queued {
 				m := r.memory("eu")
-				m.Hand.at = queuedPick{move: r.ref("b"), hold: hold{At: r.clock}}
+				m.Hand.at = queuedPick{move: r.ref("b"), hold: hold{At: r.clock, For: pinFor}}
 				if err := r.c.store.commit(context.Background(), transaction{Owners: map[domain.Owner]policyMemory{o.owner: m}}); err != nil {
 					t.Fatal(err)
 				}
@@ -510,12 +510,12 @@ func TestAnEndedHoldStaysEndedAcrossASecondRestart(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRigOn(t, o, "b", slowB)
 		m := r.memory("eu")
-		m.Hand.at = queuedPick{move: r.ref("b"), hold: hold{At: r.clock}}
+		m.Hand.at = queuedPick{move: r.ref("b"), hold: hold{At: r.clock, For: pinFor}}
 		if err := r.c.store.commit(context.Background(), transaction{Owners: map[domain.Owner]policyMemory{o.owner: m}}); err != nil {
 			t.Fatal(err)
 		}
 		r.close()
-		first := newRigAt(t, r.dir, r.clock.Add(holdFor+time.Hour))
+		first := newRigAt(t, r.dir, r.clock.Add(pinFor+time.Hour))
 		first.close()
 		again := newRigAt(t, r.dir, r.clock.Add(time.Hour))
 		h := again.c.state.owners[o.owner].Hand
@@ -534,7 +534,7 @@ func TestAReportPastAPreferencesEndRanksItWithoutItsTie(t *testing.T) {
 		r := newPreferRigOn(t, o, "b", map[string]int{"a": 10, "b": 10, "c": 50})
 		r.prefers("b")
 		wantOrder(t, r.order(), "b", "a", "c")
-		r.clock = r.clock.Add(holdFor + time.Second)
+		r.clock = r.clock.Add(pinFor + time.Second)
 		if a, b := r.priceOf("a"), r.priceOf("b"); a != b {
 			t.Fatalf("a is priced %v and b %v, want a tie", a, b)
 		}
@@ -554,21 +554,27 @@ func TestAReportPastAPreferencesEndRanksItWithoutItsTie(t *testing.T) {
 	})
 }
 
-// A row written while a pick was a fading boost carries its size beside the day's start. It loads as the
-// hold that day began, and as nothing once the day is over.
-func TestARowFromTheFadingBoostLoadsAsItsHold(t *testing.T) {
+// A row stores its hold's length beside its start, and loads as that hold while it lasts. A row stored
+// before a hold had a length, a fading boost's with its size too, has none and returns the owner to auto.
+func TestAStoredHoldLoadsForItsLengthAndALengthlessOneAsNone(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		for _, c := range []struct {
-			name  string
-			began time.Duration
-			holds bool
-		}{{"within its day", -time.Hour, true}, {"past its day", -holdFor - time.Minute, false}} {
+			name   string
+			began  time.Duration
+			fields string
+			holds  time.Duration // Zero is no hold.
+		}{
+			{"within its length", -time.Hour, `,"for":14400000000000`, 4 * time.Hour},
+			{"past its length", -time.Hour - time.Minute, `,"for":3600000000000`, 0},
+			{"with no length", -time.Hour, ``, 0},
+			{"from the fading boost", -time.Hour, `,"size":12.5`, 0},
+		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := newPreferRigOn(t, o, "b", slowB)
 				began := r.clock.Add(c.began)
 				b := refToWire(r.ref("b"))
 				row := `{"selection":{"server":{"l":"b","d":"` + b.Digest + `"}},"lastServed":{"l":"b","d":"` + b.Digest + `"},"leaveBy":"0001-01-01T00:00:00Z",` +
-					`"preferred":{"server":"b","at":"` + began.Format(time.RFC3339Nano) + `","size":12.5}}`
+					`"preferred":{"server":"b","at":"` + began.Format(time.RFC3339Nano) + `"` + c.fields + `}}`
 				if _, err := r.c.store.writer.ExecContext(context.Background(), `UPDATE owners SET memory = ? WHERE id = ?`, row, o.owner.String()); err != nil {
 					t.Fatal(err)
 				}
@@ -576,10 +582,10 @@ func TestARowFromTheFadingBoostLoadsAsItsHold(t *testing.T) {
 				again := newRigAt(t, r.dir, r.clock)
 				p := storedHold(again.c.state.owners[o.owner].Hand)
 				switch {
-				case !c.holds && p != nil:
-					t.Errorf("a boost whose day is over loads as %+v", p)
-				case c.holds && (p == nil || p.Server != "b" || !p.At.Equal(began) || !p.endsAt().Equal(began.Add(24*time.Hour))):
-					t.Errorf("the boost loads as %+v, want b held from %s", p, began)
+				case c.holds == 0 && p != nil:
+					t.Errorf("the row loads as %+v, want no hold", p)
+				case c.holds != 0 && (p == nil || p.Server != "b" || !p.At.Equal(began) || !p.endsAt().Equal(began.Add(c.holds))):
+					t.Errorf("the row loads as %+v, want b held for %s from %s", p, c.holds, began)
 				}
 			})
 		}

@@ -16,7 +16,7 @@ const (
 	checkAgain       = time.Minute      // A check whose answer moved nothing, such as one the WAN left unknown, asks again after this.
 	compareEvery     = 30 * time.Minute // A serving group of two members or more compares its server this often.
 	compareRivals    = 2                // A comparison measures the current server and the next this many by score.
-	compareWins      = 3                // Wins in a row that move a group. A move starts every streak over, and a preference's fading boost stands in for a hold.
+	compareWins      = 3                // Wins in a row that move a group. A move starts every streak over, and no rival wins against a pin while its hold lasts.
 	climbEvery       = time.Minute      // And this often while a ready server outpaces the current one.
 	climbWins        = 2                // Wins in a row that move a group to a server that outpaces its own.
 	exploreFrom      = 8                // A pool this large measures one more in each comparison, the longest unmeasured.

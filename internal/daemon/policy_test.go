@@ -449,7 +449,7 @@ func TestJudgeRound(t *testing.T) {
 func TestAHeldServerStillFailsOver(t *testing.T) {
 	tm := defaultTimings()
 	everyone := poolOf(lin("a"), lin("b"))
-	held := policyMemory{Selection: serving("a"), Hand: handPick{at: heldPick{server: "a", hold: hold{At: t0.Add(-time.Hour)}}}}
+	held := policyMemory{Selection: serving("a"), Hand: handPick{at: heldPick{server: "a", hold: hold{At: t0.Add(-time.Hour), For: pinFor}}}}
 	slow := newScene(domain.WANUp).healthy("b", 20)
 	for i := 4; i > 0; i-- {
 		slow.probe("a", time.Duration(i+1)*10*time.Second, domain.Succeeded, 300)

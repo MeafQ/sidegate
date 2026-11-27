@@ -810,7 +810,7 @@ func TestAPreferenceShowsThroughARule(t *testing.T) {
 	r.settle()
 	r.runtimeReport("tv")
 	r.c.evidence.epoch = "e1"
-	a := r.send("POST", "api/built-ins/all/preferred/e1", "press", r.test(domain.Succeeded, 25))
+	a := r.sendBody("POST", "api/built-ins/all/preferred/e1", "press", pinBody(pinFor), r.test(domain.Succeeded, 25))
 	if a.status != 200 {
 		t.Fatalf("the press answered %d %s", a.status, a.body)
 	}
@@ -820,7 +820,7 @@ func TestAPreferenceShowsThroughARule(t *testing.T) {
 		return r.app.Snapshot().BuiltIns[0].Preferred
 	}
 	m := r.c.state.owners[domain.AllOwner()]
-	m.Hand = handPick{at: heldPick{server: "e1", hold: hold{At: r.clock}}}
+	m.Hand = handPick{at: heldPick{server: "e1", hold: hold{At: r.clock, For: pinFor}}}
 	r.c.state.owners[domain.AllOwner()] = m
 	if p := preferred(); p != nil {
 		t.Errorf("before the rule shows it the view prefers %+v", p)

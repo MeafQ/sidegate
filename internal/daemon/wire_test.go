@@ -671,19 +671,24 @@ func TestAnOwnersPickLoadsInEachShapeAReleaseWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	held := `{"server":"a","at":"2026-11-04T12:00:00Z"}`
-	// A release that faded a boost wrote its size beside the hold's start, which began the same day.
+	held := `{"server":"a","at":"2026-11-04T12:00:00Z","for":86400000000000}`
+	// A release before holds had a length wrote none, and one that faded a boost its size too. Both load as
+	// a hold of no length, which holds nothing, and store as one.
+	lengthless := `{"server":"a","at":"2026-11-04T12:00:00Z"}`
 	boosted := `{"server":"a","at":"2026-11-04T12:00:00Z","size":12.5}`
+	none := `{"server":"a","at":"2026-11-04T12:00:00Z","for":0}`
 	for _, c := range []struct {
 		name, fields, state string
 		hold                *preference
 		stores              string // How "preferred" is stored again, when not as it was read.
 	}{
-		{"a held hold", `"preferred":` + held, "held", &preference{Server: "a", hold: hold{At: t0}}, ""},
-		{"a move with its hold", `"preferred":` + held + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, ""},
+		{"a held hold", `"preferred":` + held, "held", &preference{Server: "a", hold: hold{At: t0, For: pinFor}}, ""},
+		{"a move with its hold", `"preferred":` + held + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0, For: pinFor}}, ""},
 		{"a move with no hold", `"pick":` + string(a), "queued", nil, ""},
-		{"a held boost", `"preferred":` + boosted, "held", &preference{Server: "a", hold: hold{At: t0}}, held},
-		{"a move with its boost", `"preferred":` + boosted + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, held},
+		{"a held hold with no length", `"preferred":` + lengthless, "held", &preference{Server: "a", hold: hold{At: t0}}, none},
+		{"a move with a hold of no length", `"preferred":` + lengthless + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, none},
+		{"a held boost", `"preferred":` + boosted, "held", &preference{Server: "a", hold: hold{At: t0}}, none},
+		{"a move with its boost", `"preferred":` + boosted + `,"pick":` + string(a), "queued", &preference{Server: "a", hold: hold{At: t0}}, none},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			row := `{"selection":{"server":` + string(a) + `},"lastServed":` + string(a) + `,"leaveBy":"0001-01-01T00:00:00Z",` + c.fields + `}`
@@ -697,7 +702,7 @@ func TestAnOwnersPickLoadsInEachShapeAReleaseWrote(t *testing.T) {
 			if move, queued := m.Hand.queued(); queued && move != ref("a") {
 				t.Errorf("loads the move %+v, want a", move)
 			}
-			if got := storedHold(m.Hand); (got == nil) != (c.hold == nil) || got != nil && (got.Server != c.hold.Server || !got.At.Equal(c.hold.At)) {
+			if got := storedHold(m.Hand); (got == nil) != (c.hold == nil) || got != nil && (got.Server != c.hold.Server || !got.same(c.hold.hold)) {
 				t.Errorf("loads the hold %+v, want %+v", got, c.hold)
 			}
 			body, err := encodeMemory(m)

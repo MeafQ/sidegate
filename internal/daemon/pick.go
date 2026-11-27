@@ -6,18 +6,19 @@ import (
 	"sidegate/internal/domain"
 )
 
-// holdFor is how long a pick holds its server against routine improvement.
-const holdFor = 24 * time.Hour
-
-// hold is a pick's day on its server, begun At. While it lasts no comparison moves the owner off the
-// server; a failure still does at once. The zero hold is none.
+// hold is a pick's time on its server: For, one of Holds, begun At. While it lasts no comparison moves
+// the owner off the server; a failure still does at once. The zero hold is none, and so is one of no
+// length, which a row stored before a pick had one loads as.
 type hold struct {
-	At time.Time
+	At  time.Time
+	For time.Duration
 }
 
-func (h hold) endsAt() time.Time { return h.At.Add(holdFor) }
+func (h hold) endsAt() time.Time { return h.At.Add(h.For) }
 
 func (h hold) holds(now time.Time) bool { return !h.At.IsZero() && now.Before(h.endsAt()) }
+
+func (h hold) same(o hold) bool { return h.At.Equal(o.At) && h.For == o.For }
 
 // preference is a hold that lasts on one server, as a reader gets it.
 type preference struct {
@@ -35,7 +36,7 @@ type queuedPick struct {
 	hold hold
 }
 
-// heldPick is a pick the owner is on: the hold its server keeps while the owner serves it, until its day
+// heldPick is a pick the owner is on: the hold its server keeps while the owner serves it, until it
 // ends.
 type heldPick struct {
 	server domain.LineageID
@@ -56,10 +57,11 @@ type handPick struct {
 
 type pickEvent interface{ pickEvent() }
 
-// pressed is a press whose Test began at began landing on move.
+// pressed is a press whose Test began at began landing on move, to hold it For.
 type pressed struct {
 	move  domain.ServerRef
 	began time.Time
+	For   time.Duration
 }
 
 // cleared is a Clear of the hold the page showed on server, ending at endsAt.
@@ -83,18 +85,14 @@ func (settledOn) pickEvent() {}
 func (choseAnew) pickEvent() {}
 func (restarted) pickEvent() {}
 
-// step is what ev leaves of the pick at now. Every press holds its server for a day: one on the server
-// whose hold lasts keeps its deadline, and one on another, or past the day, starts its own. A Clear that
-// names the hold that lasts ends it and is the last word; one that names anything else changes nothing.
-// An evaluate keeps a hold only on the server it leaves the owner on, and only while its day lasts.
+// step is what ev leaves of the pick at now. Every press holds its server for its length from now, the
+// server already held too, whose old deadline it replaces, shorter or longer. A Clear that names the
+// hold that lasts ends it and is the last word; one that names anything else changes nothing. An
+// evaluate keeps a hold only on the server it leaves the owner on, and only while it lasts.
 func (h handPick) step(now time.Time, ev pickEvent) handPick {
 	switch ev := ev.(type) {
 	case pressed:
-		d := hold{At: now}
-		if p := h.holding(now); p != nil && p.Server == ev.move.Lineage {
-			d = p.hold
-		}
-		return handPick{at: queuedPick{move: ev.move, hold: d}, said: ev.began}
+		return handPick{at: queuedPick{move: ev.move, hold: hold{At: now, For: ev.For}}, said: ev.began}
 	case cleared:
 		if p := h.holding(now); p == nil || p.Server != ev.server || !p.endsAt().Equal(ev.endsAt) {
 			return h
@@ -138,7 +136,7 @@ func (h handPick) step(now time.Time, ev pickEvent) handPick {
 }
 
 // loaded is the hold as a restart at now finds it: one begun in the future begins now, so it never lasts
-// past a day from now, and one whose day ran out while the daemon was down is none.
+// past its length from now, and one that ran out while the daemon was down is none.
 func (h hold) loaded(now time.Time) hold {
 	if h.At.After(now) {
 		h.At = now
@@ -158,8 +156,8 @@ func (h handPick) queued() (domain.ServerRef, bool) {
 	return q.move, ok
 }
 
-// holding is the hold while it lasts at now, queued or held, and nil once its day is over, whether or
-// not an evaluate has ended it yet.
+// holding is the hold while it lasts at now, queued or held, and nil once it is over, whether or not an
+// evaluate has ended it yet.
 func (h handPick) holding(now time.Time) *preference {
 	switch at := h.at.(type) {
 	case queuedPick:
@@ -185,10 +183,10 @@ func (h handPick) sameStored(o handPick) bool {
 	switch a := h.at.(type) {
 	case queuedPick:
 		b, ok := o.at.(queuedPick)
-		return ok && a.move == b.move && a.hold.At.Equal(b.hold.At)
+		return ok && a.move == b.move && a.hold.same(b.hold)
 	case heldPick:
 		b, ok := o.at.(heldPick)
-		return ok && a.server == b.server && a.hold.At.Equal(b.hold.At)
+		return ok && a.server == b.server && a.hold.same(b.hold)
 	}
 	return o.at == nil
 }

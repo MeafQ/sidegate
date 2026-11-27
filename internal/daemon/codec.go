@@ -594,11 +594,13 @@ type memoryWire struct {
 	Pick       *refWire                       `json:"pick,omitempty"`
 }
 
-// preferenceWire is a pick's hold: its server and when its day began. Rows written while a pick was a
-// fading boost carry a "size" beside these, which loads as nothing: their day began at the same at.
+// preferenceWire is a pick's hold: its server, when it began and how long it lasts. A row stored before
+// a hold had a length has no "for" and loads as a hold of none, which ends at once; one stored while a
+// pick was a fading boost also carries a "size", which loads as nothing.
 type preferenceWire struct {
 	Server domain.LineageID `json:"server"`
 	At     time.Time        `json:"at"`
+	For    time.Duration    `json:"for"`
 }
 
 type moveWire struct {
@@ -651,11 +653,11 @@ func handToWire(h handPick) (*preferenceWire, *refWire) {
 	case queuedPick:
 		var held *preferenceWire
 		if !at.hold.At.IsZero() {
-			held = &preferenceWire{at.move.Lineage, at.hold.At}
+			held = &preferenceWire{at.move.Lineage, at.hold.At, at.hold.For}
 		}
 		return held, new(refToWire(at.move))
 	case heldPick:
-		return &preferenceWire{at.server, at.hold.At}, nil
+		return &preferenceWire{at.server, at.hold.At, at.hold.For}, nil
 	}
 	return nil, nil
 }
@@ -667,7 +669,7 @@ func handFromWire(held *preferenceWire, move *refWire) (handPick, error) {
 		if held == nil {
 			return handPick{}, nil
 		}
-		return handPick{at: heldPick{server: held.Server, hold: hold{At: held.At}}}, nil
+		return handPick{at: heldPick{server: held.Server, hold: hold{At: held.At, For: held.For}}}, nil
 	}
 	ref, err := refFromWire(*move)
 	if err != nil {
@@ -675,7 +677,7 @@ func handFromWire(held *preferenceWire, move *refWire) (handPick, error) {
 	}
 	q := queuedPick{move: ref}
 	if held != nil && held.Server == ref.Lineage {
-		q.hold = hold{At: held.At}
+		q.hold = hold{At: held.At, For: held.For}
 	}
 	return handPick{at: q}, nil
 }

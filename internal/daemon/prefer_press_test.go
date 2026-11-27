@@ -55,21 +55,35 @@ func (a pressAnswer) refusal(t *testing.T) Reason {
 	return body.Reason
 }
 
+// pinFor is the length a test's press holds its server for unless it names another.
+const pinFor = 24 * time.Hour
+
+// pinBody is a press's body holding its server for d.
+func pinBody(d time.Duration) string {
+	return `{"seconds":` + strconv.FormatInt(int64(d/time.Second), 10) + `}`
+}
+
 // send writes through the page's handler, as nginx hands it a request. The rig plays the signal loop,
 // answering a Test with test, and hands the controller each write as its loop does.
 func (r *rig) send(method, path, key string, test func(domain.ServerRef) domain.Signal) pressAnswer {
 	r.t.Helper()
-	a, stopped := r.sendStopping(method, path, key, test)
+	return r.sendBody(method, path, key, "", test)
+}
+
+// sendBody is send with a JSON body.
+func (r *rig) sendBody(method, path, key, body string, test func(domain.ServerRef) domain.Signal) pressAnswer {
+	r.t.Helper()
+	a, stopped := r.sendStopping(method, path, key, body, test)
 	if stopped != nil {
 		r.t.Fatal(stopped)
 	}
 	return a
 }
 
-// sendStopping is send, and the error a turn of the write stopped the daemon with.
-func (r *rig) sendStopping(method, path, key string, test func(domain.ServerRef) domain.Signal) (pressAnswer, error) {
+// sendStopping is sendBody, and the error a turn of the write stopped the daemon with.
+func (r *rig) sendStopping(method, path, key, body string, test func(domain.ServerRef) domain.Signal) (pressAnswer, error) {
 	r.t.Helper()
-	rec, done := r.request(method, path, key)
+	rec, done := r.requestWith(method, path, key, nil, body)
 	var stopped error
 	for {
 		select {
@@ -143,16 +157,28 @@ func (o preferOwner) route() string {
 	return "api/sources/" + string(id)
 }
 
-// press presses server id on the owner, its Test answering with test.
+// press presses server id on the owner for pinFor, its Test answering with test.
 func (r *preferRig) press(id domain.LineageID, key string, test func(domain.ServerRef) domain.Signal) pressAnswer {
 	r.t.Helper()
-	return r.send(http.MethodPost, r.o.route()+"/preferred/"+string(id), key, test)
+	return r.pressBody(id, key, pinBody(pinFor), test)
 }
 
-// passes presses id, and its Test passes at ms.
+// pressBody presses server id on the owner with body.
+func (r *preferRig) pressBody(id domain.LineageID, key, body string, test func(domain.ServerRef) domain.Signal) pressAnswer {
+	r.t.Helper()
+	return r.sendBody(http.MethodPost, r.o.route()+"/preferred/"+string(id), key, body, test)
+}
+
+// passes presses id for pinFor, and its Test passes at ms.
 func (r *preferRig) passes(id domain.LineageID, ms int) pressAnswer {
 	r.t.Helper()
-	a := r.press(id, "press-"+string(id)+"-"+r.clock.Format(time.RFC3339Nano), r.test(domain.Succeeded, ms))
+	return r.passesFor(id, ms, pinFor)
+}
+
+// passesFor presses id for d, and its Test passes at ms.
+func (r *preferRig) passesFor(id domain.LineageID, ms int, d time.Duration) pressAnswer {
+	r.t.Helper()
+	a := r.pressBody(id, "press-"+string(id)+"-"+r.clock.Format(time.RFC3339Nano)+"-"+d.String(), pinBody(d), r.test(domain.Succeeded, ms))
 	if a.status != http.StatusOK || a.verdict(r.t) != "succeeded" {
 		r.t.Fatalf("a press on %s answered %d %s", id, a.status, a.body)
 	}
@@ -428,35 +454,160 @@ func TestAPressOnTheSelectedServerPrefersItAndMovesNothing(t *testing.T) {
 	})
 }
 
-// The press that used to leave no gap, and so no hold and no chip to clear, holds its server like any.
+// The press that used to leave no gap, and so no hold and no chip to clear, holds its server like any,
+// for the length it names.
 func TestAPressOnTheSelectedBestServerHoldsItAndMovesNothing(t *testing.T) {
-	eachOwner(t, func(t *testing.T, o preferOwner) {
-		r := newPreferRig(t, o)
-		before := len(r.switches())
-		r.passes("a", 10)
-		if got := r.server("eu"); got != "a" || len(r.switches()) != before {
-			t.Fatalf("a press on the best server in use moved eu to %s", got)
-		}
-		wantPreferred(t, r.rig, "a")
-		want := `{"server":"a","endsAt":"` + r.clock.Add(holdFor).Format(time.RFC3339Nano) + `"}`
-		if got := r.preferredInView(); got != want {
-			t.Errorf("the view prefers %s, want %s", got, want)
-		}
-	})
+	for _, length := range Holds {
+		t.Run(length.String(), func(t *testing.T) {
+			eachOwner(t, func(t *testing.T, o preferOwner) {
+				r := newPreferRig(t, o)
+				before := len(r.switches())
+				r.passesFor("a", 10, length)
+				if got := r.server("eu"); got != "a" || len(r.switches()) != before {
+					t.Fatalf("a press on the best server in use moved eu to %s", got)
+				}
+				if p := r.preferred(); p == nil || p.Server != "a" || !p.At.Equal(r.clock) || p.For != length {
+					t.Errorf("prefers %+v, want a for %s from now", p, length)
+				}
+				want := `{"server":"a","endsAt":"` + r.clock.Add(length).Format(time.RFC3339Nano) + `"}`
+				if got := r.preferredInView(); got != want {
+					t.Errorf("the view prefers %s, want %s", got, want)
+				}
+			})
+		})
+	}
 }
 
-func TestASecondPressOnThePreferredServerKeepsItsDeadline(t *testing.T) {
+func TestAPinHoldsForItsLengthAndEndsExactlyThen(t *testing.T) {
+	for _, length := range Holds {
+		t.Run(length.String(), func(t *testing.T) {
+			eachOwner(t, func(t *testing.T, o preferOwner) {
+				r := newPreferRig(t, o)
+				r.passesFor("c", 30, length)
+				r.reportApplied("eu")
+				ends := r.clock.Add(length)
+				if p := r.preferred(); p == nil || p.Server != "c" || !p.endsAt().Equal(ends) {
+					t.Fatalf("prefers %+v, want c until %s", p, ends)
+				}
+				want := `{"server":"c","endsAt":"` + ends.Format(time.RFC3339Nano) + `"}`
+				if got := r.preferredInView(); got != want {
+					t.Errorf("the view prefers %s, want %s", got, want)
+				}
+				r.clock = ends.Add(-time.Second)
+				r.frame(domain.WANUp)
+				if !r.memory("eu").Hand.holds("c", r.clock) || r.server("eu") != "c" {
+					t.Fatalf("a second before its end the pin let go, serving %s", r.server("eu"))
+				}
+				r.clock = ends
+				r.frame(domain.WANUp)
+				if p := r.preferred(); p != nil {
+					t.Errorf("at its end the pin is still stored: %+v", p)
+				}
+				if got := r.preferredInView(); got != "null" {
+					t.Errorf("at its end the view prefers %s, want null", got)
+				}
+			})
+		})
+	}
+}
+
+// A press on the server already pinned restarts its hold from now for the length it names, shorter or
+// longer, and a Clear of the hold it replaced is no word.
+func TestARepinOnThePinnedServerRestartsItsHoldFromNow(t *testing.T) {
+	for _, c := range []struct{ first, again time.Duration }{{24 * time.Hour, time.Hour}, {time.Hour, 24 * time.Hour}, {4 * time.Hour, 4 * time.Hour}} {
+		t.Run(c.first.String()+" then "+c.again.String(), func(t *testing.T) {
+			eachOwner(t, func(t *testing.T, o preferOwner) {
+				r := newPreferRig(t, o)
+				r.passesFor("c", 30, c.first)
+				was := *r.preferred()
+				r.reportApplied("eu")
+				r.clock = r.clock.Add(30 * time.Minute)
+				before := len(r.switches())
+				r.passesFor("c", 30, c.again)
+				r.reportApplied("eu")
+				now := *r.preferred()
+				if now.Server != "c" || !now.At.Equal(r.clock) || now.For != c.again || !now.endsAt().Equal(r.clock.Add(c.again)) {
+					t.Fatalf("a repin prefers %+v, want c for %s from now", now, c.again)
+				}
+				if got := r.server("eu"); got != "c" || len(r.switches()) != before {
+					t.Errorf("a repin moved eu to %s", got)
+				}
+				if a := r.clear("c", was.endsAt(), "old-deadline"); a.status != http.StatusOK {
+					t.Fatalf("a Clear of the replaced hold answered %d %s", a.status, a.body)
+				}
+				if p := r.preferred(); p == nil || !p.same(now.hold) || p.Server != "c" {
+					t.Errorf("a Clear of the replaced hold left %+v, want %+v", p, now)
+				}
+				want := `{"server":"c","endsAt":"` + now.endsAt().Format(time.RFC3339Nano) + `"}`
+				if got := r.preferredInView(); got != want {
+					t.Errorf("the view prefers %s, want %s", got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestAPressWhoseBodyIsOutOfShapeIsRefusedBeforeItsTest(t *testing.T) {
+	r := newPreferRig(t, preferOwners[0])
+	noTest := func(domain.ServerRef) domain.Signal {
+		t.Error("a press out of shape ran its Test")
+		return domain.Signal{}
+	}
+	for _, c := range []struct {
+		name, body string
+		status     int
+	}{
+		{"no body", ``, http.StatusBadRequest},
+		{"null", `null`, http.StatusBadRequest},
+		{"an empty object", `{}`, http.StatusBadRequest},
+		{"seconds null", `{"seconds":null}`, http.StatusBadRequest},
+		{"another key beside it", `{"seconds":3600,"server":"c"}`, http.StatusBadRequest},
+		{"the key spelled otherwise", `{"Seconds":3600}`, http.StatusBadRequest},
+		{"a fraction", `{"seconds":3600.0}`, http.StatusBadRequest},
+		{"an exponent", `{"seconds":3.6e3}`, http.StatusBadRequest},
+		{"a string", `{"seconds":"3600"}`, http.StatusBadRequest},
+		{"always", `"always"`, http.StatusBadRequest},
+		{"a second value after it", `{"seconds":3600}{}`, http.StatusBadRequest},
+		{"no length", `{"seconds":0}`, http.StatusUnprocessableEntity},
+		{"a length that isn't a pin's", `{"seconds":7200}`, http.StatusUnprocessableEntity},
+		{"a negative length", `{"seconds":-3600}`, http.StatusUnprocessableEntity},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := r.pressBody("c", "shape-"+c.name, c.body, noTest)
+			if a.status != c.status || a.refusal(t) != RefusedMalformed {
+				t.Errorf("answered %d %s, want %d malformed", a.status, a.body, c.status)
+			}
+		})
+	}
+	rec, done := r.requestWith(http.MethodPost, r.o.route()+"/preferred/c", "not-json", map[string]string{"Content-Type": "text/plain"}, pinBody(time.Hour))
+	<-done
+	if a := rec.answer(); a.status != http.StatusUnsupportedMediaType {
+		t.Errorf("a press sent as text answered %d %s, want 415", a.status, a.body)
+	}
+	wantPreferred(t, r.rig, "")
+	if got := r.server("eu"); got != "a" {
+		t.Errorf("a press out of shape moved eu to %s", got)
+	}
+}
+
+func TestAPressUnderAKeyThatPinnedForAnotherLengthIsRefused(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
-		r.passes("c", 30)
-		was := *r.preferred()
-		r.reportApplied("eu")
-		r.clock = r.clock.Add(time.Hour)
-		r.passes("c", 30)
-		if p := r.preferred(); p == nil || *p != was {
-			t.Errorf("a second press on c prefers %+v, want %+v", p, was)
+		if a := r.pressBody("c", "one-key", pinBody(time.Hour), r.test(domain.Succeeded, 30)); a.status != http.StatusOK {
+			t.Fatalf("the press answered %d %s", a.status, a.body)
+		}
+		a := r.pressBody("c", "one-key", pinBody(4*time.Hour), r.test(domain.Succeeded, 30))
+		if a.status != http.StatusUnprocessableEntity || a.refusal(t) != RefusedKeyReused {
+			t.Errorf("a press for another length under the key answered %d %s, want keyReused", a.status, a.body)
+		}
+		if p := r.preferred(); p == nil || p.For != time.Hour {
+			t.Errorf("prefers %+v, want c for an hour", p)
 		}
 	})
+	sig := domain.Signal{Server: ref("c"), Stamp: domain.Stamp{At: t0}}
+	if (PreferServer{Owner: domain.AllOwner(), Signal: sig, For: time.Hour}).digest() == (PreferServer{Owner: domain.AllOwner(), Signal: sig, For: 4 * time.Hour}).digest() {
+		t.Error("presses for two lengths share a digest")
+	}
 }
 
 func TestAPressJustPastTheDeadlineStartsANewPreference(t *testing.T) {
@@ -794,7 +945,7 @@ func TestAPickCommittedBeforeACrashMovesAfterTheRestart(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := closedRig(t, o)
 		sig := r.test(domain.Succeeded, 30)(r.ref("c"))
-		if _, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "crash", Fingerprint: []byte("crash"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig}}}); err != nil {
+		if _, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "crash", Fingerprint: []byte("crash"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig, For: pinFor}}}); err != nil {
 			t.Fatal(err)
 		}
 		r.close()
@@ -1032,7 +1183,7 @@ func TestAClearAnExpiryAndAConsumedPickAreWritten(t *testing.T) {
 		expired := newPreferRig(t, o)
 		expired.passes("c", 30)
 		expired.reportApplied("eu")
-		expired.clock = expired.clock.Add(holdFor)
+		expired.clock = expired.clock.Add(pinFor)
 		expired.frame(domain.WANUp)
 		if p := storedHold(stored(expired).Hand); p != nil {
 			t.Errorf("an expiry wasn't written: a restart prefers %+v", p)
@@ -1111,7 +1262,7 @@ func TestAPressIsAnsweredAtTheRevisionWhereItsMoveIsStaged(t *testing.T) {
 		r.settle()
 		r.reportApplied("home")
 		sig := r.test(domain.Succeeded, 30)(r.ref("c"))
-		receipt, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "staged", Fingerprint: []byte("staged"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig}}})
+		receipt, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "staged", Fingerprint: []byte("staged"), Decision: runs{PreferServer{Owner: o.owner, Signal: sig, For: pinFor}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1143,7 +1294,7 @@ func TestAPressWhoseMoveFailedToStageIsAnsweredOnceTheMoveIs(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		r := newPreferRig(t, o)
 		mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_switch BEFORE INSERT ON switch_events BEGIN SELECT RAISE(ABORT,'switch fails'); END`)
-		a, stopped := r.sendStopping(http.MethodPost, o.route()+"/preferred/c", "staging-fails", r.test(domain.Succeeded, 30))
+		a, stopped := r.sendStopping(http.MethodPost, o.route()+"/preferred/c", "staging-fails", pinBody(pinFor), r.test(domain.Succeeded, 30))
 		if stopped == nil {
 			t.Fatal("the daemon went on after the move failed to stage")
 		}
@@ -1176,7 +1327,7 @@ func TestACommandIsAnsweredOnceItsViewIsPublished(t *testing.T) {
 	eachOwner(t, func(t *testing.T, o preferOwner) {
 		held := newPreferRig(t, o)
 		held.c.goals = make(chan gateway.Plan)
-		rec, done := held.request(http.MethodPost, o.route()+"/preferred/c", "plan-held")
+		rec, done := held.requestWith(http.MethodPost, o.route()+"/preferred/c", "plan-held", nil, pinBody(pinFor))
 		turn := make(chan error, 1)
 		go func() {
 			test := held.test(domain.Succeeded, 30)
@@ -1206,7 +1357,7 @@ func TestACommandIsAnsweredOnceItsViewIsPublished(t *testing.T) {
 
 		r := newPreferRig(t, o)
 		mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_plan BEFORE UPDATE ON meta WHEN NEW.key='runtime_generation' BEGIN SELECT RAISE(ABORT,'plan write fails'); END`)
-		a, stopped := r.sendStopping(http.MethodPost, o.route()+"/preferred/c", "plan-fails", r.test(domain.Succeeded, 30))
+		a, stopped := r.sendStopping(http.MethodPost, o.route()+"/preferred/c", "plan-fails", pinBody(pinFor), r.test(domain.Succeeded, 30))
 		if stopped == nil {
 			t.Fatal("the daemon went on after the plan failed to write")
 		}
@@ -1301,7 +1452,7 @@ func TestTheViewShowsThePreferenceUntilItsDeadlineAndNullAfter(t *testing.T) {
 		}
 		r.passes("c", 30)
 		r.reportApplied("eu")
-		ends := r.clock.Add(holdFor)
+		ends := r.clock.Add(pinFor)
 		want := `{"server":"c","endsAt":"` + ends.Format(time.RFC3339Nano) + `"}`
 		if got := r.preferredInView(); got != want {
 			t.Errorf("the view prefers %s, want %s", got, want)

@@ -113,7 +113,7 @@ func TestWhatOutpaces(t *testing.T) {
 		if !e.climbs(ref("a")) || e.climbs(ref("b")) {
 			t.Errorf("%d ms over %d: climbs off a %v, off b %v", c.theirs, c.mine, e.climbs(ref("a")), e.climbs(ref("b")))
 		}
-		e.memory.Hand = handPick{at: heldPick{server: "a", hold: hold{At: t0}}}
+		e.memory.Hand = handPick{at: heldPick{server: "a", hold: hold{At: t0, For: pinFor}}}
 		if e.climbs(ref("a")) {
 			t.Error("climbs off a server the owner picked by hand")
 		}
@@ -134,7 +134,7 @@ func TestAPickByHandIsNotClimbedOff(t *testing.T) {
 	t.Parallel()
 	l := outpaced(t, 350, 35)
 	m := l.r.memory("eu")
-	m.Hand = handPick{at: heldPick{server: "a", hold: hold{At: l.now()}}}
+	m.Hand = handPick{at: heldPick{server: "a", hold: hold{At: l.now(), For: pinFor}}}
 	l.r.setMemory("eu", m)
 	l.run(25 * time.Minute)
 	if got := l.comparisons(); got > 1 {

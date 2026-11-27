@@ -237,7 +237,7 @@ func TestAServerThePlanNeedsIsAlwaysMounted(t *testing.T) {
 	picked := outside(1)[0]
 	r.c.evidence.book.put(domain.LineageID(picked), introduced(r.clock, 20), true)
 	if _, err := r.c.accept(context.Background(), r.c.now(), PreferServer{Owner: domain.GroupOwner(sourceGroup("good")), Signal: domain.Signal{Stamp: domain.Stamp{Epoch: "e1", At: r.clock}, Server: r.ref(picked),
-		Kind: domain.ActiveProbe, Verdict: domain.Succeeded, Purpose: domain.ManualProbe, Target: "t1"}}); err != nil {
+		Kind: domain.ActiveProbe, Verdict: domain.Succeeded, Purpose: domain.ManualProbe, Target: "t1"}, For: pinFor}); err != nil {
 		t.Fatal(err)
 	}
 	r.settle()

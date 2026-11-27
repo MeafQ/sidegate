@@ -100,7 +100,7 @@ func (r *rig) priceOf(id domain.LineageID) float64 {
 // prefers holds id from now, as a press would leave it.
 func (r *preferRig) prefers(id domain.LineageID) {
 	m := r.memory("eu")
-	m.Hand.at = heldPick{server: id, hold: hold{At: r.clock}}
+	m.Hand.at = heldPick{server: id, hold: hold{At: r.clock, For: pinFor}}
 	r.setMemory("eu", m)
 }
 
@@ -117,7 +117,7 @@ func TestTheHeldServerRanksFirstWhateverItsPrice(t *testing.T) {
 		wantOrder(t, r.order(), "a", "b", "c")
 		r.prefers("c")
 		wantOrder(t, r.order(), "c", "a", "b")
-		r.clock = r.clock.Add(holdFor - time.Second)
+		r.clock = r.clock.Add(pinFor - time.Second)
 		wantOrder(t, r.order(), "c", "a", "b")
 		r.clock = r.clock.Add(time.Second)
 		wantOrder(t, r.order(), "a", "b", "c")
