@@ -37,10 +37,11 @@ function MsTick({ x, y, payload, unit = false }: { x?: number; y?: number; paylo
   return <text x={x} y={y} dy="0.355em" textAnchor="end" className="fill-muted-foreground">{words}</text>
 }
 
-/** A value in a room as wide as the widest it can hold, `fit`, so nothing beside it moves as it changes. */
-function Fitted({ fit, children }: { fit: string; children?: ReactNode }) {
+/** A value in a room as wide as the widest it can hold, `fit`, so nothing beside it moves as it changes; `end` stands it at the
+ * room's right edge. */
+function Fitted({ fit, end = false, children }: { fit: string; end?: boolean; children?: ReactNode }) {
   return (
-    <span data-slot="chart-value" className="inline-grid *:col-start-1 *:row-start-1">
+    <span data-slot="chart-value" className={cn("inline-grid *:col-start-1 *:row-start-1", end && "justify-items-end")}>
       <span aria-hidden data-slot="chart-fit" className="invisible">{fit}</span>
       <span>{children}</span>
     </span>
@@ -50,22 +51,26 @@ function Fitted({ fit, children }: { fit: string; children?: ReactNode }) {
 /** One count a chart's legend line keys: the mark it counts where one is drawn, its name, and its value in a room as wide as `fit`. */
 export type ChartKey = { name: string; mark?: ReactNode; value: ReactNode; fit: string }
 
-/** A chart's readout, over its plot: the muted window it reads, "7d" or the place's six hours, over its legend line. Each key is its
- * mark, its muted name and its value 4px after it. The line is one line in every state, and nothing in it appears, vanishes or
- * moves. `held` keeps its room with nothing in it seen. */
+/** A chart's readout, over its plot: one line of the muted window it reads, "7d" or the place's six hours, at the left, and its
+ * keys 8px apart at the right, then `children`, a line of the same edges, under it. A source's week card is 288px, which the
+ * longest window, "Wed 16:00–22:00", and its two keys just fill; in a narrower one the keys stand under the window. Each key is
+ * its mark where it draws one, its muted name and its value 4px after it. Every mark follows the week, not the place, and every value has its room, so nothing in a line
+ * appears, vanishes or moves. `held` keeps the keys' room with nothing in it seen. */
 export function Readout({ window, keys, held = false, children }: { window: string; keys: readonly ChartKey[]; held?: boolean; children?: ReactNode }) {
   return (
-    <div data-slot="chart-readout" aria-live="polite" className="flex flex-col gap-0.5 tabular-nums">
-      <span data-slot="chart-window" className="text-muted-foreground">{window}</span>
-      <div data-slot="chart-legend" className={cn("flex items-center gap-x-3 whitespace-nowrap", held && "invisible")}>
-        {keys.map(({ name, mark, value, fit }) => (
-          <span key={name} data-slot="chart-key" className="inline-flex items-center gap-1.5">
-            <MarkSlot>{mark}</MarkSlot>
-            <span className="inline-flex items-center gap-1"><span data-slot="chart-name" className="text-muted-foreground">{name}</span><Fitted fit={fit}>{value}</Fitted></span>
-          </span>
-        ))}
-        {children}
+    <div data-slot="chart-readout" aria-live="polite" className="@container/readout flex flex-col gap-1 tabular-nums">
+      <div className="flex items-center justify-between gap-2 leading-tight @max-[17.5rem]/readout:flex-col @max-[17.5rem]/readout:items-start">
+        <span data-slot="chart-window" className="text-muted-foreground whitespace-nowrap">{window}</span>
+        <div data-slot="chart-legend" className={cn("ml-auto flex items-center gap-x-2 whitespace-nowrap @max-[17.5rem]/readout:ml-0", held && "invisible")}>
+          {keys.map(({ name, mark, value, fit }) => (
+            <span key={name} data-slot="chart-key" className="inline-flex items-center gap-1.5">
+              {mark && <MarkSlot>{mark}</MarkSlot>}
+              <span className="inline-flex items-center gap-1"><span data-slot="chart-name" className="text-muted-foreground">{name}</span><Fitted fit={fit}>{value}</Fitted></span>
+            </span>
+          ))}
+        </div>
       </div>
+      {children}
     </div>
   )
 }
@@ -74,17 +79,18 @@ export function Readout({ window, keys, held = false, children }: { window: stri
 const LineKey = ({ series }: { series: "pingMs" | "pingP95Ms" }) =>
   <span className="inline-flex items-center gap-1"><MarkSlot><LineMark series={series} /></MarkSlot><span data-slot="chart-name" className="text-muted-foreground">{PING[series].label}</span></span>
 
-/** The server chart's ping keys as one group, in the details' own form, "Ping p50 / p95 38 / 52 ms": the muted "Ping", the p50 and
- * p95 keys 8px apart, each mark 4px before its own name and so nearer it than the name before, then their one value 8px after
- * p95, so it reads as the pair. Its room, "0000 / 0000 ms", ends the line, so at rest it is the card's own space after the keys.
- * A figure the place lacks is the muted dash, "76 / — ms". */
+/** The server chart's ping keys, the readout's second line: the muted "Ping" and the p50 and p95 keys 8px apart at the left, under
+ * the window, each mark 4px before its own name and so nearer it than the name before, and their one value at the right, under
+ * Failovers, in a room as wide as "0000 / 0000 ms" that it ends, so at rest it is the line's own space. A figure the place lacks is
+ * the muted dash, "76 / — ms". */
 function PingKeys({ point, held }: { point: ServerPoint | null; held: boolean }) {
   const pair = point ? placePair(point.pingMs, point.pingP95Ms) : ""
   return (
-    <span data-slot="chart-key" data-key="ping" className={cn("inline-flex items-center gap-2", held && "invisible")}>
-      <span data-slot="chart-name" className="text-muted-foreground">Ping</span>
-      <span className="inline-flex items-center gap-2"><LineKey series="pingMs" /><LineKey series="pingP95Ms" /></span>
-      <Fitted fit="0000 / 0000 ms">{pair.split("—").flatMap((part, i) => (i === 0 ? [part] : [<Quiet key={i}>—</Quiet>, part]))}</Fitted>
+    <span data-slot="chart-key" data-key="ping" className={cn("flex w-full items-center justify-between gap-2 leading-tight whitespace-nowrap", held && "invisible")}>
+      <span className="inline-flex items-center gap-2">
+        <span data-slot="chart-name" className="text-muted-foreground">Ping</span><LineKey series="pingMs" /><LineKey series="pingP95Ms" />
+      </span>
+      <Fitted fit="0000 / 0000 ms" end>{pair.split("—").flatMap((part, i) => (i === 0 ? [part] : [<Quiet key={i}>—</Quiet>, part]))}</Fitted>
     </span>
   )
 }

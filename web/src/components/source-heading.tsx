@@ -171,7 +171,7 @@ function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<
   )
 }
 
-/** The week's fact and its card: the readout, "7d" over Failovers and In use, each led by the mark it counts where one is drawn,
+/** The week's fact and its card: the readout, "7d" and then Failovers and In use at the right, each led by the mark it counts where one is drawn,
  * then the same line larger with its days' letters. The pointer, a tap or, while the card is open, the arrow keys on the strip
  * pick six hours that have come, and the readout reads them; closing the card returns it to the week. */
 function WeekCard({ week, children }: { week: Week; children: ReactNode }) {

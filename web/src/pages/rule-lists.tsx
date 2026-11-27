@@ -242,26 +242,31 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   const Chevron = shown ? ChevronDownIcon : ChevronRightIcon
   return (
     <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
-      className={cn("sm:h-11", sourceFailing(source) ? FAILING : "bg-muted/45 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/40 dark:has-aria-expanded:bg-muted/40")}>
+      className={cn("sm:h-11", sourceFailing(source) ? FAILING : "bg-muted/45 hover:bg-muted/65 has-aria-expanded:bg-muted/50 dark:bg-muted/40 dark:hover:bg-muted/60 dark:has-aria-expanded:bg-muted/45")}>
       <TableCell className="max-w-0 py-2">
-        <span className="flex min-w-0 flex-col items-start gap-0.5">
-          {/* The lead stands on the name's line, so the address under them has the cell's width. */}
-          <span className="flex w-full min-w-0 items-center gap-2">
-            <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
-              className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent">
-              <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
-              <span className="truncate font-semibold" title={source.name}>{source.name}</span>
-              {trouble !== null ? (
-                <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
-              ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
-            </button>
-            <span className={cn("-my-0.5 ml-auto shrink-0", WIDE)}>{lead}</span>
-          </span>
-          <Subtitle className="pl-7"><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
-          <span className={cn("pl-7 text-[11px] leading-tight", NARROW)}><Updated refresh={refresh} /></span>
-          <UsedByLine lists={lists} view={view} className="pl-7" />
+        {/* The fold is the chevron and both lines, the chevron centred on them, and the lead stands beside them, never over the
+          * address. What a phone adds under them stays outside the fold, so no link or button is inside it. */}
+        <span className="flex w-full min-w-0 items-center gap-3">
+          <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
+            className="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2">
+            <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
+            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+              <span className="flex max-w-full min-w-0 items-center gap-1.5">
+                <span className="truncate font-semibold" title={source.name}>{source.name}</span>
+                {trouble !== null ? (
+                  <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
+                ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
+              </span>
+              <Subtitle><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
+            </span>
+          </button>
+          <span className={cn("shrink-0", WIDE)}>{lead}</span>
+        </span>
+        <span className={cn("flex min-w-0 flex-col items-start gap-0.5 pl-8", NARROW)}>
+          <span className="pt-0.5 text-[11px] leading-tight"><Updated refresh={refresh} /></span>
+          <UsedByLine lists={lists} view={view} />
           {canSplit && (
-            <span className={cn("pt-1 pl-7", NARROW)}>
+            <span className="pt-1">
               <Button variant="outline" size="sm" className="font-normal" onClick={() => opener.split(source.id)}>
                 <SplitIcon aria-hidden />Create split route
               </Button>
@@ -278,10 +283,11 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   )
 }
 
-/** A list of a bundle or a profile, unfolded under its header on a faint tint, its name under its header's: its short name, which
- * opens it, New while a profile added it lately, and its trouble or, for a bundle's, its tags. Its actions are the list's alone, its
- * header refreshing the source. A profile's list goes only as its bucket does, so it has no Delete. */
-function ChildRow({ list, source, view, opener }: { list: RuleListView; source: RuleSourceView; view: View; opener: Opener }) {
+/** A list of a bundle or a profile, unfolded under its header on a faint tint, its name under its header's and a branch from under
+ * the header's chevron to it, the rail running on to the next list and stopping at the last: its short name, which opens it, New
+ * while a profile added it lately, and its trouble or, for a bundle's, its tags. Its actions are the list's alone, its header
+ * refreshing the source. A profile's list goes only as its bucket does, so it has no Delete. */
+function ChildRow({ list, source, last, view, opener }: { list: RuleListView; source: RuleSourceView; last: boolean; view: View; opener: Opener }) {
   const now = useNow()
   const trouble = listTrouble(list, null)
   const tags = tagsOf(list)
@@ -290,9 +296,13 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
   const remove = source.holds.kind === "profile" ? null : () => opener.deleteList(list.id)
   const name = shortName(list, source)
   return (
-    <TableRow data-control={actions.ruleList(list.id).control} data-entry="child" className="bg-muted/20 hover:bg-muted/40 sm:h-11">
-      {/* Its name stands under its header's, past the header's 24px chevron and its 4px gap. */}
-      <TableCell className="max-w-0 py-2 first:pl-10">
+    <TableRow data-control={actions.ruleList(list.id).control} data-entry="child"
+      className={cn("bg-muted/15 hover:bg-muted/35 dark:bg-muted/15 dark:hover:bg-muted/30 sm:h-11", !last && "border-border/50")}>
+      {/* Its name stands under its header's, past the header's 24px chevron and its 8px gap; its branch leaves from under the
+        * chevron's middle, 12px in and 11px across, its rail over the lines between the rows so it never breaks. */}
+      <TableCell className="relative max-w-0 py-2 first:pl-11">
+        <span aria-hidden className={cn("bg-border absolute left-[23px] w-px", last ? "-top-px bottom-1/2" : "-inset-y-px")} />
+        <span aria-hidden className="bg-border absolute top-1/2 left-[23px] h-px w-4" />
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="flex max-w-full min-w-0 items-center gap-1.5">
             <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2"
@@ -328,9 +338,9 @@ function ListTable({ line, children }: { line?: ReactNode; children?: ReactNode 
         <TableHeader>
           <TableRow>
             <TableHead className="w-auto">Name</TableHead>
-            <TableHead className="w-36 pr-4 pl-3 text-right @max-[36rem]/main:w-24">Entries</TableHead>
-            <TableHead className={cn("w-44", WIDE)}>Updated</TableHead>
-            <TableHead className={cn("w-44", WIDE)}>Used by</TableHead>
+            <TableHead className="w-38 pr-4 pl-3 text-right @max-[36rem]/main:w-24">Entries</TableHead>
+            <TableHead className={cn("w-32", WIDE)}>Updated</TableHead>
+            <TableHead className={cn("w-32", WIDE)}>Used by</TableHead>
             <TableHead className={cn("w-28", WIDE)}><span className="sr-only">Actions</span></TableHead>
             <TableHead className={cn("w-12", NARROW)}><span className="sr-only">Actions</span></TableHead>
           </TableRow>
@@ -418,7 +428,7 @@ function Lists({ view }: { view: View }) {
                 const unfold = searching || unfolded.has(entry.source.id)
                 return [
                   <GroupHeader key={`source:${entry.source.id}`} source={entry.source} lists={listsOf(entry.source, view.ruleLists)} view={view} shown={unfold} held={searching} opener={opener} />,
-                  ...(unfold ? entry.lists.map((l) => <ChildRow key={l.id} list={l} source={entry.source} view={view} opener={opener} />) : []),
+                  ...(unfold ? entry.lists.map((l, i) => <ChildRow key={l.id} list={l} source={entry.source} last={i === entry.lists.length - 1} view={view} opener={opener} />) : []),
                 ]
               })}
             </TableBody>
