@@ -455,7 +455,7 @@ describe("split routes", () => {
     }
   })
 
-  test("on a 360px phone a rule's server and its group's pinned server stand on the Exit's line, nothing scrolling sideways", async () => {
+  test("on a 360px phone a rule's server and its group's pinned server stand on the Exit's line, as tall as the Exit, nothing scrolling sideways", async () => {
     seedSplit([ruleView("r1", "us", { kind: "server", server: "l-fra" }), ruleView("r2", "ads", GROUP)])
     const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
     try {
@@ -466,6 +466,7 @@ describe("split routes", () => {
         const [e, segment] = await exit.evaluate((el) => [el.getBoundingClientRect().toJSON(), el.nextElementSibling?.getBoundingClientRect().toJSON() ?? null])
         assert.ok(segment, `rule ${n}: a segment beside its Exit`)
         assert.equal(Math.round(segment.top), Math.round(e.top), `rule ${n}: on the Exit's line`)
+        assert.equal(Math.round(segment.height), Math.round(e.height), `rule ${n}: as tall as the Exit`)
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
     } finally {

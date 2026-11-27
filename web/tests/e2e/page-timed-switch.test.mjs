@@ -80,7 +80,7 @@ describe("a timed switch", () => {
     }
   })
 
-  test("from the search a Tab reaches Always, each arrow at once chooses the next hold, and back in the search Enter switches for it", async () => {
+  test("from the search a Tab reaches Always, the arrows move the keys along the holds, Space chooses one, and back in the search Enter switches for it", async () => {
     seed()
     const { page, close } = await open("", { width: 1280 })
     try {
@@ -92,18 +92,13 @@ describe("a timed switch", () => {
       const focusedHold = () => holds(menu).evaluate((g) => (g.contains(document.activeElement) ? document.activeElement.textContent : null))
       await page.keyboard.press("Tab")
       assert.equal(await focusedHold(), "Always", "one Tab reaches Always")
-      /* Pressed back to back, with no wait between: each lands on the hold the last one reached. */
       await page.keyboard.press("ArrowRight")
+      await until(async () => (await focusedHold()) === "1h", "ArrowRight to 1h")
       await page.keyboard.press("ArrowRight")
-      assert.deepEqual([await focusedHold(), await checked()], ["4h", "4h"], "two arrows, two holds on")
-      assert.equal(await holds(menu).getByRole("radio", { name: "4h", exact: true }).getAttribute("tabindex"), "0")
-      await page.keyboard.press("ArrowLeft")
-      await page.keyboard.press("ArrowLeft")
-      await page.keyboard.press("ArrowLeft")
-      assert.deepEqual([await focusedHold(), await checked()], ["24h", "24h"], "from Always ArrowLeft goes round to 24h")
-      await page.keyboard.press("ArrowRight")
-      await page.keyboard.press("ArrowRight")
-      await page.keyboard.press("ArrowRight")
+      await until(async () => (await focusedHold()) === "4h", "ArrowRight to 4h")
+      assert.equal(await checked(), "Always", "an arrow chooses nothing")
+      await page.keyboard.press("Space")
+      await until(async () => (await checked()) === "4h", "Space chooses 4h")
       await page.keyboard.press("Shift+Tab")
       assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("cmdk-input")), true, "Shift+Tab is back in the search")
       await menu.getByText("Pick an exit · then back to Home", { exact: true }).waitFor()

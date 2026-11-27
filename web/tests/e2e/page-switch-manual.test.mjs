@@ -5,7 +5,7 @@ import { describe, test } from "node:test"
 import { server } from "./fake-daemon.mjs"
 import { servePage, auroraWithDown, board, daemon, dot, open, requests, tile, until } from "./page-harness.mjs"
 import {
-  anyPress, AURORA, band, busy, chosenHold, holdOf, line, menu, owners, painted, pinFor, pinIt, pressedFor, presses, row, says, setTo, switching,
+  anyPress, AURORA, band, busy, chosenHold, holdOf, inUse, line, menu, owners, painted, pinFor, pressedFor, presses, row, says, setTo, switching,
 } from "./switch-harness.mjs"
 
 servePage()
@@ -36,45 +36,42 @@ describe("a pin on a group's or a source's server", () => {
     await menu(page).waitFor({ state: "detached" })
   }
 
-  test("17. the pin is a 28px icon button, 40px on a phone", async () => {
+  test("17. the pin is a 28px icon button at every width", async () => {
     owners()
-    for (const [width, side] of [[1440, 28], [360, 40]]) {
+    for (const width of [1440, 360]) {
       const { page, close } = await open("", { width })
       try {
         await line(page, "EU").waitFor()
-        assert.deepEqual(await line(page, "EU").evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height] }), [side, side], `${width} px`)
+        assert.deepEqual(await line(page, "EU").evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height] }), [28, 28], `${width} px`)
       } finally {
         await close()
       }
     }
   })
 
-  test("17. at 360 px a pinned row's tag stands under its name, which no word of breaks, and Auto's band has the typical ping alone, its name whole", async () => {
+  test("17. at 360 px every row of the menu is one line of one height, the row in use and the pinned row marked in their lead, with no tag under the name", async () => {
     owners()
-    daemon.set({ catalogue: daemon.catalogue().map((s) => (s.id === "l-ams" ? { ...s, label: "Netherlands · proxy", name: null } : s)) })
     const { page, close } = await open("", { width: 360, touch: true })
+    /** Each row's height, and whether its name is on one line. */
+    const rows = () => menu(page).getByRole("option").evaluateAll((items) => items.map((el) => {
+      const name = el.querySelector("[data-slot=option-name]")
+      return { height: Math.round(el.getBoundingClientRect().height), oneLine: name.getClientRects().length === 1 && name.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(name).lineHeight) }
+    }))
     try {
       await line(page, "EU").tap()
-      await pinIt(page).waitFor()
-      const cut = band(page).locator(".truncate").first()
-      assert.equal(await cut.evaluate((el) => el.scrollWidth <= el.clientWidth), true, "the band's server name is whole")
-      assert.match(await band(page).innerText(), /^Auto\s*·\s*Netherlands · proxy\s*\d+ ms\s*Pin 24h$/, "the typical ping alone")
-      const hint = menu(page).locator("[data-slot=menu-footer]").getByText("Pick a server · pins for 24h", { exact: true })
-      assert.equal(await hint.evaluate((el) => { const [r, f] = [el.getBoundingClientRect(), el.closest("[data-slot=menu-footer]").getBoundingClientRect()]; return el.scrollWidth <= el.clientWidth && r.height < 2 * parseFloat(getComputedStyle(el).lineHeight) && r.right <= f.right + 0.5 && r.left >= f.left - 0.5 }), true, "the footer's hint is whole, on one line")
+      await inUse(page).waitFor()
+      assert.equal(await band(page).count(), 0, "no band on Auto")
+      assert.equal(await inUse(page).locator("[role=img] svg.lucide-check").count(), 1, "the row in use leads with the check")
+      let laid = await rows()
+      assert.ok(laid.every((r) => r.oneLine && r.height === laid[0].height), `every row one line, one height: ${JSON.stringify(laid)}`)
       await closeMenu(page)
       prefer("group", AURORA, "l-ams")
       await until(async () => (await pinned(page)).length === 2, "the pin held")
       await line(page, "EU").tap()
       await returnToAuto(page).waitFor()
-      const name = row(page, "Netherlands").locator("[data-slot=option-name]")
-      assert.equal(await name.evaluate((el) => {
-        const words = document.createRange()
-        words.setStart(el.firstChild, 0)
-        words.setEnd(el.firstChild, "Netherlands".length)
-        return words.getClientRects().length
-      }), 1, "Netherlands on one line")
-      const [tag, line1] = await Promise.all([row(page, "Netherlands").locator("[data-slot=pinned-tag]").boundingBox(), name.boundingBox()])
-      assert.ok(tag.y >= line1.y + line1.height - 1, "the tag under the name")
+      assert.equal(await row(page, "Amsterdam").locator("svg.lucide-pin.fill-current").count(), 1, "the pinned row leads with the filled pin")
+      laid = await rows()
+      assert.ok(laid.every((r) => r.oneLine && r.height === laid[0].height), `pinned, every row one line, one height: ${JSON.stringify(laid)}`)
     } finally {
       await close()
     }
@@ -100,39 +97,31 @@ describe("a pin on a group's or a source's server", () => {
       const [name, left, set, back, frame] = await Promise.all([cut, band(page).getByText("4h left", { exact: true }), setTo(page, "24h"), returnToAuto(page), menu(page).locator("[data-slot=popover-content]")].map(box))
       assert.ok(Math.abs(left.top - name.top) < 4, "4h left on the name's line")
       assert.ok(set.top >= name.bottom && back.top >= name.bottom, "Set to and Return to auto under it")
-      assert.ok(Math.abs(set.top - back.top) < 1 && back.left - set.right >= 8, `Set to and Return to auto side by side, ${back.left - set.right}px apart`)
+      assert.ok(Math.abs(set.top - back.top) < 1 && back.left - set.right >= 4, `Set to and Return to auto side by side, ${back.left - set.right}px apart`)
       assert.ok(frame.top >= 0 && frame.bottom <= 800, `the menu stands inside the screen, ${JSON.stringify(frame)}`)
     } finally {
       await close()
     }
   })
 
-  test("17. Pin for is a radio group: an arrow chooses the length it reaches, and the band's Pin says it", async () => {
+  test("17. Pin for is a stock toggle group: an arrow moves the keys along its lengths and chooses none, Space or Enter chooses the one the keys are on", async () => {
     owners()
     const { page, close } = await open("")
     try {
       await line(page, "EU").click()
-      await pinIt(page).waitFor()
+      await inUse(page).waitFor()
       await holdOf(page, "24h").focus()
       await page.keyboard.press("ArrowLeft")
-      await until(async () => (await chosenHold(page)) === "4h", "ArrowLeft chooses 4h")
-      assert.equal(await holdOf(page, "4h").evaluate((el) => el === document.activeElement), true, "and takes the keys there")
+      await until(() => holdOf(page, "4h").evaluate((el) => el === document.activeElement), "ArrowLeft takes the keys to 4h")
+      assert.equal(await chosenHold(page), "24h", "and chooses nothing")
+      await page.keyboard.press("Space")
+      await until(async () => (await chosenHold(page)) === "4h", "Space chooses 4h")
       await page.keyboard.press("ArrowLeft")
-      await until(async () => (await chosenHold(page)) === "1h", "ArrowLeft again chooses 1h")
-      await pinIt(page, "1h").waitFor()
-      await page.keyboard.press("ArrowRight")
-      await until(async () => (await chosenHold(page)) === "4h", "ArrowRight chooses 4h")
-      await page.keyboard.press("Shift+Tab")
-      await pinIt(page, "4h").waitFor()
-      assert.equal(await chosenHold(page), "4h", "leaving keeps the length the arrows chose")
-      /* Pressed back to back, with no wait between: each lands on the length the last one reached. */
-      await holdOf(page, "1h").focus()
-      await page.keyboard.press("ArrowRight")
-      await page.keyboard.press("ArrowRight")
-      assert.equal(await chosenHold(page), "24h", "two arrows, two lengths on")
-      assert.equal(await holdOf(page, "24h").evaluate((el) => el === document.activeElement), true)
-      await page.keyboard.press("ArrowRight")
-      assert.equal(await chosenHold(page), "1h", "from 24h ArrowRight goes round to 1h")
+      await until(() => holdOf(page, "1h").evaluate((el) => el === document.activeElement), "ArrowLeft again takes the keys to 1h")
+      await page.keyboard.press("Enter")
+      await until(async () => (await chosenHold(page)) === "1h", "Enter chooses 1h")
+      await painted(page)
+      assert.equal(anyPress().length, 0, "a length sends nothing")
     } finally {
       await close()
     }
@@ -162,23 +151,54 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
-  test("17. the band on Auto names the server the routes are on, its ping and Pin 24h, which pins it there, and the menu opens with the keys in its search", async () => {
-    owners()
+  test("17. on Auto the menu has no band: it opens at its search, the keys in it, and the rows keep the daemon's order, the one in use marked in place with the check and the medium weight", async () => {
+    owners({ order: ["l-par", "l-fra", "l-ams"] })
     const { page, close } = await open("")
     try {
       await line(page, "EU").click()
       await head(page).waitFor()
-      assert.equal(await band(page).getAttribute("data-band"), "auto")
-      assert.match(await band(page).innerText(), /^Auto\s*·\s*Amsterdam\s*15 \/ 21 ms\s*Pin 24h$/)
-      assert.equal(await pinIt(page).count(), 1, "Pin 24h for the server the routes are on")
-      assert.equal(await pinIt(page).getAttribute("title"), "Pin Amsterdam for 24h (failover stays active)", "its tip names the server")
+      assert.equal(await band(page).count(), 0, "no band")
       assert.equal(await focused(search(page)), true, "the keys in the search")
-      const [bar, input] = await Promise.all([band(page).boundingBox(), search(page).boundingBox()])
-      assert.ok(bar.y + bar.height <= input.y + 0.5, "the band above the search")
+      const [frame, input] = await Promise.all([menu(page).locator("[data-slot=popover-content]").boundingBox(), search(page).boundingBox()])
+      assert.ok(input.y - frame.y < 16, "the search at the menu's top")
+      assert.deepEqual(await menu(page).getByRole("option").locator("[data-slot=option-name]").allInnerTexts(), ["Paris", "Frankfurt", "Amsterdam"], "the failover order, the row in use where it ranks")
+      assert.deepEqual(await menu(page).locator("[cmdk-item][data-current=true] [data-slot=option-name]").allInnerTexts(), ["Amsterdam"], "Amsterdam, which the routes are on, is marked")
+      const look = await inUse(page).evaluate((el) => ({ weight: getComputedStyle(el).fontWeight, check: el.querySelector("svg.lucide-check") !== null, said: el.querySelector("[role=img]")?.getAttribute("aria-label"), disabled: el.getAttribute("aria-disabled") }))
+      assert.deepEqual(look, { weight: "500", check: true, said: "In use: EU, Home", disabled: "false" }, "the check, the medium weight, said as in use, and it takes a press")
+      for (const other of ["Paris", "Frankfurt"]) assert.equal(await row(page, other).evaluate((el) => getComputedStyle(el).fontWeight), "400", `${other} in the plain weight`)
+      assert.equal(await menu(page).locator("[data-slot=pinned-tag], [data-slot=in-use-tag]").count(), 0, "no tag pills")
     } finally {
       await close()
     }
   })
+
+  for (const [hold, seconds] of [["1h", 3600], ["4h", 14400], ["24h", 86400]]) {
+    test(`17. on Auto a press of the row in use pins it where it is for ${hold}: one press for ${seconds} s, no box Switching, and the band then holds it for ${hold}`, async () => {
+      owners()
+      const { page, close } = await open("")
+      try {
+        await line(page, "EU").click()
+        await pinFor(page).waitFor()
+        if (hold !== "24h") await holdOf(page, hold).click()
+        await inUse(page).click()
+        await menu(page).waitFor({ state: "detached" })
+        await until(() => presses("l-ams").length === 1, "the press")
+        assert.deepEqual(pressedFor("l-ams"), [seconds])
+        assert.equal(presses("l-ams")[0].contentType, "application/json")
+        assert.equal(await switching(page, "EU", "Amsterdam").count(), 0, "no move to wait for")
+        await until(async () => (await pinned(page)).length === 2, "the pin held on both boxes")
+        for (const slot of ["EU", "Home"]) assert.match(await says(page, slot).innerText(), /Amsterdam/, `${slot} stays on the server`)
+        await line(page, "EU").click()
+        await returnToAuto(page).waitFor()
+        assert.match(await band(page).innerText(), new RegExp(`^Amsterdam\\s*·\\s*${hold === "24h" ? "1d" : hold} left\\s*Return to auto$`))
+        assert.equal(await chosenHold(page), hold, "Pin for on the pin's own length")
+        const pinnedRow = row(page, "Amsterdam")
+        assert.deepEqual(await pinnedRow.evaluate((el) => ({ pinned: el.dataset.pinned, weight: getComputedStyle(el).fontWeight, pin: el.querySelector("svg.lucide-pin.fill-current") !== null })), { pinned: "true", weight: "500", pin: true }, "the pinned row leads with the filled pin")
+      } finally {
+        await close()
+      }
+    })
+  }
 
   test("17. one press on a row pins it for the length Pin for has chosen and closes the menu, with no stage and no Cancel", async () => {
     owners()
@@ -228,20 +248,15 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
-  test("17. the pointer over the menu's head or a row that takes no press moves no highlight, so Enter in the search still pins nothing; over a row that takes one it does", async () => {
+  test("17. the pointer over the menu's head moves no highlight, so Enter in the search still pins nothing; over a row it does", async () => {
     owners()
     const { page, close } = await open("")
     try {
       await line(page, "EU").click()
       await head(page).waitFor()
-      const off = menu(page).locator('[cmdk-item][aria-disabled="true"]').first()
-      await off.waitFor()
-      for (const over of [off, head(page), off]) {
-        const box = await over.boundingBox()
-        /* One move each, so the pointer crosses no row between. */
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-        await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 1)
-      }
+      const box = await head(page).boundingBox()
+      await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2)
+      await page.mouse.move(box.x + box.width / 4 + 3, box.y + box.height / 2 + 1)
       await painted(page)
       assert.equal(await drawnHighlight(page), 0, "no row drawn as highlighted")
       assert.equal(await focused(search(page)), true, "the keys in the search")
@@ -259,7 +274,7 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
-  test("17. on a pin, a press on another row moves the pin there for the pin's own length, and the pinned row is tagged Pinned", async () => {
+  test("17. on a pin, a press on another row moves the pin there for the pin's own length, and the pinned row leads with the pin", async () => {
     owners()
     prefer("group", AURORA, "l-ams", 4)
     const { page, close } = await open("")
@@ -267,11 +282,9 @@ describe("a pin on a group's or a source's server", () => {
       await line(page, "EU").click()
       await returnToAuto(page).waitFor()
       assert.equal(await row(page, "Amsterdam").getAttribute("data-pinned"), "true")
-      assert.equal(await row(page, "Amsterdam").locator("[data-slot=pinned-tag]").innerText(), "Pinned")
-      const pill = (el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.offsetHeight / 2
-      assert.equal(await row(page, "Amsterdam").locator("[data-slot=pinned-tag]").evaluate(pill), true, "Pinned is a pill, as New is")
-      assert.equal(await row(page, "Amsterdam").locator("[data-slot=in-use-tag]").evaluate(pill), true, "and so is In use")
-      for (const other of ["Frankfurt", "Paris"]) assert.equal(await row(page, other).locator("[data-slot=pinned-tag]").count(), 0, `${other} untagged`)
+      assert.equal(await row(page, "Amsterdam").locator("svg.lucide-pin.fill-current").count(), 1, "the filled pin in its lead")
+      await row(page, "Amsterdam").getByRole("img", { name: "Pinned", exact: true }).waitFor()
+      for (const other of ["Frankfurt", "Paris"]) assert.equal(await row(page, other).locator("svg.lucide-pin").count(), 0, `${other} unmarked`)
       assert.equal(await chosenHold(page), "4h", "Pin for on the pin's own length")
       await row(page, "Paris").click()
       await menu(page).waitFor({ state: "detached" })
@@ -295,7 +308,7 @@ describe("a pin on a group's or a source's server", () => {
       await held(page, 400)
       await page.keyboard.up("Enter")
       await painted(page)
-      assert.equal(await returnToAuto(page).count() + await pinIt(page).count() > 0, true, "the band stands")
+      assert.equal(await returnToAuto(page).count(), 1, "the band stands")
       assert.equal(unpicks().length, 0, "nothing unpinned")
       assert.equal(anyPress().length, 0, "nothing pressed")
       await closeMenu(page)
@@ -307,7 +320,7 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
-  test("17. Return to auto drops the pin and moves no slot, its spinner in its place while it is out; an Enter held on it sends one, and the keys go back to the search as it goes, the menu open", async () => {
+  test("17. Return to auto drops the pin and moves no slot, its spinner in its place while it is out; an Enter held on it sends one, and the keys go back to the search as the band goes, the menu open", async () => {
     owners()
     prefer("group", AURORA, "l-ams")
     const endsAt = daemon.groups().find((g) => g.id === AURORA).preferred.endsAt
@@ -316,7 +329,7 @@ describe("a pin on a group's or a source's server", () => {
       await line(page, "EU").click()
       await returnToAuto(page).waitFor()
       assert.match(await band(page).innerText(), /^Amsterdam\s*·\s*1d left\s*Return to auto$/, "the pinned server, when the pin ends, and Return to auto in words")
-      assert.equal(await setTo(page, "24h").count() + await pinIt(page).count(), 0, "no Pin beside the pin's own length")
+      assert.equal(await setTo(page, "24h").count(), 0, "no Set to on the pin's own length")
       assert.equal(await band(page).getByText("1d left", { exact: true }).getAttribute("aria-label"), "ends in 1 day")
       let release
       const released = new Promise((r) => { release = r })
@@ -331,7 +344,7 @@ describe("a pin on a group's or a source's server", () => {
       for (const other of ["Frankfurt", "Paris"]) assert.equal(await busy(row(page, other)), true, `${other} waits`)
       release()
       await returnToAuto(page).waitFor({ state: "detached" })
-      await until(async () => (await band(page).getAttribute("data-band")) === "auto", "the band back on Auto")
+      await until(async () => (await band(page).count()) === 0, "no band on Auto")
       assert.deepEqual(unpicks().map((r) => r.path + r.search), [`/proxy/api/groups/${AURORA}/preferred/l-ams?endsAt=${encodeURIComponent(endsAt)}`], "one DELETE with the view's endsAt, however long Enter was held")
       assert.equal(anyPress().length, 0, "no press")
       assert.equal(await menu(page).isVisible(), true, "the menu stays open")
@@ -368,7 +381,7 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
-  test("17. Return to auto pressed by touch gives the keys to Auto's Pin, a button, not the search, so no keyboard rises over the list", async () => {
+  test("17. Return to auto pressed by touch gives the keys to the search as the band goes, never the page, the menu open", async () => {
     owners()
     prefer("group", AURORA, "l-ams")
     const { page, close } = await open("", { width: 390, touch: true })
@@ -376,16 +389,16 @@ describe("a pin on a group's or a source's server", () => {
       await until(async () => (await pinned(page)).length === 2, "the pin held")
       await line(page, "EU").tap()
       await returnToAuto(page).tap()
-      await until(async () => (await band(page).getAttribute("data-band")) === "auto", "the band back on Auto")
+      await until(async () => (await band(page).count()) === 0, "no band on Auto")
       await painted(page)
-      assert.equal(await band(page).locator("[data-slot=switch-band-pin]").evaluate((el) => el === document.activeElement && el.tagName === "BUTTON" && /^Pin /.test(el.textContent)), true, "the keys on Auto's Pin")
+      assert.equal(await focused(search(page)), true, "the keys in the search")
       assert.equal(await menu(page).isVisible(), true, "the menu stays open")
     } finally {
       await close()
     }
   })
 
-  test("17. a box no pass vouches for keeps its line with the name muted and its pin, says Last active server, and its menu has Return to auto", async () => {
+  test("17. a box no pass vouches for keeps its line with the name muted and its pin, says Last active server, and its menu has Return to auto, its pinned row a press that pins it again", async () => {
     owners()
     daemon.set({ catalogue: auroraWithDown("l-ams") })
     prefer("group", AURORA, "l-ams")
@@ -405,12 +418,10 @@ describe("a pin on a group's or a source's server", () => {
       await row(page, "Paris").waitFor()
       await page.waitForTimeout(400)
       assert.equal(await page.locator("[data-radix-popper-content-wrapper]").getByText("Last active server", { exact: true }).isVisible(), false, "the line's card never stands over its menu")
-      assert.equal(await busy(row(page, "Amsterdam")), true, "the row the boxes draw takes no press")
       await returnToAuto(page).waitFor()
-      assert.equal(await busy(row(page, "Paris")), false, "another server takes a press")
-      await row(page, "Amsterdam").click({ force: true })
-      await page.waitForTimeout(300)
-      assert.equal(presses("l-ams").length, 0, "no second pin of the server the boxes draw")
+      for (const server of ["Amsterdam", "Paris"]) assert.equal(await busy(row(page, server)), false, `${server} takes a press`)
+      await row(page, "Amsterdam").click()
+      await until(() => presses("l-ams").length === 1, "a press of the pinned row pins it again")
     } finally {
       await close()
     }
@@ -473,7 +484,7 @@ describe("a pin on a group's or a source's server", () => {
     })
   }
 
-  test("17. the footer's Pin for offers 1h, 4h and 24h in equal widths, 24h each time the menu opens with no pin and the pin's own length with one, and the band says the length chosen", async () => {
+  test("17. the footer's Pin for offers 1h, 4h and 24h and nothing else, 24h each time the menu opens with no pin and the pin's own length with one", async () => {
     owners()
     const { page, close } = await open("")
     try {
@@ -481,18 +492,16 @@ describe("a pin on a group's or a source's server", () => {
       await pinFor(page).waitFor()
       assert.deepEqual(await pinFor(page).getByRole("radio").allInnerTexts(), ["1h", "4h", "24h"], "no Always: a pin is never for good")
       assert.equal(await chosenHold(page), "24h")
-      const widths = await pinFor(page).getByRole("radio").evaluateAll((items) => items.map((i) => Math.round(i.getBoundingClientRect().width)))
-      assert.equal(new Set(widths).size, 1, `equal widths: ${widths}`)
+      assert.equal((await menu(page).locator("[data-slot=menu-footer]").innerText()).replace(/\s+/g, " ").trim(), "Pin for 1h 4h 24h", "no sentence beside the lengths")
       /* Its layout's height: the menu still zooms in as it opens. */
       const heights = await pinFor(page).getByRole("radio").evaluateAll((items) => items.map((i) => i.offsetHeight))
       assert.deepEqual(heights, [28, 28, 28], "the stock height of every segmented control")
       const [list, footer] = await Promise.all([menu(page).locator("[cmdk-list]").boundingBox(), pinFor(page).boundingBox()])
       assert.ok(list.y + list.height <= footer.y + 0.5, "under the list")
       await holdOf(page, "1h").click()
-      await pinIt(page, "1h").waitFor()
-      assert.equal(await pinIt(page, "24h").count(), 0)
+      await until(async () => (await chosenHold(page)) === "1h", "1h chosen")
       await holdOf(page, "4h").click()
-      await pinIt(page, "4h").waitFor()
+      await until(async () => (await chosenHold(page)) === "4h", "4h chosen")
       await closeMenu(page)
       await line(page, "EU").click()
       await pinFor(page).waitFor()
@@ -511,7 +520,6 @@ describe("a pin on a group's or a source's server", () => {
       await until(async () => /^Paris\s*·\s*4h left\s*Return to auto$/.test(await band(page).innerText()), "the pin, its 4h left and Return to auto, with no Pin 24h beside them")
       await holdOf(page, "24h").click()
       await setTo(page, "24h").waitFor()
-      assert.equal(await pinIt(page, "24h").count(), 0, "Set to, never Pin, on a pin")
       await holdOf(page, "4h").click()
       await setTo(page, "24h").waitFor({ state: "detached" })
     } finally {
@@ -530,13 +538,12 @@ describe("a pin on a group's or a source's server", () => {
       assert.match(await band(page).innerText(), /^Amsterdam\s*·\s*4h left\s*Return to auto$/)
       assert.equal(await chosenHold(page), "4h")
       await returnToAuto(page).click()
-      await until(async () => (await band(page).getAttribute("data-band")) === "auto", "the band back on Auto")
+      await until(async () => (await band(page).count()) === 0, "no band on Auto")
       assert.equal(await chosenHold(page), "4h", "the length the reader saw stays")
-      await pinIt(page, "4h").waitFor()
       await page.keyboard.press("Escape")
       await menu(page).waitFor({ state: "detached" })
       await line(page, "EU").click()
-      await pinIt(page, "24h").waitFor()
+      await inUse(page).waitFor()
       assert.equal(await chosenHold(page), "24h", "opened anew on Auto, 24h")
     } finally {
       await close()
@@ -565,7 +572,7 @@ describe("a pin on a group's or a source's server", () => {
     })
   }
 
-  test("17. at 360 × 800 a pinned menu of many servers, its Pin for wrapped onto two lines, stands whole inside the screen", async () => {
+  test("17. at 360 × 800 a pinned menu of many servers stands whole inside the screen, its footer in it", async () => {
     owners()
     const many = Array.from({ length: 20 }, (_, i) => server(`l-${i + 1}`, `Node ${i + 1}x`, "NL", 10 + i))
     daemon.set({ catalogue: [...daemon.catalogue(), ...many] })
@@ -578,14 +585,10 @@ describe("a pin on a group's or a source's server", () => {
         await line(page, slot).click()
         await returnToAuto(page).waitFor()
         await menu(page).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-        const footer = menu(page).locator("[data-slot=menu-footer]")
-        const hint = footer.getByText("Pick a server · pins for 4h", { exact: true })
-        const [hintTop, toggleTop] = await Promise.all([hint, pinFor(page)].map((l) => l.evaluate((el) => el.getBoundingClientRect().top)))
-        assert.ok(hintTop > toggleTop, `${slot}: the hint takes a line of its own`)
         const frame = await menu(page).locator("[data-slot=popover-content]").evaluate((el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } })
-        const ends = await hint.evaluate((el) => el.getBoundingClientRect().bottom)
+        const ends = await pinFor(page).evaluate((el) => el.getBoundingClientRect().bottom)
         assert.ok(frame.top >= 0 && frame.bottom <= 800, `${slot}: the menu stands inside the screen, ${JSON.stringify(frame)}`)
-        assert.ok(ends <= frame.bottom, `${slot}: the hint inside the menu`)
+        assert.ok(ends <= frame.bottom, `${slot}: Pin for inside the menu`)
         await page.keyboard.press("Escape")
         await menu(page).waitFor({ state: "detached" })
       }
@@ -593,32 +596,6 @@ describe("a pin on a group's or a source's server", () => {
       await close()
     }
   })
-
-  for (const [hold, seconds] of [["1h", 3600], ["4h", 14400], ["24h", 86400]]) {
-    test(`17. Pin ${hold} on Auto pins the server the routes are on where it is: one press for ${seconds} s, no box Switching, and the band then holds it for ${hold}`, async () => {
-      owners()
-      const { page, close } = await open("")
-      try {
-        await line(page, "EU").click()
-        await pinFor(page).waitFor()
-        if (hold !== "24h") await holdOf(page, hold).click()
-        await pinIt(page, hold).click()
-        await menu(page).waitFor({ state: "detached" })
-        await until(() => presses("l-ams").length === 1, "the press")
-        assert.deepEqual(pressedFor("l-ams"), [seconds])
-        assert.equal(presses("l-ams")[0].contentType, "application/json")
-        assert.equal(await switching(page, "EU", "Amsterdam").count(), 0, "no move to wait for")
-        await until(async () => (await pinned(page)).length === 2, "the pin held on both boxes")
-        for (const slot of ["EU", "Home"]) assert.match(await says(page, slot).innerText(), /Amsterdam/, `${slot} stays on the server`)
-        await line(page, "EU").click()
-        await returnToAuto(page).waitFor()
-        assert.match(await band(page).innerText(), new RegExp(`^Amsterdam\\s*·\\s*${hold === "24h" ? "1d" : hold} left\\s*Return to auto$`))
-        assert.equal(await chosenHold(page), hold, "Pin for on the pin's own length")
-      } finally {
-        await close()
-      }
-    })
-  }
 
   test("17. a pin's band offers Return to auto, and Set to once Pin for has another length, whose press starts the pin's hold again on the same server", async () => {
     owners()
@@ -630,7 +607,7 @@ describe("a pin on a group's or a source's server", () => {
       await returnToAuto(page).waitFor()
       assert.match(await band(page).innerText(), /^Amsterdam\s*·\s*1h left\s*Return to auto$/)
       assert.equal(await chosenHold(page), "1h")
-      assert.equal(await busy(row(page, "Amsterdam")), true, "the pinned row takes no press: the band's Set to is the way")
+      assert.equal(await busy(row(page, "Amsterdam")), false, "the pinned row takes a press too")
       await holdOf(page, "4h").click()
       assert.equal(await setTo(page, "4h").getAttribute("title"), "Pin Amsterdam for 4h (failover stays active)")
       await setTo(page, "4h").click()
@@ -647,7 +624,7 @@ describe("a pin on a group's or a source's server", () => {
     }
   })
 
-  test("17. All servers' footer ends in View servers under Pin for, past a thin border, and its Pin on Auto pins the server the routes are on", async () => {
+  test("17. All servers' footer ends in View servers under Pin for, past a thin border, and a press of the row in use pins it there", async () => {
     owners()
     const eu = daemon.slot("eu")
     daemon.set({ slots: new Map(daemon.slots().map((x) => [x.id, x.id === "eu" ? { ...eu, exit: { kind: "all" } } : x])) })
@@ -660,7 +637,7 @@ describe("a pin on a group's or a source's server", () => {
       assert.ok(hold.y + hold.height <= link.y, "View servers under Pin for")
       assert.equal(await chosenHold(page), "24h")
       await holdOf(page, "1h").click()
-      await pinIt(page, "1h").click()
+      await inUse(page).click()
       await menu(page).waitFor({ state: "detached" })
       await until(() => requests("POST", "api/built-ins/all/preferred/l-ams").length === 1, "the press")
       assert.deepEqual(requests("POST", "api/built-ins/all/preferred/l-ams").map((r) => JSON.parse(r.body)), [{ seconds: 3600 }])
@@ -753,9 +730,7 @@ describe("a pin on a group's or a source's server", () => {
       await until(async () => (await heads("EU")).text === "All Aurora", "one slot on the group: its name alone")
       await line(page, "EU").click()
       await head(page).waitFor()
-      const hint = menu(page).locator("[data-slot=menu-footer]").getByText("Pick a server · pins for 24h", { exact: true })
-      assert.equal(await hint.count(), 1, "the footer says a press of a row pins it, and for how long")
-      assert.doesNotMatch((await menu(page).innerText()).replace("Pick a server · pins for 24h", ""), /Pick|for now|Manual|Pinned/, "nothing else in the menu speaks of a pin before one")
+      assert.doesNotMatch(await menu(page).innerText(), /Pick|for now|Manual|Pinned/, "nothing in the menu speaks of a pin before one")
     } finally {
       await close()
     }

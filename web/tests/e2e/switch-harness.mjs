@@ -25,10 +25,11 @@ export const says = (page, slot) => tile(page, slot).locator("[data-slot=switch-
 export const switching = (page, slot, server) => tile(page, slot).getByRole("status", { name: `Switching to ${server}`, exact: true })
 export const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
 export const row = (page, server) => menu(page).getByRole("option").filter({ hasText: server })
-/** The band atop the open menu, and its Pin on Auto for the length the footer has chosen, 24h as the menu opens with no pin,
- * which pins the server Auto has the routes on; on a pin, its Set to for a length other than the pin's own, and Return to auto. */
+/** The band atop the open menu, while a pin holds or no server carries the routes: on a pin, its Set to for a length other than
+ * the pin's own, and Return to auto. On Auto with a server carrying them there is none. */
 export const band = (page) => menu(page).locator("[data-slot=switch-band]")
-export const pinIt = (page, hold = "24h") => band(page).getByRole("button", { name: `Pin ${hold}`, exact: true })
+/** The row the routes are on, on Auto: marked in place, its press pins it there. */
+export const inUse = (page) => menu(page).locator("[cmdk-item][data-current=true]")
 export const setTo = (page, hold) => band(page).getByRole("button", { name: `Set to ${hold}`, exact: true })
 /** The footer's Pin for, 1h, 4h or 24h, and the one it has chosen. */
 export const pinFor = (page) => menu(page).getByRole("radiogroup", { name: "Pin for", exact: true })

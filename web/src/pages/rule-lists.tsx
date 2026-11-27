@@ -34,8 +34,6 @@ const NARROW = "@min-[36rem]/main:hidden"
 const ICON = "text-muted-foreground hover:text-foreground"
 /** A slot of a row's three actions, the same width filled or not, so Refresh, Edit and Delete line up down the table. */
 const SLOT = "size-7"
-/* On a phone a fact's press is 40px tall, and its line is as tall, so no press stacked over or under it overlaps it. */
-const PHONE_FACT = "max-sm:my-0 max-sm:min-h-10 max-sm:min-w-10"
 /** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan, from a muted
  * header under it too. */
 const FAILING = "bg-amber-500/[0.11] hover:bg-amber-500/[0.16] has-aria-expanded:bg-amber-500/[0.16] dark:bg-warning/[0.10] dark:hover:bg-warning/[0.15] dark:has-aria-expanded:bg-warning/[0.15]"
@@ -63,7 +61,7 @@ function Entries({ counts, source }: { counts: Counts; source: RuleSourceView | 
     ...(skipped > 0 ? [{ name: "Skipped", words: `${skipped.toLocaleString("en-US")} (unsupported syntax or comments)` }] : []),
   ]
   return (
-    <Fact lines={lines} className="-my-1.5 ml-auto w-fit min-w-7 flex-col items-end justify-center tabular-nums max-sm:min-h-10 max-sm:min-w-10 sm:flex-row sm:items-center sm:justify-end sm:gap-1">
+    <Fact lines={lines} className="-my-1.5 ml-auto w-fit min-w-7 flex-col items-end justify-center tabular-nums sm:flex-row sm:items-center sm:justify-end sm:gap-1">
       <span>{compact(entries)}</span>
       {skipped > entries && (
         <span className={cn("inline-flex items-center gap-0.5 whitespace-pre", WIDE)}>
@@ -92,7 +90,7 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
   if (sourceFailing(source) || updatedAt === null) {
     return (
       <span className="flex min-w-0 flex-col items-start">
-        <RefreshTrouble refresh={refresh} className={PHONE_FACT} />
+        <RefreshTrouble refresh={refresh} />
         {updatedAt !== null && <Quiet className="max-w-full truncate text-[11px] leading-tight">cached {ago(updatedAt, now)}</Quiet>}
       </span>
     )
@@ -103,7 +101,7 @@ function Updated({ refresh }: { refresh: SourceRefresh }) {
       : [{ name: "Next", words: `in ${spanWords(spanOf(Math.max(0, Date.parse(dueAt) - now)))}` }, { name: "Refresh", words: `every ${refreshWords(refreshEverySeconds)}` }]),
   ]
   /* Its dots run on under the g of "ago", as under Entries' figures, rather than breaking round it and reading as no underline. */
-  return <Fact lines={lines} className={cn("-my-1.5 w-fit justify-center [text-decoration-skip-ink:none]", PHONE_FACT)}>{ago(updatedAt, now)}</Fact>
+  return <Fact lines={lines} className="-my-1.5 w-fit justify-center [text-decoration-skip-ink:none]">{ago(updatedAt, now)}</Fact>
 }
 
 const splitsOf = (lists: readonly RuleListView[], view: View) =>
@@ -112,7 +110,7 @@ const splitsOf = (lists: readonly RuleListView[], view: View) =>
 function SplitLinks({ splits }: { splits: readonly View["splitRoutes"][number][] }) {
   return splits.map((sr, i) => (
     <span key={sr.id} className="inline-flex max-w-full min-w-0 items-baseline">
-      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="group/link inline-flex max-w-full min-w-0 max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center">
+      <Link to={splitRouteAt(sr.id)} state={{ inApp: true }} className="group/link inline-flex max-w-full min-w-0">
         <span className="decoration-foreground/50 group-hover/link:decoration-foreground truncate pb-0.5 underline underline-offset-2">{sr.name}</span>
       </Link>
       {i < splits.length - 1 && <Quiet className="mr-1.5">,</Quiet>}
@@ -124,14 +122,14 @@ function SplitLinks({ splits }: { splits: readonly View["splitRoutes"][number][]
 function UsedBy({ lists, view }: { lists: readonly RuleListView[]; view: View }) {
   const splits = splitsOf(lists, view)
   if (splits.length === 0) return <Quiet>—</Quiet>
-  return <span className="flex flex-wrap items-baseline max-sm:gap-y-1"><SplitLinks splits={splits} /></span>
+  return <span className="flex flex-wrap items-baseline"><SplitLinks splits={splits} /></span>
 }
 
 /** Used by under a name on a phone, where its column is gone: nothing while no split route matches on the lists. */
 function UsedByLine({ lists, view, className }: { lists: readonly RuleListView[]; view: View; className?: string }) {
   const splits = splitsOf(lists, view)
   if (splits.length === 0) return null
-  return <Subtitle className={cn("flex-wrap max-sm:gap-y-1", NARROW, className)}><span className="mr-1 shrink-0">Used by</span><SplitLinks splits={splits} /></Subtitle>
+  return <Subtitle className={cn("flex-wrap", NARROW, className)}><span className="mr-1 shrink-0">Used by</span><SplitLinks splits={splits} /></Subtitle>
 }
 
 /** A row's three actions, each in its slot: Refresh, Edit, Delete, an empty slot where a row has none. */
@@ -245,12 +243,12 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   return (
     <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
       className={cn("sm:h-11", sourceFailing(source) ? FAILING : "bg-muted/45 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/40 dark:has-aria-expanded:bg-muted/40")}>
-      <TableCell className="max-w-0 py-2 pl-1">
+      <TableCell className="max-w-0 py-2">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           {/* The lead stands on the name's line, so the address under them has the cell's width. */}
           <span className="flex w-full min-w-0 items-center gap-2">
             <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
-              className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent max-sm:-my-1.5 max-sm:min-h-10">
+              className="hover:bg-muted/70 focus-visible:ring-ring/50 -my-0.5 flex max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1.5 text-left outline-none focus-visible:ring-2 aria-disabled:hover:bg-transparent">
               <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
               <span className="truncate font-semibold" title={source.name}>{source.name}</span>
               {trouble !== null ? (
@@ -264,7 +262,7 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
           <UsedByLine lists={lists} view={view} className="pl-7" />
           {canSplit && (
             <span className={cn("pt-1 pl-7", NARROW)}>
-              <Button variant="outline" size="sm" className="font-normal max-sm:min-h-10" onClick={() => opener.split(source.id)}>
+              <Button variant="outline" size="sm" className="font-normal" onClick={() => opener.split(source.id)}>
                 <SplitIcon aria-hidden />Create split route
               </Button>
             </span>
@@ -293,10 +291,11 @@ function ChildRow({ list, source, view, opener }: { list: RuleListView; source: 
   const name = shortName(list, source)
   return (
     <TableRow data-control={actions.ruleList(list.id).control} data-entry="child" className="bg-muted/20 hover:bg-muted/40 sm:h-11">
-      <TableCell className="max-w-0 py-2 pl-8">
+      {/* Its name stands under its header's, past the header's 24px chevron and its 4px gap. */}
+      <TableCell className="max-w-0 py-2 first:pl-10">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="flex max-w-full min-w-0 items-center gap-1.5">
-            <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-10 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 sm:min-h-7"
+            <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2"
               title={list.name} onClick={edit}>
               <span className="truncate">{name}</span>
               <PencilIcon aria-hidden className="text-muted-foreground size-3 shrink-0 opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible/name:opacity-100 @max-[36rem]/main:opacity-70" />

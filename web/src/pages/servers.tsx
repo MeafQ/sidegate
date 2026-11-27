@@ -63,9 +63,17 @@ function AllServers({ servers, list, view }: { servers: ServerView[]; list: Read
     include: name.include, exclude: name.exclude, box: null,
   }
   /* A pattern Go refuses makes no group: its chip is ringed, its editor says why, and the line's end is empty. */
-  /* Filters that match no server make no group: Save as group stands, and says why it takes no press. */
-  const saveAs = (matches: number | null) => !anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null ? null
-    : <Button variant="outline" className="ml-auto" disabled={newGroup.creating || !named.current || matches === 0} title={matches === 0 ? "No servers match current filters" : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
+  /* Filters that match no server make no group: Save as group stands, and says why it takes no press, in a title its span keeps
+   * under the pointer, since a disabled button takes none. */
+  const saveAs = (matches: number | null) => {
+    if (!anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null) return null
+    const why = matches === 0 ? "No servers match current filters" : undefined
+    return (
+      <span className="ml-auto flex" title={why}>
+        <Button variant="outline" disabled={newGroup.creating || !named.current || matches === 0} title={why} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
+      </span>
+    )
+  }
   return <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched }} />
 }
 

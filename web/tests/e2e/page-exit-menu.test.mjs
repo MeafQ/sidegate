@@ -574,6 +574,49 @@ describe("the Exit menu", () => {
     })
   }
 
+  /** Where a card stands against what opened it: the gap on the side it took, and how far its top is from the trigger's. */
+  const besideOf = (page, trigger) => trigger.evaluate((el) => {
+    const cards = [...document.querySelectorAll("[data-radix-popper-content-wrapper]")].filter((w) => !w.querySelector("[cmdk-list]") && w.offsetWidth > 0)
+    const [t, c] = [el.getBoundingClientRect(), cards.at(-1).firstElementChild.getBoundingClientRect()]
+    const side = c.left >= t.right - 1 ? "right" : c.right <= t.left + 1 ? "left" : "over"
+    return { side, gap: Math.round(side === "right" ? c.left - t.right : t.left - c.right), top: Math.round(c.top - t.top) }
+  })
+  for (const width of [1280, 900]) {
+    test(`17. at ${width} px a server row's Stability card opens right beside its own Ping and Stability, by the pointer and by the keys, never across the menu`, async () => {
+      daemon.set(onAmsterdam())
+      const { page, close } = await open("", { width })
+      try {
+        await tile(page, "EU").getByText("15 / 21 ms").waitFor()
+        await page.getByRole("combobox", { name: "Exit of EU" }).click()
+        const menu = page.getByRole("dialog")
+        const bars = menu.locator('[data-value="server:l-par"] [data-slot=bars]')
+        await bars.waitFor()
+        /* The card's trigger: the row's Ping and Stability under one card. */
+        const trigger = bars.locator("xpath=../..")
+        const cards = () => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
+        await bars.scrollIntoViewIfNeeded()
+        const b = await bars.boundingBox()
+        await page.mouse.move(b.x + 2, b.y + 2)
+        await page.mouse.move(b.x + 5, b.y + 4)
+        await until(async () => (await cards().count()) === 1, "the pointer's card")
+        const pointed = await besideOf(page, trigger)
+        assert.notEqual(pointed.side, "over", `beside its trigger: ${JSON.stringify(pointed)}`)
+        assert.ok(pointed.gap <= 8 && Math.abs(pointed.top) <= 2, `${width} px: the pointer's card ${JSON.stringify(pointed)} from its trigger`)
+        if (width === 900) assert.equal(pointed.side, "left", "no room on the right: it flips to its trigger's own left")
+        await page.mouse.move(0, 0)
+        await until(async () => (await cards().count()) === 0, "the card goes with the pointer")
+        await menu.locator("[cmdk-input]").focus()
+        await page.keyboard.type("Paris")
+        await page.keyboard.press("ArrowDown")
+        await until(async () => (await cards().count()) === 1, "the highlighted row's card")
+        const keyed = await besideOf(page, trigger)
+        assert.ok(keyed.side !== "over" && keyed.gap <= 8 && Math.abs(keyed.top) <= 2, `${width} px: the keys' card ${JSON.stringify(keyed)} from its trigger`)
+      } finally {
+        await close()
+      }
+    })
+  }
+
   for (const engine of ENGINES) {
     test(`17. a click on the Exit menu's Retry for the failed server list, in ${engine}, reads the list again and leaves the keys in the search, naming no row, so Enter writes no Exit`, async () => {
       daemon.set(onAmsterdam())

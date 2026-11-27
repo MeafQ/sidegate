@@ -1,23 +1,22 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from "react"
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react"
 import { Link } from "react-router"
 import { ArrowRightIcon, CheckIcon, PinIcon, PinOffIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { NoMatch } from "@/components/page"
 import { moves, searchOf } from "@/components/pickers"
 import { ServerName } from "@/components/server"
-import { Head, MenuFrame, ServerOption, ServerStats, stepHold, useOptionCards } from "@/components/exit-menu"
+import { Head, HoldFooter, MenuFrame, ServerOption, ServerStats, useOptionCards } from "@/components/exit-menu"
 import { TestAnswer } from "@/components/server-details"
 import { Tip } from "@/components/card"
 import { LAST_KNOWN, Quiet, Toned } from "@/components/status"
 import { actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { drawnServer, heldPick, listed, ownerUsages, pinHold, poolOnline, slotNames, switchBand, switchRow, usageName, usageRoute, type Owner, type OwnerUsage, type SwitchBand } from "@/lib/slots"
-import { holdWords, ms, wearsOff } from "@/lib/format"
-import { pingPair, testWords } from "@/lib/health"
+import { drawnServer, heldPick, listed, ownerUsages, pinHold, poolOnline, slotNames, switchBand, usageName, usageRoute, type Owner, type OwnerUsage, type SwitchBand } from "@/lib/slots"
+import { holdWords, wearsOff } from "@/lib/format"
+import { testWords } from "@/lib/health"
 import { useControls } from "@/lib/use-write"
 import type { Phase } from "@/lib/write"
 import { HOLD_SECONDS, type HoldSeconds, type LineageId, type Preferred, type ProbeResult, type RuleListView, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
@@ -25,9 +24,6 @@ import { cn } from "@/lib/utils"
 
 /** The refusals about the owner, not the server picked: their toast names the group or source. */
 const OWNER_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "sourceGone", "ownerIdle"])
-
-/** The row the slots are on takes no press and stands at full strength with no hover ground. */
-const KEPT = "data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100 data-[disabled=true]:data-selected:bg-transparent"
 
 /** Which line's menu of its owner's servers is open on the board, or in a slot's routing sheet, so every line of that owner there
  * lights with it. A line is named by its slot, and a rule's by its slot and itself. */
@@ -96,7 +92,7 @@ function PinMark({ pinned, spins }: { pinned: boolean; spins: boolean }) {
  * repeats open nothing. While Unpin is out its line spins in the pin's place once its menu is closed, and every other line of the
  * owner stands at half strength and takes no press. While one line's menu is open, every control of its owner takes the open
  * one's ground. */
-export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoutes, ruleLists, servers, sources, shows, lastKnown = false, moving = false, segment, align, factSide, children }: {
+export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoutes, ruleLists, servers, sources, shows, lastKnown = false, moving = false, segment, align, children }: {
   menuKey: string
   /** How this line's neighbours are named, so one's open menu lights this line. */
   keyOf?: (usage: OwnerUsage) => string
@@ -109,7 +105,6 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
   /** The line is a segment of a rule's Exit, in its button group. */
   segment?: { className?: string }
   align?: "start" | "end"
-  factSide?: "left" | "right"
   children: ReactNode
 }) {
   const now = useNow()
@@ -171,7 +166,7 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
     </Button>
   ) : (
     <Button id={lineId} type="button" size={ends ? "default" : "icon"} variant="ghost" data-slot="switch-pin" aria-label={pinLabel} title={pinTitle} {...states} onKeyDown={keys}
-      className={cn("shrink-0", ends ? "max-sm:min-h-10 max-sm:min-w-10 tabular-nums" : "max-sm:size-10", "hover:bg-accent hover:text-foreground dark:hover:bg-accent", pick ? "text-foreground" : "text-muted-foreground", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
+      className={cn("shrink-0", ends && "tabular-nums", "hover:bg-accent hover:text-foreground dark:hover:bg-accent", pick ? "text-foreground" : "text-muted-foreground", ownerOpen && "bg-muted dark:bg-muted/50", noPress && "hover:bg-transparent dark:hover:bg-transparent", dimmed && "opacity-50")}>
       <PinMark pinned={pick !== null} spins={spins} />
       {/* What is left of the pin beside it, as a timed switch's timer says it; the label says it whole. */}
       {ends && <span data-slot="pin-left" aria-hidden>{pinLeft(ends.shown)}</span>}
@@ -180,7 +175,7 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
   const tip = { lines: [moving ? { words: shows } : { name: LAST_KNOWN, words: shows }], opens: "hover" as const, held: { open: (lastKnown || moving) && card && !open, onOpenChange: setCard } }
   const menu = (
     <SwitchMenu key={opened} open={open} owner={owner} slots={slots} splitRoutes={splitRoutes} ruleLists={ruleLists} servers={servers} sources={sources} pick={pick} clearing={clearing} result={drawn} now={now}
-      align={align ?? (segment ? "end" : "start")} factSide={factSide} onPick={choose} onClear={clear} onClose={() => setOpen(false)} />
+      align={align ?? (segment ? "end" : "start")} onPick={choose} onClear={clear} onClose={() => setOpen(false)} />
   )
   const onOpenChange = (on: boolean) => {
     /* A press or a tap on a waiting line opens its card, as Pending's does. */
@@ -214,47 +209,17 @@ export function SwitchLine({ menuKey, keyOf = usageKey, owner, slots, splitRoute
  * one held on Return to auto would land on whatever takes the focus after it. */
 const noRepeat = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
-/** The pinned server's tag in the list, on a line of its own under its name and source, so the pin reads in the list as well as in
- * the band and never takes width from the name. */
-function PinnedTag() {
-  return (
-    <span data-slot="pinned-tag" className="bg-muted text-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-full px-2 text-[0.625rem] font-medium">
-      <PinIcon aria-hidden className="size-3 fill-current" />Pinned
-    </span>
-  )
-}
-
-/** The tag of the row the slots are on now, beside Pinned under its name, in muted words: the row's green dot already says the
- * server is up, so a second green mark beside it would read as one more dot. Its name says which routes it carries. */
-function InUseTag({ label }: { label: string }) {
-  return (
-    <span role="img" data-slot="in-use-tag" aria-label={label} title={label} className="text-muted-foreground inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-full border px-2 text-[0.625rem] font-medium">
-      <CheckIcon aria-hidden className="size-3" />In use
-    </span>
-  )
-}
-
 /** The band atop the menu, above its search and outside its list, so it never moves and is in sight whatever the list scrolls to or
- * the search holds: what the owner is on, Auto or a pin. On Auto, Pin pins the server the routes are on where it is, for the length
- * Pin for has chosen. On a pin, Return to auto ends it, and once Pin for has a length other than the pin's own, Set to gives the pin
- * that length. A Return to auto pressed by touch gives the keys to Auto's Pin, a button, so no keyboard rises over the list; `root`
- * holds them where the band has no Pin. */
-function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin, onClear, onClearPress }: {
+ * the search holds: the pin that holds, or why no server carries the routes. On Auto with a server carrying them there is none, and
+ * that server's row says so. On a pin, Return to auto ends it, and once Pin for has a length other than the pin's own, Set to gives
+ * the pin that length. */
+function Band({ band, hold, reset, servers, sources, now, clearing, onPin, onClear }: {
   band: SwitchBand; hold: HoldSeconds; reset: boolean; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; now: number; clearing: boolean
-  root: RefObject<HTMLDivElement | null>; onPin: (server: LineageId) => void; onClear: (pick: Preferred) => void; onClearPress: (by: string) => void
+  onPin: (server: LineageId) => void; onClear: (pick: Preferred) => void
 }) {
   const name = (id: LineageId) => <span className="flex min-w-0">{servers.has(id) ? <ServerName id={id} servers={servers} sources={sources} withProvider={false} /> : <Quiet className="truncate">Unknown server</Quiet>}</span>
   const label = (id: LineageId) => servers.get(id)?.label ?? "the server"
   const dot = <Quiet aria-hidden className="shrink-0">·</Quiet>
-  const ping = (id: LineageId) => {
-    const server = servers.get(id)
-    /* On a phone the typical ping alone, so the server's name keeps its width. */
-    return server && (
-      <Quiet className="shrink-0 whitespace-nowrap tabular-nums" title={pingPair(server.health)}>
-        <span className="max-sm:hidden">{pingPair(server.health)}</span><span className="sm:hidden">{ms(server.health.pingP50Ms)}</span>
-      </Quiet>
-    )
-  }
   const body = (() => {
     switch (band.kind) {
       case "pinned": {
@@ -265,14 +230,14 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
             <PinIcon aria-label="Pinned" className="text-foreground size-3.5 shrink-0 fill-current" />{name(server)}{dot}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums" aria-label={`ends ${heard}`} title={pinnedTitle(shown)}>{pinLeft(shown)}</Quiet>
             {/* On a phone Set to and Return to auto take a line of their own, so the server's name is never cut for them. */}
-            <span className="flex shrink-0 items-center gap-1 max-sm:w-full max-sm:justify-end max-sm:gap-2 sm:ml-auto sm:w-auto">
+            <span className="flex shrink-0 items-center gap-1 max-sm:w-full max-sm:justify-end sm:ml-auto sm:w-auto">
               {reset && (
                 <Button type="button" size="sm" data-slot="switch-band-pin" className="shrink-0 tabular-nums" title={pinFor(label(server), hold)} disabled={clearing} onKeyDown={noRepeat} onClick={() => onPin(server)}>
                   Set to {holdWords(hold)}
                 </Button>
               )}
               <Button type="button" size="sm" variant="outline" className="shrink-0" title="Return to auto (failover picks the server)" aria-busy={clearing || undefined}
-                onPointerDown={(e) => onClearPress(e.pointerType)} onKeyDown={(e) => { onClearPress("keys"); noRepeat(e) }} onClick={() => { if (!clearing) onClear(band.pick) }}>
+                onKeyDown={noRepeat} onClick={() => { if (!clearing) onClear(band.pick) }}>
                 {clearing ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PinOffIcon aria-hidden className="@max-[24rem]/menu:hidden" />}
                 Return to auto
               </Button>
@@ -280,46 +245,26 @@ function Band({ band, hold, reset, servers, sources, now, clearing, root, onPin,
           </>
         )
       }
-      case "auto": return (
-        <>
-          <Quiet className="shrink-0">Auto</Quiet>{dot}{name(band.serving)}
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            {ping(band.serving)}
-            <Button type="button" size="sm" variant="outline" data-slot="switch-band-pin" className="shrink-0 tabular-nums" title={pinFor(label(band.serving), hold)} onKeyDown={noRepeat} onClick={() => onPin(band.serving)}>
-              Pin {holdWords(hold)}
-            </Button>
-          </span>
-        </>
-      )
       case "checking": return <><Quiet className="shrink-0">Auto</Quiet><Quiet className="truncate">Checking…</Quiet></>
       case "empty": return <Toned tone="bad" className="truncate">No servers</Toned>
       case "offline": return <Toned tone="bad" className="truncate">Offline<Quiet> · {band.online} of {band.of} online</Quiet></Toned>
     }
   })()
   return (
-    <div ref={root} tabIndex={-1} data-slot="switch-band" data-band={band.kind}
+    <div data-slot="switch-band" data-band={band.kind}
       className={cn("flex min-w-0 shrink-0 items-center gap-1.5 border-b px-3 outline-none", band.kind === "pinned" ? "min-h-11 py-2 max-sm:flex-wrap max-sm:gap-y-1.5 sm:h-11 sm:flex-nowrap sm:py-0" : "h-11")}>
       {body}
     </div>
   )
 }
 
-/** The line under the list that says how long a pin holds, and beside it that a press of a row pins it for that long, as the band's
- * Pin and Set to do. It opens on the pin's own length while one holds and on 24h while none does, and Return to auto leaves it on
- * the length it had. A length writes nothing alone. All servers has no page of its own, so its footer ends in the way to every
- * server. */
+/** The line under the list that says how long a press of a row pins it for, as the band's Set to does. It opens on the pin's own
+ * length while one holds and on 24h while none does, and Return to auto leaves it on the length it had. A length writes nothing
+ * alone. All servers has no page of its own, so its footer ends in the way to every server. */
 function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: (hold: HoldSeconds) => void; all: boolean; onClose: () => void }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs">
-        <Quiet className="shrink-0">Pin for</Quiet>
-        <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Pin for" value={String(hold)} className="grid shrink-0 auto-cols-fr grid-flow-col"
-          onValueChange={(value) => { const seconds = HOLD_SECONDS.find((s) => String(s) === value); if (seconds) onHold(seconds) }}>
-          {/* The arrows choose the length they reach, as a radio group's do. */}
-          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className="px-3 tabular-nums" onKeyDown={stepHold} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
-        </ToggleGroup>
-        <Quiet className="min-w-0">Pick a server · pins for {holdWords(hold)}</Quiet>
-      </div>
+      <HoldFooter label="Pin for" holds={HOLD_SECONDS} hold={hold} onHold={onHold} />
       {all && (
         <div className="-mx-1 mt-1 border-t px-1 pt-1">
           <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground w-full justify-between font-normal">
@@ -335,16 +280,17 @@ function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: 
  * takes a press as the menu opens, which would read as a row chosen. */
 const UNMOVED = "[&_[cmdk-item][data-selected=true]]:bg-transparent"
 
-/** The menu of an owner's servers, in the Exit menu's frame and rows: the band on top, then its pool in the daemon's order, headed
- * on the line of Ping and Stability by the owner's name and, when two or more slots follow it, every slot a pin moves, and the
- * footer's Pin for under it. The row the slots are on is tagged In use, and it and the pinned server's row, tagged Pinned, take no
- * press: the band pins them. A press on any other row pins it for the length Pin
- * for has chosen, as one press of the Exit menu's switches. Until the reader moves the highlight, by the keys, a search or the pointer
+/** The menu of an owner's servers, in the Exit menu's frame and rows: the band on top while a pin holds or no server carries the
+ * routes, then its pool in the daemon's order, headed on the line of Ping and Stability by the owner's name and, when two or more
+ * slots follow it, every slot a pin moves, and the footer's Pin for under it. The pinned server's row leads with the filled pin, and
+ * on Auto the row the slots are on with the check, both in the medium weight, as the Exit menu marks the Exit a route is on. A press
+ * on any row, those two included, pins it for the length Pin for has chosen, as one press of the Exit menu's switches; while Return
+ * to auto is out every row waits. Until the reader moves the highlight, by the keys, a search or the pointer
  * over a row that takes a press, Enter in the search pins nothing.
  * After a failed Test that row's Ping cell is the Test's for its minute, with its reason under the server's name. */
-function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sources, pick, clearing, result, now, align, factSide, onPick, onClear, onClose }: {
+function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sources, pick, clearing, result, now, align, onPick, onClear, onClose }: {
   open: boolean; owner: Owner; slots: readonly SlotView[]; splitRoutes?: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]
-  pick: Preferred | null; clearing: boolean; result: ProbeResult | null; now: number; align?: "start" | "end"; factSide?: "left" | "right"; onPick: (server: LineageId, seconds: HoldSeconds) => void; onClear: (pick: Preferred) => void; onClose: () => void
+  pick: Preferred | null; clearing: boolean; result: ProbeResult | null; now: number; align?: "start" | "end"; onPick: (server: LineageId, seconds: HoldSeconds) => void; onClear: (pick: Preferred) => void; onClose: () => void
 }) {
   const [search, setSearch] = useState("")
   /* The length the reader chose in Pin for, and whether they have moved the highlight, both forgotten each time the menu opens. A
@@ -361,13 +307,11 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
     setWasPick(pick)
     if (open && wasPick && !pick && chosen === null && Date.parse(wasPick.endsAt) > now) setChosen(pinHold(wasPick, now))
   }
-  const bandRoot = useRef<HTMLDivElement>(null)
-  /* How the last Return to auto was pressed: by touch the keys go to the band's Pin as it ends, so no keyboard rises over the list. */
-  const clearedBy = useRef("keys")
+  const list = useRef<HTMLDivElement>(null)
   const cards = useOptionCards()
   const usages = ownerUsages(owner.exit, slots, splitRoutes).map((usage) => ({ usage, route: usageRoute(usage, splitRoutes) }))
   const followers = slotNames(usages.map((u) => u.usage))
-  /* In use says what the runtime reports in use. A row is kept on what the lines draw, a last known server included. */
+  /* In use says what the runtime reports in use. The band is on what the lines draw, a last known server included. */
   const inUse = new Set(usages.flatMap(({ route }) => route.appliedServer ?? []))
   const drawn = new Set(usages.flatMap(({ route }) => drawnServer(route) ?? []))
   const pool = owner.view.order.flatMap((id) => servers.get(id) ?? [])
@@ -381,39 +325,38 @@ function SwitchMenu({ open, owner, slots, splitRoutes, ruleLists, servers, sourc
   })
   const shown = moved || search !== ""
   const pinIt = (server: LineageId) => { if (!clearing) onPick(server, hold) }
-  /* Return to auto goes with the pin it ends, and the menu stays open: the keys it had go back to the search, not the page, or to
-   * the band after a touch. */
-  const pinned = band.kind === "pinned"
+  /* Return to auto goes with the pin it ends, and the menu stays open: the keys it had go back to the search, not the page. */
+  const pinned = band?.kind === "pinned"
   useLayoutEffect(() => {
     if (pinned || !open || document.activeElement !== document.body) return
-    const touched = clearedBy.current === "touch" || clearedBy.current === "pen"
-    const to = touched ? bandRoot.current?.querySelector<HTMLElement>("[data-slot=switch-band-pin]") ?? bandRoot.current : searchOf(bandRoot.current)
-    to?.focus({ preventScroll: true })
+    searchOf(list.current)?.focus({ preventScroll: true })
   }, [pinned, open])
   return (
-    <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} align={align} factSide={factSide}
-      header={<Band band={band} hold={hold} reset={pinned && hold !== own} servers={servers} sources={sources} now={now} clearing={clearing} root={bandRoot} onPin={pinIt} onClear={onClear} onClearPress={(by) => { clearedBy.current = by }} />}
+    <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} align={align}
+      header={band && <Band band={band} hold={hold} reset={pinned && hold !== own} servers={servers} sources={sources} now={now} clearing={clearing} onPin={pinIt} onClear={onClear} />}
       onKeyDown={(e) => {
         if (moves(e)) setMoved(true)
         else if (e.key === "Enter" && !shown && e.target instanceof Element && e.target.matches("[cmdk-input]")) e.preventDefault()
       }}
       footer={<PinFooter hold={hold} onHold={setChosen} all={owner.exit.kind === "all"} onClose={onClose} />}>
       <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>
-      <CommandGroup className={cn(!shown && UNMOVED)} onPointerMove={(e) => { if (!moved && e.target instanceof Element && e.target.closest('[cmdk-item]:not([aria-disabled="true"])')) setMoved(true) }}
+      <CommandGroup ref={list} className={cn(!shown && UNMOVED)} onPointerMove={(e) => { if (!moved && e.target instanceof Element && e.target.closest('[cmdk-item]:not([aria-disabled="true"])')) setMoved(true) }}
         heading={<Head title={<><span className="text-foreground">{owner.view.name}</span>{followers.length > 1 && ` · ${listed(followers)}`}</>} />}>
         {pool.map((s) => {
-          const row = switchRow(s.id, { inUse: drawn, pick, clearing })
           const failure = result?.lineage === s.id ? testWords(result) : null
           const answer = failure && result && <span className="flex justify-end"><TestAnswer result={result} carded={false} /></span>
           const pinnedHere = pick?.server === s.id
-          const carries = inUse.has(s.id)
+          const carries = !pinnedHere && inUse.has(s.id)
+          const said = pinnedHere ? "Pinned" : carries ? `In use: ${on(s.id)}` : null
+          const lead = said && (
+            <span role="img" aria-label={said} title={said} className="flex">
+              {pinnedHere ? <PinIcon aria-hidden className="text-foreground size-3.5 shrink-0 fill-current" /> : <CheckIcon aria-hidden className="text-foreground size-3.5 shrink-0" />}
+            </span>
+          )
           return (
-            <ServerOption key={s.id} server={s} source={sourceName(s)} disabled={row !== "open"} data-pinned={pinnedHere || undefined}
-              under={(pinnedHere || carries || failure) && <>
-                {(pinnedHere || carries) && <span className="flex flex-wrap gap-1">{pinnedHere && <PinnedTag />}{carries && <InUseTag label={`In use: ${on(s.id)}`} />}</span>}
-                {failure && <Quiet>{failure.reason}</Quiet>}
-              </>}
-              className={cn(row === "kept" && KEPT)} onSelect={() => pinIt(s.id)}>
+            <ServerOption key={s.id} server={s} source={sourceName(s)} disabled={clearing} lead={lead} data-pinned={pinnedHere || undefined} data-current={carries || undefined}
+              under={failure && <Quiet>{failure.reason}</Quiet>}
+              className={cn((pinnedHere || carries) && "font-medium")} onSelect={() => pinIt(s.id)}>
               {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
               <ServerStats server={s} now={now} hover={cards.held(`server:${s.id}`)} answer={answer} />
             </ServerOption>

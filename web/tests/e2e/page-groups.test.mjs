@@ -249,27 +249,25 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. at 360 px a group's box is a 40px button, the name 40px tall beside it, clear of the dot, and nothing scrolls sideways", async () => {
+  test("17. at 360 px a group's box is the stock 16px box, its press 28px, 12px in from the table's edge and clear of the dot and the name, and nothing scrolls sideways", async () => {
     const { page, close } = await open("groups/all-aurora", { width: 360 })
     try {
       await row(page, "Amsterdam").waitFor()
+      const edge = await page.locator("table").evaluate((t) => t.getBoundingClientRect().left)
       for (const name of ["Frankfurt", "Amsterdam", "Paris"]) {
-        const [box, mark, dot, label, stability] = await row(page, name).evaluate((tr) => [
-          "[role=checkbox]", "[role=checkbox] > span", "td[data-col=status] [role=img]", "[data-slot=server-name]", "td[data-col=stability] [aria-label]",
+        const [box, dot, label] = await row(page, name).evaluate((tr) => [
+          "[role=checkbox]", "td[data-col=status] [role=img]", "[data-slot=server-name]",
         ].map((q) => tr.querySelector(q)?.getBoundingClientRect().toJSON() ?? null))
-        assert.deepEqual([box.width, box.height], [40, 40], `${name}: the box's button`)
-        assert.deepEqual([mark.width, mark.height], [16, 16], `${name}: the box itself`)
-        assert.ok(Math.abs(mark.x + 8 - (box.x + 20)) < 0.5 && Math.abs(mark.y + 8 - (box.y + 20)) < 0.5, `${name}: the box at its button's centre`)
+        assert.deepEqual([box.width, box.height], [16, 16], `${name}: the box`)
+        assert.ok(box.left - edge >= 12, `${name}: the box ${box.left - edge}px in from the table's edge`)
         assert.ok(box.right <= dot.left, `${name}: the box ends at ${box.right}, the dot starts at ${dot.left}`)
         assert.ok(box.right <= label.left, `${name}: clear of the name`)
-        assert.ok(label.height >= 40 && label.width >= 40, `${name}: the name is ${label.width}×${label.height}`)
-        assert.ok(stability.height >= 40, `${name}: Stability is ${stability.height}px tall`)
       }
-      const [rows, names] = await page.locator("tbody").evaluate((tb) => [[...tb.rows].map((tr) => tr.getBoundingClientRect().height), [...tb.querySelectorAll("[data-slot=server-name]")].map((b) => b.getBoundingClientRect().toJSON())])
-      assert.ok(rows.every((h) => h <= 41), `the rows stay ${rows}px tall`)
-      assert.ok(names.every((b, i) => i === 0 || b.top >= names[i - 1].bottom), "no name's press reaches the next row's")
-      const hit = await row(page, "Paris").getByRole("checkbox").evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.right - 1, r.top + r.height / 2)?.closest("[role=checkbox]") === el })
-      assert.ok(hit, "the box's right edge takes its own press")
+      const press = await row(page, "Paris").getByRole("checkbox").evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return [r.left - 5, r.right + 5, r.top - 5, r.bottom + 5].map((at, i) => document.elementFromPoint(i < 2 ? at : r.left + 8, i < 2 ? r.top + 8 : at)?.closest("[role=checkbox]") === el)
+      })
+      assert.deepEqual(press, [true, true, true, true], "the box takes a press 6px past each of its edges")
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "the page scrolls no sideways")
       assert.ok(await page.locator("table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), "nor the table")
     } finally {

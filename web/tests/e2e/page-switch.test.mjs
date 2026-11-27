@@ -937,22 +937,20 @@ describe("switching a group or a source to one of its servers", () => {
     }
   })
 
-  test("17. the row the slots are on takes no press wherever it stands, at full strength with no hover ground", async () => {
+  test("17. the row the slots are on stands where the daemon ranks it, marked by its check and the medium weight, and a press of it pins it there", async () => {
     owners()
     const { page, close } = await open("")
     try {
       await line(page, "EU").click()
       const ams = row(page, "Amsterdam")
       await ams.getByRole("img", { name: "In use: EU, Home" }).waitFor()
-      assert.equal(await busy(ams), true, "second in the order, and still no press")
-      await ams.locator("[data-slot=option-name]").hover()
-      await page.waitForTimeout(200)
-      const look = await ams.evaluate((o) => ({ ground: getComputedStyle(o).backgroundColor, opacity: getComputedStyle(o).opacity }))
-      assert.deepEqual(look, { ground: "rgba(0, 0, 0, 0)", opacity: "1" }, "full strength, no hover ground")
-      await ams.click({ force: true })
-      await page.waitForTimeout(300)
-      assert.equal(presses("l-ams").length, 0, "the row in use sends nothing")
-      assert.equal(await menu(page).isVisible(), true, "and closes nothing")
+      assert.deepEqual(await menu(page).getByRole("option").locator("[data-slot=option-name]").allInnerTexts(), ["Frankfurt", "Amsterdam", "Paris"], "second in the order, where it ranks")
+      assert.equal(await busy(ams), false, "it takes a press")
+      assert.deepEqual(await ams.evaluate((o) => ({ current: o.dataset.current, weight: getComputedStyle(o).fontWeight, check: o.querySelector("svg.lucide-check") !== null })), { current: "true", weight: "500", check: true })
+      await ams.click()
+      await menu(page).waitFor({ state: "detached" })
+      await until(() => presses("l-ams").length === 1, "the press pins the row in use")
+      assert.deepEqual(pressedFor("l-ams"), [86400], "for 24h, the length a menu opens with")
     } finally {
       await close()
     }
@@ -1021,7 +1019,7 @@ describe("switching a group or a source to one of its servers", () => {
 })
 
 describe("Switch for in a slot's Exit menu", () => {
-  test("17. Switch for is a radio group: the arrows choose the hold they reach, so leaving it for the search and Enter switches for that hold", async () => {
+  test("17. Switch for is a stock toggle group: the arrows move the keys along its holds, Space chooses one, and back in the search Enter switches for that hold", async () => {
     owners()
     const { page, close } = await open("")
     try {
@@ -1031,10 +1029,14 @@ describe("Switch for in a slot's Exit menu", () => {
       const checked = () => holds.locator("[aria-checked=true]").innerText()
       await page.keyboard.type("Direct")
       await holds.getByRole("radio", { name: "Always", exact: true }).focus()
+      const at = (hold) => holds.getByRole("radio", { name: hold, exact: true }).evaluate((el) => el === document.activeElement)
       await page.keyboard.press("ArrowRight")
-      await until(async () => (await checked()) === "1h", "ArrowRight chooses 1h")
+      await until(() => at("1h"), "ArrowRight takes the keys to 1h")
+      assert.equal(await checked(), "Always", "and chooses nothing")
       await page.keyboard.press("ArrowRight")
-      await until(async () => (await checked()) === "4h", "ArrowRight again chooses 4h")
+      await until(() => at("4h"), "ArrowRight again takes them to 4h")
+      await page.keyboard.press("Space")
+      await until(async () => (await checked()) === "4h", "Space chooses 4h")
       await opened(page).locator("[cmdk-input]").focus()
       await page.keyboard.press("Enter")
       await until(() => requests("PUT", "api/slots/eu").length === 1, "Enter switches")

@@ -120,7 +120,7 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
-  test("a row's Refresh, Edit and Delete are 28px, its Used by links keep their underline, Add list and Create split route are in full ink, and on a phone every press is 40px", async () => {
+  test("a row's Refresh, Edit and Delete are 28px, its Used by links keep their underline, Add list and Create split route are in full ink, and on a phone Used by stands under a name", async () => {
     seed(US, bundle(), profile(), COMMUNITY)
     seedSplit([ruleView("r1", "us", { kind: "block" }), ruleView("r2", "streaming", { kind: "direct" }), ruleView("r3", "p-block", { kind: "block" }), ruleView("r4", "community", { kind: "block" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })
@@ -155,18 +155,15 @@ describe("Rule lists, grouped by their source", () => {
         return r.width > 0 ? [[el.getAttribute("aria-label") ?? el.textContent.trim(), Math.round(r.width), Math.round(r.height)]] : []
       }))
       assert.ok(presses.some(([name]) => name === "Home"), "Used by is under a name on a phone")
-      assert.deepEqual(presses.filter(([, w, h]) => w < 40 || h < 40), [], "every press is 40px on a phone")
       await page.getByRole("button", { name: "More for Community" }).click()
       await page.getByRole("menuitem", { name: "Edit" }).click()
-      /* Its height as laid out, the dialog's opening zoom aside. */
-      const tall = await dialog(page, "Edit rule list").getByRole("button", { name: /^Format & limits/ }).evaluate((el) => el.offsetHeight)
-      assert.ok(tall >= 40, `Format & limits is ${tall}px on a phone`)
+      await dialog(page, "Edit rule list").getByRole("button", { name: /^Format & limits/ }).waitFor()
     } finally {
       await close()
     }
   })
 
-  test("at 360 px a row's Updated or Refresh failing and its Used by links, wrapped, are 40px presses none of which overlaps another, and a tap on a wrapped link opens its own split route", async () => {
+  test("at 360 px a row's Updated or Refresh failing and its Used by links, wrapped, are presses none of which overlaps another, and a tap on a wrapped link opens its own split route", async () => {
     const BROKEN = remoteRuleList("broken", "Broken", { entries: 900 })
     seed(COMMUNITY, BROKEN)
     const names = ["Living room television", "Office upstairs", "Guest network wifi"]
@@ -184,7 +181,6 @@ describe("Rule lists, grouped by their source", () => {
           return r.width > 0 ? [{ name: el.getAttribute("aria-label") ?? el.textContent.trim(), top: r.top, bottom: r.bottom, left: r.left, right: r.right }] : []
         }))
         assert.ok(presses.some((p) => lead.test(p.name)), `${name}: its fact is a press: ${JSON.stringify(presses.map((p) => p.name))}`)
-        assert.deepEqual(presses.filter((p) => p.bottom - p.top < 40).map((p) => p.name), [], `${name}: every press is 40px tall`)
         const links = presses.filter((p) => names.includes(p.name))
         assert.equal(links.length, 3, `${name}: Used by links each split route`)
         assert.ok(new Set(links.map((l) => Math.round(l.top))).size > 1, `${name}: the links wrap`)
@@ -322,6 +318,31 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
+  test("a source's fold chevron stands 12px in from the table's edge, its address under its name, and an unfolded list's name under its source's", async () => {
+    seed(bundle(), profile())
+    for (const width of [1280, 360]) {
+      const { page, close } = await open("rule-lists", { width })
+      try {
+        await unfold(page, "geosite.dat", "RoscomVPN")
+        const header = rows(page).filter({ hasText: "Profile · 3 lists" })
+        const laid = await header.evaluate((tr) => {
+          const table = tr.closest("table").getBoundingClientRect()
+          const fold = tr.querySelector("button[aria-expanded]")
+          const name = fold.querySelector(".font-semibold").getBoundingClientRect()
+          return { fold: fold.getBoundingClientRect().left - table.left, chevron: fold.querySelector("svg").getBoundingClientRect().left - table.left, name: name.left - table.left }
+        })
+        assert.ok(laid.fold >= 8, `${width} px: the fold's hover ground ${laid.fold}px in from the table's edge`)
+        assert.ok(laid.chevron >= 12, `${width} px: the chevron ${laid.chevron}px in`)
+        const child = await listRow(page, "Block sites").getByRole("button", { name: "Block sites", exact: true }).evaluate((el) => el.getBoundingClientRect().left - el.closest("table").getBoundingClientRect().left)
+        assert.ok(Math.abs(child - laid.name) < 1, `${width} px: Block sites at ${child}px under RoscomVPN at ${laid.name}px`)
+        const address = await header.getByText("Profile · 3 lists · ").evaluate((el) => el.getBoundingClientRect().left - el.closest("table").getBoundingClientRect().left)
+        assert.ok(Math.abs(address - laid.name) < 1, `${width} px: its address at ${address}px under its name`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("on a phone a profile's list is edited by its name, with no menu, and a bundle's list keeps its menu for Edit and Delete", async () => {
     seed(bundle(), profile())
     const { page, close } = await open("rule-lists", { width: 360, height: 800 })
@@ -330,7 +351,7 @@ describe("Rule lists, grouped by their source", () => {
       for (const name of ["Block sites", "Proxy sites", "Direct IPs"]) {
         assert.equal(await listRow(page, name).getByRole("button", { name: `More for ${name}` }).count(), 0, `${name} has no menu`)
         const [w, h] = await listRow(page, name).getByRole("button", { name, exact: true }).evaluate((el) => [el.offsetWidth, el.offsetHeight])
-        assert.ok(w > 0 && h >= 40, `${name}'s name is a 40px press, ${w}×${h}`)
+        assert.ok(w > 0 && h >= 28, `${name}'s name is a 28px press, ${w}×${h}`)
       }
       await listRow(page, "Block sites").getByRole("button", { name: "Block sites", exact: true }).click()
       await dialog(page, "Edit rule list").waitFor()
@@ -352,7 +373,7 @@ describe("Rule lists, grouped by their source", () => {
       await make.waitFor()
       assert.equal(await make.count(), 1, "one Create split route on a phone")
       const [w, h] = await make.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
-      assert.ok(w >= 40 && h >= 40, `a 40px press: ${w}×${h}`)
+      assert.ok(w >= 40 && h >= 24, `a stock small button: ${w}×${h}`)
       assert.equal(await make.getAttribute("data-variant"), "outline")
       const under = await Promise.all([make, header.getByText("Profile · 3 lists · ")].map((el) => el.evaluate((n) => n.getBoundingClientRect().top)))
       assert.ok(under[0] > under[1], "under the profile's address")

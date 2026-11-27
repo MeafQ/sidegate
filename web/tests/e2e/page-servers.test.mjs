@@ -844,28 +844,28 @@ describe("the Servers table", () => {
 })
 
 describe("the Servers table at rest", () => {
-  test("17. an offline server's row says Offline in words beside its name, is tinted and strikes its last ping, so it reads without the dot's colour", async () => {
+  test("17. an offline server's row says so by its dot, heard as Offline, its tint and its struck last ping, with no pill beside its name", async () => {
     const frankfurt = server("l-fra", "Frankfurt", "DE", 9)
     daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...frankfurt, health: { ...frankfurt.health, verdict: "failed" } }] })
     const { page, close } = await open("servers", { width: 1280 })
     try {
       const down = rowOf(page, "Frankfurt")
-      await down.locator("[data-slot=offline-tag]").waitFor()
-      assert.equal(await down.locator("[data-slot=offline-tag]").innerText(), "Offline")
-      assert.equal(await down.locator("[data-slot=offline-tag] svg.lucide-circle-alert").count(), 1, "an icon of its own, not a dot")
-      assert.equal(await down.locator("[data-slot=offline-tag]").evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.offsetHeight / 2), true, "a pill, as New is")
+      await down.locator("[data-col=ping] .line-through").waitFor()
+      assert.equal(await page.locator("[data-slot=offline-tag]").count(), 0, "no Offline pill anywhere")
+      assert.equal(await down.locator("[data-col=status] [role=img]").getAttribute("aria-label"), "Offline", "the dot heard as Offline")
+      assert.match(await down.locator("[data-col=status] [role=img]").getAttribute("title"), /^Offline/, "and so on hover")
       assert.equal(await down.getAttribute("data-offline"), "true")
       assert.notEqual(await down.evaluate((tr) => getComputedStyle(tr).backgroundColor), "rgba(0, 0, 0, 0)", "the row tinted")
-      assert.equal(await down.locator("[data-col=ping] .line-through").count(), 1, "its last ping struck through")
+      assert.equal(await down.locator("[data-col=name]").innerText(), "Frankfurt", "its name alone in its cell")
       const up = rowOf(page, "Amsterdam")
-      assert.equal(await up.locator("[data-slot=offline-tag]").count(), 0, "a server online has none")
       assert.equal(await up.getAttribute("data-offline"), null)
+      assert.equal(await up.locator("[data-col=ping] .line-through").count(), 0, "a server online strikes nothing")
     } finally {
       await close()
     }
   })
 
-  test("17. a fact says at rest that it opens a card, words under a dotted rule and the bars on a ground under the pointer, and the name underlines anywhere on its row", async () => {
+  test("17. a fact says at rest that it opens a card, words under a dotted rule and the bars on a ground under the pointer, and the name underlines under the pointer alone", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       const row = rowOf(page, "Frankfurt")
@@ -878,8 +878,12 @@ describe("the Servers table at rest", () => {
       await bars.hover()
       await until(async () => (await ground()) !== before, "the bars' ground under the pointer")
       const name = row.getByRole("button", { name: "Frankfurt", exact: true })
+      const line = () => name.evaluate((el) => getComputedStyle(el).textDecorationLine)
       await row.locator("[data-col=protocol]").hover()
-      await until(async () => (await name.evaluate((el) => getComputedStyle(el).textDecorationLine)) === "underline", "the name underlined from anywhere on its row")
+      await page.waitForTimeout(200)
+      assert.equal(await line(), "none", "no underline from elsewhere on its row")
+      await name.hover()
+      await until(async () => (await line()) === "underline", "the name underlined under the pointer")
     } finally {
       await close()
     }
@@ -932,68 +936,35 @@ describe("the Servers table at rest", () => {
 })
 
 describe("the Servers table's rest cues, tap areas and keys", () => {
-  /** The contrast of an element's text against the grounds drawn under it, every ancestor's composited on a canvas. */
-  const contrastOf = (locator) => locator.evaluate((el) => {
-    const g = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })
-    const paint = (color) => { g.fillStyle = color; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3) }
-    paint("#fff")
-    const grounds = []
-    for (let at = el; at; at = at.parentElement) grounds.unshift(getComputedStyle(at).backgroundColor)
-    let ground
-    for (const color of grounds) ground = paint(color)
-    const ink = paint(getComputedStyle(el).color)
-    const lum = (rgb) => { const [r, gr, b] = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * gr + 0.0722 * b }
-    const [hi, lo] = [lum(ink), lum(ground)].toSorted((a, b) => b - a)
-    return (hi + 0.05) / (lo + 0.05)
-  })
   const size = (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
 
-  for (const [theme, least] of [["light", 5.5], ["dark", 7]]) {
-    test(`17. ${theme}: Offline beside a name reads at ${least}:1 or more on its tinted row`, async () => {
-      daemon.set({ catalogue: auroraWithDown("l-fra") })
-      const { page, close } = await open("servers", { theme })
-      try {
-        const tag = rowOf(page, "Frankfurt").locator("[data-slot=offline-tag]")
-        await tag.waitFor()
-        const ratio = await contrastOf(tag)
-        assert.ok(ratio >= least, `Offline at ${ratio.toFixed(2)}:1`)
-      } finally {
-        await close()
-      }
-    })
-  }
-
-  test("17. a server's name is underlined at rest inside its own box, goes to the ink under the pointer on its row, and to the accent ground on itself", async () => {
+  test("17. a server's name has no underline at rest, goes to the ink under the pointer on its row, and to an underline and the accent ground on itself", async () => {
     const { page, close } = await open("servers", { theme: "light" })
     try {
       const name = rowOf(page, "Paris").locator("[data-slot=server-name]")
       await name.waitFor()
       const drawn = () => name.evaluate((el) => {
         const s = getComputedStyle(el)
-        return { line: s.textDecorationLine, decoration: s.textDecorationColor, color: s.color, ground: s.backgroundColor }
+        return { line: s.textDecorationLine, color: s.color, ground: s.backgroundColor }
       })
       const rest = await drawn()
-      assert.equal(rest.line, "underline", "an underline at rest")
-      assert.equal(await name.evaluate((el) => {
-        const words = el.firstElementChild
-        return getComputedStyle(words).overflow === "hidden" && parseFloat(getComputedStyle(words).paddingBottom) >= 2 && parseFloat(getComputedStyle(el).textUnderlineOffset) <= 2
-      }), true, "the words cut inside a box that keeps 2px under them, the rule 2px under the line, so nothing cuts the rule")
+      assert.equal(rest.line, "none", "no underline at rest")
       await rowOf(page, "Paris").locator("td").last().hover()
-      await until(async () => (await drawn()).decoration !== rest.decoration, "the row's hover inks the rule")
       await page.waitForTimeout(300)
       const onRow = await drawn()
+      assert.equal(onRow.line, "none", "none on the row's hover")
       await name.hover()
       await until(async () => (await drawn()).ground !== onRow.ground, "the name's own hover takes the accent ground")
       await page.waitForTimeout(300)
       const onName = await drawn()
+      assert.equal(onName.line, "underline", "and the underline")
       assert.equal(onName.color, onRow.color, "in the ink, not the primary")
-      assert.notEqual(onName.decoration, onRow.decoration, "its rule in the full ink")
     } finally {
       await close()
     }
   })
 
-  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters, Stability's marks and header are 40px tall to tap; from 640 px the headers are 28px tall buttons, the icon and a chevron, inside their cells", async () => {
+  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are 28px tall buttons, the icon and a chevron, inside their cells", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     for (const width of [360, 1280]) {
       const { page, close } = await open("servers", { width })
@@ -1005,22 +976,37 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await header.isVisible(), width >= 640, `${width} px: ${column}'s header ${width >= 640 ? "is" : "is not"} a button`)
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
-            assert.deepEqual(await size(header), [36, 28], `${column}'s header button`)
+            assert.deepEqual(await size(header), [24, 28], `${column}'s header button`)
             assert.equal(await header.locator("svg.lucide-chevron-down").count(), 1, `${column}'s header has the chevron every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }
         }
         const mark = rowOf(page, "Paris").locator("td[data-col=stability] button")
-        const [w, h] = await size(mark)
-        if (width < 640) {
-          assert.ok(w >= 40 && h >= 40, `360 px: Stability's mark is ${w}×${h}`)
-          assert.ok((await size(page.locator("thead").getByRole("button", { name: "Stability", exact: true })))[1] >= 40, "360 px: Stability's header is 40px tall")
-        } else {
+        if (width >= 640) {
           assert.deepEqual(await size(rowOf(page, "Paris").getByRole("button", { name: "Test", exact: true })), [28, 28], "Test is a 28px icon button")
           assert.equal(await mark.evaluate((el) => getComputedStyle(el).borderTopStyle), "solid", "Stability's mark is a bordered pill at rest")
         }
       } finally {
         await close()
+      }
+    }
+  })
+
+  test("17. the first column's header, a filter button or its phone icon, stands 8px or more in from the table's edge, on All servers and on a group's tab, at every width", async () => {
+    for (const [path, column] of [["servers", "Status"], ["groups/all-aurora", "Selection"]]) {
+      for (const width of [360, 1280]) {
+        const { page, close } = await open(path, { width })
+        try {
+          await rowOf(page, "Paris").waitFor()
+          const inset = await page.locator("thead th").first().evaluate((th) => {
+            const table = th.closest("table").getBoundingClientRect()
+            const drawn = [...th.querySelectorAll("button, [data-slot=header-mark]")].find((el) => el.offsetWidth > 0)
+            return { label: drawn?.getAttribute("aria-label") ?? drawn?.dataset.slot, left: Math.round(drawn.getBoundingClientRect().left - table.left), inside: drawn.getBoundingClientRect().right <= th.getBoundingClientRect().right + 0.5 }
+          })
+          assert.ok(inset.left >= 8 && inset.inside, `${path} at ${width} px: ${column}'s ${inset.label} ${inset.left}px in, inside its cell`)
+        } finally {
+          await close()
+        }
       }
     }
   })
@@ -1037,29 +1023,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. at 360 px a filter chip's Edit and × stand 8px apart, each in a frame of its own", async () => {
-    const { page, close } = await open("servers", { width: 360, height: 800 })
-    try {
-      await rowOf(page, "Paris").waitFor()
-      await openFilter(page, "Country")
-      await page.getByRole("dialog").getByRole("option", { name: /France/ }).click()
-      await page.keyboard.press("Escape")
-      const chip = page.getByRole("group", { name: "Country filter", exact: true })
-      const [edit, remove] = await chip.locator("button").evaluateAll((buttons) => buttons.map((b) => {
-        const r = b.getBoundingClientRect()
-        const c = getComputedStyle(b)
-        return { left: r.left, right: r.right, height: r.height, leftBorder: c.borderLeftWidth, rounded: [c.borderTopLeftRadius, c.borderTopRightRadius] }
-      }))
-      assert.ok(remove.left - edit.right >= 8, `${remove.left - edit.right}px between Edit and ×`)
-      assert.equal(remove.leftBorder, "1px", "× has its own left edge")
-      assert.ok([...edit.rounded, ...remove.rounded].every((r) => r !== "0px"), "every end rounded")
-      assert.ok(edit.height >= 40 && remove.height >= 40, "both 40px tall")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. at 360 px every control of the filter popover is 40px tall, its tabs, toggles and regions 8px apart in frames of their own, and the popover never scrolls sideways", async () => {
+  test("17. at 360 px every tab of the filter popover fits it, and neither it nor the page scrolls sideways", async () => {
     const { page, close } = await open("servers", { width: 360, height: 800 })
     try {
       await rowOf(page, "Paris").waitFor()
@@ -1068,21 +1032,6 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       for (const tab of ["Status", "Country", "Name", "Source", "Protocol"]) {
         await dialog.getByRole("radio", { name: tab, exact: true }).click()
         await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-        /* A field is tapped anywhere in its frame. */
-        const short = await dialog.locator("button, [cmdk-item], input").evaluateAll((els) => els.map((e) => e.closest("[data-slot=input-group]") ?? e)
-          .filter((e) => e.offsetParent !== null && e.offsetHeight < 40 && !e.parentElement.closest("[cmdk-item]")).map((e) => `${e.textContent.trim() || e.getAttribute("aria-label")}: ${e.offsetHeight}px`))
-        assert.deepEqual(short, [], `${tab}: every tab, toggle, region and row 40px tall`)
-        /* Neighbours on one line stand 8px apart, each with its own edge all round. */
-        const crowded = await dialog.locator("[role=radiogroup], [role=group][aria-label=Regions]").evaluateAll((groups) => groups.flatMap((group) => {
-          const items = [...group.querySelectorAll(":scope > button")].map((b) => ({ b, r: b.getBoundingClientRect(), s: getComputedStyle(b) }))
-          return items.flatMap(({ b, r, s }, i) => {
-            const next = items[i + 1]
-            const words = b.textContent.trim()
-            const own = s.borderLeftWidth === "1px" && s.borderRightWidth === "1px" && [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius].every((x) => x !== "0px")
-            return [...(own ? [] : [`${words}: no frame of its own`]), ...(next && Math.abs(next.r.top - r.top) < 1 && next.r.left - r.right < 8 ? [`${words} → ${next.b.textContent.trim()}: ${next.r.left - r.right}px`] : [])]
-          })
-        }))
-        assert.deepEqual(crowded, [], `${tab}: every tab, toggle and region 8px from the next, in a frame of its own`)
         assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${tab}: no sideways scroll`)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, `${tab}: the page neither`)
       }
@@ -1091,42 +1040,29 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  for (const theme of ["light", "dark"]) {
-    test(`17. in ${theme} a Save as group that takes no press is drawn as every filled button that can't act is, dashed, with no forbidding cursor, and still says why`, async () => {
-      daemon.addAcme()
-      const { page, close } = await open("servers", { width: 1280, theme })
-      try {
-        await rowOf(page, "Amsterdam").waitFor()
-        await openFilter(page, "Country")
-        await page.getByRole("dialog").getByRole("option", { name: /Japan/ }).click()
-        await page.keyboard.press("Escape")
-        const saveAs = page.getByRole("button", { name: "Save as group", exact: true })
-        await until(async () => saveAs.isDisabled(), "Save as group takes no press")
-        await saveAs.hover()
-        /* The theme's colours come in by a transition as the page opens; read them once it ends. */
-        await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
-        const [own, filled] = await saveAs.evaluate((el) => {
-          /* A disabled Save beside it, in the same place, draws what every filled button that can't act draws. */
-          const save = Object.assign(document.createElement("button"), { disabled: true, textContent: "Save" })
-          save.dataset.variant = "default"
-          save.dataset.size = "default"
-          el.after(save)
-          const keys = ["color", "backgroundColor", "borderTopStyle", "borderTopColor", "borderTopWidth", "opacity", "cursor"]
-          const read = (b) => Object.fromEntries(keys.map((k) => [k, getComputedStyle(b)[k]]))
-          const both = [read(el), read(save)]
-          save.remove()
-          return both
-        })
-        assert.equal(own.borderTopStyle, "dashed")
-        assert.equal(own.cursor, "default")
-        assert.deepEqual(own, filled, `${theme}: as a disabled Save`)
-        assert.equal(await saveAs.getAttribute("title"), "No servers match current filters")
-        assert.notEqual(await saveAs.evaluate((el) => getComputedStyle(el).pointerEvents), "none", "its title in reach of the pointer")
-      } finally {
-        await close()
-      }
-    })
-  }
+  test("17. a Save as group that takes no press is the stock disabled outline button, no dashed frame, and its reason stands under the pointer", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await rowOf(page, "Amsterdam").waitFor()
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /Japan/ }).click()
+      await page.keyboard.press("Escape")
+      const saveAs = page.getByRole("button", { name: "Save as group", exact: true })
+      await until(async () => saveAs.isDisabled(), "Save as group takes no press")
+      const drawn = await saveAs.evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+        const c = getComputedStyle(el)
+        const box = el.getBoundingClientRect()
+        const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return { border: c.borderTopStyle, variant: el.dataset.variant, why: under?.closest("[title]")?.getAttribute("title") }
+      })
+      assert.deepEqual(drawn, { border: "solid", variant: "outline", why: "No servers match current filters" })
+      assert.equal(await saveAs.getAttribute("title"), "No servers match current filters")
+    } finally {
+      await close()
+    }
+  })
 
   test("17. In use wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
     owners()
@@ -1156,32 +1092,6 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
     assert.ok(wrapped > 0, "some width wraps the cell")
   })
-
-  for (const theme of ["light", "dark"]) {
-    test(`17. in ${theme}, Save as group taking no press is a dashed button whose words read 4.5:1, its reason in its title`, async () => {
-      daemon.addAcme()
-      const { page, close } = await open("servers", { theme })
-      try {
-        await rowOf(page, "Amsterdam").waitFor()
-        await openFilter(page, "Country")
-        await page.getByRole("dialog").getByRole("option", { name: /Japan/ }).click()
-        await page.keyboard.press("Escape")
-        const save = page.getByRole("button", { name: "Save as group", exact: true })
-        await until(async () => save.isDisabled(), "Save as group takes no press")
-        assert.equal(await save.getAttribute("title"), "No servers match current filters")
-        const drawn = await save.evaluate(async (el) => {
-          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
-          const c = getComputedStyle(el)
-          return { opacity: c.opacity, border: c.borderTopStyle, pointer: c.pointerEvents }
-        })
-        assert.deepEqual(drawn, { opacity: "1", border: "dashed", pointer: "auto" }, "full strength, a dashed frame, its title under the pointer")
-        const ratio = await contrastOf(save)
-        assert.ok(ratio >= 4.5, `its words read ${ratio.toFixed(2)}:1`)
-      } finally {
-        await close()
-      }
-    })
-  }
 
   test("17. a Test pressed with the daemon out of reach spins in the gauge's place at once, in the row and in the details", async () => {
     const { page, close } = await open("servers", { width: 1280 })

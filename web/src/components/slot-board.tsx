@@ -378,7 +378,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
     <Tip lines={lines}>
       <Link to={splitRouteAt(splitId)} state={{ inApp: true }} data-slot="split-state"
         aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Default offline" : defExitWords}, ${words}`}
-        className="hover:bg-muted/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none max-sm:min-h-10">
+        className="hover:bg-muted/50 -mx-1.5 flex min-h-6 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
         <span className="flex min-w-0 flex-1">
           <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
         </span>
@@ -427,7 +427,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   )
   return (
     <ActionCard lines={lines} action={action} slot="timer-segment" label={`Temporary switch: reverts to ${back} in ${left.heard}`} title={`Reverts to ${back} at ${at}`}
-      className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums max-sm:min-h-10")}>
+      className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
       <span ref={mark}>{left.shown} left</span>
       <ChevronDownIcon className="text-muted-foreground size-3 shrink-0" aria-hidden />
@@ -444,11 +444,11 @@ function OpenInUnifi({ name }: { name: string }) {
   )
 }
 
-/** What a failed slot says at the start of its tile's last line, in a red that reads 5.5:1 in both themes: its reason, with its
- * mark, in place of the line's plain words, so the header keeps its width for the name. */
+/** What a failed slot says at the start of its tile's last line, in the destructive red: its reason, with its mark, in place of the
+ * line's plain words, so the header keeps its width for the name. */
 function OfflineBadge({ words }: { words: string }) {
   return (
-    <span data-slot="offline-badge" className="border-destructive/30 bg-destructive/[0.08] dark:bg-destructive/20 inline-flex h-5 min-w-0 items-center gap-1 rounded-full border px-2 text-[0.625rem] font-medium text-red-800 dark:text-red-200">
+    <span data-slot="offline-badge" className="text-destructive inline-flex min-w-0 items-center gap-1 font-medium">
       <CircleAlertIcon aria-hidden className="size-3 shrink-0" /><span className="truncate">{words}</span>
     </span>
   )
@@ -470,7 +470,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         <TileDot slot={slot} servers={servers} />
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         {rename.text === null && (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-2">
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
             <OpenInUnifi name={slot.name} />
           </span>
@@ -478,15 +478,13 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       </div>
       {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
       {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
-      {/* On a phone the timed switch's end stands 8px off the Exit, each with its own corners, so neither takes the other's tap. */}
-      <ButtonGroup className="w-full min-w-0 max-sm:gap-2 max-sm:[&>*]:rounded-md! max-sm:[&>*]:border-l!">
+      <ButtonGroup className="w-full min-w-0">
         <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
           label={`Exit of ${slot.name}`} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
-      {/* On a phone the line is as tall as the 40px press it may hold, so a Pin or a Stability stands 8px clear of the Exit. */}
-      <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5 max-sm:min-h-10">
+      <div data-slot="slot-line" className="flex min-h-6 items-center gap-1.5">
         {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />
           : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />}
       </div>
@@ -559,7 +557,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
   if (adding === null) {
     const offered = nextSlotName(view.slots, view.vpnClients)
     return (
-      <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 transition-colors outline-none select-none aria-disabled:pointer-events-none aria-disabled:opacity-50")}
+      <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/50 transition-colors outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
         onClick={() => { if (!creating) setAdding({ offered, name: offered, exit: { kind: "block" }, pressedAt: null }) }}>
         {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add client
@@ -637,7 +635,7 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">
-          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current min-w-0 truncate rounded-sm font-medium underline underline-offset-2 transition-colors max-sm:min-h-10 max-sm:min-w-10"
+          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current min-w-0 truncate rounded-sm font-medium underline underline-offset-2 transition-colors"
             onClick={() => showTile(slot.id)}>{slot.name}</button>
           {i < failed.length - 1 && <span aria-hidden>,</span>}
         </span>

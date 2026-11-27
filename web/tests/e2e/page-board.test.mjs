@@ -759,7 +759,7 @@ describe("the board", () => {
         assert.equal(await named("EU").getByRole("alert").innerText(), "A name is required.", `${width} px`)
         assert.equal(await field("EU").inputValue(), "  ", `${width} px: Enter and leaving keep it open`)
         const sizes = await named("EU").evaluate((t) => ["Save name", "Cancel"].map((n) => t.querySelector(`button[aria-label="${n}"]`).getBoundingClientRect().height))
-        assert.deepEqual(sizes, width < 640 ? [40, 40] : [24, 24], `${width} px: its ✓ and ×`)
+        assert.deepEqual(sizes, [24, 24], `${width} px: its ✓ and ×`)
         await field("EU").press("Escape")
         await until(async () => (await focused()) === "Rename EU", `${width} px: Esc gives the focus back`)
         await page.keyboard.press("Enter")
@@ -1714,7 +1714,7 @@ const settled = (locator, property) => locator.evaluate(async (el, p) => {
 describe("the board at a glance", () => {
   const failEu = () => daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }]]) })
 
-  test("17. a failed slot's tile is red at its edge and in its ground, with an Offline badge whose words read 5.5:1 in either theme; a serving one has neither", async () => {
+  test("17. a failed slot's tile is red at its edge and in its ground, with Offline in the destructive red and its mark, no pill, whose words read 4.5:1 in either theme; a serving one has neither", async () => {
     for (const theme of ["light", "dark"]) {
       daemon.reset()
       const { page, close } = await open("", { theme, width: 1280 })
@@ -1731,9 +1731,9 @@ describe("the board at a glance", () => {
         assert.equal(await eu.locator("[data-slot=slot-line] [data-slot=offline-badge]").count(), 1, `${theme}: on the tile's last line, not its header`)
         assert.equal(await eu.getByText("Offline", { exact: true }).count(), 1, `${theme}: said once`)
         assert.equal(await badge.locator("svg").count(), 1, `${theme}: with its mark`)
-        assert.equal(await badge.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.offsetHeight / 2), true, `${theme}: a pill, as New is`)
+        assert.deepEqual(await badge.evaluate((el) => [getComputedStyle(el).borderTopWidth, getComputedStyle(el).backgroundColor]), ["0px", "rgba(0, 0, 0, 0)"], `${theme}: words and a mark, no pill`)
         const ratio = await contrastOf(badge)
-        assert.ok(ratio >= 5.5, `${theme}: the badge's words read ${ratio.toFixed(2)}:1`)
+        assert.ok(ratio >= 4.5, `${theme}: its words read ${ratio.toFixed(2)}:1`)
         assert.equal(await eu.getAttribute("data-failed"), "true")
         assert.notEqual(await eu.evaluate((el) => getComputedStyle(el).backgroundColor), rest, `${theme}: the failed tile's ground is its own`)
         assert.match(await eu.evaluate((el) => getComputedStyle(el).boxShadow), /rgb|oklch|lab/, `${theme}: and its edge`)
@@ -1790,7 +1790,7 @@ describe("the board at a glance", () => {
     }
   })
 
-  test("17. on a 360 px phone a tile's last line is 40 px, so a Pin or a Stability on it stands 8 px clear of the Exit", async () => {
+  test("17. on a 360 px phone no press on a tile's last line reaches over the Exit", async () => {
     const { page, close } = await open("", { width: 360, touch: true })
     try {
       const eu = tile(page, "EU")
@@ -1799,10 +1799,8 @@ describe("the board at a glance", () => {
       const exit = await eu.getByRole("combobox", { name: "Exit of EU" }).boundingBox()
       for (const press of await line.locator("button, a").all()) {
         const box = await press.boundingBox()
-        if (box.height < 40) continue
-        assert.ok(box.y - (exit.y + exit.height) >= 8, `${await press.getAttribute("aria-label")}: ${box.y - (exit.y + exit.height)} px off the Exit`)
+        assert.ok(box.y >= exit.y + exit.height, `${await press.getAttribute("aria-label")}: ${box.y - (exit.y + exit.height)} px off the Exit`)
       }
-      assert.equal((await line.boundingBox()).height, 40)
     } finally {
       await close()
     }
@@ -1833,22 +1831,21 @@ describe("the board at a glance", () => {
     }
   })
 
-  test("17. on a 360 px phone a short offline client's name above the board is 40 px each way to a finger", async () => {
+  test("17. on a 360 px phone a short offline client's name above the board is a press of its own, and nothing scrolls sideways", async () => {
     const tv = { ...slotView("tv", 1, { name: "TV", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString(), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
     const { page, close } = await open("", { width: 360, touch: true })
     try {
       const show = page.locator("[data-slot=offline-summary]").getByRole("button", { name: "Show TV" })
       await show.waitFor()
-      const { width, height } = await show.boundingBox()
-      assert.ok(width >= 40 && height >= 40, `Show TV is ${width}×${height}`)
+      assert.equal(await show.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el }), true, "its middle takes its own press")
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
     } finally {
       await close()
     }
   })
 
-  test("17. on a 360 px phone a split route's line is 40 px tall, a timed switch's end 40 px tall, 8 px off its Exit with corners of its own, and a tile's header buttons 8 px apart", async () => {
+  test("17. on a 360 px phone a timed switch's end joins its Exit in one button group, as on a wide screen, and a split route's line is as tall as a plain slot's", async () => {
     const US = ruleList("us", "US streaming")
     daemon.set(seedRules(US))
     const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }]
@@ -1860,18 +1857,15 @@ describe("the board at a glance", () => {
     try {
       const line = tile(page, "Apple TV").locator("[data-slot=split-state]")
       await line.waitFor()
-      assert.equal((await line.boundingBox()).height, 40, "the split route's line")
+      assert.equal(Math.round((await line.boundingBox()).height), 24, "the split route's line")
       const timer = tile(page, "EU").locator("[data-slot=timer-segment]")
       await timer.waitFor()
       const exit = tile(page, "EU").getByRole("combobox", { name: "Exit of EU" })
       const [t, x] = [await timer.boundingBox(), await exit.boundingBox()]
-      assert.equal(t.height, 40, "the timed switch's end")
-      assert.equal(Math.round(t.x - (x.x + x.width)), 8, "8 px off the Exit")
-      const corners = (el, side) => el.evaluate((e, s) => { const c = getComputedStyle(e); return [c[`borderTop${s}Radius`], c[`borderBottom${s}Radius`]] }, side)
-      assert.ok((await corners(timer, "Left")).every((r) => parseFloat(r) > 0), "the end's own corners")
-      assert.ok((await corners(exit, "Right")).every((r) => parseFloat(r) > 0), "the Exit's own corners")
+      assert.equal(Math.round(t.height), Math.round(x.height), "the end as tall as its Exit")
+      assert.ok(Math.abs(t.x - (x.x + x.width)) < 1, "joined to the Exit")
       const [del, unifi] = [await tile(page, "EU").getByRole("button", { name: "Delete EU" }).boundingBox(), await tile(page, "EU").getByRole("link", { name: "Open EU in UniFi" }).boundingBox()]
-      assert.equal(Math.round(unifi.x - (del.x + del.width)), 8, "Delete and Open in UniFi 8 px apart")
+      assert.ok(unifi.x - (del.x + del.width) >= 4, "Delete and Open in UniFi apart")
     } finally {
       await close()
     }
@@ -1958,7 +1952,7 @@ describe("the board's add box, a tile's rename and a tile on a phone", () => {
     }
   })
 
-  test("17. at 360 px every press of a tile stands 8 px or more off the next: Delete and Open in UniFi, the header and the Exit, the Exit and the line under it", async () => {
+  test("17. at 360 px no press of a tile overlaps the next: Delete and Open in UniFi, the header and the Exit, the Exit and the line under it", async () => {
     const { page, close } = await open("", { width: 360, touch: true })
     try {
       const eu = tile(page, "EU")
@@ -1971,7 +1965,7 @@ describe("the board's add box, a tile's rename and a tile on a phone", () => {
         const under = Math.min(box(line).top, ...presses.map((b) => b.top))
         return { across: unifi.left - remove.right, header: exit.top - Math.max(rename.bottom, remove.bottom, unifi.bottom), line: under - exit.bottom }
       })
-      for (const [where, gap] of Object.entries(gaps)) assert.ok(gap >= 8, `${where}: ${gap} px`)
+      for (const [where, gap] of Object.entries(gaps)) assert.ok(gap >= 4, `${where}: ${gap} px`)
     } finally {
       await close()
     }

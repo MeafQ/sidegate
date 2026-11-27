@@ -39,14 +39,10 @@ export function Rows({ lines, className }: { lines: readonly Line[]; className?:
 /** Where a card opens beside what it describes. On a phone there is no beside, so every card opens under it. */
 export type Side = "left" | "right" | "bottom"
 
-/** What a card stands beside on a wide screen, when that is more than its trigger: a menu's option's card stands beside the whole
- * menu, level with the option, so it covers no option. */
-export type Beside = (trigger: Element) => DOMRect
-
 /** On a phone a card stands under its trigger, 16px in from the edge of the screen the trigger is nearer, whatever its place in its
  * row: anchored there with no width, a card opening from it is pushed back in by the 16px it keeps from the edge. */
 const PHONE_INSET = 16
-const underOnPhone: Beside = (trigger) => {
+const underOnPhone = (trigger: Element): DOMRect => {
   const t = trigger.getBoundingClientRect()
   const screen = document.documentElement.clientWidth
   return new DOMRect(t.x + t.width / 2 < screen / 2 ? PHONE_INSET : screen - PHONE_INSET, t.y, 0, t.height)
@@ -58,26 +54,18 @@ const useCardScope = P.createPopoverScope()
 type CardScope = ReturnType<typeof useCardScope>
 
 /** A card, mounted only while it is open, beside its trigger and not around it: a trigger at rest costs no popover, and is the same
- * element, its focus with it, whether its card is open or not. The anchor is its trigger, on a wide screen what it stands beside,
- * and on a phone the screen's width at the trigger's line. */
-function OpenCard({ trigger, beside, onOpenChange, ...content }: { trigger: { current: Element | null }; beside?: Beside; onOpenChange: (open: boolean) => void } & Omit<ComponentProps<typeof CardContent>, "scope">) {
+ * element, its focus with it, whether its card is open or not. The anchor is its trigger, and on a phone the screen's width at the
+ * trigger's line. */
+function OpenCard({ trigger, onOpenChange, ...content }: { trigger: { current: Element | null }; onOpenChange: (open: boolean) => void } & Omit<ComponentProps<typeof CardContent>, "scope">) {
   const scope = useCardScope(undefined)
   const isWide = useWide()
-  const against = isWide || content.level ? beside : underOnPhone
-  const measured = against ? { current: { getBoundingClientRect: () => (trigger.current ? against(trigger.current) : new DOMRect()) } } : trigger as { current: Element }
+  const measured = isWide || content.level ? trigger as { current: Element } : { current: { getBoundingClientRect: () => (trigger.current ? underOnPhone(trigger.current) : new DOMRect()) } }
   return (
     <P.Root {...scope} open onOpenChange={onOpenChange}>
       <P.Anchor {...scope} virtualRef={measured} />
       <CardContent scope={scope} {...content} />
     </P.Root>
   )
-}
-
-/** Beside the menu that holds the trigger, level with the trigger's row. */
-export const besideMenu = (row: string): Beside => (trigger) => {
-  const menu = (trigger.closest("[data-slot=popover-content]") ?? trigger).getBoundingClientRect()
-  const line = (trigger.closest(row) ?? trigger).getBoundingClientRect()
-  return new DOMRect(menu.x, line.y, menu.width, line.height)
 }
 
 /** Whether the screen is wide: one query and one listener for the whole page, however many cards read it, made by the first. */
@@ -239,11 +227,10 @@ const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "funct
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
 
 /** How a fact says at rest that it opens a card: words under a dotted rule, kept clear of the box's edges so nothing cuts it, which
- * goes to the ink under the pointer; and a mark, as Stability's bars, in a faint bordered pill that darkens under the pointer, its
- * tap area 40px square on a phone. The pill stands out past its own inset, so the mark ends where the column's words do. */
+ * goes to the ink under the pointer; and a mark, as Stability's bars, in a faint bordered pill that darkens under the pointer. The pill stands out past its own inset, so the mark ends where the column's words do. */
 const FACT_CUE = {
   words: "py-0.5 underline decoration-muted-foreground/65 decoration-dotted underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground",
-  mark: "-mr-[7px] rounded-md border border-border/60 bg-muted/35 px-1.5 py-0.5 transition-colors hover:bg-muted/80 max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-end",
+  mark: "-mr-[7px] rounded-md border border-border/60 bg-muted/35 px-1.5 py-0.5 transition-colors hover:bg-muted/80",
 } as const
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard
@@ -251,8 +238,8 @@ const FACT_CUE = {
  * card's lines. Its tap area is 28px tall. Each child is its own row, so a run of words and elements goes in one element. `cue` says
  * what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds, as a chip's word is drawn, named by
  * `label`. */
-export function Fact({ lines, className, label, side, beside, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
-  lines: Lines; className?: string; label?: string; side?: Side; beside?: Beside
+export function Fact({ lines, className, label, side, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
+  lines: Lines; className?: string; label?: string; side?: Side
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
   onKeyDown?: (e: KeyboardEvent) => void
@@ -275,7 +262,7 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
       )}
-      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} level={level} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} level={level} {...contentProps} />}
     </>
   )
 }
@@ -283,14 +270,14 @@ export function Fact({ lines, className, label, side, beside, level, held, onKey
 /** A card on a control that has its own action: a button's longer name, or what its action will do. Its owner can hold whether it
  * is open, and draw more than lines in it, as a server name's week does: `card` is given what draws the card around its content, and
  * says itself when it stands. That content sets its own width, and the card is as wide as it and no wider than the screen less
- * 32px. `beside` and `level` place its card as they place a fact's (`Fact`). */
-export function Tip({ lines, opens = "button", held, side, beside, level, card, children }: {
-  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; beside?: Beside; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
+ * 32px. `level` places its card as it places a fact's (`Fact`). */
+export function Tip({ lines, opens = "button", held, side, level, card, children }: {
+  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
   children: ReactElement<{ onClick?: (e: MouseEvent) => void }>
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard(opens, held)
   const action = children.props.onClick
-  const at = { trigger, beside, onOpenChange: setOpen, side, level, ...contentProps }
+  const at = { trigger, onOpenChange: setOpen, side, level, ...contentProps }
   return (
     <>
       <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>
@@ -301,12 +288,12 @@ export function Tip({ lines, opens = "button", held, side, beside, level, card, 
 
 /** A fact in a list's option, whose click picks the option. The list holds whether its card is open, since the keyboard's
  * highlight, not focus, opens it, and only one option's card is open at a time. */
-export function OptionFact({ lines, className, side, beside, children, ...held }: { lines: Lines; className?: string; side?: Side; beside?: Beside; children: ReactNode } & Held) {
+export function OptionFact({ lines, className, side, children, ...held }: { lines: Lines; className?: string; side?: Side; children: ReactNode } & Held) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard("option", held)
   return (
     <>
       <span {...triggerProps} className={className}>{children}</span>
-      {open && <OpenCard trigger={trigger} beside={beside} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} {...contentProps} />}
     </>
   )
 }

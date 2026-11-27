@@ -358,32 +358,20 @@ export const appliedOn = (slot: Route): LineageId | null => {
 /** Whether a route is on its owner's pick: applied on the picked server, as its line draws it, and not still landing there. */
 export const onPick = (slot: Route, pick: Preferred | null): boolean => pick !== null && appliedOn(slot) === pick.server
 
-/** What a server's row in the menu of an owner's servers does with a press. `open` pins it for the length Pin for has chosen.
- * `kept`, a server the slots are on or the pin that holds, takes none at full strength: the band's own Pin pins it in place, and
- * its Set to gives the pin that holds another length. While Clear is out the kept rows stay, and every other is `waiting`, at half
- * strength. A press closes the menu, so no row stands while one is out. */
-export type SwitchRow = "open" | "kept" | "waiting"
-
-export function switchRow(server: LineageId, { inUse, pick, clearing }: { inUse: ReadonlySet<LineageId>; pick: Preferred | null; clearing: boolean }): SwitchRow {
-  if (inUse.has(server) || pick?.server === server) return "kept"
-  return clearing ? "waiting" : "open"
-}
-
 /** What the band atop the menu of an owner's servers says, the first of these that holds: the pin that holds, with Return to auto
- * and, once Pin for has another length, Set to it; Auto on the server the routes are drawn on, whose Pin pins it where it is; Auto
+ * and, once Pin for has another length, Set to it; nothing, on Auto with a server the routes are drawn on, whose row says it; Auto
  * while the routes are checked; the pool with no servers; or the pool offline, with how many of its servers are online. */
 export type SwitchBand =
   | { kind: "pinned"; pick: Preferred }
-  | { kind: "auto"; serving: LineageId }
   | { kind: "checking" }
   | { kind: "empty" }
   | { kind: "offline"; online: number; of: number }
 
 export function switchBand({ pick, serving, checking, online, of }: {
   pick: Preferred | null; serving: LineageId | null; checking: boolean; online: number; of: number
-}): SwitchBand {
+}): SwitchBand | null {
   if (pick) return { kind: "pinned", pick }
-  if (serving !== null) return { kind: "auto", serving }
+  if (serving !== null) return null
   if (checking) return { kind: "checking" }
   return of === 0 ? { kind: "empty" } : { kind: "offline", online, of }
 }
