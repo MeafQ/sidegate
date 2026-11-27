@@ -628,7 +628,8 @@ describe("split routes", () => {
       assert.ok(Math.abs(alone - groupAlone) < 1 && Math.abs(groupAlone - groupWide) < 1, "alone in its group, the Exit takes the group's whole width")
       const corners = () => exit.evaluate((el) => { const c = getComputedStyle(el); return [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius] })
       await until(async () => new Set(await corners()).size === 1, "its corners to settle")
-      assert.notEqual((await corners())[0], "0px", "every corner round, as a lone button")
+      const stock = await page.evaluate(() => { const probe = document.body.appendChild(Object.assign(document.createElement("div"), { className: "rounded-md" })); const r = getComputedStyle(probe).borderTopRightRadius; probe.remove(); return r })
+      assert.deepEqual(await corners(), Array(4).fill(stock), "every corner the theme's, as a lone button: none squared off for a join")
     } finally {
       await close()
     }

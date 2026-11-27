@@ -6,8 +6,9 @@ import { Command, CommandInput } from "@/components/ui/command"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 
-/** A toggle group's chosen item, plainly marked: the outline variant's muted fill barely shows on a card. */
-export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+/** A toggle group's chosen item, plainly marked in ink: the outline variant's muted fill barely shows on a card, and the violet
+ * primary is kept for actions. */
+export const CHOSEN = "text-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background"
 
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
  * in order, and a value it doesn't offer, such as a provider's 2 hours or a retention set by hand, a button of its own in order
