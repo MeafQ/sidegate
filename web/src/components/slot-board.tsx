@@ -9,7 +9,7 @@ import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
-import { OpenMenus } from "@/components/switch-menu"
+import { OpenMenus, SwitchLine } from "@/components/switch-menu"
 import { NAME_REQUIRED, RenameButtons, useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
@@ -26,7 +26,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, routesOf, ruleRoute, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, ownerOf, poolOnline, routesOf, ruleRoute, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -148,6 +148,20 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   /* Every wait on the line, a pick or a move or a check, comes before the missing handshake, so the grace starts as the last one ends. */
   const connecting = useConnectingGrace(slot.createdAt, slotLine(slot, facts).kind === "notConnected")
   const state = slotLine(slot, { ...facts, connecting })
+  /* A failed route says its reason in the badge, and a pool's line keeps its pin, which can bring a server back. */
+  if (state.kind === "failed" || state.kind === "ownerOffline") {
+    const words = state.kind === "failed" ? state.reason : "Offline"
+    const owner = ownerOf(slot.exit, view)
+    if (!owner) return <OfflineBadge words={words} />
+    const pool = state.kind === "ownerOffline" ? poolOnline(owner.view, servers) : null
+    return (
+      <SwitchLine menuKey={slot.id} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources}
+        shows={pool ? `${words} · ${pool.online} of ${pool.of} online` : words}>
+        <span className="flex min-w-0 flex-1"><OfflineBadge words={words} /></span>
+        {pool && <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{pool.online} of {pool.of} online</Quiet>}
+      </SwitchLine>
+    )
+  }
   switch (state.kind) {
     case "clientDisabled":
       return <><span className="text-warning min-w-0 flex-1 truncate">VPN Client disabled</span><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
@@ -311,7 +325,7 @@ function RuleNow({ route, servers }: { route: Route; servers: Map<ServerView["id
 /** Where a split route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
  * the Exit while no server is drawn, or Default offline. */
 function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
-  if (slot.status === "failed") return <Toned tone="bad" className="min-w-0 truncate">Default offline</Toned>
+  if (slot.status === "failed") return <OfflineBadge words="Default offline" />
   if (route.exit.kind === "direct") return <span className="flex min-w-0 items-center gap-1.5"><GlobeIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Direct</span></span>
   if (route.exit.kind === "block") return <span className="flex min-w-0 items-center gap-1.5"><BanIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Block</span></span>
   const on = drawnServer(route)
@@ -429,18 +443,18 @@ function OpenInUnifi({ name }: { name: string }) {
   )
 }
 
-/** What a failed slot says on its tile, beside its header's buttons, in a red that reads 5.5:1 in both themes: the one word a glance
- * finds, with its mark, apart from the line's reason under it. */
-function OfflineBadge() {
+/** What a failed slot says at the start of its tile's last line, in a red that reads 5.5:1 in both themes: its reason, with its
+ * mark, in place of the line's plain words, so the header keeps its width for the name. */
+function OfflineBadge({ words }: { words: string }) {
   return (
-    <span data-slot="offline-badge" className="border-destructive/30 bg-destructive/10 dark:bg-destructive/20 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium text-red-800 dark:text-red-200">
-      <CircleAlertIcon aria-hidden className="size-3" />Offline
+    <span data-slot="offline-badge" className="border-destructive/30 bg-destructive/[0.08] dark:bg-destructive/20 inline-flex h-5 min-w-0 items-center gap-1 rounded-sm border px-1.5 text-[0.625rem] font-medium text-red-800 dark:text-red-200">
+      <CircleAlertIcon aria-hidden className="size-3 shrink-0" /><span className="truncate">{words}</span>
     </span>
   )
 }
 
 /** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. A failed
- * slot's tile is red at its edge and faintly in its ground, with its Offline badge, so it stands out from the board at a glance. */
+ * slot's tile is red at its edge and faintly in its ground, with its Offline badge on its last line, so it stands out from the board at a glance. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
   const rename = useRename(slot, view, write)
@@ -455,7 +469,6 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         {rename.text === null && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:gap-2">
-            {failed && <OfflineBadge />}
             <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
             <OpenInUnifi name={slot.name} />
           </span>
@@ -600,6 +613,10 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
   )
 }
 
+/** The board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the pin end uncut: three at 1280px,
+ * one on a phone. */
+const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
+
 /** The board of VPN Clients. */
 export function Board({ data }: { data: View }) {
   const list = useRead(serversRead)
@@ -607,7 +624,7 @@ export function Board({ data }: { data: View }) {
   const board = boardBoxes(data.slots, data.vpnClients)
   return (
     <OpenMenus>
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" role="list" aria-label="VPN Clients">
+      <div className={BOARD_GRID} role="list" aria-label="VPN Clients">
         {board.boxes.map((box) => box.kind === "slot"
           ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />
           : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}
@@ -621,7 +638,7 @@ export function Board({ data }: { data: View }) {
  * select's frame and chevron with its value's place, and the server line Pending. */
 export function BoardWaiting() {
   return (
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label="VPN Clients">
+    <div className={BOARD_GRID} aria-label="VPN Clients">
       {["w-20", "w-14"].map((width) => (
         <Card key={width} size="sm" className="min-w-0 gap-2 p-3">
           <div className="flex h-6 items-center gap-2">
