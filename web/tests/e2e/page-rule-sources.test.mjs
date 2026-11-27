@@ -34,6 +34,14 @@ const ruleAt = (page, n) => main(page).getByRole("listitem", { name: `Rule ${n}`
 const listOfRule = (page, n) => ruleAt(page, n).getByRole("combobox", { name: `Rule list of rule ${n}` })
 /** A bundle's or a profile's fold, by its name. */
 const fold = (page, name) => lists(page).getByRole("button", { name: new RegExp(`^${name.replaceAll(".", "\\.")}`) })
+/** A bundle's or a profile's header row, by its name. */
+const groupRow = (page, name) => rows(page).filter({ has: page.locator("button[data-fold]", { hasText: name }) })
+/** A row's ground once the pointer is off it and its hover has faded. */
+const ground = (row) => row.evaluate((el) => getComputedStyle(el).backgroundColor)
+const rested = async (page, row, want, what) => {
+  await page.mouse.move(0, 0)
+  await until(async () => (await ground(row)) === (await want()), what)
+}
 const unfold = async (page, ...names) => {
   for (const name of names) {
     await fold(page, name).click()
@@ -67,24 +75,30 @@ const seedSplit = (rules) => {
 }
 
 describe("Rule lists, grouped by their source", () => {
-  test("a bundle and a profile are each a tinted header that folds its lists, folded at first, by name, a profile's lists short and without Delete, and a search unfolds a list's header", async () => {
+  test("a bundle and a profile are each a header on a plain row's ground that folds its lists, folded at first, by name, a profile's lists short and without Delete, and a search unfolds a list's header", async () => {
     seed(US, bundle(), profile())
     const { page, close } = await open("rule-lists")
     try {
       await listRow(page, "US streaming").waitFor()
       assert.deepEqual(await rows(page).evaluateAll((trs) => trs.map((tr) => tr.dataset.entry)), ["bundle", "profile", "list"], "folded at first")
       assert.equal(await fold(page, "RoscomVPN").getAttribute("aria-expanded"), "false")
-      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
+      const header = groupRow(page, "RoscomVPN")
       const cells = (row) => row.locator("td").evaluateAll((tds) => tds.map((td) => td.innerText.trim()))
       const [, total, , usedBy] = await cells(header)
       assert.deepEqual([total.split("\n")[0], usedBy], ["38.9k", "—"], "its lists' entries together, and the split routes they are in")
       await unfold(page, "geosite.dat", "RoscomVPN")
       const entries = await rows(page).evaluateAll((trs) => trs.map((tr) => [tr.dataset.entry, tr.querySelector("td")?.innerText.split("\n")[0]]))
       assert.deepEqual(entries, [["bundle", "geosite.dat"], ["child", "Streaming"], ["profile", "RoscomVPN"], ["child", "Block sites"], ["child", "Proxy sites"], ["child", "Direct IPs"], ["list", "US streaming"]])
-      assert.match(await header.getAttribute("class"), /bg-muted\/45/, "a header is tinted")
+      const plain = () => ground(listRow(page, "US streaming"))
+      await rested(page, header, plain, "an unfolded header on a plain row's ground")
+      await rested(page, groupRow(page, "geosite.dat"), plain, "a bundle's header too")
+      assert.match(await listRow(page, "Block sites").getAttribute("class"), /(^|\s)bg-muted\/30(\s|$)/, "an unfolded list is recessed")
+      assert.notEqual(await ground(listRow(page, "Block sites")), await plain(), "its ground its own")
       const named = (row) => row.locator("td").first().evaluate((td) => td.textContent)
-      assert.match(await named(header), /Profile · 3 lists · lists\.example\/roscomvpn\.json/, "its address whole, its two parts with no space between")
-      assert.match(await named(rows(page).filter({ hasText: "Bundle · 1 list" })), /Bundle · 1 list · cdn\.example\/v2fly\/geosite\.dat/)
+      assert.equal(await fold(page, "RoscomVPN").getByText("3 lists", { exact: true }).count(), 1, "its count of lists beside its name, in its fold")
+      assert.equal(await fold(page, "geosite.dat").getByText("1 list", { exact: true }).count(), 1)
+      assert.match(await named(header), /Profile · lists\.example\/roscomvpn\.json/, "its address whole, its two parts with no space between")
+      assert.match(await named(groupRow(page, "geosite.dat")), /Bundle · cdn\.example\/v2fly\/geosite\.dat/)
       assert.match(await named(header), /· 1 new/, "a profile's new list is news on its header")
       await listRow(page, "Proxy sites").getByText("New", { exact: true }).waitFor()
       assert.equal(await page.getByRole("button", { name: "Delete Proxy sites" }).count(), 0, "a profile's list goes only as its bucket does")
@@ -98,7 +112,7 @@ describe("Rule lists, grouped by their source", () => {
       await main(page).getByRole("button", { name: "Cancel", exact: true }).click()
       await until(() => new URL(page.url()).pathname === `${BASE}rule-lists`, "Cancel goes back")
       await unfold(page, "geosite.dat", "RoscomVPN")
-      await rows(page).filter({ hasText: "Bundle · 1 list" }).getByRole("button", { name: "Add list" }).waitFor()
+      await groupRow(page, "geosite.dat").getByRole("button", { name: "Add list" }).waitFor()
       const edits = await Promise.all(["Edit RoscomVPN", "Edit Proxy sites", "Edit US streaming", "Edit geosite.dat"].map((name) => left(page.getByRole("button", { name, exact: true }))))
       assert.equal(new Set(edits).size, 1, `every Edit lines up: ${edits}`)
       const deletes = await Promise.all(["Delete RoscomVPN", "Delete Streaming", "Delete US streaming"].map((name) => left(page.getByRole("button", { name, exact: true }))))
@@ -141,7 +155,7 @@ describe("Rule lists, grouped by their source", () => {
       /* A single-digit count is a 28px press too. */
       assert.deepEqual(await size(listRow(page, "US streaming").getByRole("button", { name: /^2\b/ })), [28, 28], "Entries of 2 is 28px")
       /* Create split route stands on the profile's name line, so its address under it is whole. */
-      const address = rows(page).filter({ hasText: "Profile · 3 lists" }).locator(`[title="${PROFILE_URL}"]`)
+      const address = groupRow(page, "RoscomVPN").locator(`[title="${PROFILE_URL}"]`)
       assert.equal(await address.textContent(), "lists.example/roscomvpn.json")
       assert.deepEqual(await address.locator("span").first().evaluate((el) => [el.scrollWidth <= el.clientWidth, el.clientWidth > 0]), [true, true], "the address's host is not cut")
       /* The cut that keeps a long name to its cell hides what is past its box, so the underline has room inside it. */
@@ -237,7 +251,6 @@ describe("Rule lists, grouped by their source", () => {
         await failing.getByRole("button", { name: "Refresh failing: Timeout" }).waitFor()
         assert.match(await failing.getAttribute("class"), /bg-amber-500\/\[0\.11\].*dark:bg-warning\/\[0\.10\]/, `${theme}: the failing row is tinted`)
         assert.doesNotMatch(await listRow(page, "US streaming").getAttribute("class"), /bg-warning|bg-amber/, `${theme}: a fine row is not`)
-        const ground = (row) => row.evaluate((el) => getComputedStyle(el).backgroundColor)
         assert.notEqual(await ground(failing), await ground(listRow(page, "US streaming")), `${theme}: its ground is its own`)
         const ratios = await failing.evaluate(wordsContrast)
         assert.ok(ratios.length >= 4, `${theme}: its words are read: ${JSON.stringify(ratios)}`)
@@ -246,17 +259,26 @@ describe("Rule lists, grouped by their source", () => {
         await close()
       }
     }
-    daemon.reset()
-    seed(profile())
-    daemon.fetchedSource("roscom", { failureCode: "timeout" })
-    const { page, close } = await open("rule-lists", { width: 1280 })
-    try {
-      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
-      await header.getByRole("button", { name: /^Refresh failing/ }).waitFor()
-      assert.match(await header.getAttribute("class"), /bg-amber-500\/\[0\.11\]/, "a failing profile's header is amber, not its muted tint")
-      assert.doesNotMatch(await header.getAttribute("class"), /bg-muted\/45/)
-    } finally {
-      await close()
+    for (const theme of ["light", "dark"]) {
+      daemon.reset()
+      seed(profile())
+      daemon.fetchedSource("roscom", { failureCode: "timeout" })
+      const { page, close } = await open("rule-lists", { theme, width: 1280 })
+      try {
+        const header = groupRow(page, "RoscomVPN")
+        await header.getByRole("button", { name: /^Refresh failing/ }).waitFor()
+        assert.match(await header.getAttribute("class"), /bg-amber-500\/\[0\.11\]/, `${theme}: a failing profile's header is amber`)
+        assert.doesNotMatch(await header.getAttribute("class"), /(^|\s)bg-muted/, `${theme}: and on no muted ground`)
+        await page.mouse.move(0, 0)
+        await page.waitForTimeout(200)
+        const folded = await ground(header)
+        await unfold(page, "RoscomVPN")
+        await rested(page, header, async () => folded, `${theme}: unfolded, its amber the same`)
+        const ratios = await header.evaluate(wordsContrast)
+        assert.deepEqual(ratios.filter(([, r]) => r < 5), [], `${theme}: every word of the failing header reads 5:1: ${JSON.stringify(ratios)}`)
+      } finally {
+        await close()
+      }
     }
   })
 
@@ -318,25 +340,25 @@ describe("Rule lists, grouped by their source", () => {
     }
   })
 
-  test("a source's fold chevron stands 12px in from the table's edge, its address under its name, and an unfolded list's name under its source's", async () => {
-    seed(bundle(), profile())
+  test("a source's name stands at a plain row's edge, its address under it, and an unfolded list's name indented under it", async () => {
+    seed(US, bundle(), profile())
     for (const width of [1280, 360]) {
       const { page, close } = await open("rule-lists", { width })
       try {
         await unfold(page, "geosite.dat", "RoscomVPN")
-        const header = rows(page).filter({ hasText: "Profile · 3 lists" })
-        const laid = await header.evaluate((tr) => {
-          const table = tr.closest("table").getBoundingClientRect()
-          const fold = tr.querySelector("button[aria-expanded]")
-          const name = fold.querySelector(".font-semibold").getBoundingClientRect()
-          return { fold: fold.getBoundingClientRect().left - table.left, chevron: fold.querySelector("svg").getBoundingClientRect().left - table.left, name: name.left - table.left }
-        })
-        assert.ok(laid.fold >= 8, `${width} px: the fold's hover ground ${laid.fold}px in from the table's edge`)
-        assert.ok(laid.chevron >= 12, `${width} px: the chevron ${laid.chevron}px in`)
-        const child = await listRow(page, "Block sites").getByRole("button", { name: "Block sites", exact: true }).evaluate((el) => el.getBoundingClientRect().left - el.closest("table").getBoundingClientRect().left)
-        assert.ok(Math.abs(child - laid.name) < 1, `${width} px: Block sites at ${child}px under RoscomVPN at ${laid.name}px`)
-        const address = await header.getByText("Profile · 3 lists · ").evaluate((el) => el.getBoundingClientRect().left - el.closest("table").getBoundingClientRect().left)
-        assert.ok(Math.abs(address - laid.name) < 1, `${width} px: its address at ${address}px under its name`)
+        const header = groupRow(page, "RoscomVPN")
+        const at = (el) => el.evaluate((n) => n.getBoundingClientRect().left - n.closest("table").getBoundingClientRect().left)
+        const name = await at(header.locator('button[data-fold] [title="RoscomVPN"]'))
+        const plain = await at(listRow(page, "US streaming").locator('[title="US streaming"]'))
+        assert.ok(Math.abs(name - plain) <= 1, `${width} px: RoscomVPN at ${name}px, US streaming at ${plain}px`)
+        assert.ok((await at(fold(page, "RoscomVPN"))) >= 8, `${width} px: the fold's focus ring inside the table`)
+        const bundleName = await at(groupRow(page, "geosite.dat").locator('button[data-fold] [title="geosite.dat"]'))
+        assert.ok(Math.abs(bundleName - plain) <= 1, `${width} px: geosite.dat at ${bundleName}px`)
+        const child = await at(listRow(page, "Block sites").getByRole("button", { name: "Block sites", exact: true }))
+        assert.ok(child - name >= 12, `${width} px: Block sites at ${child}px, indented under RoscomVPN at ${name}px`)
+        const address = await at(header.getByText(/^Profile ·\s?$/))
+        assert.ok(Math.abs(address - name) < 1, `${width} px: its address at ${address}px under its name`)
+        assert.equal(await listRow(page, "Block sites").locator("td").first().evaluate((td) => td.querySelectorAll(".absolute").length), 0, "no rail or branch to it")
       } finally {
         await close()
       }
@@ -368,16 +390,16 @@ describe("Rule lists, grouped by their source", () => {
     seed(bundle(), profile())
     const { page, close } = await open("rule-lists", { width: 360 })
     try {
-      const header = rows(page).filter({ hasText: "Profile · 3 lists" })
+      const header = groupRow(page, "RoscomVPN")
       const make = header.getByRole("button", { name: "Create split route" })
       await make.waitFor()
       assert.equal(await make.count(), 1, "one Create split route on a phone")
       const [w, h] = await make.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
       assert.ok(w >= 40 && h >= 24, `a stock small button: ${w}×${h}`)
       assert.equal(await make.getAttribute("data-variant"), "outline")
-      const under = await Promise.all([make, header.getByText("Profile · 3 lists · ")].map((el) => el.evaluate((n) => n.getBoundingClientRect().top)))
+      const under = await Promise.all([make, header.getByText(/^Profile ·\s?$/)].map((el) => el.evaluate((n) => n.getBoundingClientRect().top)))
       assert.ok(under[0] > under[1], "under the profile's address")
-      assert.equal(await rows(page).filter({ hasText: "Bundle · 1 list" }).getByRole("button", { name: "Create split route" }).count(), 0, "a bundle makes none")
+      assert.equal(await groupRow(page, "geosite.dat").getByRole("button", { name: "Create split route" }).count(), 0, "a bundle makes none")
       await page.getByRole("button", { name: "More for RoscomVPN" }).click()
       assert.equal(await page.getByRole("menuitem", { name: "Create split route" }).count(), 0, "its menu leaves it to the button")
       await page.keyboard.press("Escape")
@@ -414,7 +436,7 @@ describe("Rule lists, grouped by their source", () => {
       await press.click()
       await add.waitFor({ state: "detached" })
       assert.deepEqual(sent("PUT", "api/rule-sources"), { name: "geosite.dat", url: GEO_URL, refreshEverySeconds: 21_600, paused: false, initial: { kind: "bundle", listName: "Youtube +1", tags: ["netflix", "youtube"] } })
-      await rows(page).filter({ hasText: "Bundle · 1 list" }).waitFor()
+      await groupRow(page, "geosite.dat").waitFor()
       await unfold(page, "geosite.dat")
       await listRow(page, "Youtube +1").getByText("netflix, youtube", { exact: true }).waitFor()
     } finally {
@@ -426,7 +448,7 @@ describe("Rule lists, grouped by their source", () => {
     seed(bundle(), COMMUNITY)
     const { page, close } = await open("rule-lists")
     try {
-      await rows(page).filter({ hasText: "Bundle · 1 list" }).getByRole("button", { name: "Add list" }).click()
+      await groupRow(page, "geosite.dat").getByRole("button", { name: "Add list" }).click()
       const add = dialog(page, "Add rule list")
       await add.getByText("Pick tags of geosite.dat", { exact: true }).waitFor()
       await tagBox(add, "google").click()
@@ -435,7 +457,7 @@ describe("Rule lists, grouped by their source", () => {
       await add.getByRole("button", { name: "Add list", exact: true }).click()
       await add.waitFor({ state: "detached" })
       assert.deepEqual(sent("PUT", "api/rule-lists"), { name: "Google", origin: { kind: "from", sourceId: "geo", pick: { kind: "tags", tags: ["google"] } } })
-      await rows(page).filter({ hasText: "Bundle · 2 lists" }).waitFor()
+      await groupRow(page, "geosite.dat").filter({ hasText: "2 lists" }).waitFor()
 
       const again = await openAdd(page)
       await again.getByRole("textbox", { name: "URL or entries" }).fill(GEO_URL)
@@ -465,7 +487,7 @@ describe("Rule lists, grouped by their source", () => {
       const row = listRow(page, "Streaming")
       await row.getByText(/^Missing tag: youtube$/).waitFor()
       assert.match(await row.innerText(), /· cached /)
-      assert.match(await rows(page).filter({ hasText: "Bundle · 1 list" }).innerText(), /Missing tag: youtube/, "its header rolls it up")
+      assert.match(await groupRow(page, "geosite.dat").innerText(), /Missing tag: youtube/, "its header rolls it up")
       await page.getByRole("button", { name: "Edit Streaming" }).click()
       const edit = dialog(page, "Edit rule list")
       await edit.getByText(/^Tag youtube is no longer in geosite\.dat\. Still matching the .+ snapshot\.$/).waitFor()
@@ -696,7 +718,7 @@ describe("a routing profile", () => {
     seed(profile({ ...BLOCK, domainCount: 0 }, { ...PROXY, state: { ...PROXY.state, removedUpstream: true } }))
     const { page, close } = await open("rule-lists")
     try {
-      const make = rows(page).filter({ hasText: "Profile · 2 lists" }).getByRole("button", { name: "Create split route" })
+      const make = groupRow(page, "RoscomVPN").getByRole("button", { name: "Create split route" })
       await make.waitFor()
       assert.equal(await make.isDisabled(), true)
       assert.equal(await make.getAttribute("title"), "No list of this profile has entries to match yet")

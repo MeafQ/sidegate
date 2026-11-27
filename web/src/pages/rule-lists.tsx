@@ -34,9 +34,11 @@ const NARROW = "@min-[36rem]/main:hidden"
 const ICON = "text-muted-foreground hover:text-foreground"
 /** A slot of a row's three actions, the same width filled or not, so Refresh, Edit and Delete line up down the table. */
 const SLOT = "size-7"
-/** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan, from a muted
- * header under it too. */
-const FAILING = "bg-amber-500/[0.11] hover:bg-amber-500/[0.16] has-aria-expanded:bg-amber-500/[0.16] dark:bg-warning/[0.10] dark:hover:bg-warning/[0.15] dark:has-aria-expanded:bg-warning/[0.15]"
+/** A failing source's row, amber the way Overview's and Servers' failed rows are tinted, so it stands out in a scan. A card or menu
+ * open on it holds its hover tint; a header's open fold does not, so an unfolded header keeps its ground. */
+const FAILING = "bg-amber-500/[0.11] hover:bg-amber-500/[0.16] has-aria-expanded:bg-amber-500/[0.11] has-aria-expanded:hover:bg-amber-500/[0.16] has-[[aria-expanded=true]:not([data-fold])]:bg-amber-500/[0.16] dark:bg-warning/[0.10] dark:hover:bg-warning/[0.15] dark:has-aria-expanded:bg-warning/[0.10] dark:has-aria-expanded:hover:bg-warning/[0.15] dark:has-[[aria-expanded=true]:not([data-fold])]:bg-warning/[0.15]"
+/** A header's ground, a plain row's: its open fold tints it no more than a plain row at rest, a card or menu open on it as one does. */
+const HEADER = "has-aria-expanded:bg-transparent has-aria-expanded:hover:bg-muted/50 has-[[aria-expanded=true]:not([data-fold])]:bg-muted/50"
 
 /** A source's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
 function Address({ source }: { source: RuleSourceView }) {
@@ -219,8 +221,9 @@ const LEAD = "font-normal @max-[60rem]/main:w-7 @max-[60rem]/main:px-0"
 const LEAD_WORDS = "@max-[60rem]/main:sr-only"
 const NO_SPLIT = "No list of this profile has entries to match yet"
 
-/** A bundle's or a profile's header, tinted, over its lists, which it folds: its fold and name and what its lists' troubles roll up
- * to, Add list or Create split route, its format, count and address, its lists' entries together, its schedule, the split routes any
+/** A bundle's or a profile's header, on a plain row's ground and from its left edge, over its lists, which it folds: its name with
+ * its count of lists beside it, the fold's mark, and what its lists' troubles roll up to, Add list or Create split route, its format
+ * and address, its lists' entries together, its schedule, the split routes any
  * of its lists is in, and its actions. A search that finds it holds it open, and its fold does nothing until the search clears. A
  * profile with no list to match on has no split route to make. */
 function GroupHeader({ source, lists, view, shown, held, opener }: { source: RuleSourceView; lists: readonly RuleListView[]; view: View; shown: boolean; held: boolean; opener: Opener }) {
@@ -242,27 +245,27 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   const Chevron = shown ? ChevronDownIcon : ChevronRightIcon
   return (
     <TableRow data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`} data-entry={kind}
-      className={cn("sm:h-11", sourceFailing(source) ? FAILING : "bg-muted/45 hover:bg-muted/65 has-aria-expanded:bg-muted/50 dark:bg-muted/40 dark:hover:bg-muted/60 dark:has-aria-expanded:bg-muted/45")}>
+      className={cn("sm:h-11", sourceFailing(source) ? FAILING : HEADER, shown && "border-border/50")}>
       <TableCell className="max-w-0 py-2">
-        {/* The fold is the chevron and both lines, the chevron centred on them, and the lead stands beside them, never over the
+        {/* The fold is both lines, its count of lists the mark beside the name, and the lead stands beside them, never over the
           * address. What a phone adds under them stays outside the fold, so no link or button is inside it. */}
         <span className="flex w-full min-w-0 items-center gap-3">
-          <button type="button" aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
-            className="focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2">
-            <span className="text-muted-foreground flex size-6 shrink-0 items-center justify-center"><Chevron aria-hidden className="size-4" /></span>
-            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-              <span className="flex max-w-full min-w-0 items-center gap-1.5">
-                <span className="truncate font-semibold" title={source.name}>{source.name}</span>
-                {trouble !== null ? (
-                  <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
-                ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
+          <button type="button" data-fold aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
+            className="group/toggle focus-visible:ring-ring/50 flex w-full min-w-0 flex-1 flex-col items-start gap-0.5 rounded-md text-left outline-none focus-visible:ring-2">
+            <span className="flex max-w-full min-w-0 items-center gap-2">
+              <span className="truncate font-medium" title={source.name}>{source.name}</span>
+              <span className="bg-muted/70 text-muted-foreground ring-border/70 group-hover/toggle:bg-muted group-hover/toggle:text-foreground inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums ring-1 transition-colors ring-inset">
+                {counted(lists.length, "list")}<Chevron aria-hidden className="size-3" />
               </span>
-              <Subtitle><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · ${counted(lists.length, "list")} · `}</span><Address source={source} /></Subtitle>
+              {trouble !== null ? (
+                <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
+              ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
             </span>
+            <Subtitle><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · `}</span><Address source={source} /></Subtitle>
           </button>
           <span className={cn("shrink-0", WIDE)}>{lead}</span>
         </span>
-        <span className={cn("flex min-w-0 flex-col items-start gap-0.5 pl-8", NARROW)}>
+        <span className={cn("flex min-w-0 flex-col items-start gap-0.5", NARROW)}>
           <span className="pt-0.5 text-[11px] leading-tight"><Updated refresh={refresh} /></span>
           <UsedByLine lists={lists} view={view} />
           {canSplit && (
@@ -283,8 +286,8 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
   )
 }
 
-/** A list of a bundle or a profile, unfolded under its header on a faint tint, its name under its header's and a branch from under
- * the header's chevron to it, the rail running on to the next list and stopping at the last: its short name, which opens it, New
+/** A list of a bundle or a profile, unfolded under its header on a recessed ground, its name indented under its header's, the
+ * lines between a group's lists softer than the one closing it: its short name, which opens it, New
  * while a profile added it lately, and its trouble or, for a bundle's, its tags. Its actions are the list's alone, its header
  * refreshing the source. A profile's list goes only as its bucket does, so it has no Delete. */
 function ChildRow({ list, source, last, view, opener }: { list: RuleListView; source: RuleSourceView; last: boolean; view: View; opener: Opener }) {
@@ -297,12 +300,8 @@ function ChildRow({ list, source, last, view, opener }: { list: RuleListView; so
   const name = shortName(list, source)
   return (
     <TableRow data-control={actions.ruleList(list.id).control} data-entry="child"
-      className={cn("bg-muted/15 hover:bg-muted/35 dark:bg-muted/15 dark:hover:bg-muted/30 sm:h-11", !last && "border-border/50")}>
-      {/* Its name stands under its header's, past the header's 24px chevron and its 8px gap; its branch leaves from under the
-        * chevron's middle, 12px in and 11px across, its rail over the lines between the rows so it never breaks. */}
-      <TableCell className="relative max-w-0 py-2 first:pl-11">
-        <span aria-hidden className={cn("bg-border absolute left-[23px] w-px", last ? "-top-px bottom-1/2" : "-inset-y-px")} />
-        <span aria-hidden className="bg-border absolute top-1/2 left-[23px] h-px w-4" />
+      className={cn("bg-muted/30 hover:bg-muted/45 has-aria-expanded:bg-muted/45 dark:bg-muted/25 dark:hover:bg-muted/40 dark:has-aria-expanded:bg-muted/40 sm:h-11", !last && "border-border/50")}>
+      <TableCell className="max-w-0 py-2 first:pl-7">
         <span className="flex min-w-0 flex-col items-start gap-0.5">
           <span className="flex max-w-full min-w-0 items-center gap-1.5">
             <button type="button" className="group/name focus-visible:ring-ring/50 inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2"
