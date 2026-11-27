@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { Blocker } from "react-router"
 import { InfoIcon, RotateCcwIcon } from "lucide-react"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { AddRuleList } from "@/components/add-rule-list-dialog"
+import { DiscardDialog } from "@/components/discard-dialog"
 import { Rows, type Line } from "@/components/card"
 import { EditRuleList } from "@/components/edit-rule-list-dialog"
 import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus, type MovedBy } from "@/components/pipeline-card"
@@ -25,7 +25,7 @@ const MATCHING: readonly Line[] = [
   { name: "Order", words: "First match wins; the rest goes to Everything else." },
   { name: "Domains & UDP", words: "Domains match on TCP; UDP 443 is blocked so browsers fall back. UDP matches IPv4 rules only." },
   { name: "Offline exits", words: "An offline exit blocks its traffic. All offline closes the VPN Client." },
-  { name: "Reconnects", words: "Saving rules or exits reconnects clients using this route. Renames and list refreshes don't." },
+  { name: "Reconnects", words: "Saving interrupts active connections. Renames and list refreshes don't." },
 ]
 
 /** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place
@@ -265,9 +265,9 @@ function focusLanding(from: string) {
   requestAnimationFrame(look)
 }
 
-/** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; `keep` closes
+/** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; Keep editing closes
  * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds. */
-export function LeaveDialog({ open, blocker, title, keep, back, onDiscard }: { open: boolean; blocker: Blocker; title: string; keep: string; back: () => HTMLElement | null; onDiscard: () => void }) {
+export function LeaveDialog({ open, blocker, back, onDiscard }: { open: boolean; blocker: Blocker; back: () => HTMLElement | null; onDiscard: () => void }) {
   const last = useRef<HTMLElement | null>(null)
   const leaving = useRef(false)
   useEffect(() => {
@@ -292,17 +292,5 @@ export function LeaveDialog({ open, blocker, title, keep, back, onDiscard }: { o
     e.preventDefault()
     to.focus()
   }
-  return (
-    <AlertDialog open={open} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }}>
-      <AlertDialogContent onCloseAutoFocus={backToEditor}>
-        <AlertDialogHeader className="place-items-start text-left">
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogFooter className="flex-col sm:flex-row">
-          <AlertDialogCancel>{keep}</AlertDialogCancel>
-          <Button variant="destructive" onClick={leave}>Discard</Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
+  return <DiscardDialog open={open} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }} onCloseAutoFocus={backToEditor} onDiscard={leave} />
 }

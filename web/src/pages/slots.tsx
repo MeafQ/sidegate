@@ -1,21 +1,26 @@
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { KeyRoundIcon, ListChecksIcon, PlusIcon, RssIcon } from "lucide-react"
+import { CheckIcon, KeyRoundIcon, ListChecksIcon, PlusIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { UNIFI_PART, useAdd } from "@/components/app-shell"
 import { EmptyState, Loaded } from "@/components/page"
 import { Board, BoardWaiting } from "@/components/slot-board"
 import { stateRead } from "@/lib/queries"
+import type { View } from "@/lib/schema"
+import { UNIFI_TROUBLES } from "@/lib/troubles"
+import { cn } from "@/lib/utils"
 
-/** One step of the setup: its number, what it is and why, and at its end the control that does it. */
-function Step({ n, title, about, children }: { n: number; title: string; about: string; children?: ReactNode }) {
+/** One step of the setup: its number, or a tick once it is done, what it is and why, and at its end the control that does it. */
+function Step({ n, done = false, title, about, children }: { n: number; done?: boolean; title: string; about?: string; children?: ReactNode }) {
   return (
-    <li className="flex items-center justify-between gap-4 px-4 py-3 max-sm:flex-wrap max-sm:gap-y-2">
+    <li data-done={done || undefined} className="flex items-center justify-between gap-4 px-4 py-3 max-sm:flex-wrap max-sm:gap-y-2">
       <span className="flex min-w-0 items-center gap-3">
-        <span aria-hidden className="bg-muted text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium">{n}</span>
+        {done
+          ? <span className="bg-success/15 text-success flex size-6 shrink-0 items-center justify-center rounded-full"><CheckIcon aria-label="Done" className="size-3.5" /></span>
+          : <span aria-hidden className="bg-muted text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium">{n}</span>}
         <span className="flex min-w-0 flex-col">
-          <span className="text-sm font-medium">{title}</span>
-          <span className="text-muted-foreground text-xs">{about}</span>
+          <span className={cn("text-sm font-medium", done && "text-muted-foreground")}>{title}</span>
+          {about && <span className="text-muted-foreground text-xs">{about}</span>}
         </span>
       </span>
       {children}
@@ -23,33 +28,48 @@ function Step({ n, title, about, children }: { n: number; title: string; about: 
   )
 }
 
-/** The setup's steps, each with the control that does it, while UniFi has no key and there is no source. */
-function GetStarted({ add }: { add: () => void }) {
+const SETTINGS_UNIFI = { pathname: "/settings", hash: UNIFI_PART }
+
+/** The setup's steps on an empty board, each done one ticked and each other with the control that does it, until UniFi has a key and
+ * there is a source. */
+function GetStarted({ view, add }: { view: View; add: () => void }) {
+  const trouble = view.unifiTrouble
+  const sourced = view.sources.length > 0
   return (
     <EmptyState icon={<ListChecksIcon />} title="Get started" className="max-w-md">
       <ol className="bg-card w-full max-w-md divide-y rounded-lg border text-left">
-        <Step n={1} title="Add your UniFi API key" about="UniFi → Settings → Control Plane → Integrations">
-          <Button asChild size="sm" className="min-w-28 shrink-0 max-sm:w-full"><Link to={{ pathname: "/settings", hash: UNIFI_PART }}><KeyRoundIcon />Add API key</Link></Button>
-        </Step>
-        <Step n={2} title="Add a proxy source" about="Paste a subscription URL or proxy links">
-          <Button size="sm" variant="outline" className="min-w-28 shrink-0 max-sm:w-full" onClick={add}><PlusIcon />Add source</Button>
-        </Step>
+        {trouble === null ? <Step n={1} done title="UniFi connected" />
+          : trouble === "noKey" ? (
+            <Step n={1} title="Add your UniFi API key" about="UniFi → Settings → Control Plane → Integrations">
+              <Button asChild size="sm" className="min-w-28 shrink-0 max-sm:w-full"><Link to={SETTINGS_UNIFI}><KeyRoundIcon />Add API key</Link></Button>
+            </Step>
+          ) : (
+            <Step n={1} title={`UniFi: ${UNIFI_TROUBLES[trouble].words}`} about="UniFi → Settings → Control Plane → Integrations">
+              <Button asChild size="sm" variant="outline" className="min-w-28 shrink-0 max-sm:w-full"><Link to={SETTINGS_UNIFI}><SettingsIcon />Settings</Link></Button>
+            </Step>
+          )}
+        {sourced ? <Step n={2} done title="Source added" /> : (
+          <Step n={2} title="Add a proxy source" about="Paste a subscription URL or proxy links">
+            <Button size="sm" variant={trouble === "noKey" ? "outline" : "default"} className="min-w-28 shrink-0 max-sm:w-full" onClick={add}><PlusIcon />Add source</Button>
+          </Step>
+        )}
         <Step n={3} title="Create a VPN Client" about="Then route devices in UniFi's Policy Table" />
       </ol>
     </EmptyState>
   )
 }
 
-/** What's connected to what, and whether it works. */
+/** What's connected to what, and whether it works. The board stands once it has a VPN Client, ours or one UniFi manages, or once
+ * the setup is done. */
 export function SlotsPage() {
   const add = useAdd()
   return (
     <div className="flex flex-col gap-4">
       <Loaded query={stateRead} skeleton={<BoardWaiting />}>
         {(data) => {
-          if (data.sources.length > 0 || data.slots.length > 0) return <Board data={data} />
-          if (data.unifiTrouble === "noKey") return <GetStarted add={add} />
-          return <EmptyState icon={<RssIcon />} title="No sources"><Button onClick={add}><PlusIcon />Add source</Button></EmptyState>
+          const clients = data.slots.length > 0 || (data.vpnClients.known && data.vpnClients.foreign.length > 0)
+          if (!clients && (data.sources.length === 0 || data.unifiTrouble === "noKey")) return <GetStarted view={data} add={add} />
+          return <Board data={data} />
         }}
       </Loaded>
     </div>

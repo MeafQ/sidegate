@@ -467,7 +467,7 @@ describe("Rule lists, grouped by their source", () => {
       await tagBox(again, "netflix").waitFor()
       assert.deepEqual(sent("POST", "api/rule-sources/inspect"), { sourceId: "geo" })
       await again.getByRole("button", { name: "Cancel" }).click()
-      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard" }).click()
+      await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard" }).click()
       await again.waitFor({ state: "detached" })
 
       const single = await openAdd(page)
@@ -939,7 +939,7 @@ describe("a split route's rule lists", () => {
       assert.equal(await add.getByRole("button", { name: "Use Community" }).count(), 0)
       assert.equal(await add.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
       await add.getByRole("button", { name: "Cancel" }).click()
-      const ask = page.getByRole("alertdialog", { name: "Discard unsaved changes?" })
+      const ask = page.getByRole("alertdialog", { name: "Discard changes?" })
       await ask.getByRole("button", { name: "Keep editing" }).click()
       assert.equal(await add.getByRole("textbox", { name: "URL or entries" }).inputValue(), "https://lists.example/community", "Keep editing keeps what was typed")
       await page.keyboard.press("Escape")

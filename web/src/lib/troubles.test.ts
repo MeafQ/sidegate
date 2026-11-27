@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { dotWords, groupState, isExpired, lastWorked, refusalWords, splitRouteRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { CLIENT_TROUBLES, dotWords, groupState, NAME_IN_USE, REQUIRED, isExpired, lastWorked, refusalWords, splitRouteRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -451,5 +451,11 @@ describe("a split route's refusal", () => {
   })
   test("says every other reason as any refusal does", () => {
     for (const reason of ["nameTaken", "ruleListGone", "unknownReason"]) assert.equal(splitRouteRefusalWords(refusal(reason)), refusalWords(refusal(reason)))
+  })
+
+  test("a late refusal of a name reads as the field's own check of it does", () => {
+    assert.equal(refusalWords(refusal("nameTaken")), NAME_IN_USE)
+    assert.equal(CLIENT_TROUBLES.nameTaken.words, NAME_IN_USE, "UniFi's own name clash says it so too")
+    for (const reason of ["nameMissing", "urlMissing", "textMissing"]) assert.equal(refusalWords(refusal(reason)), REQUIRED, reason)
   })
 })

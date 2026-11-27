@@ -239,6 +239,9 @@ try {
     await page.getByRole("dialog").getByText("Stability").first().waitFor()
     await shoot(page, "exit-menu", device)
     await page.keyboard.press("Escape")
+    /* The WAN has a mark only while it isn't up. */
+    daemon.set({ wan: "unknown" })
+    await go("", "Office WireGuard")
     await page.locator("header").getByRole("button", { name: /^WAN/ }).hover()
     await page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "WAN" }).waitFor()
     await shoot(page, "top-bar-card", device)

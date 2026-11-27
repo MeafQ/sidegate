@@ -376,7 +376,7 @@ describe("a group's page", () => {
       await page.keyboard.press("Escape")
       await until(async () => (await page.locator("tbody tr").count()) === 0, "no server in Japan")
       assert.equal(await saveAs(page).isDisabled(), true, "Save as group takes no press")
-      assert.equal(await saveAs(page).getAttribute("title"), "No servers match current filters")
+      await page.getByText("No servers match", { exact: true }).waitFor()
       await openFilter(page, "Country")
       await page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
       await page.keyboard.press("Escape")

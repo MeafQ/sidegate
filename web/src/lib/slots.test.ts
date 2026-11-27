@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, GroupView, LeafExit, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, dotWords, downWords, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -17,7 +17,7 @@ const shape = (slots: SlotView[], c: VpnClients) => {
 describe("boardBoxes", () => {
   test("foreign clients by network ID, then our slots oldest first, then free, 8 in all", () => {
     assert.deepEqual(shape([slot("b", 10), slot("a", 2)], clients(true, "n2", "n1")), {
-      boxes: ["n1", "n2", "a", "b", "free", "free", "free", "free"], free: 4, overflow: 0,
+      boxes: ["n1", "n2", "a", "b", "free", "free", "free", "free"], free: 4, used: 4, overflow: 0,
     })
   })
 
@@ -31,7 +31,7 @@ describe("boardBoxes", () => {
 
   test("without a read of UniFi, no box is free and foreign rows are absent", () => {
     assert.deepEqual(shape([slot("a", 1)], clients(false, "n1")), {
-      boxes: ["a", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown"], free: 0, overflow: 0,
+      boxes: ["a", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown"], free: 0, used: 1, overflow: 0,
     })
   })
 
@@ -41,6 +41,7 @@ describe("boardBoxes", () => {
     assert.equal(board.boxes.length, 10)
     assert.deepEqual(board.boxes.slice(0, 2), ["n1", "n2"])
     assert.equal(board.free, 0)
+    assert.equal(board.used, 10, "foreign clients count toward UniFi's limit")
     assert.equal(board.overflow, 2)
   })
 
@@ -88,8 +89,16 @@ describe("slotLine", () => {
     assert.deepEqual(slotLine({ ...SLOT, status: "failed", downReason: null }, facts), { kind: "failed", reason: "Offline" })
     assert.deepEqual(slotLine({ ...SLOT, status: "failed", downReason: "noUsableServer" }, facts), { kind: "failed", reason: "No servers" })
   })
-  test("a switch off Direct or Block to no server yet says it waits for one", () => {
-    assert.equal(downWords("noExit"), "Connecting…")
+  test("a move in the timeline names why the slot carried nothing then, never a state still under way", () => {
+    assert.equal(pastDownWords("noExit"), "No VPN exit")
+    assert.equal(pastDownWords("unselected"), "No VPN exit")
+    assert.equal(pastDownWords("deleting"), "Removed")
+    assert.equal(pastDownWords("confirmedDead"), "Server failed")
+    assert.equal(pastDownWords("serverRefused"), "Server refused")
+    assert.equal(pastDownWords("noUsableServer"), "No server available")
+    for (const reason of ["unselected", "deleting", "noUsableServer", "serverMissing", "serverRefused", "confirmedDead", "plumbingUnavailable", "noExit"] as const) {
+      assert.doesNotMatch(pastDownWords(reason), /…|Connecting|Deleting/, reason)
+    }
   })
   test("a pick out comes before every settled state, UniFi's first among them", () => {
     assert.equal(kind(unifi({ client: "disabled" }), { picking: true }), "picking")
@@ -180,15 +189,15 @@ describe("slotDot", () => {
     assert.deepEqual(dot(inState("serving", [], on("bad"))), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline · Not responding", pulse: false })
     assert.deepEqual(slotDot(inState("serving"), new Map()), { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false }, "the server isn't read")
     assert.deepEqual(dot(inState("checking")), { fill: { kind: "status", status: "checking" }, words: "Checking", pulse: true })
-    assert.deepEqual(dot(inState("failed")), { fill: { kind: "status", status: "failed" }, words: "Failed", pulse: false })
+    assert.deepEqual(dot(inState("failed")), { fill: { kind: "status", status: "failed" }, words: "Offline", pulse: false })
     assert.deepEqual(dot(inState("direct")), { fill: { kind: "status", status: "direct" }, words: "Direct", pulse: false })
     assert.deepEqual(dot(inState("block")), { fill: { kind: "status", status: "block" }, words: "Block", pulse: false })
     assert.equal(dot(inState("serving", [], { pending: true })).pulse, true)
   })
 
-  test("row 2: every route offline is Failed, whether or not the gate has closed", () => {
+  test("row 2: every route offline is Offline, whether or not the gate has closed", () => {
     for (const phase of ["closed", "ready", "unknown"] as const) {
-      assert.deepEqual(dot(inState("failed", [ruleOf("failed")], { runtime: { ...SLOT.runtime, phase } })), { fill: { kind: "status", status: "failed" }, words: "Failed", pulse: false }, phase)
+      assert.deepEqual(dot(inState("failed", [ruleOf("failed")], { runtime: { ...SLOT.runtime, phase } })), { fill: { kind: "status", status: "failed" }, words: "Offline", pulse: false }, phase)
     }
   })
 
@@ -250,7 +259,7 @@ describe("slotDot", () => {
       const n = (...s: string[]) => rules.filter((x) => s.includes(x)).length
       const name = `${own} / ${rules.join(", ")}`
       const { fill, words, pulse } = dot(slot)
-      const want = has("failed") && !has("serving", "direct", "block") && !has("checking") ? ["failed", "Failed"]
+      const want = has("failed") && !has("serving", "direct", "block") && !has("checking") ? ["failed", "Offline"]
         : own === "failed" ? ["failed", "Default offline"]
         : n("failed") > 0 ? ["unstable", "offline"]
         : !has("serving") && has("checking") ? ["checking", "Checking"]
@@ -325,7 +334,7 @@ describe("dotWords", () => {
   test("a slot's dot says its state", () => {
     assert.equal(dotWords({ ...SLOT, status: "serving" }), "Serving")
     assert.equal(dotWords({ ...SLOT, status: "checking" }), "Checking")
-    assert.equal(dotWords({ ...SLOT, status: "failed" }), "Failed")
+    assert.equal(dotWords({ ...SLOT, status: "failed" }), "Offline", "as the tile's badge and the board's summary say it")
     assert.equal(dotWords({ ...SLOT, status: "direct" }), "Direct")
     assert.equal(dotWords({ ...SLOT, status: "block" }), "Block")
   })
@@ -596,5 +605,34 @@ describe("the Servers table's In use cell", () => {
   test("is nothing for no route, and a carry is named by its slot and list", () => {
     assert.equal(carryCell([]), null)
     assert.equal(carryName(carry("Slot 1", "Apple")), "Slot 1 (Apple)")
+  })
+})
+
+describe("boardOutages", () => {
+  const at = (s: SlotView, name: string, minute: number): SlotView => ({ ...s, id: name as SlotView["id"], name, createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString() })
+  const split = (status: SlotView["status"], rules: SlotRuleView["status"][]) => ({ ...inState(status, rules.map((r) => ruleOf(r))), exit: { kind: "split", split: "sr" } } as SlotView)
+
+  test("a slot whose one route failed is offline, and Direct or Block on purpose never is", () => {
+    assert.equal(outageOf(inState("failed")), "offline")
+    for (const status of ["serving", "checking", "direct", "block"] as const) assert.equal(outageOf(inState(status)), null, status)
+  })
+
+  test("a split route is offline while nothing carries, and degraded while one route failed and another carries or is checked", () => {
+    assert.equal(outageOf(split("failed", ["failed", "checking"])), "offline", "a rule still checked carries nothing yet")
+    assert.equal(outageOf(split("failed", ["serving"])), "degraded")
+    assert.equal(outageOf(split("failed", ["block"])), "degraded")
+    assert.equal(outageOf(split("direct", ["failed"])), "degraded")
+    assert.equal(outageOf(split("checking", ["failed"])), "degraded")
+    assert.equal(outageOf(split("serving", ["serving", "direct"])), null)
+  })
+
+  test("names offline before degraded, each in the board's order", () => {
+    const slots = [at(split("direct", ["failed"]), "late", 9), at(inState("failed"), "b", 5), at(inState("failed"), "a", 1), at(inState("serving"), "ok", 2)]
+    const { offline, degraded, trouble } = boardOutages(slots)
+    assert.deepEqual(offline.map((s) => s.name), ["a", "b"])
+    assert.deepEqual(degraded.map((s) => s.name), ["late"])
+    assert.deepEqual(trouble, { tone: "bad", words: "2 offline" })
+    assert.deepEqual(boardOutages([slots[0]]).trouble, { tone: "warn", words: "1 degraded" })
+    assert.equal(boardOutages([slots[3], at(inState("direct"), "d", 3)]).trouble, null)
   })
 })

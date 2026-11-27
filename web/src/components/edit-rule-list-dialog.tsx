@@ -7,7 +7,8 @@ import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EditRuleSource } from "@/components/edit-rule-source-dialog"
 import { ReadFailed, type FailedRead } from "@/components/page"
-import { Actions, fieldWords, Limits, NAME_IN_USE, NameField, nameInUse, splitsOf, useCloseOnSave } from "@/components/rule-list-form"
+import { Actions, Limits, NameField, nameInUse, splitsOf, useCloseOnSave } from "@/components/rule-list-form"
+import { NAME_IN_USE, refusalWords } from "@/lib/troubles"
 import { NoAnswer, SettingsDialog } from "@/components/source-details"
 import { Quiet } from "@/components/status"
 import { bundleOf, InspectStatus, TagPicker, useInspection } from "@/components/tag-picker"
@@ -147,7 +148,7 @@ function EditPicked({ list, source, view, focusEntries, onClose }: { list: RuleL
   const out = form.phase === "out"
   const draft = form.shown
   const set = (patch: Partial<ListDraft>) => form.edit(patch)
-  const refusedAt = (field: keyof ListDraft) => (form.refusal?.field === field ? fieldWords(form.refusal) : null)
+  const refusedAt = (field: keyof ListDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
   const nameError = nameInUse(view.ruleLists, draft.name, list.id) ? NAME_IN_USE : refusedAt("name")
   const tagged = list.origin.kind === "from" && list.origin.pick.kind === "tags"
   /* Change tags reads the bundle by its source's id, so its URL never reaches the page this way. */

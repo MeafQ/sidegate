@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, PencilIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PencilIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -10,14 +10,15 @@ import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
-import { NAME_REQUIRED, RenameButtons, useNaming } from "@/components/name-edit"
+import { RenameButtons, useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
-import { UnifiCard } from "@/components/app-shell"
+import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
+import { showTile } from "@/components/nav"
 import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, type Line } from "@/components/card"
+import { ActionCard, Fact, type Line } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -26,13 +27,10 @@ import { serversRead, useServerIndex, useView } from "@/lib/queries"
 import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
-import { CLIENT_TROUBLES, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, REQUIRED, UNIFI_TROUBLES } from "@/lib/troubles"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, outageOf, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-
-/** A name the page or the daemon refuses as another's. */
-const NAME_TAKEN = "Name taken"
 
 /** The reasons the daemon refuses a slot's name for, which its name field draws. */
 const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing"])
@@ -56,7 +54,7 @@ function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotW
     return () => { free.current = false }
   }, [showing])
   const text = naming.kind === "naming" ? naming.text : refused !== null ? sent : null
-  const error = text === null ? null : text.trim() === "" ? NAME_REQUIRED : isNameTaken(text, view, slot.id) ? NAME_TAKEN : refused && refusalWords(refused)
+  const error = text === null ? null : text.trim() === "" ? REQUIRED : isNameTaken(text, view, slot.id) ? NAME_IN_USE : refused && refusalWords(refused)
   const answer = () => setAnswered(write.refusal)
   return {
     text, error, refused,
@@ -79,7 +77,7 @@ function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotW
   }
 }
 
-/** A tile header's icon button: Rename, Delete and Open in UniFi alike, in one size and ink. On a wider screen it takes only the
+/** A tile header's icon button: Rename, Delete and a UniFi client's Open UniFi settings alike, in one size and ink. On a wider screen it takes only the
  * header's 24px; on a phone the header is its 40px, as tall as the name's field, so opening or closing the field moves nothing. */
 const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 sm:-my-0.5"
 
@@ -169,7 +167,7 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
       const busy = isPending(client.phase) || out !== null
       return (
         <>
-          <span className="text-warning min-w-0 flex-1 truncate" title="Deleted in UniFi, with its routes">Deleted</span>
+          <Fact lines={[{ words: "Deleted in UniFi, with its routes" }]} className="text-warning min-w-0 flex-1"><span className="truncate">Deleted</span></Fact>
           <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>Recreate</ActionButton>
           <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })}>Remove</ActionButton>
         </>
@@ -531,15 +529,6 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   )
 }
 
-/** A tile's link to UniFi's VPN Clients, as its other header buttons are drawn. */
-function OpenInUnifi({ name }: { name: string }) {
-  return (
-    <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
-      <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label={`Open ${name} in UniFi`} title="Open in UniFi"><ExternalLinkIcon aria-hidden /></a>
-    </Button>
-  )
-}
-
 /** What a failed slot says at the start of its tile's last line, in the destructive red: its reason, with its mark, in place of the
  * line's plain words, so the header keeps its width for the name. */
 function OfflineBadge({ words }: { words: string }) {
@@ -559,16 +548,17 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   const client = useControl(actions.enableClient(slot.id))
   const split = slot.exit.kind === "split"
   const failed = slot.status === "failed"
+  /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
+  const down = outageOf(slot) !== null
   return (
-    <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} tabIndex={failed ? -1 : undefined}
-      className={cn("min-w-0 scroll-mt-4 gap-2 p-3 outline-none", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08] focus:outline-2 focus:outline-offset-2 focus:outline-ring")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+    <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} tabIndex={down ? -1 : undefined}
+      className={cn("min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       <div className="flex min-h-6 items-center gap-2">
         <TileDot slot={slot} servers={servers} />
         <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
         {rename.text === null && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
-            <OpenInUnifi name={slot.name} />
           </span>
         )}
       </div>
@@ -589,14 +579,19 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
 }
 
 /** A VPN Client someone else made in UniFi, or ours kept after its slot went. It takes a spot and nothing here touches it, so it
- * rests on a quiet solid edge: the dashed one is Add's alone. A kept one says in Trouble words what keeps it, which only UniFi can end. */
+ * rests on a quiet solid edge: the dashed one is Add's alone. A kept one says in Trouble words what keeps it, which only UniFi can end,
+ * so its header holds the way to UniFi's settings. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
     <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-h-28 min-w-0 gap-2 border p-3 ring-0" role="group" aria-label={name}>
       <div className="flex min-h-6 items-center gap-2">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>
-        <span className="ml-auto flex shrink-0"><OpenInUnifi name={name} /></span>
+        <span className="ml-auto flex shrink-0">
+          <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
+            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
+          </Button>
+        </span>
       </div>
       {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>Managed in UniFi</Quiet>}
     </Card>
@@ -606,10 +601,13 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
 /** The Add box, in both themes apart from a VPN Client managed in UniFi beside it: a muted ground and a stronger dashed edge. */
 const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inline-flex h-full min-h-29 w-full items-center justify-center gap-1 rounded-lg border border-dashed text-xs/relaxed font-medium [&_svg]:size-4 [&_svg]:shrink-0"
 
-/** The board's last box, which creates a slot. While UniFi can make no VPN Client it can't, and its card says why in UniFi's
- * Trouble words. */
+/** The board's last box, which creates a slot. With no UniFi API key it is the way to add one; while UniFi can make no VPN Client for
+ * another reason it can't, and its card says why in UniFi's Trouble words. */
 function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const trouble = view.unifiTrouble
+  if (trouble === "noKey") {
+    return <Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/50 transition-colors outline-none focus-visible:ring-2")}><KeyRoundIcon />Add API key</Link>
+  }
   if (trouble) {
     return (
       <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add client: UniFi ${UNIFI_TROUBLES[trouble].words}`}
@@ -673,7 +671,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && held.current,
     })
   }
-  return <NewSlotCard adding={adding} creating={creating} taken={taken} error={taken ? NAME_TAKEN : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
+  return <NewSlotCard adding={adding} creating={creating} taken={taken} error={taken ? NAME_IN_USE : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
 }
 
 /** The new slot's card, in a tile's shape: a muted dot in the status dot's place, its name ready to type over where the tile has its
@@ -714,19 +712,12 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
  * one on a phone. */
 const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
 
-/** Brings a failed slot's tile into view and gives it the keys, its ring showing where it is. */
-function showTile(id: SlotView["id"]) {
-  const tile = document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)
-  if (!tile) return
-  tile.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" })
-  tile.focus({ preventScroll: true })
-}
-
-/** Above the board while any slot is offline, so it is seen before any tile: how many, and each by its name, whose press shows its
- * tile. The tiles keep their order. Its red reads 6:1 on its tint in both themes. */
+/** Above the board while any slot is offline, only where the list folds away into the Menu, so it is seen before any tile there: how
+ * many, and each by its name, whose press shows its tile. Beside the list its Dashboard entry says the same and shows the first, so
+ * the board never moves when a client goes down. The tiles keep their order. Its red reads 6:1 on its tint in both themes. */
 function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   return (
-    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed text-red-800 dark:text-red-200">
+    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] flex min-w-0 md:hidden flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed text-red-800 dark:text-red-200">
       <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
@@ -745,16 +736,20 @@ export function Board({ data }: { data: View }) {
   const list = useRead(serversRead)
   const servers = useServerIndex()
   const board = boardBoxes(data.slots, data.vpnClients)
-  const failed = data.slots.filter((s) => s.status === "failed")
+  const { offline } = boardOutages(data.slots)
+  const { known, limit } = data.vpnClients
+  /* At UniFi's limit there is no box to add with, so its words stand under the board in its place. */
+  const full = known && limit > 0 && board.free === 0
   return (
     <>
-      {failed.length > 0 && <OfflineSummary failed={failed} />}
+      {offline.length > 0 && <OfflineSummary failed={offline} />}
       <div className={BOARD_GRID} role="list" aria-label="VPN Clients">
         {board.boxes.map((box) => box.kind === "slot"
           ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />
           : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}
-        {(!data.vpnClients.known || board.free > 0) && <AddBox view={data} servers={servers} list={list} />}
+        {(!known || board.free > 0) && <AddBox view={data} servers={servers} list={list} />}
       </div>
+      {full && <p data-slot="client-limit" className="text-muted-foreground">UniFi VPN client limit reached ({board.used} of {limit}).</p>}
     </>
   )
 }

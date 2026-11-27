@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { CheckIcon, GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon } from "lucide-react"
+import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { ActionCard, Fact, type Line } from "@/components/card"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
-import { Nav, useListsTrouble, useStandings, worstOf } from "@/components/nav"
+import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
 import { splitRouteAt } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
@@ -20,12 +20,11 @@ import { UNIFI_TROUBLES } from "@/lib/troubles"
 import { useUpdateWatch } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
-/** The WAN's globe in its colour, and a cue on its corner that says the same by its shape, so the state never rests on colour alone:
- * a tick while up, a cross while down, a dash while unknown. */
+/** The WAN's globe in its colour while it is not up, and a cue on its corner that says the same by its shape, so the state never
+ * rests on colour alone: a cross while down, a dash while unknown. */
 const WAN_STATES = {
-  up: { words: "Up", icon: <GlobeIcon aria-hidden className="text-success size-4" />, cue: <CheckIcon aria-hidden className="text-success size-2 stroke-[4]" /> },
-  down: { words: "Down", icon: <GlobeOffIcon aria-hidden className="text-destructive size-4" />, cue: <XIcon aria-hidden className="text-destructive size-2 stroke-[4]" /> },
-  unknown: { words: "Unknown", icon: <GlobeIcon aria-hidden className="text-muted-foreground size-4" />, cue: <MinusIcon aria-hidden className="text-muted-foreground size-2 stroke-[4]" /> },
+  down: { words: "Down", icon: <GlobeOffIcon aria-hidden className="text-destructive" />, cue: <XIcon aria-hidden className="text-destructive size-2! stroke-[4]" /> },
+  unknown: { words: "Unknown", icon: <GlobeIcon aria-hidden className="text-warning" />, cue: <MinusIcon aria-hidden className="text-warning size-2! stroke-[4]" /> },
 } as const
 
 /** What the page shows while it has lost the daemon: kept in place, at half strength. */
@@ -34,18 +33,31 @@ const STALE = "opacity-50"
 /** A top bar mark: an icon with no words, whose card, the page's Card, says them. It is a 28px square. */
 const TOP_MARK = "min-w-7 items-center justify-center [&_svg]:size-4"
 
-/** The WAN's mark, in the Theme button's chrome beside it: an outline icon button, whose card, the page's Card, says the state. */
-export function WanStatus({ wan, stale = false }: { wan: keyof typeof WAN_STATES; stale?: boolean }) {
+/** Nothing while the WAN is up, as UniFi's and the gateway's marks beside it. Down or unknown, its globe, whose card says the state.
+ * Gone while it had the keys, it leaves them on the Theme button beside it. */
+export function WanStatus({ wan, stale = false }: { wan: "up" | keyof typeof WAN_STATES; stale?: boolean }) {
+  if (wan === "up") return null
+  return <WanMark wan={wan} stale={stale} />
+}
+
+function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean }) {
   const { words, icon, cue } = WAN_STATES[wan]
+  const box = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      if (el?.contains(document.activeElement)) (el.nextElementSibling as HTMLElement | null)?.focus({ preventScroll: true })
+    }
+  }, [])
   return (
-    <Fact asChild label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} className={cn("shrink-0 transition-opacity", stale && STALE)}>
-      <Button variant="outline" size="icon">
+    <span ref={box} className="contents">
+      <Fact label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", stale && STALE)}>
         <span className="relative inline-flex">
           {icon}
           <span data-slot="wan-cue" className="bg-background absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full">{cue}</span>
         </span>
-      </Button>
-    </Fact>
+      </Fact>
+    </span>
   )
 }
 
@@ -153,12 +165,13 @@ export function AppShell() {
     || rows.some((r) => r.to === pathname) || view.data.splitRoutes.some((sr) => splitRouteAt(sr.id) === pathname)
   const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]) || "Not found"
   const lists = useListsTrouble()
-  const worst = worstOf(standings, lists)
-  const nav = (reveal: typeof worst) => <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} reveal={reveal} /></div>
+  const board = useBoardTrouble()
+  const worst = worstOf(standings, [...lists, ...board.troubles])
+  const nav = (reveal: typeof worst, beside = false) => <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} reveal={reveal} beside={beside} /></div>
 
   return (
     <div className="bg-sidebar text-sidebar-foreground flex h-svh">
-      <aside className="w-64 shrink-0 max-md:hidden">{nav(null)}</aside>
+      <aside className="w-64 shrink-0 max-md:hidden">{nav(null, true)}</aside>
       <Sheet open={menu} onOpenChange={setMenu}>
         {/* A page opened from it keeps the focus it takes, as a new group's name does. */}
         <SheetContent side="left" className="bg-sidebar w-72 p-0" onCloseAutoFocus={(e) => { if (menuAt !== null) e.preventDefault() }}>

@@ -12,7 +12,7 @@ import { MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
 import { REASON_WORDS, REPLACED_WORDS, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
 import type { LineageId, ReplacedEvent, RuleListView, ServerView, Selection, SlotView, SourceView, SwitchEvent, SwitchReason, Verdict } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
-import { downWords, listed, usageName } from "@/lib/slots"
+import { listed, pastDownWords, usageName } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 const REASON_MARK: Record<SwitchReason, Mark> = {
@@ -35,7 +35,7 @@ type Names = { servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "i
 /** A side of a move. A server's name keeps its room and its source's name after it gives way first, so a narrow line cuts
  * "· Acme" before "Netherlands". */
 function SelectionWords({ selection, names }: { selection: Selection; names: Names }) {
-  if (selection.kind === "down") return <Quiet>{downWords(selection.reason)}</Quiet>
+  if (selection.kind === "down") return <Quiet>{pastDownWords(selection.reason)}</Quiet>
   if (selection.kind === "direct") return <span>Direct</span>
   if (selection.kind === "block") return <span>Block</span>
   const source = names.sources.find((s) => s.id === names.servers.get(selection.server)?.source)

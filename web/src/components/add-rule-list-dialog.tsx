@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
-import { Actions, everyOf, fieldWords, Limits, NAME_IN_USE, NameField, nameInUse, REQUIRED } from "@/components/rule-list-form"
+import { Actions, everyOf, Limits, NameField, nameInUse } from "@/components/rule-list-form"
 import { NoAnswer, RefreshField, SettingsDialog, TextMark, type Refresh } from "@/components/source-details"
 import { Quiet, Toned } from "@/components/status"
 import { bundleOf, existingOf, InspectStatus, profileOf, readOf, TagPicker, useInspection, type InspectTarget, type Inspection } from "@/components/tag-picker"
@@ -16,7 +16,7 @@ import { bucketOf, bucketOrder, subscriptionHosts, urlName } from "@/lib/rule-so
 import { pastedName, readRuleText } from "@/lib/rule-text"
 import { keptTags, suggestedName, tagKeys } from "@/lib/rule-tags"
 import { MAX_SELECTED_TAGS, type RuleListId, type RuleListInput, type RuleListView, type RuleSourceCreated, type RuleSourceId, type RuleSourceInput, type RuleSourceView } from "@/lib/schema"
-import type { REFUSAL_WORDS } from "@/lib/troubles"
+import { NAME_IN_USE, REQUIRED, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Action } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -182,7 +182,7 @@ export function AddRuleList({ opening, initialText = "", into = null, onAdded, o
     onClose()
   })
 
-  const refusedAt = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? fieldWords(form.refusal) : null)
+  const refusedAt = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? refusalWords(form.refusal) : null)
   const named = plan.kind === "manual" || plan.kind === "single" || plan.kind === "next" || plan.kind === "profile"
   const nameError = !named ? refusedAt("name") : draft.name !== null && name.trim() === "" ? REQUIRED
     : (plan.kind === "manual" || plan.kind === "single") && nameInUse(lists, name, null) ? NAME_IN_USE : refusedAt("name")

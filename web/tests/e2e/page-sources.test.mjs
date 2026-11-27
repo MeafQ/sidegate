@@ -565,10 +565,10 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a source's Settings and Add source close at once while untouched, and ask Discard unsaved changes? before an edit goes, by Cancel or Escape", async () => {
+  test("17. a source's Settings and Add source close at once while untouched, and ask Discard changes? before an edit goes, by Cancel or Escape", async () => {
     const { page, close } = await open("sources/aurora")
     try {
-      const ask = page.getByRole("alertdialog", { name: "Discard unsaved changes?" })
+      const ask = page.getByRole("alertdialog", { name: "Discard changes?" })
       await openAurora(page)
       await page.keyboard.press("Escape")
       await settingsDialog(page).waitFor({ state: "detached" })
@@ -625,7 +625,7 @@ describe("a source's page", () => {
       await sourceSave(page).click()
       await noAnswer(page)
       await settingsDialog(page).getByRole("button", { name: "Cancel" }).click()
-      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
+      await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await settingsDialog(page).waitFor({ state: "detached" })
       await openAurora(page)
       assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0, "Cancel dropped the Save's Retry")

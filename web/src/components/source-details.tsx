@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon, RotateCcwIcon, XIcon } from "lucide-react"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { DiscardDialog } from "@/components/discard-dialog"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -22,7 +22,7 @@ import { useSourceUrl, useView } from "@/lib/queries"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
+import { NAME_IN_USE, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -167,18 +167,7 @@ export function SettingsDialog({ title, description, held, dirty = false, onClos
           <DialogDescription className="sr-only">{description}</DialogDescription>
         </DialogHeader>
         {children}
-        <AlertDialog open={asking} onOpenChange={setAsking}>
-          <AlertDialogContent onCloseAutoFocus={backToField}>
-            <AlertDialogHeader className="place-items-start text-left">
-              <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
-              <AlertDialogDescription>What you typed or picked here will be lost.</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="flex-col sm:flex-row">
-              <AlertDialogCancel>Keep editing</AlertDialogCancel>
-              <Button variant="destructive" onClick={() => { setAsking(false); onClose() }}>Discard</Button>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <DiscardDialog open={asking} onOpenChange={setAsking} onCloseAutoFocus={backToField} onDiscard={() => { setAsking(false); onClose() }} />
       </DialogContent>
     </Dialog>
   )
@@ -400,7 +389,7 @@ function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
   const pasted = source.origin.kind === "manual"
   const nameControl = (
     <NameEdit lines={3} shown={rename.sent?.name || source.name} start={base.name} placeholder={source.name} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
-      refuse={(text) => (nameInUse(view.data, text, source.id) ? "Name in use" : null)}
+      refuse={(text) => (nameInUse(view.data, text, source.id) ? NAME_IN_USE : null)}
       onFinish={(name) => {
         const typed = name?.trim()
         /* A subscription's name may be cleared, to follow its provider again; pasted servers keep one. */
@@ -495,7 +484,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
               <FieldLabel htmlFor={`${f}-name`}>Name</FieldLabel>
               <Input id={`${f}-name`} className="read-only:text-muted-foreground" value={draft.name} readOnly={out} aria-invalid={taken || undefined} aria-describedby={taken ? `${f}-name-error` : undefined}
                 onChange={(e) => form.edit({ name: e.target.value })} />
-              {taken && <FieldError id={`${f}-name-error`}>Name in use</FieldError>}
+              {taken && <FieldError id={`${f}-name-error`}>{NAME_IN_USE}</FieldError>}
             </Field>
           )}
           {typed.kind === "url" && (

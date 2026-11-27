@@ -16,7 +16,8 @@ export type Box =
   | { kind: "free"; position: number }
   | { kind: "unknown"; position: number }
 
-export type Board = { boxes: Box[]; free: number; overflow: number }
+/** The board's positions, how many of them are free, how many VPN Clients there are, ours and the rest, and how many past UniFi's limit. */
+export type Board = { boxes: Box[]; free: number; used: number; overflow: number }
 
 const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -33,26 +34,35 @@ export function boardBoxes(slots: readonly SlotView[], clients: VpnClients): Boa
   const taken = ours.length + foreign.length
   const rest = Math.max(0, clients.limit - taken)
   const open: Box[] = Array.from({ length: rest }, (_, i) => ({ kind: clients.known ? "free" : "unknown", position: taken + i + 1 }))
-  return { boxes: [...foreign, ...ours, ...open], free: clients.known ? rest : 0, overflow: Math.max(0, taken - clients.limit) }
+  return { boxes: [...foreign, ...ours, ...open], free: clients.known ? rest : 0, used: taken, overflow: Math.max(0, taken - clients.limit) }
 }
 
+/** Why a failed route carries nothing, as its tile says it now. A failed route never has the reasons of a slot with no route (`RouteDown`). */
 const DOWN_WORDS = {
-  unselected: "No server selected",
-  deleting: "Deleting",
   noUsableServer: "No servers",
   serverMissing: "Server missing",
   serverRefused: "Server unsupported",
   confirmedDead: "Offline",
   plumbingUnavailable: "Tunnel down",
-  /* A switch off Direct or Block names it: the slot is back on the VPN and a server isn't ready yet. */
-  noExit: "Connecting…",
+} as const satisfies Record<NonNullable<Route["downReason"]>, string>
+
+/** Why a slot carried nothing at a moment that is over, as the Events timeline says it: each a state it was in, never one still
+ * under way. */
+const PAST_DOWN_WORDS = {
+  unselected: "No VPN exit",
+  deleting: "Removed",
+  noUsableServer: "No server available",
+  serverMissing: "Server missing",
+  serverRefused: "Server refused",
+  confirmedDead: "Server failed",
+  plumbingUnavailable: "Tunnel down",
+  /* A switch off Direct or Block names it: the slot was back on the VPN with no server ready yet. */
+  noExit: "No VPN exit",
 } as const satisfies Record<DownReason, string>
 
-export function downWords(reason: keyof typeof DOWN_WORDS): string {
-  return DOWN_WORDS[reason]
-}
+export const pastDownWords = (reason: DownReason): string => PAST_DOWN_WORDS[reason]
 
-const STATUS_WORDS = { serving: "Serving", checking: "Checking", failed: "Failed", direct: "Direct", block: "Block" } as const satisfies Record<SlotView["status"], string>
+const STATUS_WORDS = { serving: "Serving", checking: "Checking", failed: "Offline", direct: "Direct", block: "Block" } as const satisfies Record<SlotView["status"], string>
 
 /** One route of a slot, its default or one of its rules: what decides where its traffic goes, and how far that has come. */
 export type Route = Pick<SlotView, "exit" | "status" | "downReason" | "server" | "appliedServer" | "leavingBy" | "pending"> & { readonly runtime: Pick<SlotView["runtime"], "phase"> }
@@ -99,13 +109,33 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
 
   if (slot.status === "failed") {
     if (active) return said(status("failed"), "Default offline", `${counted(having(rules, "serving", "direct", "block"), "rule")} active`)
-    return checking ? said(status("failed"), "Default offline", "Checking rules") : said(status("failed"), "Failed")
+    return checking ? said(status("failed"), "Default offline", "Checking rules") : said(status("failed"), dotWords(slot))
   }
   if (failedRules > 0) return said({ kind: "rated", rating: worst?.rating === "bad" ? "bad" : "unstable" }, dotWords(slot), `${counted(failedRules, "rule")} offline`)
   if (!serving && checking) return slot.status === "checking" ? said(status("checking"), "Checking") : said(status("checking"), dotWords(slot), "Checking rules")
   if (slot.status === "checking") return said(onServer, "Checking default", `${counted(having(rules, "serving"), "rule")} active`, ...reasons)
   if (serving) return said(onServer, slot.status === "serving" ? "Serving" : `Serving (${counted(having(rules, "serving"), "rule")})`, ...reasons, ...(checking ? ["Checking rules"] : []))
   return said(status(slot.status), dotWords(slot))
+}
+
+/** Whether a slot is down: offline while its default failed and no route carries anything, Direct and Block included, so a slot sent to
+ * Direct or Block on purpose is never one; degraded while some route failed and another still carries or is checked. */
+export function outageOf(slot: SlotView): "offline" | "degraded" | null {
+  const routes = routesOf(slot)
+  if (!routes.some((r) => r.status === "failed")) return null
+  const carries = routes.some((r) => r.status === "serving" || r.status === "direct" || r.status === "block")
+  return slot.status === "failed" && !carries ? "offline" : "degraded"
+}
+
+/** The board's slots that are down, each in the board's order, and what the sidebar's Dashboard entry and the Menu button say of them:
+ * how many are offline, red, or else how many are degraded, amber, or nothing. */
+export function boardOutages(slots: readonly SlotView[]): { offline: SlotView[]; degraded: SlotView[]; trouble: { tone: "bad" | "warn"; words: string } | null } {
+  const board = onBoard(slots)
+  const offline = board.filter((s) => outageOf(s) === "offline")
+  const degraded = board.filter((s) => outageOf(s) === "degraded")
+  const trouble = offline.length > 0 ? { tone: "bad" as const, words: `${offline.length} offline` }
+    : degraded.length > 0 ? { tone: "warn" as const, words: `${degraded.length} degraded` } : null
+  return { offline, degraded, trouble }
 }
 
 /** One route's line, the first of these that holds: an Exit pick out; the daemon switching; checking

@@ -60,10 +60,16 @@ export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_BAD ? "b
 export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
 
 /** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. `lists` is
- * Rule lists' own, a list's trouble in the sidebar. */
-export type Trouble = { kind: (typeof TROUBLES)[number]["kind"] | "lists"; tone: Tone; words: string }
+ * Rule lists' own, a list's trouble in the sidebar, and `clients` the Dashboard's, its clients that are down. */
+export type Trouble = { kind: (typeof TROUBLES)[number]["kind"] | "lists" | "clients"; tone: Tone; words: string }
 
 const NO_SERVERS = "No servers"
+
+/** What a field says of a name another one already has, whether the page or the daemon finds it. */
+export const NAME_IN_USE = "Name in use"
+
+/** What a field says while it is empty and must not be, whether the page or the daemon finds it. */
+export const REQUIRED = "Required"
 export const REFRESH_FAILING = "Refresh failing"
 const INITIAL_FAILED = "Initial refresh failed"
 
@@ -119,7 +125,7 @@ export const unifiStanding = ({ unifiTrouble, unifi }: { unifiTrouble: UnifiTrou
 /** What UniFi couldn't do for one VPN Client of ours, in its box: each waits on the owner, in the page or in UniFi, while the slot
  * keeps serving. */
 export const CLIENT_TROUBLES: Record<ClientTrouble, { tone: Tone; words: string }> = {
-  nameTaken: { tone: "warn", words: "Name taken" },
+  nameTaken: { tone: "warn", words: NAME_IN_USE },
   limitReached: { tone: "warn", words: "Limit reached" },
   refused: { tone: "warn", words: "UniFi refused" },
   routed: { tone: "warn", words: "Still routed" },
@@ -186,10 +192,10 @@ export const REFUSAL_WORDS = {
   nothingNewer: "Nothing newer",
   offerChanged: "Release changed",
   lifecycleRunning: "Busy",
-  nameMissing: "Required",
-  nameTaken: CLIENT_TROUBLES.nameTaken.words,
-  urlMissing: "Required",
-  textMissing: "Required",
+  nameMissing: REQUIRED,
+  nameTaken: NAME_IN_USE,
+  urlMissing: REQUIRED,
+  textMissing: REQUIRED,
   ruleMissing: "Add a filter or select servers",
   notRemote: "No URL",
   originFixed: "Cannot change source type",

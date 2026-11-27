@@ -5,6 +5,7 @@ import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { cutToLines } from "@/lib/format"
+import { REQUIRED } from "@/lib/troubles"
 import { useUnsaved } from "@/lib/use-write"
 
 /** A name of up to `lines` lines, cut to fit, with the pencil after its last letter. It is measured again whenever its row resizes. */
@@ -44,9 +45,6 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
 /** A pencil's Enter held through the save it opened: its repeats land on the pencil once the field gives the keys back, and open
  * the field again unless they go no further. */
 const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
-
-/** What a name field says of an empty name where nothing stands in for one. */
-export const NAME_REQUIRED = "A name is required."
 
 /** The ✓ and × beside a name's field, or the × alone without `onSave`. A press on either keeps the focus in the field, so its blur
  * doesn't finish first, and Tab goes from the field to them and on: the naming is over once the keys leave the field and both. A ✓ that can't save, its name refused, is disabled while the field stays open. */
@@ -123,7 +121,7 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   }, [open])
   const errorId = useId()
   const refused = naming.kind !== "naming" ? null
-    : placeholder === undefined && naming.text.trim() === "" ? NAME_REQUIRED : refuse?.(naming.text) ?? null
+    : placeholder === undefined && naming.text.trim() === "" ? REQUIRED : refuse?.(naming.text) ?? null
   const finish = (keep: boolean, back = false) => {
     if (keep && refused !== null) return
     /* Set only, since the blur that follows the field's close finishes again. */

@@ -248,7 +248,7 @@ describe("what ends a write", () => {
       const said = toastSaying(page, "timed out")
       await said.waitFor()
       await dialog.getByRole("button", { name: "Cancel" }).click()
-      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
+      await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
       await said.waitFor({ state: "detached" })
       const count = sent.length

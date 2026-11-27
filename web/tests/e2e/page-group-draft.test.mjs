@@ -166,10 +166,10 @@ describe("a new group's draft", () => {
       const sent = creates.length
       await cancelOf(page).click()
       const ask = page.getByRole("alertdialog")
-      await ask.getByRole("heading", { name: "Discard Fast EU?" }).waitFor()
-      await ask.getByRole("button", { name: "Cancel" }).click()
+      await ask.getByRole("heading", { name: "Discard changes?" }).waitFor()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
       await ask.waitFor({ state: "detached" })
-      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the question's Cancel stays on the draft")
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the question's Keep editing stays on the draft")
       await cancelOf(page).click()
       await ask.getByRole("button", { name: "Discard" }).click()
       await page.waitForURL(/\/servers$/)
@@ -373,7 +373,7 @@ describe("a new group's draft", () => {
     }
   })
 
-  test("17. a draft's buttons are Create and Cancel; Cancel on a set and ticked draft asks, the question's Cancel keeps it all, and its Discard leaves for where Add was pressed", async () => {
+  test("17. a draft's buttons are Create and Cancel; Cancel on a set and ticked draft asks, the question's Keep editing keeps it all, and its Discard leaves for where Add was pressed", async () => {
     const { page, close } = await open("servers")
     try {
       await draftGroup(page)
@@ -386,10 +386,10 @@ describe("a new group's draft", () => {
       await until(async () => await tickedOf(page, "Paris"), "a tick")
       await cancelOf(page).click()
       const ask = page.getByRole("alertdialog")
-      await ask.getByRole("heading", { name: "Discard Fast EU?" }).waitFor()
-      await ask.getByRole("button", { name: "Cancel" }).click()
+      await ask.getByRole("heading", { name: "Discard changes?" }).waitFor()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
       await ask.waitFor({ state: "detached" })
-      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the question's Cancel stays on the draft")
+      assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the question's Keep editing stays on the draft")
       assert.equal(await tickedOf(page, "Paris"), true, "with its tick")
       assert.equal(await page.getByRole("group", { name: "Country filter" }).count(), 1, "and its filter")
       await cancelOf(page).click()
@@ -418,7 +418,7 @@ describe("a new group's draft", () => {
     }
   })
 
-  test("17. leaving an untouched draft goes at once; leaving a typed or ticked one asks first, Cancel keeps it and Discard drops it", async () => {
+  test("17. leaving an untouched draft goes at once; leaving a typed or ticked one asks first, Keep editing keeps it and Discard drops it", async () => {
     const { page, close } = await open("servers")
     try {
       await draftGroup(page)
@@ -431,10 +431,10 @@ describe("a new group's draft", () => {
         await touch()
         await nav(page).getByRole("link", { name: "Events" }).click()
         const ask = page.getByRole("alertdialog")
-        await ask.getByRole("heading", { name: /^Discard (Mine|New group)\?$/ }).waitFor()
-        await ask.getByRole("button", { name: "Cancel" }).click()
+        await ask.getByRole("heading", { name: "Discard changes?" }).waitFor()
+        await ask.getByRole("button", { name: "Keep editing" }).click()
         await ask.waitFor({ state: "detached" })
-        assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "Cancel stays")
+        assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "Keep editing stays")
         await nav(page).getByRole("link", { name: "Events" }).click()
         await ask.getByRole("button", { name: "Discard" }).click()
         await page.waitForURL(/\/events$/)

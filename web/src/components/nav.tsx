@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, ServerIcon, SettingsIcon, SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
-import { NEW_SPLIT_ROUTE, ownerOf, splitRouteAt } from "@/lib/slots"
+import { boardOutages, NEW_SPLIT_ROUTE, ownerOf, splitRouteAt } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
@@ -84,9 +84,25 @@ export function useListsTrouble(): Trouble[] {
   return listsTrouble(view.data?.ruleSources ?? [], view.data?.ruleLists ?? [])
 }
 
-/** The list's worst dot, Rule lists' trouble among them, red before amber, or null while nothing in it is in trouble. */
-export function worstOf(standings: Map<string, Standing>, lists: readonly Trouble[]): Extract<Rating, "bad" | "unstable"> | null {
-  const ratings = [...[...standings.values()].map((s) => s.dot.rating), ...lists.map((t) => TONE_RATING[t.tone])]
+/** The Dashboard's trouble, how many of its clients are down, or none, and the first of them on the board, offline before degraded. */
+export function useBoardTrouble(): { troubles: Trouble[]; first: SlotView | null } {
+  const view = useView()
+  const { offline, degraded, trouble } = boardOutages(view.data?.slots ?? [])
+  return { troubles: trouble ? [{ kind: "clients", ...trouble }] : [], first: offline[0] ?? degraded[0] ?? null }
+}
+
+/** Brings a down slot's tile into view and gives it the keys, its ring showing where it is. */
+export function showTile(id: SlotView["id"]) {
+  const tile = document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)
+  if (!tile) return
+  tile.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" })
+  tile.focus({ preventScroll: true })
+}
+
+/** The list's worst dot, Rule lists' and the Dashboard's troubles among them, red before amber, or null while nothing in it is in
+ * trouble. */
+export function worstOf(standings: Map<string, Standing>, troubles: readonly Trouble[]): Extract<Rating, "bad" | "unstable"> | null {
+  const ratings = [...[...standings.values()].map((s) => s.dot.rating), ...troubles.map((t) => TONE_RATING[t.tone])]
   return ratings.includes("bad") ? "bad" : ratings.includes("unstable") ? "unstable" : null
 }
 
@@ -101,10 +117,10 @@ const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/3
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
  * order. Each wraps whole, and a muted " ·" ends the line it parts. `aside` is a control in the count's place, outside the link,
  * as a failed read's mark is. `offered` is the release a newer one's mark names there. */
-function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string }) {
+function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered, onClick }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string; onClick?: (e: MouseEvent) => void }) {
   const item = (
     <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
-      <Link to={to} aria-current={at ? "page" : undefined}>
+      <Link to={to} aria-current={at ? "page" : undefined} onClick={onClick}>
         {media && <ItemMedia className="h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5">{media}</ItemMedia>}
         <ItemContent className="min-w-0 gap-1">
           <ItemTitle className="w-full min-w-0 justify-between gap-2 font-normal">
@@ -204,8 +220,10 @@ export function splitRouteTroubles(sr: SplitRouteView, view: Parameters<typeof o
 }
 
 /** The whole app's list: the dashboard, then every source, group and split route, then the pages about the daemon itself. `reveal` opens it at
- * the first entry whose dot has that colour, as the Menu button's dot promises. */
-export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rating | null }) {
+ * the first entry whose dot has that colour, as the Menu button's dot promises. Under Dashboard stand how many of its clients are
+ * down; where the list stands beside the page (`beside`), a press of it there brings the first of them into view, so one below the
+ * fold is a press away and nothing above the board moves it. */
+export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => void; reveal?: Rating | null; beside?: boolean }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const view = useView()
@@ -213,6 +231,7 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
   const viewFailed = useRead(stateRead).state === "failed"
   const { all, rows, standings, list: servers } = useStandings()
   const lists = useListsTrouble()
+  const board = useBoardTrouble()
   const listFailed = failureOf(servers)
   /* Until the server list lands every count waits alike, and once its read failed none does. */
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
@@ -248,7 +267,8 @@ export function Nav({ onAdd, reveal = null }: { onAdd: () => void; reveal?: Rati
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>
-      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon />} />
+      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon />} troubles={board.troubles} rating={board.troubles[0] && TONE_RATING[board.troubles[0].tone]}
+        onClick={(e) => { if (beside && pathname === "/" && board.first) { e.preventDefault(); showTile(board.first.id) } }} />
       {/* The scrollbar floats over the list and takes no room, so a row here is as wide as Dashboard. The margin and padding leave
           room for a focused entry's ring, and the block display lets a long name be cut where the scroller's table would grow. */}
       <ScrollArea ref={list} style={{ ["--edges" as string]: mask }} className="-mx-2 -my-1 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:[mask-image:var(--edges)] [&_[data-slot=scroll-area-viewport]>div]:block!">

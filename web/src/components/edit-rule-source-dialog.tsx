@@ -3,7 +3,8 @@ import { RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
-import { Actions, everyOf, fieldWords, Limits, NAME_IN_USE, NameField, nameInUse, REQUIRED, splitsOf, useCloseOnSave } from "@/components/rule-list-form"
+import { Actions, everyOf, Limits, NameField, nameInUse, splitsOf, useCloseOnSave } from "@/components/rule-list-form"
+import { NAME_IN_USE, REQUIRED, refusalWords } from "@/lib/troubles"
 import { whyFailed } from "@/components/rule-list"
 import { checkUrl, NoAnswer, RefreshField, SettingsDialog, UrlReveal, type Refresh } from "@/components/source-details"
 import { Quiet, Toned } from "@/components/status"
@@ -106,7 +107,7 @@ export function EditRuleSource({ source, view, list = null, onClose }: { source:
   useCloseOnSave(saved, onClose)
   const out = form.phase === "out"
   const draft = form.shown
-  const refusedAt = (field: keyof SourceDraft) => (form.refusal?.field === field ? fieldWords(form.refusal) : null)
+  const refusedAt = (field: keyof SourceDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
   const nameError = list !== null && nameInUse(view.ruleLists, draft.name, list.id) ? NAME_IN_USE : refusedAt("name")
   const url = checkUrl(draft.url ?? "")
   /* An empty URL keeps what is stored only where the field hid it; one shown whole is the owner's to fill. */
@@ -130,7 +131,7 @@ export function EditRuleSource({ source, view, list = null, onClose }: { source:
           <RefreshField id={`${id}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refusedAt("refresh")} onChange={(refresh) => form.edit({ refresh: everyOf(refresh) })} />
           <FetchSummary source={source} counts={list === null ? null : { domains: list.domainCount, ips: list.ipCount }} />
         </FieldGroup>
-        {form.refusal !== null && form.refusal.field === null && <FieldError>{fieldWords(form.refusal)}</FieldError>}
+        {form.refusal !== null && form.refusal.field === null && <FieldError>{refusalWords(form.refusal)}</FieldError>}
         {form.unheard && (
           <div className="flex items-center gap-2">
             <NoAnswer />

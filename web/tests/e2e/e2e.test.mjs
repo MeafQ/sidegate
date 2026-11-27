@@ -322,7 +322,7 @@ describe("live, against a fake daemon", () => {
     try {
       const { refresh, conflict } = await sourceConflict(page)
       await settingsOf(page).getByRole("button", { name: "Cancel", exact: true }).click()
-      await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
+      await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await settingsOf(page).waitFor({ state: "hidden" })
       await conflict.waitFor({ state: "detached" })
       await page.getByRole("button", { name: "Settings for Theirs" }).click()
@@ -813,7 +813,7 @@ describe("live, from a plain-HTTP LAN address, as a gateway serves the page", ()
         await addMenu(page, "Source")
         await page.getByRole("dialog").getByLabel("Source", { exact: true }).fill(text)
         await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
-        await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
+        await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
         await page.getByRole("dialog").waitFor({ state: "detached" })
       }
       assert.equal(daemon.log().filter((r) => r.method === "PUT").length, 0)

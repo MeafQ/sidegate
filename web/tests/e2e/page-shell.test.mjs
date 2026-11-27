@@ -9,6 +9,13 @@ import {
 
 servePage()
 
+/** A moment `ms` before now, but never before today's midnight, so the time a row shows is the bare clock and never a date: two hours
+ * ago at 01:00 would be yesterday's. */
+const today = (ms) => new Date(Math.max(Date.now() - ms, new Date().setHours(0, 0, 0, 0))).toISOString()
+
+/** How a row's time is named: how long ago, then its clock. */
+const AGO = /^(\S+ ago|just now), /
+
 /** Where each element stands on screen, rounded to the pixel, by a name for it. */
 const boxesOf = async (named) => Object.fromEntries(await Promise.all(Object.entries(named).map(async ([name, locator]) => {
   const box = await locator.boundingBox()
@@ -78,6 +85,7 @@ describe("the list folded away", () => {
 describe("cards on a phone", () => {
   test("17. on a phone a card stands under what opened it, 16 px in from the edge of the screen that is nearer", async () => {
     seedTroubled()
+    daemon.set({ wan: "down" })
     const { page, close } = await open("sources/steady", { width: 390 })
     try {
       const under = async (trigger) => {
@@ -90,7 +98,7 @@ describe("cards on a phone", () => {
       await card(page).getByRole("link", { name: /Support/ }).waitFor()
       assert.equal(Math.round((await under(mark)).x), 16, "a mark left of the middle: its card's left edge 16 px in")
       await page.keyboard.press("Escape")
-      const globe = page.locator("header").getByRole("button", { name: "WAN up" })
+      const globe = page.locator("header").getByRole("button", { name: "WAN down" })
       await globe.click()
       await until(async () => (await card(page).innerText().catch(() => "")).includes("WAN"), "the globe's card")
       const right = await under(globe)
@@ -103,6 +111,8 @@ describe("cards on a phone", () => {
 
 describe("an unreachable gateway", () => {
   test("17. stopping the daemon marks the top bar within 10 s with since when, dims what the page shows without moving it, and the mark goes once the reads after its start land", async () => {
+    /* A WAN that is up has no mark, so the WAN is down for its globe to be seen dimmed. */
+    daemon.set({ wan: "down" })
     const { page, close } = await open("")
     try {
       await tile(page, "EU").waitFor()
@@ -114,7 +124,7 @@ describe("an unreachable gateway", () => {
         for (let n = el; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity)
         return { box: [r.x, r.y, r.width, r.height].join(), opacity }
       }), selectors)
-      const SHOWN = ['header button[aria-label="WAN up"]', "nav[aria-label=Main]", "[data-slot=main] > div > div"]
+      const SHOWN = ['header button[aria-label="WAN down"]', "nav[aria-label=Main]", "[data-slot=main] > div > div"]
       const before = await looks(SHOWN)
       assert.equal(await mark.count(), 0, "no mark while connected")
       assert.deepEqual(before.map((l) => l.opacity), [1, 1, 1], "nothing dimmed while connected")
@@ -543,7 +553,7 @@ describe("waiting, a failed read and an empty list", () => {
 })
 
 describe("Events", () => {
-  const at = new Date(Date.now() - 2 * 3600e3).toISOString()
+  const at = today(2 * 3600e3)
   const event = (id, reason, evidence) => ({
     id, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason, requestedAt: at, appliedAt: at, evidence,
   })
@@ -713,7 +723,7 @@ describe("Events", () => {
       const { page, close } = await open("events", { width, touch, engine })
       try {
         const row = page.locator("li").filter({ hasText: "Server failed" })
-        const when = row.getByRole("button", { name: /^2h ago, / })
+        const when = row.getByRole("button", { name: AGO })
         await when.waitFor()
         const at = `${engine} ${width} px`
         const ground = () => when.evaluate((el) => getComputedStyle(el).backgroundColor)
@@ -732,7 +742,8 @@ describe("Events", () => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
           assert.equal(await row.getByRole("table").count(), 0, `${at}: ${how} opens its card, not the row`)
         }
-        const clock = (await when.getAttribute("aria-label")).split(", ")[1]
+        const label = await when.getAttribute("aria-label")
+        const clock = label.slice(label.indexOf(", ") + 2)
         if (touch) await when.tap(); else await when.click()
         await shows(touch ? "a tap" : "a click")
         for (const key of ["Enter", " "]) {
@@ -755,7 +766,7 @@ describe("Events", () => {
 })
 
 describe("Events at a glance", () => {
-  const at = new Date(Date.now() - 2 * 3600e3).toISOString()
+  const at = today(2 * 3600e3)
   const event = (id, reason, evidence) => ({
     id, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason, requestedAt: at, appliedAt: at, evidence,
   })
@@ -842,7 +853,7 @@ describe("Events at a glance", () => {
       const { page, close } = await open("events", { theme })
       try {
         await page.emulateMedia({ reducedMotion: "reduce" })
-        const when = page.locator("li").filter({ hasText: "Server failed" }).getByRole("button", { name: /^2h ago, / })
+        const when = page.locator("li").filter({ hasText: "Server failed" }).getByRole("button", { name: AGO })
         await when.click()
         const shown = card(page)
         await shown.waitFor()

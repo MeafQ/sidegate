@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { useBlocker, useLocation, useNavigate } from "react-router"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
 import { SaveActions } from "@/components/page"
 import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NameEdit } from "@/components/name-edit"
@@ -150,7 +148,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
         fields: ruleFields(draft, set, refused),
         end: <RuleEnd open={otherEdits} busy={form.way === "save"} held={out} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
       })}
-      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} title="Discard changes?" keep="Keep editing" back={saveButton} onDiscard={form.discard} />
+      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={saveButton} onDiscard={form.discard} />
     </div>
   )
 }
@@ -280,10 +278,6 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   /* A landed Save leaves without asking. */
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     typed && !out && nextLocation.pathname !== currentLocation.pathname && nextLocation.pathname !== `/groups/${form.made}`)
-  const leave = () => {
-    form.discard()
-    if (blocker.state === "blocked") blocker.proceed()
-  }
   /* Cancel leaves as Back would. A leave of an edited draft asks first; one that asks nothing still takes a Retry with it. */
   const cancel = () => {
     if (out) return
@@ -309,18 +303,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
         end: <RuleEnd open busy={out} held={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
           saveLabel="Create" discardLabel="Cancel" onSave={() => { if (canSave) form.press() }} />,
       })}
-      <AlertDialog open={blocker.state === "blocked"} onOpenChange={(open) => { if (!open && blocker.state === "blocked") blocker.reset() }}>
-        <AlertDialogContent>
-          <AlertDialogHeader className="place-items-start text-left">
-            <AlertDialogTitle>Discard {draft.name}?</AlertDialogTitle>
-          </AlertDialogHeader>
-          {/* Cancel, the safe way, first on a phone as on a wide screen. */}
-          <AlertDialogFooter className="flex-col sm:flex-row">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <Button variant="destructive" onClick={leave}>Discard</Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={() => null} onDiscard={form.discard} />
     </div>
   )
 }

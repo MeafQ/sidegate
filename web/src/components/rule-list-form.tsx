@@ -9,17 +9,9 @@ import { Fact } from "@/components/card"
 import type { Refresh } from "@/components/source-details"
 import { DEFAULT_REFRESH } from "@/lib/format"
 import { MAX_SELECTED_TAGS, type RuleListId, type RuleListView, type View } from "@/lib/schema"
-import { refusalWords } from "@/lib/troubles"
-import type { Refusal } from "@/lib/write"
-
-export const NAME_IN_USE = "Name in use"
-export const REQUIRED = "Required"
 
 export const nameInUse = (lists: readonly RuleListView[], name: string, self: RuleListId | null) =>
   name.trim() !== "" && lists.some((l) => l.id !== self && l.name.trim().toLowerCase() === name.trim().toLowerCase())
-
-/** What a refusal says under its field: a name that is another list's as the page says it, a URL another source reads by its name. */
-export const fieldWords = (refusal: Refusal) => (refusal.reason === "nameTaken" ? NAME_IN_USE : refusalWords(refusal))
 
 /** How often a source is fetched, as a number always: a rule source has no provider's interval to follow. */
 export const everyOf = ({ seconds, paused }: Refresh): Refresh => ({ seconds: seconds || DEFAULT_REFRESH, paused })

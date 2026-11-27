@@ -20,6 +20,7 @@ import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import { insertedRules, ruleExit, splitRouteName } from "@/lib/rule-profile"
 import type { Exit, LeafExit, RuleId, ServerExit, SlotRuleInput, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
 import { exitWords, splitRouteAt, toRuleInput } from "@/lib/slots"
+import { NAME_IN_USE } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 
@@ -126,7 +127,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
           <div className={TITLE}>
             <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
             <NameEdit shown={shownName} start={shownName} pending={renaming} waits={out}
-              refuse={(text) => (isSplitNameTaken(text, view.splitRoutes, splitRoute.id) ? "Name in use" : null)}
+              refuse={(text) => (isSplitNameTaken(text, view.splitRoutes, splitRoute.id) ? NAME_IN_USE : null)}
               onDraft={(text) => setRenameFrom((from) => (text === null ? null : from ?? { name: splitRoute.name, revision: splitRoute.revision }))}
               /* A rename saves at once, as a group's does, and carries none of the draft's edits along: the draft stays, moved on
                * to the renamed split route as it lands, so Discard puts back only the rules and the default, and Save meets no 412
@@ -169,13 +170,13 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       {(form.dirty || saving) && (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
           {incompleteAt >= 0 ? <CompleteRule at={incompleteAt} verb="save" onPress={toIncomplete} />
-            : usingSlots.length > 0 ? <Quiet className="mr-auto text-xs">Saving reconnects connections</Quiet> : null}
+            : usingSlots.length > 0 ? <Quiet className="mr-auto text-xs">Saving interrupts active connections</Quiet> : null}
           <Button variant="outline" disabled={out} onClick={form.discard}>Discard</Button>
           <Button ref={saveButton} disabled={!canSave} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
         </div>
       )}
 
-      <LeaveDialog open={asks} blocker={blocker} title="Discard changes?" keep="Keep editing" back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={form.discard} />
+      <LeaveDialog open={asks} blocker={blocker} back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={form.discard} />
 
       {dialogs}
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
@@ -307,7 +308,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
         <div className={TITLE}>
           <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
           <NameEdit shown={name} start={name} startNaming waits={out}
-            refuse={(text) => (isSplitNameTaken(text, view.splitRoutes) ? "Name in use" : null)}
+            refuse={(text) => (isSplitNameTaken(text, view.splitRoutes) ? NAME_IN_USE : null)}
             onDraft={setTyping}
             onFinish={(typedName) => {
               const typed = typedName?.trim()
@@ -339,7 +340,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
         <Button ref={createButton} disabled={!canCreate} aria-busy={out || undefined} onClick={create}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create</Button>
       </div>
 
-      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} title={`Discard ${name}?`} keep="Cancel" back={() => firstEnabled(createButton.current, nameControl(box.current))} onDiscard={form.discard} />
+      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))} onDiscard={form.discard} />
 
       {dialogs}
     </div>
