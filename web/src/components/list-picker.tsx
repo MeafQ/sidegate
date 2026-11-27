@@ -35,8 +35,11 @@ function ChosenName({ list, source }: { list: RuleListView; source: RuleSourceVi
  * nothing then, so the fold it had comes back as the search clears. A list another rule holds, one with no entries and, as a new
  * pick, one its profile dropped can't be picked. The footer makes a new list, of what the search says when that could start one, or
  * opens Rule lists. `onInsertAll` takes a profile's lists no rule here holds, as rules. */
-export function ListPicker({ value, lists, sources, used, label, disabled, invalid = false, className, onChange, onNew, onInsertAll }: {
-  value: RuleListId | null; lists: readonly RuleListView[]; sources: readonly RuleSourceView[]; used: ReadonlySet<RuleListId>; label: string; disabled: boolean; invalid?: boolean; className?: string
+export function ListPicker({ value, lists, sources, used, label, disabled, invalid = false, variant = "outline", className, onChange, onNew, onInsertAll }: {
+  value: RuleListId | null; lists: readonly RuleListView[]; sources: readonly RuleSourceView[]; used: ReadonlySet<RuleListId>; label: string; disabled: boolean; invalid?: boolean
+  /** The trigger's look: an outline button of its own, or `ghost`, flush in a row that draws its own edges. */
+  variant?: "outline" | "ghost"
+  className?: string
   onChange: (list: RuleListId) => void; onNew: (text: string) => void; onInsertAll?: (lists: readonly RuleListView[]) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -73,7 +76,7 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
   return (
     <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" role="combobox" aria-expanded={open} aria-label={label} aria-disabled={disabled || undefined} aria-invalid={invalid || undefined} className={cn("min-w-0 justify-between font-normal", className)}>
+        <Button type="button" variant={variant} role="combobox" aria-expanded={open} aria-label={label} aria-disabled={disabled || undefined} aria-invalid={invalid || undefined} className={cn("min-w-0 justify-between font-normal", className)}>
           {value === null ? <Quiet className="truncate">Select rule list</Quiet> : chosen ? <ChosenName list={chosen} source={chosenSource} /> : <span className="truncate">Removed list</span>}
           <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />
         </Button>

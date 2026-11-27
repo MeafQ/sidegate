@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
-import type { GroupId, LineageId, SlotEdit, SlotId, SourceId, View } from "./schema.ts"
-import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, answerOf, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, writeOf, type Action, type Answer, type Conflicted, type ControlKey, type Effect, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
+import type { GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
+import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, type Action, type Answer, type Conflicted, type ControlKey, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
 import { actions, closeModules, viewOf, world, type Fetch, type ModelDaemon } from "../../tests/write-world.ts"
 
 const EU = "eu" as GroupId
@@ -1661,60 +1661,6 @@ describe("the machine of one write", () => {
     const reads: Reads = { state: { data: undefined, landedBeganAt: null }, settings: { data: undefined, landedBeganAt: null } }
     for (const n of [1, 6]) assert.deepEqual(step(record, { kind: "timer", of: 3 as Seq, n, at: 9 as Seq }, reads), { next: record, effects: [] }, `timer ${n}`)
     assert.equal(step(record, { kind: "timer", of: 7 as Seq, n: 6, at: 9 as Seq }, reads).next?.phase.kind, "unanswered", "its own press's end ends it")
-  })
-})
-
-describe("a press on a group's or source's server", () => {
-  const reads: Reads = { state: { data: undefined, landedBeganAt: null }, settings: { data: undefined, landedBeganAt: null } }
-  const owner = { kind: "source", source: "aurora" as SourceId } as const
-
-  test("a press names its server in its path, sends how long it holds, and is on the owner's one control", () => {
-    const press = actions.switchTo(owner)
-    assert.notEqual(press.control, actions.switchTo({ kind: "group", group: EU }).control, "a group's presses are its own")
-    for (const seconds of [3600, 14400, 86400] as const) {
-      const write = writeOf(press, { server: AMS, seconds }, null, new Map(), undefined, () => "k1")
-      assert.deepEqual([write.method, write.path, write.bytes], ["POST", "api/sources/aurora/preferred/l-ams", JSON.stringify({ seconds })])
-    }
-    const day = writeOf(press, { server: AMS, seconds: 86400 }, null, new Map(), undefined, () => "k1")
-    const hour = writeOf(press, { server: AMS, seconds: 3600 }, null, new Map(), undefined, () => "k2")
-    assert.equal(writeOf(press, { server: AMS, seconds: 3600 }, null, new Map(), day, () => "k3").key, "k3", "a lost press of another length is another request")
-    assert.equal(writeOf(press, { server: AMS, seconds: 3600 }, null, new Map(), hour, () => "k3").key, "k2", "a lost press of the same length keeps its key")
-  })
-
-  test("Clear names the pick's server and end in its path, sends no body, and is on the press's control", () => {
-    const unpick = actions.unpick(owner)
-    assert.equal(unpick.control, actions.switchTo(owner).control, "a press and Clear never cross")
-    const write = writeOf(unpick, { server: AMS, endsAt: "2026-11-21T11:05:00.000Z" }, null, new Map(), undefined, () => "k1")
-    assert.deepEqual([write.method, write.path, write.bytes], ["DELETE", "api/sources/aurora/preferred/l-ams?endsAt=2026-11-21T11%3A05%3A00.000Z", null])
-  })
-
-  test("its answer stands at once, while the press stays Pending until the view reaches the answer's revision", () => {
-    const action = actions.switchTo(owner) as Action<unknown, unknown>
-    const write = writeOf(action, { server: AMS, seconds: 86400 }, null, new Map(), undefined, () => "k1")
-    const pressed = step(null, { kind: "press", write, action, how: { what: "Amsterdam" }, unsure: false, at: 1 as Seq }, reads)
-    const answer = { lineage: AMS, verdict: "failed", pingMs: null, newConnectionMs: null, at: "2026-11-19T11:05:00.000Z" }
-    const answered = step(pressed.next, { kind: "answer", of: 1 as Seq, attempt: 1, answer: { kind: "yes", revision: 42, body: answer }, at: 2 as Seq }, reads)
-    assert.equal(answered.next?.phase.kind, "waiting")
-    const kept = answered.effects.flatMap((e) => (e.kind === "keep" ? [e.answer] : []))
-    assert.equal(kept.length, 1)
-    assert.deepEqual(answerOf(kept[0], actions.switchTo(owner)), answer, "the press's answer is the press's")
-  })
-
-  test("a Test that failed or couldn't run is said once the view reaches the answer's revision, and a pass says nothing", () => {
-    const action = actions.switchTo(owner) as Action<unknown, unknown>
-    const write = writeOf(action, { server: AMS, seconds: 86400 }, null, new Map(), undefined, () => "k1")
-    const behind: Reads = { state: { data: { revision: 41 } as View, landedBeganAt: null }, settings: reads.settings }
-    const there: Reads = { state: { data: { revision: 42 } as View, landedBeganAt: 3 as Seq }, settings: reads.settings }
-    const said = (effects: readonly Effect[]) => effects.flatMap((e) => (e.kind === "say" ? [e.ending] : []))
-    for (const [verdict, failed] of [["failed", { rating: "bad", words: "Failed", reason: "No response" }], ["unknown", { rating: "none", words: "Not run", reason: "No route" }], ["succeeded", null]] as const) {
-      const pressed = step(null, { kind: "press", write, action, how: { what: "Amsterdam" }, unsure: false, at: 1 as Seq }, behind)
-      const body = { lineage: AMS, verdict, pingMs: null, newConnectionMs: null, at: "2026-11-19T11:05:00.000Z" }
-      const answered = step(pressed.next, { kind: "answer", of: 1 as Seq, attempt: 1, answer: { kind: "yes", revision: 42, body }, at: 2 as Seq }, behind)
-      assert.deepEqual(said(answered.effects), [], `${verdict}: nothing is said while the boxes still wait`)
-      const landed = step(answered.next, { kind: "read", at: 4 as Seq }, there)
-      assert.equal(landed.next, null, `${verdict}: the press settles`)
-      assert.deepEqual(said(landed.effects), failed === null ? [] : [{ kind: "failed", failed }], `${verdict}: what is said as it settles`)
-    }
   })
 })
 

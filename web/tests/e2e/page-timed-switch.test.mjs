@@ -46,7 +46,7 @@ describe("a timed switch", () => {
       const menu = opened(page)
       await holds(menu).waitFor()
       assert.deepEqual(await holds(menu).getByRole("radio").allInnerTexts(), ["Always", "1h", "4h", "24h"])
-      assert.deepEqual(await holds(menu).getByRole("radio").evaluateAll((items) => items.map((i) => i.offsetHeight)), [28, 28, 28, 28], "the stock height, as Pin for's")
+      assert.deepEqual(await holds(menu).getByRole("radio").evaluateAll((items) => items.map((i) => i.offsetHeight)), [24, 24, 24, 24], "the compact height")
       assert.equal(await holds(menu).getByRole("radio", { name: "Always", exact: true }).getAttribute("aria-checked"), "true")
       assert.equal(await menu.getByText(/then back to/).count(), 0, "Always says nothing of a way back")
       await holds(menu).getByRole("radio", { name: "4h", exact: true }).click()
@@ -340,3 +340,48 @@ describe("the Exit a timed switch returns to, in a delete", () => {
   })
 })
 
+describe("Switch for in a slot's Exit menu", () => {
+  test("17. Switch for is a stock toggle group: the arrows move the keys along its holds, Space chooses one, and back in the search Enter switches for that hold", async () => {
+    seed()
+    const { page, close } = await open("")
+    try {
+      await exitOf(page).click()
+      const choices = holds(opened(page))
+      await choices.waitFor()
+      const checked = () => choices.locator("[aria-checked=true]").innerText()
+      await page.keyboard.type("Direct")
+      await choices.getByRole("radio", { name: "Always", exact: true }).focus()
+      const at = (hold) => choices.getByRole("radio", { name: hold, exact: true }).evaluate((el) => el === document.activeElement)
+      await page.keyboard.press("ArrowRight")
+      await until(() => at("1h"), "ArrowRight takes the keys to 1h")
+      assert.equal(await checked(), "Always", "and chooses nothing")
+      await page.keyboard.press("ArrowRight")
+      await until(() => at("4h"), "ArrowRight again takes them to 4h")
+      await page.keyboard.press("Space")
+      await until(async () => (await checked()) === "4h", "Space chooses 4h")
+      await opened(page).locator("[cmdk-input]").focus()
+      await page.keyboard.press("Enter")
+      await until(() => requests("PUT", "api/slots/eu").length === 1, "Enter switches")
+      assert.deepEqual(JSON.parse(requests("PUT", "api/slots/eu")[0].body), { kind: "setExit", exit: { kind: "direct" }, duration: { seconds: 14_400 } }, "for 4 hours, not for good")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. its holds are a compact toggle group, 24px tall, the three lengths one width and Always its own", async () => {
+    seed()
+    const { page, close } = await open("")
+    try {
+      await exitOf(page).click()
+      const choices = holds(opened(page))
+      await choices.waitFor()
+      const sizes = await choices.getByRole("radio").evaluateAll((all) => all.map((el) => ({ name: el.textContent, height: el.offsetHeight, width: el.offsetWidth, font: getComputedStyle(el).fontSize })))
+      assert.deepEqual(sizes.map((x) => x.name), ["Always", "1h", "4h", "24h"])
+      for (const x of sizes) assert.equal(x.height, 24, `${x.name} is 24px tall`)
+      for (const x of sizes) assert.equal(x.font, "12px", `${x.name} in text-xs, as the label beside it`)
+      assert.equal(new Set(sizes.slice(1).map((x) => x.width)).size, 1, "1h, 4h and 24h are one width")
+    } finally {
+      await close()
+    }
+  })
+})

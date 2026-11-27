@@ -1,14 +1,27 @@
 // The page end to end against the fake daemon: the Servers table, a server's week and its details.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { acme, groupView, server } from "./fake-daemon.mjs"
-import { owners } from "./switch-harness.mjs"
+import { acme, groupView, server, slotView } from "./fake-daemon.mjs"
 import {
   servePage, auroraWithDown, BASE, browser, card, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
   rowsOf, shownWords, showOthers, tableOf, toast, toneOf, until, weekButton, weekPlace,
 } from "./page-harness.mjs"
 
 servePage()
+
+const AURORA = "all-aurora"
+
+/** EU and Home on the group All Aurora, both on Amsterdam; Lab on the source Aurora, on Frankfurt; Office on Paris itself and Kids
+ * on Direct. */
+function owners() {
+  const at = (id, name, exit, minute, server) => ({ ...slotView(id, 3, { name, exit }), createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString(), server, appliedServer: server, runtime: { ...slotView(id, 3, { name, exit }).runtime, applied: server ? { kind: "up", server } : { kind: "direct" } } })
+  const group = { kind: "group", group: AURORA }
+  const slots = [
+    at("eu", "EU", group, 1, "l-ams"), at("home", "Home", group, 2, "l-ams"), at("lab", "Lab", { kind: "source", source: "aurora" }, 3, "l-fra"),
+    at("office", "Office", { kind: "server", server: "l-par" }, 4, "l-par"), { ...at("kids", "Kids", { kind: "direct" }, 5, null), status: "direct" },
+  ]
+  daemon.set({ slots: new Map(slots.map((x) => [x.id, x])), groups: new Map([[AURORA, { ...daemon.groups()[0], usedBy: ["eu", "home"] }]]) })
+}
 
 /** The drawing's evening, Tuesday 17 November 2026 at 20:30 in Moscow, and a page opened then and there with its clock stopped. */
 const EVENING = Date.parse("2026-11-17T20:30:00+03:00")
@@ -1151,70 +1164,56 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
   })
 })
 
-describe("a pool's switch and Used by under its heading", () => {
+describe("Used by under a pool's heading", () => {
   const usage = (page) => page.locator("[data-slot=pool-usage]")
   const usedBy = async (page) => (await usage(page).locator("[data-slot=used-by]").innerText()).replace(/\s+/g, " ").trim()
-  const control = (page) => usage(page).locator("[data-slot=switch-line]")
-  const menu = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
-  const presses = (owner, server) => requests("POST", `api/${owner}/preferred/${server}`)
+  /** Whatever under the heading a press could act on, other than a link to where a route is set: the daemon picks a pool's server. */
+  const controls = (page) => usage(page).locator("button, [role=combobox]")
 
-  test("17. a group's heading has Used by, every client on it, and its switch, which opens the group's servers, names every route it moves and switches them for 1h", async () => {
+  test("17. a group's heading has Used by, every client on it, each leading to the board, and no switch of its servers", async () => {
     owners()
     const { page, close } = await open("groups/all-aurora")
     try {
-      await control(page).waitFor()
+      await usage(page).waitFor()
       assert.equal(await usedBy(page), "Used by EU · Home")
       assert.equal(await usage(page).getByRole("link", { name: "EU" }).getAttribute("href"), BASE.replace(/\/$/, ""), "a client leads to the board")
-      assert.match(await control(page).getAttribute("aria-label"), /^Server of All Aurora: Amsterdam · \d+ \/ \d+ ms$/)
-      assert.equal(await control(page).locator("svg.lucide-chevron-down").count(), 1, "the switch ends in the chevron")
-      assert.equal(await page.locator("[data-slot=group-heading] [data-slot=switch-line]").count(), 0, "the heading's own line keeps its name, troubles and Delete")
-      await control(page).click()
-      const head = menu(page).locator("[cmdk-group-heading]")
-      await head.waitFor()
-      assert.match(await head.innerText(), /^All Aurora · Switches EU and Home/)
-      await menu(page).getByRole("option").filter({ hasText: "Paris" }).click()
-      await until(() => presses("groups/all-aurora", "l-par").length === 1, "the press")
-      assert.deepEqual(presses("groups/all-aurora", "l-par").map((r) => JSON.parse(r.body)), [{ seconds: 3600 }])
-      await until(async () => (await control(page).getAttribute("data-manual")) === "true", "the switch shows the manual pick")
-      assert.equal(await usage(page).locator("[data-slot=manual-left]").innerText(), "1h left")
+      assert.equal(await controls(page).count(), 0, "read-only")
     } finally {
       await close()
     }
   })
 
-  test("17. a group no route takes has no switch: Used by names a client that reverts to it, and a split route with a rule on it, each with the way to it", async () => {
+  test("17. Used by names a client that reverts to the group, and a split route with a rule on it, each with the way to it", async () => {
     owners()
     const eu = daemon.slot("eu")
     const home = daemon.slot("home")
-    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }]
+    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: AURORA } }]
     daemon.set({
       splitRoutes: new Map([["sr-tv", { id: "sr-tv", revision: 1, name: "Living Room", default: { kind: "direct" }, rules, usedBy: [] }]]),
-      slots: new Map([["eu", { ...eu, exit: { kind: "direct" }, status: "direct", revert: { exit: { kind: "group", group: "all-aurora" }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }], ["home", { ...home, exit: { kind: "direct" }, status: "direct" }]]),
+      slots: new Map([["eu", { ...eu, exit: { kind: "direct" }, status: "direct", revert: { exit: { kind: "group", group: AURORA }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }], ["home", { ...home, exit: { kind: "direct" }, status: "direct" }]]),
     })
     const { page, close } = await open("groups/all-aurora")
     try {
       await usage(page).waitFor()
       assert.equal(await usedBy(page), "Used by EU (reverts) · Living Room")
       assert.equal(await usage(page).getByRole("link", { name: "Living Room" }).getAttribute("href"), `${BASE}split-routes/sr-tv`)
-      assert.equal(await control(page).count(), 0, "no switch while no route takes the group: a press would move nothing")
+      assert.equal(await controls(page).count(), 0, "read-only")
     } finally {
       await close()
     }
   })
 
-  test("17. All servers heads its table with Used by and its switch while a client is on it, and with nothing while none is", async () => {
+  test("17. All servers heads its table with Used by while a client is on it, and with nothing while none is", async () => {
     const { page, close } = await open("servers")
     try {
       await page.locator("tbody tr").first().waitFor()
       assert.equal(await usage(page).count(), 0, "nothing on All servers while no route takes it")
       daemon.changeSlot("eu", { exit: { kind: "all" } })
-      await control(page).waitFor()
+      await usage(page).waitFor()
       assert.equal(await usedBy(page), "Used by EU")
       const [heading, table] = await Promise.all([usage(page).boundingBox(), page.locator("table").first().boundingBox()])
       assert.ok(heading.y + heading.height <= table.y, "above the table")
-      await control(page).click()
-      await menu(page).getByRole("option").filter({ hasText: "Paris" }).click()
-      await until(() => presses("built-ins/all", "l-par").length === 1, "the press")
+      assert.equal(await controls(page).count(), 0, "read-only")
     } finally {
       await close()
     }

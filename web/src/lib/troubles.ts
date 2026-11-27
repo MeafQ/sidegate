@@ -1,4 +1,4 @@
-import { counted, DAY, noSize, REASON_WORDS, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
+import { counted, DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, serverStanding, type Rating } from "./health.ts"
 import { DEEPLINK_WORDS } from "./rule-text.ts"
 import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, RuleSourceView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
@@ -170,10 +170,6 @@ export const REFUSAL_WORDS = {
   inUse: "In use",
   routed: CLIENT_TROUBLES.routed.words,
   sourcesGone: "Sources gone",
-  ownerIdle: "Not assigned to any client",
-  notMember: "Server not in group",
-  serverChanged: REASON_WORDS.revisionChanged,
-  failedSince: "Failed",
   clientsFull: CLIENT_TROUBLES.limitReached.words,
   slotsFull: "No free client",
   clientNotDisabled: "Not disabled",

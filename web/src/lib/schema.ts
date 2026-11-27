@@ -242,15 +242,6 @@ export type GroupInput = z.infer<typeof GroupInput>
 export const GroupCreate = GroupInput.extend({ ticked: z.array(LineageId) })
 export type GroupCreate = z.infer<typeof GroupCreate>
 
-/** The server a group's or source's slots were pinned to by hand, held firm for the 1, 4 or 24 hours its press asked for, until
- * endsAt. No rival wins against it while it lasts; a failure, broken UDP or severe slowness still fails the slots over. */
-export const Preferred = z.strictObject({ server: LineageId, endsAt: Time })
-export type Preferred = z.infer<typeof Preferred>
-
-/** POST api/{groups|sources|built-ins/all}/{id}/preferred/{server}'s body: how long the pin holds. A pin is never for always. */
-export const PreferInput = z.strictObject({ seconds: z.literal(HOLD_SECONDS) })
-export type PreferInput = z.infer<typeof PreferInput>
-
 /** resolved comes from Go, because RE2 runs only there. */
 export const GroupView = z.strictObject({
   id: GroupId,
@@ -268,7 +259,6 @@ export const GroupView = z.strictObject({
   firstChoice: LineageId.nullable(),
   /** Members in the group's order, servers it left lately last. */
   order: z.array(LineageId),
-  preferred: Preferred.nullable(),
 })
 export type GroupView = z.infer<typeof GroupView>
 
@@ -373,7 +363,6 @@ export const SourceView = z.strictObject({
   firstChoice: LineageId.nullable(),
   /** Its servers in its order, servers it left lately last. */
   order: z.array(LineageId),
-  preferred: Preferred.nullable(),
   moves7d: Count,
   origin: z.discriminatedUnion("kind", [RemoteOrigin, z.strictObject({ kind: z.literal("manual") })]),
   /** Null until a document is read: a subscription's next refresh after the step to state version 13, pasted text when pasted again. */
@@ -544,7 +533,6 @@ export const BuiltInExitView = z.strictObject({
   resolved: z.array(LineageId),
   firstChoice: LineageId.nullable(),
   order: z.array(LineageId),
-  preferred: Preferred.nullable(),
   moves7d: Count,
 })
 export type BuiltInExitView = z.infer<typeof BuiltInExitView>
@@ -706,7 +694,7 @@ export type AnalyticsQuery = { from: string; to: string; bucketSeconds: number; 
 
 export const SwitchReason = z.enum([
   "initialSelection", "failureMove", "slownessMove", "improvementMove", "exitChanged", "serverLeftFeed", "serverRefused",
-  "revisionChanged", "recovery", "udpMove", "preferred",
+  "revisionChanged", "recovery", "udpMove",
 ])
 export type SwitchReason = z.infer<typeof SwitchReason>
 

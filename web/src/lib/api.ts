@@ -1,11 +1,9 @@
 import { z } from "zod"
-import { testWords } from "@/lib/health"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
-import type { OwnerExit } from "@/lib/slots"
 import {
   ChangeEvent, GroupPreview, GroupView, ProbeResult, UsageRef, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
-  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type HoldSeconds, type LineageId, type Members, type Preferred, type PreferInput, type RuleListId, type RuleListInput, type RuleSourceId, type RuleSourceInput, type RuleSourceUpdate, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
+  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type RuleListId, type RuleListInput, type RuleSourceId, type RuleSourceInput, type RuleSourceUpdate, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -300,20 +298,6 @@ const control = (key: string) => key as ControlKey
 const accepted = z.unknown()
 const whole = <B>(pressed: B) => pressed
 const none = () => undefined
-function ownerPath(owner: OwnerExit): string {
-  switch (owner.kind) {
-    case "group": return `api/groups/${owner.group}`
-    case "source": return `api/sources/${owner.source}`
-    case "all": return "api/built-ins/all"
-  }
-}
-function ownerControl(owner: OwnerExit): ControlKey {
-  switch (owner.kind) {
-    case "group": return control(`switch:group:${owner.group}`)
-    case "source": return control(`switch:source:${owner.source}`)
-    case "all": return control("switch:builtin:all")
-  }
-}
 
 /** Where a create of each kind is found landed: the view's list of them. */
 const SLOTS = { listed: (data: ReadData) => (data as View).slots }
@@ -336,8 +320,6 @@ export type ItemWay = (typeof ITEM_WAYS)[number]
 /** The ways into a source's one refresh: the heading's Refresh, the Retry in its card, or the Refresh or Retry in the table's place. */
 const REFRESH_WAYS = ["heading", "card", "block"] as const
 export type RefreshWay = (typeof REFRESH_WAYS)[number]
-/** A pin as pressed: the owner's server and how long it holds. */
-export type Pin = { readonly server: LineageId; readonly seconds: HoldSeconds }
 
 /** Every write the page makes, by control. Two actions on one control share its key, so a source's save and its delete
  * can't both be out. Components press these through use-write.ts and never send them themselves. */
@@ -397,21 +379,6 @@ export const actions = {
   checkForUpdates: { control: control("check-for-updates"), method: "PUT", path: "api/settings/check-for-updates", body: whole<CheckForUpdates>, settles: "settings", answer: SettingsView } satisfies Action<CheckForUpdates, SettingsView>,
   /** A key for UniFi, tried on UniFi before it is stored. The key is the body alone and never comes back. */
   unifiKey: { control: control("unifi:key"), method: "PUT", path: "api/unifi/key", body: (key) => ({ key }), settles: "state", answer: accepted } satisfies Action<string, unknown>,
-  /** A pin of one of a group's, source's or All servers' servers for 1, 4 or 24 hours: the daemon tests it, and on a pass moves the
-   * owner's slots there and holds it firm for that long. A pin of the server the slots are on moves nothing, and a pin of the
-   * pinned server starts its hold again for the new length. Its answer is the Test's, and a Test that failed or couldn't run
-   * moved nothing. One control per owner, so while one press is out every other way in waits. */
-  switchTo: (owner: OwnerExit): Action<Pin, ProbeResult> => ({
-    control: ownerControl(owner), method: "POST", path: `${ownerPath(owner)}/preferred`, to: ({ server }) => `${ownerPath(owner)}/preferred/${server}`,
-    body: ({ seconds }): PreferInput => ({ seconds }), settles: "state", answer: ProbeResult,
-    failed: testWords,
-  }),
-  /** Clear: drops the owner's pick the view names, by its server and its end, and moves no slot. On the press's control, so a
-   * press and Clear never cross. */
-  unpick: (owner: OwnerExit): Action<Preferred, unknown> => ({
-    control: ownerControl(owner), method: "DELETE", path: `${ownerPath(owner)}/preferred`, body: none, settles: "state", answer: accepted,
-    to: ({ server, endsAt }) => `${ownerPath(owner)}/preferred/${server}?endsAt=${encodeURIComponent(endsAt)}`,
-  }),
   /** A Test: its answer is the result, and it changes nothing to read. */
   probe: (id: LineageId): Action<void, ProbeResult> => ({ control: control(`probe:${id}`), method: "POST", path: `api/servers/${id}/probe`, body: none, settles: "none", answer: ProbeResult }),
 } as const

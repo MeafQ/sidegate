@@ -5,7 +5,7 @@
 # a source's settings saved, the Acme-shaped feed, a slot added and named on the board beside a
 # foreign client, the Exit menu, Acme's configs and where its servers' countries came from, a
 # filter preview, a group edit, a group's delete waiting on the slot that uses it, Block, Direct,
-# the switch menu on a group and a source, a forged login refused, Settings with UniFi, Retention
+# a forged login refused, Settings with UniFi, Retention
 # and the Xray the core runs, a switch that appears live over SSE, Server replaced, and a
 # provider's analytics. Then, on the lifecycle suite's gateway, v0.0.1 installed by the one command, the page
 # checks, offers v0.0.2 from the stand-in release server, is pressed and confirmed, goes away with the daemon

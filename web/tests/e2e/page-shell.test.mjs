@@ -575,15 +575,15 @@ describe("Events", () => {
     }
   })
 
-  test("17. a switch a person made reads Manual beside the muted circle and names every slot it moved", async () => {
+  test("17. a switch of several slots reads its reason beside its mark and names every slot it moved", async () => {
     const eu = daemon.slot("eu")
     daemon.set({
       slots: new Map([["eu", eu], ["home", { ...eu, id: "home", name: "Home" }]]),
-      switches: [{ ...event("s1", "preferred", []), owner: { kind: "group", group: "all-aurora" }, slots: ["eu", "home"] }, event("s2", "failureMove", [probe])],
+      switches: [{ ...event("s1", "exitChanged", []), owner: { kind: "group", group: "all-aurora" }, slots: ["eu", "home"] }, event("s2", "failureMove", [probe])],
     })
     const { page, close } = await open("events")
     try {
-      const row = page.locator("li").filter({ hasText: "Manual" })
+      const row = page.locator("li").filter({ hasText: "Exit changed" })
       await row.getByText("EU and Home", { exact: true }).waitFor()
       assert.equal(await row.locator(".text-muted-foreground svg.lucide-circle").count(), 1, "the muted circle Exit changed has")
       assert.equal(await page.locator("li").filter({ hasText: "Server failed" }).getByText("EU", { exact: true }).count(), 1, "a slot's own move names it alone")

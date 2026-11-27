@@ -802,14 +802,18 @@ describe("a split route's rule lists", () => {
     }
   })
 
-  test("a rule's list has Edit at its end, opened over the draft, which keeps its edits, and Edit takes the list's trouble", async () => {
+  test("a rule's list has Edit at its end, opened over the draft, which keeps its edits, and the list's trouble is a mark of its own beside the picker", async () => {
     seed(US, bundle({ ...STREAMING, state: { ...STREAMING.state, missingTags: ["youtube"] } }))
     seedSplit([ruleView("r1", "us", { kind: "block" }), ruleView("r2", "streaming", { kind: "direct" })])
     const { page, close } = await open("split-routes/sr-tv")
     try {
       const troubled = ruleAt(page, 2).getByRole("button", { name: "Edit Streaming" })
-      assert.equal(await troubled.getAttribute("title"), "Missing tag: youtube · Edit tags")
-      assert.match(await troubled.getAttribute("class"), /text-warning/)
+      assert.equal(await troubled.getAttribute("title"), "Edit Streaming", "Edit stays quiet")
+      assert.doesNotMatch(await troubled.getAttribute("class"), /text-warning/)
+      const mark = ruleAt(page, 2).locator("[data-slot=rule-trouble]")
+      assert.equal(await mark.getAttribute("data-tone"), "warn")
+      assert.equal(await mark.getAttribute("aria-label"), "Streaming: Missing tag: youtube. Edit the list's tags.")
+      assert.equal(await ruleAt(page, 1).locator("[data-slot=rule-trouble]").count(), 0, "a healthy list has none")
       assert.equal(await ruleAt(page, 1).getByRole("button", { name: "Edit US streaming" }).getAttribute("title"), "Edit US streaming")
       await ruleAt(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).click()
       await opened(page).getByRole("option").filter({ hasText: "Direct" }).first().click()

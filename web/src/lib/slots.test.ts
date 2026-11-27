@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, GroupView, LeafExit, Preferred, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appliedOn, boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, pinHold, switchBand, dotWords, downWords, drawnServer, exitServers, exitWords, heldPick, isNameTaken, listed, nextSlotName, onPick, ownerOf, ownerUsages, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import type { BuiltInExitView, GroupView, LeafExit, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, dotWords, downWords, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -76,7 +76,7 @@ describe("slotLine", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
-  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
+  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
   const kind = (slot: SlotView, patch: Partial<LineFacts> = {}) => slotLine(slot, { ...facts, ...patch }).kind
   const unifi = (patch: Partial<SlotView["unifi"]>): SlotView => ({ ...SLOT, unifi: { ...SLOT.unifi, ...patch } })
   const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
@@ -100,18 +100,6 @@ describe("slotLine", () => {
     assert.equal(kind(unifi({ client: "none" })), "creatingClient")
     assert.equal(kind(unifi({ client: "none" }), { unifiTrouble: "noKey" }), "noClient", "UniFi can make none")
     assert.equal(kind(unifi({ client: "none", known: false })), "noClient")
-  })
-  test("a press of the owner's out is the move to its server on every box, whatever the box drew, past UniFi's trouble alone, until the box lands there", () => {
-    const berlin = { ...base, id: id("b"), label: "Berlin" }
-    const pressing = { pressed: id("b"), servers: new Map([...servers, [id("b"), berlin]]) }
-    for (const slot of [SLOT, { ...SLOT, status: "checking" as const }, { ...SLOT, status: "failed" as const, downReason: "confirmedDead" as const }, { ...SLOT, runtime: { ...SLOT.runtime, networkEstablished: false } }]) {
-      assert.deepEqual(slotLine(slot, { ...facts, ...pressing }), { kind: "switching", switching: { server: berlin, words: "Switching to Berlin" } }, slot.status)
-    }
-    assert.equal(kind({ ...SLOT, server: id("b"), pending: true }, pressing), "switching", "staged there, still landing")
-    assert.deepEqual(slotLine(SLOT, { ...facts, pressed: id("a") }), { kind: "on", server: servers.get(id("a")), lastKnown: false }, "landed on the server pressed, whatever the write is still doing")
-    assert.deepEqual(slotLine(SLOT, { ...facts, pressed: id("gone") }), { kind: "switching", switching: { server: null, words: "Switching" } }, "a server the page hasn't read")
-    assert.equal(kind(unifi({ client: "disabled" }), pressing), "clientDisabled")
-    assert.equal(kind(SLOT, { ...pressing, picking: true }), "picking")
   })
   test("then the daemon's move, its checks and its failure, a failed slot whose Exit has no servers in the list's words", () => {
     assert.equal(kind({ ...SLOT, pending: true }), "switching")
@@ -144,7 +132,7 @@ describe("a settled slot no pass vouches for", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a"), id("b")] }]
-  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
+  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
   /* The runtime's last pass could vouch for no server: none applied, its phase unknown. */
   const unvouched: SlotView = { ...SLOT, appliedServer: null, runtime: { ...SLOT.runtime, phase: "unknown", applied: { kind: "down", reason: "unselected" } } }
 
@@ -152,7 +140,6 @@ describe("a settled slot no pass vouches for", () => {
     assert.equal(switchingTo(unvouched, groups, [], servers), null)
     assert.deepEqual(slotLine(unvouched, facts), { kind: "on", server: servers.get(id("a")), lastKnown: true })
     assert.equal(drawnServer(unvouched), "a")
-    assert.equal(appliedOn(unvouched), "a", "so the owner's pick on it stands")
   })
   test("a move still pending in a pass that vouches for nothing still switches", () => {
     assert.equal(slotLine({ ...unvouched, pending: true }, facts).kind, "switching")
@@ -284,7 +271,7 @@ describe("a slot's routes", () => {
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const servers = new Map([[id("a"), { ...base, id: id("a"), label: "Amsterdam" }], [id("b"), { ...base, id: id("b"), label: "Berlin" }]])
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
-  const facts: LineFacts = { picking: false, pressed: null, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
+  const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerTroubles: [], ownerServers: null }
   const EMPTY = [{ kind: "empty", tone: "bad", words: "No servers" }] as unknown as LineFacts["ownerTroubles"]
   const line = (route: Route, patch: Partial<LineFacts> = {}) => routeLine(route, { ...facts, ...patch })
 
@@ -300,7 +287,6 @@ describe("a slot's routes", () => {
     assert.deepEqual(line(of(ruleOf("failed"))), { kind: "failed", reason: "No servers" })
     assert.deepEqual(line(of(ruleOf("failed", null, { downReason: "confirmedDead", exit: { kind: "server", server: id("a") } }))), { kind: "failed", reason: "Offline" })
     assert.equal(line(of(ruleOf("serving", "a", { pending: true }))).kind, "switching")
-    assert.equal(line(of(ruleOf("serving")), { pressed: id("b") }).kind, "switching")
     assert.deepEqual(line(of(ruleOf("block", null, { exit: { kind: "block" } }))), { kind: "unplaced" })
   })
   test("a failed pool is empty by its members, and a pool with members and none up is Offline, whatever reason the daemon gives", () => {
@@ -497,27 +483,22 @@ describe("a subscription's expiry, as the list and the source's heading say it",
   })
 })
 
-describe("a press on an owner's servers", () => {
+describe("a route's owner and its names", () => {
   const FAST = { kind: "group", group: "fast" } as LeafExit
-  const on = (id: string, minute: number, exit: SlotView["exit"], server: string | null): SlotView => ({ ...slot(id, minute), exit, appliedServer: server as SlotView["appliedServer"] })
 
-  test("a press names and moves every slot whose Exit is the owner, in the board's order, whether serving, landing or closed", () => {
-    const slots = [on("Home", 5, FAST, "fra"), on("Lab", 1, { kind: "source", source: "steady" } as SlotView["exit"], "fra"), on("EU", 2, FAST, "ams"), on("Travel", 9, FAST, null)]
-    assert.deepEqual(ownerUsages(FAST as never, slots).map((u) => u.slot.name), ["EU", "Home", "Travel"])
+  test("names are listed in words", () => {
     assert.equal(listed(["EU"]), "EU")
     assert.equal(listed(["EU", "Home"]), "EU and Home")
     assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
   })
 
-  test("and every rule on it, a slot's default before its rules, each by its slot and its list, and each slot once by name", () => {
+  test("a route is named by its slot, and a rule by its slot and its list, and each slot once by name", () => {
     const lists = [{ id: "us" as RuleListId, name: "US streaming" }]
-    const rule = (id: string, list: string, exit: LeafExit): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], list: list as RuleListId, exit })
-    const tv = { ...on("Apple TV", 1, FAST, "fra"), rules: [rule("r1", "us", FAST), rule("r2", "gone", FAST), rule("r3", "us", { kind: "all" })] }
-    const home = { ...on("Home", 2, { kind: "direct" }, null), rules: [rule("r4", "us", FAST)] }
-    const usages = ownerUsages(FAST as never, [home, tv])
+    const rule = (id: string, list: string): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], list: list as RuleListId, exit: FAST })
+    const [tv, home] = [slot("Apple TV", 1), slot("Home", 2)]
+    const usages = [{ slot: tv }, { slot: tv, rule: rule("r1", "us") }, { slot: tv, rule: rule("r2", "gone") }, { slot: home, rule: rule("r4", "us") }]
     assert.deepEqual(usages.map((u) => usageName(u, lists)), ["Apple TV", "Apple TV (US streaming)", "Apple TV (Removed list)", "Home (US streaming)"])
     assert.deepEqual(slotNames(usages), ["Apple TV", "Home"])
-    assert.deepEqual(ownerUsages({ kind: "all" }, [home, tv]).map((u) => u.rule?.id), ["r3"])
   })
 
   test("only a group, a source or All servers in the view owns a route: a server, Direct, Block and a gone owner have none", () => {
@@ -532,72 +513,13 @@ describe("a press on an owner's servers", () => {
   })
 })
 
-describe("the owner's pick on a box", () => {
-  const AT = Date.parse("2026-11-20T12:00:00Z")
-  const pick = (server: string, hours: number): Preferred => ({ server: server as Preferred["server"], endsAt: new Date(AT + hours * 3600e3).toISOString() })
-  const H = 3600e3
-
-  test("a pick holds until its end and not past it, through the whole day, and no pick holds nothing", () => {
-    const day = pick("a", 24)
-    for (const hours of [0, 6, 12, 23]) assert.deepEqual(heldPick(day, AT + hours * H), day, `${hours} hours on`)
-    for (const hours of [24, 25]) assert.equal(heldPick(day, AT + hours * H), null, `${hours} hours on`)
-    assert.equal(heldPick(null, AT), null)
-  })
-
-  test("a box carries it only while its slot is applied on the picked server, never while it lands, fails or is elsewhere", () => {
-    const on = pick("a", 24)
-    assert.equal(onPick(SLOT, on), true, "serving on the picked server")
-    assert.equal(onPick(SLOT, pick("b", 24)), false, "on another server, as after a failover")
-    assert.equal(onPick(SLOT, null), false, "no pick, as after Clear or its end")
-    assert.equal(onPick({ ...SLOT, pending: true }, on), false, "its readback still pending")
-    assert.equal(onPick({ ...SLOT, server: "b" as SlotView["server"] }, on), false, "the daemon has it on its way to another server")
-    assert.equal(onPick({ ...SLOT, appliedServer: "b" as SlotView["appliedServer"], server: "a" as SlotView["server"] }, on), false, "still landing on the pick")
-    assert.equal(onPick({ ...SLOT, status: "failed" }, on), false, "closed")
-  })
-})
-
-describe("the band atop an owner's servers", () => {
-  const id = (s: string) => s as ServerView["id"]
-  const pick: Preferred = { server: id("a"), endsAt: "2026-11-27T00:00:00Z" }
-  const band = (patch: Partial<Parameters<typeof switchBand>[0]>) => switchBand({ pick: null, serving: id("a"), checking: false, online: 3, of: 3, ...patch })
-
-  test("is none on Auto with a server the routes are on, whose row says it", () => {
-    assert.equal(band({}), null)
-    assert.equal(band({ checking: true }), null, "a route still checked beside one that serves")
-  })
-  test("is the pin while one holds", () => {
-    assert.deepEqual(band({ pick }), { kind: "pinned", pick })
-  })
-  test("says the pool is offline, with how many are online, while nothing serves and nothing is checked", () => {
-    assert.deepEqual(band({ serving: null, online: 0, of: 4 }), { kind: "offline", online: 0, of: 4 })
-    assert.deepEqual(band({ serving: null, checking: true }), { kind: "checking" })
-  })
-  test("says No servers for a pool with no members, never 0 of 0 online", () => {
-    assert.deepEqual(band({ serving: null, online: 0, of: 0 }), { kind: "empty" })
-    assert.deepEqual(band({ serving: null, online: 0, of: 4 })?.kind, "offline")
-  })
-  test("a pin reads as the shortest length that covers what is left of it, so one just made for 4 hours is 4h", () => {
-    const at = Date.parse("2026-11-26T00:00:00Z")
-    const ends = (hours: number): Preferred => ({ ...pick, endsAt: new Date(at + hours * 3600e3).toISOString() })
-    assert.equal(pinHold(ends(24), at), 86400, "a day")
-    assert.equal(pinHold(ends(4), at), 14400, "4 hours to the second")
-    assert.equal(pinHold(ends(3.99), at), 14400)
-    assert.equal(pinHold(ends(4.05), at), 14400, "3 minutes past, as a clock behind the daemon's reads a pin just made")
-    assert.equal(pinHold(ends(4.1), at), 86400, "6 minutes past 4 hours, the day")
-    assert.equal(pinHold(ends(1.05), at), 3600)
-    assert.equal(pinHold(ends(1), at), 3600)
-    assert.equal(pinHold(ends(0.1), at), 3600)
-    assert.equal(pinHold(ends(30), at), 86400, "longer than any length: the longest")
-  })
-})
-
 describe("the segment beside a rule's Exit", () => {
   const id = (s: string) => s as ServerView["id"]
   const base = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
   const server = { ...base, id: id("a"), label: "Amsterdam" }
   const group: LeafExit = { kind: "group", group: "mine" as GroupView["id"] }
   const on = { kind: "on", server, lastKnown: false } as const
-  const seg = (exit: LeafExit | null, patch: Partial<Parameters<typeof exitSegment>[1]> = {}) => exitSegment(exit, { empty: false, line: null, locked: false, ...patch }).kind
+  const seg = (exit: LeafExit | null, patch: Partial<Parameters<typeof exitSegment>[1]> = {}) => exitSegment(exit, { empty: false, line: null, ...patch }).kind
 
   test("is none for Direct, Block, an idle route and a rule still to complete", () => {
     assert.equal(seg({ kind: "direct" }, { line: { kind: "unplaced" } }), "none")
@@ -615,8 +537,8 @@ describe("the segment beside a rule's Exit", () => {
     assert.equal(seg({ kind: "all" }, { line: { kind: "ownerOffline", exit: { kind: "all" } } }), "offline")
     assert.equal(seg(group, { empty: true, line: { kind: "ownerOffline", exit: group } }), "noServers")
   })
-  test("is the live pool, held by changes the page has", () => {
-    assert.deepEqual(exitSegment(group, { empty: false, line: on, locked: true }), { kind: "pool", line: on, locked: true })
+  test("is the live pool, read-only, on its server", () => {
+    assert.deepEqual(exitSegment(group, { empty: false, line: on }), { kind: "pool", line: on })
     assert.equal(seg(group, { line: { kind: "failed", reason: "Offline" } }), "pool")
     assert.equal(seg(group, { line: { kind: "checking" } }), "poolChecking")
   })

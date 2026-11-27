@@ -26,9 +26,6 @@ const tick = (group, server, key, ticked = true) => write(`api/groups/${group}/t
 const ORIGIN = { kind: "remote", url: "https://borealis.example/s3cr3t-token", userAgent: "Happ/3.0.0", refreshEverySeconds: 3600, paused: false }
 const INPUT = { name: "Borealis", origin: ORIGIN }
 const SETTINGS = { analyticsRetentionDays: 30 }
-const [HOUR, FOUR_HOURS, DAY] = [3600, 14400, 86400]
-/** A press of `server` on `owner`'s path for `seconds`, as the page sends it. */
-const press = (owner, server, key, seconds = DAY) => ({ method: "POST", path: `api/${owner}/preferred/${server}`, key, body: { seconds } })
 
 let dist
 let daemons
@@ -762,7 +759,7 @@ contract("split routes: reusable entity with rules, shared across slots, no nest
   assert.equal(reborn.real.json.revision, 3, "an id's revisions carry on past a delete")
 })
 
-contract("All servers is an Exit while a source has a server, pressed as a group is, and keeps the source whose last servers it would use", async (step) => {
+contract("All servers is an Exit while a source has a server, and keeps the source whose last servers it would use", async (step) => {
   const path = "api/slots/eu"
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const [who, { json }] of Object.entries(state)) {
@@ -770,15 +767,9 @@ contract("All servers is an Exit while a source has a server, pressed as a group
     assert.deepEqual([all.id, all.name, all.resolved.toSorted(), all.order[0], rest], ["all", "All servers", ["l-ams", "l-fra", "l-par"], all.firstChoice, []], who)
     assert.deepEqual(json.sources[0].resolved.toSorted(), all.resolved.toSorted(), who)
   }
-  await step(press("built-ins/all", "l-fra", "a-idle"), { status: 422, kind: "validation" })
-  await step(write(path, "a-all", { body: setExit({ kind: "all" }), headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
-  const pressed = await step(press("built-ins/all", "l-fra", "a-press"), { status: 200, schema: ProbeResult })
-  for (const [who, answer] of Object.entries(pressed)) assert.equal(answer.after.slots.find((s) => s.id === "eu").server, "l-fra", who)
-  await step(press("built-ins/all", "l-none", "a-none"), { status: 404, kind: "validation" })
-  await step({ method: "DELETE", path: `api/built-ins/all/preferred/l-fra?endsAt=${encodeURIComponent(new Date().toISOString())}`, key: "a-clear" }, { status: 200 })
-  await step({ method: "DELETE", path: "api/built-ins/all/preferred/l-fra", key: "a-clear-none" }, { status: 400, kind: "validation" })
+  const onAll = await step(write(path, "a-all", { body: setExit({ kind: "all" }), headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
+  for (const [who, answer] of Object.entries(onAll)) assert.deepEqual(answer.json.exit, { kind: "all" }, who)
   await step({ method: "DELETE", path: "api/sources/aurora", key: "a-source" }, { status: 409, kind: "referenced" })
-  await step(press("built-ins/some", "l-fra", "a-some"), { status: 404, kind: "validation" })
 })
 
 contract("a slot's VPN Client is turned on or recreated only when it needs it", async (step) => {
@@ -1065,79 +1056,13 @@ contract("the probe answers once per key", async (step) => {
   await step({ method: "POST", path: "api/servers/l-none/probe", key: "p-none" }, { status: 404, kind: "validation" })
 })
 
-contract("a press tests the server and moves the owner's slots, once per key", async (step) => {
-  const first = await step(press(`groups/${AURORA}`, "l-fra", "pr", HOUR), { status: 200, schema: ProbeResult })
-  assert.equal(first.real.json.lineage, "l-fra")
-  for (const [who, answer] of Object.entries(first)) {
-    assert.equal(answer.after.slots.find((slot) => slot.id === "eu").server, "l-fra", `${who}: the read right after the press, at its revision, has the move staged`)
+contract("no group, source or All servers takes a server by hand: a pick of one is no route, and moves nothing", async (step) => {
+  for (const [owner, key] of [[`groups/${AURORA}`, "pg"], ["sources/aurora", "ps"], ["built-ins/all", "pa"]]) {
+    await step({ method: "POST", path: `api/${owner}/preferred/l-fra`, key, body: { seconds: 3600 } }, { status: 404, kind: "validation" })
+    await step({ method: "DELETE", path: `api/${owner}/preferred/l-fra?endsAt=${encodeURIComponent(new Date().toISOString())}`, key: `${key}-clear` }, { status: 404, kind: "validation" })
   }
-  const replay = await step(press(`groups/${AURORA}`, "l-fra", "pr", HOUR), { status: 200, schema: ProbeResult })
-  assert.deepEqual(replay.real.json, first.real.json)
-  await step(press(`groups/${AURORA}`, "l-none", "pr-none"), { status: 404, kind: "validation" })
-  await step(press("groups/gone", "l-ams", "pr-gone"), { status: 404, kind: "validation" })
-  await step(press("sources/aurora", "l-ams", "pr-idle"), { status: 422, kind: "validation" })
-})
-
-contract("a press's body is exactly {seconds} of 1, 4 or 24 hours, refused before any test", async (step) => {
-  const raw = (key, text, extra = {}) => ({ method: "POST", path: `api/groups/${AURORA}/preferred/l-fra`, key, raw: text, ...extra })
-  await step({ method: "POST", path: `api/groups/${AURORA}/preferred/l-fra`, key: "pb-none" }, { status: 400, kind: "validation" })
-  for (const [key, text] of [["pb-always", '{"seconds":"always"}'], ["pb-bare", '"always"'], ["pb-empty", "{}"], ["pb-null", '{"seconds":null}'], ["pb-case", '{"Seconds":3600}'],
-    ["pb-extra", '{"seconds":3600,"exit":"x"}'], ["pb-frac", '{"seconds":3600.5}'], ["pb-float", '{"seconds":3600.0}'], ["pb-exp", '{"seconds":3.6e3}'], ["pb-text", '{"seconds":"3600"}'], ["pb-list", "[3600]"], ["pb-two", '{"seconds":3600}{}']]) {
-    await step(raw(key, text), { status: 400, kind: "validation" })
-  }
-  for (const [key, seconds] of [["pb-minute", 60], ["pb-zero", 0], ["pb-negative", -3600], ["pb-week", 604800]]) await step(press(`groups/${AURORA}`, "l-fra", key, seconds), { status: 422, kind: "validation" })
-  await step(raw("pb-plain", '{"seconds":3600}', { json: false, headers: { "Content-Type": "text/plain" } }), { status: 415, kind: "validation" })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const [who, answer] of Object.entries(state)) {
-    assert.equal(answer.json.slots.find((s) => s.id === "eu").server, "l-ams", `${who}: no refused press moved anything`)
-    assert.equal(answer.json.groups.find((g) => g.id === AURORA).preferred, null, `${who}: no refused press pinned anything`)
-  }
-})
-
-/** The owner's pin as the view shows it, on each daemon. */
-const pinOf = (state, who) => state[who].json.groups.find((g) => g.id === AURORA).preferred
-/** Whether `endsAt` is `seconds` from the press, sent between `from` and `to`. */
-const holdsFor = (endsAt, seconds, from, to) => Date.parse(endsAt) >= from + seconds * 1000 - 1000 && Date.parse(endsAt) <= to + seconds * 1000 + 1000
-
-contract("a pin holds for the length pressed, and a press on the pinned server starts its hold again", async (step) => {
-  for (const [key, seconds] of [["ph-1", HOUR], ["ph-4", FOUR_HOURS], ["ph-24", DAY]]) {
-    const from = Date.now()
-    await step(press(`groups/${AURORA}`, "l-ams", key, seconds), { status: 200, schema: ProbeResult })
-    const state = await step({ path: "api/state" }, { status: 200, schema: View })
-    for (const who of ["fake", "real"]) {
-      const pin = pinOf(state, who)
-      assert.equal(pin?.server, "l-ams", `${who}: ${key} pins the server the slot is on`)
-      assert.ok(holdsFor(pin.endsAt, seconds, from, Date.now()), `${who}: ${key} ends ${pin.endsAt}, not ${seconds}s on`)
-      assert.equal(state[who].json.slots.find((s) => s.id === "eu").server, "l-ams", `${who}: ${key} moved nothing`)
-    }
-  }
-  const reused = await step(press(`groups/${AURORA}`, "l-ams", "ph-24", FOUR_HOURS), { status: 422 })
-  for (const answer of Object.values(reused)) assert.equal(answer.json.reason, "keyReused")
-  await step(press(`groups/${AURORA}`, "l-ams", "ph-24"), { status: 200, schema: ProbeResult })
-  const day = await step({ path: "api/state" }, { status: 200, schema: View })
-
-  /* A shorter press restarts the hold from now: the day's end is gone, and a Clear naming it drops nothing. */
-  const from = Date.now()
-  await step(press(`groups/${AURORA}`, "l-ams", "ph-again", HOUR), { status: 200, schema: ProbeResult })
-  const hour = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const who of ["fake", "real"]) assert.ok(holdsFor(pinOf(hour, who).endsAt, HOUR, from, Date.now()), `${who}: the second press holds an hour from now`)
-  await step((who) => ({ method: "DELETE", path: `api/groups/${AURORA}/preferred/l-ams?endsAt=${encodeURIComponent(pinOf(day, who).endsAt)}`, key: "ph-stale" }), { status: 200 })
-  const kept = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const who of ["fake", "real"]) assert.deepEqual(pinOf(kept, who), pinOf(hour, who), `${who}: a Clear of the old end drops nothing`)
-  await step((who) => ({ method: "DELETE", path: `api/groups/${AURORA}/preferred/l-ams?endsAt=${encodeURIComponent(pinOf(hour, who).endsAt)}`, key: "ph-clear" }), { status: 200 })
-  const cleared = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const who of ["fake", "real"]) assert.equal(pinOf(cleared, who), null, `${who}: a Clear of the end that stands drops the pin`)
-})
-
-contract("Clear names the deadline it drops, and moves nothing", async (step) => {
-  const clear = (server, endsAt, key) => ({ method: "DELETE", path: `api/groups/${AURORA}/preferred/${server}${endsAt === null ? "" : `?endsAt=${encodeURIComponent(endsAt)}`}`, key })
-  await step(clear("l-fra", new Date().toISOString(), "cl"), { status: 200 })
-  await step(clear("l-fra", null, "cl-none"), { status: 400, kind: "validation" })
-  await step({ method: "DELETE", path: `api/groups/gone/preferred/l-fra?endsAt=${encodeURIComponent(new Date().toISOString())}`, key: "cl-gone" }, { status: 404, kind: "validation" })
-  const state = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const [who, answer] of Object.entries(state)) {
-    assert.equal(answer.json.slots.find((s) => s.id === "eu").server, "l-ams", `${who}: Clear moved nothing`)
-  }
+  for (const [who, answer] of Object.entries(state)) assert.equal(answer.json.slots.find((s) => s.id === "eu").server, "l-ams", `${who}: nothing moved`)
 })
 
 contract("a route that doesn't exist refuses under the same checks", async (step) => {

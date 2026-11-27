@@ -14,13 +14,12 @@ import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
 import { Quiet, SlotDot } from "@/components/status"
-import { OpenMenus } from "@/components/switch-menu"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import { insertedRules, ruleExit, splitRouteName } from "@/lib/rule-profile"
 import type { Exit, LeafExit, RuleId, ServerExit, SlotRuleInput, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
-import { exitWords, splitRouteAt, toRuleInput, type OwnerUsage } from "@/lib/slots"
+import { exitWords, splitRouteAt, toRuleInput } from "@/lib/slots"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 
@@ -118,8 +117,6 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
     if (form.retries) form.retry()
     else form.press()
   }
-  const menuKey = (key: string) => `${activeSlot?.id ?? splitRoute.id}:${key}`
-  const usageKey = ({ slot: of, rule }: OwnerUsage) => (rule ? menuKey(keyOf(rule.id)) : of.id)
   const shownName = renaming ? rename.shown.name : splitRoute.name
 
   return (
@@ -164,10 +161,8 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
 
       {helpOpen && <MatchingHelp />}
 
-      <OpenMenus>
-        <PipelineCard {...card} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} dirty={form.dirty} flagIncomplete
-          onChangeDefault={(to) => edit({ default: to })} menuKey={menuKey} keyOf={usageKey} />
-      </OpenMenus>
+      <PipelineCard {...card} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} dirty={form.dirty} flagIncomplete
+        onChangeDefault={(to) => edit({ default: to })} />
 
       <WriteTrouble refusal={form.refusal} unheard={form.unheard} onRetry={form.retry} />
 
@@ -328,13 +323,11 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
 
       {helpOpen && <MatchingHelp />}
 
-      <OpenMenus>
-        {unpicked !== null && <ProxyAll words={unpicked} view={view} servers={servers} list={list} busy={out} onPick={proxyAll} />}
-        <div ref={cardBox}>
-          <PipelineCard {...card} defaultExit={defaultExit} defaultServerOnly={start.defaultServerOnly} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} dirty={false} flagIncomplete={prompts}
-            onChangeDefault={(to) => form.edit({ default: to })} menuKey={(k) => k} keyOf={({ slot, rule }) => (rule ? `${slot.id}:${rule.id}` : slot.id)} />
-        </div>
-      </OpenMenus>
+      {unpicked !== null && <ProxyAll words={unpicked} view={view} servers={servers} list={list} busy={out} onPick={proxyAll} />}
+      <div ref={cardBox}>
+        <PipelineCard {...card} defaultExit={defaultExit} defaultServerOnly={start.defaultServerOnly} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} dirty={false} flagIncomplete={prompts}
+          onChangeDefault={(to) => form.edit({ default: to })} />
+      </div>
 
       <WriteTrouble refusal={form.refusal} unheard={form.unheard} onRetry={form.retry} />
 

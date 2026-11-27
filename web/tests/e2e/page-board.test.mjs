@@ -930,14 +930,9 @@ describe("the board", () => {
     await page.getByRole("combobox", { name: "Exit of EU" }).click()
     await page.getByRole("dialog").locator(`[data-value="${value}"]`).click()
   }
-  /** The tile's last line: what it shows, and in brackets the sentence a waiting line says to a screen reader and on its card. A
-   * pool's line is named by itself while it moves, and a waiting line's otherwise by its button. */
+  /** The tile's last line: what it shows, and in brackets the sentence a waiting line says to a screen reader and on its card,
+   * named by its button. */
   const lineOf = async (box) => {
-    const moving = box.locator("[data-slot=slot-line] [role=status]:has([data-slot=switch-line])")
-    if ((await moving.count()) > 0) {
-      const shown = (await moving.locator("[data-slot=switch-line]").innerText()).replace(/\s+/g, " ").trim()
-      return `${shown ? `${shown} ` : ""}(${await moving.getAttribute("aria-label")})`
-    }
     const pending = box.locator("[data-slot=slot-line] [role=status] button")
     if ((await pending.count()) === 0) return (await box.innerText()).split("\n").at(-1)
     const shown = (await pending.innerText()).replace(/\s+/g, " ").trim()
@@ -1795,9 +1790,9 @@ describe("the board at a glance", () => {
     try {
       const eu = tile(page, "EU")
       const line = eu.locator("[data-slot=slot-line]")
-      await line.getByRole("button").first().waitFor()
+      await line.getByText(/ ms$/).waitFor()
       const exit = await eu.getByRole("combobox", { name: "Exit of EU" }).boundingBox()
-      for (const press of await line.locator("button, a").all()) {
+      for (const press of [line, ...await line.locator("button, a").all()]) {
         const box = await press.boundingBox()
         assert.ok(box.y >= exit.y + exit.height, `${await press.getAttribute("aria-label")}: ${box.y - (exit.y + exit.height)} px off the Exit`)
       }
@@ -1858,7 +1853,7 @@ describe("the board at a glance", () => {
       const line = tile(page, "Apple TV").locator("[data-slot=split-state]")
       await line.waitFor()
       assert.equal(Math.round((await line.boundingBox()).height), 28, "the split route's line, as tall as a pool's server line")
-      assert.equal(Math.round((await tile(page, "EU").locator("[data-slot=switch-line]").boundingBox()).height), 28, "a plain slot's server line")
+      assert.equal(Math.round((await tile(page, "EU").locator("[data-slot=slot-line]").boundingBox()).height), 28, "a plain slot's server line")
       const timer = tile(page, "EU").locator("[data-slot=timer-segment]")
       await timer.waitFor()
       const exit = tile(page, "EU").getByRole("combobox", { name: "Exit of EU" })
@@ -1985,12 +1980,8 @@ describe("a split-routed tile's routes on the board", () => {
   const splitLine = (page) => tile(page, "Apple TV").locator("[data-slot=split-state]")
   const routes = (page) => page.locator("[data-slot=split-routes]")
   const routeRow = (page, name) => routes(page).locator("[data-slot=split-route-row]").filter({ hasText: name })
-  const servers = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
-  const back = (page) => servers(page).getByRole("button", { name: "Back to Home", exact: true })
-  const presses = (server) => requests("POST", `api/groups/all-aurora/preferred/${server}`)
-  const focusedRoute = (page) => page.evaluate(() => document.activeElement?.getAttribute("data-route") ?? null)
 
-  test("17. Row 3 is one control ending in the chevron that opens every rule and Everything else with what each does now; a pool's route opens its servers in the popover's place, Back and Esc return to the routes, and a press there switches and closes it", async () => {
+  test("17. Row 3 is one control ending in the chevron that opens every rule and Everything else with what each does now, every row read-only, in a list the keys scroll", async () => {
     seedHome()
     const { page, close } = await open("")
     try {
@@ -2003,32 +1994,42 @@ describe("a split-routed tile's routes on the board", () => {
       assert.deepEqual(rows, ["1US streamingAll Aurora15 ms", "2AdsBlock", "Everything elseDirect"], "every rule by its number, then Everything else, each with its Exit and, on a pool, its ping: Block and Direct say no more")
       assert.equal(await routeRow(page, "US streaming").getAttribute("title"), "All Aurora · Amsterdam · 15 ms", "the server a pool is on in the row's title, its flag in the row")
       assert.equal(await routeRow(page, "US streaming").locator("img").getAttribute("alt"), "Netherlands", "its flag in the row")
-      assert.equal(await routeRow(page, "US streaming").evaluate((el) => el.tagName), "BUTTON", "a pool's route opens its servers")
-      for (const name of ["Ads", "Everything else"]) assert.notEqual(await routeRow(page, name).evaluate((el) => el.tagName), "BUTTON", `${name} is read-only`)
-      assert.equal(await routes(page).locator("svg.lucide-chevron-right").count(), 1, "the one route that opens has its chevron")
-
-      await routeRow(page, "US streaming").click()
-      await back(page).waitFor()
-      assert.equal(await routes(page).count(), 0, "the servers stand in the routes' place")
-      assert.match(await servers(page).locator("[cmdk-group-heading]").innerText(), /^All Aurora/)
-      assert.equal(await page.evaluate(() => document.activeElement?.matches("[cmdk-input]")), true, "the keys in the servers' search")
+      for (const name of ["US streaming", "Ads", "Everything else"]) {
+        assert.deepEqual(await routeRow(page, name).evaluate((el) => [el.tagName, el.getAttribute("role"), el.querySelector("button, a") === null]), ["DIV", "listitem", true], `${name} is read-only`)
+      }
+      assert.equal(await routes(page).locator("svg.lucide-chevron-right").count(), 0, "no row opens anything")
+      assert.equal(await routes(page).getAttribute("tabindex"), "0", "the list takes the keys, so they scroll it")
       await page.keyboard.press("Escape")
-      await routes(page).waitFor()
-      await until(async () => (await focusedRoute(page)) === "tv:r1", "Esc returns to the routes, the keys on the route it left")
-
+      await routes(page).waitFor({ state: "detached" })
+      await splitLine(page).focus()
       await page.keyboard.press("Enter")
-      await back(page).waitFor()
-      await back(page).click()
-      await routes(page).waitFor()
-      await until(async () => (await focusedRoute(page)) === "tv:r1", "Back returns there too")
-
+      await until(() => routes(page).evaluate((el) => el === document.activeElement), "opened by the keys, the list has them")
+      assert.equal(await routes(page).evaluate((el) => el.matches(":focus-visible") && getComputedStyle(el).boxShadow !== "none"), true, "its ring shows where the keys are")
       await routeRow(page, "US streaming").click()
-      await servers(page).getByRole("option").filter({ hasText: "Paris" }).click()
-      await servers(page).waitFor({ state: "detached" })
-      await until(() => presses("l-par").length === 1, "the press")
-      assert.deepEqual(presses("l-par").map((r) => JSON.parse(r.body)), [{ seconds: 3600 }], "for 1h, as a plain tile's line")
-      assert.equal(await routes(page).count(), 0, "the popover closed")
-      await until(() => splitLine(page).evaluate((el) => el === document.activeElement), "the keys back on Row 3")
+      await page.waitForTimeout(200)
+      assert.equal(await page.locator("[cmdk-list]").count(), 0, "a pool's row opens no menu of its servers")
+      assert.equal(await routes(page).count(), 1, "and the routes stay")
+      assert.equal(requests("POST", "api/groups/all-aurora/preferred/l-par").length, 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a long split route's routes scroll by the keys within their height", async () => {
+    daemon.set(seedRules(ruleList("us", "US streaming"), ruleList("ads", "Ads")))
+    const rules = Array.from({ length: 32 }, (_, i) => ({ id: `r${i + 1}`, list: i % 2 ? "us" : "ads", exit: { kind: "block" } }))
+    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
+    daemon.set({ splitRoutes: splits, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits)]]) })
+    const { page, close } = await open("")
+    try {
+      await splitLine(page).click()
+      await routes(page).waitFor()
+      await routes(page).focus()
+      assert.equal(await routes(page).evaluate((el) => el.scrollTop), 0)
+      await page.keyboard.press("PageDown")
+      await until(async () => (await routes(page).evaluate((el) => el.scrollTop)) > 0, "PageDown scrolls the routes")
+      await page.keyboard.press("End")
+      await until(() => routes(page).evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 2), "End reaches Everything else")
     } finally {
       await close()
     }

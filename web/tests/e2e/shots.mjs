@@ -111,9 +111,8 @@ const acmeSteps = [1, 2, 3].flatMap((daysAgo) => {
 }).filter((s) => s.start <= Date.now())
 const acmeWeek = (from, to, bucket, lineages = [], sources = []) => inBuckets(acmeSteps, from, to, bucket, lineages, sources)
 
-/** EU on Acme, its pick held on Germany · proxy so its Manual line shows, and NL only on its server, both connected and settled:
- * as the runtime vouches for each server, after a pass that vouched for neither, and with EU's move still pending. */
-const HELD = { server: DE, endsAt: H(-2) }
+/** EU on Acme and NL only on its server, both connected and settled: as the runtime vouches for each server, after a pass that
+ * vouched for neither, and with EU's move still pending. */
 const unvouched = (slot, rest = {}) => ({ ...slot, appliedServer: null, runtime: { ...slot.runtime, phase: "unknown", applied: { kind: "down", reason: "unselected" } }, ...rest })
 const SETTLED = SLOTS.slice(0, 2)
 const SLOT_STATES = [
@@ -121,24 +120,6 @@ const SLOT_STATES = [
   ["unconfirmed", SETTLED.map((s) => unvouched(s))],
   ["unconfirmed-moving", [unvouched(SETTLED[0], { pending: true }), unvouched(SETTLED[1])]],
 ]
-
-/** EU and Home on Acme, on Germany · proxy, beside NL only on its own server: a press of Netherlands · proxy on EU's line, out,
- * landed, failed with its toast alone and then its menu opened by hand, failed while another box's Exit menu is open, and failed
- * while the reader was on All servers, its menu opened by hand back on the board. */
-const PRESSED = [SLOTS[0], placed("home", 8, { name: "Home", exit: { kind: "group", group: "acme" } }), SLOTS[1]]
-
-/** The pick's drawing's scene: EU and Home on the source Acme, on Germany · EDGE-STANDBY at the owner's 74 / 735 ms, first in
- * its order, and Lab on Fast EU; with `left`, the source's pick of that server ends that many ms from now. */
-const ORIGIN = acme.find((s) => s.label === "Germany · EDGE-STANDBY").id
-const onAcme = (id, ordinal, name) => placed(id, ordinal, { name, exit: { kind: "source", source: "acme" } }, { appliedServer: ORIGIN })
-const PICK_SLOTS = [onAcme("eu", 1, "EU"), onAcme("home", 8, "Home"), placed("lab", 9, { name: "Lab", exit: { kind: "group", group: "mine" } }, { appliedServer: "l-fra" })]
-const pickScene = (left) => ({
-  catalogue: [...acme.map((s) => (s.id === ORIGIN ? { ...s, health: { ...health(74), pingP95Ms: 735 } } : s)), ...aurora],
-  sources: new Map([["acme", { ...ACME, order: [ORIGIN, ...ACME_ORDER.filter((id) => id !== ORIGIN)], firstChoice: ORIGIN, preferred: left === null ? null : { server: ORIGIN, endsAt: new Date(Date.now() + left).toISOString() } }], ["aurora", AURORA]]),
-  slots: new Map(PICK_SLOTS.map((x) => [x.id, x])),
-  groups: new Map(GROUPS.map((g) => [g.id, g])),
-  vpnClients: { known: true, limit: 8, foreign: [] },
-})
 
 /** The README's world: a group, a source and two servers as Exits, the last one closed on its dead server, and a week of moves
  * with their reasons, the newest a failover whose checks show the server it left failing and the one it took passing. */
@@ -158,7 +139,7 @@ const README_SWITCHES = [
   move("r1", EUROPE, ["home"], up(NL), up(DE), "failureMove", 0.4,
     [probe(NL, "failed", 1, 0.4, null), probe(DE, "succeeded", 1, 0.4, 41), probe(NL, "failed", 2, 0.4 - 1 / 3600, null), probe(DE, "succeeded", 2, 0.4 - 1 / 3600, 40)]),
   move("r2", OFFICE, ["office"], up("l-ams"), up("l-fra"), "improvementMove", 5, [probe("l-ams", "succeeded", 3, 5, 31), probe("l-fra", "succeeded", 3, 5, 9)]),
-  move("r3", EUROPE, ["home"], up(SE), up(NL), "preferred", 9),
+  move("r3", EUROPE, ["home"], up(SE), up(NL), "improvementMove", 9),
   move("r4", OFFICE, ["office"], up("l-par"), up("l-ams"), "udpMove", 20, [probe("l-par", "failed", 1, 20, null), probe("l-ams", "succeeded", 1, 20, 15)]),
   move("r5", EUROPE, ["home"], up(DE), up(SE), "slownessMove", 31, [probe(DE, "succeeded", 1, 31, 412), probe(SE, "succeeded", 1, 31, 55)]),
   move("r6", OFFICE, ["office"], { kind: "down", reason: "unselected" }, up("l-par"), "initialSelection", 70),
@@ -215,7 +196,7 @@ try {
       /* A card fades in, so a shot of one waits it out. */
       const save = async (name) => { await page.waitForTimeout(400); await page.screenshot({ path: `${OUT}/${name}-${at}.png` }); console.log(`${OUT}/${name}-${at}.png`) }
       for (const [name, slots] of SLOT_STATES) {
-        daemon.set({ slots: new Map(slots.map((x) => [x.id, x])), groups: new Map(GROUPS.map((g) => [g.id, g.id === "acme" ? { ...g, preferred: HELD } : g])), vpnClients: { known: true, limit: 8, foreign: [] } })
+        daemon.set({ slots: new Map(slots.map((x) => [x.id, x])), groups: new Map(GROUPS.map((g) => [g.id, g])), vpnClients: { known: true, limit: 8, foreign: [] } })
         await page.goto(daemon.url)
         await page.getByRole("group", { name: "NL only" }).waitFor()
         await page.waitForTimeout(250)
@@ -229,162 +210,15 @@ try {
         await page.mouse.move(0, 0)
         if (width < 768) await page.getByRole("heading").first().tap()
         await card.first().waitFor({ state: "detached" })
-        const eu = page.getByRole("group", { name: "EU" }).getByRole("button", { name: /^(Server of Acme|Last active server of Acme|Switching)/ })
-        if (width >= 768) {
+        const eu = page.getByRole("group", { name: "EU" }).getByRole("button", { name: /^Last active server/ })
+        if (width >= 768 && await eu.count() > 0) {
           await eu.hover()
           await card.first().waitFor()
           await save("slot-unconfirmed-line-card")
           await page.mouse.move(0, 0)
           await card.first().waitFor({ state: "detached" })
         }
-        if (/of Acme/.test(await eu.getAttribute("aria-label") ?? "")) {
-          await eu.click()
-          await page.getByRole("dialog").getByText("Stability").first().waitFor()
-          await page.waitForTimeout(250)
-          await save("slot-unconfirmed-menu")
-          await page.keyboard.press("Escape")
-        }
       }
-      const eu = page.getByRole("group", { name: "EU" })
-      const menu = page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.locator("[cmdk-list]") })
-      const target = menu.getByRole("option").filter({ hasText: "Netherlands · proxy" })
-      const answered = () => page.waitForResponse((r) => r.url().includes("/preferred/") && r.status() === 200)
-      /* The press waits here until it is let through. */
-      const hold = async () => {
-        let release
-        const held = new Promise((r) => { release = r })
-        await page.route((url) => url.pathname.includes("/preferred/"), async (route) => { await held; await route.continue().catch(() => {}) }, { times: 1 })
-        return () => release()
-      }
-      const pressing = async (verdict) => {
-        daemon.set({ slots: new Map(PRESSED.map((x) => [x.id, x])), groups: new Map(GROUPS.map((g) => [g.id, g])), vpnClients: { known: true, limit: 8, foreign: [] }, preferVerdict: verdict, holdPreferLanding: true })
-        await page.goto(daemon.url)
-        await eu.getByRole("button", { name: /^Server of Acme: / }).click()
-        await target.waitFor()
-      }
-      /* A toast on its way out still matches until it is gone. */
-      const failedToast = page.locator("[data-sonner-toast]:not([data-removed=true])").filter({ hasText: "failed" })
-      const switching = async () => { for (const name of ["EU", "Home"]) await page.getByRole("group", { name }).getByRole("button", { name: /^Switching to Netherlands · proxy/ }).waitFor() }
-      await pressing("succeeded")
-      let release = await hold()
-      await target.click()
-      await menu.waitFor({ state: "detached" })
-      await switching()
-      await page.mouse.move(0, 0)
-      await shoot(page, "slot-press-out", at, viewport)
-      const passed = answered()
-      release()
-      await passed
-      await page.waitForTimeout(250)
-      await switching()
-      daemon.readback("eu")
-      daemon.readback("home")
-      for (const name of ["EU", "Home"]) await page.getByRole("group", { name }).getByRole("button", { name: /^Server of Acme: Netherlands · proxy/ }).waitFor()
-      await shoot(page, "slot-press-landed", at, viewport)
-      await pressing("failed")
-      await target.click()
-      await menu.waitFor({ state: "detached" })
-      await failedToast.getByText("No response", { exact: true }).waitFor()
-      for (const name of ["EU", "Home"]) await page.getByRole("group", { name }).locator("[data-slot=switch-line]:not([aria-disabled])").waitFor()
-      await page.mouse.move(0, 0)
-      await save("slot-press-failed")
-      await eu.getByRole("button", { name: /^Server of Acme: / }).click()
-      await target.getByText("No response", { exact: true }).waitFor()
-      await page.mouse.move(0, 0)
-      await save("slot-press-failed-menu")
-      await page.keyboard.press("Escape")
-      await menu.waitFor({ state: "detached" })
-      release = await hold()
-      await eu.getByRole("button", { name: /^Server of Acme: / }).click()
-      await target.click()
-      await menu.waitFor({ state: "detached" })
-      await switching()
-      await page.getByRole("group", { name: "NL only" }).getByRole("combobox", { name: "Exit of NL only" }).click()
-      await page.getByRole("dialog").first().waitFor()
-      const failed = answered()
-      release()
-      await failed
-      await failedToast.waitFor()
-      await page.mouse.move(0, 0)
-      await save("slot-press-failed-other-menu")
-      await page.keyboard.press("Escape")
-      await page.getByRole("dialog").waitFor({ state: "detached" })
-      /* The same press failing while the reader is on All servers: its toast there, and back on the board the boxes on their
-       * server and EU's menu opened by hand with the failure on its row. */
-      const nav = page.getByRole("navigation", { name: "Main" })
-      const goTo = async (link) => {
-        if (width < 768) await page.getByRole("button", { name: "Menu" }).click()
-        await link().click()
-        await page.mouse.move(0, 0)
-      }
-      release = await hold()
-      await eu.getByRole("button", { name: /^Server of Acme: / }).click()
-      await target.click()
-      await menu.waitFor({ state: "detached" })
-      await switching()
-      await failedToast.waitFor({ state: "detached" })
-      await goTo(() => nav.locator('a[href$="/servers"]'))
-      await page.getByRole("group", { name: "EU" }).waitFor({ state: "detached" })
-      const away = answered()
-      release()
-      await away
-      await failedToast.getByText("No response", { exact: true }).waitFor()
-      await save("slot-press-failed-away")
-      await goTo(() => nav.getByRole("link", { name: "Dashboard" }))
-      for (const name of ["EU", "Home"]) await page.getByRole("group", { name }).locator("[data-slot=switch-line]:not([aria-disabled])").waitFor()
-      await eu.getByRole("button", { name: /^Server of Acme: / }).click()
-      await target.getByText("No response", { exact: true }).waitFor()
-      await page.mouse.move(0, 0)
-      await save("slot-press-failed-back-menu")
-      await page.keyboard.press("Escape")
-      await menu.waitFor({ state: "detached" })
-
-      const word = menu.getByRole("group", { name: "Manual", exact: true }).getByRole("button", { name: /^Manual override\. Auto-resets / })
-      const pickMenu = async () => {
-        await eu.getByRole("button", { name: /^Server of Acme: / }).click()
-        await menu.locator("[cmdk-group-heading]").waitFor()
-        await page.mouse.move(0, 0)
-      }
-      /* A pick just made and one with 5 minutes left: the board, the menu, and the word's card, by the pointer on a wide screen
-       * just after the pick and by a tap on a phone at 5 minutes, as the drawing has them. */
-      for (const [time, left] of [["1d", 86_400_000 - 5_000], ["5m", 300_000]]) {
-        daemon.set(pickScene(left))
-        await page.goto(daemon.url)
-        await eu.getByText("Manual override").waitFor()
-        await page.waitForTimeout(250)
-        await shoot(page, `pick-board-${time}`, at, viewport)
-        if (width >= 768 && time === "1d") {
-          const words = await eu.getByText("Manual override").boundingBox()
-          await page.mouse.move(words.x + words.width / 2, words.y + words.height / 2)
-          await page.waitForTimeout(250)
-          await shoot(page, "pick-words-pointer", at, viewport)
-        }
-        await pickMenu()
-        await word.waitFor()
-        await save(`pick-menu-${time}`)
-        if ((width < 768) !== (time === "5m")) continue
-        if (width < 768) await word.tap()
-        else await word.hover()
-        await card.filter({ hasText: "Auto-resets" }).waitFor()
-        await save(`pick-card-${time}`)
-      }
-      daemon.set(pickScene(86_400_000 - 5_000))
-      await page.goto(daemon.url)
-      await pickMenu()
-      release = await hold()
-      await menu.getByRole("button", { name: /^Clear manual override on / }).click()
-      await menu.locator("button[aria-busy=true]").waitFor()
-      await page.mouse.move(0, 0)
-      await save("pick-clearing")
-      release()
-      await menu.getByRole("group", { name: "Manual", exact: true }).waitFor({ state: "detached" })
-      daemon.set(pickScene(null))
-      await page.goto(daemon.url)
-      await eu.getByRole("button", { name: /^Server of Acme: / }).waitFor()
-      await page.waitForTimeout(250)
-      await shoot(page, "pick-none-board", at, viewport)
-      await pickMenu()
-      await save("pick-none-menu")
       await context.close()
     }
   }

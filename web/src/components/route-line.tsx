@@ -1,25 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router"
-import { ChevronDownIcon, ChevronRightIcon, TimerIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ButtonGroupText } from "@/components/ui/button-group"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { exitTroubles, useStandings } from "@/components/nav"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { cardLines, ServerName, StabilityCell, StabilityMark } from "@/components/server"
-import { pressedServer, SwitchLine } from "@/components/switch-menu"
 import { Fact } from "@/components/card"
 import { LAST_KNOWN, Pending, PingFigures, Quiet, Toned } from "@/components/status"
-import { actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { stabilityOf } from "@/lib/failures"
 import { clock, ms } from "@/lib/format"
 import { pingPair } from "@/lib/health"
 import type { Exit, ServerView, View } from "@/lib/schema"
-import { useControls } from "@/lib/use-write"
-import { exitWords, heldPick, ownerOf, poolOnline, type ExitSegment, type OwnerUsage, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
+import { exitWords, ownerOf, poolOnline, type ExitSegment, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -52,12 +47,11 @@ export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group
 
 /** What a route's line reads beside the route. `picking`: an Exit pick of it is out. */
 export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>): (route: Route, picking?: boolean) => RouteFacts {
-  const controls = useControls()
   const { standings } = useStandings()
   return (route, picking = false) => {
     const owner = ownerOf(route.exit, view)
     return {
-      picking, pressed: owner && pressedServer(controls.shown(actions.switchTo(owner.exit))), groups: view.groups, sources: view.sources, servers,
+      picking, groups: view.groups, sources: view.sources, servers,
       list: failureOf(list) ? "failed" : list.state, ownerTroubles: exitTroubles(route.exit, standings, view.builtIns, servers), ownerServers: owner && owner.view.resolved.length,
     }
   }
@@ -75,27 +69,22 @@ export const LastActive = ({ label }: { label: string }) => (
   <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 flex-row items-center"><Quiet>Last active</Quiet></Fact>
 )
 
-/** A route's line, in the state `routeLine` names. The Exit above names where the route is going, so the line names only the server the
- * daemon chose. On a group, a source or All servers the whole line is one control, the server's readout and the chevron, which opens
- * the owner's servers, and is Switching to while it moves: one control from a press to its landing. Its offline pool says how many
- * of its servers are online, and still opens them, so a pick can bring one back; an empty one says No servers and opens its page.
- * On one server the line's end is the server's ping and stability. */
-export function RouteState({ route, line: state, menuKey, keyOf, view, servers, list, align }: {
-  route: Route; line: RouteLine; menuKey: string; keyOf?: (usage: OwnerUsage) => string; view: View; servers: Servers; list: Read<unknown>
-  align?: "start" | "end"
-}) {
+/** A server no pass vouches for now, in the muted ink, its card saying what it is. */
+const LastKnown = ({ label, children }: { label: string; children: ReactNode }) => (
+  <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 min-w-0 flex-1 flex-row items-center"><Quiet className="flex min-w-0">{children}</Quiet></Fact>
+)
+
+/** A route's line, in the state `routeLine` names, read-only: the daemon picks the server, and the Exit above is where the route is
+ * changed. The Exit names where the route is going, so the line names only the server the daemon chose. On a group, a source or All
+ * servers it is that server's flag, name and ping; an offline pool says how many of its servers are online, and an empty one says No
+ * servers and opens its page. On one server the line's end is the server's ping and stability. */
+export function RouteState({ route, line: state, view, servers, list }: { route: Route; line: RouteLine; view: View; servers: Servers; list: Read<unknown> }) {
   const now = useNow()
-  const owner = ownerOf(route.exit, view)
-  const line = (shows: string, words: ReactNode | ((manual: string | null) => ReactNode), { lastKnown = false, moving = false } = {}) => (owner
-    ? <SwitchLine menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources} shows={shows} lastKnown={lastKnown} moving={moving} align={align}>{words}</SwitchLine>
-    : typeof words === "function" ? words(null) : words)
   switch (state.kind) {
     case "picking": return <Pending words="Switching…" />
     case "switching": {
       const { server, words } = state.switching
-      const value = server && <ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} />
-      if (!owner) return <Pending words={words} value={value} />
-      return line(words, value ? <Quiet className="flex min-w-0 flex-1">{value}</Quiet> : <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />, { moving: true })
+      return <Pending words={words} value={server && <ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} />} />
     }
     case "checking": return <Pending words="Checking servers…" />
     case "ownerEmpty": {
@@ -108,113 +97,103 @@ export function RouteState({ route, line: state, menuKey, keyOf, view, servers, 
       )
     }
     case "ownerOffline": {
+      const owner = ownerOf(state.exit, view)
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
-      return line(`Offline · ${online} of ${of} online`, <><Toned tone="bad" className="min-w-0 flex-1 truncate">Offline</Toned><Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet></>)
+      return <><Toned tone="bad" className="min-w-0 flex-1 truncate">Offline</Toned><Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet></>
     }
-    case "failed": return line(state.reason, <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>)
+    case "failed": return <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
     case "readingServer": return <Pending words="Loading servers…" />
     case "serverUnread": return <ServerName id={state.server} servers={servers} sources={view.sources} list={list} />
     case "unplaced": return <Quiet>{route.exit.kind === "direct" ? "Direct to WAN" : route.exit.kind === "block" ? "Traffic dropped" : "—"}</Quiet>
     case "on": {
       const { label } = state.server
-      /* While a manual pick holds, its timer stands beside the ping, so the ping is the typical figure alone and the name keeps its width. */
-      const reading = (manual: string | null = null) => (
-        <Quiet title={route.leavingBy ? undefined : pingTitle(state.server)} className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{manual && !route.leavingBy ? ms(state.server.health.pingP50Ms) : readingOf(route, state.server)}</Quiet>
-      )
+      const reading = <Quiet title={route.leavingBy ? undefined : pingTitle(state.server)} className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
       /* The Exit above already names the server, its flag with it: the line is its ping and stability at the line's end, the bars
        * against the line's right edge as the table's are, their tap area as tall as the table's. */
       if (route.exit.kind === "server") {
         return (
           <>
             {state.lastKnown ? <LastActive label={label} /> : <span className="flex-1" />}
-            {reading()}
+            {reading}
             <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 sm:h-7 sm:min-h-7" />
           </>
         )
       }
       const name = <ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} />
-      /* A server no pass vouches for now keeps its place in the muted ink, and its card says what it is. On an owner the line
-       * carries the card itself. */
-      const shown = !state.lastKnown ? <span className="flex min-w-0 flex-1">{name}</span>
-        : owner ? <Quiet className="flex min-w-0 flex-1">{name}</Quiet>
-        : <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 min-w-0 flex-1 flex-row items-center"><Quiet className="flex min-w-0">{name}</Quiet></Fact>
-      return line(label, (manual) => <>{shown}{reading(manual)}</>, { lastKnown: state.lastKnown })
+      return <>{state.lastKnown ? <LastKnown label={label}>{name}</LastKnown> : <span className="flex min-w-0 flex-1">{name}</span>}{reading}</>
     }
   }
 }
 
-/** The segment beside a rule's Exit, one width on every rule so the Exits end at one edge: a phone's, then a wider screen's. */
-const SEGMENT = "h-7 w-[5.75rem] shrink-0 justify-end gap-1.5 px-2 font-normal sm:w-[9rem]"
-/** A read-only segment: muted ground and no hover, apart from the controls beside it. */
-const READ_ONLY = "bg-muted/50 dark:bg-muted/30"
-/** A segment's ping: the typical and tail figures, or, `p50Only` while a manual pick's timer stands beside it, the typical one alone. */
-const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], p50Only = false) =>
-  (p50Only ? <span className="truncate">{ms(p50)}</span>
-    : p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
+/** A read-only segment's own look; the row it stands in sets its height, edges and padding. */
+const SEGMENT = "flex shrink-0 items-center justify-end gap-1.5 text-xs/relaxed font-normal tabular-nums whitespace-nowrap"
+/** A segment's ping: the typical and tail figures, the tail left out on a phone. */
+const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
+  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
 
-/** The segment `exitSegment` names, at the end of a rule's Exit in its button group. A live pool's opens its servers, unless the
- * page holds changes, when it says to save or discard first. An owner with no servers opens its page, as All servers can't, and a
- * pool with servers and none up says Offline, read-only. One
- * server's is read-only: its ping and stability, whose card says more, or Offline. */
-export function RouteSegment({ segment, route, menuKey, keyOf, view, servers }: {
-  segment: ExitSegment; route: Route | null; menuKey: string; keyOf?: (usage: OwnerUsage) => string; view: View; servers: Servers
-}) {
+/** The segment `exitSegment` names, at the end of a rule's Exit, read-only: the daemon picks a pool's server. A live pool's is the
+ * flag and ping of the server it is on, whose card names the server and says its ping and stability; Switching while it moves; or
+ * its reason. An owner with no servers opens its page, as All servers can't, and a pool with servers and none up says Offline. One
+ * server's is its ping and stability, whose card says more, or Offline. `className` places it in its row. */
+export function RouteSegment({ segment, servers, view, className }: { segment: ExitSegment; view: View; servers: Servers; className?: string }) {
   const now = useNow()
+  const at = cn(SEGMENT, className)
   switch (segment.kind) {
     case "none": return null
     case "noServers": {
       const to = routeOf(segment.exit)
-      if (!to) return <ButtonGroupText className={cn(SEGMENT, READ_ONLY, "text-destructive")}>No servers</ButtonGroupText>
+      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>No servers</span>
       return (
-        <Button asChild variant="outline" className={cn(SEGMENT, "text-destructive hover:text-destructive")}>
+        <Button asChild variant="ghost" data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive hover:text-destructive")}>
           <Link to={to} title={`No servers: open ${exitWords(segment.exit, view.groups, view.sources, servers)}`}>No servers<ChevronRightIcon aria-hidden /></Link>
         </Button>
       )
     }
-    case "offline": return <ButtonGroupText className={cn(SEGMENT, READ_ONLY, "text-destructive")}>Offline</ButtonGroupText>
+    case "offline": return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>Offline</span>
     case "poolChecking":
-      return <ButtonGroupText role="status" aria-label="Checking servers…" title="Checking servers…" className={cn(SEGMENT, READ_ONLY)}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></ButtonGroupText>
+      return <span role="status" aria-label="Checking servers…" title="Checking servers…" data-slot="route-segment" data-segment={segment.kind} className={at}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>
     case "server": {
-      if (segment.line.kind === "failed") return <ButtonGroupText className={cn(SEGMENT, READ_ONLY, "text-destructive")}>Offline</ButtonGroupText>
+      if (segment.line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>Offline</span>
       const { server } = segment.line
       const stability = stabilityOf(server.health, now)
       return (
-        <ButtonGroupText asChild className={cn(SEGMENT, READ_ONLY, "flex-row items-center tabular-nums")}>
-          <Fact lines={() => cardLines(stability)} label={`${server.label}: ${pingPair(server.health)}. ${stability.heard}`} side="left">
+        <Fact asChild lines={() => cardLines(stability)} label={`${server.label}: ${pingPair(server.health)}. ${stability.heard}`} side="left">
+          <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
             {ping(server.health)}
             <StabilityMark stability={stability} />
-          </Fact>
-        </ButtonGroupText>
+          </button>
+        </Fact>
       )
     }
     case "pool": {
-      const owner = route && ownerOf(route.exit, view)
-      if (!owner) return null
       const { line } = segment
-      const shows = line.kind === "on" ? `${line.server.label} · ${pingPair(line.server.health)}` : line.kind === "switching" ? line.switching.words : line.reason
-      const content = (manual: boolean) => line.kind === "on" ? <><Flag code={line.server.country.code} />{ping(line.server.health, manual)}</>
-        : line.kind === "switching" ? line.switching.server && <Flag code={line.switching.server.country.code} className="opacity-50" />
-        : <span className="text-destructive truncate">{line.reason}</span>
-      if (segment.locked) {
-        const held = heldPick(owner.view.preferred, now)
+      if (line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><span className="truncate">{line.reason}</span></span>
+      if (line.kind === "switching") {
+        const to = line.switching.server
         return (
-          <Button type="button" variant="outline" aria-disabled title="Save or discard changes to switch servers" aria-label={`${shows}. Save or discard changes to switch servers`}
-            className={cn(SEGMENT, "bg-background hover:bg-background dark:bg-background dark:hover:bg-background tabular-nums")}>
-            {content(Boolean(held))}
-            {held && <TimerIcon aria-hidden className="text-foreground size-3.5" />}
-            <ChevronDownIcon aria-hidden className="text-muted-foreground size-3.5" />
-          </Button>
+          <span role="status" aria-label={line.switching.words} title={line.switching.words} data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-muted-foreground")}>
+            {to ? <Flag code={to.country.code} className="opacity-50" /> : <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" />}
+            <span className="truncate">Switching…</span>
+          </span>
         )
       }
+      const { server } = line
+      const stability = stabilityOf(server.health, now)
+      const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
       return (
-        <SwitchLine look="segment" className={SEGMENT} menuKey={menuKey} keyOf={keyOf} owner={owner} slots={view.slots} splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} servers={servers} sources={view.sources}
-          shows={shows} lastKnown={line.kind === "on" && line.lastKnown} moving={line.kind === "switching"} align="end">
-          {(manual) => content(manual !== null)}
-        </SwitchLine>
+        <Fact asChild lines={lines} label={`${line.lastKnown ? LAST_KNOWN : "Server"}: ${server.label}. Ping ${pingPair(server.health)}. ${stability.heard}`} side="left">
+          <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
+            <Flag code={server.country.code} />
+            {ping(server.health)}
+          </button>
+        </Fact>
       )
     }
   }
 }
+
+/** A segment that opens a card: no ground at rest, the muted one under the pointer, and the focus ring inside its cell. */
+const FACT_CELL = "outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
 
 /** A button whose write is out: the spinner before its word, and no press. */
 export function ActionButton({ pending, disabled = pending, onClick, children }: { pending: boolean; disabled?: boolean; onClick: () => void; children: string }) {

@@ -18,7 +18,6 @@ import { cn } from "@/lib/utils"
 const REASON_MARK: Record<SwitchReason, Mark> = {
   initialSelection: "none", failureMove: "danger", slownessMove: "warning", improvementMove: "ok", exitChanged: "none",
   serverLeftFeed: "warning", serverRefused: "danger", revisionChanged: "none", recovery: "ok", udpMove: "warning",
-  preferred: "none",
 }
 
 /** A reason's mark, as its rail draws it and as the Reason select's option does, so an option looks like the row it filters. */

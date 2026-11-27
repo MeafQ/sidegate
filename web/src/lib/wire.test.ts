@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, HOLD_SECONDS, MAX_SELECTED_TAGS, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, PreferInput, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
-  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, HOLD_SECONDS, MAX_SELECTED_TAGS, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
@@ -16,7 +16,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.json", "limits.json"].includes(f)).map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, PreferInput, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, ServerPage, Session, SettingsView,
+  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, ServerPage, Session, SettingsView,
   SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
@@ -129,8 +129,8 @@ test("every Go enum equals the schema's", () => {
 test("the page's caps and their words are Go's", () => {
   const limits = read("limits.json") as Record<string, number> & { holdSeconds: number[] }
   assert.deepEqual([...HOLD_SECONDS], limits.holdSeconds, "a timed switch's lengths differ from Go's Holds")
-  for (const seconds of limits.holdSeconds) assert.ok(PreferInput.safeParse({ seconds }).success, `a pin holds for ${seconds}s`)
-  for (const body of [{ seconds: "always" }, { seconds: 60 }, {}, { seconds: 3600, extra: 1 }]) assert.equal(PreferInput.safeParse(body).success, false, `${JSON.stringify(body)} is no pin`)
+  for (const seconds of limits.holdSeconds) assert.ok(SlotHold.safeParse({ seconds }).success, `a timed switch holds for ${seconds}s`)
+  for (const hold of [{ seconds: "always" }, { seconds: 60 }, {}, { seconds: 3600, extra: 1 }]) assert.equal(SlotHold.safeParse(hold).success, false, `${JSON.stringify(hold)} is no timed switch`)
   assert.equal(MAX_SELECTED_TAGS, limits.maxSelectedTags)
   for (const days of [limits.minRetentionDays, limits.maxRetentionDays]) assert.ok(Settings.safeParse({ analyticsRetentionDays: days }).success, `${days}d is within Go's retention`)
   for (const days of [limits.minRetentionDays - 1, limits.maxRetentionDays + 1]) assert.equal(Settings.safeParse({ analyticsRetentionDays: days }).success, false, `${days}d is outside Go's retention`)

@@ -1,6 +1,6 @@
 import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
-import { HOLD_SECONDS, type BuiltInExitView, type ClientTrouble, type DownReason, type Exit, type GroupView, type HoldSeconds, type LineageId, type Preferred, type RuleListId, type ServerView, type SlotRuleInput, type SlotRuleView, type SlotView, type SourceView, type SplitRouteView, type UnifiTrouble, type VpnClients } from "./schema.ts"
+import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, SplitRouteView, UnifiTrouble, VpnClients } from "./schema.ts"
 import { noServers, WORSE, type Trouble } from "./troubles.ts"
 
 /** The address of a new split route before its Create: apart from every stored one's, which can be at any id, "new" too. */
@@ -108,7 +108,7 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
   return said(status(slot.status), dotWords(slot))
 }
 
-/** One route's line, the first of these that holds: an Exit pick out; a press of its owner's out or the daemon switching; checking
+/** One route's line, the first of these that holds: an Exit pick out; the daemon switching; checking
  * servers; a failed route whose Exit has no servers; a failed route whose Exit has servers and none of them up; the route's own failure; then the server it is on, Pending while the server
  * list is read, the failed mark once that read failed, and the dash where nothing names one. A write out comes before every
  * settled state, so its Pending is never hidden. */
@@ -137,14 +137,12 @@ export type ClientLine =
  * handshake, connecting and then not connected, in place of where its default settled. */
 export type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind: "notConnected" }
 
-/** What a route's line reads beside the route: whether an Exit pick of it is out, the server a press of its owner is out for from
- * any of its lines, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
+/** What a route's line reads beside the route: whether an Exit pick of it is out, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
  * last over what it shows included), the troubles of the source, group or All servers its Exit is, and how many servers that owner
  * resolves to, null when its Exit is no owner the view has. A slot's line reads UniFi's
  * own trouble too, and whether a tunnel with no handshake yet is new enough to still be connecting. */
 export type RouteFacts = {
   picking: boolean
-  pressed: LineageId | null
   groups: Pick<GroupView, "id" | "name" | "resolved">[]
   sources: Pick<SourceView, "id" | "name">[]
   servers: Map<ServerView["id"], ServerView>
@@ -183,7 +181,7 @@ const POOL_DOWN: ReadonlySet<DownReason | null> = new Set([null, "confirmedDead"
 
 export function routeLine(route: Route, f: RouteFacts): RouteLine {
   if (f.picking) return { kind: "picking" }
-  const switching = f.pressed !== null && appliedOn(route) !== f.pressed ? toPressed(f.pressed, f.servers) : switchingTo(route, f.groups, f.sources, f.servers)
+  const switching = switchingTo(route, f.groups, f.sources, f.servers)
   if (switching) return { kind: "switching", switching }
   if (route.status === "checking") return { kind: "checking" }
   if (route.status === "failed") {
@@ -263,13 +261,6 @@ export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" |
   return { server, words: to === null ? "Switching" : `Switching to ${to}` }
 }
 
-/** The move a press of the slot's owner is out for: to the server it picked, as the daemon's view shows it once the Test passes,
- * so one wait runs from the press until the slot lands, which ends it whatever the press's write is still doing. */
-function toPressed(id: LineageId, servers: Map<ServerView["id"], ServerView>): Switching {
-  const server = servers.get(id) ?? null
-  return { server, words: server ? `Switching to ${server.label}` : "Switching" }
-}
-
 /** The names of the board's VPN Clients, whatever the case of their letters. */
 const namesTaken = (slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnClients, "foreign">) =>
   new Set([...slots, ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
@@ -286,14 +277,13 @@ export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView,
 
 export const sameExit = (a: Exit, b: Exit): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-/** An Exit that is a group, a source or All servers: an owner whose routes a press can put on one of its servers. */
+/** An Exit that is a group, a source or All servers: a pool of servers its routes fail over between. */
 export type OwnerExit = Extract<Exit, { kind: "group" | "source" | "all" }>
 
 export const isOwner = (exit: Exit): exit is OwnerExit => exit.kind === "group" || exit.kind === "source" || exit.kind === "all"
 
-/** An owner as a press reads it: its servers in the daemon's order, and the server picked by hand and its end while the pick holds on
- * a route of it. */
-export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "order" | "preferred" | "resolved"> }
+/** An owner as a route's line reads it: its name and the servers it resolves to. */
+export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "resolved"> }
 
 /** How many of an owner's servers are online, rated good, of how many it resolves to. */
 export function poolOnline(owner: Pick<Owner["view"], "resolved">, servers: ReadonlyMap<LineageId, ServerView>): { online: number; of: number } {
@@ -310,19 +300,6 @@ export function ownerOf(exit: Exit, { groups, sources, builtIns }: { groups: rea
   }
 }
 
-/** One route that takes an owner: a slot's default, or the rule it names. */
-export type OwnerUsage = { slot: SlotView; rule?: SlotRuleView }
-
-/** The routes whose Exit is `owner`, in the board's order, a slot's default before its rules, whether serving, landing or closed:
- * every route a press moves. */
-export const ownerUsages = (owner: OwnerExit, slots: readonly SlotView[], splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): OwnerUsage[] => onBoard(slots).flatMap((slot) => [
-  ...(sameExit(slotDefaultExit(slot, splitRoutes), owner) ? [{ slot }] : []),
-  ...slot.rules.flatMap((rule) => (sameExit(rule.exit, owner) ? [{ slot, rule }] : [])),
-])
-
-/** A usage as a route. */
-export const usageRoute = ({ slot, rule }: OwnerUsage, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Route => (rule ? ruleRoute(slot, rule) : defaultRoute(slot, splitRoutes))
-
 /** A rule list's name, or what stands for one the view no longer has. */
 export const listName = (id: RuleListId, lists: readonly { readonly id: RuleListId; readonly name: string }[]): string => lists.find((l) => l.id === id)?.name ?? "Removed list"
 
@@ -336,11 +313,6 @@ export const slotNames = (usages: readonly { slot: Pick<SlotView, "name"> }[]): 
 /** "EU", "EU and Home", "EU, Home and Lab". */
 export const listed = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 
-/** The owner's pick while it holds: the daemon drops it at its end, and the page doesn't show it past that while the drop is on
- * its way. */
-export const heldPick = (preferred: Preferred | null, now: number): Preferred | null =>
-  preferred !== null && Date.parse(preferred.endsAt) > now ? preferred : null
-
 /** Whether a route's line draws its server from the daemon's word alone: the runtime's last pass could vouch for no server, and
  * no move is pending, so the route is where its last landing showed it. */
 export const lastKnown = (slot: Route): boolean => slot.appliedServer === null && slot.runtime.phase === "unknown" && !slot.pending
@@ -348,66 +320,27 @@ export const lastKnown = (slot: Route): boolean => slot.appliedServer === null &
 /** The server a route's line draws it on: the one the runtime reports, or its last known one. Go's `drawnRoute.on` is the same. */
 export const drawnServer = (slot: Route): LineageId | null => slot.appliedServer ?? (lastKnown(slot) ? slot.server : null)
 
-/** The server a route's line draws as applied: the one it draws while the route serves, its move no longer pending, and that
- * server is the one the daemon has it on. Go's `drawnRoute.appliedOn` is the same. */
-export const appliedOn = (slot: Route): LineageId | null => {
-  const drawn = drawnServer(slot)
-  return slot.status === "serving" && !slot.pending && drawn !== null && drawn === slot.server ? drawn : null
-}
-
-/** Whether a route is on its owner's pick: applied on the picked server, as its line draws it, and not still landing there. */
-export const onPick = (slot: Route, pick: Preferred | null): boolean => pick !== null && appliedOn(slot) === pick.server
-
-/** What the band atop the menu of an owner's servers says, the first of these that holds: the pin that holds, with Return to auto
- * and, once Pin for has another length, Set to it; nothing, on Auto with a server the routes are drawn on, whose row says it; Auto
- * while the routes are checked; the pool with no servers; or the pool offline, with how many of its servers are online. */
-export type SwitchBand =
-  | { kind: "pinned"; pick: Preferred }
-  | { kind: "checking" }
-  | { kind: "empty" }
-  | { kind: "offline"; online: number; of: number }
-
-export function switchBand({ pick, serving, checking, online, of }: {
-  pick: Preferred | null; serving: LineageId | null; checking: boolean; online: number; of: number
-}): SwitchBand | null {
-  if (pick) return { kind: "pinned", pick }
-  if (serving !== null) return null
-  if (checking) return { kind: "checking" }
-  return of === 0 ? { kind: "empty" } : { kind: "offline", online, of }
-}
-
-/** How far past a length what is left of a pin can read and still be that length: the page's clock moves each half minute and
- * can stand minutes off the daemon's. */
-const PIN_SLACK_S = 300
-
-/** The length a pin that holds is on, as Pin for offers lengths: the shortest that still covers what is left of it, so a pin just
- * made for 4 hours reads 4h, never the 24h the menu offers with no pin. */
-export function pinHold(pick: Preferred, now: number): HoldSeconds {
-  const left = (Date.parse(pick.endsAt) - now) / 1000
-  return HOLD_SECONDS.find((seconds) => left <= seconds + PIN_SLACK_S) ?? HOLD_SECONDS[HOLD_SECONDS.length - 1]
-}
-
-/** What stands beside a split route rule's Exit, in one segment on its line: nothing, for Direct, Block, an idle route or a changed
- * rule; an owner with no servers, whose page fixes it; a pool with servers and none up, read-only; the live pool, which opens its servers unless the page holds changes
- * (`locked`); or the live single server, read-only. */
+/** What stands beside a split route rule's Exit, read-only, at its row's end: nothing, for Direct, Block, an idle route or a changed
+ * rule; an owner with no servers, whose page fixes it; a pool with servers and none up; the live pool, the server it is on; or the
+ * live single server. */
 export type ExitSegment =
   | { kind: "none" }
   | { kind: "noServers"; exit: OwnerExit }
   | { kind: "offline" }
-  | { kind: "pool"; line: Extract<RouteLine, { kind: "on" | "switching" | "failed" }>; locked: boolean }
+  | { kind: "pool"; line: Extract<RouteLine, { kind: "on" | "switching" | "failed" }> }
   | { kind: "poolChecking" }
   | { kind: "server"; line: Extract<RouteLine, { kind: "on" | "failed" }> }
 
 /** The segment for a rule's Exit, from whether that Exit is an owner with no servers and its route's live line, null while no slot
  * carries the route as the page shows it. */
-export function exitSegment(exit: Exit | null, { empty, line, locked }: { empty: boolean; line: RouteLine | null; locked: boolean }): ExitSegment {
+export function exitSegment(exit: Exit | null, { empty, line }: { empty: boolean; line: RouteLine | null }): ExitSegment {
   if (exit === null) return { kind: "none" }
   if (isOwner(exit) && (empty || line?.kind === "ownerEmpty")) return { kind: "noServers", exit }
   if (line === null) return { kind: "none" }
   if (isOwner(exit) && line.kind === "ownerOffline") return { kind: "offline" }
   if (isOwner(exit)) {
     switch (line.kind) {
-      case "on": case "switching": case "failed": return { kind: "pool", line, locked }
+      case "on": case "switching": case "failed": return { kind: "pool", line }
       case "picking": case "checking": case "readingServer": return { kind: "poolChecking" }
       default: return { kind: "none" }
     }

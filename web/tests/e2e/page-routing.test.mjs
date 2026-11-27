@@ -460,14 +460,14 @@ describe("split routes", () => {
     }
   })
 
-  test("on a 360px phone a rule's server and its group's pinned server stand on the Exit's line, as tall as the Exit, nothing scrolling sideways", async () => {
+  test("on a 360px phone a rule's server and its group's server stand on the Exit's line, as tall as the Exit, nothing scrolling sideways", async () => {
     seedSplit([ruleView("r1", "us", { kind: "server", server: "l-fra" }), ruleView("r2", "ads", GROUP)])
     const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 800 })
     try {
       for (const n of [1, 2]) {
         const exit = ruleAt(page, n).getByRole("combobox", { name: `Exit of rule ${n}` })
         await exit.waitFor()
-        /* The segment is the Exit's neighbour in its button group. */
+        /* The segment is the Exit's neighbour in its row. */
         const [e, segment] = await exit.evaluate((el) => [el.getBoundingClientRect().toJSON(), el.nextElementSibling?.getBoundingClientRect().toJSON() ?? null])
         assert.ok(segment, `rule ${n}: a segment beside its Exit`)
         assert.equal(Math.round(segment.top), Math.round(e.top), `rule ${n}: on the Exit's line`)
@@ -479,16 +479,47 @@ describe("split routes", () => {
     }
   })
 
-  test("a rule whose list's refresh is failing keeps the pencil on its Edit, its border the group's, the line under its picker saying why", async () => {
+  test("a rule whose list's refresh is failing keeps a quiet pencil on its Edit, its trouble a mark beside the picker whose card says what is wrong and what fixes it", async () => {
     seedSplit([ruleView("r1", "community", { kind: "block" })])
     daemon.fetchedSource("community", { failureCode: "timeout" })
     const { page, close } = await open("split-routes/sr-tv")
     try {
+      const mark = ruleAt(page, 1).locator("[data-field=list] [data-slot=rule-trouble]")
+      await mark.waitFor()
+      assert.equal(await mark.getAttribute("data-tone"), "warn")
+      assert.equal(await mark.getAttribute("aria-label"), "Community: Refresh failing. Its source can't be read. Review the list.")
       const edit = ruleAt(page, 1).getByRole("button", { name: "Edit Community" })
-      await until(async () => (await edit.getAttribute("title")) === "Refresh failing · Review list", "Edit takes the failing refresh")
+      assert.equal(await edit.getAttribute("title"), "Edit Community", "Edit stays quiet")
       assert.match(await edit.locator("svg").getAttribute("class"), /lucide-pencil/)
-      assert.doesNotMatch(await edit.getAttribute("class"), /border-warning/, "the button group's border stays whole and neutral")
-      await ruleAt(page, 1).getByText("List refresh failing", { exact: true }).waitFor()
+      assert.equal(await ruleAt(page, 1).getByText("List refresh failing", { exact: true }).count(), 0, "no line of its own under the picker")
+      const order = await ruleAt(page, 1).locator("[data-field=list] > *").evaluateAll((all) => all.map((el) => el.getAttribute("role") ?? el.dataset.part ?? el.dataset.slot))
+      assert.deepEqual(order, ["combobox", "rule-trouble", "edit-list"], "the picker first, then the mark, then Edit, none inside another")
+      await mark.hover()
+      const face = card(page).filter({ hasText: "Refresh failing" })
+      await face.waitFor()
+      assert.match((await face.innerText()).replace(/\s+/g, " "), /Refresh failing Its source can't be read\. Review the list\./)
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a wide screen a troubled rule is one line as tall as a healthy one, its mark's card opened by a tap or the keys too", async () => {
+    seedSplit([ruleView("r1", "us", { kind: "block" }), ruleView("r2", "community", { kind: "direct" })])
+    daemon.fetchedSource("community", { failureCode: "timeout" })
+    const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
+    try {
+      const mark = ruleAt(page, 2).locator("[data-slot=rule-trouble]")
+      await mark.waitFor()
+      /* Inside the rules' hairlines, which the last rule has none of. */
+      const [healthy, troubled] = await Promise.all([1, 2].map((n) => ruleAt(page, n).evaluate((el) => el.clientHeight)))
+      assert.equal(troubled, healthy, "the same height")
+      assert.equal(healthy, 36, "one line of 36px")
+      const [list, markBox] = [await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).boundingBox(), await mark.boundingBox()]
+      assert.equal(Math.round(markBox.y), Math.round(list.y), "the mark on the picker's line")
+      await mark.focus()
+      const face = card(page).filter({ hasText: "Refresh failing" })
+      await face.waitFor()
+      await face.getByText("Its source can't be read. Review the list.", { exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -884,9 +915,9 @@ describe("split routes", () => {
     }
   })
 
-  /** A rule's Exit and the segment joined to its end, in one button group. */
-  const exitGroup = (page, n) => ruleAt(page, n).locator("[data-field=exit] [role=group]")
-  const segmentOf = (page, n) => exitGroup(page, n).locator(":scope > :nth-child(2)")
+  /** A rule's Exit and what its route does now, in one group. */
+  const exitGroup = (page, n) => ruleAt(page, n).locator("[data-field=exit][role=group]")
+  const segmentOf = (page, n) => exitGroup(page, n).locator("[data-slot=route-segment]")
 
   test("each rule says what it does now in the segment joined to its Exit: one server's ping, a pool with servers and none up Offline and read-only, a check's spinner, nothing for Block", async () => {
     const down = { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, applied: { kind: "down", reason: "confirmedDead" } }
@@ -916,6 +947,31 @@ describe("split routes", () => {
     }
   })
 
+  test("a live pool's segment is the flag and ping of the server it is on, read-only: its card names the server, its ping and its stability", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
+    const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
+    try {
+      const segment = segmentOf(page, 1)
+      await segment.getByText(/^\d+ \/ \d+ ms$/).waitFor()
+      assert.equal(await segment.getAttribute("data-segment"), "pool")
+      assert.equal(await segment.locator("[data-slot=flag], img, svg").count() > 0, true, "the server's flag")
+      assert.equal(await segment.getAttribute("aria-haspopup"), null, "no menu of the pool's servers")
+      assert.match(await segment.getAttribute("aria-label"), /^Server: Amsterdam\. Ping \d+ \/ \d+ ms\./)
+      await segment.hover()
+      const face = card(page).filter({ hasText: "Amsterdam" })
+      await face.waitFor()
+      const text = (await face.innerText()).replace(/\s+/g, " ")
+      assert.match(text, /Server Amsterdam/)
+      assert.match(text, /Ping \d+ \/ \d+ ms/)
+      await segment.click()
+      await page.waitForTimeout(200)
+      assert.equal(await page.locator("[cmdk-list]").count(), 0, "a press opens no server menu")
+      assert.equal(await ruleAt(page, 1).evaluate((el) => el.clientHeight), 36, "the row stays one line")
+    } finally {
+      await close()
+    }
+  })
+
   test("a rule's Exit keeps its control and the keys through a change from a live pool to Block and back, whether its segment comes or goes", async () => {
     seedSplit([ruleView("r1", "us", GROUP)])
     const { page, close } = await open("split-routes/sr-tv")
@@ -939,11 +995,10 @@ describe("split routes", () => {
       await pickExit(page, 1, "Block")
       await until(async () => (await segmentOf(page, 1).count()) === 0, "Block's Exit stands alone")
       const [alone, groupAlone] = await widths()
-      assert.ok(Math.abs(alone - groupAlone) < 1 && Math.abs(groupAlone - groupWide) < 1, "alone in its group, the Exit takes the group's whole width")
-      const corners = () => exit.evaluate((el) => { const c = getComputedStyle(el); return [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius] })
-      await until(async () => new Set(await corners()).size === 1, "its corners to settle")
-      const stock = await page.evaluate(() => { const probe = document.body.appendChild(Object.assign(document.createElement("div"), { className: "rounded-md" })); const r = getComputedStyle(probe).borderTopRightRadius; probe.remove(); return r })
-      assert.deepEqual(await corners(), Array(4).fill(stock), "every corner the theme's, as a lone button: none squared off for a join")
+      assert.ok(Math.abs(alone - groupAlone) < 1, "alone in its group, the Exit takes the group's whole width")
+      assert.ok(groupWide > groupAlone, "the status column went with the card's last status")
+      const corners = await exit.evaluate((el) => { const c = getComputedStyle(el); return [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius] })
+      assert.deepEqual(corners, Array(4).fill("0px"), "flush in its row: no corner of its own")
     } finally {
       await close()
     }
@@ -1122,7 +1177,7 @@ describe("All servers", () => {
     }
   })
 
-  test("picked, its line opens every server, ends in View servers, and a press moves the slots on it by hand", async () => {
+  test("picked, its line reads the server the daemon chose for it, read-only: no menu of its servers to switch", async () => {
     addSecondSource()
     seedSplit([ruleView("r1", "us", { kind: "all" })], { def: { kind: "all" } })
     const { page, close } = await open("")
@@ -1131,25 +1186,13 @@ describe("All servers", () => {
       await all(page).click()
       await until(() => daemon.slot("eu").exit.kind === "all", "EU is on All servers")
       assert.deepEqual(slotSent(-1, "eu"), { kind: "setExit", exit: { kind: "all" }, duration: "always" })
-      const line = tile(page, "EU").locator("[data-slot=switch-line]")
-      const says = line
-      assert.match(await says.getAttribute("title"), /^Server of All servers: /)
+      const line = tile(page, "EU").locator("[data-slot=slot-line]")
+      await until(async () => / ms$/.test((await line.innerText()).trim()), "EU's line names its server and its ping")
+      assert.equal(await line.locator("[role=combobox], [aria-haspopup]").count(), 0, "nothing on it opens a menu")
       await line.click()
-      assert.match((await opened(page).locator("[cmdk-group-heading]").innerText()).replace(/\s+/g, " "), /^All servers · Switches EU, Apple TV and Apple TV \(US streaming\)/, "every route it switches")
-      await opened(page).getByRole("img", { name: "In use: EU, Apple TV, Apple TV (US streaming)" }).waitFor()
-      const way = opened(page).getByRole("link", { name: "View servers" })
-      await way.waitFor()
-      await opened(page).getByRole("option").filter({ hasText: "Paris" }).click()
-      await until(() => requests("POST", "api/built-ins/all/preferred/l-par").some((r) => r.status === 200), "the press")
-      await until(async () => /Paris/.test(await says.innerText()), "landed")
-      await until(async () => (await line.getAttribute("data-manual")) === "true", "the manual pick held")
-      assert.equal(daemon.slot("tv").rules[0].appliedServer, "l-par", "its rules move with it")
-      await line.click()
-      await opened(page).getByRole("link", { name: "View servers" }).click()
-      await until(() => new URL(page.url()).pathname === `${BASE}servers`, "View servers")
-      const carries = rowOf(page, "Paris").locator('[aria-label^="In use: "]').filter({ hasText: "EU" })
-      await until(async () => (await carries.getAttribute("aria-label").catch(() => "")) === "In use: EU, All servers; Apple TV, All servers; Apple TV (US streaming), All servers", "every route Paris carries in its card")
-      assert.equal(await shownWords(carries), "EU, Apple TV + 1", "two slots, and the rule counted")
+      await page.waitForTimeout(200)
+      assert.equal(await page.locator("[cmdk-list]").count(), 0, "a press on it opens no server menu")
+      assert.equal(requests("POST", "api/built-ins/all/preferred/l-par").length, 0)
     } finally {
       await close()
     }

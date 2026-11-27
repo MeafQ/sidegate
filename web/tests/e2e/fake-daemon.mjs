@@ -24,7 +24,7 @@ export const server = (id, label, cc, ping, rest = {}) => ({
 
 /** Aurora over the default catalogue of three: by score Frankfurt, Amsterdam, Paris. */
 export const source = (revision) => ({
-  id: "aurora", revision, name: "Aurora", nameSet: true, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"], preferred: null, moves7d: 0,
+  id: "aurora", revision, name: "Aurora", nameSet: true, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"], moves7d: 0,
   origin: {
     kind: "remote", host: "", userAgent: "Happ/3.0.0", refreshEverySeconds: 21600, paused: false,
     provider: {
@@ -209,17 +209,6 @@ function decodeSlotEdit(value, raw = "") {
     if (d !== "always" && !timed) return { refusal: UNFORMED }
   }
   return { edit: value }
-}
-const PIN_REFUSED = { status: 422, kind: "validation", reason: "malformed", message: "A pin holds for 1, 4 or 24 hours." }
-/** As Go's PreferInputDTO: exactly {"seconds": n}, n a whole number and no null, then n one of Go's Holds, as the seconds or the
- * refusal. "always" is no pin. */
-function decodePreferInput(raw) {
-  let value
-  try { value = JSON.parse(raw) } catch { return { refusal: UNFORMED } }
-  if (value === null || typeof value !== "object" || Array.isArray(value) || JSON.stringify(Object.keys(value)) !== '["seconds"]') return { refusal: UNFORMED }
-  const rawInt = !/"seconds"\s*:\s*[^,}\s]*[.eE]/.test(raw)
-  if (!Number.isSafeInteger(value.seconds) || !rawInt) return { refusal: UNFORMED }
-  return HOLDS.includes(value.seconds) ? { seconds: value.seconds } : { refusal: PIN_REFUSED }
 }
 const SPLIT_ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
 const PICK = { kind: "string", tags: ["string"], bucket: "string" }
@@ -410,12 +399,6 @@ export const slotView = (id, version, input, splitRoutes = undefined) => {
   }
 }
 
-/** A slot's routes: its default (resolved to leaf exit when on a split route), and each rule with the runtime it runs in. */
-const routesOf = (slot, splitRoutes = undefined) => {
-  const defExit = slot.exit.kind === "split" ? splitRoutes?.get(slot.exit.split)?.default ?? slot.exit : slot.exit
-  return [{ ...slot, exit: defExit, rule: null }, ...slot.rules.map((r) => ({ ...r, rule: r.id, runtime: slot.runtime }))]
-}
-
 /** A slot after a change: what UniFi holds for it stays, as it does on the gateway. */
 const revised = (existing, id, version, input, splitRoutes = undefined) => {
   const next = slotView(id, version, input, splitRoutes)
@@ -452,7 +435,7 @@ export const groupView = (id, revision, input, usedBy = [], catalogue = auroraSe
   const members = { ...input.members, box: input.members.box ?? null }
   const resolved = resolvedBy(members, ticked, catalogue, reads)
   const order = ranked(resolved, catalogue)
-  return { id, revision, name: input.name, members, ticked, resolved, usedBy: usedBy.map(asUsage), moves7d: 0, firstChoice: order[0] ?? null, order, preferred: null }
+  return { id, revision, name: input.name, members, ticked, resolved, usedBy: usedBy.map(asUsage), moves7d: 0, firstChoice: order[0] ?? null, order }
 }
 
 const auroraGroup = (usedBy) => groupView(AURORA_GROUP, 1, { name: "All Aurora", members: { sources: { not: false, values: ["aurora"] }, countries: NOT_SET, protocols: NOT_SET, include: "", exclude: "", box: null } }, usedBy)
@@ -654,8 +637,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** Rule sources, each with its URL beside what its view shows, and rule lists as their views, a pasted one's text beside. */
       ruleSources: new Map(),
       ruleLists: new Map(),
-      /** All servers' own: the server picked by hand, and its forced moves. */
-      builtIn: { preferred: null, moves7d: 0 },
+      /** All servers' own: its forced moves. */
+      builtIn: { moves7d: 0 },
       /** Whether the slots' rules are more than the core takes, so a slot's write with rules is refused. */
       listFetchAnswer: null,
       listFetchCounts: { domainCount: 1, ipCount: 1, skipped: 0 },
@@ -698,11 +681,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       readHolds: {},
       /** Whether an Exit write's move waits for `readback` before the runtime shows it. */
       holdReadback: false,
-      /** What a press's Test answers: `succeeded`, `failed` or `unknown`. Only a pass moves anything. */
-      preferVerdict: "succeeded",
-      /** Whether a passing press's move waits for `readback` before the runtime shows it. As Go's, the answer's revision has it
-       * staged either way: its slots name the server. */
-      holdPreferLanding: false,
       /** How many more GETs of a path answer 502, as the gateway's nginx does while the daemon won't answer it. */
       readFails: {},
       /** Whether reads of the analytics fail, as a daemon whose metrics store won't answer. */
@@ -781,8 +759,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const list = ref.rule && sr?.rules.find((r) => r.id === ref.rule)?.list
     return list ? `${sr.name} (${s.ruleLists.get(list)?.name ?? ""})` : sr?.name ?? ref.split
   }).join(", ")
-  /* As Go's: a preference is named only while a box of its owner draws that server applied: a serving slot whose move isn't
-   * pending, on the server it reports. */
   /** As Go's DeleteSource, for the route and for another writer: refused while a slot uses what it removes, and else the
    * groups it leaves go and its servers' ticks with it. The refusal, or null once it is done. */
   const removeSource = (id) => {
@@ -812,13 +788,9 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       s.groups.set(id, { ...g, resolved, order, firstChoice })
     }
   }
-  /* The server a box draws, as slots.ts's drawnServer reads it: the runtime's, or after a pass that vouched for none, the slot's. */
-  const drawn = (slot) => slot.appliedServer ?? (slot.runtime.phase === "unknown" && !slot.pending ? slot.server : null)
-  const shownPreferred = (follows, preferred) =>
-    preferred && [...s.slots.values()].flatMap((slot) => routesOf(slot, s.splitRoutes)).some((slot) => follows(slot.exit) && slot.status === "serving" && !slot.pending && drawn(slot) === slot.server && drawn(slot) === preferred.server) ? preferred : null
   const sourceView = (sub) => {
     const { goes, using } = deletionOf(sub.id)
-    return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id), preferred: shownPreferred((e) => e.kind === "source" && e.source === sub.id, sub.preferred ?? null) }
+    return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id) }
   }
   const splitOut = (sr) => ({ ...sr, usedBy: splitUsedBy(sr.id) })
   /** Whether a slot on `exit` goes through servers. */
@@ -867,10 +839,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   const builtInOut = () => {
     const resolved = allServers()
     const order = ranked(resolved, s.catalogue)
-    return { id: "all", name: "All servers", resolved, firstChoice: order[0] ?? null, order, preferred: shownPreferred((e) => e.kind === "all", s.builtIn.preferred), moves7d: s.builtIn.moves7d }
+    return { id: "all", name: "All servers", resolved, firstChoice: order[0] ?? null, order, moves7d: s.builtIn.moves7d }
   }
   /* A group a test writes may name the slots alone that use it. */
-  const groupOut = (g) => ({ ...g, usedBy: g.usedBy.map(asUsage), preferred: shownPreferred((e) => e.kind === "group" && e.group === g.id, g.preferred ?? null) })
+  const groupOut = (g) => ({ ...g, usedBy: g.usedBy.map(asUsage) })
 
   const emit = (kind, ids = {}) => {
     s.revision++
@@ -1416,67 +1388,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const value = id === "l-ams" ? 111 : 222
       return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
     }
-    /* As Go's: a press's body is {"seconds": n}, n one of Go's Holds, refused before any test. A press tests the server first,
-     * and only a pass reaches the owner, which moves its slots there by hand and pins the server for n seconds from now: a press
-     * on the pinned server starts its hold again, shorter or longer, and one on the server the slots are on moves nothing. Clear
-     * drops only the preference it names. */
-    const preferRoute = rel.match(/^api\/(groups|sources|built-ins)\/([^/]+)\/preferred\/([^/]+)$/)
-    if (preferRoute && (req.method === "POST" || req.method === "DELETE")) {
-      const [kind, id, server] = [preferRoute[1], decodeURIComponent(preferRoute[2]), decodeURIComponent(preferRoute[3])]
-      if (kind === "built-ins" && id !== "all") return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
-      const store = kind === "groups" ? s.groups : kind === "sources" ? s.sources
-        : { get: () => ({ ...s.builtIn, order: ranked(allServers(), s.catalogue) }), set: (_, { preferred, moves7d }) => { s.builtIn = { preferred, moves7d } } }
-      const follows = ({ exit }) => (kind === "groups" ? exit.kind === "group" && exit.group === id : kind === "sources" ? exit.kind === "source" && exit.source === id : exit.kind === "all")
-      const changed = kind === "groups" ? "group" : kind === "sources" ? "source" : "builtIn"
-      const gone = () => fail({ status: 404, kind: "validation", reason: kind === "groups" ? "groupGone" : "sourceGone", message: "That owner is gone." })
-      if (req.method === "DELETE") {
-        const endsAt = Date.parse(url.searchParams.get("endsAt") ?? "")
-        if (Number.isNaN(endsAt)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "endsAt must be the preference's end, as the view gives it." })
-        const owner = store.get(id)
-        if (!owner) return gone()
-        if (owner.preferred?.server === server && Date.parse(owner.preferred.endsAt) === endsAt) store.set(id, { ...owner, preferred: null })
-        emit(changed, kind === "sources" ? { source: id } : {})
-        return json(200, {})
-      }
-      const { seconds, refusal: unpinned } = decodePreferInput(body ?? "")
-      if (unpinned) return fail(unpinned)
-      const known = s.catalogue.find((l) => l.id === server)
-      if (!known) return fail({ status: 404, kind: "validation", reason: "notTestable", message: "The core can't run that server, or it left its source." })
-      const owner = store.get(id)
-      if (!owner) return gone()
-      const slots = [...s.slots.values()].filter((slot) => routesOf(slot, s.splitRoutes).some(follows))
-      if (slots.length === 0) return fail({ status: 422, kind: "validation", reason: "ownerIdle", message: "No slot uses it." })
-      const members = kind === "groups" ? owner.resolved : kind === "built-ins" ? allServers() : s.catalogue.filter((l) => l.source === id && l.presence === "present").map((l) => l.id)
-      if (!members.includes(server)) {
-        return known.presence === "present"
-          ? fail({ status: 422, kind: "validation", reason: "notMember", message: "That server isn't one it uses." })
-          : fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is gone." })
-      }
-      const value = server === "l-ams" ? 111 : 222
-      if (s.preferVerdict !== "succeeded") return json(200, { lineage: server, verdict: s.preferVerdict, pingMs: null, newConnectionMs: null, at: now() })
-      /* As Go's book hears the press's pass: one pass leaves a failing record recovering, which the view gives as succeeded. */
-      s.catalogue = s.catalogue.map((l) => (l.id === server ? { ...l, health: { ...l.health, verdict: "succeeded", current: true, checkedAt: now() } } : l))
-      /* The pass lands in the press's one commit, so the view's revision moves once for both. */
-      announce("catalogue")
-      /* A move the runtime has landed, or one still landing, whose slots name the server and wait for their readback. */
-      const move = (landed) => {
-        const current = store.get(id)
-        store.set(id, { ...current, preferred: { server, endsAt: new Date(Date.now() + seconds * 1000).toISOString() } })
-        /* A route already serving on the server stays as it is: no move, and no connection closed. */
-        const there = (route) => route.status === "serving" && !route.pending && route.server === server && route.appliedServer === server
-        for (const slot of slots) {
-          const now = s.slots.get(slot.id)
-          const applied = { kind: "up", server }
-          const moved = landed ? { status: "serving", downReason: null, server, appliedServer: server } : { server, pending: true }
-          const rules = now.rules.map((r) => (follows(r) && !there(r) ? { ...r, ...moved, ...(landed && { applied }) } : r))
-          const defFollows = follows({ exit: leafExitOf(now.exit) }) && !there(now)
-          s.slots.set(slot.id, defFollows ? { ...now, ...moved, rules, ...(landed && { runtime: { ...now.runtime, applied } }) } : { ...now, rules })
-        }
-        emit("slot")
-      }
-      move(!s.holdPreferLanding)
-      return json(200, { lineage: server, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
-    }
     /* As Go's rule sources: a URL read before the write that needs it, refused by why it failed, and lists picked of what it holds. */
     const listFetchRefused = (code, missing = []) => {
       if (missing.length > 0 || code === "missing_tag") return fail({ status: 422, kind: "validation", reason: "missingTag", detail: missing.join(", ") || undefined, message: "Some picked tags aren't in the bundle." })
@@ -1968,7 +1879,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         s.sources.set(sub.id, ordered(sub, s.catalogue))
         s.secrets.set(sub.id, { url: "https://acme.example/sub" })
       },
-      /** Another writer changes a group or a source, as a preference that ends or a slot that leaves it changes them. */
+      /** Another writer changes a group or a source, as a slot that leaves it changes them. */
       changeOwner(kind, id, patch) {
         const store = kind === "group" ? s.groups : s.sources
         store.set(id, { ...store.get(id), ...patch })
