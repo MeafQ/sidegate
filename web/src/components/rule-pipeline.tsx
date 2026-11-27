@@ -1,0 +1,222 @@
+import { useLayoutEffect, useRef, useState } from "react"
+import type { Blocker } from "react-router"
+import { InfoIcon, RotateCcwIcon } from "lucide-react"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { FieldError } from "@/components/ui/field"
+import { AddRuleList } from "@/components/add-rule-list-dialog"
+import { Rows, type Line } from "@/components/card"
+import { EditRuleList } from "@/components/edit-rule-list-dialog"
+import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus } from "@/components/pipeline-card"
+import { NoAnswer } from "@/components/source-details"
+import { say } from "@/components/toast"
+import { newId } from "@/lib/api"
+import { counted } from "@/lib/format"
+import { insertedRules, type InsertedRule } from "@/lib/rule-profile"
+import type { RuleListId, RuleListView, View } from "@/lib/schema"
+import { splitRouteRefusalWords } from "@/lib/troubles"
+import type { ControlKey, Refusal } from "@/lib/write"
+import { cn } from "@/lib/utils"
+
+/** Concise matching summary shown when the header info icon is toggled. */
+const MATCHING: readonly Line[] = [
+  { name: "Order", words: "First match wins; the rest goes to Everything else." },
+  { name: "Domains & UDP", words: "Domains match on TCP; UDP 443 is blocked so browsers fall back. UDP matches IPv4 rules only." },
+  { name: "Offline exits", words: "An offline exit blocks its traffic. All offline closes the VPN Client." },
+  { name: "Reconnects", words: "Saving rules or exits reconnects slots using this route. Renames and list refreshes don't." },
+]
+
+/** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place
+ * and keeps its key, with the import's own Exit: a proxied list's is the owner's to pick, never the Exit the rule had. Otherwise they
+ * go in after it, and it stays as it is. Null when they no longer fit the cap: the draft then keeps every rule it has. */
+function withInserted(rules: readonly DraftRule[], to: string | null, made: readonly InsertedRule[], replace: boolean): DraftRule[] | null {
+  const at = to === null ? -1 : rules.findIndex((r) => r.localKey === to)
+  const takes = replace && at >= 0
+  if (rules.length - (takes ? 1 : 0) + made.length > MOST_RULES) return null
+  const fresh = made.map((r, i): DraftRule => {
+    const rule = { list: r.list, exit: r.exit, serverOnly: r.proxied || undefined }
+    return i === 0 && takes ? { ...rules[at], ...rule } : { localKey: newId(), id: null, ...rule }
+  })
+  return takes ? rules.toSpliced(at, 1, ...fresh) : at >= 0 ? rules.toSpliced(at + 1, 0, ...fresh) : [...rules, ...fresh]
+}
+
+/** Says an import's lists, made now or before, were not inserted, as the split route is full. */
+const NO_ROOM = "split-route:no-room" as ControlKey
+const sayNoRoom = (made: readonly InsertedRule[], added: boolean) => say({
+  id: NO_ROOM, mark: "danger", what: added ? `${counted(made.length, "list")} added to Rule lists` : `${counted(made.length, "list")} not inserted`,
+  why: `This split route is at its ${MOST_RULES}-rule limit, so they weren't inserted.`, muted: null, button: null, stays: true,
+}, () => {})
+
+/** How many rules a New rule list may insert: what the cap leaves, and the place of the rule it fills. */
+const roomFor = (rules: readonly DraftRule[], to: string | null) => MOST_RULES - rules.length + (to === null ? 0 : 1)
+
+/** Where focus goes once an import's rules stand: the first whose Exit is still to pick, or else the first. */
+const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]): Focus | null => {
+  const fresh = rules.filter((r) => !before.includes(r))
+  const to = fresh.find((r) => r.exit === null) ?? fresh[0]
+  return to ? { key: to.localKey, part: "exit" } : null
+}
+
+/** Add rule, or Create rule list while no list has entries and no rule stands yet. At the cap it says so. */
+const addRow = (canRule: boolean, out: boolean, count: number, rule: () => void, newList: () => void): AddRow =>
+  !canRule ? { words: "Create rule list", disabled: out, onPress: newList }
+    : count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule }
+    : { words: "Add rule", disabled: out, onPress: rule }
+
+/** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. */
+function usePipelineFocus(container: HTMLElement | null) {
+  const focus = useRef<Focus | null>(null)
+  useLayoutEffect(() => {
+    const to = focus.current
+    if (to === null || !container) return
+    const card = to === "add" ? null : container.querySelector<HTMLElement>(`[data-rule="${CSS.escape(to.key)}"]`)
+    const at = to === "add" ? container.querySelector<HTMLElement>("[data-add-rule]")
+      : card?.querySelector<HTMLElement>(to.part === "list" || to.part === "exit" ? `[data-field=${to.part}] button` : `[data-part=${to.part}]`)
+    if (!at) return
+    focus.current = null
+    card?.scrollIntoView({ block: "nearest" })
+    at.focus({ preventScroll: card !== null })
+  })
+  return (to: Focus) => { focus.current = to }
+}
+
+/** Whether some rule list has entries to match, so a rule can be added rather than a list made first. */
+export const anyLists = (view: View) => view.ruleLists.some((l) => l.domainCount + l.ipCount > 0)
+
+/** A split route's rules as both its editor and its create page change them: add, move, remove, a list picked or made, an import's
+ * lists inserted, and the rule list dialogs opened over the card. `onRules` hears the rules each press leaves. `container` is the ref
+ * of the element the card is in, which focus after a press is found in. */
+export function useRulePipeline({ rules, view, locked, onRules }: { rules: readonly DraftRule[]; view: View; locked: boolean; onRules: (next: readonly DraftRule[]) => void }) {
+  const [adding, setAdding] = useState<{ opening: string; to: string | null; text: string } | null>(null)
+  const [editing, setEditing] = useState<RuleListId | null>(null)
+  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
+  const focus = usePipelineFocus(containerEl)
+
+  const changeRule = (key: string, patch: Partial<DraftRule>) => onRules(rules.map((r) => (r.localKey === key ? patched(r, patch) : r)))
+  const addRule = (listId: RuleListId | null) => {
+    const rule: DraftRule = { localKey: newId(), id: null, list: listId, exit: null }
+    focus({ key: rule.localKey, part: listId === null ? "list" : "exit" })
+    onRules([...rules, rule])
+  }
+  const moveRule = (i: number, by: -1 | 1) => {
+    const to = i + by
+    const moved = rules.toSpliced(i, 1).toSpliced(to, 0, rules[i])
+    const end = by === -1 ? to === 0 : to === rules.length - 1
+    focus({ key: rules[i].localKey, part: (by === -1) === end ? "down" : "up" })
+    onRules(moved)
+  }
+  const removeRule = (i: number) => {
+    const neighbour = rules[i + 1] ?? rules[i - 1]
+    focus(neighbour ? { key: neighbour.localKey, part: "remove" } : "add")
+    onRules(rules.toSpliced(i, 1))
+  }
+  const madeList = (id: RuleListId) => {
+    if (!adding) return
+    if (adding.to === null) addRule(id)
+    else {
+      focus({ key: adding.to, part: "exit" })
+      changeRule(adding.to, { list: id })
+    }
+  }
+  const insertAt = (at: string | null, made: readonly InsertedRule[], replace: boolean, added: boolean) => {
+    const next = withInserted(rules, at, made, replace)
+    if (next === null) return sayNoRoom(made, added)
+    const to = insertedFocus(next, rules)
+    if (to) focus(to)
+    onRules(next)
+  }
+  const insertRules = (made: readonly InsertedRule[]) => { if (adding) insertAt(adding.to, made, true, true) }
+  /* Add all fills an empty rule, and goes in after one with a list, which it keeps. */
+  const insertAll = (key: string, made: readonly RuleListView[]) => insertAt(key, insertedRules(made), rules.find((r) => r.localKey === key)?.list === null, false)
+
+  const used = new Set(rules.flatMap((r) => r.list ?? []))
+  const incompleteAt = rules.findIndex((r) => !complete(r))
+  /* Complete rule N takes the reader to that rule's first control still to pick. */
+  const toIncomplete = () => {
+    const rule = rules[incompleteAt]
+    if (!rule || !containerEl) return
+    const part = rule.list === null ? "list" : "exit"
+    const target = containerEl.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.localKey)}"] [data-field=${part}] button`)
+    target?.scrollIntoView({ behavior: "smooth", block: "center" })
+    target?.focus({ preventScroll: true })
+  }
+  const editingList = editing === null ? undefined : view.ruleLists.find((l) => l.id === editing)
+  return {
+    container: setContainerEl,
+    incompleteAt,
+    toIncomplete,
+    card: {
+      rules, used, locked,
+      add: addRow(anyLists(view) || rules.length > 0, locked, rules.length, () => addRule(null), () => setAdding({ opening: newId(), to: null, text: "" })),
+      onChangeRule: changeRule, onMoveRule: moveRule, onRemoveRule: removeRule,
+      onNewList: (key: string, text: string) => setAdding({ opening: newId(), to: key, text }), onEditList: setEditing, onInsertAll: insertAll,
+    },
+    dialogs: (
+      <>
+        {adding && <AddRuleList key={adding.opening} opening={adding.opening} initialText={adding.text} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules, adding.to)}
+          used={used} current={rules.find((r) => r.localKey === adding.to)?.list ?? null} onClose={() => setAdding(null)} />}
+        {editingList && <EditRuleList key={editingList.id} list={editingList} view={view} focusEntries onClose={() => setEditing(null)} />}
+      </>
+    ),
+  }
+}
+
+/** The heading's info button, which shows and hides how matching works. */
+export function MatchingToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <Button type="button" variant="ghost" size="icon-sm" aria-label="How matching works" title="How matching works" aria-expanded={open}
+      className={cn("text-muted-foreground hover:text-foreground", open && "bg-muted text-foreground")} onClick={onToggle}>
+      <InfoIcon className="size-3.5" />
+    </Button>
+  )
+}
+
+/** How matching works, under the heading while its toggle is on. */
+export const MatchingHelp = () => (
+  <div data-slot="matching-help" className="bg-muted/35 rounded-lg border px-3 py-2.5 text-xs/relaxed">
+    <Rows lines={MATCHING} className="gap-x-4 gap-y-1.5" />
+  </div>
+)
+
+/** Under the card: why the daemon refused the write, and Retry while it never answered. */
+export function WriteTrouble({ refusal, unheard, onRetry }: { refusal: Refusal | null; unheard: boolean; onRetry: () => void }) {
+  return (
+    <>
+      {refusal !== null && <FieldError>{splitRouteRefusalWords(refusal)}</FieldError>}
+      {unheard && (
+        <div className="flex items-center gap-2">
+          <NoAnswer />
+          <Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** "Complete rule N to save", which takes the reader to that rule. */
+export const CompleteRule = ({ at, verb, onPress }: { at: number; verb: string; onPress: () => void }) => (
+  <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={onPress}>
+    Complete rule {at + 1} to {verb}
+  </button>
+)
+
+/** Asks before a blocked leave drops the draft. Discard drops it and goes on; `keep` closes the ask and stays. */
+export function LeaveDialog({ open, blocker, title, keep, onDiscard }: { open: boolean; blocker: Blocker; title: string; keep: string; onDiscard: () => void }) {
+  const leave = () => {
+    onDiscard()
+    if (blocker.state === "blocked") blocker.proceed()
+  }
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }}>
+      <AlertDialogContent>
+        <AlertDialogHeader className="place-items-start text-left">
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{keep}</AlertDialogCancel>
+          <Button variant="destructive" onClick={leave}>Discard</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
