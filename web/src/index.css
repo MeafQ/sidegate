@@ -50,7 +50,9 @@
    popovers, so page, card and popover stand apart as dark's do. Dark's primary is violet-600, whose white text passes AA at rest
    and at /80, and which stands 3:1 off the page as a border. The rings stay deeper (light) and paler (dark) than stock, so even at
    /50 a ring stands 3:1 off what it rings. Light's muted text is darker than stock, so it reads 4.5:1 on the sidebar's hover and
-   active fills too. */
+   active fills too. Light's accent, the ghost hover, is darker than stock, so it stands off a white card as dark's does, its muted
+   words still 5:1 on it. Dark's popover is a step above its card, so a card opened over a tile stands off it, its muted words
+   still 5:1. */
 :root {
     --background: oklch(0.975 0 0);
     --foreground: oklch(0.145 0 0);
@@ -64,7 +66,7 @@
     --secondary-foreground: oklch(0.21 0.006 285.885);
     --muted: oklch(0.97 0 0);
     --muted-foreground: oklch(0.49 0 0);
-    --accent: oklch(0.97 0 0);
+    --accent: oklch(0.935 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.535 0.235 27.325);
     /* status marks and the one accent (additions to stock shadcn) */
@@ -90,7 +92,7 @@
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
+    --popover: oklch(0.245 0 0);
     --popover-foreground: oklch(0.985 0 0);
     --primary: oklch(0.541 0.281 293.009);
     --primary-foreground: oklch(0.969 0.016 293.756);
@@ -159,6 +161,13 @@
 [class*="overflow-y-auto"]:not([data-slot$="-content"]) {
   scrollbar-gutter: stable;
 }
+/* Dark's popover is a step above its card, so inside one the muted and accent fills step up with it: an option under the keys or
+   the pointer stands off the popover as it would off a card, its muted words still 5:1. A component's own fill over them (a menu
+   that draws no highlight until it moves) still wins. */
+.dark :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) {
+  --muted: oklch(0.309 0 0);
+  --accent: oklch(0.309 0 0);
+}
 /* A select's option keeps room at its right for its check: the component draws the check over the
    row's own padding, so a long label, or a hint at the right, ran under it. Unlayered like the rules above. */
 [data-slot="select-item"] {
@@ -208,7 +217,8 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   box-shadow: inset 0 1px 2px oklch(0 0 0 / 25%);
 }
 .dark :is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):active {
-  background-color: color-mix(in oklch, var(--primary) 75%, black);
+  background-color: color-mix(in oklch, var(--primary) 62%, black);
+  box-shadow: inset 0 1px 3px oklch(0 0 0 / 45%);
 }
 :is(button, a):is([data-variant="outline"], [data-variant="ghost"]):not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active,
 [data-slot="toggle-group-item"]:not([data-state="on"], :disabled):active {
@@ -226,6 +236,10 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   background-color: var(--accent);
   border-color: color-mix(in oklch, var(--foreground) 30%, transparent);
 }
+/* Light's ghost hover is the accent, which stands off a white card; the stock muted is barely off it. */
+:root:not(.dark) :is(button, a)[data-variant="ghost"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
+  background-color: var(--accent);
+}
 /* A filled primary under the pointer goes darker in both themes, never paler, and darker again while pressed (above). */
 :is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
   background-color: color-mix(in oklch, var(--primary) 86%, black);
@@ -236,7 +250,8 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   background-color: color-mix(in oklab, var(--primary) 20%, transparent);
 }
 .dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
-  background-color: color-mix(in oklab, var(--primary) 35%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 46%, transparent);
+  border-color: color-mix(in oklab, var(--primary) 75%, transparent);
 }
 @media (min-width: 640px) {
   [data-slot="toggle-group"][data-spacing="0"]:not([data-orientation="vertical"]) > [data-slot="toggle-group-item"][data-state="on"]:not(:first-child) {
@@ -252,7 +267,7 @@ button:is([data-variant="default"], [data-variant="destructive"], [data-variant=
   box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 15%);
 }
 .dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):active {
-  background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 56%, transparent);
   box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 35%);
 }
 /* A dialog's × is an icon button as every other is, Dismiss on a toast too: 28px square with the 8px corners, 40px on a phone. A

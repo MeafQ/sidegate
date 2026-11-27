@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
+import { Children, createContext, Fragment, isValidElement, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -10,13 +10,28 @@ import { cn } from "@/lib/utils"
  * primary on the screen: 5.5:1 in light, 8:1 in dark. Under the pointer and pressed the tint deepens (index.css). */
 export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary/45 data-[state=on]:bg-primary/[0.12] data-[state=on]:font-semibold data-[state=on]:text-primary dark:data-[state=on]:border-primary/55 dark:data-[state=on]:bg-primary/25 dark:data-[state=on]:text-violet-200"
 
+/** A choice's words apart from its marks, the drawings such as a saved or default dot that stand beside them. */
+function apart(node: ReactNode) {
+  const words: string[] = []
+  const marks: ReactNode[] = []
+  const walk = (n: ReactNode) => Children.forEach(n, (c) => {
+    if (typeof c === "string" || typeof c === "number") words.push(String(c))
+    else if (isValidElement<{ children?: ReactNode }>(c) && c.type === Fragment) walk(c.props.children)
+    else if (c != null && typeof c !== "boolean") marks.push(<Fragment key={marks.length}>{c}</Fragment>)
+  })
+  walk(node)
+  return { words: words.join(""), marks }
+}
+
 /** A choice's words, as wide as they are in the chosen weight whether chosen or not, so a pick widens no choice and moves nothing
- * beside the group: an unseen semibold copy holds the width under them. */
+ * beside the group: an unseen semibold copy holds the width under them. The copy's words are drawn by CSS from an attribute, so
+ * neither the page's text nor a reader takes them for a second copy of the choice's name. */
 function Steady({ children }: { children: ReactNode }) {
   const LAYER = "col-start-1 row-start-1 flex items-center justify-center gap-1"
+  const { words, marks } = apart(children)
   return (
     <span className="grid">
-      <span aria-hidden className={cn(LAYER, "invisible font-semibold")}>{children}</span>
+      <span aria-hidden data-steady={words} className={cn(LAYER, "invisible font-semibold before:content-[attr(data-steady)]")}>{marks}</span>
       <span className={LAYER}>{children}</span>
     </span>
   )

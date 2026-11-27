@@ -29,14 +29,14 @@ export function EventsPage() {
       {!none && (
         <Toolbar>
           <Select value={slot} onValueChange={setSlot}>
-            <SelectTrigger ref={slotFilter} size="sm" aria-label="Slot" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger ref={slotFilter} aria-label="Slot" className="min-w-28"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Slot: all</SelectItem>
               {slots.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={reason} onValueChange={setReason}>
-            <SelectTrigger size="sm" aria-label="Reason" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label="Reason" className="min-w-28"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Reason: all</SelectItem>
               {(Object.entries(REASON_WORDS) as [SwitchReason, string][]).map(([k, words]) => <SelectItem key={k} value={k}><ReasonMark reason={k} />{words}</SelectItem>)}

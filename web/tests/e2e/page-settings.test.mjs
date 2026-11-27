@@ -302,6 +302,28 @@ describe("Settings", () => {
     }
   })
 
+  test("17. each Retention choice says its word once, to a reader and in the page's text, and a pick moves no choice", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await settingsRead(page)
+      const radios = page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio")
+      const said = async () => radios.evaluateAll((els) => els.map((el) => [el.textContent, el.innerText.trim()]))
+      const names = async () => (await page.getByRole("radiogroup", { name: "Retention" }).ariaSnapshot()).match(/radio "[^"]*"/g)
+      const WORDS = ["7d", "30d", "90d", "1y"]
+      assert.deepEqual(await said(), WORDS.map((w) => [w, w]), "each word once in the page's text")
+      assert.deepEqual(await names(), WORDS.map((w) => `radio "${w}"`), "each word once to a reader")
+      const boxes = () => radios.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.width] }))
+      const before = await boxes()
+      for (const word of WORDS) {
+        await retention(page, word).click()
+        await until(async () => (await picked(page)) === word, `${word} is picked`)
+        assert.deepEqual(await boxes(), before, `picking ${word} moves no choice`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Retention's label says what its dot means, as Refresh's says Default, once what is stored is read", async () => {
     const { page, close } = await open("settings")
     try {

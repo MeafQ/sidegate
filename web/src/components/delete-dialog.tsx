@@ -310,21 +310,20 @@ function giveFocusBack(opener: HTMLElement | null) {
 const FIRST_FIX = ":is([role=combobox], button):not(:disabled)"
 
 /** Where the keys go once a row they were in is gone, its fix saved: to the next row's control, so the reader fixes on down the
- * list, or with none left to Delete, or to Close while Delete still can't act. The keys go only from nothing, so a row that goes
- * while the reader is elsewhere moves nothing. */
+ * list, or with none left to Close, so a key's press never deletes by itself: Delete is one Tab on. The keys go only from nothing,
+ * so a row that goes while the reader is elsewhere moves nothing. */
 function useNextFix(keys: readonly string[]) {
   const rows = useRef<HTMLUListElement>(null)
-  const remove = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const was = useRef(keys)
   useLayoutEffect(() => {
     const gone = was.current.some((key) => !keys.includes(key))
     was.current = keys
     if (!gone || (document.activeElement !== document.body && document.activeElement !== null)) return
-    const next = rows.current?.querySelector<HTMLElement>(`li ${FIRST_FIX}`) ?? (remove.current?.disabled ? close.current : remove.current)
+    const next = rows.current?.querySelector<HTMLElement>(`li ${FIRST_FIX}`) ?? close.current
     next?.focus()
   })
-  return [rows, close, remove] as const
+  return [rows, close] as const
 }
 
 /** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
@@ -372,7 +371,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const movedByKey = new Map(moved.map((m) => [m.key, m]))
   if (!saved && moved.length > 0) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
-  const [rowsRef, closeRef, deleteRef] = useNextFix(blockers.map(keyOf))
+  const [rowsRef, closeRef] = useNextFix(blockers.map(keyOf))
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
@@ -423,7 +422,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         )}
         <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
-          <Button ref={deleteRef} variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
+          <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
             {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
           </Button>
         </AlertDialogFooter>

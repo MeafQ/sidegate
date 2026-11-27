@@ -716,7 +716,14 @@ describe("Events", () => {
         const when = row.getByRole("button", { name: /^2h ago, / })
         await when.waitFor()
         const at = `${engine} ${width} px`
-        assert.deepEqual(await when.locator("[data-slot=when-words]").evaluate((el) => { const s = getComputedStyle(el); return [s.borderBottomStyle, s.borderBottomWidth] }), ["dotted", "1px"], `${at}: crisply dotted under at rest`)
+        const cue = await when.evaluate((el) => {
+          const s = getComputedStyle(el)
+          const muted = document.body.appendChild(Object.assign(document.createElement("i"), { style: "color: var(--muted-foreground)" }))
+          const ink = getComputedStyle(muted).color
+          muted.remove()
+          return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationColor === ink]
+        })
+        assert.deepEqual(cue, ["underline", "dotted", true], `${at}: dotted under at rest, at the muted words' full strength`)
         if (touch) assert.equal((await when.boundingBox()).height, 40, `${at}: 40 px to a finger`)
         const shows = async (how) => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
@@ -750,6 +757,22 @@ describe("Events at a glance", () => {
     id, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason, requestedAt: at, appliedAt: at, evidence,
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
+
+  test("17. Events' Slot and Reason filters are a standard control's height: 28 px on a wide screen, 40 px on a phone", async () => {
+    daemon.set({ switches: [event("s1", "exitChanged", [])] })
+    for (const [width, height] of [[1280, 28], [360, 40]]) {
+      const { page, close } = await open("events", { width, touch: width < 640 })
+      try {
+        for (const name of ["Slot", "Reason"]) {
+          const filter = page.getByRole("combobox", { name, exact: true })
+          await filter.waitFor()
+          assert.equal((await filter.boundingBox()).height, height, `${width} px: ${name} is ${height} px tall`)
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
 
   test("17. on a 360 px phone a switch that opens is its words' press, 40 px and more to a finger, apart at rest from one that doesn't, and its arrow never stands alone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
@@ -1051,7 +1074,7 @@ describe("Delete's dialog and the focus", () => {
     }
   })
 
-  test("17. a fixed row hands the keys to the next row's Choose new exit, and the last one to Delete", async () => {
+  test("17. a fixed row hands the keys to the next row's Choose new exit, and the last one to Close, with Delete one Tab on", async () => {
     const second = { ...daemon.slot("eu"), id: "eu2", name: "EU 2", createdAt: new Date(Date.now() + 60_000).toISOString() }
     second.unifi = { ...second.unifi, name: "EU 2", interface: "pxa2" }
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["eu2", second]]) })
@@ -1060,7 +1083,7 @@ describe("Delete's dialog and the focus", () => {
       await page.getByRole("button", { name: "Delete Aurora" }).click()
       const dialog = page.getByRole("alertdialog")
       const usedBy = dialog.getByRole("region", { name: "Used by" })
-      for (const [name, next] of [["EU", "Exit of EU 2"], ["EU 2", "Delete"]]) {
+      for (const [name, next] of [["EU", "Exit of EU 2"], ["EU 2", "Close"]]) {
         const exit = usedBy.getByRole("combobox", { name: `Exit of ${name}`, exact: true })
         await exit.click()
         await page.locator("[data-radix-popper-content-wrapper]").locator('[data-value="direct"]').click()
@@ -1068,6 +1091,9 @@ describe("Delete's dialog and the focus", () => {
         await until(async () => (await focused(page)) === `BUTTON ${next}`, `after ${name}, the keys on ${next}: ${await focused(page)}`)
       }
       assert.equal(await dialog.getByRole("button", { name: "Delete", exact: true }).isEnabled(), true)
+      await page.keyboard.press("Tab")
+      assert.equal(await focused(page), "BUTTON Delete", "one Tab on from Close is Delete")
+      assert.equal(await dialog.isVisible(), true, "the keys alone deleted nothing")
     } finally {
       await close()
     }
