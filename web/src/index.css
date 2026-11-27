@@ -22,7 +22,6 @@
     --color-destructive: var(--destructive);
     --color-success: var(--success);
     --color-warning: var(--warning);
-    --color-brand: var(--brand);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
@@ -46,45 +45,38 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* shadcn/ui v4 violet over the neutral base, at the stock radius. Light's page is a whisper off white under its white cards and
-   popovers, so page, card and popover stand apart as dark's do. Dark's primary is violet-600, whose white text passes AA at rest
-   and at /80, and which stands 3:1 off the page as a border. The rings stay deeper (light) and paler (dark) than stock, so even at
-   /50 a ring stands 3:1 off what it rings. Light's muted text is darker than stock, so it reads 4.5:1 on the sidebar's hover and
-   active fills too. Light's accent, the ghost hover, is darker than stock, so it stands off a white card as dark's does, its muted
-   words still 5:1 on it. Dark's popover is a step above its card, so a card opened over a tile stands off it, its muted words
-   still 5:1. */
+/* shadcn/ui v4 Neutral, at the stock radius, with success and warning added for status marks. Light's muted text is a step darker
+   than stock, so it reads 4.5:1 on the muted and sidebar-accent fills too. */
 :root {
-    --background: oklch(0.975 0 0);
+    --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.491 0.27 292.581);
-    --primary-foreground: oklch(0.969 0.016 293.756);
-    --secondary: oklch(0.967 0.001 286.375);
-    --secondary-foreground: oklch(0.21 0.006 285.885);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
     --muted-foreground: oklch(0.49 0 0);
-    --accent: oklch(0.935 0 0);
+    --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.535 0.235 27.325);
-    /* status marks and the one accent (additions to stock shadcn) */
     --success: oklch(0.55 0.15 150);
     --warning: oklch(0.49 0.13 70);
-    --brand: oklch(0.491 0.27 292.581);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.32 0.16 290);
+    --ring: oklch(0.708 0 0);
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.541 0.281 293.009);
-    --sidebar-primary-foreground: oklch(0.969 0.016 293.756);
-    --sidebar-accent: oklch(0.945 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.955 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.32 0.16 290);
+    --sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
@@ -92,11 +84,11 @@
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.245 0 0);
+    --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.541 0.281 293.009);
-    --primary-foreground: oklch(0.969 0.016 293.756);
-    --secondary: oklch(0.274 0.006 286.033);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
     --muted-foreground: oklch(0.708 0 0);
@@ -105,18 +97,17 @@
     --destructive: oklch(0.704 0.191 22.216);
     --success: oklch(0.75 0.15 150);
     --warning: oklch(0.8 0.14 75);
-    --brand: oklch(0.71 0.16 290);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.81 0.10 290);
+    --ring: oklch(0.556 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.606 0.25 292.717);
-    --sidebar-primary-foreground: oklch(0.969 0.016 293.756);
-    --sidebar-accent: oklch(0.285 0 0);
+    --sidebar-primary: oklch(0.922 0 0);
+    --sidebar-primary-foreground: oklch(0.205 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.81 0.10 290);
+    --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {
@@ -161,13 +152,6 @@
 [class*="overflow-y-auto"]:not([data-slot$="-content"]) {
   scrollbar-gutter: stable;
 }
-/* Dark's popover is a step above its card, so inside one the muted and accent fills step up with it: an option under the keys or
-   the pointer stands off the popover as it would off a card, its muted words still 5:1. A component's own fill over them (a menu
-   that draws no highlight until it moves) still wins. */
-.dark :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) {
-  --muted: oklch(0.309 0 0);
-  --accent: oklch(0.309 0 0);
-}
 /* A select's option keeps room at its right for its check: the component draws the check over the
    row's own padding, so a long label, or a hint at the right, ran under it. Unlayered like the rules above. */
 [data-slot="select-item"] {
@@ -182,152 +166,5 @@
   [class*="animate-in"], [class*="animate-out"] {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
-  }
-}
-/* One focus ring on every control, bordered or not: a solid 2px ring 2px off its edge, in the ring colour, which stands well off
-   the page in both themes. The stock faint rings (`ring-ring/50`, `ring-ring/30`) and a control's own ring-2 give way to it. A
-   field inside an input group rings the group, as the stock group does, so the ring is around the whole field, and an event row's
-   press rings its whole row, which draws the same ring. A menu's search is where its keys live while it is open, so it has none. */
-:is(button, a, input, select, textarea, [role="combobox"], [role="radio"], [role="checkbox"], [data-slot="toggle-group-item"]):not([data-slot="input-group-control"], [data-slot="row-press"], [cmdk-input]):focus-visible,
-[data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  --tw-ring-shadow: 0 0 #0000;
-  --tw-ring-offset-shadow: 0 0 #0000;
-}
-:is([data-slot="input-group-control"], [data-slot="row-press"]):focus-visible {
-  outline: none;
-}
-/* A filled button (primary, destructive, secondary) that can't act is plainly off, never its colour at half strength, which still
-   reads as a press: a softer muted surface inside a dashed edge, so it reads neither as a secondary button nor as muted words, with
-   the muted words at full strength, 5:1 on it. A press that is out (`aria-busy`) keeps
-   its ink, the Ink-Stays Rule's, since it is acting, not off. An outline or ghost button keeps the stock half strength, its own ink
-   with it, as a control waiting on another's write stands. Unlayered, so it overrides the stock `disabled:opacity-50`. */
-button:is([data-variant="default"], [data-variant="destructive"], [data-variant="secondary"])[data-size]:not([data-slot="toggle-group-item"], [data-slot="item"], [aria-busy="true"]):disabled {
-  opacity: 1;
-  color: var(--muted-foreground);
-  background-color: color-mix(in oklch, var(--muted) 55%, var(--background));
-  border: 1px dashed color-mix(in oklab, var(--border) 90%, var(--foreground) 15%);
-  box-shadow: none;
-}
-/* A press shows while it is held, in both themes: a filled button goes darker and sinks under a faint inner shadow, an outline,
-   secondary or ghost button takes a fill plainly stronger than its hover. A control that can't act shows none. */
-:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):active {
-  background-color: color-mix(in oklch, var(--primary) 72%, black);
-  box-shadow: inset 0 1px 2px oklch(0 0 0 / 25%);
-}
-.dark :is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):active {
-  background-color: color-mix(in oklch, var(--primary) 62%, black);
-  box-shadow: inset 0 1px 3px oklch(0 0 0 / 45%);
-}
-:is(button, a):is([data-variant="outline"], [data-variant="ghost"]):not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active,
-[data-slot="toggle-group-item"]:not([data-state="on"], :disabled):active {
-  background-color: color-mix(in oklch, var(--foreground) 12%, var(--background));
-}
-.dark :is(button, a):is([data-variant="outline"], [data-variant="ghost"]):not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):active,
-.dark [data-slot="toggle-group-item"]:not([data-state="on"], :disabled):active {
-  background-color: color-mix(in oklch, var(--foreground) 22%, var(--background));
-}
-:is(button, a)[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]):active {
-  background-color: color-mix(in oklch, var(--secondary), var(--foreground) 14%);
-}
-/* Dark's outline hover is the stock input tint, barely off the card: it takes the accent and a border that stands out. */
-.dark :is(button, a)[data-variant="outline"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
-  background-color: var(--accent);
-  border-color: color-mix(in oklch, var(--foreground) 30%, transparent);
-}
-/* Light's ghost hover is the accent, which stands off a white card; the stock muted is barely off it. */
-:root:not(.dark) :is(button, a)[data-variant="ghost"]:not([data-slot="toggle-group-item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
-  background-color: var(--accent);
-}
-/* A filled primary under the pointer goes darker in both themes, never paler, and darker again while pressed (above). */
-:is(button, a)[data-variant="default"]:not([data-slot="toggle-group-item"], [data-slot="item"], :disabled, [aria-disabled="true"]):hover:not(:active) {
-  background-color: color-mix(in oklch, var(--primary) 86%, black);
-}
-/* A chosen choice is a violet tint (CHOSEN), which deepens under the pointer and again while pressed, in both themes, its ink
-   holding 5:1 in light and 7.5:1 in dark. In a flush group its left edge is drawn over its neighbour's, so its frame goes all round. */
-[data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
-  background-color: color-mix(in oklab, var(--primary) 20%, transparent);
-}
-.dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):hover {
-  background-color: color-mix(in oklab, var(--primary) 46%, transparent);
-  border-color: color-mix(in oklab, var(--primary) 75%, transparent);
-}
-@media (min-width: 640px) {
-  [data-slot="toggle-group"][data-spacing="0"]:not([data-orientation="vertical"]) > [data-slot="toggle-group-item"][data-state="on"]:not(:first-child) {
-    --chosen-edge: -1px 0 0 0 color-mix(in oklab, var(--primary) 45%, var(--card));
-    box-shadow: var(--chosen-edge);
-  }
-  .dark [data-slot="toggle-group"][data-spacing="0"]:not([data-orientation="vertical"]) > [data-slot="toggle-group-item"][data-state="on"]:not(:first-child) {
-    --chosen-edge: -1px 0 0 0 color-mix(in oklab, var(--primary) 55%, var(--card));
-  }
-}
-[data-slot="toggle-group-item"][data-state="on"]:not(:disabled):active {
-  background-color: color-mix(in oklab, var(--primary) 28%, transparent);
-  box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 15%);
-}
-.dark [data-slot="toggle-group-item"][data-state="on"]:not(:disabled):active {
-  background-color: color-mix(in oklab, var(--primary) 56%, transparent);
-  box-shadow: var(--chosen-edge, 0 0 #0000), inset 0 1px 2px oklch(0 0 0 / 35%);
-}
-/* A dialog's × is an icon button as every other is, Dismiss on a toast too: 28px square with the 8px corners, 40px on a phone. A
-   Cancel that closes the dialog takes the slot too, so only the icon one is matched. */
-[data-slot="dialog-close"][data-size^="icon"] {
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--radius-md);
-}
-/* On a phone every standard control is 40px tall, and an icon button 40px square, so a thumb finds it: buttons of the default, sm
-   and lg sizes and their icon sizes, fields, selects and segmented controls. The xs sizes stay compact: they stand inside a field
-   or a line of text, and so does a control that sets its own phone size (an `sm:` size class, as a rule's ↑ ↓ are 36px) and a
-   heading's name field (`data-inline`), which keeps the heading's height so a tap that closes it lands where it was aimed. A button
-   is matched by the variant and size it always carries, since a trigger that wraps one renames its slot. */
-@media (max-width: 639px) {
-  :is(button, a)[data-variant][data-size]:not([data-variant="link"], [data-size="xs"], [data-size="icon-xs"], [class*="sm:size-"], [class*="sm:h-"]),
-  [data-slot="input"]:not([data-inline]),
-  [data-slot="input-group"],
-  [data-slot="select-trigger"] {
-    min-height: 2.5rem;
-  }
-  /* An input group's frame is 42px, so the field inside its 1px edge is a full 40px and a tap anywhere in the frame lands on it. */
-  [data-slot="input-group"] {
-    min-height: 2.625rem;
-  }
-  [data-slot="input-group-control"] {
-    min-height: 2.5rem;
-  }
-  /* A segmented control of the standard size comes apart on a phone: each choice a pill of its own, 44px wide and 40px tall, 8px
-     from the next, so no two touch. A wider screen keeps them flush, and so does a compact one (`sm`), as a filter's tabs are,
-     which fit a popover's width. */
-  [data-slot="toggle-group"]:not([data-size="sm"]) {
-    gap: 0.5rem;
-  }
-  [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"] {
-    min-height: 2.5rem;
-    min-width: 2.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-  }
-  [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][data-state="on"] {
-    border-color: color-mix(in oklab, var(--primary) 45%, transparent);
-  }
-  .dark [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][data-state="on"] {
-    border-color: color-mix(in oklab, var(--primary) 55%, transparent);
-  }
-  [data-slot="toggle-group"]:not([data-size="sm"]) > [data-slot="toggle-group-item"][aria-invalid="true"] {
-    border-color: var(--destructive);
-  }
-  [data-slot="dialog-close"][data-size^="icon"] {
-    width: 2.5rem;
-    height: 2.5rem;
-  }
-  :is(button, a)[data-variant][data-size^="icon"]:not([data-size="icon-xs"], [class*="sm:size-"]) {
-    min-width: 2.5rem;
-  }
-  /* A menu's or a select's option is 40px tall to a finger too: Theme's, More's, a filter's. */
-  [data-slot="dropdown-menu-item"],
-  [data-slot="dropdown-menu-radio-item"],
-  [data-slot="select-item"] {
-    min-height: 2.5rem;
   }
 }

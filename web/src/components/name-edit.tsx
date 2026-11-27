@@ -49,20 +49,19 @@ const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void
 export const NAME_REQUIRED = "A name is required."
 
 /** The ✓ and × beside a name's field, or the × alone without `onSave`. A press on either keeps the focus in the field, so its blur
- * doesn't finish first, and Tab goes from the field to them and on: the naming is over once the keys leave the field and both. A ✓ that can't save, its name refused, is disabled while the field stays open. On a phone each is 40px to a
- * finger and takes only the field's 24px of the line, so the line keeps its height. */
+ * doesn't finish first, and Tab goes from the field to them and on: the naming is over once the keys leave the field and both. A ✓ that can't save, its name refused, is disabled while the field stays open. */
 export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean; onSave?: () => void; onCancel: () => void }) {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault()
   return (
     <>
       {/* A disabled ✓ takes no pointer, so its frame keeps the press off the field's blur. */}
       {onSave && (
-        <span className="inline-flex shrink-0 max-sm:-my-2" onPointerDown={keep}>
+        <span className="inline-flex shrink-0" onPointerDown={keep}>
           <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground"
             aria-label="Save name" title="Save" disabled={refused} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>
         </span>
       )}
-      <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0 max-sm:-my-2" aria-label="Cancel" title="Cancel"
+      <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
         onPointerDown={keep} onClick={onCancel}><XIcon className="size-3.5" /></Button>
     </>
   )
@@ -139,13 +138,13 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
     onDraft?.(start)
   }
   if (naming.kind === "showing" && lines) return <LongName name={shown} lines={lines} pending={pending} waits={waits} button={pencil} onRename={rename} />
-  /* The pencil is an icon button as a tile's is, 28px and 40px on a phone, and takes only the line its ✓ and × take, so opening the
+  /* The pencil is an icon button as a tile's is, 28px, and takes only the line its ✓ and × take, so opening the
    * field moves nothing. */
   if (naming.kind === "showing") {
     return (
       <>
         <h2 className="truncate text-sm font-semibold">{shown}</h2>
-        <Button ref={pencil} size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground -my-1 shrink-0 max-sm:-my-2 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
+        <Button ref={pencil} size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground -my-1 shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
           aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }} onKeyDown={heldEnter}>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
         </Button>

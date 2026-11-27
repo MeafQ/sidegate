@@ -724,7 +724,6 @@ describe("Events", () => {
           return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationColor === ink]
         })
         assert.deepEqual(cue, ["underline", "dotted", true], `${at}: dotted under at rest, at the muted words' full strength`)
-        if (touch) assert.equal((await when.boundingBox()).height, 40, `${at}: 40 px to a finger`)
         const shows = async (how) => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
           assert.equal(await row.getByRole("table").count(), 0, `${at}: ${how} opens its card, not the row`)
@@ -758,9 +757,9 @@ describe("Events at a glance", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. Events' Slot and Reason filters are a standard control's height: 28 px on a wide screen, 40 px on a phone", async () => {
+  test("17. Events' Slot and Reason filters are a standard control's height, 28 px, on a wide screen and a phone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", [])] })
-    for (const [width, height] of [[1280, 28], [360, 40]]) {
+    for (const [width, height] of [[1280, 28], [360, 28]]) {
       const { page, close } = await open("events", { width, touch: width < 640 })
       try {
         for (const name of ["Slot", "Reason"]) {
@@ -959,12 +958,12 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
     }
   })
 
-  test("17. a source's Refresh choices keep their ink focused, hovered and pressed", async () => {
+  test("17. a source's chosen Refresh keeps its ink focused, hovered and pressed", async () => {
     const { page, close } = await open("sources/aurora")
     try {
       await page.getByRole("button", { name: "Settings for Aurora" }).click()
-      const choice = page.getByRole("dialog", { name: "Settings" }).getByRole("radiogroup", { name: "Refresh" }).getByRole("radio", { name: "Off" })
-      same(await states(page, choice, [choice]), "Off")
+      const choice = page.getByRole("dialog", { name: "Settings" }).getByRole("radiogroup", { name: "Refresh" }).getByRole("radio", { checked: true })
+      same(await states(page, choice, [choice]), "the chosen Refresh")
     } finally {
       await close()
     }
@@ -1022,14 +1021,14 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
 })
 
 describe("a heading's rename", () => {
-  test("17. a heading's pencil is an icon button as a tile's is, 28 px square with 8 px corners and 40 px on a phone, and opening its field moves nothing under it", async () => {
+  test("17. a heading's pencil is an icon button as a tile's is, 28 px square with 8 px corners, and opening its field moves nothing under it", async () => {
     for (const width of [1280, 360]) {
       const { page, close } = await open("groups/all-aurora", { width, touch: width < 640 })
       try {
         const pencil = page.locator("[data-slot=main]").getByRole("button", { name: /^Rename / })
         await pencil.waitFor()
         const drawn = await pencil.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height, getComputedStyle(el).borderTopLeftRadius] })
-        assert.deepEqual(drawn, width < 640 ? [40, 40, "8px"] : [28, 28, "8px"], `${width} px`)
+        assert.deepEqual(drawn, [28, 28, "8px"], `${width} px`)
         const under = page.locator("[data-slot=main] [data-slot=input-group], [data-slot=main] table").first()
         const before = (await under.boundingBox()).y
         await pencil.click()
@@ -1189,25 +1188,6 @@ describe("Delete's dialog and the focus", () => {
     }
   })
 
-  test("17. a dialog's × is 28 px square with 8 px corners, as Dismiss and every icon button is, and 40 px on a phone", async () => {
-    for (const width of [1280, 360]) {
-      const { page, close } = await open("servers", { width, touch: width < 640 })
-      try {
-        const name = rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true })
-        await name.click()
-        const x = page.getByRole("dialog", { name: "Frankfurt" }).locator("[data-slot=dialog-close]")
-        const drawn = await x.evaluate(async (el) => {
-          await Promise.all(el.closest("[role=dialog]").getAnimations().map((a) => a.finished.catch(() => {})))
-          const r = el.getBoundingClientRect()
-          return [r.width, r.height, getComputedStyle(el).borderTopLeftRadius]
-        })
-        assert.deepEqual(drawn, width < 640 ? [40, 40, "8px"] : [28, 28, "8px"], `${width} px`)
-      } finally {
-        await close()
-      }
-    }
-  })
-
   test("17. Esc, Cancel and a Delete that lands each leave the focus on the page: back on what opened the dialog, or on the heading once that went with what was deleted", async () => {
     daemon.set({ groups: new Map([["all-aurora", daemon.group("all-aurora")], ["paris", groupView("paris", 1, { name: "Paris", members: rule(["aurora"], ["FR"]) })]]) })
     const { page, close } = await open("groups/paris")
@@ -1239,24 +1219,15 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     return { width: r.width, height: r.height, fits: el.scrollWidth <= el.clientWidth }
   })
 
-  /** Each option's words and height, once its menu has opened all the way. */
-  const menuHeights = (items) => items.evaluateAll(async (els) => {
-    await Promise.all(els.flatMap((el) => el.closest("[role=menu], [role=listbox]")?.getAnimations({ subtree: true }) ?? []).map((a) => a.finished.catch(() => {})))
-    return els.map((el) => [el.innerText.trim(), Math.round(el.getBoundingClientRect().height)])
-  })
-
-  test("17. Edit rule list's Cancel is as wide as its word, never squared to the ×, which stays 28 px square and 40 px on a phone", async () => {
+  test("17. Edit rule list's Cancel is as wide as its word, never squared to the ×", async () => {
     for (const width of [1280, 360]) {
       daemon.reset()
       daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
       const { page, close } = await open("rule-lists", { width, touch: width < 640 })
       try {
         if (width < 640) {
-          /* On a phone Edit is in the row's More, whose options are 40 px tall too. */
+          /* On a phone Edit is in the row's More. */
           await page.getByRole("button", { name: "More for US streaming" }).click()
-          const items = page.getByRole("menuitem")
-          await items.first().waitFor()
-          assert.deepEqual(await menuHeights(items), [["Edit", 40], ["Delete", 40]], "More's options")
           await page.getByRole("menuitem", { name: "Edit" }).click()
         } else {
           await page.getByRole("button", { name: "Edit US streaming" }).click()
@@ -1265,16 +1236,16 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         const cancel = dialog.getByRole("button", { name: "Cancel", exact: true })
         await cancel.waitFor()
         const [words, x] = [await settle(cancel), await settle(dialog.getByRole("button", { name: "Close", exact: true }))]
-        const tall = width < 640 ? 40 : 28
-        assert.ok(words.width >= 57 && words.height === tall && words.fits, `${width} px: Cancel ${words.width}×${words.height}`)
-        assert.deepEqual([x.width, x.height], [tall, tall], `${width} px: the ×`)
+        assert.ok(words.width >= 57 && words.fits, `${width} px: Cancel ${words.width}×${words.height}`)
+        assert.equal(x.width, x.height, `${width} px: the × is square`)
+        assert.ok(words.width > x.width, `${width} px: Cancel is wider than the ×`)
       } finally {
         await close()
       }
     }
   })
 
-  test("17. in light the page is a whisper off white under white cards and popovers, and its muted words read 4.8:1 on it", async () => {
+  test("17. in light the page, its cards and its popovers are white, and its inks read 4.8:1 on it", async () => {
     const { page, close } = await open("settings", { theme: "light", width: 1280 })
     try {
       await page.locator("[data-slot=card]").first().waitFor()
@@ -1288,7 +1259,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         const inks = ["--foreground", "--muted-foreground", "--primary", "--destructive", "--warning"].map((n) => [n, ratio(css(n), page)])
         return { page: rgb(page), card: rgb(getComputedStyle(document.querySelector("[data-slot=card]")).backgroundColor), popover: rgb(css("--popover")), inks }
       })
-      assert.deepEqual(got.page, [247, 247, 247], "the page")
+      assert.deepEqual(got.page, [255, 255, 255], "the page")
       assert.deepEqual(got.card, [255, 255, 255], "a card")
       assert.deepEqual(got.popover, [255, 255, 255], "a popover")
       for (const [name, ratio] of got.inks) assert.ok(ratio >= 4.8, `${name}: ${ratio.toFixed(2)}:1`)
@@ -1318,29 +1289,13 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     }
   })
 
-  test("17. on a phone a menu's and a select's options are 40 px tall: Theme's and a filter's", async () => {
-    const { page, close } = await open("", { width: 360, touch: true })
-    try {
-      await page.getByRole("button", { name: "Theme" }).click()
-      const themes = page.getByRole("menuitemradio")
-      await themes.first().waitFor()
-      assert.deepEqual(await menuHeights(themes), [["Light", 40], ["Dark", 40], ["System", 40]])
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. Events' Clear gives the keys to the Slot filter, and on a phone a filter's options are 40 px tall", async () => {
+  test("17. Events' Clear gives the keys to the Slot filter", async () => {
     const at = new Date(Date.now() - 3600e3).toISOString()
     daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: at, appliedAt: at, evidence: [] }] })
     const { page, close } = await open("events", { width: 360, touch: true })
     try {
       await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
       await page.getByRole("combobox", { name: "Reason" }).click()
-      const options = page.getByRole("option")
-      await options.first().waitFor()
-      const heights = (await menuHeights(options)).map(([, h]) => h)
-      assert.ok(heights.every((h) => h >= 40), `options: ${heights.join(", ")}`)
       await page.getByRole("option", { name: "Server failed" }).click()
       await page.getByText("No match", { exact: true }).waitFor()
       await page.getByRole("button", { name: "Clear", exact: true }).click()

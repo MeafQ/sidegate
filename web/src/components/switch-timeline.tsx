@@ -97,14 +97,14 @@ function Result({ signal, hidden }: { signal: Signal; hidden: readonly Optional[
  * exact time, for the keys and a tap as for a pointer. Its words are muted, so its dots are at the muted words' full strength,
  * plain at rest beside them. Its card opens with its focus, and Enter or Space opens it too and never shuts it, so a key's press
  * always shows the time. On a wide screen the card stands to its left, so it covers no time of the row under it. It stands over a
- * row's own press, and keeps the row's line height, 40px tall to a finger on a phone. */
+ * row's own press, and keeps the row's line height. */
 function When({ at }: { at: string }) {
   const said = ago(at)
   const [open, setOpen] = useState(false)
   return (
     <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }} side="left"
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
-      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums decoration-muted-foreground underline-offset-3 max-sm:-my-1.5 max-sm:min-h-10">
+      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums decoration-muted-foreground underline-offset-3">
       <span data-slot="when-words">{said}</span>
     </Fact>
   )
@@ -177,8 +177,7 @@ const FIRST = "col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x
 const SECOND = "col-span-2 row-start-2 min-w-0"
 const END = "col-start-2 row-start-1 flex items-start gap-3"
 
-/** A switch, naming every slot it moved. One with signals opens on a press anywhere on its row, its words the trigger, 40px tall
- * to a finger on a phone; it rests on a faint ground with its chevron in a pill, apart from a row with nothing to open. The time sits
+/** A switch, naming every slot it moved. One with signals opens on a press anywhere on its row, its words the trigger; it rests on a faint ground with its chevron in a pill, apart from a row with nothing to open. The time sits
  * above the row's press, so a press on it opens its own card, and the chevron under it, so a press there opens the row. While the
  * server list's read has failed, a server's name is a control of its own, so the trigger is the reason alone, its press still
  * stretched over the row. */
@@ -202,7 +201,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       )}
     </>
   )
-  const lines = cn(LINES, twoLines ? "row-span-2 grid-rows-subgrid" : "row-span-1", "max-sm:min-h-10")
+  const lines = cn(LINES, twoLines ? "row-span-2 grid-rows-subgrid" : "row-span-1")
   return (
     <li className="relative flex gap-3">
       <div className="flex flex-col items-center pt-2.5">
@@ -211,7 +210,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
         {!last && <span className="bg-border mt-1 w-px flex-1" aria-hidden />}
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
-        <div className={cn(CARD, "max-sm:min-h-10",
+        <div className={cn(CARD,
           opens && "bg-muted/25 hover:bg-muted/55 has-[[data-slot=row-press]:focus-visible]:outline-ring cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:outline-2 has-[[data-slot=row-press]:focus-visible]:outline-offset-2 has-[[data-slot=row-press]:focus-visible]:outline-solid")}>
           {opens && !nests ? (
             <CollapsibleTrigger asChild>

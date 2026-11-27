@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { NameEdit } from "@/components/name-edit"
 import { failedWords } from "@/components/page"
-import { CHOSEN, NumberChoices } from "@/components/pickers"
+import { NumberChoices } from "@/components/pickers"
 import { MarkIcon, Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -92,7 +92,7 @@ export function RefreshField({ id, value, provider, disabled, refused = null, on
         word={(s) => <>{refreshWords(s)}{s === fallback && <DefaultMark />}</>}
         title={(s) => (s !== fallback ? undefined : provider !== null ? "Default: the provider's interval" : "Default")}
         onPick={(v) => onChange(v === REFRESH_OFF ? { ...value, paused: true } : { paused: false, seconds: Number(v) === fallback ? 0 : Number(v) })}>
-        <ToggleGroupItem className={CHOSEN} value={REFRESH_OFF} aria-invalid={refused !== null || undefined}>Off</ToggleGroupItem>
+        <ToggleGroupItem className="px-2.5" value={REFRESH_OFF} aria-invalid={refused !== null || undefined}>Off</ToggleGroupItem>
       </NumberChoices>
       {refused !== null && <FieldError id={`${id}-error`}>{refused}</FieldError>}
     </Field>
@@ -332,7 +332,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           {remote && (
-            <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <>
               <Field>
                 <FieldLabel htmlFor={`${f}-url`}>URL</FieldLabel>
                 <InputGroup>
@@ -348,7 +348,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
                 {urlReason !== null && <FieldError id={`${f}-url-error`}>{urlReason}</FieldError>}
               </Field>
               <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={remote.provider.suggestedRefreshSeconds} disabled={out} refused={refusal("refresh")} onChange={(refresh) => set({ refresh })} />
-            </div>
+            </>
           )}
           {remote && (
             <Fold label="Advanced" open={advanced || refusedAt === "userAgent"} disabled={out} onOpenChange={setAdvanced}>
@@ -510,10 +510,12 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
           )}
           {typed.kind === "url" && (
             <Fold label="Advanced" open={advanced} disabled={out} onOpenChange={setAdvanced}>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} onChange={(userAgent) => form.edit({ userAgent })} />
-                <div className="sm:col-span-2"><RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} onChange={(refresh) => form.edit({ refresh })} /></div>
-              </div>
+              <FieldGroup className="gap-4">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} onChange={(userAgent) => form.edit({ userAgent })} />
+                </div>
+                <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} onChange={(refresh) => form.edit({ refresh })} />
+              </FieldGroup>
             </Fold>
           )}
         </FieldGroup>

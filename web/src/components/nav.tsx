@@ -46,10 +46,10 @@ export function useExitables() {
   return { all, rows, index, list }
 }
 
-/** The mark, the accent's one fixed home. web/public/favicon.svg is the same drawing. */
+/** The mark, in the page's ink. web/public/favicon.svg is the same drawing. */
 export function Logo({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" aria-hidden fill="currentColor" className={cn("text-brand", className)}>
+    <svg viewBox="0 0 32 32" aria-hidden fill="currentColor" className={cn("text-foreground", className)}>
       <path d="M10 4h12a6 6 0 0 1 6 6v4h-8a6 6 0 0 0-6 6v8h-4a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6Z" />
       <path d="M20 20h8v2a6 6 0 0 1-6 6h-2Z" />
     </svg>

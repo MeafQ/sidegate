@@ -7,7 +7,6 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Checklist, Drawn, type Drawing, type FacetOption } from "@/components/facet"
-import { CHOSEN } from "@/components/pickers"
 import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
 import { cn } from "@/lib/utils"
 
@@ -87,8 +86,8 @@ function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) 
     <div className="flex flex-col gap-2">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} className={PHONE_APART} aria-label={`${label} condition`} value={field.value.not ? "none" : "any"}
         onValueChange={(v) => { if (v) field.onChange({ ...field.value, not: v === "none" }) }}>
-        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="any">is any of</ToggleGroupItem>
-        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="none">is none of</ToggleGroupItem>
+        <ToggleGroupItem className={PHONE_TAP} value="any">is any of</ToggleGroupItem>
+        <ToggleGroupItem className={PHONE_TAP} value="none">is none of</ToggleGroupItem>
       </ToggleGroup>
       {visiblePresets.length > 0 && (
         <div role="group" aria-label="Regions" className="flex flex-wrap gap-1 max-sm:gap-2">
@@ -140,8 +139,8 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
   return (
     <div className="flex flex-col gap-2">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} className={PHONE_APART} aria-label={`${label} condition`} value={side} onValueChange={(v) => { if (v) turn(v as Side) }}>
-        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="include">{SIDE_WORDS.include}</ToggleGroupItem>
-        <ToggleGroupItem className={cn(CHOSEN, PHONE_TAP)} value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
+        <ToggleGroupItem className={PHONE_TAP} value="include">{SIDE_WORDS.include}</ToggleGroupItem>
+        <ToggleGroupItem className={PHONE_TAP} value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
       </ToggleGroup>
       <Input className="h-7 font-mono max-sm:h-10" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder="Text or regex" spellCheck={false}
         aria-invalid={field.refusal ? true : undefined} aria-describedby={field.refusal ? `${field.key}-refused` : undefined}
@@ -160,7 +159,7 @@ function Editors({ fields }: { fields: FilterField[] }) {
       {fields.length > 1 && (
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} className={PHONE_APART} aria-label="Filter" value={field.key} onValueChange={(v) => { if (v) setOpen(v) }}>
           {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. */}
-          {fields.map((f) => <ToggleGroupItem key={f.key} className={cn(CHOSEN, PHONE_TAP, "relative")} value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
+          {fields.map((f) => <ToggleGroupItem key={f.key} className={cn(PHONE_TAP, "relative")} value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
       {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} />}

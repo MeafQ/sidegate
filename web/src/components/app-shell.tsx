@@ -31,8 +31,8 @@ const WAN_STATES = {
 /** What the page shows while it has lost the daemon: kept in place, at half strength. */
 const STALE = "opacity-50"
 
-/** A top bar mark: an icon with no words, whose card, the page's Card, says them. It is a 28px square, 40px on a phone. */
-const TOP_MARK = "min-w-7 items-center justify-center max-sm:min-h-10 max-sm:min-w-10 [&_svg]:size-4"
+/** A top bar mark: an icon with no words, whose card, the page's Card, says them. It is a 28px square. */
+const TOP_MARK = "min-w-7 items-center justify-center [&_svg]:size-4"
 
 /** The WAN's mark, in the Theme button's chrome beside it: an outline icon button, whose card, the page's Card, says the state. */
 export function WanStatus({ wan, stale = false }: { wan: keyof typeof WAN_STATES; stale?: boolean }) {

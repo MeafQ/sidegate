@@ -83,8 +83,8 @@ function Check() {
 }
 
 /** sidegate's line: the version that runs, the release offered over it with its notes, and what can be pressed. It is as tall in
- * every state, 40px on a phone, where its buttons are. Update is the page's one call to act while a release is offered, in the
- * primary at Save's size; on a phone it is a line of its own, full width, 12px off the line above it. */
+ * every state, where its buttons are. Update is the page's one call to act while a release is offered, in the primary at Save's
+ * size; on a narrow screen it is a line of its own, full width. */
 function UpdateLine({ standing }: { standing: Standing }) {
   const { version, to, ended, press, guide } = standing
   const update = useUpdate()
@@ -96,8 +96,8 @@ function UpdateLine({ standing }: { standing: Standing }) {
   /* A press that is out stands in Update, whatever the last one left. */
   const drawn = press?.kind === "retry" && update.out ? "update" : press?.kind
   return (
-    <div ref={line} data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 max-sm:min-h-10 max-sm:gap-y-3">
-      <span className="flex min-h-7 items-center gap-1.5 max-sm:min-h-10">
+    <div ref={line} data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="flex min-h-7 items-center gap-1.5">
         {to ? <VersionLine running={version} next={to.version} heard=", newer " /> : <span className="tabular-nums">{version}</span>}
         {to?.notes && (
           <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
@@ -108,7 +108,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
       {press?.kind === "check" && <Check />}
       {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
       {drawn === "update" && (
-        <Button className="max-md:mb-1 max-md:w-full max-sm:mb-0" disabled={pending || ask === null} aria-busy={pending || undefined} onClick={ask ?? undefined}>
+        <Button className="max-md:mb-1 max-md:w-full" disabled={pending || ask === null} aria-busy={pending || undefined} onClick={ask ?? undefined}>
           {pending ? <ButtonSpinner /> : <CircleArrowUpIcon />}Update
         </Button>
       )}
@@ -126,7 +126,7 @@ export function SidegateFact() {
   const update = useRead(updateRead)
   if (update.state === "read") return <UpdateLine standing={standingOf(update.data)} />
   return (
-    <div className="flex min-h-7 items-center max-sm:min-h-10">
+    <div className="flex min-h-7 items-center">
       {update.state === "failed" ? <FailedMark failed={update} what="Version" /> : <VersionWaiting />}
     </div>
   )

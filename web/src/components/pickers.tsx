@@ -1,4 +1,4 @@
-import { Children, createContext, Fragment, isValidElement, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -6,65 +6,20 @@ import { Command, CommandInput } from "@/components/ui/command"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 
-/** A toggle group's chosen item, on a violet tint in the primary's ink, so a filled Save or Update beside it stays the one solid
- * primary on the screen: 5.5:1 in light, 8:1 in dark. Under the pointer and pressed the tint deepens (index.css). */
-export const CHOSEN = "text-muted-foreground data-[state=on]:border-primary/45 data-[state=on]:bg-primary/[0.12] data-[state=on]:font-semibold data-[state=on]:text-primary dark:data-[state=on]:border-primary/55 dark:data-[state=on]:bg-primary/25 dark:data-[state=on]:text-violet-200"
-
-/** A choice's words apart from its marks, the drawings such as a saved or default dot that stand beside them. */
-function apart(node: ReactNode) {
-  const words: string[] = []
-  const marks: ReactNode[] = []
-  const walk = (n: ReactNode) => Children.forEach(n, (c) => {
-    if (typeof c === "string" || typeof c === "number") words.push(String(c))
-    else if (isValidElement<{ children?: ReactNode }>(c) && c.type === Fragment) walk(c.props.children)
-    else if (c != null && typeof c !== "boolean") marks.push(<Fragment key={marks.length}>{c}</Fragment>)
-  })
-  walk(node)
-  return { words: words.join(""), marks }
-}
-
-/** A choice's words, as wide as they are in the chosen weight whether chosen or not, so a pick widens no choice and moves nothing
- * beside the group: an unseen semibold copy holds the width under them. The copy's words are drawn by CSS from an attribute, so
- * neither the page's text nor a reader takes them for a second copy of the choice's name. */
-function Steady({ children }: { children: ReactNode }) {
-  const LAYER = "col-start-1 row-start-1 flex items-center justify-center gap-1"
-  const { words, marks } = apart(children)
-  return (
-    <span className="grid">
-      <span aria-hidden data-steady={words} className={cn(LAYER, "invisible font-semibold before:content-[attr(data-steady)]")}>{marks}</span>
-      <span className={LAYER}>{children}</span>
-    </span>
-  )
-}
-
-/** The keys that move the focus along a toggle group. */
-const STEPS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]
-
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
  * in order, and a value it doesn't offer, such as a provider's 2 hours or a retention set by hand, a button of its own in order
- * while it is `kept`. `children` are buttons after the numbers, such as Refresh's Off. Every button is as wide as the widest, and
- * as tall as a default button, so the group sits flush with the Save beside it. It is a radio group, so a key that moves the focus
- * to another choice picks it too, as a radio's arrows do: the group moves the focus a moment after the key, and the choice the
- * focus lands on is pressed then. */
+ * while it is `kept`. `children` are buttons after the numbers, such as Refresh's Off. The group is as wide as its buttons. */
 export function NumberChoices({ label, offered, kept, value, word, title, disabled, invalid = false, describedBy, onPick, children }: {
   label: string; offered: readonly number[]; kept: readonly (number | null)[]; value: string
   word: (n: number) => ReactNode; title?: (n: number) => string | undefined
   disabled: boolean; invalid?: boolean; describedBy?: string; onPick: (value: string) => void; children?: ReactNode
 }) {
   const choices = [...new Set([...offered, ...kept.filter((n): n is number => n !== null && n > 0)])].toSorted((a, b) => a - b)
-  const stepped = useRef(false)
   return (
-    <ToggleGroup type="single" variant="outline" spacing={0} aria-label={label} disabled={disabled} value={value} className="grid auto-cols-fr grid-flow-col"
-      aria-invalid={invalid || undefined} aria-describedby={describedBy} onValueChange={(v) => { if (v) onPick(v) }}
-      onKeyDown={(e) => { stepped.current = STEPS.includes(e.key) && !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) }}
-      onPointerDown={() => { stepped.current = false }}
-      onFocus={(e) => {
-        if (!stepped.current) return
-        stepped.current = false
-        if (e.target instanceof HTMLButtonElement && e.target.getAttribute("aria-checked") === "false") e.target.click()
-      }}>
+    <ToggleGroup type="single" variant="outline" spacing={0} aria-label={label} disabled={disabled} value={value} className="w-fit! flex-wrap"
+      aria-invalid={invalid || undefined} aria-describedby={describedBy} onValueChange={(v) => { if (v) onPick(v) }}>
       {choices.map((n) => (
-        <ToggleGroupItem key={n} className={cn(CHOSEN, "min-w-10")} value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}><Steady>{word(n)}</Steady></ToggleGroupItem>
+        <ToggleGroupItem key={n} className="gap-1 px-2.5 tabular-nums" value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
       ))}
       {children}
     </ToggleGroup>

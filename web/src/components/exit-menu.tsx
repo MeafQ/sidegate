@@ -10,7 +10,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
-import { CHOSEN, ListSearch, Menu, moves, searchOf } from "@/components/pickers"
+import { ListSearch, Menu, moves, searchOf } from "@/components/pickers"
 import { splitRouteTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
@@ -575,7 +575,7 @@ function HoldFooter({ hold, back, onHold }: { hold: Hold; back: string | null; o
         onValueChange={(value) => { if (value) onHold(holdOf(value)) }}>
         {/* The holds are as wide as each other; Always is as wide as its word. The arrows choose the hold they reach, as a radio
           * group's do. */}
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, h !== "always" && "min-w-9")} onKeyDown={stepHold} onFocus={() => onHold(h)}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(h !== "always" && "min-w-9")} onKeyDown={stepHold} onFocus={() => onHold(h)}>{h === "always" ? "Always" : holdWords(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hold !== "always" && back !== null && <Quiet className="min-w-0 truncate" title={`Pick an exit · then back to ${back}`}>Pick an exit · then back to {back}</Quiet>}
     </div>

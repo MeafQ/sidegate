@@ -145,12 +145,12 @@ const ROW = "flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-2"
 const CONTROL = "flex w-full items-center gap-2 sm:w-auto sm:shrink-0"
 
 /** A row the reader fixed while others are still to fix, where it stood: its moved line, over the room its control took, so no row
- * under it moves. Keep and Remove rule are 24px, an Exit's menu 28px, and each 40px on a phone. */
+ * under it moves. Keep and Remove rule are 24px, an Exit's menu 28px. */
 function MovedRow({ name, to, low }: { name: string; to: string | null; low: boolean }) {
   return (
     <li data-slot="repointed" className={ROW}>
       <span className="flex min-w-0 flex-1 items-center"><MovedLine name={name} to={to} /></span>
-      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full max-sm:h-10 sm:w-44", low ? "h-6" : "h-7")} /><span className="size-3.5 shrink-0" /></span>
+      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full sm:w-44", low ? "h-6" : "h-7")} /><span className="size-3.5 shrink-0" /></span>
     </li>
   )
 }

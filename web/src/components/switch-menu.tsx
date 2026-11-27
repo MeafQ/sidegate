@@ -7,7 +7,7 @@ import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { NoMatch } from "@/components/page"
-import { CHOSEN, moves, searchOf } from "@/components/pickers"
+import { moves, searchOf } from "@/components/pickers"
 import { ServerName } from "@/components/server"
 import { Head, MenuFrame, ServerOption, ServerStats, stepHold, useOptionCards } from "@/components/exit-menu"
 import { TestAnswer } from "@/components/server-details"
@@ -316,7 +316,7 @@ function PinFooter({ hold, onHold, all, onClose }: { hold: HoldSeconds; onHold: 
         <ToggleGroup type="single" variant="outline" spacing={0} aria-label="Pin for" value={String(hold)} className="grid shrink-0 auto-cols-fr grid-flow-col"
           onValueChange={(value) => { const seconds = HOLD_SECONDS.find((s) => String(s) === value); if (seconds) onHold(seconds) }}>
           {/* The arrows choose the length they reach, as a radio group's do. */}
-          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn(CHOSEN, "px-3 tabular-nums")} onKeyDown={stepHold} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
+          {HOLD_SECONDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className="px-3 tabular-nums" onKeyDown={stepHold} onFocus={() => onHold(h)}>{holdWords(h)}</ToggleGroupItem>)}
         </ToggleGroup>
         <Quiet className="min-w-0">Pick a server · pins for {holdWords(hold)}</Quiet>
       </div>

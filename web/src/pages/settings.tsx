@@ -151,21 +151,18 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   shows: () => false,
 }
 
-/** The stored choice's mark, after its word, as a source's Refresh marks its default. */
-const SavedMark = () => <span data-slot="saved-mark" className="size-1.5 rounded-full bg-current" aria-hidden />
-
 /** Retention's choices, then Save, then Cancel while the pick differs: on a wider screen on one line, on a phone Save and Cancel on
  * a line of their own under the choices, Save at its start, so Save never reads as one more choice and never moves as Cancel comes. */
 const RETENTION_ROW = "flex flex-col items-start gap-2 sm:flex-row sm:items-center"
 
-/** The card around Retention. Once what is stored is known, the label says what its dot means, as Refresh's says Default. */
-function AnalyticsCard({ saved = false, under, choices, children }: { saved?: boolean; under?: ReactNode; choices: ReactNode; children: ReactNode }) {
+/** The card around Retention. */
+function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children: ReactNode }) {
   return (
     <Card>
       <CardHeader><CardTitle>Analytics</CardTitle></CardHeader>
       <CardContent>
         <Field>
-          <FieldLabel>Retention{saved && <Quiet className="inline-flex items-center gap-1 font-normal"><SavedMark />Saved</Quiet>}</FieldLabel>
+          <FieldLabel>Retention</FieldLabel>
           <div className={RETENTION_ROW}>{choices}<div className={SAVE_ROW}>{children}</div></div>
           {under}
         </Field>
@@ -174,7 +171,7 @@ function AnalyticsCard({ saved = false, under, choices, children }: { saved?: bo
   )
 }
 
-/** Retention's choices over what is stored, which keeps its dot whatever is picked, and Save. While the pick differs from it, Cancel
+/** Retention's choices over what is stored, which stays a choice whatever is picked, and Save. While the pick differs from it, Cancel
  * after Save takes the pick back to it, so Save never moves, and gives the keys to the choice it took the pick back to. */
 function AnalyticsForm() {
   const form = useForm(SETTINGS)
@@ -189,10 +186,10 @@ function AnalyticsForm() {
     choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
   })
   return (
-    <AnalyticsCard saved={saved !== null} under={noAnswer(form.phase) && <NoAnswer />} choices={
+    <AnalyticsCard under={noAnswer(form.phase) && <NoAnswer />} choices={
       <div ref={choices} className="contents">
         <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
-          word={(n) => <>{retentionWord(n)}{n === saved && <SavedMark />}</>} title={(n) => (n === saved ? "Saved" : undefined)}
+          word={retentionWord}
           onPick={(v) => form.edit({ days: Number(v) })} />
       </div>
     }>
@@ -230,7 +227,7 @@ function coreOf({ version, running }: View["core"]): Core {
 const CHECK_FIELD = "check-for-updates"
 
 /** Whether the page checks for a newer release: a box, saved at once, apart from Retention's Save, as a group's tick is. It is a
- * button with the checkbox's role, as a group's tick is, so on a phone its press is 40px square around the 16px box. It shows what
+ * button with the checkbox's role, as a group's tick is. It shows what
  * is stored, or what it sent while its write is out. A busy box takes no click, and after a second stands at half strength, so
  * nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read it is drawn and takes no
  * click; a failed read is the cross in its place. */
@@ -241,21 +238,20 @@ function CheckForUpdatesBox() {
   const stored = settings.state === "read" ? settings.data.checkForUpdates : null
   const on = write.sent?.checkForUpdates ?? stored ?? false
   return (
-    <Field orientation="horizontal" className="gap-2 max-sm:min-h-10">
+    <Field orientation="horizontal" className="gap-2">
       {settings.state === "failed"
         ? <FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" />
         : (
           <button type="button" role="checkbox" id={CHECK_FIELD} aria-checked={on} data-state={on ? "checked" : "unchecked"} disabled={stored === null}
             aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined} data-control={actions.checkForUpdates.control}
-            className={cn("group/box flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none disabled:cursor-not-allowed disabled:opacity-50 max-sm:-ml-3 max-sm:size-10 max-sm:rounded-md", busy && write.slow && "opacity-50")}
+            className={cn("group/box flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50", busy && write.slow && "opacity-50")}
             onClick={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }}>
             <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
               {on && <CheckIcon className="size-3.5" />}
             </span>
           </button>
         )}
-      {/* The label ticks the box too, so on a phone it is the line's full 40px. */}
-      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal max-sm:min-h-10 max-sm:flex-1 max-sm:items-center">Check for updates</FieldLabel>
+      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>
     </Field>
   )
 }
@@ -279,8 +275,7 @@ function About({ view }: { view: View | undefined }) {
     <Card>
       <CardHeader><CardTitle>About</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {/* On a phone its 40px presses stand 12px apart: Notes, Update and Check for updates. */}
-        <div className="flex flex-col gap-1 max-sm:gap-3"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesBox />}</div>
+        <div className="flex flex-col gap-1"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesBox />}</div>
         <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact view={view} /></div>
       </CardContent>
     </Card>
