@@ -101,13 +101,18 @@ export function UnifiCard({ trouble, answered, label, className, disabled, child
   )
 }
 
-/** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's. */
+/** The UniFi mark's words beside its router, where the bar has room, as WAN down's are. */
+const UNIFI_SAID = { noKey: "UniFi: No API key", keyRefused: "UniFi: Key refused", notAnswering: "UniFi not answering" } as const satisfies Record<UnifiTrouble, string>
+
+/** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's, and from 640px the
+ * trouble in words beside it. */
 export function UnifiMark({ trouble, answered, stale = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean }) {
   if (trouble === null) return null
   const { tone, words } = UNIFI_TROUBLES[trouble]
   return (
-    <UnifiCard trouble={trouble} answered={answered} label={`UniFi: ${words}`} className={cn(TOP_MARK, "transition-opacity", stale && STALE)}>
+    <UnifiCard trouble={trouble} answered={answered} label={`UniFi: ${words}`} className={cn(TOP_MARK, "transition-opacity sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
       <RouterIcon aria-hidden className={TONE_TEXT[tone]} />
+      <span aria-hidden className={cn("text-xs font-medium whitespace-nowrap max-sm:hidden", TONE_TEXT[tone])}>{UNIFI_SAID[trouble]}</span>
     </UnifiCard>
   )
 }
