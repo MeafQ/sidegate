@@ -412,7 +412,7 @@ describe("Updates", () => {
   const line = (page) => page.locator("[data-slot=update-line]")
   const button = (page, name) => line(page).getByRole("button", { name, exact: true })
   const updateButton = (page) => button(page, "Update")
-  const checkButton = (page) => button(page, "Check for updates")
+  const checkButton = (page) => button(page, "Check now")
   const confirm = (page) => page.getByRole("alertdialog", { name: "Update to v0.2.0?" })
   const mark = (page) => page.getByRole("img", { name: "Update to v0.2.0" })
   const card = (page) => page.locator("[data-radix-popper-content-wrapper]")
@@ -636,7 +636,7 @@ describe("Updates", () => {
         await restart(page, NEW)
         const said = toast(page, "v0.2.0")
         await said.waitFor({ timeout: 20_000 })
-        assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "v0.2.0 Reload")
+        assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Updated to v0.2.0 · save your changes first Reload")
         assert.equal(await said.locator("[data-toast=ok]").count(), 1)
         assert.equal(await said.getByRole("button", { name: "Dismiss" }).count(), 1, "it stays until pressed or dismissed")
         await unplugged(page).waitFor({ state: "detached" })
@@ -646,7 +646,10 @@ describe("Updates", () => {
           await line(page).getByText("v0.2.0", { exact: true }).waitFor()
           assert.equal(await checkButton(page).count(), 1, "About is the new daemon's")
         }
+        /* What isn't saved makes the browser ask before the reload drops it. */
+        const asked = new Promise((resolve) => page.once("dialog", (dialog) => { resolve(dialog.type()); void dialog.accept() }))
         await said.getByRole("button", { name: "Reload" }).click()
+        assert.equal(await asked, "beforeunload")
         await until(async () => (await loads(page).catch(() => null)) === "reload", "reloaded")
       } finally {
         await close()
@@ -669,7 +672,7 @@ describe("Updates", () => {
   })
 
   const FAILED = [
-    ["refused", null, "Refused"], ["rolledBack", null, "Rolled back"], ["failed", "noStart", "Failed to start"], ["failed", "stopped", "Stopped"], ["failed", "moved", "Changed in another tab"],
+    ["refused", null, "Refused"], ["rolledBack", null, "Rolled back"], ["failed", "noStart", "Failed to start"], ["failed", "stopped", "Stopped"], ["failed", "moved", "Changed elsewhere"],
     ["failed", "planChanged", "Release changed"], ["failed", "notNewer", "Nothing newer"], ["failed", "noRoom", "Not enough space on /data"], ["failed", "downloadFailed", "Download failed"],
     ["failed", "checksum", "Checksum mismatch"], ["failed", "wrongRelease", "Wrong release"],
   ]

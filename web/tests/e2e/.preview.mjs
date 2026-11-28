@@ -44,7 +44,7 @@ const ACME = {
 const AURORA = { ...source(1), name: "aurora.example", nameSet: false, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"], feed: { configs: [config("l-ams", "Amsterdam", 1, 1), config("l-fra", "Frankfurt", 2, 1), config("l-par", "Paris", 3, 1)] }, origin: { ...source(1).origin, provider: { ...source(1).origin.provider, title: "" }, fetch: { checkedAt: H(0.2), updatedAt: H(40), failures: 3, failureCode: "http_503" } } }
 
 const routes = (...kills) => kills.map((blocks, i) => ({ id: `r${i}`, name: ["Work laptop", "Apple TV", "Guests"][i], matches: ["MacBook · all traffic", "12 domains · any device", "Guests network"][i], enabled: true, killSwitch: blocks }))
-const unifi = (name, ordinal, _list, rest = {}) => ({ name, interface: `pxa${ordinal}`, known: true, client: "present", ...rest })
+const unifi = (name, ordinal, _list, rest = {}) => ({ name, interface: `pxa${ordinal}`, known: true, client: "present", trouble: null, ...rest })
 const placed = (id, ordinal, input, list, rest = {}, unifiRest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: rest.appliedServer ?? "de", server: rest.appliedServer ?? "de", ...rest, unifi: unifi(input.name, ordinal, list, unifiRest) })
 
 const SLOTS = [
@@ -91,7 +91,7 @@ function fakeAnalytics(from, to, seconds, lineages) {
       out.push({
         start: new Date(t).toISOString(), source: l.source, lineage: l.id, country: l.country?.code ?? "", uploaded: Math.round(mb * 1e6 * r * 0.1 * seconds / 3600), downloaded: Math.round(mb * 1e6 * r * seconds / 3600),
         probeSuccesses: successes, probeAttempts: attempts, wanExcluded: 0, unknown: 0, pingMedianMs: pingNow, pingP95Ms: pingNow === null ? null : Math.round(pingNow * (1.3 + r)),
-        newConnectionMedianMs: pingNow === null ? null : pingNow * 3, forcedSwitchAways: r > 0.9 && (dead || r > up) ? 1 : 0, managementTrafficIncluded: false,
+        newConnectionMedianMs: pingNow === null ? null : pingNow * 3, forcedSwitchAways: r > 0.9 && (dead || r > up) ? 1 : 0, servedSeconds: seconds, incidents: r > 0.9 && (dead || r > up) ? 1 : 0, managementTrafficIncluded: false,
       })
     })
   }

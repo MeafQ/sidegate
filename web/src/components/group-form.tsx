@@ -10,6 +10,7 @@ import { useGroupPreview, useSettled } from "@/lib/queries"
 import { bare, conditioned, isMember } from "@/lib/membership"
 import { isPending, noAnswer, useControl, useControls, useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
+import { REFUSAL_WORDS } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 import type { Box, GroupCreate, GroupId, GroupInput, GroupView, LineageId, Members, ServerView, View } from "@/lib/schema"
 
@@ -180,13 +181,15 @@ const ruleFields = (draft: GroupDraft, set: (patch: Partial<GroupDraft>) => void
 const heldCount = (servers: ServerView[], isIn: (id: ServerView["id"]) => boolean) => servers.filter((s) => s.presence !== "tombstone" && isIn(s.id)).length
 
 /** What ends a rule's chip line: how many servers the rule holds, which a refused pattern leaves out, and before it, while there is
- * something to save, Discard while there is something to put back, and Save, or a new group's Cancel and Create. The count alone
- * stays on the line. */
-function RuleEnd({ count, ...buttons }: ComponentProps<typeof SaveActions> & { count: number | null }) {
+ * something to save, Discard while there is something to put back, and Save, or a new group's Cancel and Create, after what Create
+ * waits for while it can't act (`waiting`). The count alone stays on the line. */
+function RuleEnd({ count, waiting = null, ...buttons }: ComponentProps<typeof SaveActions> & { count: number | null; waiting?: string | null }) {
   const { open } = buttons
   if (!open && count === null) return null
   return (
     <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", open && "max-sm:basis-full")}>
+      {/* A phone's line has no room for it beside the buttons, and the rows under the finger mustn't move as it goes. */}
+      {waiting !== null && <Quiet className="min-w-0 max-sm:hidden">{waiting}</Quiet>}
       <SaveActions {...buttons} />
       {count !== null && <Quiet className="ml-auto shrink-0 tabular-nums">{count} in group</Quiet>}
     </div>
@@ -301,6 +304,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
         control: () => actions.createGroup(opening).control,
         fields: ruleFields(draft, edit, refused, out),
         end: <RuleEnd open busy={out} held={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
+          waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
           saveLabel="Create" discardLabel="Cancel" onSave={() => { if (canSave) form.press() }} />,
       })}
       <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={() => null} onDiscard={form.discard} />

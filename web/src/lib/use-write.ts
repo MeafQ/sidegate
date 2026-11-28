@@ -87,6 +87,11 @@ export function startWrites(io: WritesIo): Writes {
   function changed(control: ControlKey | null) {
     if (control !== null) shownOf.delete(control)
     version++
+    tell()
+  }
+
+  /** Tells the listeners, as a hold's start or end does, which changes what is unsaved and nothing any control shows. */
+  function tell() {
     for (const listener of listeners) listener()
   }
 
@@ -501,9 +506,19 @@ export function startWrites(io: WritesIo): Writes {
         const form = forms.get(control)
         return form !== undefined && formDirty(form.blank, storedOf(form), draft)
       }),
+    dirty: () =>
+      held > 0 || records.size > 0
+      || [...drafts].some(([control, draft]) => {
+        const form = forms.get(control)
+        return form !== undefined && formDirty(form.blank, storedOf(form), draft)
+      }),
     hold: () => {
       held++
-      return () => { held-- }
+      tell()
+      return () => {
+        held--
+        tell()
+      }
     },
     /* A draft the reader drops takes its way's toast and Retry with it, so no Retry is left to send what they threw away. A write
      * another way into the control pressed, such as a rename beside the settings, isn't the draft's: its refusal, toast and Retry
@@ -574,7 +589,25 @@ export function writesFor(qc: QueryClient, io?: Omit<WritesIo, "reads">): Writes
 export function startPage(qc: QueryClient, navigate: WritesIo["navigate"]): Writes {
   new QueryObserver(qc, stateRead).subscribe(() => {})
   new QueryObserver(qc, settingsRead).subscribe(() => {})
-  return writesFor(qc, { attempt, signIn, newId, say: sayToast, dismiss: dismissToast, navigate })
+  const writes = writesFor(qc, { attempt, signIn, newId, say: sayToast, dismiss: dismissToast, navigate })
+  askBeforeLeaving(writes)
+  return writes
+}
+
+/** While a draft, held typing, or an in-flight write is unsaved, the browser asks before a reload or closed tab drops it. */
+function askBeforeLeaving(writes: Writes) {
+  const ask = (e: BeforeUnloadEvent) => {
+    e.preventDefault()
+    e.returnValue = ""
+  }
+  let asking = false
+  writes.subscribe(() => {
+    const dirty = writes.dirty()
+    if (dirty === asking) return
+    asking = dirty
+    if (asking) window.addEventListener("beforeunload", ask)
+    else window.removeEventListener("beforeunload", ask)
+  })
 }
 
 /** A control with no draft: a select, a box, a button. It shows the daemon's view, or `sent` while its write is out. `way`

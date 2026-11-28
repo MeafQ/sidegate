@@ -153,7 +153,7 @@ export type Refused = { readonly what: string; readonly open: string | undefined
 export type PressHow<B, W extends string = string> = {
   readonly what: string
   readonly precondition?: Precondition
-  /** The conflict's words. Null: the item is gone from the data, so it was deleted elsewhere. Absent: "changed in another tab". */
+  /** The conflict's words. Null: the item is gone from the data, so it was deleted elsewhere. Absent: "changed elsewhere". */
   readonly conflict?: (data: ReadData) => Conflicted<B> | null
   /** What a daemon refusal is about when it isn't what the press names: an Exit refused as it is picked. Its name is the
    * toast's what, and its page, where it is fixed, the route of Open. Undefined: the refusal names `what`, with no button. */
@@ -170,7 +170,7 @@ export type PressHow<B, W extends string = string> = {
   /** A form's press: its form is closed now. A refusal the form draws that comes then is also said, at once. */
   readonly away?: () => boolean
   /** A form's press: the why of its conflict when it meets one sent again under its key after no answer, in place of "changed
-   * in another tab", since the press it repeats is all it is sure of. */
+   * elsewhere", since the press it repeats is all it is sure of. */
   readonly resentWhy?: string
   /** Which of the control's ways pressed it, where it has more than one, so only that one is drawn Pending. */
   readonly way?: W
@@ -700,7 +700,7 @@ export type Form<D extends object, B, R, W extends string = string> = {
   /** The field a refusal is about, from its reason and the fields the refused press changed: a refusal that a toast's Retry gets
    * still stands under the form while that field says what the Retry sent. Undefined: every field. */
   readonly fieldOf?: (reason: string, changed: ReadonlySet<keyof D>) => keyof D | undefined
-  /** The why of a conflict met by its write sent again under its key after no answer. Absent: "changed in another tab". */
+  /** The why of a conflict met by its write sent again under its key after no answer. Absent: "changed elsewhere". */
   readonly resentWhy?: string
 }
 
@@ -744,6 +744,9 @@ export type Writes = {
   /** Whether a reload of the page would lose something of the reader's: a draft that differs from what is stored, a write out or
    * kept for its Retry, or typing a component holds. */
   readonly unsaved: () => boolean
+  /** Whether a browser reload or tab close should ask before leaving: dirty drafts, in-flight writes, or held typing — not an
+   * already-failed one-click write kept only for its toast's Retry. */
+  readonly dirty: () => boolean
   /** Typing a component holds outside a form, until the release. */
   readonly hold: () => () => void
   /** Drops the draft and `way`'s refusal and its write that got no answer, so its Retry sends nothing, and that write's toast
@@ -783,6 +786,11 @@ export type Toast = {
   readonly stays: boolean
 }
 
+/** A conflict's why: the item moved since the page read it, in this tab's view or not. */
+const CHANGED_ELSEWHERE = "changed elsewhere"
+/** What fixes a form's conflict, whose draft stays. */
+const SAVE_AGAIN = "Save again to apply"
+
 /** The toast for an ending of `write`. Pure, so a table test reads every toast the page can say. */
 export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "refused" | "resentWhy">, ending: Ending, write: Write<unknown>): Toast {
   const what = how.what
@@ -805,8 +813,9 @@ export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "r
       return danger("was deleted")
     case "conflict": {
       const c = ending.conflicted
-      if (c === undefined) return warning("changed in another tab")
-      if (c.kind === "form") return warning(ending.resent && how.resentWhy !== undefined ? how.resentWhy : "changed in another tab", null, c.stored, true)
+      if (c === undefined) return warning(CHANGED_ELSEWHERE)
+      /* The draft stays over what is stored now, so its own Save is the fix: the toast says so after what moved. */
+      if (c.kind === "form") return warning(ending.resent && how.resentWhy !== undefined ? how.resentWhy : CHANGED_ELSEWHERE, null, [c.stored, SAVE_AGAIN].filter((w) => w !== null).join(" · "), true)
       return warning(`changed to ${c.theirs}`, { word: "Keep mine", act: { kind: "useMine", pressed: c.again.pressed, precondition: c.again.precondition } }, `Your value: ${c.mine}`)
     }
     case "landed":

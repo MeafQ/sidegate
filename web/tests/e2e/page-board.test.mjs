@@ -1740,14 +1740,14 @@ describe("Dashboard", () => {
     }
   })
 
-  for (const [wan, words, said, colour] of [["down", "WAN down", "Down", /text-destructive/], ["unknown", "WAN unknown", "Unknown", /text-warning/]]) {
-    test(`17. the top bar shows ${words} as a bare mark with no text, whose card says it`, async () => {
+  for (const [wan, words, said, colour, shown] of [["down", "WAN down", "Down", /text-destructive/, "WAN down"], ["unknown", "WAN unknown", "Unknown", /text-warning/, ""]]) {
+    test(`17. the top bar shows ${words} as a bare mark${shown ? " with its words beside it" : " with no text"}, whose card says it`, async () => {
       daemon.set({ wan })
       const { page, close } = await open("")
       try {
         const icon = page.locator("header").getByRole("button", { name: words, exact: true })
         await icon.waitFor()
-        assert.equal((await icon.innerText()).trim(), "")
+        assert.equal((await icon.innerText()).trim(), shown)
         assert.match(await icon.locator("svg").first().getAttribute("class"), colour)
         assert.match(await icon.locator("[data-slot=wan-cue] svg").getAttribute("class"), colour, "its cue says it by its shape too, in the same colour")
         assert.equal(await icon.getAttribute("data-variant"), null, "bare, as UniFi's mark beside it")

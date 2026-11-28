@@ -152,7 +152,7 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   return (
     <span className="flex min-w-0 flex-col gap-1 max-sm:flex-1">
       <span className="flex min-w-0 items-center gap-1" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}>
-        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold max-sm:w-auto max-sm:min-w-[8rem] max-sm:flex-1" value={naming.text} placeholder={placeholder}
+        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold max-md:text-base max-sm:w-auto max-sm:min-w-[8rem] max-sm:flex-1" value={naming.text} placeholder={placeholder}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }}
           onKeyDown={(e) => {

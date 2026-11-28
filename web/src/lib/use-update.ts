@@ -102,7 +102,7 @@ export function useUpdateWatch(): void {
     dismiss(updateControls.release)
     if (release === known.loaded) return
     const reload = () => window.location.reload()
-    if (writesFor(qc).unsaved()) say({ id: updateControls.release, mark: "ok", what: version, why: null, muted: null, button: { word: "Reload" }, stays: true }, reload)
+    if (writesFor(qc).unsaved()) say({ id: updateControls.release, mark: "ok", what: `Updated to ${version}`, why: "· save your changes first", muted: null, button: { word: "Reload" }, stays: true }, reload)
     else reload()
   }, [session, qc])
 }

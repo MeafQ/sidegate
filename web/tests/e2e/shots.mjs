@@ -622,7 +622,7 @@ try {
       let checked
       const held = new Promise((r) => { checked = r })
       await page.route("**/api/update/check", async (route) => { await held; await route.continue().catch(() => {}) })
-      await press(line.getByRole("button", { name: "Check for updates", exact: true }))
+      await press(line.getByRole("button", { name: "Check now", exact: true }))
       await picture("01-checking")
       checked()
       await updateButton.waitFor()
@@ -668,7 +668,7 @@ try {
       daemon.start()
       await line.getByText("v0.2.0", { exact: true }).waitFor({ timeout: 20_000 })
       await page.getByRole("button", { name: /^Gateway unreachable/ }).waitFor({ state: "detached" })
-      await line.getByRole("button", { name: "Check for updates", exact: true }).waitFor()
+      await line.getByRole("button", { name: "Check now", exact: true }).waitFor()
       await line.scrollIntoViewIfNeeded()
       await picture("08-landed")
 

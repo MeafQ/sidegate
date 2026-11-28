@@ -1,4 +1,4 @@
-import { Fact, type Line } from "@/components/card"
+import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
 import { FailedMark, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -102,10 +102,11 @@ export const cardLines = (stability: Stability): Line[] => [
 ]
 
 /** A server's mark, bare against the column's right edge, on the muted ground under the pointer. A tap or keyboard focus opens
- * its card beside it, and a screen reader hears its level and its card. Its tap area is 28px tall, and takes no more of the row's height than its line. */
-export function StabilityCell({ stability, className }: { stability: Stability; className?: string }) {
+ * its card beside it, or where `side` and `align` say, and a screen reader hears its level and its card. Its tap area is 28px
+ * tall, and takes no more of the row's height than its line. */
+export function StabilityCell({ stability, side = "left", align, className }: { stability: Stability; side?: Side; align?: Align; className?: string }) {
   return (
-    <Fact lines={() => cardLines(stability)} label={stability.heard} side="left" cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
+    <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
       <StabilityMark stability={stability} />
     </Fact>
   )

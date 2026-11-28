@@ -210,9 +210,9 @@ describe("a form's write, against a fake daemon", () => {
       await fated(page, "**/api/settings", (route) => route.fulfill({ status: 412, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "staleRevision", reason: "stale", message: "Changed by another editor." }) }))
       await retention.getByRole("radio", { name: "90d", exact: true }).click()
       await page.locator("button[data-control=settings]").click()
-      const said = toasts(page).filter({ hasText: "changed in another tab" })
+      const said = toasts(page).filter({ hasText: "changed elsewhere" })
       await said.waitFor()
-      assert.equal(await words(said), "Settings changed in another tab")
+      assert.equal(await words(said), "Settings changed elsewhere")
       assert.equal(await retention.getByRole("radio", { name: "90d", exact: true }).getAttribute("aria-checked"), "true")
       assert.equal(await page.locator("button[data-control=settings]").isEnabled(), true)
     } finally {

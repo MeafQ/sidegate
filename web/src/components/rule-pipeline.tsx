@@ -15,7 +15,7 @@ import { counted } from "@/lib/format"
 import { insertedRules, type InsertedRule } from "@/lib/rule-profile"
 import { listsOf } from "@/lib/rule-sources"
 import type { RuleListId, RuleListView, RuleSourceId, RuleSourceView, View } from "@/lib/schema"
-import { NEW_SPLIT_ROUTE } from "@/lib/slots"
+import { listed, NEW_SPLIT_ROUTE } from "@/lib/slots"
 import { splitRouteRefusalWords } from "@/lib/troubles"
 import type { ControlKey, Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -218,11 +218,17 @@ export const MatchingHelp = () => (
   </div>
 )
 
-/** Under the card: why the daemon refused the write, and Retry while it never answered. */
-export function WriteTrouble({ refusal, unheard, onRetry }: { refusal: Refusal | null; unheard: boolean; onRetry: () => void }) {
+/** The names of the draft's lists with no entries loaded, which a rule can't match on yet. */
+const unloadedOf = (rules: readonly DraftRule[], view: View) =>
+  [...new Set(rules.flatMap((rule) => view.ruleLists.filter((l) => l.id === rule.list && l.domainCount + l.ipCount === 0).map((l) => l.name)))]
+
+/** Under the card: why the daemon refused the write, naming the lists it is about where the draft knows them, and Retry while it
+ * never answered. */
+export function WriteTrouble({ refusal, unheard, rules, view, onRetry }: { refusal: Refusal | null; unheard: boolean; rules: readonly DraftRule[]; view: View; onRetry: () => void }) {
+  const unloaded = refusal?.reason === "ruleListEmpty" ? unloadedOf(rules, view) : []
   return (
     <>
-      {refusal !== null && <FieldError>{splitRouteRefusalWords(refusal)}</FieldError>}
+      {refusal !== null && <FieldError>{unloaded.length > 0 ? `${listed(unloaded)} not loaded yet` : splitRouteRefusalWords(refusal)}</FieldError>}
       {unheard && (
         <div className="flex items-center gap-2">
           <NoAnswer />

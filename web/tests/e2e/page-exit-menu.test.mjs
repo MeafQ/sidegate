@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, server, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
-  servePage, BASE, daemon, ENGINES, highlightOf, manyServers, nav, open, readsAnswered, requests, shownWords, tile, toneOf,
+  servePage, BASE, daemon, ENGINES, highlightOf, manyServers, nav, open, opened, readsAnswered, requests, shownWords, tile, toneOf,
   until,
 } from "./page-harness.mjs"
 
@@ -891,6 +891,30 @@ describe("the Exit menu", () => {
       release()
       await box.getByText("15 / 21 ms").waitFor()
       assert.equal(await nav(page).getByRole("button", { name: "All servers: HTTP 502", exact: true }).count(), 0, "a read that lands clears the failure")
+    } finally {
+      await close()
+    }
+  })
+
+  test("coarse-pointer Exit menu avoids focusing search on open, yet hands off ArrowDown and typing", async () => {
+    const { page, context, close } = await open("", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await context.newCDPSession(page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const menu = opened(page)
+      await menu.waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "popover-content", "focus lands on menu container on coarse pointer")
+      await page.keyboard.press("ArrowDown")
+      await until(async () => (await highlightOf(menu)).drawn[0] === "block", "ArrowDown hands off from menu container to move highlight")
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "detached" })
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      await menu.waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "popover-content", "reopen still focuses menu container")
+      await page.keyboard.type("fra")
+      const search = menu.locator("[cmdk-input]")
+      await until(async () => (await search.inputValue()) === "fra", "typing from container hands off into Search")
     } finally {
       await close()
     }

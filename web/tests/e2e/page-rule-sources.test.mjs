@@ -971,6 +971,23 @@ describe("a split route's rule lists", () => {
       await close()
     }
   })
+
+  test("phone bundle row keeps both its name and rolled-up trouble readable at 390px", async () => {
+    seed(bundle({ ...STREAMING, state: { ...STREAMING.state, failureCode: "missing_tag", missingTags: ["youtube"] } }))
+    const { page, close } = await open("rule-lists", { width: 390, height: 844, touch: true })
+    try {
+      const btn = fold(page, "geosite.dat")
+      await btn.waitFor()
+      const nameBox = await btn.locator('[title="geosite.dat"]').boundingBox()
+      assert.ok(nameBox && nameBox.width >= 50, `bundle name stays readable at 390px (got ${nameBox?.width})`)
+      const trouble = btn.locator('[title^="Missing tag"]')
+      await trouble.waitFor()
+      const clipped = await trouble.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+      assert.equal(clipped, false, "rolled-up trouble is not clipped at 390px")
+    } finally {
+      await close()
+    }
+  })
 })
 
 /** Each run of words in a row with the WCAG contrast it has on the grounds under it, each ground composited in turn on a canvas the way

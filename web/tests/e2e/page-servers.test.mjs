@@ -932,6 +932,8 @@ describe("the Servers table at rest", () => {
           else await dialog.getByRole("button", { name: "Close" }).click()
           await dialog.waitFor({ state: "detached" })
           await until(() => name.evaluate((el) => el === document.activeElement), `the keys on Frankfurt's name after ${shut}`)
+          await page.waitForTimeout(250)
+          assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, `closing by ${shut} does not pop the server's card`)
         }
       } finally {
         await close()

@@ -24,6 +24,8 @@ import { cn } from "@/lib/utils"
 const IN_USE = "Already in this split route"
 const PLACEHOLDER = "https://…\nexample.com\n1.1.1.1/32"
 const HINT = "Paste an HTTPS URL, or one domain or IPv4 CIDR per line"
+/** Words in the status line: cut to one line on a wide screen, to two on a phone. */
+const CUT = "min-w-0 sm:truncate max-sm:line-clamp-2 max-sm:whitespace-normal"
 
 /** Add rule list's draft. A name that is null follows what the page suggests of the text, and a bundle list's name what its tags do. */
 type AddDraft = { name: string | null; text: string; refresh: Refresh; listName: string | null; tags: readonly string[] }
@@ -62,13 +64,13 @@ function wordOf(plan: Plan, inserting: boolean): string {
   }
 }
 
-/** The one line under the text that says what it is, one line tall whatever it says, so the dialog never jumps: its hint, its read,
- * what the read found, or why it can't be added. */
+/** The line under the text that says what it is, as tall whatever it says, so the dialog never jumps: its hint, its read, what the
+ * read found, or why it can't be added. On a phone, where there is no hover to read what is cut, it keeps two lines' height. */
 function StatusLine({ id, inspection, error, warning, unanswered, typed, inUse, onRetry }: {
   id: string; inspection: Inspection; error: string | null; warning: string | null; unanswered: boolean; typed: ReturnType<typeof readRuleText>; inUse: boolean; onRetry: () => void
 }) {
-  const line = "flex h-5 min-w-0 items-center gap-2 text-xs"
-  if (error !== null) return <FieldError id={`${id}-error`} className={cn(line, "[&>*]:truncate")}><span title={error}>{error}</span></FieldError>
+  const line = "flex h-5 min-w-0 items-center gap-2 text-xs max-sm:h-8 max-sm:leading-4"
+  if (error !== null) return <FieldError id={`${id}-error`} className={line}><span title={error} className={CUT}>{error}</span></FieldError>
   if (unanswered) return <div className={line}><NoAnswer id={`${id}-no-answer`} /></div>
   if (typed.kind === "url" && inspection.kind === "running") {
     return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" />Inspecting…</span>
@@ -77,20 +79,20 @@ function StatusLine({ id, inspection, error, warning, unanswered, typed, inUse, 
     const words = `Couldn't read the URL: ${inspection.words}`
     return (
       <span role="alert" className={line}>
-        <Toned tone="bad" className="min-w-0 truncate"><span title={words}>{words}</span></Toned>
+        <Toned tone="bad" className="min-w-0"><span title={words} className={CUT}>{words}</span></Toned>
         <Button size="xs" variant="outline" className="shrink-0" onClick={onRetry}><RotateCcwIcon />Retry</Button>
       </span>
     )
   }
-  if (warning !== null) return <Toned tone="warn" className={cn(line, "truncate")}>{warning}</Toned>
+  if (warning !== null) return <Toned tone="warn" className={line}><span className={CUT}>{warning}</span></Toned>
   const existing = existingOf(inspection)
-  if (typed.kind === "url" && existing) return <Toned tone="warn" className={cn(line, "truncate")}>{inUse ? IN_USE : `Already added as ${existing.name}`}</Toned>
+  if (typed.kind === "url" && existing) return <Toned tone="warn" className={line}><span className={CUT}>{inUse ? IN_USE : `Already added as ${existing.name}`}</span></Toned>
   const read = typed.kind === "url" ? readOf(inspection) : null
   const words = read === null ? (typed.kind === "pasted" ? `Pasted · ${counted(typed.entries, "entry", "entries")}` : HINT)
     : read.format === "single" ? `Single list · ${counted(read.entries.domains + read.entries.ips, "entry", "entries")}`
     : read.format === "profile" ? `Profile · ${read.profile.name.trim() || "Unnamed"} · ${counted(read.profile.buckets.length, "list")}`
     : `Bundle · ${counted(read.tags.length, "tag")}`
-  return <span role="status" className={cn(line, "text-muted-foreground")}><span className="truncate">{words}</span></span>
+  return <span role="status" className={cn(line, "text-muted-foreground")}><span className={CUT}>{words}</span></span>
 }
 
 /** One opening of Add rule list, as Add source's: its control is the opening's own, and an Add of what the add with no answer sent is

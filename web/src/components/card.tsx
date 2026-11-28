@@ -1,5 +1,6 @@
-import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
+import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { Popover as P, Slot } from "radix-ui"
+import { focusCameBack } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
 /** How a card opens. A fact that does nothing else opens on hover, keyboard focus and a tap, and a second tap, a tap elsewhere or
@@ -38,6 +39,8 @@ export function Rows({ lines, className }: { lines: readonly Line[]; className?:
 
 /** Where a card opens beside what it describes. On a phone there is no beside, so every card opens under it. */
 export type Side = "left" | "right" | "bottom"
+/** Which edge of what it describes a card lines up with on a wide screen: under it, centred unless it says; beside it, its top. */
+export type Align = "start" | "center" | "end"
 
 /** On a phone a card stands under its trigger, 16px in from the edge of the screen the trigger is nearer, whatever its place in its
  * row: anchored there with no width, a card opening from it is pushed back in by the 16px it keeps from the edge. */
@@ -162,7 +165,8 @@ function useCard(opens: Opens, held?: Held) {
     onPointerUp: () => { if (opens === "button") step({ type: "up" }) },
     onPointerCancel: () => step({ type: "cancel" }),
     onContextMenu: (e: MouseEvent) => { if (opens === "button" && (pointer.current.press.kind === "none" || pointer.current.press.by !== "mouse")) e.preventDefault() },
-    onFocus: () => { if (focuses && pointer.current.press.kind === "none") setOpen(true) },
+    /* The keys coming back from a dialog or menu that closed aren't the reader reaching it, so its card stays shut. */
+    onFocus: (e: FocusEvent) => { if (!focusCameBack(e.currentTarget) && focuses && pointer.current.press.kind === "none") setOpen(true) },
     onBlur: () => {
       step({ type: "blur" })
       if (focuses) setOpen(false)
@@ -202,13 +206,13 @@ function useCard(opens: Opens, held?: Held) {
 /** A card's lines, each in its own row and in the text's colour, the widest fitting the screen and wrapping. Named lines are rows,
  * their names in one muted column and their values in the next. A card that holds a control is read by a screen reader; one that
  * holds only words is not, since its trigger says them. */
-function CardContent({ scope, lines, side = "bottom", level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side">) {
+function CardContent({ scope, lines, side = "bottom", align, level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: Align; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
   const beside = useWide() || level
   const named = lines.some((l) => l.name !== undefined)
   const marked = lines.some((l) => l.mark !== undefined)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={beside ? side : "bottom"} align={beside && side === "bottom" ? "center" : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
+      <P.Content {...scope} side={beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" ? "center" : "start")) : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
         className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
@@ -241,8 +245,8 @@ const FACT_CUE = {
  * card's lines. Its tap area is 28px tall. Each child is its own row, so a run of words and elements goes in one element. `cue` says
  * what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds, as a chip's word is drawn, named by
  * `label`. */
-export function Fact({ lines, className, label, side, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
-  lines: Lines; className?: string; label?: string; side?: Side
+export function Fact({ lines, className, label, side, align, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
+  lines: Lines; className?: string; label?: string; side?: Side; align?: Align
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
   onKeyDown?: (e: KeyboardEvent) => void
@@ -265,7 +269,7 @@ export function Fact({ lines, className, label, side, level, held, onKeyDown, di
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
       )}
-      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} level={level} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} />}
     </>
   )
 }

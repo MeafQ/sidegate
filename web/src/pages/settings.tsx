@@ -103,7 +103,7 @@ function KeyField({ view }: { view: View | undefined }) {
       <FieldLabel htmlFor={KEY_FIELD}>API key</FieldLabel>
       <div className={SAVE_ROW}>
         <InputGroup className={cn("min-w-0 max-w-80 flex-1", pending && "text-muted-foreground")}>
-          <InputGroupInput id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono text-xs/relaxed"
+          <InputGroupInput id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono text-xs/relaxed max-md:text-base"
             placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
             aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })} />
         </InputGroup>
@@ -244,7 +244,7 @@ function CheckForUpdatesBox() {
         : (
           <button type="button" role="checkbox" id={CHECK_FIELD} aria-checked={on} data-state={on ? "checked" : "unchecked"} disabled={stored === null}
             aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined} data-control={actions.checkForUpdates.control}
-            className={cn("group/box flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50", busy && write.slow && "opacity-50")}
+            className={cn("group/box relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50", busy && write.slow && "opacity-50")}
             onClick={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }}>
             <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
               {on && <CheckIcon className="size-3.5" />}

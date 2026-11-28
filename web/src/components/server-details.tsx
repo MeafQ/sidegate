@@ -15,6 +15,7 @@ import { Drawn } from "@/components/facet"
 import { countryDrawing } from "@/components/flag"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, ago, countryName, ms, msPair } from "@/lib/format"
 import { useNow } from "@/lib/clock"
+import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
 import type { ServerView, ProbeResult } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -91,7 +92,7 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
   return (
     /* It opens at once. The week's block waits in its own frame, so the read that lands doesn't resize it. */
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); from.focus() } }}>
+      <DialogContent onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); focusBack(from) } }}>
         <DialogHeader>
           <DialogTitle>{server.label}</DialogTitle>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">

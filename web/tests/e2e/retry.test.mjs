@@ -117,7 +117,7 @@ describe("a conflict is on screen", () => {
           await unheardUntilSaved(page)
           await editor.other()
           await save.click()
-          const conflict = toastSaying(page, "changed in another tab")
+          const conflict = toastSaying(page, "changed elsewhere")
           await conflict.waitFor()
           await until(() => onScreen(conflict), "the toast on screen", 2000)
           assert.equal(await conflict.getByRole("button", { name: /Keep mine|Retry/ }).count(), 0, "no button but its ×")

@@ -3,6 +3,7 @@ import { ActivityIcon } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
+import { Quiet } from "@/components/status"
 import { ReasonMark, SwitchTimeline, TimelineWaiting } from "@/components/switch-timeline"
 import { REASON_WORDS } from "@/lib/format"
 import { serversRead, switchesRead, useReplaced, useServerIndex, useSwitches, useView } from "@/lib/queries"
@@ -46,7 +47,7 @@ export function EventsPage() {
       )}
       <Loaded query={switchesRead} skeleton={<Card><CardContent><TimelineWaiting /></CardContent></Card>}>
         {(events) => {
-          if (none) return <EmptyState icon={<ActivityIcon />} title="No events yet" />
+          if (none) return <EmptyState icon={<ActivityIcon />} title="No events yet"><Quiet>Failovers and server switches appear here.</Quiet></EmptyState>
           const shown = events.filter((e) => (slot === ALL || e.slots.some((id) => id === slot)) && (reason === ALL || e.reason === reason))
           /* A replaced server has no slot and no reason, so any filter hides it. */
           const shownReplaced = slot === ALL && reason === ALL ? replaced : []

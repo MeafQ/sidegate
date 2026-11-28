@@ -8,6 +8,8 @@ export const NEW_SPLIT_ROUTE = "/split-route/new"
 
 /** The address of a stored split route. */
 export const splitRouteAt = (id: string) => `/split-routes/${id}`
+/** The Dashboard's state for a link that names a client: the board brings its tile into view. */
+export const revealing = (slot: string) => ({ revealSlot: slot })
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =

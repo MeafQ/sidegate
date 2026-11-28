@@ -11,6 +11,7 @@ import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { updateRead } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
+import { focusBack } from "@/lib/focus"
 import { useCheck, useUpdate } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
@@ -73,10 +74,12 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   )
 }
 
+/** Check now, the icon that asks for a release at once: named apart from the Check for updates box beside it, which turns the
+ * automatic check on or off. */
 function Check() {
   const check = useCheck()
   return (
-    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check for updates" title="Check for updates" disabled={check.out} aria-busy={check.out || undefined} onClick={check.press}>
+    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" disabled={check.out} aria-busy={check.out || undefined} onClick={check.press}>
       {check.out ? <ButtonSpinner /> : <RefreshCwIcon />}
     </Button>
   )
@@ -115,7 +118,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
       {press?.kind === "check" && press.unchecked && <Unchecked {...press.unchecked} />}
       {asking && (
         <Confirm offer={asking} onUpdate={() => update.press(asking)} onClose={() => setAsking(null)}
-          onClosed={() => { const buttons = line.current?.querySelectorAll("button"); buttons?.item(buttons.length - 1)?.focus() }} />
+          onClosed={() => { const buttons = line.current?.querySelectorAll("button"); const last = buttons?.item(buttons.length - 1); if (last) focusBack(last) }} />
       )}
     </div>
   )

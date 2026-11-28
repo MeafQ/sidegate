@@ -16,6 +16,7 @@ import { deleteTakes } from "@/lib/rule-sources"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
+import { focusBack } from "@/lib/focus"
 import { counted, timeLeft } from "@/lib/format"
 import { exitWords, listName, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -299,7 +300,7 @@ const deletingOf = (remove: Pick<Shown<void, unknown, ItemWay>, "phase" | "way" 
  * the page's heading, so the keys stay on the page. */
 function giveFocusBack(opener: HTMLElement | null) {
   if (opener?.isConnected) {
-    opener.focus()
+    focusBack(opener)
     return
   }
   const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")

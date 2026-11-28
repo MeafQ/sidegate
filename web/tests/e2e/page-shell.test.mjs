@@ -1360,4 +1360,25 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       }
     }
   })
+
+  test("coarse pointer keeps Skip to content out of flow and phone inputs at least 16px", async () => {
+    const { page, context, close } = await open("", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await context.newCDPSession(page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await page.getByRole("list", { name: "VPN Clients" }).waitFor()
+      const mainX = () => page.locator("[data-slot=main]").evaluate((el) => Math.round(el.getBoundingClientRect().left))
+      assert.equal(await mainX(), 0, "hidden skip link does not push main sideways on coarse pointer")
+      const skip = page.getByRole("link", { name: "Skip to content" })
+      await skip.focus()
+      assert.equal(await skip.evaluate((el) => getComputedStyle(el).position), "fixed", "focused skip link stays fixed on coarse pointer")
+      assert.equal(await mainX(), 0, "focused skip link does not push main sideways")
+      await page.goto(daemon.url + "settings")
+      const apiKey = page.getByLabel("API key")
+      await apiKey.waitFor()
+      assert.ok(parseFloat(await apiKey.evaluate((el) => getComputedStyle(el).fontSize)) >= 16, "phone input font size stays >= 16px")
+    } finally {
+      await close()
+    }
+  })
 })

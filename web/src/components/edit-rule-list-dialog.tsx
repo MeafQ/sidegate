@@ -187,7 +187,7 @@ function EditPicked({ list, source, view, focusEntries, onClose }: { list: RuleL
   return (
     <SettingsDialog title="Edit rule list" description={list.name} held={form.sending && form.way === "save"} dirty={form.dirty} onClose={close} className="sm:max-w-lg">
       <div className="flex flex-col gap-4" data-control={actions.ruleList(list.id).control}>
-        {splits.length > 0 && <Quiet className="-mt-2 text-xs/relaxed [overflow-wrap:anywhere]">Used by {listed(splits)}{(manual || tagged) && " · Saving reconnects active connections"}</Quiet>}
+        {splits.length > 0 && <Quiet className="-mt-2 text-xs/relaxed [overflow-wrap:anywhere]">Used by {listed(splits)}{(manual || tagged) && " · Saving interrupts active connections"}</Quiet>}
         {list.state?.removedUpstream && source !== null && (
           <Notice>{source.name} no longer has this list.{snapshot && ` Still matching the ${snapshot} snapshot.`} Remove it from <SplitLinks list={list} view={view} /> to delete it.</Notice>
         )}

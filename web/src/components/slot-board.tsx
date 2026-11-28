@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
-import { Link } from "react-router"
+import { Link, useLocation } from "react-router"
 import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PencilIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -583,7 +583,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
  * so its header holds the way to UniFi's settings. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-h-28 min-w-0 gap-2 border p-3 ring-0" role="group" aria-label={name}>
+    <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 gap-2 border p-3 ring-0 sm:min-h-28" role="group" aria-label={name}>
       <div className="flex min-h-6 items-center gap-2">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium">{name}</span>
@@ -699,14 +699,17 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
       {error !== null && <FieldError id={errorId}>{error}</FieldError>}
       <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new client" className="w-full" />
       <div className="flex min-h-6 items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="outline" disabled={creating} onClick={cancel}>Cancel</Button>
-        <Button type="button" size="sm" disabled={creating || taken || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
+        <Button type="button" size="sm" variant="outline" className={PHONE_SIZED} disabled={creating} onClick={cancel}>Cancel</Button>
+        <Button type="button" size="sm" className={PHONE_SIZED} disabled={creating || taken || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
           {creating && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create
         </Button>
       </div>
     </Card>
   )
 }
+
+/** A board button a thumb presses: 36px tall on a phone, the board's small size on a wider screen. */
+const PHONE_SIZED = "max-sm:h-9 max-sm:px-3"
 
 /** The board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the chevron end uncut: three at 1280px,
  * one on a phone. */
@@ -740,6 +743,14 @@ export function Board({ data }: { data: View }) {
   const { known, limit } = data.vpnClients
   /* At UniFi's limit there is no box to add with, so its words stand under the board in its place. */
   const full = known && limit > 0 && board.free === 0
+  /* A link that names a client, as a pool's Used by does, brings its tile into view once the page has opened at its top. */
+  const { key, state } = useLocation() as { key: string; state: { revealSlot?: SlotView["id"] } | null }
+  const reveal = state?.revealSlot
+  useEffect(() => {
+    if (!reveal) return
+    const frame = requestAnimationFrame(() => showTile(reveal))
+    return () => cancelAnimationFrame(frame)
+  }, [key, reveal])
   return (
     <>
       {offline.length > 0 && <OfflineSummary failed={offline} />}
@@ -779,8 +790,8 @@ export function BoardWaiting() {
 /** An address the page doesn't have. The top bar names it, so the block holds the mark and the way out. */
 export function NotFound() {
   return (
-    <EmptyState icon={<FileQuestionIcon aria-label="Not found" />}>
-      <Button asChild variant="outline"><Link to="/">Dashboard</Link></Button>
+    <EmptyState icon={<FileQuestionIcon aria-label="Not found" />} title="This page doesn't exist or was removed.">
+      <Button asChild variant="outline"><Link to="/">Back to Dashboard</Link></Button>
     </EmptyState>
   )
 }

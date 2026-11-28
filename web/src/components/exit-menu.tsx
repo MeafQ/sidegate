@@ -296,13 +296,37 @@ function MenuFrame({ open, search, setSearch, cards, failed = null, align = "sta
 }) {
   const { setOpened } = cards
   const content = useRef<HTMLDivElement>(null)
-  const toSearch = () => content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
+  /* On a touch screen the keyboard a focused search brings up would cover the menu, so there the menu itself takes the keys and a
+   * tap in the search brings the keyboard. */
+  const toSearch = () => {
+    if (matchMedia(TOUCH).matches) content.current?.focus({ preventScroll: true })
+    else content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
+  }
   useLayoutEffect(() => { if (open) toSearch() }, [open])
   return (
     /* The popover's own first focus would land on the band's first button, Keep on a timed switch, where a held Enter keeps it:
      * the search takes it instead. */
     <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(32rem,calc(100vw-2rem))] p-0"
-      onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }} {...CLOSING_TAKES_NOTHING}>
+      onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        const input = e.currentTarget.querySelector<HTMLInputElement>("[cmdk-input]")
+        if (!input) return
+        if (moves(e) || (e.key === "Enter" && !e.repeat)) {
+          e.preventDefault()
+          input.focus({ preventScroll: true })
+          input.dispatchEvent(new window.KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true }))
+        } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault()
+          input.focus({ preventScroll: true })
+          setSearch(search + e.key)
+        } else if (e.key === "Backspace" && search !== "") {
+          e.preventDefault()
+          input.focus({ preventScroll: true })
+          setSearch(search.slice(0, -1))
+        }
+      }}
+      {...CLOSING_TAKES_NOTHING}>
       <Menu className="min-h-0" highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
         onClickCapture={(e) => {
           if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
@@ -503,6 +527,9 @@ type Timed = {
 type Hold = "always" | HoldSeconds
 const HOLDS: readonly Hold[] = ["always", ...HOLD_SECONDS]
 
+/** A screen whose pointer is a finger. */
+const TOUCH = "(pointer: coarse)"
+
 /** A held Enter's repeats press nothing: the Enter that opened the menu lands in its search, never on the band's Keep or Revert. */
 const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
@@ -513,11 +540,12 @@ function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert
   const inBand = useRef(false)
   useLayoutEffect(() => {
     const band = bandRef.current
-    const content = band?.closest("[data-slot=popover-content]")
+    const content = band?.closest<HTMLElement>("[data-slot=popover-content]")
     return () => {
       const active = document.activeElement
       if (content && (band?.contains(active) || (inBand.current && (active === null || active === document.body)))) {
-        content.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
+        const target = matchMedia(TOUCH).matches ? content : content.querySelector<HTMLElement>("[cmdk-input]")
+        target?.focus({ preventScroll: true })
       }
     }
   }, [])

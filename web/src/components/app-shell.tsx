@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
 import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { ActionCard, Fact, type Line } from "@/components/card"
@@ -33,8 +33,9 @@ const STALE = "opacity-50"
 /** A top bar mark: an icon with no words, whose card, the page's Card, says them. It is a 28px square. */
 const TOP_MARK = "min-w-7 items-center justify-center [&_svg]:size-4"
 
-/** Nothing while the WAN is up, as UniFi's and the gateway's marks beside it. Down or unknown, its globe, whose card says the state.
- * Gone while it had the keys, it leaves them on the Theme button beside it. */
+/** Nothing while the WAN is up, as UniFi's and the gateway's marks beside it. Down or unknown, its globe, whose card says the state;
+ * down, which stops every client, it says so in words beside the globe too, where the bar has room. Gone while it had the keys, it
+ * leaves them on the Theme button beside it. */
 export function WanStatus({ wan, stale = false }: { wan: "up" | keyof typeof WAN_STATES; stale?: boolean }) {
   if (wan === "up") return null
   return <WanMark wan={wan} stale={stale} />
@@ -51,11 +52,12 @@ function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean 
   }, [])
   return (
     <span ref={box} className="contents">
-      <Fact label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", stale && STALE)}>
+      <Fact label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", wan === "down" && "sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
         <span className="relative inline-flex">
           {icon}
           <span data-slot="wan-cue" className="bg-background absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full">{cue}</span>
         </span>
+        {wan === "down" && <span aria-hidden className="text-destructive text-xs font-medium whitespace-nowrap max-sm:hidden">WAN down</span>}
       </Fact>
     </span>
   )
@@ -136,6 +138,20 @@ export const useAdd = () => useOutletContext<Shell>().add
 /** Makes a group through the shell's one maker, for Save as group. */
 export const useNewGroup = () => useOutletContext<Shell>().newGroup
 
+/** The app's name, as its list's heading says it. */
+const APP = "sidegate"
+/** The page's content, where Skip to content leads. */
+const CONTENT = "main-content"
+
+/** Gives the keys to the page's content, which takes them only for this, so a click on its ground still leaves them on the page. */
+function skipToContent() {
+  const content = document.getElementById(CONTENT)
+  if (!content) return
+  content.tabIndex = -1
+  content.addEventListener("blur", () => content.removeAttribute("tabindex"), { once: true })
+  content.focus({ preventScroll: true })
+}
+
 const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/split-routes?\//, "Split route"], [/^\/rule-lists$/, "Rule lists"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
@@ -164,6 +180,10 @@ export function AppShell() {
   const named = !view.data || !/^\/(sources|groups|split-routes)\//.test(pathname) || pathname === NEW_GROUP
     || rows.some((r) => r.to === pathname) || view.data.splitRoutes.some((sr) => splitRouteAt(sr.id) === pathname)
   const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]) || "Not found"
+  /* The tab says the page, by the name of what it is of where it is one, after the Dashboard's bare name. */
+  const entity = named ? (rows.find((r) => r.to === pathname)?.name ?? view.data?.splitRoutes.find((sr) => splitRouteAt(sr.id) === pathname)?.name) : undefined
+  const tab = pathname === "/" ? APP : `${entity ?? title} · ${APP}`
+  useEffect(() => { document.title = tab }, [tab])
   const lists = useListsTrouble()
   const board = useBoardTrouble()
   const worst = worstOf(standings, [...lists, ...board.troubles])
@@ -171,6 +191,9 @@ export function AppShell() {
 
   return (
     <div className="bg-sidebar text-sidebar-foreground flex h-svh">
+      {/* The keyboard's first stop, shown only while it has the keys: past the list, to the page. */}
+      <a href={`#${CONTENT}`} className={cn(buttonVariants({ variant: "outline" }), "bg-background fixed top-2 left-2 z-50 transition-none not-focus:sr-only")}
+        onClick={(e) => { e.preventDefault(); skipToContent() }}>Skip to content</a>
       <aside className="w-64 shrink-0 max-md:hidden">{nav(null, true)}</aside>
       <Sheet open={menu} onOpenChange={setMenu}>
         {/* A page opened from it keeps the focus it takes, as a new group's name does. */}
@@ -199,7 +222,7 @@ export function AppShell() {
           </span>
         </header>
         {/* While a toast is shown the content has room under it as tall as the toasts (`Toasts` sets --toast-room). */}
-        <div ref={scroller} data-scroller className="@container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        <div ref={scroller} id={CONTENT} data-scroller className="outline-none @container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           <div className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pt-4 pb-[max(1rem,var(--toast-room,0px))] text-xs/relaxed transition-opacity md:pt-6 md:pb-[max(1.5rem,var(--toast-room,0px))] lg:px-6", BLOCK_GAP, stale && STALE)}>
             <Outlet context={{ add: adding.open, newGroup } satisfies Shell} />
           </div>

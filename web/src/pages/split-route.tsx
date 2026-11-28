@@ -19,7 +19,7 @@ import { counted } from "@/lib/format"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import { insertedRules, ruleExit, splitRouteName } from "@/lib/rule-profile"
 import type { Exit, LeafExit, RuleId, ServerExit, SlotRuleInput, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
-import { exitWords, splitRouteAt, toRuleInput } from "@/lib/slots"
+import { exitWords, revealing, splitRouteAt, toRuleInput } from "@/lib/slots"
 import { NAME_IN_USE } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
@@ -148,12 +148,13 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             <span>Used by</span>
             {usedBy.map(({ slot, reverts }, i) => (
               <span key={slot.id} className="inline-flex items-center gap-1.5">
-                {i > 0 && <span aria-hidden>·</span>}
-                <Link to="/" className="group/link text-foreground inline-flex items-center gap-1.5" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
+                <Link to="/" state={revealing(slot.id)} className="group/link text-foreground inline-flex items-center gap-1.5" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
                   <SlotDot slot={slot} servers={servers} />
                   <span className="decoration-foreground/50 group-hover/link:decoration-foreground pb-0.5 underline underline-offset-2">{slot.name}</span>
                 </Link>
                 {reverts && <span>(reverts)</span>}
+                {/* Each name but the last ends in its dot, so a line that wraps never starts with one. */}
+                {i < usedBy.length - 1 && <span aria-hidden>·</span>}
               </span>
             ))}
           </div>
@@ -165,7 +166,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       <PipelineCard {...card} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} dirty={form.dirty} flagIncomplete
         onChangeDefault={(to) => edit({ default: to })} />
 
-      <WriteTrouble refusal={form.refusal} unheard={form.unheard} onRetry={form.retry} />
+      <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />
 
       {(form.dirty || saving) && (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
@@ -330,7 +331,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
           onChangeDefault={(to) => form.edit({ default: to })} />
       </div>
 
-      <WriteTrouble refusal={form.refusal} unheard={form.unheard} onRetry={form.retry} />
+      <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
         {!prompts ? null : incompleteAt >= 0 ? <CompleteRule at={incompleteAt} verb="create" onPress={toIncomplete} />

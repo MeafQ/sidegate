@@ -143,7 +143,7 @@ export const REFUSAL_WORDS = {
   notJSON: "Invalid request",
   malformed: "Invalid request",
   preconditionMissing: "Out of date",
-  stale: "Changed in another tab",
+  stale: "Changed elsewhere",
   unavailable: "Unavailable",
   busy: "Busy",
   notSaved: "Not saved",

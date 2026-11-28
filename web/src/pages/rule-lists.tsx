@@ -254,13 +254,16 @@ function GroupHeader({ source, lists, view, shown, held, opener }: { source: Rul
         <span className="flex w-full min-w-0 items-center gap-3">
           <button type="button" data-fold aria-expanded={shown} aria-disabled={held || undefined} title={held ? "Clear the search to fold" : undefined} onClick={() => { if (!held) opener.toggle(source.id) }}
             className="group/toggle focus-visible:ring-ring/50 flex w-full min-w-0 flex-1 flex-col items-start gap-0.5 rounded-md text-left outline-none focus-visible:ring-2">
-            <span className="flex max-w-full min-w-0 items-center gap-2">
-              <span className="truncate font-medium" title={source.name}>{source.name}</span>
-              <span className="bg-muted/70 text-muted-foreground ring-border/70 group-hover/toggle:bg-muted group-hover/toggle:text-foreground inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums ring-1 transition-colors ring-inset">
-                {counted(lists.length, "list")}<Chevron aria-hidden className="size-3" />
+            <span className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 sm:flex-nowrap">
+              {/* Name and count stay on one line; below sm a rolled-up trouble wraps to its own line so neither is cut on a phone. */}
+              <span className="flex max-w-full min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate font-medium sm:min-w-[8ch]" title={source.name}>{source.name}</span>
+                <span className="bg-muted/70 text-muted-foreground ring-border/70 group-hover/toggle:bg-muted group-hover/toggle:text-foreground inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums ring-1 transition-colors ring-inset">
+                  {counted(lists.length, "list")}<Chevron aria-hidden className="size-3" />
+                </span>
               </span>
               {trouble !== null ? (
-                <Toned tone={trouble.tone} className="inline-flex shrink-0 items-center gap-1 text-[11px]"><AlertTriangleIcon aria-hidden className="size-3" />{trouble.words}</Toned>
+                <Toned tone={trouble.tone} className="inline-flex min-w-0 items-center gap-1 text-[11px] max-sm:basis-full"><AlertTriangleIcon aria-hidden className="size-3 shrink-0" /><span className="sm:truncate" title={trouble.words}>{trouble.words}</span></Toned>
               ) : fresh > 0 && <Quiet className="shrink-0 text-[11px]">· {fresh} new</Quiet>}
             </span>
             <Subtitle><span className="shrink-0 whitespace-pre">{`${KIND_WORDS[kind]} · `}</span><Address source={source} /></Subtitle>
@@ -417,7 +420,7 @@ function Lists({ view }: { view: View }) {
           <Toolbar>
             <InputGroup className="w-56 max-sm:min-w-0 max-sm:flex-1">
               <InputGroupAddon><SearchIcon /></InputGroupAddon>
-              <InputGroupInput placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <InputGroupInput placeholder="Search" aria-label="Search rule lists" value={search} onChange={(e) => setSearch(e.target.value)} />
               {search !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton></InputGroupAddon>}
             </InputGroup>
             <Button className="ml-auto" onClick={add}><PlusIcon />Add rule list</Button>

@@ -323,7 +323,7 @@ describe("the table of orderings", () => {
     w.daemon.other("api/settings", { secondField: 3600, analyticsRetentionDays: 45 })
     await w.land(0)
     await w.read("settings")
-    assert.deepEqual(w.toasts(), ["Settings · changed in another tab · Retention 45d"])
+    assert.deepEqual(w.toasts(), ["Settings · changed elsewhere · Retention 45d · Save again to apply"])
     assert.equal(w.said[0].toast.stays, true, "a form's conflict stays until its Save")
     const view = w.writes.form(form)
     assert.deepEqual(view.shown, { secondField: 3600, analyticsRetentionDays: 60 })
@@ -374,7 +374,7 @@ describe("the table of orderings", () => {
       await w.land(0)
       await w.read()
       assert.deepEqual(viewOf(w.cached())?.items[PATH]?.value.exit, "theirs", "nothing of theirs was overwritten unseen")
-      assert.deepEqual(w.toasts(), ["EU · changed in another tab · exit theirs"])
+      assert.deepEqual(w.toasts(), ["EU · changed elsewhere · exit theirs · Save again to apply"])
       assert.equal(sheet.view().dirty, true)
       sheet.save()
       await w.land(1)
@@ -1683,10 +1683,10 @@ describe("every toast the page can say", () => {
     [{ kind: "unifi", status: 401 }, undefined, "danger EU · session expired · Sign in, stays"],
     [{ kind: "unifi", status: 403 }, undefined, "danger EU · UniFi refused · Sign in, stays"],
     [{ kind: "gone" }, undefined, "danger EU · was deleted, leaves"],
-    [{ kind: "conflict", conflicted: undefined, resent: false }, undefined, "warning EU · changed in another tab, leaves"],
-    [{ kind: "conflict", conflicted: { kind: "form", stored: "Retention 1y" }, resent: false }, undefined, "warning EU · changed in another tab · Retention 1y, stays"],
-    [{ kind: "conflict", conflicted: { kind: "form", stored: "Retention 1y" }, resent: true }, undefined, "warning EU · changed since this Save · Retention 1y, stays"],
-    [{ kind: "conflict", conflicted: { kind: "form", stored: null }, resent: true }, undefined, "warning EU · changed since this Save, stays"],
+    [{ kind: "conflict", conflicted: undefined, resent: false }, undefined, "warning EU · changed elsewhere, leaves"],
+    [{ kind: "conflict", conflicted: { kind: "form", stored: "Retention 1y" }, resent: false }, undefined, "warning EU · changed elsewhere · Retention 1y · Save again to apply, stays"],
+    [{ kind: "conflict", conflicted: { kind: "form", stored: "Retention 1y" }, resent: true }, undefined, "warning EU · changed since this Save · Retention 1y · Save again to apply, stays"],
+    [{ kind: "conflict", conflicted: { kind: "form", stored: null }, resent: true }, undefined, "warning EU · changed since this Save · Save again to apply, stays"],
     [{ kind: "conflict", conflicted: { kind: "control", theirs: "Acme", mine: "Fast EU", again: { pressed: {}, precondition: { kind: "replace", revision: 5 } } }, resent: true }, undefined, "warning EU · changed to Acme · Your value: Fast EU · Keep mine, stays"],
     [{ kind: "landed", route: "/groups/new" }, undefined, "ok EU · Open, stays"],
     [{ kind: "failed", failed: { words: "Failed", reason: "No response" } }, undefined, "danger EU · failed · No response, leaves"],
@@ -1718,7 +1718,7 @@ const STEPS = 30
 /** How a form's write ended after its last form closed while it was out, told by the toast it said. */
 type Away = "yes" | "refused" | "conflict" | "noAnswer" | "other"
 const awayOf = (why: string | null | undefined): Away =>
-  why === undefined ? "yes" : why === "timed out" ? "noAnswer" : why === "changed in another tab" ? "conflict"
+  why === undefined ? "yes" : why === "timed out" ? "noAnswer" : why === "changed elsewhere" ? "conflict"
     : why === null || /^(HTTP |session expired|UniFi refused|was deleted)/.test(why) ? "other" : "refused"
 
 describe("random runs", () => {

@@ -28,7 +28,8 @@ function InUseCell({ carries }: { carries: readonly Carry[] }) {
   const words = (
     <span className="block min-w-0 whitespace-normal [overflow-wrap:anywhere]">
       <span>{cell.lead}</span>
-      {cell.qualifier !== null && <Quiet className="inline-block max-w-full truncate whitespace-pre align-bottom"> · {cell.qualifier}</Quiet>}
+      {/* The space before the dot can't break, so the dot ends the slots' line and a qualifier that wraps starts its own bare. */}
+      {cell.qualifier !== null && <><Quiet className="whitespace-nowrap"> ·</Quiet> <Quiet className="inline-block max-w-full truncate align-bottom">{cell.qualifier}</Quiet></>}
       {cell.more > 0 && <Quiet className="whitespace-pre"> +{cell.more}</Quiet>}
     </span>
   )
@@ -180,7 +181,7 @@ const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wo
 /** A server's box, ticked as the stock checkbox is while the server is ticked in the group. */
 function BoxMark({ ticked }: { ticked: boolean }) {
   return (
-    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", ticked ? "border-primary bg-primary text-primary-foreground" : "border-input dark:bg-input/30")}>
+    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", ticked ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
       {ticked && <CheckIcon className="size-3.5" />}
     </span>
   )
@@ -296,7 +297,8 @@ export const COLUMNS: Column[] = [
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. The columns after Name keep to what they draw, so at 1280px a config's
    * EDGE-STANDBY name is whole. */
   { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-22 @max-[51.5rem]/main:w-16", head: "text-right",
-    render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} /> },
+    /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
+    render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
   { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
     render: (_, r) => <InUseCell carries={r.uses} /> },
   { key: "test", label: "Test", hide: "@max-[30.125rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
