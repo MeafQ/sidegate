@@ -180,7 +180,10 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     const blocked = !incomplete && ((unchanged && live?.status === "failed") || (rule.exit !== null && emptyOwner(rule.exit)))
     const route = incomplete ? null : liveOf(activeSlot && live ? ruleRoute(activeSlot, live) : null, unchanged)
     const segment = segmentOf(rule.exit, route)
-    return { rule, n, live, incomplete, blocked: blocked || segment.kind === "offline", route, segment }
+    /* A stored route's rule whose list or Exit the draft changed carries nothing yet: its status says so, in place of a blank, where
+     * its Exit has one to show. Direct and Block have none, saved or not. */
+    const edited = splitRoute !== null && !incomplete && !unchanged && rule.exit?.kind !== "direct" && rule.exit?.kind !== "block"
+    return { rule, n, live, incomplete, blocked: blocked || segment.kind === "offline", route, segment, edited }
   })
   const words = (exit: Exit | null) => (exit === null ? null : exitWords(exit, view.groups, view.sources, servers))
   const verdict = tester.test.kind === "read"
@@ -194,11 +197,12 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   } as const
   /* An Exit and what its route does now, one group whether a status stands or not, so a change to Block or Direct keeps the Exit's
    * control, and its focus, where it was. Wider, the group spans the Exit's and the status column's tracks. */
-  const exitCell = (field: string | undefined, menu: ReactNode, segment: ExitSegment) => (
+  const exitCell = (field: string | undefined, menu: ReactNode, segment: ExitSegment, edited = false) => (
     <div data-field={field} role="group" className={cn(TIER, "sm:self-start", hasStatus ? "sm:col-span-2 sm:grid sm:grid-cols-subgrid" : "sm:col-span-1")}>
       {CORNER}
       {menu}
       {segment.kind !== "none" ? <RouteSegment segment={segment} view={view} servers={servers} className={STATUS} />
+        : hasStatus && edited ? <span data-slot="route-segment" data-segment="afterSave" className={cn(STATUS, "text-muted-foreground flex shrink-0 items-center justify-end text-xs/relaxed whitespace-nowrap")}>After save</span>
         : hasStatus && <span aria-hidden className="hidden sm:block sm:border-l sm:border-border" />}
     </div>
   )
@@ -211,7 +215,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dropped} accessibility={{ announcements }}>
           <SortableContext items={rules.map((r) => r.localKey)} strategy={verticalListSortingStrategy}>
             <ol aria-label="Rules" className="divide-y border-b">
-              {rows.map(({ rule, n, live, incomplete, blocked, segment }, i) => {
+              {rows.map(({ rule, n, live, incomplete, blocked, segment, edited }, i) => {
                 const named = rule.list === null ? `rule ${n}` : `rule ${n}, ${listName(rule.list, view.ruleLists)}`
                 /* One ExitMenu either way, so a rule whose list changes keeps its Exit's control. */
                 const exitMenu = {
@@ -237,7 +241,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                       </div>
                     )}>
                     {ARROW}
-                    {exitCell("exit", rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />, segment)}
+                    {exitCell("exit", rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />, segment, edited)}
                     <Button type="button" data-part="remove" variant="ghost" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}
                       className="text-muted-foreground hover:text-destructive hidden h-auto min-h-9 w-full self-stretch rounded-none border-0 border-l border-border focus-visible:ring-inset sm:inline-flex">
                       <Trash2Icon className="size-3.5" />

@@ -995,6 +995,8 @@ describe("split routes", () => {
       await until(async () => (await ruleAt(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).locator("[data-slot=spinner]").count()) === 0, "applied, the spinner goes")
       await pickExit(page, 3, "Direct")
       assert.equal(await segmentOf(page, 3).count(), 0, "Direct has no segment")
+      await pickExit(page, 3, "Amsterdam")
+      await until(async () => (await shownWords(segmentOf(page, 3))) === "After save", "an edited rule's segment says it shows once saved")
     } finally {
       await close()
     }
