@@ -12,7 +12,7 @@ import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
 import { ageLine, PingFigures, Quiet, RatingMark } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
-import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName } from "@/lib/format"
+import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
@@ -291,7 +291,7 @@ export const COLUMNS: Column[] = [
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",
     cell: "text-muted-foreground", render: (s, r) => draw(SOURCE, s.source, r) },
   { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-28",
-    render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}<Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet></> },
+    render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px. The columns after Name keep to what they draw, so at 1280px a config's

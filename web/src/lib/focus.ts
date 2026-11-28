@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { useEffect, useRef, type RefObject } from "react"
 
 /** Controls whose next focus is the keys coming back from a layer that closed, not the reader reaching them: a card on one stays
  * shut for that focus. A mark lasts until that focus or the end of the task it was made in, whichever is first. */
@@ -33,4 +33,35 @@ export function useFocusComesBack({ onOpenAutoFocus, onCloseAutoFocus }: { onOpe
       onCloseAutoFocus?.(e)
     },
   }
+}
+
+/** Gives the keys to an element that takes them only for this, as a heading: it is focusable until it loses them. */
+export function focusQuietly(el: HTMLElement) {
+  if (!el.hasAttribute("tabindex")) {
+    el.tabIndex = -1
+    el.addEventListener("blur", () => el.removeAttribute("tabindex"), { once: true })
+  }
+  el.focus({ preventScroll: true })
+}
+
+/** Whether the keys are on nothing: the body, or a control that has left the page. */
+export const focusLost = () => {
+  const at = document.activeElement
+  return at === null || at === document.body || !at.isConnected
+}
+
+/** A smooth scroll, or a jump for a reader who asks for less motion. */
+export const scrollBehavior = (): ScrollBehavior => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth")
+
+/** A button that disables itself while its write is out: pressed, it takes the keys back once the write ends with it still on screen
+ * and enabled, as after a refusal or a conflict, so they never drop to the body while it waited. */
+export function useKeysBack(busy: boolean, ref: RefObject<HTMLElement | null>) {
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (busy || !pressed.current) return
+    pressed.current = false
+    const el = ref.current
+    if (el?.isConnected && focusLost() && !el.matches(":disabled")) el.focus({ preventScroll: true })
+  }, [busy, ref])
+  return () => { pressed.current = true }
 }

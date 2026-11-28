@@ -13,7 +13,7 @@ import { RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type 
 import { COUNTRY_SOURCE_WORDS } from "@/lib/feed"
 import { Drawn } from "@/components/facet"
 import { countryDrawing } from "@/components/flag"
-import { PROTOCOL_WORDS, TRANSPORT_WORDS, ago, countryName, ms, msPair } from "@/lib/format"
+import { ago, countryName, ms, msPair, protocolWords } from "@/lib/format"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
@@ -97,7 +97,7 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
           <DialogTitle>{server.label}</DialogTitle>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <DialogDescription className="flex flex-wrap items-center gap-x-2">
-              <span>{source} · {PROTOCOL_WORDS[server.protocol]} · {TRANSPORT_WORDS[server.transport]}</span>
+              <span>{source} · {protocolWords(server.protocol, server.transport)}</span>
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
             {serverStanding(server) === "usable" && <ServerTest server={server} worded />}

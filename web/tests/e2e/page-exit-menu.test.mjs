@@ -67,7 +67,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. an Exit with no servers keeps its row, muted, with its Trouble words under its name and Open at its end, and a press anywhere on it or Enter closes the menu and opens its page once, picking nothing", async () => {
+  test("17. an Exit with no servers keeps its row, muted, with its Trouble words under its name and Open at its end: only Open closes the menu and opens its page once, and a press on the row or Enter picks and opens nothing", async () => {
     const among = (values) => ({ not: false, values })
     daemon.set({ groups: new Map([["none", groupView("none", 1, { name: "Nothing", members: { sources: among([]), countries: among(["ZZ"]), protocols: among([]), include: "", exclude: "", box: null } })]]) })
     const { page, close } = await open("")
@@ -97,23 +97,28 @@ describe("the Exit menu", () => {
       assert.equal(await toneOf(option.getByText("Nothing", { exact: true })), "muted", "its name is drawn as one that can't be picked")
       const openLink = option.getByRole("link", { name: "Open" })
       assert.equal(await openLink.getAttribute("href"), "/proxy/groups/none")
-      assert.equal(await openLink.getAttribute("tabindex"), "-1", "the row is the one keyboard stop")
+      assert.equal(await openLink.getAttribute("tabindex"), null, "Open is a keyboard stop of its own")
       assert.equal(await option.getByText("—").count(), 0, "Open stands where the dashes stood")
       assert.equal(await page.locator("[data-radix-popper-content-wrapper]").filter({ has: page.getByText("0", { exact: true }) }).count(), 0, "no card")
-      await opensOnce("a press on its name", () => option.getByText("Nothing", { exact: true }).click())
-      await openMenu()
-      await opensOnce("a press on Open", () => openLink.click())
-      await openMenu()
+      const stays = async (how, press) => {
+        const before = await page.evaluate(() => window.pushes)
+        await press()
+        await page.waitForTimeout(300)
+        assert.equal(await page.evaluate(() => window.pushes) - before, 0, `${how}: no navigation`)
+        assert.equal(await option.count(), 1, `${how}: the menu stays open`)
+      }
+      await stays("a press on its name", () => option.getByText("Nothing", { exact: true }).click())
       await page.keyboard.type("Nothing")
       await until(async () => (await option.getAttribute("data-selected")) === "true", "the search highlights it")
-      await opensOnce("Enter", () => page.keyboard.press("Enter"))
+      await stays("Enter", () => page.keyboard.press("Enter"))
+      await opensOnce("a press on Open", () => openLink.click())
       assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing is picked")
     } finally {
       await close()
     }
   })
 
-  test("17. a source whose servers are all missing has no servers in the Exit menu as in the list: its row says how many are missing with Open, and a press opens its page and picks nothing", async () => {
+  test("17. a source whose servers are all missing has no servers in the Exit menu as in the list: its row says how many are missing with Open, and Open opens its page and picks nothing", async () => {
     const n = daemon.catalogue().filter((l) => l.source === "aurora").length
     const words = n === 1 ? "1 server missing" : `All ${n} missing`
     daemon.set({ catalogue: daemon.catalogue().map((l) => (l.source === "aurora" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l)) })
@@ -125,7 +130,7 @@ describe("the Exit menu", () => {
       await option.getByRole("link", { name: "Open" }).waitFor({ timeout: 5000 })
       assert.equal(await option.getByText(words, { exact: true }).count(), 1, "its words under its name")
       assert.equal(await option.getByText("—").count(), 0, "Open stands where the dashes stood")
-      await option.getByText("Aurora", { exact: true }).click()
+      await option.getByRole("link", { name: "Open" }).click()
       await page.waitForURL(/\/sources\/aurora$/)
       assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing is picked")
     } finally {
@@ -133,7 +138,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. a source with no server to take over is never picked, whatever its words: its first refresh failed, it expired, all its servers are missing, or the server list is unread; Open and Enter open its page, and one whose first refresh runs takes no press", async () => {
+  test("17. a source with no server to take over is never picked, whatever its words: its first refresh failed, it expired, all its servers are missing, or the server list is unread; Enter opens nothing, Open opens its page, and one whose first refresh runs takes no press", async () => {
     const t = troubledSources()
     const catalogue = t.servers.filter((l) => l.source !== "expired").map((l) => (l.source === "steady" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l))
     daemon.set({
@@ -159,6 +164,9 @@ describe("the Exit menu", () => {
           await menu.getByPlaceholder("Search").fill(name)
           await until(async () => (await option.getAttribute("data-selected")) === "true", `${id}: the search highlights it`)
           await page.keyboard.press("Enter")
+          await page.waitForTimeout(200)
+          assert.equal(await option.count(), 1, `${id}: Enter on its row leaves the menu open`)
+          await option.getByRole("link", { name: "Open" }).click()
           await page.waitForURL(new RegExp(`/sources/${id}$`))
           await page.goBack()
           await openMenu()

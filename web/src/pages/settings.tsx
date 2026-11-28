@@ -9,10 +9,11 @@ import { ButtonSpinner, FailedMark, Loaded, useRead } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
 import { NoAnswer } from "@/components/source-details"
-import { Quiet, TONE_TEXT, Toned } from "@/components/status"
+import { Quiet, StillSaving, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateFact, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
+import { focusLost } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
 import { settingsRead, updateRead, useView } from "@/lib/queries"
 import type { Settings, SettingsView, View } from "@/lib/schema"
@@ -46,6 +47,8 @@ function UnifiHeading({ view }: { view: View | undefined }) {
       {trouble && (lastWorked
         ? <Fact lines={[{ name: "Last worked", words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
+      {/* The green router says it in words too, so the state never rests on colour alone. */}
+      {standing?.kind === "answered" && <span className="text-success text-xs">Connected</span>}
       <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
         <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi" title="Open in UniFi"><ExternalLinkIcon aria-hidden /></a>
       </Button>
@@ -90,6 +93,12 @@ function KeyField({ view }: { view: View | undefined }) {
     now.current = draft
     return () => { now.current = null }
   })
+  /* A landed key empties the field and disables Save, so the keys that pressed it go back to the field. */
+  const field = useRef<HTMLInputElement>(null)
+  const save = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (landed && (focusLost() || document.activeElement === save.current)) field.current?.focus({ preventScroll: true })
+  }, [landed])
   const press = () => {
     const sent = text
     setDraft({ kind: "sent", text: sent, landings: write.landings })
@@ -103,13 +112,14 @@ function KeyField({ view }: { view: View | undefined }) {
       <FieldLabel htmlFor={KEY_FIELD}>API key</FieldLabel>
       <div className={SAVE_ROW}>
         <InputGroup className={cn("min-w-0 max-w-80 flex-1", pending && "text-muted-foreground")}>
-          <InputGroupInput id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono text-xs/relaxed max-md:text-base"
+          <InputGroupInput ref={field} id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono text-xs/relaxed max-md:text-base"
             placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
             aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })} />
         </InputGroup>
-        <Button disabled={pending || text.trim() === "" || refused} aria-busy={pending || undefined} data-control={actions.unifiKey.control} onClick={press}>
+        <Button ref={save} disabled={pending || text.trim() === "" || refused} aria-busy={pending || undefined} data-control={actions.unifiKey.control} onClick={press}>
           {pending && <ButtonSpinner />}Save
         </Button>
+        <StillSaving slow={pending && write.slow} />
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
@@ -186,7 +196,11 @@ function AnalyticsForm() {
     choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
   })
   return (
-    <AnalyticsCard under={noAnswer(form.phase) && <NoAnswer />} choices={
+    <AnalyticsCard under={<>
+      {noAnswer(form.phase) && <NoAnswer />}
+      {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
+      {saved !== null && form.shown.days < saved && <p className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
+    </>} choices={
       <div ref={choices} className="contents">
         <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
           word={retentionWord}
@@ -197,6 +211,7 @@ function AnalyticsForm() {
         {out && <ButtonSpinner />}Save
       </Button>
       {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
+      <StillSaving slow={form.slow} />
     </AnalyticsCard>
   )
 }

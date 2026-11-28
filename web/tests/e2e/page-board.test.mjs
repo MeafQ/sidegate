@@ -1506,7 +1506,7 @@ describe("Dashboard", () => {
     try {
       const said = page.locator("[data-slot=client-limit]")
       await said.waitFor()
-      assert.equal((await said.innerText()).trim(), "UniFi VPN client limit reached (8 of 8).")
+      assert.equal((await said.innerText()).trim(), "UniFi VPN Client limit reached (8 of 8).")
       assert.equal(await board(page).getByRole("button", { name: /^Add/ }).count(), 0, "no ninth box")
       assert.match(await said.getAttribute("class"), /text-muted-foreground/)
       const [line, grid] = [await said.boundingBox(), await board(page).boundingBox()]
@@ -1618,7 +1618,7 @@ describe("Dashboard", () => {
         }
         daemon.set({ unifiTrouble: null, vpnClients: clients() })
         await page.goto(daemon.url + "settings")
-        await until(async () => (await page.locator("#unifi").locator("[data-slot=card-header]").innerText()).trim() === "UniFi", "UniFi accepted: the name alone, no trouble's words")
+        await until(async () => (await page.locator("#unifi").locator("[data-slot=card-header]").innerText()).replace(/\s+/g, " ").trim() === "UniFi Connected", "UniFi accepted: the name and Connected, no trouble's words")
         assert.equal(await header.getByRole("button", { name: /^UniFi/ }).count(), 0, "the mark goes with the trouble")
       } finally {
         await close()
@@ -2147,7 +2147,7 @@ describe("a split-routed tile's routes on the board", () => {
       await routes(page).waitFor()
       const rows = await routes(page).locator("[data-slot=split-route-row]").evaluateAll((all) => all.map((r) => r.textContent.replace(/\s+/g, " ").trim()))
       assert.deepEqual(rows, ["1US streamingAll Aurora15 ms", "2AdsBlock", "Everything elseDirect"], "every rule by its number, then Everything else, each with its Exit and, on a pool, its ping: Block and Direct say no more")
-      assert.equal(await routeRow(page, "US streaming").getAttribute("title"), "All Aurora · Amsterdam · 15 ms", "the server a pool is on in the row's title, its flag in the row")
+      assert.equal(await routeRow(page, "US streaming").getAttribute("title"), "US streaming → All Aurora · Amsterdam · 15 ms", "the server a pool is on in the row's title, its flag in the row")
       assert.equal(await routeRow(page, "US streaming").locator("img").getAttribute("alt"), "Netherlands", "its flag in the row")
       for (const name of ["US streaming", "Ads", "Everything else"]) {
         assert.deepEqual(await routeRow(page, name).evaluate((el) => [el.tagName, el.getAttribute("role"), el.querySelector("button, a") === null]), ["DIV", "listitem", true], `${name} is read-only`)

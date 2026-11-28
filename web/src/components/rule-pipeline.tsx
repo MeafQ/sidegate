@@ -7,6 +7,7 @@ import { DiscardDialog } from "@/components/discard-dialog"
 import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus, type MovedBy } from "@/components/pipeline-card"
 import { NoAnswer } from "@/components/source-details"
 import { newId } from "@/lib/api"
+import { focusQuietly, scrollBehavior } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { listsOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, RuleSourceView, ServerExit, View } from "@/lib/schema"
@@ -165,7 +166,7 @@ export function useRulePipeline({ rules, defaultExit, locked, onRules, onDefault
     if (!rule || !containerEl) return
     const part = rule.list === null ? "list" : "exit"
     const target = containerEl.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.localKey)}"] [data-field=${part}] button`)
-    target?.scrollIntoView({ behavior: "smooth", block: "center" })
+    target?.scrollIntoView({ behavior: scrollBehavior(), block: "center" })
     target?.focus({ preventScroll: true })
   }
   return {
@@ -228,19 +229,14 @@ function focusLanding(from: string) {
     if (window.location.href === from || at?.closest("[role=alertdialog]")) return void requestAnimationFrame(look)
     if (at !== null && at !== document.body && at.isConnected) return
     const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
-    if (!heading) return
-    if (!heading.hasAttribute("tabindex")) {
-      heading.tabIndex = -1
-      heading.addEventListener("blur", () => heading.removeAttribute("tabindex"), { once: true })
-    }
-    heading.focus({ preventScroll: true })
+    if (heading) focusQuietly(heading)
   }
   requestAnimationFrame(look)
 }
 
 /** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; Keep editing closes
  * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds. */
-export function LeaveDialog({ open, blocker, back, onDiscard }: { open: boolean; blocker: Blocker; back: () => HTMLElement | null; onDiscard: () => void }) {
+export function LeaveDialog({ open, name, blocker, back, onDiscard }: { open: boolean; name?: string; blocker: Blocker; back: () => HTMLElement | null; onDiscard: () => void }) {
   const last = useRef<HTMLElement | null>(null)
   const leaving = useRef(false)
   useEffect(() => {
@@ -265,5 +261,5 @@ export function LeaveDialog({ open, blocker, back, onDiscard }: { open: boolean;
     e.preventDefault()
     to.focus()
   }
-  return <DiscardDialog open={open} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }} onCloseAutoFocus={backToEditor} onDiscard={leave} />
+  return <DiscardDialog open={open} name={name} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }} onCloseAutoFocus={backToEditor} onDiscard={leave} />
 }

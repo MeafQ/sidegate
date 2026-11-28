@@ -13,9 +13,10 @@ import { anyLists, CompleteRule, FROM_PROFILE, LeaveDialog, profileLists, useRul
 import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
-import { Quiet, SlotDot } from "@/components/status"
+import { Quiet, SlotDot, StillSaving } from "@/components/status"
 import { say } from "@/components/toast"
 import { actions, newId, type ItemWay } from "@/lib/api"
+import { scrollBehavior, useKeysBack } from "@/lib/focus"
 import { counted } from "@/lib/format"
 import { docked, NEW_LIST, sameInspect, useInspect, usePageBlocker, type Inspect, type PageBlocker } from "@/lib/inspect"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
@@ -51,6 +52,8 @@ const nameControl = (box: HTMLElement | null) => box?.querySelector<HTMLElement>
 /* The heading's row never wraps: a name being typed narrows its field, so the buttons after it keep their place on a phone. */
 const HEADING = "flex min-w-0 flex-nowrap items-start justify-between gap-2"
 const TITLE = "flex min-h-7 min-w-0 flex-1 items-center gap-2"
+/* Save and Discard stay at the bottom of the screen while the rules run on past it, so an unsaved edit is never out of sight. */
+const SAVE_BAR = "bg-background/95 sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-3 backdrop-blur-xs"
 
 
 /** Says that lists made while drafting a split route stay in Rule lists though the draft goes. */
@@ -148,6 +151,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
     pinRevision: splitRoute.revision,
     shows: () => true,
     resentWhy: "changed since this Save",
+    ownsNoAnswer: true,
   }
   const form = useForm(formDef)
   const rename = useSplitRouteWrite(splitRoute, servers, "rename")
@@ -165,6 +169,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const [deleting, setDeleting] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
+  const savePressed = useKeysBack(out, saveButton)
 
   /* Only a move off the page leaves the draft: the inspector's moves are the address's search alone. */
   const page = usePageBlocker({ leaves: (current, next) => (form.dirty || saving) && current.pathname !== next.pathname })
@@ -180,6 +185,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const canSave = form.dirty && !out && pipeline.incompleteAt === -1
   const save = () => {
     if (!canSave) return
+    savePressed()
     if (form.retries) form.retry()
     else form.press()
   }
@@ -216,7 +222,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             <span>Used by</span>
             {usedBy.map(({ slot, reverts }, i) => (
               <span key={slot.id} className="inline-flex items-center gap-1.5">
-                <Link to="/" state={revealing(slot.id)} className="group/link text-foreground inline-flex items-center gap-1.5" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
+                <Link to="/" state={revealing(slot.id)} className="group/link text-foreground inline-flex min-h-6 items-center gap-1.5" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
                   <SlotDot slot={slot} servers={servers} />
                   <span className="decoration-foreground/50 group-hover/link:decoration-foreground pb-0.5 underline underline-offset-2">{slot.name}</span>
                 </Link>
@@ -236,15 +242,16 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />
 
       {(form.dirty || saving) && (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+        <div className={SAVE_BAR}>
           {pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="save" onPress={pipeline.toIncomplete} />
             : present.length > 0 ? <Quiet className="mr-auto text-xs">Saving interrupts {listed(present.map((s) => s.name))}</Quiet> : null}
+          <StillSaving slow={form.slow} />
           <Button variant="outline" disabled={out} onClick={discard}>Discard</Button>
           <Button ref={saveButton} disabled={!canSave} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
         </div>
       )}
 
-      <LeaveDialog open={asks} blocker={page.blocker} back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={() => { page.held.current?.discard(); discard() }} />
+      <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={() => { page.held.current?.discard(); discard() }} />
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
     </div>
   )
@@ -300,6 +307,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
     },
     print: () => null,
     shows: () => true,
+    ownsNoAnswer: true,
   }
   const form = useForm(formDef)
   const out = form.phase === "out"
@@ -308,6 +316,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   const cardBox = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const createButton = useRef<HTMLButtonElement>(null)
+  const createPressed = useKeysBack(out, createButton)
 
   const made = !out && form.made !== null && view.splitRoutes.some((s) => s.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) navigate(splitRouteAt(made), { replace: true }) }, [made, navigate])
@@ -331,6 +340,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   const canCreate = !out && typed.trim() !== "" && !isSplitNameTaken(typed, view.splitRoutes) && rules.length > 0 && pipeline.incompleteAt === -1 && defaultExit !== null
   const create = () => {
     if (!canCreate) return
+    createPressed()
     if (typed.trim() !== name) {
       form.edit({ name: typed.trim() })
       setWhat(typed.trim())
@@ -340,7 +350,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   }
   const toDefault = () => {
     const target = cardBox.current?.querySelector<HTMLElement>("section[aria-label=Default] [role=combobox]")
-    target?.scrollIntoView({ behavior: "smooth", block: "center" })
+    target?.scrollIntoView({ behavior: scrollBehavior(), block: "center" })
     target?.focus({ preventScroll: true })
   }
 
@@ -369,15 +379,16 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
 
       <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+      <div className={SAVE_BAR}>
         {!prompts ? null : pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="create" onPress={pipeline.toIncomplete} />
           : defaultExit === null ? <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={toDefault}>Pick Everything else&apos;s exit to create</button>
           : rules.length === 0 ? <Quiet className="text-warning mr-auto text-xs">Add at least one rule to create</Quiet> : null}
+        <StillSaving slow={form.slow} />
         <Button variant="outline" disabled={out} onClick={cancel}>Cancel</Button>
         <Button ref={createButton} disabled={!canCreate} aria-busy={out || undefined} onClick={create}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create</Button>
       </div>
 
-      <LeaveDialog open={page.kind === "leave"} blocker={page.blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))}
+      <LeaveDialog open={page.kind === "leave"} name={typed.trim() || "New split route"} blocker={page.blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))}
         onDiscard={() => { page.held.current?.discard(); sayKept(inspector.kept()); form.discard() }} />
     </div>
   )

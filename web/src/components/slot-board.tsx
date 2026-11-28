@@ -10,6 +10,7 @@ import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
+import { ChosenName } from "@/components/list-picker"
 import { RenameButtons, useNaming } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
@@ -24,7 +25,8 @@ import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { useNow } from "@/lib/clock"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
-import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
+import type { ClientTrouble, Exit, HoldSeconds, RuleListView, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
+import { sourceOf } from "@/lib/rule-sources"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, REQUIRED, UNIFI_TROUBLES } from "@/lib/troubles"
@@ -354,9 +356,9 @@ function RouteExit({ route, view, servers }: { route: Route; view: View; servers
 }
 
 /** Where a split route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
- * the Exit while no server is drawn, or Default offline. */
+ * the Exit while no server is drawn, or Everything else offline. */
 function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
-  if (slot.status === "failed") return <OfflineBadge words="Default offline" />
+  if (slot.status === "failed") return <OfflineBadge words="Everything else offline" />
   if (route.exit.kind === "direct") return <span className="flex min-w-0 items-center gap-1.5"><GlobeIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Direct</span></span>
   if (route.exit.kind === "block") return <span className="flex min-w-0 items-center gap-1.5"><BanIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Block</span></span>
   const on = drawnServer(route)
@@ -365,13 +367,13 @@ function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Ro
 }
 
 /** One route of a split-routed slot as its tile's routes name it: a rule by its list, or Everything else, with its Exit. */
-type SplitRow = { key: string; name: string; route: Route }
+type SplitRow = { key: string; name: string; list: RuleListView | null; route: Route }
 
 function splitRows(slot: SlotView, view: View): SplitRow[] {
   const [def, ...rules] = routesOf(slot, view.splitRoutes)
   return [
-    ...slot.rules.map((rule, i) => ({ key: rule.id, name: listName(rule.list, view.ruleLists), route: rules[i] })),
-    { key: "default", name: "Everything else", route: def },
+    ...slot.rules.map((rule, i) => ({ key: rule.id, name: listName(rule.list, view.ruleLists), list: view.ruleLists.find((l) => l.id === rule.list) ?? null, route: rules[i] })),
+    { key: "default", name: "Everything else", list: null, route: def },
   ]
 }
 
@@ -404,7 +406,9 @@ function SplitRoutes({ slot, rows, name, view, servers, onClose }: {
           const mark = fallback
             ? <span className="flex w-4 shrink-0 sm:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
             : <span className="text-muted-foreground w-4 shrink-0 text-[11px] font-medium tabular-nums sm:w-auto">{i + 1}</span>
-          const list = <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{row.name}</span>
+          /* A profile's lists share its name's start: theirs is cut first, so two of them never read the same. */
+          const list = row.list ? <span className="flex min-w-0 flex-1"><ChosenName list={row.list} source={sourceOf(row.list, view.ruleSources)} /></span>
+            : <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{row.name}</span>
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 sm:ml-0 sm:justify-end">{status}</span>
           const body = flat ? (
             <>
@@ -424,7 +428,7 @@ function SplitRoutes({ slot, rows, name, view, servers, onClose }: {
             </>
           )
           return (
-            <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} title={routeWords(row.route, exit, servers)}
+            <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} title={`${row.name} → ${routeWords(row.route, exit, servers)}`}
               className={cn("w-full min-w-0 text-left", ROUTE_COLUMNS, flat ? "flex min-h-10 items-center gap-2 px-3 py-2" : "flex flex-col gap-1 px-3 py-2", fallback && "bg-muted/20")}>
               {body}
             </div>
@@ -467,7 +471,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" data-slot="split-state"
-          aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Default offline" : defExitWords}, ${words}`}
+          aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Everything else offline" : defExitWords}, ${words}`}
           className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/50">
           <span className="flex min-w-0 flex-1">
             <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
@@ -725,7 +729,7 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">
-          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current min-w-0 truncate rounded-sm font-medium underline underline-offset-2 transition-colors"
+          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current inline-flex min-h-6 min-w-0 items-center truncate rounded-sm font-medium underline underline-offset-2 transition-colors"
             onClick={() => showTile(slot.id)}>{slot.name}</button>
           {i < failed.length - 1 && <span aria-hidden>,</span>}
         </span>
@@ -760,7 +764,7 @@ export function Board({ data }: { data: View }) {
           : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}
         {(!known || board.free > 0) && <AddBox view={data} servers={servers} list={list} />}
       </div>
-      {full && <p data-slot="client-limit" className="text-muted-foreground">UniFi VPN client limit reached ({board.used} of {limit}).</p>}
+      {full && <p data-slot="client-limit" className="text-muted-foreground">UniFi VPN Client limit reached ({board.used} of {limit}).</p>}
     </>
   )
 }

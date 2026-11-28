@@ -86,10 +86,14 @@ function useHidden(frame: RefObject<HTMLDivElement | null>) {
 /** A signal's Result: the Dot and its word. Where the table hides columns, its card holds them. */
 function Result({ signal, hidden }: { signal: Signal; hidden: readonly Optional[] }) {
   const { rating, words } = RESULT[signal.verdict]
-  const drawn = <span className="flex items-center gap-1.5 whitespace-nowrap"><RatingMark rating={rating} />{words}</span>
-  if (hidden.length === 0) return drawn
+  if (hidden.length === 0) return <span className="flex items-center gap-1.5 whitespace-nowrap"><RatingMark rating={rating} />{words}</span>
   const lines: Line[] = hidden.map((c) => ({ name: c.name, words: c.words(signal), drawn: c.mono ? <span className="font-mono">{c.words(signal)}</span> : undefined }))
-  return <Fact lines={lines} label={words} className="-my-1.5 justify-center">{drawn}</Fact>
+  /* A dotted underline says its word opens the hidden columns, where no pointer hovers to show it. */
+  return (
+    <Fact lines={lines} label={words} className="-my-1.5 justify-center">
+      <span className="flex items-center gap-1.5 whitespace-nowrap"><RatingMark rating={rating} /><span className="decoration-muted-foreground/60 underline decoration-dotted underline-offset-2">{words}</span></span>
+    </Fact>
+  )
 }
 
 /** When an event happened, "5m ago", bare at rest as every fact's words with more to them are (`FACT_CUE`), whose card says the

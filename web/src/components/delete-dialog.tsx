@@ -18,7 +18,7 @@ import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { counted, timeLeft } from "@/lib/format"
-import { exitWords, listName, sameExit } from "@/lib/slots"
+import { exitWords, listed, listName, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** What a delete is of: a source, a group, a split route, a rule list or a bundle or profile with its lists, as the view has it now. */
@@ -241,6 +241,9 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
   if (acting && !write.pending) setActing(false)
   const of = rule ? listName(rule.list, view.ruleLists) : "Everything else"
   const named = `${splitRoute.name} (${of})`
+  /* A list's own rows would each repeat its name: they say which rule it is and where it goes instead. */
+  const at = rule ? splitRoute.rules.findIndex((r) => r.id === rule.id) : -1
+  const shown = removes && rule ? `rule ${at + 1} → ${exitWords(rule.exit, view.groups, view.sources, servers, view.splitRoutes)}` : of
   const here = acting && write.pending
   const current = rule ? write.shown.rules.find((r) => r.id === rule.id)?.exit ?? rule.exit : write.shown.default
   const doomedExit = doomedExitOf(doomed)
@@ -249,7 +252,7 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{splitRoute.name}</span><Quiet> · {of}</Quiet></span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{splitRoute.name}</span><Quiet> · {shown}</Quiet></span>
       </span>
       <span className={CONTROL}>
         {removes && rule ? (
@@ -358,6 +361,10 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
     : reverts === blockers.length ? { saves: "Keeping the current exit", enables: "Keep the current exit of" }
     : { saves: "Choosing a replacement exit or keeping the current exit", enables: "Choose a new exit or keep the current exit for" }
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
+  /* A split route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
+  const routes = new Set(blockers.flatMap((b) => (b.kind === "split" ? [b.splitRoute.id] : [])))
+  const interrupted = view.slots.filter((s) => s.exit.kind === "split" && routes.has(s.exit.split) && s.unifi.client === "present").map((s) => s.name)
+  const interrupts = interrupted.length > 0 ? ` and interrupts ${listed(interrupted)}` : ""
   const failed = failureOf(useRead(stateRead))
   const deleting = deletingOf(remove, failed)
   const unread = deleting.kind === "reading" || deleting.kind === "failed"
@@ -387,10 +394,11 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         </AlertDialogHeader>
         {blocked && (
           <section aria-label="Used by" className="flex min-w-0 flex-col gap-1.5 text-xs/relaxed">
+            {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
             <Quiet>
               {blockers.length === 0 ? "Used by active routes — checking…"
-                : ofList ? `Used by ${counted(blockers.length, "rule")}. Removing a rule saves immediately.`
-                : `Used by ${counted(blockers.length, noun)}. ${fix.saves} saves immediately.`}
+                : ofList ? `Used by ${counted(blockers.length, "rule")}. Remove ${blockers.length === 1 ? "it" : "them"} to enable Delete; removing a rule saves immediately${interrupts}.`
+                : `Used by ${counted(blockers.length, noun)}. ${fix.enables} ${blockers.length === 1 ? "this" : "each"} ${noun} to enable Delete; ${fix.saves.toLowerCase()} saves immediately${interrupts}.`}
             </Quiet>
             <ul ref={rowsRef} className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
               {order.map((key) => {
@@ -406,11 +414,6 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
               })}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
-            {blockers.length > 0 && (
-              <Quiet className="text-warning pt-0.5">
-                {ofList ? `Remove ${counted(blockers.length, "rule")} to enable Delete.` : `${fix.enables} ${counted(blockers.length, noun)} to enable Delete.`}
-              </Quiet>
-            )}
           </section>
         )}
         {!blocked && moved.length > 0 && <section aria-label="Moved" className="text-xs/relaxed"><Moved moved={moved} /></section>}

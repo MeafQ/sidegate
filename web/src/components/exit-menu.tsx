@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode, type SyntheticEvent } from "react"
-import { Link, useNavigate } from "react-router"
+import { Link } from "react-router"
 import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
@@ -19,7 +19,7 @@ import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
-import { groupState, UNRATED } from "@/lib/troubles"
+import { groupState, UNRATED, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type RuleListView, type ServerExit, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
 import { exitServers, exitWords, listName, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -176,13 +176,12 @@ function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltIn
 
 /** A source or group in the menu, with its dot and, when it can't be picked, its Trouble words on a line of their own under its
  * name, as the list entry has them, so a name is cut only by its own length. An Exit with no servers can't be picked: Open stands
- * at its end, and a press anywhere on it, or Enter, opens its page, as Open does. Open is no stop of its own, since the row is.
+ * at its end, a stop of its own, and only it opens the Exit's page, so a stray press or Enter on the row never leaves a draft.
  * A source whose first refresh runs can't be picked either, and is Pending: its faint dot, and a spinner and a skeleton where its
  * numbers will stand. */
 function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   row: Exitable; standing: Standing; chosen: boolean; stats: ReactNode; onPick: () => void; onOpen: () => void; list: Read<unknown>
 }) {
-  const navigate = useNavigate()
   /* Its servers are the ones the daemon resolves it to, read with the view, whatever its troubles say: a source whose first refresh
    * failed, one that expired, and one whose every server is missing hold none, as one that lists none does. */
   const held = row.kind === "group" ? row.group.resolved.length : row.source.resolved.length
@@ -198,7 +197,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   }
   return (
     <CommandItem {...current(chosen, empty && "items-start")} value={row.id} keywords={[row.name]}
-      onSelect={() => { if (!empty) return onPick(); onOpen(); navigate(row.to) }}>
+      onSelect={() => { if (!empty) onPick() }}>
       <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={standing.dot} said={empty ? standing.troubles.map((t) => t.words) : undefined} /></Lead></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={row.name} held={held} muted={empty} />
@@ -207,9 +206,8 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
         )}
       </span>
       {empty ? (
-        /* The row's own press opens the page, so Open's click stops before it and the page opens once. */
         <Button asChild size="sm" variant="outline" className="self-center">
-          <Link to={row.to} tabIndex={-1} onClick={(e) => { e.stopPropagation(); onOpen() }}>Open</Link>
+          <Link to={row.to} onClick={(e) => { e.stopPropagation(); onOpen() }}>Open</Link>
         </Button>
       ) : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}
     </CommandItem>
@@ -355,12 +353,13 @@ const MOST_SERVERS = 80
 const MOST_SPLIT_PREVIEW = 6
 
 /** A split route option in the Exit menu, showing its rule count and fallback exit, with its rules breakdown on hover or highlight. */
-function SplitOption({ splitRoute, chosen, troubled, groups, sources, servers, ruleLists, hover, onPick }: {
-  splitRoute: SplitRouteView; chosen: boolean; troubled: boolean; groups: GroupView[]; sources: SourceView[]; servers: Map<ServerView["id"], ServerView>; ruleLists: readonly RuleListView[]
+function SplitOption({ splitRoute, chosen, trouble, groups, sources, servers, ruleLists, hover, onPick }: {
+  splitRoute: SplitRouteView; chosen: boolean; trouble: Trouble | null; groups: GroupView[]; sources: SourceView[]; servers: Map<ServerView["id"], ServerView>; ruleLists: readonly RuleListView[]
   hover: Held; onPick: () => void
 }) {
   const defaultWords = exitWords(splitRoute.default, groups, sources, servers)
   const summary = splitRoute.rules.length > 0 ? `${counted(splitRoute.rules.length, "rule")} · ${defaultWords}` : defaultWords
+  const troubled = trouble !== null
   const lines = () => [
     ...splitRoute.rules.slice(0, MOST_SPLIT_PREVIEW).map((rule) => {
       const [list, exit] = [listName(rule.list, ruleLists), exitWords(rule.exit, groups, sources, servers)]
@@ -374,7 +373,8 @@ function SplitOption({ splitRoute, chosen, troubled, groups, sources, servers, r
       <Lead chosen={chosen}><SplitIcon className={cn("-mx-0.5 size-3.5", troubled ? "text-destructive" : "text-muted-foreground")} aria-hidden /></Lead>
       <span className="min-w-0 flex-1 truncate">{splitRoute.name}</span>
       <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex shrink-0 items-center py-1.5">
-        <Quiet className="shrink-0 tabular-nums">{summary}</Quiet>
+        {/* Its trouble in words before the rest, so the red mark is never all that says it. */}
+        <Quiet className="shrink-0 tabular-nums">{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
       </OptionFact>
     </CommandItem>
   )
@@ -421,7 +421,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
         <CommandGroup heading="Split routes">
           {splitRows.map((sr) => (
             <SplitOption key={sr.id} splitRoute={sr} chosen={value?.kind === "split" && value.split === sr.id}
-              troubled={splitRouteTroubles(sr, { slots, builtIns, groups, sources }).length > 0} groups={groups} sources={sources} servers={servers} ruleLists={ruleLists}
+              trouble={splitRouteTroubles(sr, { slots, builtIns, groups, sources })[0] ?? null} groups={groups} sources={sources} servers={servers} ruleLists={ruleLists}
               hover={held(`split:${sr.id}`)} onPick={() => pick({ kind: "split", split: sr.id })} />
           ))}
         </CommandGroup>

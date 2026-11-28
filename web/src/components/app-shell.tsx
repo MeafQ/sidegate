@@ -13,6 +13,7 @@ import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
+import { focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { useLiveUpdates, useOffered, useView, type Connection } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
@@ -152,6 +153,43 @@ function skipToContent() {
   content.focus({ preventScroll: true })
 }
 
+/** Where the keys go on a page they arrived at with nothing: the API key's field, at UniFi while there is no key, or else the page's
+ * heading, which takes them only for this. A page that focuses something of its own, as a new draft's name, keeps it; while a
+ * closing sheet or dialog still holds them, they wait for it to go. The first page the app opens on is left alone, so Skip to
+ * content stays the first stop. */
+function useArrivalFocus(at: string, noKey: boolean) {
+  const first = useRef(true)
+  const wantsKey = useRef(noKey)
+  useEffect(() => { wantsKey.current = noKey })
+  useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    const wait = { frames: 60, raf: 0 }
+    const again = () => { if (--wait.frames >= 0) wait.raf = requestAnimationFrame(look) }
+    function look() {
+      if (!focusLost()) {
+        if (document.activeElement?.closest('[data-state="closed"], [data-state="open"][role=dialog]')) again()
+        return
+      }
+      if (at.endsWith(`#${UNIFI_PART}`) && wantsKey.current) {
+        const key = document.getElementById(UNIFI_KEY)
+        if (key) key.focus({ preventScroll: true })
+        else again()
+        return
+      }
+      const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+      if (heading) focusQuietly(heading)
+    }
+    wait.raf = requestAnimationFrame(look)
+    return () => cancelAnimationFrame(wait.raf)
+  }, [at])
+}
+
+/** The API key's field, which Settings' UniFi part holds. */
+const UNIFI_KEY = "unifi-key"
+
 const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/split-routes?\//, "Split route"], [/^\/rule-lists$/, "Rule lists"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
@@ -175,6 +213,7 @@ export function AppShell() {
     if (part) part.scrollIntoView({ block: "start" })
     else scroller.current?.scrollTo({ top: 0 })
   }, [pathname, hash])
+  useArrivalFocus(`${pathname}${hash}`, view.data?.unifiTrouble === "noKey")
   const { rows, standings } = useStandings()
   /* An address that names no source, group or split route the view holds is no page, as an address the page doesn't have. */
   const named = !view.data || !/^\/(sources|groups|split-routes)\//.test(pathname) || pathname === NEW_GROUP

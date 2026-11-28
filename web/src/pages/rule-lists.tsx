@@ -7,14 +7,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { InspectorLayout, libraryDefault, ListInspector, stands } from "@/components/inspector"
 import { EmptyState, Loaded, NoMatch, Toolbar } from "@/components/page"
-import { whyFailed } from "@/components/rule-list"
+import { Address, whyFailed } from "@/components/rule-list"
 import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
 import { Quiet, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { compact, counted } from "@/lib/format"
 import { NEW_LIST, sameInspect, useInspect, usePageBlocker, type Inspect } from "@/lib/inspect"
 import { stateRead, useServerIndex } from "@/lib/queries"
-import { addressParts, entriesOf, isNew, listsOf, listTrouble, refreshTroubled, rolledUp, shortName, tagsOf, type ListEntry } from "@/lib/rule-sources"
+import { entriesOf, isNew, listsOf, listTrouble, refreshTroubled, rolledUp, shortName, tagsOf, type ListEntry } from "@/lib/rule-sources"
 import { tagSummary } from "@/lib/rule-tags"
 import type { RuleListView, RuleSourceView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -27,12 +27,6 @@ const SELECTED_DOCKED = "@min-[68rem]/main:bg-muted/45 @min-[68rem]/main:shadow-
 type Selected = "asked" | "docked" | null
 const selectedClass = (selected: Selected) => (selected === "asked" ? SELECTED : selected === "docked" ? SELECTED_DOCKED : null)
 const ROW = "hover:bg-muted/40 focus-visible:ring-ring/50 flex w-full min-w-0 items-start gap-3 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset"
-
-/** A source's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
-function Address({ source }: { source: RuleSourceView }) {
-  const { dir, file } = addressParts(source)
-  return <span className="flex min-w-0" title={`https://${source.address}`}><span className="truncate">{dir}</span><span className="shrink-0">{file}</span></span>
-}
 
 /** How many split routes use the lists, quietly. */
 const usedWords = (lists: readonly RuleListView[]) => {
@@ -140,8 +134,10 @@ function Lists({ view }: { view: View }) {
   const page = usePageBlocker({ leaves: () => false })
   const shownInspect: Inspect = asked !== null && stands(asked, view) ? asked : libraryDefault(view)
   const entries = entriesOf(view.ruleSources, view.ruleLists)
-  const shown = searched(entries, search.trim().toLowerCase(), attention)
   const attentionCount = entries.reduce((n, e) => n + (e.kind === "group" ? Number(refreshTroubled(e.source)) + e.lists.filter((l) => listTrouble(l, null) !== null).length : Number(troubled(e))), 0)
+  /* Needs attention filters only while something needs it, so fixing the last trouble shows every list again, not No match. */
+  const filtering = attention && attentionCount > 0
+  const shown = searched(entries, search.trim().toLowerCase(), filtering)
   const plain = shown.filter((e): e is Exclude<ListEntry, { kind: "group" }> => e.kind !== "group")
   const groups = shown.filter((e): e is Extract<ListEntry, { kind: "group" }> => e.kind === "group")
   const choose = (next: Inspect) => { if (!sameInspect(asked, next)) select(next) }
@@ -163,7 +159,7 @@ function Lists({ view }: { view: View }) {
             {search !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton></InputGroupAddon>}
           </InputGroup>
           {attentionCount > 0 && (
-            <Toggle variant="outline" size="sm" pressed={attention} onPressedChange={setAttention} className="text-warning data-[state=on]:text-warning font-normal">
+            <Toggle variant="outline" size="sm" pressed={filtering} onPressedChange={setAttention} className="text-warning data-[state=on]:text-warning font-normal">
               <AlertTriangleIcon aria-hidden />Needs attention ({attentionCount})
             </Toggle>
           )}

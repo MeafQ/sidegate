@@ -4,7 +4,7 @@ import { SlotDot } from "@/components/status"
 import { revealing, sameExit, splitRouteAt, type OwnerExit } from "@/lib/slots"
 import type { ServerView, View } from "@/lib/schema"
 
-const LINK = "group/link text-foreground inline-flex items-center gap-1.5"
+const LINK = "group/link text-foreground inline-flex min-h-6 items-center gap-1.5"
 const UNDERLINED = "decoration-foreground/50 group-hover/link:decoration-foreground pb-0.5 underline underline-offset-2"
 
 /** The line under a pool's heading, a group's, a source's or All servers': what takes it, as a split route's Used by says it. What

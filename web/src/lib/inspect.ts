@@ -71,9 +71,12 @@ export function useInspect() {
   return { asked, seed: state.seed ?? "", select, back }
 }
 
-/** What the inspector holds unsaved, for the page to ask about before its selection moves: the list's or source's name, and its
- * Discard and Save. */
-export type Held = { readonly name: string; readonly discard: () => void; readonly save: (() => void) | null; readonly busy: boolean }
+/** What the inspector holds unsaved, for the page to ask about before its selection moves: the list's or source's name, its
+ * Discard and Save, what its Save is called, and the VPN Clients a Save interrupts, in words, or null. */
+export type Held = {
+  readonly name: string; readonly discard: () => void; readonly save: (() => void) | null; readonly busy: boolean
+  readonly word: string; readonly notice: string | null
+}
 
 type HoldBox = { readonly report: (held: Held | null) => void }
 const HoldContext = createContext<HoldBox>({ report: () => {} })

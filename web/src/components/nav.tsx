@@ -17,6 +17,7 @@ import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
 import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, type Dot, type Tone, type Trouble } from "@/lib/troubles"
+import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
 import type { AnalyticsBucket, Exit, GroupView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -95,7 +96,7 @@ export function useBoardTrouble(): { troubles: Trouble[]; first: SlotView | null
 export function showTile(id: SlotView["id"]) {
   const tile = document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)
   if (!tile) return
-  tile.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" })
+  tile.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
   tile.focus({ preventScroll: true })
 }
 

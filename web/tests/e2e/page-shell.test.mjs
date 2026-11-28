@@ -1168,7 +1168,7 @@ describe("Delete's dialog and the focus", () => {
     daemon.set({ splitRoutes: new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, [])]]) })
     const { page, close } = await open("rule-lists", { width: 1440 })
     try {
-      await page.getByRole("complementary", { name: "List inspector" }).getByRole("button", { name: "Delete…" }).click()
+      await page.getByRole("complementary", { name: "List inspector" }).getByRole("button", { name: "Delete", exact: true }).click()
       const dialog = page.getByRole("alertdialog", { name: "Delete US streaming?" })
       const remove = dialog.getByRole("button", { name: "Remove rule of Home" })
       await remove.focus()

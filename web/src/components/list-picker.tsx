@@ -22,7 +22,7 @@ function ListStatus({ list, source }: { list: RuleListView; source: RuleSourceVi
 
 /** The list picked, by its name whole. A profile's list is cut from its start as the row narrows, its profile's name muted, so its
  * own part stays in sight. */
-function ChosenName({ list, source }: { list: RuleListView; source: RuleSourceView | null }) {
+export function ChosenName({ list, source }: { list: RuleListView; source: RuleSourceView | null }) {
   const name = qualifiedName(list, source)
   const own = shortName(list, source)
   const lead = own !== name && name.endsWith(own) ? name.slice(0, name.length - own.length) : ""

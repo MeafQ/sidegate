@@ -202,9 +202,9 @@ describe("slotDot", () => {
   })
 
   test("row 3: a default offline beside rules that carry, or that are still checked", () => {
-    assert.deepEqual(dot(inState("failed", [ruleOf("serving"), ruleOf("block"), ruleOf("failed")])), { fill: { kind: "status", status: "failed" }, words: "Default offline · 2 rules active", pulse: false })
-    assert.equal(dot(inState("failed", [ruleOf("direct"), ruleOf("checking")])).words, "Default offline · 1 rule active")
-    assert.deepEqual(dot(inState("failed", [ruleOf("checking"), ruleOf("failed")])), { fill: { kind: "status", status: "failed" }, words: "Default offline · Checking rules", pulse: true })
+    assert.deepEqual(dot(inState("failed", [ruleOf("serving"), ruleOf("block"), ruleOf("failed")])), { fill: { kind: "status", status: "failed" }, words: "Everything else offline · 2 rules active", pulse: false })
+    assert.equal(dot(inState("failed", [ruleOf("direct"), ruleOf("checking")])).words, "Everything else offline · 1 rule active")
+    assert.deepEqual(dot(inState("failed", [ruleOf("checking"), ruleOf("failed")])), { fill: { kind: "status", status: "failed" }, words: "Everything else offline · Checking rules", pulse: true })
   })
 
   test("row 4: a rule offline under a default that isn't is amber, and red with a server that fails", () => {
@@ -260,7 +260,7 @@ describe("slotDot", () => {
       const name = `${own} / ${rules.join(", ")}`
       const { fill, words, pulse } = dot(slot)
       const want = has("failed") && !has("serving", "direct", "block") && !has("checking") ? ["failed", "Offline"]
-        : own === "failed" ? ["failed", "Default offline"]
+        : own === "failed" ? ["failed", "Everything else offline"]
         : n("failed") > 0 ? ["unstable", "offline"]
         : !has("serving") && has("checking") ? ["checking", "Checking"]
         : own === "checking" ? ["good", "Checking default"]

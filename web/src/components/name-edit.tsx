@@ -31,9 +31,9 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
     return () => row.disconnect()
   }, [name, lines, button])
   return (
-    <h2 className="min-w-0 text-sm font-semibold">
-      <button ref={button} type="button" aria-label={`Rename ${name}`} aria-disabled={pending || waits || undefined} aria-busy={pending || undefined}
-        className="focus-visible:ring-ring rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 aria-disabled:cursor-default" onClick={() => { if (!pending && !waits) onRename() }} onKeyDown={heldEnter}>
+    <h2 aria-label={name} className="min-w-0 text-sm font-semibold">
+      <button ref={button} type="button" aria-label={`Rename ${name}`} title={name} aria-disabled={pending || waits || undefined} aria-busy={pending || undefined}
+        className="focus-visible:ring-ring pointer-coarse:after:-inset-y-2.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:relative min-h-6 rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 aria-disabled:cursor-default" onClick={() => { if (!pending && !waits) onRename() }} onKeyDown={heldEnter}>
         <span ref={text} />
         {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />
           : <PencilIcon ref={pencil} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />}

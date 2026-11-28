@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react"
+import { useId, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { AlertTriangleIcon, ChevronRightIcon, ListPlusIcon, RefreshCwIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,20 +12,21 @@ import { InspectLink, presentClients, Section, UsedBy, type RouteContext } from 
 import { NameEdit } from "@/components/name-edit"
 import { ReadFailed, useRead, type FailedRead } from "@/components/page"
 import { everyOf, nameInUse } from "@/components/rule-list-form"
-import { useSourceRefresh, whyFailed, type SourceRefresh } from "@/components/rule-list"
+import { Address, useSourceRefresh, whyFailed, type SourceRefresh } from "@/components/rule-list"
 import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
 import { checkUrl, NoAnswer, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
-import { Quiet, Toned } from "@/components/status"
+import { Quiet, StillSaving, Toned } from "@/components/status"
 import { bundleOf, InspectStatus, TagPicker, useInspection } from "@/components/tag-picker"
 import { actions, type ItemWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, counted, day, refreshWords } from "@/lib/format"
+import { useKeysBack } from "@/lib/focus"
 import { useHold, type Inspect } from "@/lib/inspect"
 import { serversRead, useRuleListText, useRuleSourceUrl } from "@/lib/queries"
 import { bucketLabel } from "@/lib/rule-profile"
 import { addressParts, bucketOf, isNew, listsOf, listTrouble, maskedUrl, refreshTroubled, shortName, sourceFailing, sourceOf, tagsOf } from "@/lib/rule-sources"
 import { countEntries, DEEPLINK_WORDS, isDeeplink } from "@/lib/rule-text"
-import { keptTags, tagKeys, tagSummary } from "@/lib/rule-tags"
+import { keptTags, tagKeys } from "@/lib/rule-tags"
 import { MAX_SELECTED_TAGS, type RuleListInput, type RuleListView, type RuleSourceUpdate, type RuleSourceView, type ServerView, type View } from "@/lib/schema"
 import { listed } from "@/lib/slots"
 import { NAME_IN_USE, REQUIRED, refusalWords } from "@/lib/troubles"
@@ -37,11 +38,13 @@ type Servers = Map<ServerView["id"], ServerView>
 
 /* ───── what every pane says the same way ───── */
 
-/** What kind of list it is, under its name: pasted, a URL's one list, or picked of a bundle or a profile. */
-export function kindWords(source: RuleSourceView | null): string {
+/** What kind of list it is, under its name: pasted, a URL's one list, its address's middle cut first, or picked of a bundle or a
+ * profile, with its bucket and whether it is new. */
+function KindWords({ source, list, now }: { source: RuleSourceView | null; list: RuleListView; now: number }) {
   if (source === null) return "Manual"
-  if (source.holds.kind === "single") return `URL · ${source.address}`
-  return `${source.holds.kind === "bundle" ? "Bundle" : "Profile"} list · ${source.name}`
+  if (source.holds.kind === "single") return <span className="flex min-w-0 gap-1"><span className="shrink-0">URL ·</span><Address source={source} /></span>
+  const bucket = source.holds.kind === "profile" ? bucketOf(list) : null
+  return [`${source.holds.kind === "bundle" ? "Bundle" : "Profile"} list · ${source.name}`, bucket && bucketLabel(bucket), isNew(list, now) && "New"].filter(Boolean).join(" · ")
 }
 
 /** A pane's heading: its name, renamed in place, and what it is under it. */
@@ -49,7 +52,7 @@ function Heading({ name, start, refuse, waits, subtitle, onRename }: { name: str
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-3 pt-3 pb-1">
       <div data-slot="inspector-heading" className="flex min-h-7 min-w-0 items-center gap-1.5">
-        <NameEdit shown={name} start={start} waits={waits} refuse={refuse}
+        <NameEdit shown={name} start={start} waits={waits} refuse={refuse} lines={2}
           onFinish={(typed) => { const t = typed?.trim(); if (t && t !== name) onRename(t) }} />
       </div>
       <Quiet className="min-w-0 truncate text-[11px] leading-tight">{subtitle}</Quiet>
@@ -88,7 +91,7 @@ function RefreshFailing({ refresh }: { refresh: SourceRefresh }) {
 /** What a list matches, and the matching rule that applies to what it holds. */
 function Matches({ counts }: { counts: Pick<RuleListView, "domainCount" | "ipCount" | "skipped"> }) {
   const { domainCount, ipCount, skipped } = counts
-  const notes = [domainCount > 0 && "Domains match TCP only; UDP 443 blocked", ipCount > 0 && "UDP and TCP match IPv4 rules"].filter(Boolean) as string[]
+  const notes = [domainCount > 0 && "Domains match TCP only (UDP 443 blocked)", ipCount > 0 && "IPv4 matches TCP & UDP"].filter(Boolean) as string[]
   return (
     <Section title="Matches">
       <dl className="grid grid-cols-3 gap-2 text-xs">
@@ -104,21 +107,24 @@ function Matches({ counts }: { counts: Pick<RuleListView, "domainCount" | "ipCou
   )
 }
 
-/** Delete, the interruption it costs, Discard and Save, at the pane's foot. */
-function Footer({ notice, dirty, out, can, saving, word = "Save list", onDelete, onDiscard, onSave }: {
-  notice: string | null; dirty: boolean; out: boolean; can: boolean; saving: boolean; word?: string; onDelete: (() => void) | null; onDiscard: () => void; onSave: () => void
+/** Delete, the interruption it costs, Discard and Save, at the pane's foot, and that a slow Save is still saving. */
+function Footer({ notice, dirty, out, can, saving, slow, word, onDelete, onDiscard, onSave }: {
+  notice: string | null; dirty: boolean; out: boolean; can: boolean; saving: boolean; slow: boolean; word: string; onDelete: (() => void) | null; onDiscard: () => void; onSave: () => void
 }) {
   const open = dirty || saving
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const pressed = useKeysBack(out, saveButton)
   if (!open && !onDelete) return null
   return (
     <div data-slot="inspector-footer" className="flex flex-col gap-2 border-t px-3 py-3">
       {open && notice && <Quiet className="text-right text-[11px] leading-snug">{notice}</Quiet>}
       <div className="flex items-center gap-2">
-        {onDelete && <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive -ml-2" disabled={out} onClick={onDelete}><Trash2Icon />Delete…</Button>}
+        {onDelete && <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive -ml-2" disabled={out} onClick={onDelete}><Trash2Icon />Delete</Button>}
         {open && (
           <span role="group" aria-label="Unsaved changes to the list" className="ml-auto flex items-center gap-2">
+            <StillSaving slow={slow} />
             <Button variant="outline" size="sm" disabled={out} onClick={onDiscard}>Discard</Button>
-            <Button size="sm" disabled={!can} aria-busy={saving || undefined} onClick={onSave}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{word}</Button>
+            <Button ref={saveButton} size="sm" disabled={!can} aria-busy={saving || undefined} onClick={() => { pressed(); onSave() }}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{word}</Button>
           </span>
         )}
       </div>
@@ -131,6 +137,10 @@ function noticeOf(clients: readonly { name: string }[], interrupting: boolean): 
   if (clients.length === 0) return null
   return interrupting ? `Saving interrupts ${listed(clients.map((c) => c.name))}` : "Renaming doesn't interrupt connections"
 }
+
+/** What a pane's Save is called, as its guard bar says it too. */
+const SAVE_LIST = "Save list"
+const SAVE = "Save"
 
 const NoAnswerRetry = ({ onRetry }: { onRetry: () => void }) => (
   <div className="flex items-center gap-2 px-3 pb-3"><NoAnswer /><Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button></div>
@@ -166,6 +176,7 @@ function sourceForm(source: RuleSourceView): Form<SourceDraft, RuleSourceUpdate,
     shows: () => true,
     fieldOf: (reason, changed) => (reason === "nameTaken" || reason === "nameMissing" ? "name" : reason === "badRefresh" ? "refresh" : changed.has("url") ? "url" : changed.size === 1 ? [...changed][0] : "url"),
     resentWhy: "changed since this Save",
+    ownsNoAnswer: true,
   }
 }
 
@@ -204,25 +215,27 @@ function SourceUrlField({ id, source, value, disabled, refused, onType, onKeep }
   )
 }
 
-/** What a source's last read came to, and its Refresh. */
-function FetchSummary({ refresh, counts }: { refresh: SourceRefresh; counts: { domains: number; ips: number } | null }) {
+/** When a source was last read, and its Refresh, which the failing refresh's Retry now above stands in for while it shows. */
+function FetchSummary({ refresh }: { refresh: SourceRefresh }) {
   const now = useNow()
   const { source, running, go } = refresh
   const { updatedAt } = source.fetch
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex min-h-8 items-center justify-between gap-2">
       <p className="text-muted-foreground min-w-0 text-xs/relaxed">
-        {updatedAt === null ? (sourceFailing(source) ? "No snapshot yet" : "Fetching…") : `${counts === null ? "" : `${counted(counts.domains, "domain")}, ${counted(counts.ips, "IP")} · `}Updated ${ago(updatedAt, now)}`}
+        {updatedAt === null ? (sourceFailing(source) ? "No snapshot yet" : "Fetching…") : `Updated ${ago(updatedAt, now)}`}
       </p>
-      <Button size="sm" variant="outline" className="shrink-0" disabled={running || (updatedAt === null && !sourceFailing(source))} aria-busy={running || undefined} onClick={go}>
-        {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}Refresh
-      </Button>
+      {!refreshTroubled(source) && (
+        <Button size="sm" variant="outline" className="shrink-0" disabled={running || (updatedAt === null && !sourceFailing(source))} aria-busy={running || undefined} onClick={go}>
+          {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}Refresh
+        </Button>
+      )}
     </div>
   )
 }
 
 /** A source's settings, the form a single URL's list and a bundle's or profile's pane both hold. */
-function useSourceSettings(source: RuleSourceView, view: View, list: RuleListView | null) {
+function useSourceSettings(source: RuleSourceView, view: View, list: RuleListView | null, word: string, notice: (interrupting: boolean) => string | null) {
   const id = useId()
   const form = useForm(sourceForm(source))
   const out = form.phase === "out"
@@ -233,7 +246,8 @@ function useSourceSettings(source: RuleSourceView, view: View, list: RuleListVie
   const urlBad = draft.url !== null && (url.kind === "invalid" || isDeeplink(draft.url) || (url.kind === "empty" && !source.hasHidden))
   const can = form.dirty && !out && form.refusal === null && nameError === null && draft.name.trim() !== "" && !urlBad
   const save = () => { if (can) { if (form.retries) form.retry(); else form.press() } }
-  useHold(form.dirty ? { name: source.name, discard: form.discard, save: can ? save : null, busy: out } : null)
+  const interrupting = form.changed.has("url")
+  useHold(form.dirty ? { name: source.name, discard: form.discard, save: can ? save : null, busy: out, word, notice: notice(interrupting) } : null)
   const fields = (
     <>
       <SourceUrlField id={id} source={source} value={draft.url} disabled={out} refused={refusedAt("url")} onType={(next) => form.edit({ url: next })} onKeep={() => form.edit({}, ["url"])} />
@@ -241,7 +255,7 @@ function useSourceSettings(source: RuleSourceView, view: View, list: RuleListVie
       {(nameError ?? (form.refusal?.field === null ? refusalWords(form.refusal) : null)) && <FieldError>{nameError ?? refusalWords(form.refusal!)}</FieldError>}
     </>
   )
-  return { form, out, can, save, fields, interrupting: form.changed.has("url") }
+  return { form, out, can, save, fields, interrupting }
 }
 
 /* ───── a list ───── */
@@ -278,6 +292,7 @@ function listForm(list: RuleListView, text: { text: string; revision: number } |
     fieldOf: (reason, changed) => (reason === "nameTaken" || reason === "nameMissing" ? "name" : reason === "missingTag" || reason === "badSelection" ? "tags"
       : changed.size === 1 ? [...changed][0] : origin.kind === "manual" ? "text" : "tags"),
     resentWhy: "changed since this Save",
+    ownsNoAnswer: true,
   }
 }
 
@@ -335,31 +350,34 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
     && (!tagged || (draft.tags.length > 0 && draft.tags.length <= MAX_SELECTED_TAGS && inspection.kind !== "running"))
   const save = () => { if (can) { if (form.retries) form.retry(); else form.press() } }
   const discard = () => { form.discard(); setChanging(false) }
-  useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out } : null)
+  const clients = presentClients([list], view)
+  const interrupting = form.changed.has("text") || form.changed.has("tags")
+  const notice = noticeOf(clients, interrupting)
+  useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out, word: SAVE_LIST, notice } : null)
   const [deleting, setDeleting] = useState(false)
   const serverList = useRead(serversRead)
   const failed: FailedRead | null = text === undefined && textRead.isError ? { error: textRead.error, retry: () => void textRead.refetch(), retrying: textRead.isFetching } : null
   const trouble = listTrouble(list, source)
   const snapshot = list.state?.updatedAt ? day(list.state.updatedAt, now) : null
-  const clients = presentClients([list], view)
-  const interrupting = form.changed.has("text") || form.changed.has("tags")
   const removeMissing = missing.length > 0 && missing.length < draft.tags.length ? () => set({ tags: draft.tags.filter((t) => !missing.includes(t)) }) : null
   const inRoute = route !== null && route.rules.some((r) => r.list === list.id)
   const textError = refusedAt("text")
   const tagsError = refusedAt("tags")
+  /* The trouble's own Change tags stands for the section's while it shows. */
+  const missingShown = trouble?.kind === "missing"
   return (
     <div className="flex min-w-0 flex-col" data-control={actions.ruleList(list.id).control}>
-      <Heading name={draft.name || list.name} start={draft.name} waits={out} subtitle={kindWords(source)}
+      <Heading name={draft.name || list.name} start={draft.name} waits={out} subtitle={<KindWords source={source} list={list} now={now} />}
         refuse={(t) => (nameInUse(view.ruleLists, t, list.id) ? NAME_IN_USE : null)} onRename={(name) => set({ name })} />
       {trouble?.kind === "removed" && (
         <Trouble tone="bad" words="Removed upstream" actions={inRoute && route ? <>
           <Button size="sm" variant="outline" disabled={route.locked} onClick={() => route.removeRuleOf(list.id)}>Remove rule</Button>
           <Button size="sm" variant="ghost" disabled={route.locked} onClick={() => route.pickAnother(list.id)}>Pick another</Button>
         </> : undefined}>
-          {source?.name ?? "Its profile"} no longer has this list.{snapshot && ` Still matching the ${snapshot} snapshot.`}{!inRoute && " Remove its rules to delete it."}
+          {source?.name ?? "Its profile"} no longer has this list.{snapshot && ` Still matching the ${snapshot} snapshot.`}{!inRoute && " Remove it from its split routes; sidegate removes it once unused."}
         </Trouble>
       )}
-      {trouble?.kind === "missing" && source !== null && (
+      {missingShown && source !== null && (
         <Trouble tone={trouble.tone} words={trouble.words} actions={<>
           {removeMissing && <Button size="sm" variant="outline" disabled={out} onClick={removeMissing}>Remove missing {missing.length === 1 ? "tag" : "tags"}</Button>}
           {tagged && <Button size="sm" variant="ghost" disabled={out} onClick={() => setChanging(true)}>Change tags</Button>}
@@ -386,15 +404,10 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
         </Section>
       )}
       {tagged && source !== null && (
-        <Section title="Tags" aside={!changing && <Button size="sm" variant="outline" disabled={out} onClick={() => setChanging(true)}>Change tags</Button>}>
+        <Section title="Tags" aside={!changing && !missingShown && <Button size="sm" variant="outline" disabled={out} onClick={() => setChanging(true)}>Change tags</Button>}>
           {changing ? (bundle !== null ? <TagPicker id={`${id}-tags`} bundle={bundle} picked={draft.tags} disabled={out} onChange={(tags) => set({ tags })} /> : <InspectStatus inspection={inspection} onRetry={retry} />)
-            : <><StoredTags tags={draft.tags} missing={missing} /><Quiet className="text-[11px]">{tagSummary(draft.tags)}</Quiet></>}
+            : <StoredTags tags={draft.tags} missing={missing} />}
           {tagsError !== null && <FieldError>{tagsError}</FieldError>}
-        </Section>
-      )}
-      {profiled && source !== null && (
-        <Section title="Content">
-          <Quiet className="text-xs">Managed by {source.name}{bucketOf(list) && ` · ${bucketLabel(bucketOf(list)!)}`}{isNew(list, now) && " · New"}</Quiet>
         </Section>
       )}
       {source !== null && (
@@ -406,7 +419,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
       {form.refusal !== null && form.refusal.field === null && <FieldError className="px-3 pb-2">{refusalWords(form.refusal)}</FieldError>}
       {nameError !== null && <FieldError className="px-3 pb-2">{nameError}</FieldError>}
       {form.unheard && <NoAnswerRetry onRetry={form.retry} />}
-      <Footer notice={noticeOf(clients, interrupting)} dirty={form.dirty} out={out} can={can} saving={form.sending && form.way === "save"}
+      <Footer notice={notice} dirty={form.dirty} out={out} can={can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
         onDelete={profiled ? null : () => setDeleting(true)} onDiscard={discard} onSave={save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleList", ruleList: list }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
     </div>
@@ -420,27 +433,28 @@ function SourceRefreshTrouble({ source }: { source: RuleSourceView }) {
 
 /** A single URL's list: its source's settings, its matches and its routes. */
 function SingleListPane({ list, source, view, servers }: { list: RuleListView; source: RuleSourceView; view: View; servers: Servers }) {
-  const settings = useSourceSettings(source, view, list)
+  const now = useNow()
+  const clients = presentClients([list], view)
+  const settings = useSourceSettings(source, view, list, SAVE_LIST, (interrupting) => noticeOf(clients, interrupting))
   const refresh = useSourceRefresh(source)
   const [deleting, setDeleting] = useState(false)
   const serverList = useRead(serversRead)
   const { form, out } = settings
   const trouble = listTrouble(list, source)
-  const clients = presentClients([list], view)
   return (
     <div className="flex min-w-0 flex-col" data-control={`${actions.ruleSource(source.id).control} ${actions.ruleList(list.id).control}`}>
-      <Heading name={form.shown.name || source.name} start={form.shown.name} waits={out} subtitle={kindWords(source)}
+      <Heading name={form.shown.name || source.name} start={form.shown.name} waits={out} subtitle={<KindWords source={source} list={list} now={now} />}
         refuse={(t) => (nameInUse(view.ruleLists, t, list.id) ? NAME_IN_USE : null)} onRename={(name) => form.edit({ name })} />
       {trouble?.kind === "empty" && <Trouble tone="bad" words="No entries">The list matches nothing.</Trouble>}
       <RefreshFailing refresh={refresh} />
       <Matches counts={list} />
       <Section title="Source">
         {settings.fields}
-        <FetchSummary refresh={refresh} counts={{ domains: list.domainCount, ips: list.ipCount }} />
+        <FetchSummary refresh={refresh} />
       </Section>
       <Section title="Used by"><UsedBy lists={[list]} view={view} servers={servers} focus={list.id} /></Section>
       {form.unheard && <NoAnswerRetry onRetry={form.retry} />}
-      <Footer notice={noticeOf(clients, settings.interrupting)} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"}
+      <Footer notice={noticeOf(clients, settings.interrupting)} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
         onDelete={() => setDeleting(true)} onDiscard={form.discard} onSave={settings.save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleList", ruleList: list }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
     </div>
@@ -456,19 +470,19 @@ const ACTION_WORDS = { block: "Block", proxy: "Proxy", direct: "Direct" } as con
 export function SourcePane({ source, view, servers, onSelect }: { source: RuleSourceView; view: View; servers: Servers; onSelect: (next: Inspect, seed?: string) => void }) {
   const navigate = useNavigate()
   const now = useNow()
-  const settings = useSourceSettings(source, view, null)
+  const lists = listsOf(source, view.ruleLists)
+  const clients = presentClients(lists, view)
+  const settings = useSourceSettings(source, view, null, SAVE, (interrupting) => noticeOf(clients, interrupting))
   const refresh = useSourceRefresh(source)
   const [deleting, setDeleting] = useState(false)
   const [details, setDetails] = useState(false)
   const serverList = useRead(serversRead)
   const { form, out } = settings
-  const lists = listsOf(source, view.ruleLists)
   const holds = source.holds
   const profile = holds.kind === "profile" ? holds : null
   const canSplit = profile !== null && profileLists(source, lists).length > 0
   const { inspection, retry } = useInspection(details && profile !== null ? { sourceId: source.id } : null)
   const ignored = inspection.kind === "read" && inspection.found.kind === "inspection" && inspection.found.format === "profile" ? inspection.found.profile.ignored : null
-  const clients = presentClients(lists, view)
   const { dir, file } = addressParts(source)
   return (
     <div className="flex min-w-0 flex-col" data-control={`${actions.ruleSource(source.id).control} ${actions.refreshRuleSource(source.id).control}`}>
@@ -485,7 +499,7 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
               const t = listTrouble(l, null)
               return (
                 <li key={l.id}>
-                  <button type="button" className="hover:bg-muted/50 focus-visible:ring-ring/50 flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2" onClick={() => onSelect({ kind: "list", id: l.id })}>
+                  <button type="button" className="hover:bg-muted/50 focus-visible:ring-ring/50 flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2" onClick={() => onSelect({ kind: "list", id: l.id })}>
                     <span className="min-w-0 flex-1 truncate">{shortName(l, source)}{isNew(l, now) && <Quiet> · New</Quiet>}</span>
                     {t ? <Toned tone={t.tone} className="shrink-0 text-[11px]">{t.words}</Toned> : <Quiet className="shrink-0 tabular-nums">{compact(l.domainCount + l.ipCount)}</Quiet>}
                     <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
@@ -514,11 +528,11 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
       )}
       <Section title="Source">
         {settings.fields}
-        <FetchSummary refresh={refresh} counts={null} />
+        <FetchSummary refresh={refresh} />
       </Section>
       <Section title="Used by"><UsedBy lists={lists} view={view} servers={servers} focus={null} /></Section>
       {form.unheard && <NoAnswerRetry onRetry={form.retry} />}
-      <Footer notice={noticeOf(clients, settings.interrupting)} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} word="Save"
+      <Footer notice={noticeOf(clients, settings.interrupting)} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE}
         onDelete={() => setDeleting(true)} onDiscard={form.discard} onSave={settings.save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleSource", ruleSource: source }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
     </div>

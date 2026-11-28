@@ -110,8 +110,8 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
   const said = (fill: SlotDotFill, ...words: string[]) => ({ fill, words: words.join(" · "), pulse })
 
   if (slot.status === "failed") {
-    if (active) return said(status("failed"), "Default offline", `${counted(having(rules, "serving", "direct", "block"), "rule")} active`)
-    return checking ? said(status("failed"), "Default offline", "Checking rules") : said(status("failed"), dotWords(slot))
+    if (active) return said(status("failed"), "Everything else offline", `${counted(having(rules, "serving", "direct", "block"), "rule")} active`)
+    return checking ? said(status("failed"), "Everything else offline", "Checking rules") : said(status("failed"), dotWords(slot))
   }
   if (failedRules > 0) return said({ kind: "rated", rating: worst?.rating === "bad" ? "bad" : "unstable" }, dotWords(slot), `${counted(failedRules, "rule")} offline`)
   if (!serving && checking) return slot.status === "checking" ? said(status("checking"), "Checking") : said(status("checking"), dotWords(slot), "Checking rules")

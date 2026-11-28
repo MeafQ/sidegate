@@ -169,6 +169,8 @@ export type PressHow<B, W extends string = string> = {
   readonly clean?: () => boolean
   /** A form's press: its form is closed now. A refusal the form draws that comes then is also said, at once. */
   readonly away?: () => boolean
+  /** A form's press: the form draws a no answer itself, with its own Retry, so no toast says it while the form is open. */
+  readonly ownsNoAnswer?: boolean
   /** A form's press: the why of its conflict when it meets one sent again under its key after no answer, in place of "changed
    * elsewhere", since the press it repeats is all it is sure of. */
   readonly resentWhy?: string
@@ -702,6 +704,8 @@ export type Form<D extends object, B, R, W extends string = string> = {
   readonly fieldOf?: (reason: string, changed: ReadonlySet<keyof D>) => keyof D | undefined
   /** The why of a conflict met by its write sent again under its key after no answer. Absent: "changed elsewhere". */
   readonly resentWhy?: string
+  /** The form draws its no answer with a Retry of its own: the toast waits while it is open, and is said if it closes first. */
+  readonly ownsNoAnswer?: boolean
 }
 
 export type FormView<D, W extends string = string> = {
@@ -712,6 +716,8 @@ export type FormView<D, W extends string = string> = {
   readonly dirty: boolean
   /** The control's write has attempts out, unanswered. Waiting for the view is not sending. */
   readonly sending: boolean
+  /** The form's way has been Pending for a second or more, its retries included: its Save says it is still saving. */
+  readonly slow: boolean
   /** The form's way keeps its write unanswered, and the control's write isn't out. A definite 429 is not this. */
   readonly unheard: boolean
   /** `unheard`, and the draft holds no edit since that write was pressed: a Save now is its Retry. */

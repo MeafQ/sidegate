@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,9 +8,9 @@ import type { DraftRule } from "@/components/pipeline-card"
 import { Quiet, SlotDot } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
 import { HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
-import { focusBack } from "@/lib/focus"
+import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
-import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, sourceOf } from "@/lib/rule-sources"
+import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, shortName, sourceOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, ServerExit, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
@@ -102,20 +102,52 @@ export function InspectorLayout({ inspecting: pushed, main, inspector }: { inspe
 function GuardBar({ page }: { page: PageBlocker }) {
   const held = page.held.current
   const [saving, setSaving] = useState(false)
+  const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (saving && !page.holding && page.blocker.state === "blocked") page.blocker.proceed()
   })
+  /* The bar stands at the inspector's top, so it is scrolled into sight as it comes, wherever the pane was scrolled to. */
+  useEffect(() => { bar.current?.scrollIntoView({ block: "nearest" }) }, [])
   if (!held) return null
   return (
-    <div role="alert" data-slot="inspector-guard" className="border-warning/35 bg-warning/10 m-3 mb-0 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs">
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
-      <span className="flex shrink-0 items-center gap-1.5">
-        <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { held.discard(); page.blocker.proceed?.() }}>Discard</Button>
-        {held.save && <Button size="sm" disabled={held.busy} onClick={() => { setSaving(true); held.save?.() }}>Save list</Button>}
-        <Button size="icon-sm" variant="ghost" aria-label="Keep editing" title="Keep editing" onClick={() => page.blocker.reset?.()}><XIcon /></Button>
-      </span>
+    <div ref={bar} role="alert" data-slot="inspector-guard" className="bg-card sticky top-0 z-10 px-3 pt-3">
+      <div className="border-warning/35 bg-warning/10 flex flex-col gap-1 rounded-md border px-3 py-2 text-xs">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { held.discard(); page.blocker.proceed?.() }}>Discard</Button>
+            {held.save && <Button size="sm" disabled={held.busy} onClick={() => { setSaving(true); held.save?.() }}>{held.word}</Button>}
+            <Button size="icon-sm" variant="ghost" aria-label="Keep editing" title="Keep editing" onClick={() => page.blocker.reset?.()}><XIcon /></Button>
+          </span>
+        </span>
+        {held.notice && <Quiet className="text-[11px] leading-snug">{held.notice}</Quiet>}
+      </div>
     </div>
   )
+}
+
+/** Keeps the keys in the inspector as what had them goes: a pane that swaps for another, a footer a landed Save takes away. They
+ * go to the pane's heading, its rename or else the heading itself, only while they are on nothing, so a press elsewhere keeps its
+ * own focus. */
+function useFocusStays(box: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    let last: HTMLElement | null = null
+    const heard = (e: FocusEvent) => { last = e.target instanceof HTMLElement && el.contains(e.target) ? e.target : null }
+    const check = () => {
+      if (last === null || last.isConnected || !focusLost()) return
+      last = null
+      const control = el.querySelector<HTMLElement>("[data-slot=inspector-heading] :is(button, input), [data-slot=new-list-heading] :is(input, textarea)")
+      const heading = el.querySelector<HTMLElement>("h2")
+      if (control) control.focus({ preventScroll: true })
+      else if (heading) focusQuietly(heading)
+    }
+    const watch = new MutationObserver(check)
+    watch.observe(el, { childList: true, subtree: true })
+    document.addEventListener("focusin", heard)
+    return () => { watch.disconnect(); document.removeEventListener("focusin", heard) }
+  }, [box])
 }
 
 /** The docked inspector: on a phone its back bar first, then the guard bar while a move waits on its draft, then the pane of what it
@@ -142,6 +174,7 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
     if (!pushed && wasPushed.current && opener.current?.isConnected) focusBack(opener.current, { preventScroll: true })
     wasPushed.current = pushed
   }, [pushed])
+  useFocusStays(box)
   const list = inspect.kind === "list" ? view.ruleLists.find((l) => l.id === inspect.id) : undefined
   const source = inspect.kind === "source" ? view.ruleSources.find((s) => s.id === inspect.id) : undefined
   const into = inspect.kind === "new" && inspect.into !== null ? view.ruleSources.find((s) => s.id === inspect.into) ?? null : null
@@ -166,7 +199,7 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
 /** A link that moves the inspector, never the page: a source's lists, a list's source. */
 export function InspectLink({ to, onSelect, children, className }: { to: Inspect; onSelect: (next: Inspect) => void; children: ReactNode; className?: string }) {
   return (
-    <button type="button" className={cn("group/link text-foreground inline-flex min-w-0 items-center gap-0.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50", className)} onClick={() => onSelect(to)}>
+    <button type="button" className={cn("group/link text-foreground inline-flex min-h-6 min-w-0 items-center gap-0.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50", className)} onClick={() => onSelect(to)}>
       <span className="decoration-foreground/40 group-hover/link:decoration-foreground truncate underline underline-offset-2">{children}</span>
       <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
     </button>
@@ -185,31 +218,50 @@ export function presentClients(lists: readonly Pick<RuleListView, "usedBy">[], v
   return view.slots.filter((s) => s.exit.kind === "split" && routes.has(s.exit.split) && s.unifi.client === "present")
 }
 
-/** Every split route with a rule on the lists, by its rule's number and Exit, and the VPN Clients on it now or coming back to it. A
- * route's name opens it on this list, its inspector showing it. */
+/** Every split route with a rule on the lists, by its rules' numbers and Exits, and once the VPN Clients on it now or coming back to
+ * it. Over more than one list, each rule names its list by its own part. A route's name opens it on this list, its inspector showing
+ * it. Each part but the last ends in its dot, so a line that wraps never starts with one. */
 export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleListView[]; view: View; servers: Map<ServerView["id"], ServerView>; focus: RuleListId | null }) {
-  const uses = view.splitRoutes.flatMap((sr) => sr.rules.flatMap((rule, i) => (lists.some((l) => l.id === rule.list) ? [{ sr, rule, n: i + 1 }] : [])))
-  if (uses.length === 0) return <Quiet className="text-xs">No split route uses {lists.length === 1 ? "this list" : "these lists"} yet</Quiet>
+  const routes = view.splitRoutes.flatMap((sr) => {
+    const rules = sr.rules.flatMap((rule, i) => {
+      const list = lists.find((l) => l.id === rule.list)
+      return list ? [{ rule, list, n: i + 1 }] : []
+    })
+    return rules.length > 0 ? [{ sr, rules }] : []
+  })
+  if (routes.length === 0) return <Quiet className="text-xs">No split route uses {lists.length === 1 ? "this list" : "these lists"} yet</Quiet>
+  const many = lists.length > 1
   return (
     <ul className="flex flex-col gap-2">
-      {uses.map(({ sr, rule, n }) => {
+      {routes.map(({ sr, rules }) => {
         const clients = clientsOn(sr, view.slots)
         return (
-          <li key={`${sr.id}:${rule.id}`} data-slot="used-by-route" className="flex min-w-0 flex-col gap-1 text-xs">
-            <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-              <Link to={inspecting(splitRouteAt(sr.id), focus ?? rule.list)} state={{ inApp: true }} className="group/link text-foreground min-w-0 font-medium">
-                <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{sr.name}</span>
-              </Link>
-              <Quiet>· rule {n} of {sr.rules.length} → {exitWords(rule.exit, view.groups, view.sources, servers)}</Quiet>
+          <li key={sr.id} data-slot="used-by-route" className="flex min-w-0 flex-col gap-1 text-xs">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Link to={inspecting(splitRouteAt(sr.id), focus ?? rules[0].rule.list)} state={{ inApp: true }} className={cn(TEXT_LINK, "font-medium")}>
+                  <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{sr.name}</span>
+                </Link>
+                <span aria-hidden className="text-muted-foreground">·</span>
+              </span>
+              {rules.map(({ rule, list, n }, i) => (
+                <Quiet key={rule.id} className="inline-flex min-h-6 items-center gap-1.5">
+                  {many ? `rule ${n} (${shortName(list, sourceOf(list, view.ruleSources))})` : `rule ${n} of ${sr.rules.length}`} → {exitWords(rule.exit, view.groups, view.sources, servers)}
+                  {i < rules.length - 1 && <span aria-hidden>·</span>}
+                </Quiet>
+              ))}
             </span>
             {clients.length > 0 && (
-              <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                {clients.map(({ slot, reverts }) => (
-                  <Link key={slot.id} to="/" state={revealing(slot.id)} className="group/link text-foreground inline-flex items-center gap-1.5" title={reverts ? `${slot.name} reverts to ${sr.name} after its timed switch` : undefined}>
-                    <SlotDot slot={slot} servers={servers} />
-                    <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{slot.name}</span>
-                    {reverts && <Quiet>(reverts)</Quiet>}
-                  </Link>
+              <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5">
+                {clients.map(({ slot, reverts }, i) => (
+                  <span key={slot.id} className="inline-flex items-center gap-1.5">
+                    <Link to="/" state={revealing(slot.id)} className={cn(TEXT_LINK, "gap-1.5")} title={reverts ? `${slot.name} reverts to ${sr.name} after its timed switch` : undefined}>
+                      <SlotDot slot={slot} servers={servers} />
+                      <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{slot.name}</span>
+                      {reverts && <Quiet>(reverts)</Quiet>}
+                    </Link>
+                    {i < clients.length - 1 && <span aria-hidden>·</span>}
+                  </span>
                 ))}
               </span>
             )}
@@ -219,6 +271,9 @@ export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleLi
     </ul>
   )
 }
+
+/** A link of words alone, as Used by's: 24px tall at least, so a finger or pointer finds it. */
+export const TEXT_LINK = "group/link text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 
 /** Which source a list's link names, or null for a pasted list's and a single URL's, which is its own. */
 export const parentOf = (list: RuleListView, view: View): RuleSourceId | null => {

@@ -343,6 +343,56 @@ describe("a form's draft", () => {
     assert.deepEqual(refused.writes.form(settings).shown, { analyticsRetentionDays: 30 }, "a 429 reached nothing: the typing goes as on any close")
   })
 
+  test("a form that draws its own no answer says no toast of it while open, and the toast with its Retry once it closes with the write kept", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] })
+    const { p, writes, toasts } = withToasts()
+    const owning = { ...settings, ownsNoAnswer: true }
+    const release = writes.mount(control, null)
+    writes.edit(owning.action, null, { analyticsRetentionDays: 60 })
+    writes.pressForm(owning)
+    await noAnswer()
+    assert.equal(writes.form(owning).unheard, true, "the form draws its no answer")
+    assert.equal(toasts.length, 0, "no toast while the form is open")
+    release()
+    assert.deepEqual(toasts.map((t) => `${t.what} · ${t.why} · ${t.button?.word}`), ["Settings · timed out · Retry"], "said once the form closes")
+    writes.act(control, toasts[0].button!.act)
+    await flush()
+    assert.equal(p.answers.length, 7, "the toast's Retry sends it again")
+  })
+
+  test("a form that draws its own no answer, answered by its Retry before it closes, says no toast at all", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] })
+    const { p, writes, toasts } = withToasts()
+    const owning = { ...settings, ownsNoAnswer: true }
+    const release = writes.mount(control, null)
+    writes.edit(owning.action, null, { analyticsRetentionDays: 60 })
+    writes.pressForm(owning)
+    await noAnswer()
+    writes.retry(control, null)
+    await flush()
+    p.answers[6]({ kind: "yes", revision: 41, body: { analyticsRetentionDays: 60, revision: 6 } })
+    await flush()
+    p.qc.setQueryData(["settings"], { analyticsRetentionDays: 60, revision: 6 })
+    release()
+    assert.deepEqual(toasts, [])
+  })
+
+  test("a form's view is slow once its Save has been out a second, retries and all, and not before", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] })
+    const { writes } = withToasts()
+    const release = writes.mount(control, null)
+    writes.edit(settings.action, null, { analyticsRetentionDays: 60 })
+    writes.pressForm(settings)
+    assert.equal(writes.form(settings).slow, false)
+    mock.timers.tick(1_000)
+    await flush()
+    assert.equal(writes.form(settings).slow, true)
+    mock.timers.tick(10_000)
+    await flush()
+    assert.equal(writes.form(settings).slow, true, "still out, retrying")
+    release()
+  })
+
   test("a draft discarded while its no-answer toast offers Retry takes the toast with it, and nothing is sent after", async () => {
     mock.timers.enable({ apis: ["setTimeout"] })
     const { p, writes, toasts, dismissed } = withToasts()

@@ -56,6 +56,10 @@ export function Quiet({ children, className, title, "aria-label": label }: { chi
   return <span className={cn("text-muted-foreground", className)} title={title} aria-label={label}>{children}</span>
 }
 
+/** Beside a Save whose write has been out a second or more, its retries included: it is still at it, not stuck. */
+export const StillSaving = ({ slow, className }: { slow: boolean; className?: string }) =>
+  slow ? <span role="status" className={cn("text-muted-foreground text-xs", className)}>Still saving…</span> : null
+
 /** "25 / 35 ms" as a column draws it, with the p95 in `p95ClassName` so a narrow column can hide it. */
 export function PingFigures({ p50, p95, p95ClassName }: { p50: number; p95: number; p95ClassName?: string }) {
   return <>{msFigure(p50)}<span className={p95ClassName}> / {msFigure(p95)}</span> ms</>

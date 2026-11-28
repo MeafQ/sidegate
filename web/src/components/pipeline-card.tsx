@@ -71,7 +71,7 @@ const SELECTED = "bg-muted/35 shadow-[inset_3px_0_0_0_var(--color-primary)] dark
 const SELECTED_DOCKED = "@min-[68rem]/main:bg-muted/35 @min-[68rem]/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @min-[68rem]/main:dark:bg-muted/25"
 
 /** What a rule's list holds, or its trouble, under its picker. */
-function ListLine({ list, source, match }: { list: RuleListView; source: RuleSourceView | null; match: ReactNode }) {
+function ListLine({ list, source, match }: { list: RuleListView; source: RuleSourceView | null; match: ReactNode | null }) {
   const now = useNow()
   const trouble = ruleTrouble(list, source)
   const failing = trouble === null && source !== null && refreshTroubled(source)
@@ -83,7 +83,8 @@ function ListLine({ list, source, match }: { list: RuleListView; source: RuleSou
     return null
   })()
   const tags = tagsOf(list)
-  const hint = list.domainCount > 0 && list.ipCount > 0 ? "TCP · IPv4 UDP & TCP" : list.domainCount > 0 ? "TCP only" : list.ipCount > 0 ? "IPv4 UDP & TCP" : null
+  /* A tester's mark says which rule a destination takes: the hint gives it the room. */
+  const hint = match !== null ? null : list.domainCount > 0 && list.ipCount > 0 ? "Domains: TCP · IPv4: TCP & UDP" : list.domainCount > 0 ? "TCP only" : list.ipCount > 0 ? "IPv4: TCP & UDP" : null
   return (
     <span data-slot="rule-line" className="flex min-w-0 items-center gap-1.5 px-2.5 pb-2 text-[11px] leading-tight sm:pb-2">
       {match}
@@ -94,7 +95,7 @@ function ListLine({ list, source, match }: { list: RuleListView; source: RuleSou
 }
 
 /** A row's mark from the match tester: the rule the destination takes, or one a higher rule shadows. */
-function MatchMark({ verdict, i }: { verdict: Verdict | null; i: number }) {
+function matchMark(verdict: Verdict | null, i: number): ReactNode | null {
   if (verdict === null) return null
   if (verdict.winner === i) return <span className="bg-primary text-primary-foreground inline-flex h-4 shrink-0 items-center rounded px-1.5 text-[10px] font-medium">Matched</span>
   if (verdict.shadowed.includes(i)) return <span className="text-muted-foreground inline-flex h-4 shrink-0 items-center rounded border px-1.5 text-[10px]">Shadowed by rule {(verdict.winner ?? 0) + 1}</span>
@@ -188,7 +189,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   const columns = cn("sm:grid", hasStatus ? COLUMNS_STATUS : COLUMNS)
   const defaultMenu = {
     value: defaultExit, busy: locked, pending: applying(defLive), groups: view.groups, servers, sources: view.sources, builtIns: view.builtIns, list,
-    label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", variant: "ghost", className: FLUSH,
+    label: `Everything else exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", variant: "ghost", className: FLUSH,
   } as const
   /* An Exit and what its route does now, one group whether a status stands or not, so a change to Block or Direct keeps the Exit's
    * control, and its focus, where it was. Wider, the group spans the Exit's and the status column's tracks. */
@@ -221,15 +222,15 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                 return (
                   <SortableRuleRow key={rule.localKey} rule={rule} n={n} named={named} still={locked || !moves} warn={flagIncomplete && incomplete} match={match} selected={selected === rule.localKey ? (defaulted ? "docked" : "asked") : null}
                     className={cn(columns, blocked && FAILED_TINT)} onChoose={(how) => onSelectRule(rule.localKey, how)}
-                    actions={<RuleActions named={named} locked={locked} first={i === 0} last={i === rules.length - 1}
+                    actions={<RuleActions named={named} listed={rule.list !== null} locked={locked} first={i === 0} last={i === rules.length - 1}
                       onInspect={() => onSelectRule(rule.localKey, "press")} onMove={(by) => onMoveRule(i, i + by, "actions")} onRemove={() => onRemoveRule(i)} />}
                     head={(
                       <div data-field="list" className="flex min-w-0 flex-1 flex-col sm:self-start">
                         <ListPicker variant="ghost" value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked}
                           className={cn(FLUSH, "min-h-9 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:min-h-9")}
                           onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} />
-                        {ruleList ? <ListLine list={ruleList} source={sourceOf(ruleList, view.ruleSources)} match={<MatchMark verdict={verdict} i={i} />} />
-                          : <span className="text-muted-foreground px-2.5 pb-2 text-[11px] leading-tight">{rule.list === null ? "Pick or add a list" : "List removed"}</span>}
+                        {ruleList ? <ListLine list={ruleList} source={sourceOf(ruleList, view.ruleSources)} match={matchMark(verdict, i)} />
+                          : rule.list !== null && <span className="text-muted-foreground px-2.5 pb-2 text-[11px] leading-tight">List removed</span>}
                         {!dirty && live?.listPending === true && <Quiet className="px-2.5 pb-2 text-[11px] leading-tight">Update pending</Quiet>}
                       </div>
                     )}>
@@ -293,8 +294,8 @@ function SortableRuleRow({ rule, n, named, still, warn, match, selected, classNa
 
 /** A phone's one press for a rule's own actions, so moving one never needs a drag. What an item does waits for the menu to close, so
  * the focus it then moves to is not taken back by the menu on its way out. */
-function RuleActions({ named, locked, first, last, onInspect, onMove, onRemove }: {
-  named: string; locked: boolean; first: boolean; last: boolean; onInspect: () => void; onMove: (by: -1 | 1) => void; onRemove: () => void
+function RuleActions({ named, listed, locked, first, last, onInspect, onMove, onRemove }: {
+  named: string; listed: boolean; locked: boolean; first: boolean; last: boolean; onInspect: () => void; onMove: (by: -1 | 1) => void; onRemove: () => void
 }) {
   const chosen = useRef<"inspect" | "up" | "down" | "remove" | null>(null)
   const afterClose = (e: Event) => {
@@ -314,7 +315,7 @@ function RuleActions({ named, locked, first, last, onInspect, onMove, onRemove }
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
-        <DropdownMenuItem onSelect={() => { chosen.current = "inspect" }}><PanelRightIcon />Inspect list</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { chosen.current = "inspect" }}>{listed ? <><PanelRightIcon />Inspect list</> : <><PlusIcon />New rule list</>}</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />Move up</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />Move down</DropdownMenuItem>
         <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />Remove</DropdownMenuItem>

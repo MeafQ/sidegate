@@ -6,17 +6,21 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
+import { focusLost } from "@/lib/focus"
 import type { RuleListId, RuleListMatch } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 export type Protocol = "tcp" | "udp"
 
-/** One test of a destination: none asked, one out, its answer, or why it failed, with whether a Retry may fix it. */
+type Failed = { readonly kind: "failed"; readonly words: string; readonly retries: boolean }
+
+/** One test of a destination: none asked, one out, its answer, or why it failed, with whether a Retry may fix it. One out by Retry
+ * keeps the failure it is out for, whose line stays up with its Retry spinning. */
 export type MatchTest =
   | { readonly kind: "idle" }
-  | { readonly kind: "running" }
+  | { readonly kind: "running"; readonly failed: Failed | null }
   | { readonly kind: "read"; readonly found: RuleListMatch }
-  | { readonly kind: "failed"; readonly words: string; readonly retries: boolean }
+  | Failed
 
 /** A rule as the tester reads it: its list, and its Exit's name and whether that Exit carries traffic now. */
 export type TestedRule = { readonly list: RuleListId | null; readonly listName: string; readonly exit: string | null; readonly offline: boolean }
@@ -28,7 +32,7 @@ export type Verdict = { readonly winner: number | null; readonly shadowed: reado
 export function verdictOf(found: RuleListMatch, protocol: Protocol, rules: readonly TestedRule[], everythingElse: string | null): Verdict {
   const rest = everythingElse ?? "still to pick"
   if (found.kind === "domain" && protocol === "udp") {
-    return { winner: null, shadowed: [], tone: null, words: `Domains match TCP only (UDP 443 is blocked so browsers fall back). Other UDP traffic goes to Everything else (${rest}).` }
+    return { winner: null, shadowed: [], tone: null, words: `Domains match TCP only (UDP 443 is blocked; other UDP ports go to Everything else: ${rest}).` }
   }
   const matched = rules.flatMap((r, i) => (r.list !== null && found.lists.includes(r.list) ? [i] : []))
   const [winner, ...shadowed] = matched
@@ -36,7 +40,7 @@ export function verdictOf(found: RuleListMatch, protocol: Protocol, rules: reado
   const rule = rules[winner]
   const named = `Rule ${winner + 1} (${rule.listName})`
   if (rule.exit === null) return { winner, shadowed, tone: "warn", words: `Matches ${named} → its exit is still to pick.` }
-  if (rule.offline) return { winner, shadowed, tone: "bad", words: `Matches ${named} → ${rule.exit} is Offline (matching traffic is blocked; healthy rules stay up).` }
+  if (rule.offline) return { winner, shadowed, tone: "bad", words: `Matches ${named} → ${rule.exit} is offline; matching traffic is blocked.` }
   const also = shadowed.length === 0 ? "" : ` · also in ${shadowed.length === 1 ? "Rule" : "Rules"} ${shadowed.map((i) => i + 1).join(", ")} (shadowed)`
   return { winner, shadowed, tone: null, words: `Matches ${named} → ${rule.exit}${also}` }
 }
@@ -55,7 +59,7 @@ export function useMatchTest() {
     if (q === "") return setTest({ kind: "idle" })
     const controller = new AbortController()
     asked.current = controller
-    setTest({ kind: "running" })
+    setTest((was) => ({ kind: "running", failed: was.kind === "failed" ? was : was.kind === "running" ? was.failed : null }))
     api.matchRuleLists(q, controller.signal).then(
       (found) => { if (!controller.signal.aborted) setTest({ kind: "read", found }) },
       (error: unknown) => {
@@ -73,12 +77,22 @@ export type MatchTester = ReturnType<typeof useMatchTest>
 /** The tester's bar at the top of the pipeline: the destination, TCP or UDP, Test, and the one line its answer comes to. */
 export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Verdict | null }) {
   const { query, setQuery, protocol, setProtocol, test, run, clear } = tester
+  const failure = test.kind === "failed" ? test : test.kind === "running" ? test.failed : null
+  const retrying = test.kind === "running" && failure !== null
+  const field = useRef<HTMLInputElement>(null)
+  /* A Retry that reads an answer takes its line away: the keys go back to the destination's field. */
+  const was = useRef(test.kind)
+  useEffect(() => {
+    const from = was.current
+    was.current = test.kind
+    if (from === "running" && test.kind === "read" && (focusLost() || document.activeElement?.closest("[data-slot=match-retry]"))) field.current?.focus({ preventScroll: true })
+  }, [test.kind])
   return (
     <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
-      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); run() }}>
-        <InputGroup className="h-8 min-w-0 flex-1 basis-48">
+      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
+        <InputGroup className="h-8 min-w-0 flex-1 basis-48 max-sm:basis-full">
           <InputGroupAddon><SearchIcon /></InputGroupAddon>
-          <InputGroupInput aria-label="Test a domain or IPv4" placeholder="Test a domain or IPv4…" value={query} autoComplete="off" spellCheck={false} inputMode="url"
+          <InputGroupInput ref={field} aria-label="Test a domain or IPv4" placeholder="Domain or IPv4…" value={query} autoComplete="off" spellCheck={false} inputMode="url"
             onChange={(e) => setQuery(e.target.value)} />
           {query !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear test" onMouseDown={(e) => e.preventDefault()} onClick={clear}><XIcon /></InputGroupButton></InputGroupAddon>}
         </InputGroup>
@@ -86,14 +100,19 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
           <ToggleGroupItem value="tcp" className="px-2.5">TCP</ToggleGroupItem>
           <ToggleGroupItem value="udp" className="px-2.5">UDP</ToggleGroupItem>
         </ToggleGroup>
-        <Button type="submit" size="sm" variant="outline" className="shrink-0" disabled={query.trim() === "" || test.kind === "running"} aria-busy={test.kind === "running" || undefined}>
+        {/* Out, Test takes no press but keeps the keys, as Retry does. */}
+        <Button type="submit" size="sm" variant="outline" className="shrink-0" disabled={query.trim() === ""} aria-disabled={test.kind === "running" || undefined} aria-busy={test.kind === "running" || undefined}>
           {test.kind === "running" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Test
         </Button>
       </form>
-      {test.kind === "failed" && (
+      {failure && (
         <span role="alert" className="flex min-h-6 items-center gap-2 text-xs">
-          <Toned tone={test.retries ? "bad" : "warn"} className="min-w-0 whitespace-normal">{test.words}</Toned>
-          {test.retries && <Button size="xs" variant="outline" className="shrink-0" onClick={run}><RotateCcwIcon />Retry</Button>}
+          <Toned tone={failure.retries ? "bad" : "warn"} className="min-w-0 whitespace-normal">{failure.words}</Toned>
+          {failure.retries && (
+            <Button data-slot="match-retry" size="xs" variant="outline" className="shrink-0" aria-disabled={retrying || undefined} aria-busy={retrying || undefined} onClick={() => { if (!retrying) run() }}>
+              {retrying ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry
+            </Button>
+          )}
         </span>
       )}
       {test.kind === "read" && verdict && (

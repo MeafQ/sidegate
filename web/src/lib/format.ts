@@ -5,6 +5,11 @@ export const PROTOCOL_WORDS = {
 } as const satisfies Record<Protocol, string>
 
 export const TRANSPORT_WORDS = { tcp: "TCP", ws: "WebSocket", grpc: "gRPC", xhttp: "XHTTP", hysteria: "Hysteria" } as const satisfies Record<Transport, string>
+/** Whether a protocol names its transport itself, as Hysteria2 does Hysteria's, so its transport is said no more. */
+export const namesTransport = (protocol: Protocol, transport: Transport) => protocol === "hysteria2" && transport === "hysteria"
+/** A server's protocol with its transport after it, unless the protocol names it. */
+export const protocolWords = (protocol: Protocol, transport: Transport) =>
+  namesTransport(protocol, transport) ? PROTOCOL_WORDS[protocol] : `${PROTOCOL_WORDS[protocol]} · ${TRANSPORT_WORDS[transport]}`
 
 export const REASON_WORDS = {
   initialSelection: "Initial",

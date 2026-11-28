@@ -61,6 +61,8 @@ export function startWrites(io: WritesIo): Writes {
   const markers = new Map<ControlKey, Action<unknown, unknown>>()
   /** Each control whose toast on screen waits for a press about the making its write was to, which that making's end takes. */
   const staying = new Set<ControlKey>()
+  /** Each control whose no answer its open form draws in place of the toast: the toast, said if the form closes with it kept. */
+  const unsaid = new Map<ControlKey, { readonly key: string; readonly say: () => void }>()
   const places = new Map<ControlKey, Place>()
   const timers = new Map<ControlKey, ReturnType<typeof setTimeout>[]>()
   const attempts = new Map<ControlKey, AbortController[]>()
@@ -152,11 +154,19 @@ export function startWrites(io: WritesIo): Writes {
         const told = toastOf(control, subject.how, effect.ending, subject.write)
         const toast = retired ? retiredToast(told, effect.ending) : told
         if (effect.ending.kind === "conflict") repin(control, way)
+        unsaid.delete(control)
         if (toast === null) return
         const button = toast.button
-        if (toast.stays && !retired) staying.add(control)
-        else staying.delete(control)
-        return io.say(toast, () => { if (button) act(control, button.act) })
+        const said = () => {
+          if (toast.stays && !retired) staying.add(control)
+          else staying.delete(control)
+          io.say(toast, () => { if (button) act(control, button.act) })
+        }
+        if (effect.ending.kind === "noAnswer" && subject.how.ownsNoAnswer && subject.how.away?.() === false) {
+          unsaid.set(control, { key: subject.write.key, say: said })
+          return
+        }
+        return said()
       }
       case "dismiss":
         keepOn(control, way, (last) => ({ ...last, refusal: null }))
@@ -457,6 +467,7 @@ export function startWrites(io: WritesIo): Writes {
         changed: changed as ReadonlySet<never>,
         dirty: changed.size > 0,
         sending: record?.phase.kind === "out",
+        slow: now.phase === "out" && now.slow && now.way === (form.way ?? null),
         unheard,
         retries: unheard && edits.every(([field, edit]) => last.write.edits.get(field) === edit.at),
         phase: now.phase,
@@ -484,6 +495,7 @@ export function startWrites(io: WritesIo): Writes {
         clean: () => !formDirty(form.blank, storedOf(form), drafts.get(control)),
         away: () => places.get(control)?.kind !== "open",
         resentWhy: form.resentWhy,
+        ownsNoAnswer: form.ownsNoAnswer,
         shows: (refusal) => form.shows(refusal, changed) && holds(refusal),
         way: form.way,
         conflict: (data) => formConflict(draft?.base as typeof stored ?? stored, storedOf(form, data), sent, edits.keys(), form.print),
@@ -534,6 +546,10 @@ export function startWrites(io: WritesIo): Writes {
       return () => {
         const at = stamp()
         const owes = out(records.get(control)) ? "out" : lastOf(control, way)?.kept?.unanswered ? "kept" : null
+        /* The form that said its no answer closes with the write still kept: the toast's Retry is the one left. */
+        const toast = unsaid.get(control)
+        unsaid.delete(control)
+        if (toast && owes === "kept" && lastOf(control, way)?.write.key === toast.key) toast.say()
         move(control, { kind: "close", owes, at })
         if (places.get(control)?.kind === "leaving") queueMicrotask(() => move(control, { kind: "over", of: at }))
       }
