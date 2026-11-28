@@ -66,7 +66,9 @@ function ListRow({ list, source, child, selected, onSelect }: { list: RuleListVi
 function SourceSection({ source, lists, shown, selected, onSelect }: { source: RuleSourceView; lists: readonly RuleListView[]; shown: readonly RuleListView[]; selected: (inspect: Inspect) => Selected; onSelect: (next: Inspect) => void }) {
   const navigate = useNavigate()
   const profile = source.holds.kind === "profile" ? source.holds : null
-  const trouble = refreshTroubled(source) ? { tone: "warn" as const, words: `Refresh failing: ${whyFailed(source)}` } : rolledUp(lists)
+  /* The section is always open, so a list's trouble is said on its own row: the header rolls up only the troubles of lists a search
+   * or a filter hides, and keeps the source's own. */
+  const trouble = refreshTroubled(source) ? { tone: "warn" as const, words: `Refresh failing: ${whyFailed(source)}` } : rolledUp(lists.filter((l) => !shown.some((s) => s.id === l.id)))
   const canSplit = profile !== null && profileLists(source, lists).length > 0
   const here = selected({ kind: "source", id: source.id })
   const order = profile ? (profile.order.length > 0 ? profile.order : ["block", "proxy", "direct"] as const).map((a) => ACTION_WORDS[a]).join(" → ") : null
