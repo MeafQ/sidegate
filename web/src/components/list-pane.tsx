@@ -430,7 +430,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
         </Section>
       )}
       {source !== null && (
-        <Section title="Source">
+        <Section title={source.holds.kind === "bundle" ? "Bundle" : "Profile"}>
           <InspectLink to={{ kind: "source", id: source.id }} onSelect={onSelect} className="text-xs">{source.name}</InspectLink>
         </Section>
       )}
@@ -467,7 +467,7 @@ function SingleListPane({ list, source, view, servers }: { list: RuleListView; s
       {trouble?.kind === "empty" && <Trouble tone="bad" words="No entries">The list matches nothing.</Trouble>}
       <RefreshFailing refresh={refresh} />
       <Matches counts={list} />
-      <Section title="Source">
+      <Section title="URL & refresh">
         {settings.fields}
         <FetchSummary refresh={refresh} />
       </Section>
@@ -545,7 +545,7 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
           </Collapsible>
         </Section>
       )}
-      <Section title="Source">
+      <Section title="URL & refresh">
         {settings.fields}
         <FetchSummary refresh={refresh} />
       </Section>

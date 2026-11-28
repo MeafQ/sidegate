@@ -161,8 +161,8 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   shows: () => false,
 }
 
-/** Retention's choices, then Save, then Cancel while the pick differs: on a wider screen on one line, on a phone Save and Cancel on
- * a line of their own under the choices, Save at its start, so Save never reads as one more choice and never moves as Cancel comes. */
+/** Retention's choices, then Discard while the pick differs, then Save, as every editor orders them: on a wider screen on one line,
+ * on a phone Discard and Save on a line of their own under the choices, so Save never reads as one more choice. */
 const RETENTION_ROW = "flex flex-col items-start gap-2 sm:flex-row sm:items-center"
 
 /** The card around Retention. */
@@ -181,8 +181,8 @@ function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choice
   )
 }
 
-/** Retention's choices over what is stored, which stays a choice whatever is picked, and Save. While the pick differs from it, Cancel
- * after Save takes the pick back to it, so Save never moves, and gives the keys to the choice it took the pick back to. */
+/** Retention's choices over what is stored, which stays a choice whatever is picked, and Save. While the pick differs from it, Discard
+ * before Save takes the pick back to it, and gives the keys to the choice it took the pick back to. */
 function AnalyticsForm() {
   const form = useForm(SETTINGS)
   const settings = useRead(settingsRead)
@@ -207,10 +207,10 @@ function AnalyticsForm() {
           onPick={(v) => form.edit({ days: Number(v) })} />
       </div>
     }>
+      {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
       <Button disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => form.press()}>
         {out && <ButtonSpinner />}Save
       </Button>
-      {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
       <StillSaving slow={form.slow} />
     </AnalyticsCard>
   )

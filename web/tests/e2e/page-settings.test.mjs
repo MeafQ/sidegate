@@ -323,7 +323,7 @@ describe("Settings", () => {
     assert.deepEqual(inks, { "26.10.31": "plain", "25.12.8": "plain" })
   })
 
-  test("17. while Retention's pick differs from what is stored, Discard after Save takes it back", async () => {
+  test("17. while Retention's pick differs from what is stored, Discard before Save takes it back", async () => {
     const { page, close } = await open("settings")
     try {
       await settingsRead(page)
@@ -334,8 +334,8 @@ describe("Settings", () => {
       await discard.waitFor()
       assert.equal(await discard.getAttribute("data-variant"), "outline")
       const [moved, after] = [await settingsSave(page).boundingBox(), await discard.boundingBox()]
-      assert.deepEqual([moved.x, moved.y], [save.x, save.y], "Save stays where it was")
-      assert.ok(after.x > moved.x, "Discard after Save")
+      assert.equal(moved.y, save.y, "Save stays on its line")
+      assert.ok(after.x < moved.x, "Discard before Save, as every editor orders them")
       await discard.click()
       await until(async () => (await picked(page)) === "30d", "Discard takes the pick back")
       assert.equal(await discard.count(), 0)
@@ -366,7 +366,7 @@ describe("Settings", () => {
     }
   })
 
-  test("17. on a phone Retention's Save is on a line of its own under the choices, at its start, and stays put as Discard comes after it", async () => {
+  test("17. on a phone Retention's Save is on a line of its own under the choices, at its start, and Discard comes before it on that line", async () => {
     const { page, close } = await open("settings", { width: 360, touch: true })
     try {
       await settingsRead(page)
@@ -378,9 +378,9 @@ describe("Settings", () => {
       await retention(page, "7d").click()
       const discard = page.getByRole("button", { name: "Discard", exact: true })
       await discard.waitFor()
-      assert.deepEqual(await box(settingsSave(page)), rest, "Save stays where it was as Discard comes")
-      const after = await box(discard)
-      assert.ok(after.x >= rest.right + 8 && Math.round(after.y) === Math.round(rest.y), "Discard after Save on its line")
+      const [before, saved] = [await box(discard), await box(settingsSave(page))]
+      assert.equal(Math.round(before.x), Math.round(choices.x), "Discard starts the line where the choices do")
+      assert.ok(saved.x >= before.right + 8 && Math.round(saved.y) === Math.round(before.y), "Save after Discard on its line")
     } finally {
       await close()
     }
