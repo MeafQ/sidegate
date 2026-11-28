@@ -173,7 +173,7 @@ describe("a form's write, against a fake daemon", () => {
       const writes = putsUnder("api/settings")
       assert.equal(writes.length, 1, "the 503 never reached the daemon")
       assert.equal(committed(writes).length, 1)
-      await until(async () => (await page.locator("button[data-control=settings]").isDisabled()), "settled")
+      await until(async () => (await page.locator("button[data-control=settings]").count()) === 0, "settled: Save goes with the edit")
       assert.equal(await toasts(page).count(), 0)
     } finally {
       await close()
@@ -304,7 +304,7 @@ describe("a form's write, against a fake daemon", () => {
       assert.ok(keys.length >= 2, "the resend went")
       assert.equal(new Set([...keys, ...writes.map((w) => w.idempotencyKey)]).size, 1, "one key")
       assert.equal(committed(writes).length, 1, "committed once")
-      await until(async () => (await page.locator("button[data-control=settings]").isDisabled()), "settled")
+      await until(async () => (await page.locator("button[data-control=settings]").count()) === 0, "settled: Save goes with the edit")
       assert.equal(await toasts(page).count(), 0, "no conflict")
     } finally {
       await close()

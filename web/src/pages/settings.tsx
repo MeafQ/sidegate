@@ -116,9 +116,12 @@ function KeyField({ view }: { view: View | undefined }) {
             placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
             aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })} />
         </InputGroup>
-        <Button ref={save} disabled={pending || text.trim() === "" || refused} aria-busy={pending || undefined} data-control={actions.unifiKey.control} onClick={press}>
-          {pending && <ButtonSpinner />}Save
-        </Button>
+        {/* Save stands while there is a key to save, as every editor's does while it holds an edit. */}
+        {(pending || text.trim() !== "") && (
+          <Button ref={save} disabled={pending || refused} aria-busy={pending || undefined} data-control={actions.unifiKey.control} onClick={press}>
+            {pending && <ButtonSpinner />}Save
+          </Button>
+        )}
         <StillSaving slow={pending && write.slow} />
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
@@ -166,7 +169,7 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
 const RETENTION_ROW = "flex flex-col items-start gap-2 sm:flex-row sm:items-center"
 
 /** The card around Retention. */
-function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children: ReactNode }) {
+function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
   return (
     <Card>
       <CardHeader><CardTitle>Analytics</CardTitle></CardHeader>
@@ -181,8 +184,8 @@ function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choice
   )
 }
 
-/** Retention's choices over what is stored, which stays a choice whatever is picked, and Save. While the pick differs from it, Discard
- * before Save takes the pick back to it, and gives the keys to the choice it took the pick back to. */
+/** Retention's choices over what is stored, which stays a choice whatever is picked. While the pick differs from it, Discard and Save
+ * stand: Discard takes the pick back to it, and gives the keys to the choice it took the pick back to. */
 function AnalyticsForm() {
   const form = useForm(SETTINGS)
   const settings = useRead(settingsRead)
@@ -214,21 +217,19 @@ function AnalyticsForm() {
       </div>
     }>
       {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
-      <Button ref={save} disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => { pressed(); form.press() }}>
-        {out && <ButtonSpinner />}Save
-      </Button>
+      {(form.dirty || out) && (
+        <Button ref={save} disabled={out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => { pressed(); form.press() }}>
+          {out && <ButtonSpinner />}Save
+        </Button>
+      )}
       <StillSaving slow={form.slow} />
     </AnalyticsCard>
   )
 }
 
-/** The form while the settings are on their way: the choices and Save drawn, neither taking a press. */
+/** The form while the settings are on their way: the choices drawn, taking no press. */
 function AnalyticsWaiting() {
-  return (
-    <AnalyticsCard choices={<NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />}>
-      <Button disabled>Save</Button>
-    </AnalyticsCard>
-  )
+  return <AnalyticsCard choices={<NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
 }
 
 // ───── About ─────

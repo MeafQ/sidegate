@@ -215,16 +215,16 @@ describe("Settings", () => {
     }
   })
 
-  test("17. Retention sits beside Save, as tall as it and on its line, its pick drawn in the foreground's solid ink in either theme", async () => {
+  test("17. Retention sits beside the Save a pick brings, as tall as it and on its line, its pick drawn in the foreground's solid ink in either theme", async () => {
     for (const theme of ["light", "dark"]) {
       const { page, close } = await open("settings", { theme })
       try {
         await settingsRead(page)
+        await retention(page, "7d").click()
         const choices = await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
         const save = await settingsSave(page).evaluate((el) => el.getBoundingClientRect().toJSON())
         assert.equal(choices.length, 4)
         assert.ok(choices.every((c) => c.height === save.height && c.top === save.top), "as tall as Save, on its line")
-        await retention(page, "7d").click()
         await page.mouse.move(0, 0)
         const ground = await retention(page, "7d").evaluate(async (el) => {
           await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
@@ -323,23 +323,23 @@ describe("Settings", () => {
     assert.deepEqual(inks, { "26.10.31": "plain", "25.12.8": "plain" })
   })
 
-  test("17. while Retention's pick differs from what is stored, Discard before Save takes it back", async () => {
+  test("17. Discard and Save stand only while Retention's pick differs from what is stored, Discard before Save, and Discard takes it back", async () => {
     const { page, close } = await open("settings")
     try {
       await settingsRead(page)
       const discard = page.getByRole("button", { name: "Discard", exact: true })
-      assert.equal(await discard.count(), 0, "nothing to take back")
-      const save = await settingsSave(page).boundingBox()
+      assert.deepEqual([await discard.count(), await settingsSave(page).count()], [0, 0], "nothing to take back or save")
+      const group = await page.getByRole("radiogroup", { name: "Retention" }).boundingBox()
       await retention(page, "7d").click()
       await discard.waitFor()
       assert.equal(await discard.getAttribute("data-variant"), "outline")
-      const [moved, after] = [await settingsSave(page).boundingBox(), await discard.boundingBox()]
-      assert.equal(moved.y, save.y, "Save stays on its line")
-      assert.ok(after.x < moved.x, "Discard before Save, as every editor orders them")
+      const [save, after] = [await settingsSave(page).boundingBox(), await discard.boundingBox()]
+      assert.equal(Math.round(save.y), Math.round(after.y), "Discard and Save on one line")
+      assert.ok(Math.abs(save.y + save.height / 2 - (group.y + group.height / 2)) <= 1, "beside the choices")
+      assert.ok(after.x < save.x, "Discard before Save, as every editor orders them")
       await discard.click()
       await until(async () => (await picked(page)) === "30d", "Discard takes the pick back")
-      assert.equal(await discard.count(), 0)
-      assert.equal(await settingsSave(page).isDisabled(), true)
+      assert.deepEqual([await discard.count(), await settingsSave(page).count()], [0, 0], "and both go")
     } finally {
       await close()
     }
@@ -363,7 +363,7 @@ describe("Settings", () => {
       await page.clock.fastForward(1_200)
       await page.getByText("Still saving…", { exact: true }).waitFor()
       release()
-      await until(async () => (await settingsSave(page).isDisabled()) && (await page.getByText(/Saving deletes analytics/).count()) === 0, "landed and warning cleared")
+      await until(async () => (await settingsSave(page).count()) === 0 && (await page.getByText(/Saving deletes analytics/).count()) === 0, "landed, Save gone and warning cleared")
       await until(() => retention(page, "7d").evaluate((el) => el === document.activeElement), "focus returns to the chosen radio after Save lands")
     } finally {
       await close()
@@ -415,12 +415,11 @@ describe("Settings", () => {
       await settingsRead(page)
       const group = page.getByRole("radiogroup", { name: "Retention" })
       const box = async (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom } })
-      const [choices, rest] = [await box(group), await box(settingsSave(page))]
-      assert.ok(rest.y >= choices.bottom + 8, `Save is 8 px or more under the choices: ${rest.y - choices.bottom}`)
-      assert.equal(Math.round(rest.x), Math.round(choices.x), "Save starts where the choices do")
       await retention(page, "7d").click()
       const discard = page.getByRole("button", { name: "Discard", exact: true })
       await discard.waitFor()
+      const [choices, rest] = [await box(group), await box(discard)]
+      assert.ok(rest.y >= choices.bottom + 8, `Discard and Save are 8 px or more under the choices: ${rest.y - choices.bottom}`)
       const [before, saved] = [await box(discard), await box(settingsSave(page))]
       assert.equal(Math.round(before.x), Math.round(choices.x), "Discard starts the line where the choices do")
       assert.ok(saved.x >= before.right + 8 && Math.round(saved.y) === Math.round(before.y), "Save after Discard on its line")

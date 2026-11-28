@@ -877,7 +877,7 @@ describe("the page on the fake daemon's seeds", () => {
     }
   })
 
-  test("5. the API key: a refused key stays in the ringed field with Save off until it changes, UniFi's silence is an amber line that Save retries, and a key taken empties the field to the dots", async () => {
+  test("5. the API key: Save stands only while the field holds a key; a refused key stays in the ringed field with Save off until it changes, UniFi's silence is an amber line that Save retries, and a key taken empties the field to the dots", async () => {
     daemon.set({ unifiKeyAnswer: "keyRefused" })
     const { page, close } = await open(daemon.url + "settings")
     try {
@@ -886,7 +886,7 @@ describe("the page on the fake daemon's seeds", () => {
       const save = part.getByRole("button", { name: "Save", exact: true })
       await field.waitFor()
       assert.equal(await field.getAttribute("placeholder"), "••••••••••••••••", "a stored key is the dots")
-      assert.equal(await save.isDisabled(), true, "Save is off while the field is empty")
+      assert.equal(await save.count(), 0, "no Save while the field is empty")
       await field.fill("k3y-one")
       await save.click()
       await until(async () => (await field.getAttribute("aria-invalid")) === "true", { message: "the refused key's ring" })
@@ -904,6 +904,7 @@ describe("the page on the fake daemon's seeds", () => {
       daemon.set({ unifiKeyAnswer: null })
       await save.click()
       await until(async () => (await field.inputValue()) === "" && (await part.locator("[data-slot=field-error]").count()) === 0, { message: "a key taken empties the field" })
+      await save.waitFor({ state: "detached" })
       const keyed = daemon.log().filter((r) => r.path.endsWith("api/unifi/key"))
       assert.deepEqual(keyed.map((r) => [r.method, JSON.parse(r.body).key, r.status]), [["PUT", "k3y-one", 422], ["PUT", "k3y-two", 422], ["PUT", "k3y-two", 200]])
       assert.ok(daemon.log().filter((r) => !r.path.endsWith("api/unifi/key")).every((r) => !String(r.body ?? "").includes("k3y")), "no other request carries a key")
