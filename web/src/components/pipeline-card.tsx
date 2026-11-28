@@ -53,7 +53,7 @@ export type Chosen = "press" | "focus"
  * its route does now, then Remove. On a phone two tiers: the number, the list and ⋯; then ↳ the Exit with its status. Everything
  * else keeps the columns, its own Exit ending where the rules' do. */
 const COLUMNS = "sm:grid-cols-[2.25rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_2.25rem]"
-const COLUMNS_STATUS = "sm:grid-cols-[2.25rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_9rem_2.25rem]"
+const COLUMNS_STATUS = "sm:grid-cols-[2.25rem_minmax(0,1.25fr)_1.75rem_minmax(0,0.85fr)_9rem_2.25rem]"
 /** A tier of a phone's row under its first, parted from the one above; wider, one line of the card's columns. */
 const TIER = "flex min-h-10 min-w-0 items-stretch border-t border-border/60 sm:min-h-9 sm:border-t-0"
 /** A picker flush in its cell: no box, its ring inside. */

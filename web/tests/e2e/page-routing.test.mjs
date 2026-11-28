@@ -521,6 +521,28 @@ describe("split routes", () => {
     }
   })
 
+  test("at 1440 with the inspector docked a mixed rule's hint fits unclipped, and a blank new split route hides the match tester until a list is picked", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
+    const { page, close } = await open("split-routes/sr-tv", { width: 1440 })
+    try {
+      const hint = ruleAt(page, 1).locator("[data-slot=rule-line] span").last()
+      await hint.waitFor()
+      assert.equal(await hint.innerText(), "2 entries · Domains: TCP · IPv4: TCP & UDP")
+      assert.equal(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth), true, "mixed rule hint fits without clipping at 1440")
+    } finally {
+      await close()
+    }
+    const blank = await open("split-route/new", { width: 1440 })
+    try {
+      await createBtn(blank.page).waitFor()
+      assert.equal(await main(blank.page).locator("[data-slot=match-tester]").count(), 0, "hidden before any rule picks a list")
+      await pickList(blank.page, 1, "US streaming")
+      await main(blank.page).locator("[data-slot=match-tester]").waitFor()
+    } finally {
+      await blank.close()
+    }
+  })
+
   test("a press on a rule's free ground shows its list in the inspector, the row marked, and the inspector's trouble block fixes it in one press", async () => {
     seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "p-gone", { kind: "block" })])
     const source = ruleSource("roscom", "RoscomVPN", { url: "https://lists.example/roscomvpn.json", holds: { kind: "profile", profileName: "RoscomVPN", order: ["block", "proxy", "direct"], defaultExit: "proxy" } })

@@ -287,6 +287,104 @@ describe("Rule lists, in always-open sections", () => {
       }
     }
   })
+
+  test("a guard bar Save shows progress while out, hides duplicate footer actions, lands with no console errors, and keeps focus off the body", async () => {
+    seed(US, COMMUNITY)
+    const { page, close } = await open("rule-lists", { width: WIDE, clock: true })
+    const errors = []
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
+    page.on("pageerror", (e) => errors.push(String(e)))
+    try {
+      const insp = await inspect(page, "US streaming")
+      const text = insp.getByRole("textbox", { name: "Entries" })
+      await until(async () => (await text.inputValue()) !== "", "its text")
+      await text.fill("video.example\nmusic.example\n")
+      await listRow(page, "Community").getByRole("button").first().click()
+      const bar = insp.locator("[data-slot=inspector-guard]")
+      await bar.getByText("Unsaved changes to US streaming", { exact: true }).waitFor()
+      const footer = insp.locator("[data-slot=inspector-footer]")
+      assert.equal(await footer.getByRole("button", { name: "Save list" }).count(), 0, "footer drops duplicate Save while guard bar is up")
+      assert.equal(await footer.getByRole("button", { name: "Discard" }).count(), 0, "footer drops duplicate Discard while guard bar is up")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/rule-lists/us", async (r) => {
+        if (r.request().method() === "PUT") await held
+        await r.continue()
+      })
+      await bar.getByRole("button", { name: "Save list" }).click()
+      const guardSave = bar.getByRole("button", { name: "Save list" })
+      await until(async () => (await guardSave.getAttribute("aria-busy")) === "true", "guard Save stays mounted and busy")
+      await page.clock.fastForward(1_200)
+      await bar.getByText("Still saving…", { exact: true }).waitFor()
+      release()
+      await insp.getByRole("heading", { name: "Community", exact: true }).waitFor()
+      await until(() => page.evaluate(() => document.activeElement !== document.body), "focus lands on the inspector instead of body")
+      assert.deepEqual(errors, [], "no router or console errors on guard Save")
+    } finally {
+      await close()
+    }
+  })
+
+  test("multi-client footer notice opens above Save, pressed Needs attention reads 4.5:1 in both themes, and Clear on New rule list focuses the field", async () => {
+    seed(US, COMMUNITY)
+    daemon.fetchedSource("community", { failureCode: "timeout" })
+    const sr = splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, ["tv", "lr"])
+    const splits = new Map([["sr-tv", sr]])
+    const tv = slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules: [ruleView("r1", "us", { kind: "block" })] }, splits)
+    const lr = slotView("lr", 1, { name: "Living room", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules: [ruleView("r1", "us", { kind: "block" })] }, splits)
+    daemon.set({ splitRoutes: splits, slots: new Map([["eu", daemon.slot("eu")], ["tv", tv], ["lr", lr]]) })
+
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("rule-lists", { width: WIDE, theme })
+      try {
+        const chip = library(page).getByRole("button", { name: /^Needs attention \(1\)$/ })
+        await chip.click()
+        await until(async () => (await chip.getAttribute("data-state")) === "on", "pressed")
+        await page.mouse.move(0, 0)
+        const ratios = await chip.evaluate((el) => {
+          const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+          const over = (c) => { paint.fillStyle = c; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3) }
+          const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+          const grounds = []
+          for (let at = el; at; at = at.parentElement) grounds.unshift(getComputedStyle(at).backgroundColor)
+          let under = over("#fff")
+          for (const g of grounds) under = over(g)
+          const [bg, fg] = [lum(under), lum(over(getComputedStyle(el).color))]
+          return Math.round(((Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05)) * 100) / 100
+        })
+        assert.ok(ratios >= 4.5, `${theme}: pressed Needs attention reads ${ratios}:1`)
+      } finally {
+        await close()
+      }
+    }
+
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      const insp = await inspect(page, "US streaming")
+      const text = insp.getByRole("textbox", { name: "Entries" })
+      await until(async () => (await text.inputValue()) !== "", "its text")
+      await text.fill("video.example\nextra.example\n")
+      const footer = insp.locator("[data-slot=inspector-footer]")
+      const notice = footer.getByRole("button", { name: /Saving interrupts Apple TV and Living room/ })
+      await notice.waitFor()
+      assert.equal((await notice.innerText()).trim(), "Saving interrupts 2 clients")
+      await notice.click()
+      const card = page.locator("[data-radix-popper-content-wrapper]").first()
+      await card.getByText("Apple TV", { exact: true }).waitFor()
+      await card.getByText("Living room", { exact: true }).waitFor()
+      const [cardBox, saveBox] = [await card.boundingBox(), await footer.getByRole("button", { name: "Save list" }).boundingBox()]
+      assert.ok(cardBox.y + cardBox.height <= saveBox.y + 1, `client card opens above Save (card bottom ${cardBox.y + cardBox.height} vs save top ${saveBox.y})`)
+      await footer.getByRole("button", { name: "Discard" }).click()
+
+      const add = await openAdd(page)
+      const box = add.getByRole("textbox", { name: "URL or entries" })
+      await box.fill("example.com")
+      await add.getByRole("button", { name: "Clear" }).click()
+      await until(() => box.evaluate((el) => el === document.activeElement), "Clear returns focus to URL or entries field")
+    } finally {
+      await close()
+    }
+  })
 })
 
 describe("the new list's pane", () => {

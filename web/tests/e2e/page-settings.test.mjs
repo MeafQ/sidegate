@@ -345,6 +345,49 @@ describe("Settings", () => {
     }
   })
 
+  test("17. lowering Retention warns before Save, slow Save shows Still saving…, and landing returns focus to the chosen radio", async () => {
+    const { page, close } = await open("settings", { clock: true })
+    try {
+      await settingsRead(page)
+      await retention(page, "90d").click()
+      assert.equal(await page.getByText(/Saving deletes analytics older than/).count(), 0, "raising shows no deletion warning")
+      await retention(page, "7d").click()
+      await page.getByText("Saving deletes analytics older than 7d.", { exact: true }).waitFor()
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/settings", async (r) => {
+        if (r.request().method() === "PUT") await held
+        await r.continue()
+      })
+      await settingsSave(page).click()
+      await page.clock.fastForward(1_200)
+      await page.getByText("Still saving…", { exact: true }).waitFor()
+      release()
+      await until(async () => (await settingsSave(page).isDisabled()) && (await page.getByText(/Saving deletes analytics/).count()) === 0, "landed and warning cleared")
+      await until(() => retention(page, "7d").evaluate((el) => el === document.activeElement), "focus returns to the chosen radio after Save lands")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. arriving at Settings#unifi with no key focuses the API key field, and a landed key keeps focus on it", async () => {
+    daemon.set({ unifiTrouble: "noKey" })
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("button", { name: "UniFi: No API key" }).click()
+      await page.getByRole("dialog", { name: "UniFi: No API key" }).getByRole("link", { name: "Settings", exact: true }).click()
+      await page.waitForURL(/\/settings#unifi$/)
+      const field = page.locator("#unifi-key")
+      await until(() => field.evaluate((el) => el === document.activeElement), "API key field focused on arrival")
+      await field.fill("fresh-valid-key")
+      await page.locator("#unifi").getByRole("button", { name: "Save", exact: true }).click()
+      await until(async () => (await field.inputValue()) === "", "key landed")
+      await until(() => field.evaluate((el) => el === document.activeElement), "focus returns to API key field after landing")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Retention is a radio group: an arrow key moves the focus along it, and Space or Enter picks the focused choice", async () => {
     const { page, close } = await open("settings")
     try {

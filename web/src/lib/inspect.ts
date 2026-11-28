@@ -75,7 +75,7 @@ export function useInspect() {
  * Discard and Save, what its Save is called, and the VPN Clients a Save interrupts, in words, or null. */
 export type Held = {
   readonly name: string; readonly discard: () => void; readonly save: (() => void) | null; readonly busy: boolean
-  readonly word: string; readonly notice: string | null
+  readonly saving: boolean; readonly slow: boolean; readonly word: string; readonly notice: string | null
 }
 
 type HoldBox = { readonly report: (held: Held | null) => void }
@@ -91,14 +91,24 @@ export function useHold(held: Held | null) {
   return { release: () => report(null) }
 }
 
+const sameHeld = (a: Held | null, b: Held | null) =>
+  a === b || (a !== null && b !== null && a.name === b.name && a.busy === b.busy && a.saving === b.saving && a.slow === b.slow && (a.save !== null) === (b.save !== null) && a.word === b.word && a.notice === b.notice)
+
 /** The page's one blocker, as a router takes one: a leave of what the page edits, which its Leave dialog asks about, and a move of
  * the inspector, or a leave, while the inspector holds something unsaved, which the inspector's own bar asks about. `leaves` says
  * whether a navigation leaves the page's draft; a move of `?inspect=` alone never does. `exempt` is a navigation nothing blocks,
  * as a create's move to what it made. */
 export function usePageBlocker({ leaves, exempt = () => false }: { leaves: (current: Location, next: Location) => boolean; exempt?: (next: Location) => boolean }) {
   const held = useRef<Held | null>(null)
-  const [holding, setHolding] = useState(false)
-  const [box] = useState<HoldBox>(() => ({ report: (next) => { held.current = next; setHolding(next !== null) } }))
+  const [heldView, setHeldView] = useState<Held | null>(null)
+  const [box] = useState<HoldBox>(() => ({
+    report: (next) => {
+      const prev = held.current
+      held.current = next
+      if (!sameHeld(prev, next)) setHeldView(next)
+    },
+  }))
+  const holding = heldView !== null
   /* What the last navigation it held was, as the router's own locations said it, which carry the base path the page's don't. */
   const [why, setWhy] = useState<"leave" | "inspector">("leave")
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {

@@ -37,8 +37,8 @@ export function Rows({ lines, className }: { lines: readonly Line[]; className?:
   return <div data-slot="rows" className={cn(ROWS, "gap-y-1 text-left", className)}>{lines.map((line, i) => <Row key={i} line={line} marked={marked} />)}</div>
 }
 
-/** Where a card opens beside what it describes. On a phone there is no beside, so every card opens under it. */
-export type Side = "left" | "right" | "bottom"
+/** Where a card opens beside what it describes. On a phone there is no beside, so every card opens under it, unless it opens above. */
+export type Side = "left" | "right" | "bottom" | "top"
 /** Which edge of what it describes a card lines up with on a wide screen: under it, centred unless it says; beside it, its top. */
 export type Align = "start" | "center" | "end"
 
@@ -212,7 +212,7 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, clas
   const marked = lines.some((l) => l.mark !== undefined)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" ? "center" : "start")) : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
+      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
         className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
@@ -331,7 +331,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
-        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) setOpen(false) }}
+        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) { if (e.target.closest("a")) left.current = true; setOpen(false) } }}
           onInteractOutside={(e) => {
             left.current = true
             /* A press on the trigger toggles the card, so it mustn't also count as a press elsewhere. */

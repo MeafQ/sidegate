@@ -2,13 +2,14 @@ import { createContext, useEffect, useRef, useState, type ReactNode, type RefObj
 import { Link } from "react-router"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { ListPane, SourcePane } from "@/components/list-pane"
 import { NewListPane } from "@/components/new-list-pane"
 import type { DraftRule } from "@/components/pipeline-card"
-import { Quiet, SlotDot } from "@/components/status"
+import { Quiet, SlotDot, StillSaving } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
 import { HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
-import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
+import { focusBack, focusLost, focusQuietly, useKeysBack } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, shortName, sourceOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, ServerExit, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
@@ -106,9 +107,19 @@ function GuardBar({ page }: { page: PageBlocker }) {
   const held = page.held.current
   const [saving, setSaving] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const pressed = useKeysBack(held?.busy ?? false, saveButton)
+  const proceeded = useRef(false)
+  const wasBusy = useRef(false)
   useEffect(() => {
-    if (saving && !page.holding && page.blocker.state === "blocked") page.blocker.proceed()
-  })
+    if (saving && !page.holding && page.blocker.state === "blocked" && !proceeded.current) {
+      proceeded.current = true
+      page.blocker.proceed()
+    } else if (saving && wasBusy.current && !held?.busy && page.holding) {
+      setSaving(false)
+    }
+    wasBusy.current = held?.busy ?? false
+  }, [saving, page.holding, page.blocker, held?.busy])
   /* The bar stands at the inspector's top, so it is scrolled into sight as it comes, wherever the pane was scrolled to. */
   useEffect(() => { bar.current?.scrollIntoView({ block: "nearest" }) }, [])
   if (!held) return null
@@ -118,8 +129,13 @@ function GuardBar({ page }: { page: PageBlocker }) {
         <span className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
           <span className="flex shrink-0 items-center gap-1.5">
-            <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { held.discard(); page.blocker.proceed?.() }}>Discard</Button>
-            {held.save && <Button size="sm" disabled={held.busy} onClick={() => { setSaving(true); held.save?.() }}>{held.word}</Button>}
+            <StillSaving slow={held.slow} />
+            <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { if (proceeded.current) return; proceeded.current = true; held.discard(); page.blocker.proceed?.() }}>Discard</Button>
+            {(held.save !== null || held.saving) && (
+              <Button ref={saveButton} size="sm" disabled={held.busy || held.save === null} aria-busy={held.saving || undefined} onClick={() => { pressed(); setSaving(true); held.save?.() }}>
+                {held.saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{held.word}
+              </Button>
+            )}
             <Button size="icon-sm" variant="ghost" aria-label="Keep editing" title="Keep editing" onClick={() => page.blocker.reset?.()}><XIcon /></Button>
           </span>
         </span>
@@ -141,7 +157,7 @@ function useFocusStays(box: RefObject<HTMLDivElement | null>) {
     const check = () => {
       if (last === null || last.isConnected || !focusLost()) return
       last = null
-      const control = el.querySelector<HTMLElement>("[data-slot=inspector-heading] :is(button, input), [data-slot=new-list-heading] :is(input, textarea)")
+      const control = el.querySelector<HTMLElement>("[data-slot=inspector-heading] :is(button, input), [data-slot=new-list-pane] :is(textarea, input)")
       const heading = el.querySelector<HTMLElement>("h2")
       if (control) control.focus({ preventScroll: true })
       else if (heading) focusQuietly(heading)

@@ -13,7 +13,7 @@ import { Quiet, StillSaving, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateFact, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { focusLost } from "@/lib/focus"
+import { focusLost, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
 import { settingsRead, updateRead, useView } from "@/lib/queries"
 import type { Settings, SettingsView, View } from "@/lib/schema"
@@ -189,11 +189,17 @@ function AnalyticsForm() {
   const saved = settings.state === "read" ? settings.data.analyticsRetentionDays : null
   const out = form.phase === "out"
   const choices = useRef<HTMLDivElement>(null)
+  const save = useRef<HTMLButtonElement>(null)
+  const pressed = useKeysBack(out, save)
   const refocus = useRef(false)
+  const wasOut = useRef(false)
   useLayoutEffect(() => {
-    if (!refocus.current) return
-    refocus.current = false
-    choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus()
+    const landed = wasOut.current && !out && !form.dirty
+    wasOut.current = out
+    if (refocus.current || (landed && (focusLost() || document.activeElement === save.current))) {
+      refocus.current = false
+      choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true })
+    }
   })
   return (
     <AnalyticsCard under={<>
@@ -208,7 +214,7 @@ function AnalyticsForm() {
       </div>
     }>
       {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
-      <Button disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => form.press()}>
+      <Button ref={save} disabled={!form.dirty || out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => { pressed(); form.press() }}>
         {out && <ButtonSpinner />}Save
       </Button>
       <StillSaving slow={form.slow} />

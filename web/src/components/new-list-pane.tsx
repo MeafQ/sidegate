@@ -275,7 +275,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   }
   const unanswered = noAnswer(form.phase)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
-  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, word: "Add", notice: null } : null)
+  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, saving: false, slow: form.slow, word: "Add", notice: null } : null)
   /* A move the pane makes of its own drops what was typed: it was read already, and the pane it moves to says what came of it. */
   const moveOn = (next: Inspect) => {
     form.discard()
@@ -296,7 +296,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   const spinner = <Spinner role={undefined} aria-label={undefined} aria-hidden />
 
   return (
-    <div className="flex min-w-0 flex-col" data-control={actions.addRuleList(opening).control}>
+    <div data-slot="new-list-pane" className="flex min-w-0 flex-col" data-control={actions.addRuleList(opening).control}>
       <div className="flex flex-col gap-0.5 px-3 pt-3 pb-1">
         <h2 className="text-sm font-semibold">{into ? `Add list to ${into.name}` : "New rule list"}</h2>
         {into && <Quiet className="text-[11px] leading-tight">Pick its tags</Quiet>}

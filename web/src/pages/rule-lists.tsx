@@ -163,7 +163,7 @@ function Lists({ view }: { view: View }) {
           </InputGroup>
           {attentionCount > 0 && (
             <span className="flex max-sm:order-last max-sm:basis-full">
-              <Toggle variant="outline" size="sm" pressed={filtering} onPressedChange={setAttention} className="text-warning data-[state=on]:text-warning font-normal">
+              <Toggle variant="outline" size="sm" pressed={filtering} onPressedChange={setAttention} className="text-warning font-normal">
                 <AlertTriangleIcon aria-hidden />Needs attention ({attentionCount})
               </Toggle>
             </span>

@@ -144,7 +144,7 @@ function FooterNotice({ clients, interrupting }: { clients: readonly { name: str
   if (!interrupting || clients.length < 2) return <Quiet className="text-right text-[11px] leading-snug">{notice}</Quiet>
   return (
     <span className="flex justify-end text-[11px] leading-snug">
-      <Fact lines={clients.map((c) => ({ words: c.name }))} label={notice} align="end" className="text-muted-foreground pointer-coarse:after:-inset-y-2 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:relative justify-center">
+      <Fact lines={clients.map((c) => ({ words: c.name }))} label={notice} side="top" align="end" level className="text-muted-foreground pointer-coarse:after:-inset-y-2 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:relative justify-center">
         Saving interrupts {clients.length} clients
       </Fact>
     </span>
@@ -266,7 +266,7 @@ function useSourceSettings(source: RuleSourceView, view: View, list: RuleListVie
   const can = form.dirty && !out && form.refusal === null && nameError === null && draft.name.trim() !== "" && !urlBad
   const save = () => { if (can) { if (form.retries) form.retry(); else form.press() } }
   const interrupting = form.changed.has("url")
-  useHold(form.dirty ? { name: source.name, discard: form.discard, save: can ? save : null, busy: out, word, notice: notice(interrupting) } : null)
+  useHold(form.dirty ? { name: source.name, discard: form.discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word, notice: notice(interrupting) } : null)
   const fields = (
     <>
       <SourceUrlField id={id} source={source} value={draft.url} disabled={out} refused={refusedAt("url")} onType={(next) => form.edit({ url: next })} onKeep={() => form.edit({}, ["url"])} />
@@ -372,7 +372,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
   const clients = presentClients([list], view)
   const interrupting = form.changed.has("text") || form.changed.has("tags")
   const notice = noticeOf(clients, interrupting)
-  useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out, word: SAVE_LIST, notice } : null)
+  useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word: SAVE_LIST, notice } : null)
   const [deleting, setDeleting] = useState(false)
   const serverList = useRead(serversRead)
   const failed: FailedRead | null = text === undefined && textRead.isError ? { error: textRead.error, retry: () => void textRead.refetch(), retrying: textRead.isFetching } : null
