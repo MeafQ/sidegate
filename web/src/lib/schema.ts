@@ -524,6 +524,10 @@ export type RuleSourceInspection = z.infer<typeof RuleSourceInspection>
 export type RuleSourceRead = z.infer<typeof Read>
 export type RuleListBundle = Extract<RuleSourceRead, { format: "geosite" | "geoip" }>
 
+/** POST /api/rule-lists/match, `{ query }`: every stored list whose entries match a domain or an IPv4 address, by id in order. */
+export const RuleListMatch = z.strictObject({ kind: z.enum(["domain", "ipv4"]), normalized: z.string(), lists: z.array(RuleListId) })
+export type RuleListMatch = z.infer<typeof RuleListMatch>
+
 /** GET /api/rule-lists/{id}/text: a pasted list's text and the revision it is of, so an editor saves against what it shows. */
 export const RuleListText = z.strictObject({ revision: Count, text: z.string() })
 export type RuleListText = z.infer<typeof RuleListText>

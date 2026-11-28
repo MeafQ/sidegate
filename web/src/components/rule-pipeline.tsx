@@ -1,38 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { Blocker } from "react-router"
-import { InfoIcon, RotateCcwIcon } from "lucide-react"
+import { RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
-import { AddRuleList } from "@/components/add-rule-list-dialog"
 import { DiscardDialog } from "@/components/discard-dialog"
-import { Rows, type Line } from "@/components/card"
-import { EditRuleList } from "@/components/edit-rule-list-dialog"
 import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus, type MovedBy } from "@/components/pipeline-card"
 import { NoAnswer } from "@/components/source-details"
-import { say } from "@/components/toast"
 import { newId } from "@/lib/api"
-import { counted } from "@/lib/format"
-import { insertedRules, type InsertedRule } from "@/lib/rule-profile"
+import type { InsertedRule } from "@/lib/rule-profile"
 import { listsOf } from "@/lib/rule-sources"
-import type { RuleListId, RuleListView, RuleSourceId, RuleSourceView, View } from "@/lib/schema"
+import type { LeafExit, RuleListId, RuleListView, RuleSourceId, RuleSourceView, ServerExit, View } from "@/lib/schema"
 import { listed, NEW_SPLIT_ROUTE } from "@/lib/slots"
 import { splitRouteRefusalWords } from "@/lib/troubles"
-import type { ControlKey, Refusal } from "@/lib/write"
-import { cn } from "@/lib/utils"
-
-/** Concise matching summary shown when the header info icon is toggled. */
-const MATCHING: readonly Line[] = [
-  { name: "Order", words: "First match wins; the rest goes to Everything else." },
-  { name: "Domains & UDP", words: "Domains match on TCP; UDP 443 is blocked so browsers fall back. UDP matches IPv4 rules only." },
-  { name: "Offline exits", words: "An offline exit blocks its traffic. All offline closes the VPN Client." },
-  { name: "Reconnects", words: "Saving interrupts active connections. Renames and list refreshes don't." },
-]
+import type { Refusal } from "@/lib/write"
 
 /** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place
- * and keeps its key, with the import's own Exit: a proxied list's is the owner's to pick, never the Exit the rule had. Otherwise they
- * go in after it, and it stays as it is. Null when they no longer fit the cap: the draft then keeps every rule it has. */
-function withInserted(rules: readonly DraftRule[], to: string, made: readonly InsertedRule[], replace: boolean): DraftRule[] | null {
-  const at = rules.findIndex((r) => r.localKey === to)
+ * and keeps its key, with the import's own Exit. Otherwise they go in after it, and it stays as it is. Null when they no longer fit
+ * the cap: the draft then keeps every rule it has. */
+function withInserted(rules: readonly DraftRule[], to: string | null, made: readonly InsertedRule[], replace: boolean): DraftRule[] | null {
+  const at = to === null ? -1 : rules.findIndex((r) => r.localKey === to)
   const takes = replace && at >= 0
   if (rules.length - (takes ? 1 : 0) + made.length > MOST_RULES) return null
   const fresh = made.map((r, i): DraftRule => {
@@ -42,24 +28,7 @@ function withInserted(rules: readonly DraftRule[], to: string, made: readonly In
   return takes ? rules.toSpliced(at, 1, ...fresh) : at >= 0 ? rules.toSpliced(at + 1, 0, ...fresh) : [...rules, ...fresh]
 }
 
-/** Says an import's lists, made now or before, were not inserted, as the split route is full. */
-const NO_ROOM = "split-route:no-room" as ControlKey
-const sayNoRoom = (made: readonly InsertedRule[], added: boolean) => say({
-  id: NO_ROOM, mark: "danger", what: added ? `${counted(made.length, "list")} added to Rule lists` : `${counted(made.length, "list")} not inserted`,
-  why: `This split route is at its ${MOST_RULES}-rule limit, so they weren't inserted.`, muted: null, button: null, stays: true,
-}, () => {})
-
-/** How many rules a New rule list may insert: what the cap leaves, and the place of the rule it fills. */
-const roomFor = (rules: readonly DraftRule[]) => MOST_RULES - rules.length + 1
-
-/** Where focus goes once an import's rules stand: the first whose Exit is still to pick, or else the first. */
-const insertedFocus = (rules: readonly DraftRule[], before: readonly DraftRule[]): Focus | null => {
-  const fresh = rules.filter((r) => !before.includes(r))
-  const to = fresh.find((r) => r.exit === null) ?? fresh[0]
-  return to ? { key: to.localKey, part: "exit" } : null
-}
-
-/** Add rule, which says so at the cap. A rule with no list yet makes one from its picker. */
+/** Add rule, which says so at the cap. */
 const addRow = (out: boolean, count: number, rule: () => void): AddRow =>
   count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule } : { words: "Add rule", disabled: out, onPress: rule }
 
@@ -112,27 +81,20 @@ export const anyLists = (view: View) => view.ruleLists.some((l) => l.domainCount
 export const profileLists = (source: RuleSourceView, lists: readonly RuleListView[]) =>
   listsOf(source, lists).filter((l) => !l.state?.removedUpstream && l.domainCount + l.ipCount > 0)
 
-/** What Proxy exit for all says it fills: the proxied rules still without an Exit by number, a few at most, and Everything else while
- * it proxies the rest too, so the reader finds each one below. Null while fewer than two wait, as one has its own picker. */
-export function proxiesWords(rules: readonly DraftRule[], defaultOpen: boolean): string | null {
-  const numbers = rules.flatMap((r, i) => (r.serverOnly && r.exit === null ? [i + 1] : []))
-  const total = numbers.length + (defaultOpen ? 1 : 0)
-  if (total < 2) return null
-  const named = numbers.length === 1 ? `Rule ${numbers[0]}` : numbers.length <= 3 ? `Rules ${numbers.join(", ")}` : counted(numbers.length, "rule")
-  const which = !defaultOpen ? named.replace(/, (\d+)$/, " and $1") : numbers.length === 0 ? "Everything else" : `${named} and Everything else`
-  return `${which} need a server. Pick one exit for ${total === 2 ? "both" : `all ${total}`}, or each below.`
-}
-
 /** The search a new split route reads a routing profile's id of, to open on its lists' rules. */
 export const FROM_PROFILE = "fromProfile"
 export const fromProfileRoute = (source: RuleSourceId) => `${NEW_SPLIT_ROUTE}?${new URLSearchParams({ [FROM_PROFILE]: source })}`
 
-/** A split route's rules as both its editor and its create page change them: add, move, remove, a list picked or made, an import's
- * lists inserted, and the rule list dialogs opened over the card. `onRules` hears the rules each press leaves. `container` is the ref
- * of the element the card is in, which focus after a press is found in. */
-export function useRulePipeline({ rules, view, locked, onRules }: { rules: readonly DraftRule[]; view: View; locked: boolean; onRules: (next: readonly DraftRule[]) => void }) {
-  const [adding, setAdding] = useState<{ opening: string; to: string; text: string } | null>(null)
-  const [editing, setEditing] = useState<RuleListId | null>(null)
+/** A split route's rules as both its editor and its create page change them: add, move, remove, a list picked, and what the docked
+ * inspector does to them: a list it made fills the rule it was asked for, a profile's lists go in as rules, and Undo takes them out.
+ * `onRules` hears the rules each press leaves, `onDefault` Everything else's Exit an import sets. `container` is the ref of the
+ * element the card is in, which focus after a press is found in. `asking` is the rule whose New rule list… the inspector's new
+ * list's pane fills. */
+export function useRulePipeline({ rules, defaultExit, locked, onRules, onDefault }: {
+  rules: readonly DraftRule[]; defaultExit: LeafExit | null; locked: boolean; onRules: (next: readonly DraftRule[]) => void; onDefault: (exit: LeafExit) => void
+}) {
+  const [asking, setAsking] = useState<string | null>(null)
+  const [undo, setUndo] = useState<{ rules: readonly DraftRule[]; default: LeafExit | null } | null>(null)
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
   const focus = usePipelineFocus(containerEl)
 
@@ -142,7 +104,7 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
     focus({ key: rule.localKey, part: "list" })
     onRules([...rules, rule])
   }
-  /* A moved rule keeps the focus on what moved it: its grip, or its phone ⋯. */
+  /* A moved rule keeps the focus on what moved it: its number, or its phone ⋯. */
   const moveRule = (from: number, to: number, by: MovedBy) => {
     if (to === from || to < 0 || to >= rules.length) return
     focus({ key: rules[from].localKey, part: by })
@@ -153,21 +115,47 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
     focus(neighbour ? { key: neighbour.localKey, part: "remove" } : "add")
     onRules(rules.toSpliced(i, 1))
   }
-  const madeList = (id: RuleListId) => {
-    if (!adding) return
-    focus({ key: adding.to, part: "exit" })
-    changeRule(adding.to, { list: id })
+  const asked = asking === null ? undefined : rules.find((r) => r.localKey === asking)
+  /* A list the inspector made fills the rule it was asked for, or a rule of its own after the rest. */
+  const added = (id: RuleListId) => {
+    if (asked) {
+      focus({ key: asked.localKey, part: "exit" })
+      return changeRule(asked.localKey, { list: id })
+    }
+    if (rules.length >= MOST_RULES) return
+    const rule: DraftRule = { localKey: newId(), id: null, list: id, exit: null }
+    focus({ key: rule.localKey, part: "exit" })
+    onRules([...rules, rule])
   }
-  const insertAt = (at: string, made: readonly InsertedRule[], replace: boolean, added: boolean) => {
-    const next = withInserted(rules, at, made, replace)
-    if (next === null) return sayNoRoom(made, added)
-    const to = insertedFocus(next, rules)
-    if (to) focus(to)
+  /* A profile's lists go in at the rule asked for, taking its place while it has no list yet, with the one proxy for its proxied
+   * ones; Everything else takes `to` when asked. Undo puts back what the draft was. */
+  const insert = (made: readonly InsertedRule[], proxy: ServerExit | null, to: LeafExit | null): number | null => {
+    const filled = made.map((r) => (r.proxied && r.exit === null ? { ...r, exit: proxy } : r))
+    const next = withInserted(rules, asked?.localKey ?? null, filled, asked?.list === null)
+    if (next === null) return null
+    /* The focus stays in the inspector, on the import's Undo, so the keys coming into a row don't move the inspector off it. */
+    setUndo({ rules, default: defaultExit })
     onRules(next)
+    if (to !== null) onDefault(to)
+    return filled.length
   }
-  const insertRules = (made: readonly InsertedRule[]) => { if (adding) insertAt(adding.to, made, true, true) }
-  /* Add all fills an empty rule, and goes in after one with a list, which it keeps. */
-  const insertAll = (key: string, made: readonly RuleListView[]) => insertAt(key, insertedRules(made), rules.find((r) => r.localKey === key)?.list === null, false)
+  const undoInsert = () => {
+    if (!undo) return
+    onRules(undo.rules)
+    if (undo.default !== null && undo.default !== defaultExit) onDefault(undo.default)
+    setUndo(null)
+  }
+  const ruleOf = (list: RuleListId) => rules.findIndex((r) => r.list === list)
+  const removeRuleOf = (list: RuleListId) => { const i = ruleOf(list); if (i >= 0) removeRule(i) }
+  /* Pick another opens that rule's list picker, its focus with it. */
+  const pickAnother = (list: RuleListId) => {
+    const rule = rules[ruleOf(list)]
+    const picker = rule && containerEl?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.localKey)}"] [data-field=list] [role=combobox]`)
+    if (!picker) return
+    picker.scrollIntoView({ block: "nearest" })
+    picker.focus({ preventScroll: true })
+    picker.click()
+  }
 
   const used = new Set(rules.flatMap((r) => r.list ?? []))
   const incompleteAt = rules.findIndex((r) => !complete(r))
@@ -180,43 +168,22 @@ export function useRulePipeline({ rules, view, locked, onRules }: { rules: reado
     target?.scrollIntoView({ behavior: "smooth", block: "center" })
     target?.focus({ preventScroll: true })
   }
-  const editingList = editing === null ? undefined : view.ruleLists.find((l) => l.id === editing)
   return {
     container: setContainerEl,
     incompleteAt,
     toIncomplete,
+    asking: asked?.localKey ?? null,
+    ask: setAsking,
+    /** How many rules an import may add: what the cap leaves, with the empty rule it fills. */
+    room: MOST_RULES - rules.length + (asked?.list === null ? 1 : 0),
+    route: { added, insert, undoInsert, removeRuleOf, pickAnother },
     card: {
       rules, used, locked,
       add: addRow(locked, rules.length, addRule),
       onChangeRule: changeRule, onMoveRule: moveRule, onRemoveRule: removeRule,
-      onNewList: (key: string, text: string) => setAdding({ opening: newId(), to: key, text }), onEditList: setEditing, onInsertAll: insertAll,
     },
-    dialogs: (
-      <>
-        {adding && <AddRuleList key={adding.opening} opening={adding.opening} initialText={adding.text} onAdded={madeList} onInsertRules={insertRules} room={roomFor(rules)}
-          used={used} current={rules.find((r) => r.localKey === adding.to)?.list ?? null} onClose={() => setAdding(null)} />}
-        {editingList && <EditRuleList key={editingList.id} list={editingList} view={view} focusEntries onClose={() => setEditing(null)} />}
-      </>
-    ),
   }
 }
-
-/** The heading's info button, which shows and hides how matching works. */
-export function MatchingToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  return (
-    <Button type="button" variant="outline" size="icon" aria-label="How matching works" title="How matching works" aria-expanded={open}
-      className={cn("text-muted-foreground hover:text-foreground", open && "text-foreground")} onClick={onToggle}>
-      <InfoIcon />
-    </Button>
-  )
-}
-
-/** How matching works, under the heading while its toggle is on. */
-export const MatchingHelp = () => (
-  <div data-slot="matching-help" className="bg-muted/35 rounded-lg border px-3 py-2.5 text-xs/relaxed">
-    <Rows lines={MATCHING} className="gap-x-4 gap-y-1.5" />
-  </div>
-)
 
 /** The names of the draft's lists with no entries loaded, which a rule can't match on yet. */
 const unloadedOf = (rules: readonly DraftRule[], view: View) =>

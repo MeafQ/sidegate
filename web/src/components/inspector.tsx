@@ -1,0 +1,227 @@
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Link } from "react-router"
+import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { ListPane, SourcePane } from "@/components/list-pane"
+import { NewListPane } from "@/components/new-list-pane"
+import type { DraftRule } from "@/components/pipeline-card"
+import { Quiet, SlotDot } from "@/components/status"
+import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
+import { HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
+import { focusBack } from "@/lib/focus"
+import type { InsertedRule } from "@/lib/rule-profile"
+import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, sourceOf } from "@/lib/rule-sources"
+import type { LeafExit, RuleListId, RuleListView, RuleSourceId, ServerExit, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
+import { cn } from "@/lib/utils"
+
+/** What the inspector knows of the split route it stands beside: its draft, the clients on it, and the presses that change its
+ * rules from the inspector. Null on Rule lists. */
+export type RouteContext = {
+  readonly name: string
+  readonly path: string
+  /** The stored split route, null for a new one's draft. */
+  readonly splitRoute: SplitRouteView | null
+  readonly rules: readonly DraftRule[]
+  /** The list of the rule a new list's pane was asked from, which that rule may take again. */
+  readonly asking: RuleListId | null
+  readonly defaultExit: LeafExit | null
+  /** The VPN Clients UniFi has on this route now, whose connections a Save interrupts. */
+  readonly clients: readonly SlotView[]
+  readonly locked: boolean
+  /** How many rules a new list's import may add: what the cap leaves, with the empty rule it fills. */
+  readonly room: number
+  /** The route already has rules of its own, so an import keeps its Everything else unless asked. */
+  readonly populated: boolean
+  readonly removeRuleOf: (list: RuleListId) => void
+  readonly pickAnother: (list: RuleListId) => void
+  /** A list made in the inspector: it fills the rule it was asked for, or a new rule. */
+  readonly added: (list: RuleListId) => void
+  /** A profile's lists as rules, after the rule it was asked for, with `proxy` the Exit of its proxied ones, and Everything else
+   * set to `to` unless it is null. The count inserted, or null when they don't fit. */
+  readonly insert: (made: readonly InsertedRule[], proxy: ServerExit | null, to: LeafExit | null) => number | null
+  readonly undoInsert: () => void
+}
+
+/** The inspector's own frame: a section's title and what it holds, parted from the one above by a hairline. */
+export const Section = ({ title, aside, children, className }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) => (
+  <section className={cn("flex min-w-0 flex-col gap-2 border-t px-3 py-3 first:border-t-0", className)}>
+    {(title || aside) && (
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        {title && <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>}
+        {aside}
+      </div>
+    )}
+    {children}
+  </section>
+)
+
+/** The first list a route's rules have in trouble, else its first rule's, else a new list's pane. */
+export function routeDefault(rules: readonly DraftRule[], view: View): Inspect {
+  const lists = rules.flatMap((r) => (r.list === null ? [] : view.ruleLists.filter((l) => l.id === r.list)))
+  const troubled = lists.find((l) => ruleTrouble(l, sourceOf(l, view.ruleSources)) !== null || listTrouble(l, sourceOf(l, view.ruleSources)) !== null)
+  const first = troubled ?? lists[0]
+  return first ? { kind: "list", id: first.id } : NEW_LIST
+}
+
+/** The first entry of Rule lists in trouble, its list or its source, else the first entry, else a new list's pane. */
+export function libraryDefault(view: View): Inspect {
+  const entries = entriesOf(view.ruleSources, view.ruleLists)
+  const of = (entry: (typeof entries)[number]): Inspect => (entry.kind === "group" ? { kind: "source", id: entry.source.id } : { kind: "list", id: entry.list.id })
+  for (const entry of entries) {
+    if (entry.kind === "group") {
+      if (refreshTroubled(entry.source)) return of(entry)
+      const list = entry.lists.find((l) => listTrouble(l, null) !== null)
+      if (list) return { kind: "list", id: list.id }
+    } else if (listTrouble(entry.list, entry.kind === "single" ? entry.source : null) !== null) return of(entry)
+  }
+  return entries[0] ? of(entries[0]) : NEW_LIST
+}
+
+/** Whether what `inspect` names is still in the view. */
+export const stands = (inspect: Inspect, view: View) =>
+  inspect.kind === "new" ? inspect.into === null || view.ruleSources.some((s) => s.id === inspect.into)
+    : inspect.kind === "list" ? view.ruleLists.some((l) => l.id === inspect.id) : view.ruleSources.some((s) => s.id === inspect.id)
+
+/** The page beside its inspector: two columns once the page is 68rem wide, the inspector docked on the right as the page scrolls.
+ * Narrower, the inspector is a page of its own pushed over the page while `?inspect=` names something: the page stays drawn, hidden,
+ * so a split route's draft and its focus survive the push. */
+export function InspectorLayout({ inspecting: pushed, main, inspector }: { inspecting: boolean; main: ReactNode; inspector: ReactNode }) {
+  return (
+    <div className="@min-[68rem]/main:grid @min-[68rem]/main:grid-cols-[minmax(0,48rem)_25rem] @min-[68rem]/main:items-start @min-[68rem]/main:gap-4">
+      <div data-slot="inspected" className={cn("min-w-0", pushed && "@max-[68rem]/main:hidden")}>{main}</div>
+      <aside aria-label="List inspector" data-slot="inspector"
+        className={cn("min-w-0 @min-[68rem]/main:sticky @min-[68rem]/main:top-0 @min-[68rem]/main:max-h-[calc(100svh-6.5rem)] @min-[68rem]/main:overflow-y-auto @min-[68rem]/main:overscroll-contain", !pushed && "@max-[68rem]/main:hidden")}>
+        {inspector}
+      </aside>
+    </div>
+  )
+}
+
+/** The inspector's bar while it holds a draft and its selection, or a leave, waits: Discard lets it go on, Save list saves and then
+ * goes on, × stays. */
+function GuardBar({ page }: { page: PageBlocker }) {
+  const held = page.held.current
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (saving && !page.holding && page.blocker.state === "blocked") page.blocker.proceed()
+  })
+  if (!held) return null
+  return (
+    <div role="alert" data-slot="inspector-guard" className="border-warning/35 bg-warning/10 m-3 mb-0 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { held.discard(); page.blocker.proceed?.() }}>Discard</Button>
+        {held.save && <Button size="sm" disabled={held.busy} onClick={() => { setSaving(true); held.save?.() }}>Save list</Button>}
+        <Button size="icon-sm" variant="ghost" aria-label="Keep editing" title="Keep editing" onClick={() => page.blocker.reset?.()}><XIcon /></Button>
+      </span>
+    </div>
+  )
+}
+
+/** The docked inspector: on a phone its back bar first, then the guard bar while a move waits on its draft, then the pane of what it
+ * shows. Pushed on a phone, its first control takes the focus; back, the row it was pushed from takes it again. */
+export function ListInspector({ view, inspect, route, page, pushed, backLabel, seed, servers, onSelect, onBack }: {
+  view: View; inspect: Inspect; route: RouteContext | null; page: PageBlocker; pushed: boolean; backLabel: string; seed: string
+  servers: Map<ServerView["id"], ServerView>
+  onSelect: (next: Inspect, seed?: string) => void; onBack: () => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  /* A push takes the focus into the inspector, where the page under it is hidden; its end gives it back to what pushed it. */
+  const wasPushed = useRef(pushed)
+  useEffect(() => {
+    const narrow = box.current !== null && box.current.closest("[data-slot=inspector]")?.getClientRects().length !== 0
+      && document.querySelector("[data-slot=inspected]")?.getClientRects().length === 0
+    if (pushed && !wasPushed.current && narrow) {
+      /* A tap on a row's free ground leaves the keys on the body: the row it chose stands for it, by its first control. */
+      const at = document.activeElement
+      const row = document.querySelector<HTMLElement>("[data-slot=inspected] [aria-current=true]")
+      opener.current = at instanceof HTMLElement && at !== document.body ? at : row?.matches("button") ? row : row?.querySelector<HTMLElement>("button") ?? null
+      box.current?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true })
+    }
+    if (!pushed && wasPushed.current && opener.current?.isConnected) focusBack(opener.current, { preventScroll: true })
+    wasPushed.current = pushed
+  }, [pushed])
+  const list = inspect.kind === "list" ? view.ruleLists.find((l) => l.id === inspect.id) : undefined
+  const source = inspect.kind === "source" ? view.ruleSources.find((s) => s.id === inspect.id) : undefined
+  const into = inspect.kind === "new" && inspect.into !== null ? view.ruleSources.find((s) => s.id === inspect.into) ?? null : null
+  return (
+    <HoldProvider value={page.box}>
+      <div ref={box} data-inspect={inspect.kind === "new" ? "new" : inspect.kind === "source" ? `source:${inspect.id}` : inspect.id}
+        className="bg-card text-card-foreground flex min-w-0 flex-col rounded-lg border">
+        <div className="flex items-center border-b px-1 py-1 @min-[68rem]/main:hidden">
+          <Button data-back variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground min-w-0 font-normal" onClick={onBack}>
+            <ChevronLeftIcon aria-hidden /><span className="truncate">{backLabel}</span>
+          </Button>
+        </div>
+        {page.kind === "inspector" && <GuardBar page={page} />}
+        {list ? <ListPane key={list.id} list={list} view={view} route={route} servers={servers} onSelect={onSelect} />
+          : source ? <SourcePane key={source.id} source={source} view={view} servers={servers} onSelect={onSelect} />
+          : <NewListPane key={inspect.kind === "new" ? `new:${inspect.into ?? ""}:${seed}` : "new"} into={into} seed={seed} view={view} route={route} servers={servers} onSelect={onSelect} />}
+      </div>
+    </HoldProvider>
+  )
+}
+
+/** A link that moves the inspector, never the page: a source's lists, a list's source. */
+export function InspectLink({ to, onSelect, children, className }: { to: Inspect; onSelect: (next: Inspect) => void; children: ReactNode; className?: string }) {
+  return (
+    <button type="button" className={cn("group/link text-foreground inline-flex min-w-0 items-center gap-0.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50", className)} onClick={() => onSelect(to)}>
+      <span className="decoration-foreground/40 group-hover/link:decoration-foreground truncate underline underline-offset-2">{children}</span>
+      <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+    </button>
+  )
+}
+
+/** The slots on `sr` now, and those that come back to it once a timed switch ends. */
+export function clientsOn(sr: Pick<SplitRouteView, "id">, slots: readonly SlotView[]) {
+  const on = (exit: SlotView["exit"] | undefined) => exit?.kind === "split" && exit.split === sr.id
+  return [...slots.filter((s) => on(s.exit)).map((slot) => ({ slot, reverts: false })), ...slots.filter((s) => on(s.revert?.exit)).map((slot) => ({ slot, reverts: true }))]
+}
+
+/** The VPN Clients a Save of these lists interrupts: those UniFi has now on a route with a rule on one of them. */
+export function presentClients(lists: readonly Pick<RuleListView, "usedBy">[], view: View): SlotView[] {
+  const routes = new Set(lists.flatMap((l) => l.usedBy.flatMap((u) => (u.kind === "split" ? [u.split] : []))))
+  return view.slots.filter((s) => s.exit.kind === "split" && routes.has(s.exit.split) && s.unifi.client === "present")
+}
+
+/** Every split route with a rule on the lists, by its rule's number and Exit, and the VPN Clients on it now or coming back to it. A
+ * route's name opens it on this list, its inspector showing it. */
+export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleListView[]; view: View; servers: Map<ServerView["id"], ServerView>; focus: RuleListId | null }) {
+  const uses = view.splitRoutes.flatMap((sr) => sr.rules.flatMap((rule, i) => (lists.some((l) => l.id === rule.list) ? [{ sr, rule, n: i + 1 }] : [])))
+  if (uses.length === 0) return <Quiet className="text-xs">No split route uses {lists.length === 1 ? "this list" : "these lists"} yet</Quiet>
+  return (
+    <ul className="flex flex-col gap-2">
+      {uses.map(({ sr, rule, n }) => {
+        const clients = clientsOn(sr, view.slots)
+        return (
+          <li key={`${sr.id}:${rule.id}`} data-slot="used-by-route" className="flex min-w-0 flex-col gap-1 text-xs">
+            <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+              <Link to={inspecting(splitRouteAt(sr.id), focus ?? rule.list)} state={{ inApp: true }} className="group/link text-foreground min-w-0 font-medium">
+                <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{sr.name}</span>
+              </Link>
+              <Quiet>· rule {n} of {sr.rules.length} → {exitWords(rule.exit, view.groups, view.sources, servers)}</Quiet>
+            </span>
+            {clients.length > 0 && (
+              <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                {clients.map(({ slot, reverts }) => (
+                  <Link key={slot.id} to="/" state={revealing(slot.id)} className="group/link text-foreground inline-flex items-center gap-1.5" title={reverts ? `${slot.name} reverts to ${sr.name} after its timed switch` : undefined}>
+                    <SlotDot slot={slot} servers={servers} />
+                    <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{slot.name}</span>
+                    {reverts && <Quiet>(reverts)</Quiet>}
+                  </Link>
+                ))}
+              </span>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** Which source a list's link names, or null for a pasted list's and a single URL's, which is its own. */
+export const parentOf = (list: RuleListView, view: View): RuleSourceId | null => {
+  const source = sourceOf(list, view.ruleSources)
+  return source !== null && source.holds.kind !== "single" ? source.id : null
+}

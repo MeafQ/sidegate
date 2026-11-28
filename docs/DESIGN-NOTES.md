@@ -13,3 +13,18 @@ Factual record of one-off owner UI decisions made during polish passes (not glob
   - Save-conflict toasts use `"changed elsewhere"` with `"Save again to apply"` (`f7d0ed9d`).
   - Server table Stability card opens below the row (`bottom`/`end`) so the hovered row's Ping stays visible (`0c25cabc`).
   - Settings About refresh icon button is labeled `"Check now"`, distinct from the `"Check for updates"` checkbox (`552995e6`).
+
+## 2026-11-28 — `/ui-architect` Step 4: rule pipeline with docked list inspector (`t3/docked-rule-list-inspector`)
+
+- **Settled architecture:** rule lists are edited in one docked inspector beside the page, never in a modal. Its selection lives in the address (`?inspect=<listId>`, `?inspect=source:<id>`, `?inspect=new[&into=<sourceId>]`). From a 68rem-wide main column the inspector is docked on the right (`minmax(0,48rem) 25rem`); narrower, a set `?inspect=` pushes it over the page as a page of its own with a `‹ <route>` / `‹ Rule lists` back bar, the page under it kept mounted (hidden) so a split route's draft survives. Each page has one router blocker: a leave of the split route's draft opens the Leave dialog, while a move of `?inspect=` never does; a move, or a leave, while the inspector holds an unsaved list or source shows the inspector's own `Unsaved changes to <name>: Discard / Save list` bar. `DeleteDialog` and `LeaveDialog` are the only modals left on these screens.
+- **Destination match tester:** `POST api/rule-lists/match` (`{ query }` → `RuleListMatch { kind, normalized, lists }`, 422 `badDestination` / `ipv6Destination` / `privateDestination`) reads the published lists lock-free; the page reads the answer against the draft's rule order, so the winning and shadowed rules follow reorders, edits and the TCP/UDP toggle without a new request.
+- **Screens changed or removed:**
+  - Split route `/split-routes/:id` — `web/src/pages/split-route.tsx`, `web/src/components/pipeline-card.tsx`, `web/src/components/rule-pipeline.tsx`, `web/src/components/list-picker.tsx` — full
+  - New split route `/split-route/new` (and `?fromProfile=<id>`) — `web/src/pages/split-route.tsx` — full
+  - Rule lists `/rule-lists` — `web/src/pages/rule-lists.tsx` — full
+  - List inspector (docked on the three routes above) — `web/src/components/inspector.tsx`, `web/src/components/list-pane.tsx`, `web/src/components/new-list-pane.tsx`, `web/src/components/match-tester.tsx`, `web/src/lib/inspect.ts` — full (new)
+  - Sidebar (`web/src/components/nav.tsx`): unchanged — `Split routes` stays an exits-only section in the middle list, and `Rule lists` stays separate in the pinned bottom block above `Events` and `Settings` (exits vs. matcher library are distinct categories).
+  - Add rule list dialog — `web/src/components/add-rule-list-dialog.tsx` — full (removed)
+  - Edit rule list dialog — `web/src/components/edit-rule-list-dialog.tsx` — full (removed)
+  - Bundle / Profile settings dialog — `web/src/components/edit-rule-source-dialog.tsx` — full (removed)
+- **Removed with them:** the split route's `How matching works` toggle and panel, `Proxy exit for all`, the profile-added toast, the picker's `Add all N lists`, the 32-rule-limit toast, the rule's trouble hover card and pencil, the Rule lists table's fold, action slots and row menus.

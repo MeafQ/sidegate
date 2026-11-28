@@ -48,6 +48,7 @@
     "unknown_format"
   ],
   "RefusalReason": [
+    "badDestination",
     "badId",
     "badPattern",
     "badQuery",
@@ -70,6 +71,7 @@
     "groupEmpty",
     "groupGone",
     "inUse",
+    "ipv6Destination",
     "keyMissing",
     "keyRefused",
     "keyReused",
@@ -93,6 +95,7 @@
     "offerChanged",
     "originFixed",
     "preconditionMissing",
+    "privateDestination",
     "probeUnfinished",
     "profileManaged",
     "retentionRange",

@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link } from "react-router"
-import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon, ListPlusIcon, PlusIcon } from "lucide-react"
+import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -34,13 +34,13 @@ function ChosenName({ list, source }: { list: RuleListView; source: RuleSourceVi
  * name until it holds the list picked, as each opening unfolds it, or the search finds one in it, which holds it open: its name folds
  * nothing then, so the fold it had comes back as the search clears. A list another rule holds, one with no entries and, as a new
  * pick, one its profile dropped can't be picked. The footer makes a new list, of what the search says when that could start one, or
- * opens Rule lists. `onInsertAll` takes a profile's lists no rule here holds, as rules. */
-export function ListPicker({ value, lists, sources, used, label, disabled, invalid = false, variant = "outline", className, onChange, onNew, onInsertAll }: {
+ * opens Rule lists. */
+export function ListPicker({ value, lists, sources, used, label, disabled, invalid = false, variant = "outline", className, onChange, onNew }: {
   value: RuleListId | null; lists: readonly RuleListView[]; sources: readonly RuleSourceView[]; used: ReadonlySet<RuleListId>; label: string; disabled: boolean; invalid?: boolean
   /** The trigger's look: an outline button of its own, or `ghost`, flush in a row that draws its own edges. */
   variant?: "outline" | "ghost"
   className?: string
-  onChange: (list: RuleListId) => void; onNew: (text: string) => void; onInsertAll?: (lists: readonly RuleListView[]) => void
+  onChange: (list: RuleListId) => void; onNew: (text: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
@@ -91,7 +91,6 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
               const mine = listsOf(source, lists)
               if (mine.length === 0) return null
               const shown = searching || unfolded.has(source.id)
-              const free = mine.filter((l) => !used.has(l.id) && !off(l))
               return (
                 <CommandGroup key={source.id}>
                   <CommandItem value={`source:${source.id}`} keywords={[source.name, ...mine.map((l) => l.name)]} aria-expanded={shown} className={NO_TRAILING_CHECK}
@@ -101,11 +100,6 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
                     <Quiet className="shrink-0 tabular-nums">{counted(mine.length, "list")}</Quiet>
                   </CommandItem>
                   {shown && mine.map((l) => row(l, source, shortName(l, source)))}
-                  {shown && onInsertAll && source.holds.kind === "profile" && free.length > 1 && (
-                    <CommandItem value={`all:${source.id}`} keywords={[source.name]} className={cn(NO_TRAILING_CHECK, "text-muted-foreground pl-6")} onSelect={() => { close(); onInsertAll(free) }}>
-                      <ListPlusIcon aria-hidden className="size-3.5" />Add all {counted(free.length, "list")}
-                    </CommandItem>
-                  )}
                 </CommandGroup>
               )
             })}

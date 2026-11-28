@@ -44,6 +44,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `PUT api/rule-lists` | `RuleListInput`, with `If-None-Match: *`: pasted text, or tags of a bundle. The daemon makes the id | `RuleListView` |
 | `PUT api/rule-lists/{id}` | `RuleListInput`, with `If-Match` | `RuleListView` |
 | `DELETE api/rule-lists/{id}?sourceRevision=` | no body, `If-Match` optional, `If-None-Match` is `428 preconditionMissing`. `sourceRevision` only for a source's last list | any 2xx. `409 referenced` naming the rules. See "Rule sources" |
+| `POST api/rule-lists/match` | `{ query }`, CSRF only | `RuleListMatch`. `422 badDestination`, `ipv6Destination` or `privateDestination`. See "Rule sources" |
 | `GET api/rule-lists/{id}/text` | | `{ revision, text }`, a pasted list's text and the revision it is of. `404` for a list picked of a source |
 | `POST api/groups/preview` | `{ members }`, CSRF only | `GroupPreview` |
 | `POST api/servers/{id}/probe` | no body | `ProbeResult`. `404` for a server with no route |
@@ -90,7 +91,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 ### Routes that take the CSRF check only
 
-A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/rule-sources/inspect` is the same. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. None of the four carries `Sidegate-Revision`.
+A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/rule-sources/inspect` is the same, and so is a match test, `POST api/rule-lists/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. None of the five carries `Sidegate-Revision`.
 
 `PUT api/sources/{id}`, `PUT api/rule-lists` and `PUT api/rule-lists/{id}` accept up to 1 MiB, because pasted text is big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
@@ -270,6 +271,8 @@ A URL is `https`, with no user info, and one URL is one source however it is wri
 `RuleSourceUpdate` is `{ name, url, refreshEverySeconds, paused }`, a null `url` keeping the stored one. A new URL is read first for the body, for every list as it is, and refused unless each takes it: none newly keeps what it held. A paused source is read only when pressed, by `POST api/rule-sources/{id}/refresh`, and a read under way when it was paused is dropped. A profile's lists the profile named follow its new name, numbered afresh against every other list's (`New · Block sites`, or `New · Block sites (2)` when that is taken), while a list the owner renamed keeps its name.
 
 `POST api/rule-sources/inspect` reads what a URL holds and stores nothing. `{ url }` of a URL a source reads answers `{ kind: "existing", existingSourceId, name, holds }` without reading it. Otherwise it reads it, and so does `{ sourceId }` for a stored source, whose URL never comes back this way, and answers `{ kind: "inspection", existingSourceId?, format, … }`: `{ format: "single", entries: { domains, ips, skipped } }` for one list, `{ format: "geosite" | "geoip", tags: [{ name, domains, ips, skipped }] }` for a bundle, its tags in order of name, or `{ format: "profile", profile }` for a routing profile. The page waits 60 s for it.
+
+`POST api/rule-lists/match` tests which stored lists match one destination, from what the daemon last published, and stores nothing. `query` is a host name or an IPv4 address; surrounding spaces, upper case and a trailing dot are dropped. It answers `RuleListMatch`, `{ kind: "domain" | "ipv4", normalized, lists }`: `lists` is every list that matches, by id in order, `[]` for none. A domain matches a `full:` entry of the same name, or a `domain:` entry of it or of one of its parents; an address matches a prefix that holds it. Anything else is `422`: `badDestination` for no host name or address, `ipv6Destination` for an IPv6 address, and `privateDestination` for a private or unroutable IPv4 address, which no list holds. The page reads `lists` against a split route's rules in their order, so the first rule on one of them is the one its traffic takes.
 
 A single source's list takes each read whole. A source whose URL holds another shape than it did keeps what it held, `format_changed`, until the URL holds that shape again. A bundle's read is one download for all its lists: each takes its tags or keeps all it held, its `state` naming why and the tags it lacked, while the rest move on, and the source then reads `partial`, or `failed` when none took. A source keeps the validators of a read every list took whole, and a partial read, new tags, a new URL, or a list with nothing yet read sends none, so its next read is of the body. A frame of a bundle cut short or written wrong fails the whole read.
 

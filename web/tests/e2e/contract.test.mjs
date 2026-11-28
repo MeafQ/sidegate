@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, GroupPreview, GroupView, RefreshEvent, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, ServerPage, Session, SettingsView, SlotView, SourceView, SplitRouteView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, GroupPreview, GroupView, RefreshEvent, RuleListMatch, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, ServerPage, Session, SettingsView, SlotView, SourceView, SplitRouteView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -58,7 +58,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/rule-sources/inspect"].includes(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/rule-sources/inspect", "api/rule-lists/match"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -284,7 +284,7 @@ contract("every route that reads a body answers one of another form as Go does",
     ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/split-routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
     ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", `api/groups/${AURORA}/ticked/l-ams`], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
     ["POST", "api/sources/aurora/refresh"], ["PUT", "api/rule-lists", create], ["PUT", "api/rule-lists/new", { "If-Match": '"1"' }], ["PUT", "api/rule-sources", create],
-    ["PUT", "api/rule-sources/new", { "If-Match": '"1"' }], ["POST", "api/rule-sources/inspect"],
+    ["PUT", "api/rule-sources/new", { "If-Match": '"1"' }], ["POST", "api/rule-sources/inspect"], ["POST", "api/rule-lists/match"],
   ]
   const bodies = [null, {}, [], 5, "x", true, { name: null }, { name: "x", exit: null }, { name: "x", origin: null }, { name: "x", origin: { kind: "manual" } }, { name: "x", origin: { kind: "other" } }, { members: null }, { ticked: null }]
   for (const [method, path, headers = {}] of routes) {
@@ -293,6 +293,26 @@ contract("every route that reads a body answers one of another form as Go does",
       if (path === "api/settings/check-for-updates") assert.equal(answers.real.status, 400, JSON.stringify(body))
       for (const d of Object.values(daemons)) if (answers.real.status < 300) d.reset()
     }
+  }
+})
+
+contract("a match test names every list a destination is in, and refuses what no list holds", async (step) => {
+  const paste = (key, name, text) => write("api/rule-lists", key, { headers: { "If-None-Match": "*" }, body: { name, origin: { kind: "manual", text } } })
+  const video = await step(paste("m-video", "Video", "youtube.com\n203.0.113.0/24\n"), { status: 200, schema: RuleListView })
+  const exact = await step(paste("m-exact", "Exact", "full:www.youtube.com\n"), { status: 200, schema: RuleListView })
+  const match = (query) => ({ method: "POST", path: "api/rule-lists/match", body: { query } })
+  const ids = (answers, who) => answers.map((a) => a[who].json.id).toSorted()
+  const domain = await step(match(" WWW.YouTube.com. "), { status: 200, schema: RuleListMatch })
+  const ip = await step(match("203.0.113.9"), { status: 200, schema: RuleListMatch })
+  const none = await step(match("nothing.example"), { status: 200, schema: RuleListMatch })
+  for (const who of ["fake", "real"]) {
+    assert.deepEqual(domain[who].json, { kind: "domain", normalized: "www.youtube.com", lists: ids([video, exact], who) }, who)
+    assert.deepEqual(ip[who].json, { kind: "ipv4", normalized: "203.0.113.9", lists: ids([video], who) }, who)
+    assert.deepEqual(none[who].json, { kind: "domain", normalized: "nothing.example", lists: [] }, who)
+  }
+  for (const [query, reason] of [["", "badDestination"], ["not a host", "badDestination"], ["1.2.3", "badDestination"], ["2001:db8::1", "ipv6Destination"], ["192.168.1.1", "privateDestination"]]) {
+    const refused = await step(match(query), { status: 422, kind: "validation" })
+    assert.equal(refused.real.json.reason, reason, query)
   }
 })
 

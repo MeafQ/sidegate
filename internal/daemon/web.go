@@ -259,6 +259,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		}
 		return RefreshRuleSource{ID: domain.RuleSourceID(r.PathValue("id"))}, nil
 	})
+	mux.Handle("POST "+base+"api/rule-lists/match", w.unkeyed(http.StatusOK, w.matchRuleLists))
 	mux.Handle("PUT "+base+"api/rule-lists", w.createRuleList())
 	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.putRuleList())
 	write("DELETE "+base+"api/rule-lists/{id}", parseDeleteRuleList)

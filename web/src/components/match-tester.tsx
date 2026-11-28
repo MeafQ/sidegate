@@ -1,0 +1,106 @@
+import { useEffect, useRef, useState } from "react"
+import { RotateCcwIcon, SearchIcon, XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { Spinner } from "@/components/ui/spinner"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Quiet, Toned } from "@/components/status"
+import { api, ApiError, errorWords } from "@/lib/api"
+import type { RuleListId, RuleListMatch } from "@/lib/schema"
+import { cn } from "@/lib/utils"
+
+export type Protocol = "tcp" | "udp"
+
+/** One test of a destination: none asked, one out, its answer, or why it failed, with whether a Retry may fix it. */
+export type MatchTest =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running" }
+  | { readonly kind: "read"; readonly found: RuleListMatch }
+  | { readonly kind: "failed"; readonly words: string; readonly retries: boolean }
+
+/** A rule as the tester reads it: its list, and its Exit's name and whether that Exit carries traffic now. */
+export type TestedRule = { readonly list: RuleListId | null; readonly listName: string; readonly exit: string | null; readonly offline: boolean }
+
+/** Where the tested destination goes through the draft as it is now: the first rule whose list matches, the lower ones it shadows,
+ * and the line that says it. A domain on UDP matches no rule, since domains match TCP only. */
+export type Verdict = { readonly winner: number | null; readonly shadowed: readonly number[]; readonly words: string; readonly tone: "warn" | "bad" | null }
+
+export function verdictOf(found: RuleListMatch, protocol: Protocol, rules: readonly TestedRule[], everythingElse: string | null): Verdict {
+  const rest = everythingElse ?? "still to pick"
+  if (found.kind === "domain" && protocol === "udp") {
+    return { winner: null, shadowed: [], tone: null, words: `Domains match TCP only (UDP 443 is blocked so browsers fall back). Other UDP traffic goes to Everything else (${rest}).` }
+  }
+  const matched = rules.flatMap((r, i) => (r.list !== null && found.lists.includes(r.list) ? [i] : []))
+  const [winner, ...shadowed] = matched
+  if (winner === undefined) return { winner: null, shadowed: [], tone: null, words: `No rule matched → Everything else (${rest}).` }
+  const rule = rules[winner]
+  const named = `Rule ${winner + 1} (${rule.listName})`
+  if (rule.exit === null) return { winner, shadowed, tone: "warn", words: `Matches ${named} → its exit is still to pick.` }
+  if (rule.offline) return { winner, shadowed, tone: "bad", words: `Matches ${named} → ${rule.exit} is Offline (matching traffic is blocked; healthy rules stay up).` }
+  const also = shadowed.length === 0 ? "" : ` · also in ${shadowed.length === 1 ? "Rule" : "Rules"} ${shadowed.map((i) => i + 1).join(", ")} (shadowed)`
+  return { winner, shadowed, tone: null, words: `Matches ${named} → ${rule.exit}${also}` }
+}
+
+/** The tester's state and its presses: a query typed, TCP or UDP, and the last answer, read again on Test or Retry. The answer
+ * names lists, so it stands as the draft's rules move, and the verdict follows them. */
+export function useMatchTest() {
+  const [query, setQuery] = useState("")
+  const [protocol, setProtocol] = useState<Protocol>("tcp")
+  const [test, setTest] = useState<MatchTest>({ kind: "idle" })
+  const asked = useRef<AbortController | null>(null)
+  useEffect(() => () => asked.current?.abort(), [])
+  const run = () => {
+    const q = query.trim()
+    asked.current?.abort()
+    if (q === "") return setTest({ kind: "idle" })
+    const controller = new AbortController()
+    asked.current = controller
+    setTest({ kind: "running" })
+    api.matchRuleLists(q, controller.signal).then(
+      (found) => { if (!controller.signal.aborted) setTest({ kind: "read", found }) },
+      (error: unknown) => {
+        if (controller.signal.aborted) return
+        const known = error instanceof ApiError
+        setTest({ kind: "failed", words: known ? (error.kind === "validation" ? errorWords(error) : error.kind === "network" ? "Gateway not answering" : errorWords(error)) : "Test failed", retries: !known || error.kind !== "validation" })
+      },
+    )
+  }
+  const clear = () => { asked.current?.abort(); setQuery(""); setTest({ kind: "idle" }) }
+  return { query, setQuery, protocol, setProtocol, test, run, clear }
+}
+export type MatchTester = ReturnType<typeof useMatchTest>
+
+/** The tester's bar at the top of the pipeline: the destination, TCP or UDP, Test, and the one line its answer comes to. */
+export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Verdict | null }) {
+  const { query, setQuery, protocol, setProtocol, test, run, clear } = tester
+  return (
+    <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
+      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); run() }}>
+        <InputGroup className="h-8 min-w-0 flex-1 basis-48">
+          <InputGroupAddon><SearchIcon /></InputGroupAddon>
+          <InputGroupInput aria-label="Test a domain or IPv4" placeholder="Test a domain or IPv4…" value={query} autoComplete="off" spellCheck={false} inputMode="url"
+            onChange={(e) => setQuery(e.target.value)} />
+          {query !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear test" onMouseDown={(e) => e.preventDefault()} onClick={clear}><XIcon /></InputGroupButton></InputGroupAddon>}
+        </InputGroup>
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Protocol" value={protocol} onValueChange={(v) => { if (v) setProtocol(v as Protocol) }} className="shrink-0">
+          <ToggleGroupItem value="tcp" className="px-2.5">TCP</ToggleGroupItem>
+          <ToggleGroupItem value="udp" className="px-2.5">UDP</ToggleGroupItem>
+        </ToggleGroup>
+        <Button type="submit" size="sm" variant="outline" className="shrink-0" disabled={query.trim() === "" || test.kind === "running"} aria-busy={test.kind === "running" || undefined}>
+          {test.kind === "running" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Test
+        </Button>
+      </form>
+      {test.kind === "failed" && (
+        <span role="alert" className="flex min-h-6 items-center gap-2 text-xs">
+          <Toned tone={test.retries ? "bad" : "warn"} className="min-w-0 whitespace-normal">{test.words}</Toned>
+          {test.retries && <Button size="xs" variant="outline" className="shrink-0" onClick={run}><RotateCcwIcon />Retry</Button>}
+        </span>
+      )}
+      {test.kind === "read" && verdict && (
+        <p role="status" data-slot="match-verdict" className={cn("min-h-6 text-xs/relaxed [overflow-wrap:anywhere]", verdict.tone === "bad" ? "text-destructive" : verdict.tone === "warn" ? "text-warning" : "text-foreground")}>
+          <Quiet>{test.found.normalized} · {protocol.toUpperCase()}: </Quiet>{verdict.words}
+        </p>
+      )}
+    </div>
+  )
+}

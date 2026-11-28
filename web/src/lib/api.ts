@@ -2,7 +2,7 @@ import { z } from "zod"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, UsageRef, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
+  ChangeEvent, GroupPreview, GroupView, ProbeResult, UsageRef, RuleListMatch, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
   type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type RuleListId, type RuleListInput, type RuleSourceId, type RuleSourceInput, type RuleSourceUpdate, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
 } from "@/lib/schema"
 
@@ -21,6 +21,8 @@ export interface Api {
   previewGroup(members: Members, signal?: AbortSignal): Promise<GroupPreview>
   /** What a URL holds, one the owner typed or a stored rule source's, which the daemon reads and never sends back. Stores nothing. */
   inspectRuleSource(target: { url: string } | { sourceId: RuleSourceId }, signal?: AbortSignal): Promise<RuleSourceInspection>
+  /** Which stored lists match a domain or an IPv4 address, read of what the daemon last published. Stores nothing. */
+  matchRuleLists(query: string, signal?: AbortSignal): Promise<RuleListMatch>
   /** Ends when the check did. `auto` is the page's own, which the daemon keeps to once a day and to its setting. */
   checkForUpdate(auto: boolean): Promise<UpdateView>
   /** One press of Update, sent once: what became of it is read from api/update. */
@@ -246,6 +248,7 @@ function liveApi(): Api & {
     read,
     previewGroup: (members, signal) => unkeyed(GroupPreview, "api/groups/preview", { members }, signal),
     inspectRuleSource: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(RuleSourceInspection, "api/rule-sources/inspect", target, limited), signal),
+    matchRuleLists: (query, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(RuleListMatch, "api/rule-lists/match", { query }, limited), signal),
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's

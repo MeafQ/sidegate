@@ -262,6 +262,41 @@ const isPrivate = ([a, b]) => PRIVATE.some(([net, bits, octets = 1]) => {
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
 /** Go's rulelist.Parse of pasted text, for what the checks type: the domains and ranges it accepts, or its refusal. */
 function parseEntries(text) {
+  const read = readEntries(text)
+  return read.refusal ? read : { domainCount: read.domains.size, ipCount: read.ips.size }
+}
+
+/** Go's rulelist.ParseDestination: a host name or a public IPv4 address as a match test types it, or its refusal. */
+function destinationOf(query) {
+  const q = query.trim().toLowerCase().replace(/\.$/, "")
+  const refused = (reason, message) => ({ refusal: { status: 422, kind: "validation", reason, message } })
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(q)
+  if (ip && ip.slice(1, 5).every((o) => Number(o) <= 255 && String(Number(o)) === o)) {
+    const octets = ip.slice(1, 5).map(Number)
+    if (isPrivate(octets)) return refused("privateDestination", "Private IP addresses aren't matched by rule lists.")
+    return { kind: "ipv4", normalized: octets.join("."), octets }
+  }
+  if (q.includes(":")) return refused("ipv6Destination", "IPv6 is not supported.")
+  if (q === "" || !HOSTNAME.test(q) || /^[0-9]+$/.test(q.split(".").at(-1))) return refused("badDestination", "Enter a domain or IPv4 address.")
+  return { kind: "domain", normalized: q }
+}
+
+/** Whether a list's entries match a destination, as Go's Destination.MatchedBy reads them. */
+function destinationIn(dest, { domains, ips }) {
+  if (dest.kind === "domain") {
+    return [...domains].some((entry) => (entry.startsWith("full:") ? entry.slice(5) === dest.normalized
+      : entry.startsWith("domain:") && (dest.normalized === entry.slice(7) || dest.normalized.endsWith(`.${entry.slice(7)}`))))
+  }
+  const value = dest.octets.reduce((n, o) => n * 256 + o, 0)
+  return [...ips].some((entry) => {
+    const [addr, bits] = entry.split("/")
+    const base = addr.split(".").map(Number).reduce((n, o) => n * 256 + o, 0)
+    const size = 2 ** (32 - Number(bits))
+    return value >= base - (base % size) && value < base - (base % size) + size
+  })
+}
+
+function readEntries(text) {
   if (Buffer.byteLength(text) > MAX_TEXT) return { refusal: { status: 422, kind: "validation", reason: "tooLarge", message: "Too large." } }
   if (isDeeplink(text)) return { refusal: DEEPLINK }
   if (text.includes("\0") || text.startsWith("\x28\xb5\x2f\xfd") || (text.length >= 4 && text.startsWith("SRS") && text.charCodeAt(3) >= 1 && text.charCodeAt(3) <= 5)) {
@@ -290,7 +325,7 @@ function parseEntries(text) {
   }
   if (domains.size + ips.size === 0) return { refusal: { status: 422, kind: "validation", reason: "noUsableEntries", message: "No domains or IPs." } }
   if (domains.size + ips.size > MAX_ENTRIES) return { refusal: { status: 422, kind: "validation", reason: "tooManyEntries", message: "Too many entries." } }
-  return { domainCount: domains.size, ipCount: ips.size }
+  return { domains, ips }
 }
 
 /** A pasted rule list as Go sends it, and what it stores of it beside. `rest` changes either. */
@@ -603,7 +638,7 @@ export function unifiLogin(token, req, res) {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/rule-sources/inspect"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/rule-sources/inspect", "api/rule-lists/match"]
 
 const RELEASE = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 /** Go's releaseVersion.above. */
@@ -824,7 +859,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       emit("slot", { slot: id })
     }
   }
-  const listOut = ({ text: _text, autoNamed: _auto, ...list }) => ({ ...list, usedBy: usedWhere((r) => r.list === list.id) })
+  const listOut = ({ text: _text, autoNamed: _auto, matches: _matches, ...list }) => ({ ...list, usedBy: usedWhere((r) => r.list === list.id) })
   /** The hosts VPN subscriptions are fetched from, whose providers write a token in the path. */
   const subscriptionHosts = () => new Set([...s.sources.values()].flatMap((x) => (x.origin.kind === "remote" && x.origin.host ? [x.origin.host.replace(/^\[|\]$/g, "").toLowerCase()] : [])))
   /** A rule source as Go's view has it: what its URL may show, and every rule of its lists. A write's answer, its key's receipt, shows
@@ -1450,6 +1485,18 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       s.ruleSources.delete(src.id)
     }
 
+    if (rel === "api/rule-lists/match" && req.method === "POST") {
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const input = goDecode({ query: "string" }, value)
+      if (!input) return fail(UNFORMED)
+      const dest = destinationOf(input.query)
+      if (dest.refusal) return fail(dest.refusal)
+      /* A pasted list is read of its text; a fetched one of the entries a seed gives it, `matches`, and matches nothing without. */
+      const entriesOfList = (l) => (l.text !== undefined ? readEntries(l.text) : l.matches ? { domains: new Set(l.matches.domains ?? []), ips: new Set(l.matches.ips ?? []) } : null)
+      const lists = [...s.ruleLists.values()].filter((l) => { const e = entriesOfList(l); return e && !e.refusal && destinationIn(dest, e) }).map((l) => l.id).toSorted(bytewise)
+      return json(200, { kind: dest.kind, normalized: dest.normalized, lists })
+    }
     if (rel === "api/rule-sources/inspect" && req.method === "POST") {
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)

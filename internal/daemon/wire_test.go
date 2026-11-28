@@ -218,6 +218,14 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ServerPage.unnamed"] = ServerPage{Items: []ServerView{withHealth(unnamed, record{})}}
 
 	samples["GroupPreview.matched"] = GroupPreview{Matched: []domain.LineageID{"a"}}
+	published := r.app.published.Load().lists
+	for name, query := range map[string]string{"domain": "www.video.example", "ipv4": "203.0.113.7", "none": "nothing.example"} {
+		dest, fault := rulelist.ParseDestination(query)
+		if fault != 0 {
+			t.Fatalf("%s: %v", query, fault)
+		}
+		samples["RuleListMatch."+name] = matchOf(dest, published)
+	}
 
 	up := domain.Serving(present.Ref)
 	samples["SwitchEvent.down"] = switchEvent(domain.Switch{ID: "e1", Owner: domain.SlotOwner("serving"), Slots: []domain.SlotID{"serving"}, Intent: 1, From: domain.Closed(domain.Unselected), To: up, Reason: domain.InitialSelection, RequestedAt: at})

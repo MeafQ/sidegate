@@ -2,18 +2,22 @@ import { useRef, type ReactNode } from "react"
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { AlertCircleIcon, AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, PanelRightIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Fact } from "@/components/card"
 import { ExitMenu } from "@/components/exit-menu"
 import { ListPicker } from "@/components/list-picker"
+import { MatchBar, useMatchTest, verdictOf, type Verdict } from "@/components/match-tester"
 import type { Read } from "@/components/page"
+import { whyFailed } from "@/components/rule-list"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
 import { Quiet, TONE_TEXT } from "@/components/status"
-import { ruleTrouble, sourceOf, type RuleTrouble } from "@/lib/rule-sources"
-import type { Exit, LeafExit, RuleId, RuleListId, RuleListView, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
-import { defaultRoute, exitSegment, listName, ownerOf, routeLine, ruleRoute, sameExit, type ExitSegment, type Route } from "@/lib/slots"
+import { useNow } from "@/lib/clock"
+import { compact, day } from "@/lib/format"
+import { refreshTroubled, ruleTrouble, sourceOf, tagsOf } from "@/lib/rule-sources"
+import { tagSummary } from "@/lib/rule-tags"
+import type { Exit, LeafExit, RuleId, RuleListId, RuleListView, RuleSourceView, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
+import { defaultRoute, exitSegment, exitWords, listName, ownerOf, routeLine, ruleRoute, sameExit, type ExitSegment, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 export type Servers = Map<ServerView["id"], ServerView>
@@ -36,35 +40,69 @@ export const complete = (rule: DraftRule): rule is DraftRule & { list: RuleListI
  * Remove and the phone's ⋯ the screen shows. */
 export type Focus = { readonly key: string; readonly part: "drag" | "actions" | "remove" | "list" | "exit" } | "add"
 
-/** The control a rule was moved by: its grip, or its phone ⋯ menu. */
+/** The control a rule was moved by: its number, or its phone ⋯ menu. */
 export type MovedBy = "drag" | "actions"
 
 /** What the card's add row says and does. */
 export type AddRow = { words: string; disabled: boolean; onPress: () => void }
 
-/* A rule is one flush row of cells, no box of their own, on a wider screen one line of the card's columns: the grip strip against
- * the card's left edge, the rule's number, its list with its trouble and Edit, the arrow, its Exit with what its route does now,
- * then Remove. Three hairlines part what differs: the grip's, the status column's and Remove's. The status column stands only
- * while some row has a status. On a phone the grip strip runs down the row beside three tiers: the number and ⋯, the list, and
- * ↳ the Exit with its status. Everything else keeps the columns, its own Exit ending where the rules' do. */
-const COLUMNS = "sm:grid-cols-[2rem_1.75rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_2.25rem]"
-const COLUMNS_STATUS = "sm:grid-cols-[2rem_1.75rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_9rem_2.25rem]"
-/** The grip strip's width on a phone, which Everything else keeps as its own left edge so its words line up with the rules'. */
-const STRIP = "w-7 shrink-0 sm:w-auto"
+/** How a row was chosen for the inspector: a press on its free ground, or the keys coming into it. */
+export type Chosen = "press" | "focus"
+
+/* A rule is one flush row of cells: its number, which drags it, its list with what it holds under it, the arrow, its Exit with what
+ * its route does now, then Remove. On a phone two tiers: the number, the list and ⋯; then ↳ the Exit with its status. Everything
+ * else keeps the columns, its own Exit ending where the rules' do. */
+const COLUMNS = "sm:grid-cols-[2.25rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_2.25rem]"
+const COLUMNS_STATUS = "sm:grid-cols-[2.25rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_9rem_2.25rem]"
 /** A tier of a phone's row under its first, parted from the one above; wider, one line of the card's columns. */
 const TIER = "flex min-h-10 min-w-0 items-stretch border-t border-border/60 sm:min-h-9 sm:border-t-0"
 /** A picker flush in its cell: no box, its ring inside. */
 const FLUSH = "h-auto min-h-10 min-w-0 flex-1 rounded-none px-2.5 focus-visible:ring-inset sm:min-h-9"
-const ARROW = <span aria-hidden className="hidden items-center justify-center sm:flex"><ArrowRightIcon className="text-muted-foreground/60 size-3.5" /></span>
+const ARROW = <span aria-hidden className="hidden items-start justify-center pt-3 sm:flex"><ArrowRightIcon className="text-muted-foreground/60 size-3.5" /></span>
 const CORNER = <CornerDownRightIcon aria-hidden className="text-muted-foreground ml-2.5 size-3.5 shrink-0 self-center sm:hidden" />
 /** What a route does now, at its Exit's end, read-only: wider, the status column with its hairline; on a phone as wide as what it
  * says, so a ping is never cut. */
 const STATUS = "min-h-10 min-w-20 rounded-none border-0 border-l border-border/60 bg-transparent px-2.5 sm:min-h-9 sm:w-full sm:min-w-0 sm:border-border"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
+/** The row the inspector shows, its left edge drawn in the primary ink. */
+const SELECTED = "bg-muted/35 shadow-[inset_3px_0_0_0_var(--color-primary)] dark:bg-muted/25"
+/** The row the docked inspector shows by default, where nothing asked for one: drawn only where the inspector stands beside it. */
+const SELECTED_DOCKED = "@min-[68rem]/main:bg-muted/35 @min-[68rem]/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @min-[68rem]/main:dark:bg-muted/25"
 
-/** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes. */
-export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onEditList, onInsertAll }: {
+/** What a rule's list holds, or its trouble, under its picker. */
+function ListLine({ list, source, match }: { list: RuleListView; source: RuleSourceView | null; match: ReactNode }) {
+  const now = useNow()
+  const trouble = ruleTrouble(list, source)
+  const failing = trouble === null && source !== null && refreshTroubled(source)
+  const words = (() => {
+    if (trouble?.kind === "removed") return { tone: trouble.tone, words: `Removed upstream${list.state?.updatedAt ? ` · cached ${day(list.state.updatedAt, now)}` : ""}` }
+    if (trouble?.kind === "missing") return { tone: trouble.tone, words: trouble.tags.length === 1 ? `Missing tag: ${trouble.tags[0]}` : trouble.words }
+    if (trouble) return { tone: trouble.tone, words: trouble.words }
+    if (failing && source) return { tone: "warn" as const, words: `Refresh failing: ${whyFailed(source)}` }
+    return null
+  })()
+  const tags = tagsOf(list)
+  const hint = list.domainCount > 0 && list.ipCount > 0 ? "TCP · IPv4 UDP & TCP" : list.domainCount > 0 ? "TCP only" : list.ipCount > 0 ? "IPv4 UDP & TCP" : null
+  return (
+    <span data-slot="rule-line" className="flex min-w-0 items-center gap-1.5 px-2.5 pb-2 text-[11px] leading-tight sm:pb-2">
+      {match}
+      {words ? <span data-slot="rule-trouble" data-tone={words.tone} className={cn("min-w-0 truncate", TONE_TEXT[words.tone])} title={words.words}>{words.words}</span>
+        : <Quiet className="min-w-0 truncate">{[`${compact(list.domainCount + list.ipCount)} entries`, tags.length > 0 && tagSummary(tags, 24), hint].filter(Boolean).join(" · ")}</Quiet>}
+    </span>
+  )
+}
+
+/** A row's mark from the match tester: the rule the destination takes, or one a higher rule shadows. */
+function MatchMark({ verdict, i }: { verdict: Verdict | null; i: number }) {
+  if (verdict === null) return null
+  if (verdict.winner === i) return <span className="bg-primary text-primary-foreground inline-flex h-4 shrink-0 items-center rounded px-1.5 text-[10px] font-medium">Matched</span>
+  if (verdict.shadowed.includes(i)) return <span className="text-muted-foreground inline-flex h-4 shrink-0 items-center rounded border px-1.5 text-[10px]">Shadowed by rule {(verdict.winner ?? 0) + 1}</span>
+  return null
+}
+
+/** Unbroken 1 → 2 → 3 → Everything else pipeline card shared by edit and create modes, the match tester over it. */
+export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, activeSlot, splitRoute, view, servers, list, locked, dirty, flagIncomplete, used, add, selected, defaulted, onChangeRule, onMoveRule, onRemoveRule, onChangeDefault, onNewList, onSelectRule }: {
   rules: readonly DraftRule[]
   /** Null on a new split route whose profile proxies the rest, until its Exit is picked. */
   defaultExit: LeafExit | null
@@ -82,16 +120,20 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   used: ReadonlySet<RuleListId>
   /** The row between the rules and Everything else: Add rule, or the limit it is at. */
   add: AddRow
+  /** The rule the inspector shows, by key. */
+  selected: string | null
+  /** The inspector shows it by default, nothing having asked: only where the inspector is docked does the row say so. */
+  defaulted: boolean
   onChangeRule: (key: string, patch: Partial<DraftRule>) => void
-  /** A rule from its place to another, dragged by its grip or by its phone menu's Move up and Move down. */
+  /** A rule from its place to another, dragged by its number or by its phone menu's Move up and Move down. */
   onMoveRule: (from: number, to: number, by: MovedBy) => void
   onRemoveRule: (i: number) => void
   onChangeDefault: (exit: LeafExit) => void
   onNewList: (ruleKey: string, text: string) => void
-  onEditList: (id: RuleListId) => void
-  onInsertAll: (ruleKey: string, lists: readonly RuleListView[]) => void
+  onSelectRule: (ruleKey: string, how: Chosen) => void
 }) {
   const factsOf = useRouteFacts(view, servers, list)
+  const tester = useMatchTest()
   /* An owner is empty by its members, whatever its troubles say: a full pool whose servers all failed is Offline, not empty. */
   const emptyOwner = (exit: Exit) => ownerOf(exit, view)?.view.resolved.length === 0
   /* A route is live while a slot UniFi has carries it as the page shows it: stored, or changed elsewhere on the page. */
@@ -105,8 +147,8 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   const defRoute = activeSlot ? defaultRoute(activeSlot, view.splitRoutes) : null
   const defBlocked = (defUnchanged && defRoute?.status === "failed") || (defaultExit !== null && emptyOwner(defaultExit))
   const moves = rules.length > 1
-  /* A rule's grip drags it, the rules it passes making way as it goes, and keys it: Space or Enter picks it up, ↑ ↓ carry it, Space
-   * or Enter drops it, Escape puts it back. */
+  /* A rule's number drags it, the rules it passes making way as it goes, and keys it: Space or Enter picks it up, ↑ ↓ carry it,
+   * Space or Enter drops it, Escape puts it back. */
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
@@ -135,8 +177,13 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     const incomplete = rule.list === null || rule.exit === null
     const blocked = !incomplete && ((unchanged && live?.status === "failed") || (rule.exit !== null && emptyOwner(rule.exit)))
     const route = incomplete ? null : liveOf(activeSlot && live ? ruleRoute(activeSlot, live) : null, unchanged)
-    return { rule, n, live, incomplete, blocked, route, segment: segmentOf(rule.exit, route) }
+    const segment = segmentOf(rule.exit, route)
+    return { rule, n, live, incomplete, blocked: blocked || segment.kind === "offline", route, segment }
   })
+  const words = (exit: Exit | null) => (exit === null ? null : exitWords(exit, view.groups, view.sources, servers))
+  const verdict = tester.test.kind === "read"
+    ? verdictOf(tester.test.found, tester.protocol, rows.map(({ rule, blocked }) => ({ list: rule.list, listName: rule.list === null ? "" : listName(rule.list, view.ruleLists), exit: words(rule.exit), offline: blocked })), words(defaultExit))
+    : null
   const hasStatus = defSegment.kind !== "none" || rows.some((r) => r.segment.kind !== "none")
   const columns = cn("sm:grid", hasStatus ? COLUMNS_STATUS : COLUMNS)
   const defaultMenu = {
@@ -144,22 +191,19 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
     label: `Default exit${splitRoute ? ` of ${splitRoute.name}` : ""}`, align: "end", variant: "ghost", className: FLUSH,
   } as const
   /* An Exit and what its route does now, one group whether a status stands or not, so a change to Block or Direct keeps the Exit's
-   * control, and its focus, where it was. Wider, the group spans the Exit's and the status column's tracks. A row with no status of
-   * its own keeps the status column's hairline, so the column reads straight down the card. */
+   * control, and its focus, where it was. Wider, the group spans the Exit's and the status column's tracks. */
   const exitCell = (field: string | undefined, menu: ReactNode, segment: ExitSegment) => (
-    <div data-field={field} role="group" className={cn(TIER, hasStatus ? "sm:col-span-2 sm:grid sm:grid-cols-subgrid" : "sm:col-span-1")}>
+    <div data-field={field} role="group" className={cn(TIER, "sm:self-start", hasStatus ? "sm:col-span-2 sm:grid sm:grid-cols-subgrid" : "sm:col-span-1")}>
       {CORNER}
       {menu}
       {segment.kind !== "none" ? <RouteSegment segment={segment} view={view} servers={servers} className={STATUS} />
         : hasStatus && <span aria-hidden className="hidden sm:block sm:border-l sm:border-border" />}
     </div>
   )
-  const listOf = (rule: (typeof rules)[number]) => (rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list))
-  const troubleOf = (list: RuleListView | undefined) => (list ? ruleTrouble(list, sourceOf(list, view.ruleSources)) : null)
-  /* Where any rule's list has a trouble mark, the others keep its width on a wide page, so every picker's chevron is in one column. */
-  const anyTrouble = rules.some((rule) => troubleOf(listOf(rule)) !== null)
+  const listOf = (rule: DraftRule) => (rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list))
   return (
     <div className="overflow-hidden rounded-lg border">
+      <MatchBar tester={tester} verdict={verdict} />
       {rules.length > 0 && (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dropped} accessibility={{ announcements }}>
           <SortableContext items={rules.map((r) => r.localKey)} strategy={verticalListSortingStrategy}>
@@ -173,28 +217,26 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                 } as const
                 const onExit = (exit: LeafExit) => onChangeRule(rule.localKey, { exit })
                 const ruleList = listOf(rule)
-                const trouble = troubleOf(ruleList)
+                const match = verdict?.winner === i ? "winner" : verdict?.shadowed.includes(i) ? "shadowed" : undefined
                 return (
-                  <SortableRuleRow key={rule.localKey} rule={rule} n={n} named={named} still={locked || !moves} className={cn(columns, blocked && FAILED_TINT)}>
-                    <div className="flex h-8 min-w-0 items-stretch sm:contents">
-                      <span className={cn("flex min-w-0 flex-1 items-center px-2.5 text-[11px] leading-none font-medium tabular-nums select-none sm:justify-center sm:px-0", flagIncomplete && incomplete ? "text-warning" : "text-muted-foreground")}>
-                        <span><span className="sm:hidden">Rule </span>{n}</span>
-                      </span>
-                      <RuleActions named={named} locked={locked} first={i === 0} last={i === rules.length - 1}
-                        onMove={(by) => onMoveRule(i, i + by, "actions")} onRemove={() => onRemoveRule(i)} />
-                    </div>
-                    <div data-field="list" className={TIER}>
-                      <ListPicker variant="ghost" value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked}
-                        className={cn(FLUSH, "aria-disabled:cursor-default aria-disabled:hover:bg-transparent")}
-                        onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} onInsertAll={(made) => onInsertAll(rule.localKey, made)} />
-                      {ruleList !== undefined && trouble !== null && <RuleTroubleMark list={ruleList} trouble={trouble} />}
-                      {ruleList !== undefined && trouble === null && anyTrouble && <span aria-hidden className="hidden w-7 shrink-0 sm:block" />}
-                      {ruleList !== undefined && <EditSegment list={ruleList} pending={!dirty && live?.listPending === true} disabled={locked} onEdit={onEditList} />}
-                    </div>
+                  <SortableRuleRow key={rule.localKey} rule={rule} n={n} named={named} still={locked || !moves} warn={flagIncomplete && incomplete} match={match} selected={selected === rule.localKey ? (defaulted ? "docked" : "asked") : null}
+                    className={cn(columns, blocked && FAILED_TINT)} onChoose={(how) => onSelectRule(rule.localKey, how)}
+                    actions={<RuleActions named={named} locked={locked} first={i === 0} last={i === rules.length - 1}
+                      onInspect={() => onSelectRule(rule.localKey, "press")} onMove={(by) => onMoveRule(i, i + by, "actions")} onRemove={() => onRemoveRule(i)} />}
+                    head={(
+                      <div data-field="list" className="flex min-w-0 flex-1 flex-col sm:self-start">
+                        <ListPicker variant="ghost" value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked}
+                          className={cn(FLUSH, "min-h-9 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:min-h-9")}
+                          onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} />
+                        {ruleList ? <ListLine list={ruleList} source={sourceOf(ruleList, view.ruleSources)} match={<MatchMark verdict={verdict} i={i} />} />
+                          : <span className="text-muted-foreground px-2.5 pb-2 text-[11px] leading-tight">{rule.list === null ? "Pick or add a list" : "List removed"}</span>}
+                        {!dirty && live?.listPending === true && <Quiet className="px-2.5 pb-2 text-[11px] leading-tight">Update pending</Quiet>}
+                      </div>
+                    )}>
                     {ARROW}
                     {exitCell("exit", rule.serverOnly ? <ExitMenu {...exitMenu} serverOnly onChange={onExit} /> : <ExitMenu {...exitMenu} onChange={onExit} />, segment)}
                     <Button type="button" data-part="remove" variant="ghost" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={() => onRemoveRule(i)}
-                      className="text-muted-foreground hover:text-destructive hidden h-auto min-h-9 w-full rounded-none border-0 border-l border-border focus-visible:ring-inset sm:inline-flex">
+                      className="text-muted-foreground hover:text-destructive hidden h-auto min-h-9 w-full self-stretch rounded-none border-0 border-l border-border focus-visible:ring-inset sm:inline-flex">
                       <Trash2Icon className="size-3.5" />
                     </Button>
                   </SortableRuleRow>
@@ -204,13 +246,12 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
           </SortableContext>
         </DndContext>
       )}
-      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none sm:justify-start sm:pl-[2.375rem]">
+      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none sm:justify-start sm:pl-[2.75rem]">
         <PlusIcon aria-hidden />{add.words}
       </Button>
       <section aria-label="Default" className={cn("bg-muted/50 dark:bg-muted/40 flex items-stretch border-t", columns, defBlocked && FAILED_TINT)}>
-        <span aria-hidden className={STRIP} />
+        <span aria-hidden className="hidden items-center justify-center sm:flex"><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
         <div className="flex min-w-0 flex-1 flex-col sm:contents">
-          <span aria-hidden className="hidden items-center justify-center sm:flex"><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
           <span className={cn("flex h-8 items-center px-2.5 text-xs sm:h-auto sm:min-h-9", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
           {ARROW}
           {exitCell(undefined, defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />, defSegment)}
@@ -221,92 +262,63 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   )
 }
 
-/** A rule's row, which its grip drags. It moves only up and down, at its own height, and the rules it passes make way for it as it
- * goes. `still`: the grip stands but drags nothing, while the rule is the only one or the page is saving. On a phone the grip strip
- * runs down beside the row's tiers; wider, the tiers' cells are the row's own columns. */
-function SortableRuleRow({ rule, n, named, still, className, children }: {
-  rule: DraftRule; n: number; named: string; still: boolean; className?: string; children: ReactNode
+/** A rule's row, which its number drags. It moves only up and down, at its own height, and the rules it passes make way for it as it
+ * goes. `still`: the number stands but drags nothing, while the rule is the only one or the page is saving. A press on the row's
+ * free ground, or the keys coming into it, choose it for the inspector. */
+function SortableRuleRow({ rule, n, named, still, warn, match, selected, className, actions, head, onChoose, children }: {
+  rule: DraftRule; n: number; named: string; still: boolean; warn: boolean; match: "winner" | "shadowed" | undefined; selected: "asked" | "docked" | null; className?: string
+  actions: ReactNode; head: ReactNode; onChoose: (how: Chosen) => void; children: ReactNode
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.localKey, disabled: still })
   return (
-    <li ref={setNodeRef} data-rule={rule.localKey} aria-label={`Rule ${n}`} style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn("relative flex items-stretch p-0", className, isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}>
-      <Button ref={setActivatorNodeRef} type="button" variant="ghost" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title="Drag to reorder" disabled={still}
-        className={cn(STRIP, "h-auto self-stretch rounded-none border-0 border-r border-border p-0 text-muted-foreground focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0",
-          still ? "bg-muted/15 opacity-50 cursor-default hover:bg-muted/15" : "bg-muted/25 hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
-        <GripVerticalIcon aria-hidden className="size-3.5" />
-      </Button>
-      <div className="flex min-w-0 flex-1 flex-col sm:contents">{children}</div>
+    <li ref={setNodeRef} data-rule={rule.localKey} data-match={match} data-selected={selected ?? undefined} aria-label={`Rule ${n}`} aria-current={selected === "asked" || undefined}
+      style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
+      className={cn("relative flex flex-col p-0 transition-colors sm:items-stretch", className, selected === "asked" && SELECTED, selected === "docked" && SELECTED_DOCKED, match === "winner" && "bg-primary/[0.04]", isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}
+      /* A menu's portal is the row's in React's tree, not in the page's, so only what stands in the row chooses it. */
+      onClick={(e) => { if (e.target instanceof Element && e.currentTarget.contains(e.target) && !e.target.closest("button, a, input, [role=combobox], [role=menuitem]")) onChoose("press") }}
+      onFocus={(e) => { if (e.currentTarget.contains(e.target)) onChoose("focus") }}>
+      <div className="flex min-w-0 items-stretch sm:contents">
+        <Button ref={setActivatorNodeRef} type="button" variant="ghost" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"} disabled={still}
+          className={cn("h-auto min-h-10 w-9 shrink-0 self-stretch rounded-none p-0 text-[11px] font-medium tabular-nums focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0 sm:min-h-9 sm:w-full sm:self-start sm:pt-0",
+            warn ? "text-warning" : "text-muted-foreground", still ? "cursor-default opacity-80 hover:bg-transparent disabled:opacity-80" : "hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
+          {n}
+        </Button>
+        {head}
+        <span className="flex shrink-0 sm:hidden">{actions}</span>
+      </div>
+      {children}
     </li>
   )
 }
 
 /** A phone's one press for a rule's own actions, so moving one never needs a drag. What an item does waits for the menu to close, so
  * the focus it then moves to is not taken back by the menu on its way out. */
-function RuleActions({ named, locked, first, last, onMove, onRemove }: {
-  named: string; locked: boolean; first: boolean; last: boolean; onMove: (by: -1 | 1) => void; onRemove: () => void
+function RuleActions({ named, locked, first, last, onInspect, onMove, onRemove }: {
+  named: string; locked: boolean; first: boolean; last: boolean; onInspect: () => void; onMove: (by: -1 | 1) => void; onRemove: () => void
 }) {
-  const chosen = useRef<"up" | "down" | "remove" | null>(null)
+  const chosen = useRef<"inspect" | "up" | "down" | "remove" | null>(null)
   const afterClose = (e: Event) => {
     const was = chosen.current
     chosen.current = null
     if (was === null) return
     e.preventDefault()
-    if (was === "remove") onRemove()
+    if (was === "inspect") onInspect()
+    else if (was === "remove") onRemove()
     else onMove(was === "up" ? -1 : 1)
   }
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground h-8 w-9 shrink-0 rounded-none focus-visible:ring-inset sm:hidden" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
+        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground h-auto min-h-10 w-9 shrink-0 rounded-none focus-visible:ring-inset" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
+        <DropdownMenuItem onSelect={() => { chosen.current = "inspect" }}><PanelRightIcon />Inspect list</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />Move up</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />Move down</DropdownMenuItem>
         <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />Remove</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/** What a rule's list's trouble is, and what fixes it, as its card says it. */
-function troubleWords(list: RuleListView, trouble: RuleTrouble): { headline: string; fix: string } {
-  switch (trouble.kind) {
-    case "unavailable": return { headline: trouble.words, fix: "Initial refresh failed. Review the list." }
-    case "removed": return { headline: "Removed upstream", fix: "Its profile dropped this list. Pick another list, or remove the rule." }
-    case "empty": return { headline: "No entries", fix: "The list matches nothing. Edit it." }
-    case "missing": {
-      const missing = list.state?.missingTags ?? []
-      return { headline: trouble.words, fix: missing.length > 1 ? `${missing.join(", ")}. Edit the list's tags.` : "Edit the list's tags." }
-    }
-  }
-}
-
-/** A rule's list's trouble, its mark beside its picker, so every row keeps one line: its card says what the trouble is and what fixes
- * it, on hover, a tap or the focus. */
-function RuleTroubleMark({ list, trouble }: { list: RuleListView; trouble: RuleTrouble }) {
-  const { headline, fix } = troubleWords(list, trouble)
-  const Icon = trouble.tone === "bad" ? AlertCircleIcon : AlertTriangleIcon
-  const lines = [{ words: headline, drawn: <span className={TONE_TEXT[trouble.tone]}>{headline}</span> }, { words: fix, drawn: <Quiet>{fix}</Quiet> }]
-  return (
-    <Fact asChild lines={lines} label={`${list.name}: ${headline}. ${fix}`}>
-      <button type="button" data-slot="rule-trouble" data-tone={trouble.tone}
-        className={cn("inline-flex w-7 shrink-0 items-center justify-center rounded-none outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset", TONE_TEXT[trouble.tone])}>
-        <Icon aria-hidden className="size-3.5" />
-      </button>
-    </Fact>
-  )
-}
-
-/** The rule list's end of its picker: Edit, opened over the split route, which says when its update is still to reach the core. */
-function EditSegment({ list, pending, disabled, onEdit }: { list: RuleListView; pending: boolean; disabled: boolean; onEdit: (id: RuleListId) => void }) {
-  const Icon = pending ? ClockIcon : PencilIcon
-  return (
-    <Button type="button" variant="ghost" data-part="edit-list" aria-label={`Edit ${list.name}`} title={pending ? "Update pending · Edit list" : `Edit ${list.name}`} disabled={disabled}
-      className="text-muted-foreground hover:text-foreground h-auto min-h-10 w-9 shrink-0 rounded-none focus-visible:ring-inset sm:min-h-9 sm:w-8" onClick={() => onEdit(list.id)}>
-      <Icon aria-hidden className="size-3.5" />
-    </Button>
   )
 }

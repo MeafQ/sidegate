@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 )
 
 // published is what the controller last made readable to handlers outside it. Its values
@@ -89,4 +92,44 @@ func (w *web) previewGroup(_ *http.Request, body []byte) (any, *Answer) {
 		out.Matched = append(out.Matched, l.ID)
 	}
 	return out, nil
+}
+
+// RuleListMatch is every stored list whose entries match a destination, by id, for the page to read
+// against a split route's rules in their order.
+type RuleListMatch struct {
+	Kind       rulelist.DestinationKind `json:"kind"`
+	Normalized string                   `json:"normalized"`
+	Lists      []domain.RuleListID      `json:"lists"`
+}
+
+// matchRuleLists reads which lists match a domain or an IPv4 address, from what was last published. It
+// stores nothing and reads no URL.
+func (w *web) matchRuleLists(_ *http.Request, body []byte) (any, *Answer) {
+	var dto struct {
+		Query string `json:"query"`
+	}
+	if refused := decode(body, &dto); refused != nil {
+		return nil, refused
+	}
+	dest, fault := rulelist.ParseDestination(dto.Query)
+	switch fault {
+	case rulelist.IPv6:
+		return nil, invalid(RefusedIPv6Destination, "IPv6 is not supported.")
+	case rulelist.Private:
+		return nil, invalid(RefusedPrivateDestination, "Private IP addresses aren't matched by rule lists.")
+	case 0:
+	default:
+		return nil, invalid(RefusedBadDestination, "Enter a domain or IPv4 address.")
+	}
+	return matchOf(dest, w.app.published.Load().lists), nil
+}
+
+func matchOf(dest rulelist.Destination, lists map[domain.RuleListID]ruleListState) RuleListMatch {
+	out := RuleListMatch{Kind: dest.Kind, Normalized: dest.Name, Lists: []domain.RuleListID{}}
+	for _, id := range slices.Sorted(maps.Keys(lists)) {
+		if s := lists[id].Snapshot; dest.MatchedBy(s.Domains, s.IPs) {
+			out.Lists = append(out.Lists, id)
+		}
+	}
+	return out
 }

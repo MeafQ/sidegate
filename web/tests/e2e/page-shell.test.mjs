@@ -1166,9 +1166,9 @@ describe("Delete's dialog and the focus", () => {
   test("17. Enter on Remove rule hands the keys on to Close once the rule is removed, never leaving them on the dialog's frame", async () => {
     daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
     daemon.set({ splitRoutes: new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, [])]]) })
-    const { page, close } = await open("rule-lists", { width: 1280 })
+    const { page, close } = await open("rule-lists", { width: 1440 })
     try {
-      await page.getByRole("button", { name: "Delete US streaming" }).click()
+      await page.getByRole("complementary", { name: "List inspector" }).getByRole("button", { name: "Delete…" }).click()
       const dialog = page.getByRole("alertdialog", { name: "Delete US streaming?" })
       const remove = dialog.getByRole("button", { name: "Remove rule of Home" })
       await remove.focus()
@@ -1234,20 +1234,14 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     return { width: r.width, height: r.height, fits: el.scrollWidth <= el.clientWidth }
   })
 
-  test("17. Edit rule list's Cancel is as wide as its word, never squared to the ×", async () => {
+  test("17. Add source's Cancel is as wide as its word, never squared to the ×", async () => {
     for (const width of [1280, 360]) {
-      daemon.reset()
-      daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
-      const { page, close } = await open("rule-lists", { width, touch: width < 640 })
+      const { page, close } = await open("", { width, touch: width < 640 })
       try {
-        if (width < 640) {
-          /* On a phone Edit is in the row's More. */
-          await page.getByRole("button", { name: "More for US streaming" }).click()
-          await page.getByRole("menuitem", { name: "Edit" }).click()
-        } else {
-          await page.getByRole("button", { name: "Edit US streaming" }).click()
-        }
-        const dialog = page.getByRole("dialog", { name: "Edit rule list" })
+        if (width < 640) await page.getByRole("button", { name: "Menu", exact: true }).click()
+        await nav(page).getByRole("button", { name: "Add", exact: true }).click()
+        await page.getByRole("menuitem", { name: "Source", exact: true }).click()
+        const dialog = page.getByRole("dialog", { name: "Add source" })
         const cancel = dialog.getByRole("button", { name: "Cancel", exact: true })
         await cancel.waitFor()
         const [words, x] = [await settle(cancel), await settle(dialog.getByRole("button", { name: "Close", exact: true }))]

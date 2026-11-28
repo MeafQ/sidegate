@@ -50,27 +50,30 @@ const (
 	RefusedSourcesGone Reason = "sourcesGone"
 
 	// A split route and the rule lists it matches.
-	RefusedBuiltInEmpty      Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
-	RefusedSplitRouteGone    Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
-	RefusedRuleListGone      Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
-	RefusedRuleListEmpty     Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
-	RefusedDuplicateList     Reason = "duplicateRuleList" // Two rules of one split route on one list.
-	RefusedTooManyRules      Reason = "tooManyRules"
-	RefusedTooManyEntries    Reason = "tooManyEntries"
-	RefusedNoEntries         Reason = "noUsableEntries"
-	RefusedUnsupportedFormat Reason = "unsupportedFormat"     // Binary rule-set (.mrs/.srs) or unreadable archive.
-	RefusedFetchFailed       Reason = "fetchFailed"           // Synchronous remote rule-list fetch failed; Detail says why.
-	RefusedBadSelection      Reason = "badSelection"          // A selection of an unknown kind, or of no, too many, or malformed tags.
-	RefusedFormatChanged     Reason = "formatChanged"         // The URL holds another shape than the write was made for.
-	RefusedNotBundle         Reason = "notBundle"             // Tags were picked of a source that holds no bundle.
-	RefusedMissingTag        Reason = "missingTag"            // A picked tag isn't in the bundle; Detail names each.
-	RefusedBudgetExceeded    Reason = "budgetExceeded"        // The lists together would pass the room the routing has.
-	RefusedDeeplink          Reason = "deeplinkNotSupported"  // A happ:// or incy:// link, whose lists are pinned, where a profile's URL belongs.
-	RefusedRuleSourceGone    Reason = "ruleSourceGone"        // A write names a rule source that isn't there.
-	RefusedDuplicateURL      Reason = "duplicateUrl"          // Another rule source reads that URL; existingSourceId names it.
-	RefusedProfileManaged    Reason = "profileManaged"        // A routing profile's list, which the profile adds and takes away.
-	RefusedBucketRemoved     Reason = "bucketRemoved"         // A new rule on a list whose bucket its profile no longer holds.
-	RefusedSourceRevision    Reason = "sourceRevisionMissing" // Deleting a source's last list deletes the source: send ?sourceRevision.
+	RefusedBuiltInEmpty       Reason = "builtInEmpty"      // An Exit on All servers while no source has one.
+	RefusedSplitRouteGone     Reason = "splitRouteGone"    // A slot or write names a split route that isn't there.
+	RefusedRuleListGone       Reason = "ruleListGone"      // A rule, or a write, names a list that isn't there.
+	RefusedRuleListEmpty      Reason = "ruleListEmpty"     // A rule on a list nothing was accepted of yet.
+	RefusedDuplicateList      Reason = "duplicateRuleList" // Two rules of one split route on one list.
+	RefusedTooManyRules       Reason = "tooManyRules"
+	RefusedTooManyEntries     Reason = "tooManyEntries"
+	RefusedNoEntries          Reason = "noUsableEntries"
+	RefusedUnsupportedFormat  Reason = "unsupportedFormat"     // Binary rule-set (.mrs/.srs) or unreadable archive.
+	RefusedFetchFailed        Reason = "fetchFailed"           // Synchronous remote rule-list fetch failed; Detail says why.
+	RefusedBadSelection       Reason = "badSelection"          // A selection of an unknown kind, or of no, too many, or malformed tags.
+	RefusedFormatChanged      Reason = "formatChanged"         // The URL holds another shape than the write was made for.
+	RefusedNotBundle          Reason = "notBundle"             // Tags were picked of a source that holds no bundle.
+	RefusedMissingTag         Reason = "missingTag"            // A picked tag isn't in the bundle; Detail names each.
+	RefusedBudgetExceeded     Reason = "budgetExceeded"        // The lists together would pass the room the routing has.
+	RefusedDeeplink           Reason = "deeplinkNotSupported"  // A happ:// or incy:// link, whose lists are pinned, where a profile's URL belongs.
+	RefusedRuleSourceGone     Reason = "ruleSourceGone"        // A write names a rule source that isn't there.
+	RefusedDuplicateURL       Reason = "duplicateUrl"          // Another rule source reads that URL; existingSourceId names it.
+	RefusedProfileManaged     Reason = "profileManaged"        // A routing profile's list, which the profile adds and takes away.
+	RefusedBucketRemoved      Reason = "bucketRemoved"         // A new rule on a list whose bucket its profile no longer holds.
+	RefusedSourceRevision     Reason = "sourceRevisionMissing" // Deleting a source's last list deletes the source: send ?sourceRevision.
+	RefusedBadDestination     Reason = "badDestination"        // A match test of something that is no domain or IPv4 address.
+	RefusedIPv6Destination    Reason = "ipv6Destination"       // A match test of an IPv6 address, which no list holds.
+	RefusedPrivateDestination Reason = "privateDestination"    // A match test of a private IPv4 address, which no list holds.
 	// A pasted line that is no entry. Its detail says which line and why.
 	RefusedBadEntry Reason = "badRuleEntry"
 
