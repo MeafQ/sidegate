@@ -485,7 +485,8 @@ describe("the Exit menu", () => {
       await page.getByRole("combobox", { name: "Exit of EU" }).click()
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-ams"]').waitFor()
-      assert.deepEqual(await highlightOf(menu), { drawn: ["direct"], named: "direct" }, "the menu opens on Direct and names it")
+      await until(async () => (await highlightOf(menu)).drawn[0] === "server:l-ams", "the menu opens on the exit picked now")
+      assert.deepEqual(await highlightOf(menu), { drawn: ["server:l-ams"], named: "server:l-ams" }, "the menu opens on Amsterdam, the exit picked now, and names it")
       await page.keyboard.type("Block")
       await until(async () => (await highlightOf(menu)).drawn[0] === "block", "the search highlights Block")
       assert.deepEqual(await highlightOf(menu), { drawn: ["block"], named: "block" }, "the search names Block")
@@ -571,6 +572,10 @@ describe("the Exit menu", () => {
         await page.getByRole("combobox", { name: "Exit of EU" }).click()
         const menu = page.getByRole("dialog")
         await menu.locator('[data-value="server:l-ams"]').waitFor()
+        /* It opens on the exit picked now, which Enter would write again as nothing: Home takes the highlight to Direct first. */
+        await until(async () => (await highlightOf(menu)).drawn[0] === "server:l-ams", "the menu opens on the exit picked now")
+        await page.keyboard.press("Home")
+        await until(async () => (await highlightOf(menu)).drawn[0] === "direct", "Home highlights Direct")
         await pressOn(page, menu)
         await page.waitForTimeout(300)
         assert.equal(slotWrites().length, 0, "the press writes nothing")
@@ -913,8 +918,16 @@ describe("the Exit menu", () => {
       const menu = opened(page)
       await menu.waitFor()
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "popover-content", "focus lands on menu container on coarse pointer")
+      await until(async () => (await highlightOf(menu)).drawn.length === 1, "the menu opens on the exit picked now")
+      const current = (await highlightOf(menu)).drawn[0]
       await page.keyboard.press("ArrowDown")
-      await until(async () => (await highlightOf(menu)).drawn[0] === "block", "ArrowDown hands off from menu container to move highlight")
+      await until(async () => { const now = (await highlightOf(menu)).drawn[0]; return now !== undefined && now !== current }, "ArrowDown hands off from menu container to move highlight")
+      /* The row the arrow reached may have its card open by the keys, which an Escape closes first. */
+      const layers = page.locator("[data-radix-popper-content-wrapper]")
+      if (await layers.count() > 1) {
+        await page.keyboard.press("Escape")
+        await until(async () => (await layers.count()) === 1, "Escape closes the row's card")
+      }
       await page.keyboard.press("Escape")
       await menu.waitFor({ state: "detached" })
       await page.getByRole("combobox", { name: "Exit of EU" }).click()

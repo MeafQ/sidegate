@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode, type SyntheticEvent } from "react"
+import { flushSync } from "react-dom"
 import { Link } from "react-router"
 import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -282,7 +283,8 @@ const CLOSING_TAKES_NOTHING = {
  * pick it. Every pick in the menu closes it, and from its first pick the menu takes no other: closed, by a pick or any other way,
  * it fades as every popover does and takes no key or press until it has gone. The popover's own state says the menu is closing,
  * so the rule needs no word from a pick, and a list a pick leaves open, as a filter's checklist, takes its next pick. Opened, the
- * menu has the keys in its search, opened again as it fades too, where the popover, still mounted, gives the focus nothing. */
+ * menu has the keys in its search, opened again as it fades too, where the popover, still mounted, gives the focus nothing; its
+ * highlight is on the option picked now, scrolled into sight. */
 function MenuFrame({ open, search, setSearch, cards, failed = null, align = "start", header, footer, children }: {
   open: boolean; search: string; setSearch: (search: string) => void; cards: OptionCards; failed?: ListFailure | null
   align?: "start" | "end"
@@ -292,7 +294,7 @@ function MenuFrame({ open, search, setSearch, cards, failed = null, align = "sta
   footer?: ReactNode
   children: ReactNode
 }) {
-  const { setOpened } = cards
+  const { setOpened, setHighlighted } = cards
   const content = useRef<HTMLDivElement>(null)
   /* On a touch screen the keyboard a focused search brings up would cover the menu, so there the menu itself takes the keys and a
    * tap in the search brings the keyboard. */
@@ -300,7 +302,22 @@ function MenuFrame({ open, search, setSearch, cards, failed = null, align = "sta
     if (matchMedia(TOUCH).matches) content.current?.focus({ preventScroll: true })
     else content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
   }
-  useLayoutEffect(() => { if (open) toSearch() }, [open])
+  useLayoutEffect(() => {
+    if (!open) return
+    toSearch()
+    /* It opens on the Exit picked now, highlighted and scrolled to the list's middle, so the reader sees where they are first: a
+     * frame on, once cmdk has highlighted its first row. */
+    const frame = requestAnimationFrame(() => {
+      const row = content.current?.querySelector<HTMLElement>("[cmdk-item][data-current]:not([data-disabled=true])")
+      const value = row?.getAttribute("data-value")
+      const list = row?.closest<HTMLElement>("[cmdk-list]")
+      if (!row || !value || !list) return
+      flushSync(() => setHighlighted(value))
+      const [at, box] = [row.getBoundingClientRect(), list.getBoundingClientRect()]
+      list.scrollTop += at.top - box.top - (box.height - at.height) / 2
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, setHighlighted])
   return (
     /* The popover's own first focus would land on the band's first button, Keep on a timed switch, where a held Enter keeps it:
      * the search takes it instead. */
