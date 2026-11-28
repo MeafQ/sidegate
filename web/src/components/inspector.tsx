@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { createContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -41,6 +41,9 @@ export type RouteContext = {
   readonly insert: (made: readonly InsertedRule[], proxy: ServerExit | null, to: LeafExit | null) => number | null
   readonly undoInsert: () => void
 }
+
+/** Whether the guard bar stands at the inspector's top with its own Discard and Save, so a pane's footer leaves them to it. */
+export const GuardShown = createContext(false)
 
 /** The inspector's own frame: a section's title and what it holds, parted from the one above by a hairline. */
 export const Section = ({ title, aside, children, className }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) => (
@@ -188,9 +191,11 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
           </Button>
         </div>
         {page.kind === "inspector" && <GuardBar page={page} />}
+        <GuardShown.Provider value={page.kind === "inspector" && page.held.current !== null}>
         {list ? <ListPane key={list.id} list={list} view={view} route={route} servers={servers} onSelect={onSelect} />
           : source ? <SourcePane key={source.id} source={source} view={view} servers={servers} onSelect={onSelect} />
           : <NewListPane key={inspect.kind === "new" ? `new:${inspect.into ?? ""}:${seed}` : "new"} into={into} seed={seed} view={view} route={route} servers={servers} onSelect={onSelect} />}
+        </GuardShown.Provider>
       </div>
     </HoldProvider>
   )

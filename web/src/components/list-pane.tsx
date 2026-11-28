@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react"
+import { useContext, useId, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { AlertTriangleIcon, ChevronRightIcon, ListPlusIcon, RefreshCwIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { DeleteDialog } from "@/components/delete-dialog"
-import { InspectLink, presentClients, Section, UsedBy, type RouteContext } from "@/components/inspector"
+import { Fact } from "@/components/card"
+import { GuardShown, InspectLink, presentClients, Section, UsedBy, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
 import { ReadFailed, useRead, type FailedRead } from "@/components/page"
 import { everyOf, nameInUse } from "@/components/rule-list-form"
@@ -107,17 +108,20 @@ function Matches({ counts }: { counts: Pick<RuleListView, "domainCount" | "ipCou
   )
 }
 
-/** Delete, the interruption it costs, Discard and Save, at the pane's foot, and that a slow Save is still saving. */
-function Footer({ notice, dirty, out, can, saving, slow, word, onDelete, onDiscard, onSave }: {
-  notice: string | null; dirty: boolean; out: boolean; can: boolean; saving: boolean; slow: boolean; word: string; onDelete: (() => void) | null; onDiscard: () => void; onSave: () => void
+/** Delete, the interruption it costs, Discard and Save, at the pane's foot, and that a slow Save is still saving. While the guard
+ * bar stands at the inspector's top, its Discard and Save are the pane's, and the foot keeps Delete alone. */
+function Footer({ clients, interrupting, dirty, out, can, saving, slow, word, onDelete, onDiscard, onSave }: {
+  clients: readonly { name: string }[]; interrupting: boolean; dirty: boolean; out: boolean; can: boolean; saving: boolean; slow: boolean; word: string
+  onDelete: (() => void) | null; onDiscard: () => void; onSave: () => void
 }) {
-  const open = dirty || saving
+  const guarded = useContext(GuardShown)
+  const open = (dirty || saving) && !guarded
   const saveButton = useRef<HTMLButtonElement>(null)
   const pressed = useKeysBack(out, saveButton)
   if (!open && !onDelete) return null
   return (
     <div data-slot="inspector-footer" className="flex flex-col gap-2 border-t px-3 py-3">
-      {open && notice && <Quiet className="text-right text-[11px] leading-snug">{notice}</Quiet>}
+      {open && <FooterNotice clients={clients} interrupting={interrupting} />}
       <div className="flex items-center gap-2">
         {onDelete && <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive -ml-2" disabled={out} onClick={onDelete}><Trash2Icon />Delete</Button>}
         {open && (
@@ -129,6 +133,21 @@ function Footer({ notice, dirty, out, can, saving, slow, word, onDelete, onDisca
         )}
       </div>
     </div>
+  )
+}
+
+/** The footer's notice on one line: one client by name, more by their count, whose card names each, so the Save under it never
+ * wraps to a third row. */
+function FooterNotice({ clients, interrupting }: { clients: readonly { name: string }[]; interrupting: boolean }) {
+  const notice = noticeOf(clients, interrupting)
+  if (notice === null) return null
+  if (!interrupting || clients.length < 2) return <Quiet className="text-right text-[11px] leading-snug">{notice}</Quiet>
+  return (
+    <span className="flex justify-end text-[11px] leading-snug">
+      <Fact lines={clients.map((c) => ({ words: c.name }))} label={notice} align="end" className="text-muted-foreground pointer-coarse:after:-inset-y-2 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:relative justify-center">
+        Saving interrupts {clients.length} clients
+      </Fact>
+    </span>
   )
 }
 
@@ -419,7 +438,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
       {form.refusal !== null && form.refusal.field === null && <FieldError className="px-3 pb-2">{refusalWords(form.refusal)}</FieldError>}
       {nameError !== null && <FieldError className="px-3 pb-2">{nameError}</FieldError>}
       {form.unheard && <NoAnswerRetry onRetry={form.retry} />}
-      <Footer notice={notice} dirty={form.dirty} out={out} can={can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
+      <Footer clients={clients} interrupting={interrupting} dirty={form.dirty} out={out} can={can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
         onDelete={profiled ? null : () => setDeleting(true)} onDiscard={discard} onSave={save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleList", ruleList: list }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
     </div>
@@ -454,7 +473,7 @@ function SingleListPane({ list, source, view, servers }: { list: RuleListView; s
       </Section>
       <Section title="Used by"><UsedBy lists={[list]} view={view} servers={servers} focus={list.id} /></Section>
       {form.unheard && <NoAnswerRetry onRetry={form.retry} />}
-      <Footer notice={noticeOf(clients, settings.interrupting)} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
+      <Footer clients={clients} interrupting={settings.interrupting} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
         onDelete={() => setDeleting(true)} onDiscard={form.discard} onSave={settings.save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleList", ruleList: list }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
     </div>
@@ -532,7 +551,7 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
       </Section>
       <Section title="Used by"><UsedBy lists={lists} view={view} servers={servers} focus={null} /></Section>
       {form.unheard && <NoAnswerRetry onRetry={form.retry} />}
-      <Footer notice={noticeOf(clients, settings.interrupting)} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE}
+      <Footer clients={clients} interrupting={settings.interrupting} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE}
         onDelete={() => setDeleting(true)} onDiscard={form.discard} onSave={settings.save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleSource", ruleSource: source }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
     </div>
