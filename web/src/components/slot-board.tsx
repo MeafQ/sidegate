@@ -23,6 +23,7 @@ import { ActionCard, Fact, type Line } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
+import { rate, serverStanding } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
 import type { ClientTrouble, Exit, HoldSeconds, RuleListView, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
@@ -628,7 +629,15 @@ const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.p
 
 /** A slot being made, which the page alone holds until Create: its name and Exit, the name it opened with, and, once Create was
  * pressed, how many creates of the board had landed by then. An edit takes the press back: the create that lands then is another's. */
-type AddingSlot = { readonly offered: string; readonly name: string; readonly exit: Exit; readonly pressedAt: number | null }
+type AddingSlot = { readonly offered: string; readonly name: string; readonly start: Exit; readonly exit: Exit; readonly pressedAt: number | null }
+
+/** The Exit a new slot starts on: the first source with a server that works now, so a first client carries traffic as made, or
+ * Block while none has one. */
+function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit {
+  const all = [...servers.values()]
+  const working = view.sources.find((source) => all.some((s) => s.source === source.id && serverStanding(s) === "usable" && rate(s).rating !== "bad"))
+  return working ? { kind: "source", source: working.id } : { kind: "block" }
+}
 
 /** Add makes a VPN Client on the gateway, so a press of it writes nothing: the box becomes the new slot's card, in its place, and
  * the card's Create makes it. The card goes with its slot's landing, with Cancel and Escape, and with the box, when UniFi's
@@ -657,7 +666,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
     return (
       <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/50 transition-colors outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
-        onClick={() => { if (!creating) setAdding({ offered, name: offered, exit: { kind: "block" }, pressedAt: null }) }}>
+        onClick={() => { if (creating) return; const start = startExit(view, servers); setAdding({ offered, name: offered, start, exit: start, pressedAt: null }) }}>
         {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add client
       </button>
     )
@@ -687,7 +696,7 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>
 }) {
   const errorId = useId()
-  useUnsaved(adding.name !== adding.offered || adding.exit.kind !== "block")
+  useUnsaved(adding.name !== adding.offered || !sameExit(adding.exit, adding.start))
   /* The Exit menu is the card's by React's tree alone, so its keys come here too: its Escape closes the menu. */
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (!(e.target instanceof Node && e.currentTarget.contains(e.target))) return

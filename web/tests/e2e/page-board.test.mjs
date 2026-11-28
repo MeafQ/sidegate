@@ -112,7 +112,7 @@ describe("the board", () => {
       await addCreated(page)
       const put = await until(() => daemon.log().find((r) => r.method === "PUT" && r.path.includes("api/slots/")), "the create")
       assert.equal(put.ifNoneMatch, "*")
-      assert.deepEqual(JSON.parse(put.body), { name: "Client 1", exit: { kind: "block" } }, "a new slot has no Exit yet")
+      assert.deepEqual(JSON.parse(put.body), { name: "Client 1", exit: { kind: "source", source: "aurora" } }, "a new slot starts on the first source with a working server")
       await tile(page, "Client 1").waitFor()
     } finally {
       await close()
@@ -144,7 +144,7 @@ describe("the board", () => {
   const nameField = (page) => newSlot(page).getByRole("textbox", { name: "New client name" })
   const exitField = (page) => newSlot(page).getByRole("combobox", { name: "Exit of new client" })
 
-  test("19. a press of Add writes nothing and turns the box into the new slot's card in its place, the name it would get selected and the keys in it, on Block; Create makes the slot, the card waiting until it lands, and the next Add offers the next name", async () => {
+  test("19. a press of Add writes nothing and turns the box into the new slot's card in its place, the name it would get selected and the keys in it, on the first source with a working server; Create makes the slot, the card waiting until it lands, and the next Add offers the next name", async () => {
     const { page, close } = await open("")
     try {
       await addSlot(page).waitFor()
@@ -156,7 +156,7 @@ describe("the board", () => {
       assert.deepEqual(card, box, "the card has the box's own place")
       assert.equal(await nameField(page).inputValue(), "Client 1", "the name the slot would get")
       assert.equal(await nameField(page).evaluate((el) => el === document.activeElement && getSelection().toString() === el.value), true, "the keys in its name, all of it selected")
-      assert.equal((await exitField(page).innerText()).trim(), "Block")
+      assert.equal((await exitField(page).innerText()).trim(), "Aurora", "the first source with a working server")
       assert.deepEqual(await newSlot(page).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)), ["Cancel", "Create"])
       await page.waitForTimeout(300)
       assert.equal(creates().length, 0, "the press of Add wrote nothing")
@@ -176,7 +176,7 @@ describe("the board", () => {
       await tile(page, "Client 1").waitFor()
       await newSlot(page).waitFor({ state: "detached" })
       assert.equal(creates().length, 1, "one slot made")
-      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Client 1", exit: { kind: "block" } })
+      assert.deepEqual(JSON.parse(creates()[0].body), { name: "Client 1", exit: { kind: "source", source: "aurora" } })
       await addSlot(page).click()
       assert.equal(await nameField(page).inputValue(), "Client 2", "the next press names the next slot")
     } finally {
