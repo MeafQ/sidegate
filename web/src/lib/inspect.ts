@@ -72,10 +72,12 @@ export function useInspect() {
 }
 
 /** What the inspector holds unsaved, for the page to ask about before its selection moves: the list's or source's name, its
- * Discard and Save, what its Save is called, and the VPN Clients a Save interrupts, in words, or null. */
+ * Discard and Save, what its Save is called, the VPN Clients a Save interrupts, in words, or null, and whether its last Save
+ * ended with no answer (`unheard`), with that Save's Retry. */
 export type Held = {
   readonly name: string; readonly discard: () => void; readonly save: (() => void) | null; readonly busy: boolean
   readonly saving: boolean; readonly slow: boolean; readonly word: string; readonly notice: string | null
+  readonly unheard: boolean; readonly retry: () => void
 }
 
 type HoldBox = { readonly report: (held: Held | null) => void }
@@ -92,7 +94,7 @@ export function useHold(held: Held | null) {
 }
 
 const sameHeld = (a: Held | null, b: Held | null) =>
-  a === b || (a !== null && b !== null && a.name === b.name && a.busy === b.busy && a.saving === b.saving && a.slow === b.slow && (a.save !== null) === (b.save !== null) && a.word === b.word && a.notice === b.notice)
+  a === b || (a !== null && b !== null && a.name === b.name && a.busy === b.busy && a.saving === b.saving && a.slow === b.slow && (a.save !== null) === (b.save !== null) && a.word === b.word && a.notice === b.notice && a.unheard === b.unheard)
 
 /** The page's one blocker, as a router takes one: a leave of what the page edits, which its Leave dialog asks about, and a move of
  * the inspector, or a leave, while the inspector holds something unsaved, which the inspector's own bar asks about. `leaves` says

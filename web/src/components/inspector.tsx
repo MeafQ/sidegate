@@ -2,11 +2,10 @@ import { createContext, useEffect, useRef, useState, type ReactNode, type RefObj
 import { Link } from "react-router"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
-import { ListPane, SourcePane } from "@/components/list-pane"
+import { ListPane, NoAnswerRetry, SourcePane } from "@/components/list-pane"
 import { NewListPane } from "@/components/new-list-pane"
 import type { DraftRule } from "@/components/pipeline-card"
-import { Quiet, SlotDot, StillSaving } from "@/components/status"
+import { Quiet, SaveButton, SlotDot, StillSaving } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
 import { HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
 import { focusBack, focusLost, focusQuietly, useKeysBack } from "@/lib/focus"
@@ -46,9 +45,10 @@ export type RouteContext = {
 /** Whether the guard bar stands at the inspector's top with its own Discard and Save, so a pane's footer leaves them to it. */
 export const GuardShown = createContext(false)
 
-/** The inspector's own frame: a section's title and what it holds, parted from the one above by a hairline. */
+/** The inspector's own frame: a section's title and what it holds, parted from the one above by a hairline, which stands 12px under
+ * a pane's trouble. */
 export const Section = ({ title, aside, children, className }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) => (
-  <section className={cn("flex min-w-0 flex-col gap-2 border-t px-3 py-3 first:border-t-0", className)}>
+  <section className={cn("flex min-w-0 flex-col gap-2 border-t px-3 py-3 first:border-t-0 [[data-slot=trouble]+&]:mt-3", className)}>
     {(title || aside) && (
       <div className="flex min-h-6 items-center justify-between gap-2">
         {title && <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>}
@@ -126,19 +126,22 @@ function GuardBar({ page }: { page: PageBlocker }) {
   return (
     <div ref={bar} role="alert" data-slot="inspector-guard" className="bg-card sticky top-0 z-10 px-3 pt-3">
       <div className="border-warning/35 bg-warning/10 flex flex-col gap-1 rounded-md border px-3 py-2 text-xs">
+        {/* The name takes a line of its own before it narrows to a word a line beside the buttons, which then go under it. */}
         <span className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="min-w-44 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
             <StillSaving slow={held.slow} />
             <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { if (proceeded.current) return; proceeded.current = true; held.discard(); page.blocker.proceed?.() }}>Discard</Button>
             {(held.save !== null || held.saving) && (
-              <Button ref={saveButton} size="sm" disabled={held.busy || held.save === null} aria-busy={held.saving || undefined} onClick={() => { pressed(); setSaving(true); held.save?.() }}>
-                {held.saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{held.word}
-              </Button>
+              <SaveButton ref={saveButton} size="sm" busy={held.busy} spinning={held.saving} disabled={held.save === null} onClick={() => { pressed(); setSaving(true); held.save?.() }}>
+                {held.word}
+              </SaveButton>
             )}
             <Button size="icon-sm" variant="ghost" aria-label="Keep editing" title="Keep editing" onClick={() => page.blocker.reset?.()}><XIcon /></Button>
           </span>
         </span>
+        {/* A Save pressed here that had no answer says so here, not at the pane's foot. */}
+        {held.unheard && !held.busy && <NoAnswerRetry onRetry={held.retry} />}
         {held.notice && <Quiet className="text-[11px] leading-snug">{held.notice}</Quiet>}
       </div>
     </div>

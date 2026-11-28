@@ -178,7 +178,7 @@ export function SettingsDialog({ title, description, described = false, held, di
 
 /** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words. */
 export const NoAnswer = ({ id }: { id?: string }) => (
-  <p id={id} className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />Request timed out</p>
+  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />Request timed out</p>
 )
 
 // ───── a stored source ─────

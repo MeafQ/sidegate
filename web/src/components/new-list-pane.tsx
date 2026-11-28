@@ -275,7 +275,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   }
   const unanswered = noAnswer(form.phase)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
-  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, saving: false, slow: form.slow, word: "Add", notice: null } : null)
+  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, saving: false, slow: form.slow, word: "Add", notice: null, unheard: false, retry: form.retry } : null)
   /* A move the pane makes of its own drops what was typed: it was read already, and the pane it moves to says what came of it. */
   const moveOn = (next: Inspect) => {
     form.discard()

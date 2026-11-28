@@ -13,6 +13,7 @@ import { listsOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, RuleSourceView, ServerExit, View } from "@/lib/schema"
 import { listed, NEW_SPLIT_ROUTE } from "@/lib/slots"
 import { splitRouteRefusalWords } from "@/lib/troubles"
+import { cn } from "@/lib/utils"
 import type { Refusal } from "@/lib/write"
 
 /** The rules with an import's at the rule `to`, or after the rest while that rule is gone. `replace`: the first takes that rule's place
@@ -190,12 +191,13 @@ export function useRulePipeline({ rules, defaultExit, locked, onRules, onDefault
 const unloadedOf = (rules: readonly DraftRule[], view: View) =>
   [...new Set(rules.flatMap((rule) => view.ruleLists.filter((l) => l.id === rule.list && l.domainCount + l.ipCount === 0).map((l) => l.name)))]
 
-/** Under the card: why the daemon refused the write, naming the lists it is about where the draft knows them, and Retry while it
- * never answered. */
-export function WriteTrouble({ refusal, unheard, rules, view, onRetry }: { refusal: Refusal | null; unheard: boolean; rules: readonly DraftRule[]; view: View; onRetry: () => void }) {
+/** Over the Save bar's buttons, so it is in sight wherever the page is scrolled: why the daemon refused the write, naming the lists it
+ * is about where the draft knows them, and Retry while it never answered. Nothing while the write has neither. */
+export function WriteTrouble({ refusal, unheard, rules, view, onRetry, className }: { refusal: Refusal | null; unheard: boolean; rules: readonly DraftRule[]; view: View; onRetry: () => void; className?: string }) {
+  if (refusal === null && !unheard) return null
   const unloaded = refusal?.reason === "ruleListEmpty" ? unloadedOf(rules, view) : []
   return (
-    <>
+    <div data-slot="write-trouble" className={cn("flex flex-col gap-1", className)}>
       {refusal !== null && <FieldError>{unloaded.length > 0 ? `${listed(unloaded)} not loaded yet` : splitRouteRefusalWords(refusal)}</FieldError>}
       {unheard && (
         <div className="flex items-center gap-2">
@@ -203,7 +205,7 @@ export function WriteTrouble({ refusal, unheard, rules, view, onRetry }: { refus
           <Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button>
         </div>
       )}
-    </>
+    </div>
   )
 }
 

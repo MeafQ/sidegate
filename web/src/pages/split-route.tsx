@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { clientsOn, InspectorLayout, ListInspector, routeDefault, stands, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
@@ -13,7 +12,7 @@ import { anyLists, CompleteRule, FROM_PROFILE, LeaveDialog, profileLists, useRul
 import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
-import { Quiet, SlotDot, StillSaving } from "@/components/status"
+import { Quiet, SaveButton, SlotDot, StillSaving } from "@/components/status"
 import { say } from "@/components/toast"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { scrollBehavior, useKeysBack } from "@/lib/focus"
@@ -53,7 +52,9 @@ const nameControl = (box: HTMLElement | null) => box?.querySelector<HTMLElement>
 const HEADING = "flex min-w-0 flex-nowrap items-start justify-between gap-2"
 const TITLE = "flex min-h-7 min-w-0 flex-1 items-center gap-2"
 /* Save and Discard stay at the bottom of the screen while the rules run on past it, so an unsaved edit is never out of sight. */
-const SAVE_BAR = "bg-background/95 sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-3 backdrop-blur-xs"
+const SAVE_BAR = "bg-background sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-3"
+/* A save's trouble is the bar's first row, over its buttons. */
+const BAR_TROUBLE = "basis-full"
 
 
 /** Says that lists made while drafting a split route stay in Rule lists though the draft goes. */
@@ -239,17 +240,16 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       <PipelineCard {...pipeline.card} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} dirty={form.dirty} flagIncomplete
         selected={inspector.selected} defaulted={inspector.defaulted} onSelectRule={inspector.choose} onNewList={inspector.newList} onChangeDefault={(to) => edit({ default: to })} />
 
-      <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />
-
-      {(form.dirty || saving) && (
+      {(form.dirty || saving) ? (
         <div className={SAVE_BAR}>
+          <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} className={BAR_TROUBLE} />
           {pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="save" onPress={pipeline.toIncomplete} />
             : present.length > 0 ? <Quiet className="mr-auto text-xs">Saving interrupts {listed(present.map((s) => s.name))}</Quiet> : null}
           <StillSaving slow={form.slow} />
           <Button variant="outline" disabled={out} onClick={discard}>Discard</Button>
-          <Button ref={saveButton} disabled={!canSave} aria-busy={saving || undefined} onClick={save}>{saving && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
+          <SaveButton ref={saveButton} busy={out} spinning={saving} disabled={!canSave} onClick={save}>Save</SaveButton>
         </div>
-      )}
+      ) : <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />}
 
       <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={() => { page.held.current?.discard(); discard() }} />
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
@@ -377,15 +377,14 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
           selected={inspector.selected} defaulted={inspector.defaulted} onSelectRule={inspector.choose} onNewList={inspector.newList} onChangeDefault={(to) => form.edit({ default: to })} />
       </div>
 
-      <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} />
-
       <div className={SAVE_BAR}>
+        <WriteTrouble refusal={form.refusal} unheard={form.unheard} rules={rules} view={view} onRetry={form.retry} className={BAR_TROUBLE} />
         {!prompts ? null : pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="create" onPress={pipeline.toIncomplete} />
           : defaultExit === null ? <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={toDefault}>Pick Everything else&apos;s exit to create</button>
           : rules.length === 0 ? <Quiet className="text-warning mr-auto text-xs">Add at least one rule to create</Quiet> : null}
         <StillSaving slow={form.slow} />
         <Button variant="outline" disabled={out} onClick={cancel}>Cancel</Button>
-        <Button ref={createButton} disabled={!canCreate} aria-busy={out || undefined} onClick={create}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create</Button>
+        <SaveButton ref={createButton} busy={out} disabled={!canCreate} onClick={create}>Create</SaveButton>
       </div>
 
       <LeaveDialog open={page.kind === "leave"} name={typed.trim() || "New split route"} blocker={page.blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))}
