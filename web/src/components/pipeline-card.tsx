@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from "react"
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, PanelRightIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, PanelRightIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ExitMenu } from "@/components/exit-menu"
@@ -280,7 +280,7 @@ function SortableRuleRow({ rule, n, named, still, warn, match, selected, classNa
   return (
     <li ref={setNodeRef} data-rule={rule.localKey} data-match={match} data-selected={selected ?? undefined} aria-label={`Rule ${n}`} aria-current={selected === "asked" || undefined}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn("relative flex flex-col p-0 transition-colors sm:items-stretch", className, selected === "asked" && SELECTED, selected === "docked" && SELECTED_DOCKED, match === "winner" && "bg-primary/[0.04]", isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}
+      className={cn("group/rule relative flex flex-col p-0 transition-colors sm:items-stretch", className, selected === "asked" && SELECTED, selected === "docked" && SELECTED_DOCKED, match === "winner" && "bg-primary/[0.04]", isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}
       /* A menu's portal is the row's in React's tree, not in the page's, so only what stands in the row chooses it. */
       onClick={(e) => { if (e.target instanceof Element && e.currentTarget.contains(e.target) && !e.target.closest("button, a, input, [role=combobox], [role=menuitem]")) onChoose("press") }}
       onFocus={(e) => { if (e.currentTarget.contains(e.target)) onChoose("focus") }}>
@@ -288,7 +288,14 @@ function SortableRuleRow({ rule, n, named, still, warn, match, selected, classNa
         <Button ref={setActivatorNodeRef} type="button" variant="ghost" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"} disabled={still}
           className={cn("h-auto min-h-10 w-9 shrink-0 self-stretch rounded-none p-0 text-[11px] font-medium tabular-nums focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0 sm:min-h-9 sm:w-full sm:self-start sm:pt-0",
             warn ? "text-warning" : "text-muted-foreground", still ? "cursor-default opacity-80 hover:bg-transparent disabled:opacity-80" : "hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
-          {n}
+          {/* Its number at rest; under the pointer on its row, or with the keys on it, the grip that says it drags. The number stays
+              drawn, unseen, so the button keeps its size and its words. */}
+          {still ? n : (
+            <span className="grid place-items-center">
+              <span className="col-start-1 row-start-1 transition-opacity group-hover/rule:opacity-0 group-focus-visible/button:opacity-0">{n}</span>
+              <GripVerticalIcon aria-hidden className="col-start-1 row-start-1 size-3.5 opacity-0 transition-opacity group-hover/rule:opacity-100 group-focus-visible/button:opacity-100" />
+            </span>
+          )}
         </Button>
         {head}
         <span className="flex shrink-0 sm:hidden">{actions}</span>
