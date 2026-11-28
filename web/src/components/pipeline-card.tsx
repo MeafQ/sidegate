@@ -204,7 +204,8 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   const listOf = (rule: DraftRule) => (rule.list === null ? undefined : view.ruleLists.find((l) => l.id === rule.list))
   return (
     <div className="overflow-hidden rounded-lg border">
-      <MatchBar tester={tester} verdict={verdict} />
+      {/* Nothing can match before a rule has a list, so a blank route opens on its rules alone. */}
+      {rules.some((r) => r.list !== null) && <MatchBar tester={tester} verdict={verdict} />}
       {rules.length > 0 && (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dropped} accessibility={{ announcements }}>
           <SortableContext items={rules.map((r) => r.localKey)} strategy={verticalListSortingStrategy}>
