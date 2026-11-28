@@ -168,7 +168,7 @@ function Lists({ view }: { view: View }) {
               </Toggle>
             </span>
           )}
-          <Button className="ml-auto shrink-0" onClick={() => choose(NEW_LIST)}><PlusIcon />Add rule list</Button>
+          <Button className="ml-auto shrink-0 pointer-coarse:h-9" onClick={() => choose(NEW_LIST)}><PlusIcon />Add rule list</Button>
         </Toolbar>
         {shown.length === 0 && <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch onClear={() => { setSearch(""); setAttention(false) }} /></div>}
         {plain.length > 0 && (

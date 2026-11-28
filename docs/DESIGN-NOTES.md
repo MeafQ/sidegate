@@ -38,3 +38,16 @@ Factual record of one-off owner UI decisions made during polish passes (not glob
   - New split route (`web/src/components/pipeline-card.tsx`) hides the destination match tester until at least one rule has a list picked (`0497fdee`).
   - Phone `/rule-lists` toolbar (`web/src/pages/rule-lists.tsx`) puts Search and `+ Add rule list` on row 1 and places the `Needs attention` filter chip on row 2 (`4d2c7477`).
   - List inspector (`web/src/components/list-pane.tsx`) labels list-origin settings `"URL & refresh"`, `"Bundle"`, or `"Profile"` so `"Source"` refers exclusively to proxy subscriptions; Settings Analytics Retention (`web/src/pages/settings.tsx`) orders `Discard` before `Save` to match all other editors (`c01a4b17`).
+
+## 2026-11-29 — `/ui-polish` whole-app pass (`t3/ui-polish-diagonal-baseline`)
+
+- **Accepted visual & interaction choices:**
+  - Top bar (`web/src/components/app-shell.tsx`) spells out UniFi trouble (`"UniFi: No API key"`, `"UniFi: Key refused"`, `"UniFi not answering"`) beside the router icon from `640px` up, staying icon-only below `640px` like `"WAN down"` (`6d25468e`).
+  - Dashboard New client card (`web/src/components/slot-board.tsx`) defaults a new client's exit to the first source with a working server rather than `Block`, falling back to `Block` only when no source has usable servers (`ff331739`).
+  - Write engine (`web/src/lib/write.ts`, `web/src/lib/api.ts`) ends a failed save as soon as its last scheduled retry returns (30s budget for manual rule lists, 60s for remote-fetch lists) and surfaces HTTP 5xx server errors (e.g., `"Server error (HTTP 503)"`) while reserving `"timed out"` for unanswered timeouts (`d25eb86a`).
+  - Exit menu (`web/src/components/exit-menu.tsx`) opens highlighted and scrolled to the currently selected exit while keeping the touch focus rule (`b3c42215`).
+  - Split route (`web/src/components/rule-pipeline.tsx`, `web/src/pages/split-route.tsx`) auto-opens the new rule's list picker when `+ Add rule` is pressed (focusing the menu container on touch), and `/split-route/new` shows `"Add a rule list first"` beside disabled `Create` when no rule lists exist (`9d79d9bc`).
+  - Split route rule rows (`web/src/components/pipeline-card.tsx`) show a quiet `"After save"` status on edited non-Direct/Block rules instead of leaving the status cell blank (`1f97a1e8`).
+  - Touch (`pointer: coarse`) search fields, destination match tester, Events filter selects, and the Rule lists phone `+ Add rule list` button beside Search stand `36px` (`h-9`) tall, keeping desktop heights unchanged (`02b6bc18`).
+  - Split route rule rows (`web/src/components/pipeline-card.tsx`) swap the rule number for a drag grip icon on row hover or focus (`b80db729`).
+  - Settings (`web/src/pages/settings.tsx`) hides API key and Retention `Save` buttons until their section has unsaved changes (`68e73142`).
