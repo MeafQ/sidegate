@@ -132,14 +132,14 @@ export function Menu({ highlighted, onHighlight, children, ...props }: Omit<Comp
 }
 
 /** A list's search, with a × at its end while it holds text, which empties it and gives the keys back to the search, as every
- * search field has. */
-export function ListSearch({ value, onValueChange, placeholder }: { value: string; onValueChange: (value: string) => void; placeholder: string }) {
+ * search field has. `label` is its name, which says what it searches where the placeholder is a word. */
+export function ListSearch({ value, onValueChange, placeholder, label }: { value: string; onValueChange: (value: string) => void; placeholder: string; label: string }) {
   const active = useContext(Active)
   return (
     <div className="relative">
       {/* The input is cmdk's own, but for the option it names (`Menu`). */}
       <CommandInput asChild placeholder={placeholder} value={value} onValueChange={onValueChange} className={cn(value !== "" && "pr-6")}>
-        <input aria-activedescendant={active} />
+        <input aria-label={label} aria-activedescendant={active} />
       </CommandInput>
       {value !== "" && (
         <span className="absolute top-1 right-1.5 flex h-8 items-center">

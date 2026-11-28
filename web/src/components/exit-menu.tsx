@@ -332,7 +332,7 @@ function MenuFrame({ open, search, setSearch, cards, failed = null, align = "sta
           setOpened(null)
         }}>
         {header}
-        <ListSearch placeholder="Search" value={search} onValueChange={setSearch} />
+        <ListSearch placeholder="Search" label="Search exits" value={search} onValueChange={setSearch} />
         {failed && <FailedList {...failed} />}
         {/* The frame stands in what's left of the screen, and the list alone gives way, so the band, the search and the footer
          * stay whole however the footer wraps. */}

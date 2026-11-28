@@ -233,8 +233,10 @@ function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view:
   )
 }
 
-function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, onPress }: {
+/** A split route's rule or Everything else in the way. `twice`: another row is of the same split route, so its Remove names its rule. */
+function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, onPress, twice }: {
   splitRoute: SplitRouteView; rule: SplitRuleView | null; doomed: Doomed; removes: boolean; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void
+  twice: boolean
 }) {
   const write = useSplitRouteWrite(splitRoute, servers, "repoint")
   const [acting, setActing] = useState(false)
@@ -256,7 +258,7 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
       </span>
       <span className={CONTROL}>
         {removes && rule ? (
-          <Button size="sm" variant="outline" className="max-sm:w-full" aria-label={`Remove rule of ${splitRoute.name}`} disabled={write.pending} aria-busy={here || undefined}
+          <Button size="sm" variant="outline" className="max-sm:w-full" aria-label={twice ? `Remove rule ${at + 1} of ${splitRoute.name}` : `Remove rule of ${splitRoute.name}`} disabled={write.pending} aria-busy={here || undefined}
             onClick={() => { setActing(true); onPress(); write.removeRule(rule.id) }}>
             {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Remove rule
           </Button>
@@ -410,7 +412,8 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 }
                 return b.kind === "slot" ? <SlotBlocker key={key} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
                   : b.kind === "slotRevert" ? <RevertBlocker key={key} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
-                  : <SplitBlocker key={key} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)} />
+                  : <SplitBlocker key={key} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)}
+                    twice={blockers.filter((o) => o.kind === "split" && o.splitRoute.id === b.splitRoute.id).length > 1} />
               })}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>

@@ -50,7 +50,7 @@ export function Checklist({ facet, label, options, value, onChange, onClear, sea
   const sections = (search === "" ? [options.filter((o) => !o.other), options.filter((o) => o.other)] : [found(options, search)]).filter((s) => s.length > 0)
   return (
     <Menu shouldFilter={false} highlighted={highlighted} onHighlight={setHighlighted}>
-      {searched && <ListSearch placeholder={label} value={search} onValueChange={searchFor} />}
+      {searched && <ListSearch placeholder={label} label={`Search ${label.toLowerCase()}`} value={search} onValueChange={searchFor} />}
       {/* What's left of the screen after the search and Clear. */}
       <CommandList ref={list} className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">
         <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>

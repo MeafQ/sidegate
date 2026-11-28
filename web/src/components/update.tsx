@@ -57,7 +57,7 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
  * card is the words, with the fix there is: Retry, which asks again, or the guide to the recovery over SSH. */
 function EndedMark({ ended, guide, onRetry }: { ended: Ended; guide: string | null; onRetry: (() => void) | null }) {
   const action = ended.kind === "recovery" && guide !== null
-    ? <Button asChild size="icon-sm" variant="outline" className="shrink-0"><a href={guide} target="_blank" rel="noreferrer" aria-label="Open recovery guide" title="Open recovery guide"><ExternalLinkIcon /></a></Button>
+    ? <Button asChild size="icon-sm" variant="outline" className="shrink-0"><a href={guide} target="_blank" rel="noreferrer" aria-label="Open recovery guide (opens in new tab)" title="Open recovery guide"><ExternalLinkIcon /></a></Button>
     : onRetry && <RetryButton onClick={onRetry} />
   return <Cross what="Update" words={ended.words} action={action ?? undefined} className={cn("min-w-7 justify-center", ended.kind === "interrupted" && "text-warning")} />
 }
@@ -104,7 +104,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
         {to ? <VersionLine running={version} next={to.version} heard=", newer " /> : <span className="tabular-nums">{version}</span>}
         {to?.notes && (
           <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
-            <a href={to.notes} target="_blank" rel="noreferrer" aria-label={`Notes for ${to.version}`} title={`Notes for ${to.version}`}><ExternalLinkIcon aria-hidden /></a>
+            <a href={to.notes} target="_blank" rel="noreferrer" aria-label={`Notes for ${to.version} (opens in new tab)`} title={`Notes for ${to.version}`}><ExternalLinkIcon aria-hidden /></a>
           </Button>
         )}
       </span>

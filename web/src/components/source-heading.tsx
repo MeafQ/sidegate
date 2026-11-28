@@ -408,7 +408,7 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { sour
         {settings}
         {links.map(({ label, href, icon: Icon }) => (
           <Tip key={label} lines={[{ words: label }]}>
-            <Button asChild size="icon" variant="outline"><a href={href} target="_blank" rel="noreferrer" aria-label={label}><Icon /></a></Button>
+            <Button asChild size="icon" variant="outline"><a href={href} target="_blank" rel="noreferrer" aria-label={`${label} (opens in new tab)`}><Icon /></a></Button>
           </Tip>
         ))}
         {remove}

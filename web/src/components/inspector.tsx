@@ -7,7 +7,7 @@ import { NewListPane } from "@/components/new-list-pane"
 import type { DraftRule } from "@/components/pipeline-card"
 import { Quiet, SaveButton, SlotDot, StillSaving } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
-import { HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
+import { docked, HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
 import { focusBack, focusLost, focusQuietly, useKeysBack } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, shortName, sourceOf } from "@/lib/rule-sources"
@@ -172,6 +172,31 @@ function useFocusStays(box: RefObject<HTMLDivElement | null>) {
   }, [box])
 }
 
+/** A layer open over the page, which takes Escape itself: a dialog, a menu, a list's options, a card. */
+const LAYER = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-radix-popper-content-wrapper]"
+/** A control that takes Escape itself, as a name being typed drops what was typed. */
+const EDITABLE = "input, textarea, select, [contenteditable=true]"
+
+/** Escape on the inspector pushed over the page is its back bar, as Back is: clean, it closes and the row it was pushed from takes the
+ * keys again; holding a draft, its guard bar asks, and Escape again keeps editing. A layer over it, or a field, takes Escape first. */
+function useEscapeBack(pushed: boolean, page: PageBlocker, onBack: () => void) {
+  const latest = useRef({ page, onBack })
+  useEffect(() => { latest.current = { page, onBack } })
+  useEffect(() => {
+    if (!pushed) return
+    const heard = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || docked() || document.querySelector(LAYER)) return
+      if (e.target instanceof Element && e.target.closest(EDITABLE)) return
+      const { page: now, onBack: back } = latest.current
+      e.preventDefault()
+      if (now.kind === "inspector") now.blocker.reset?.()
+      else back()
+    }
+    document.addEventListener("keydown", heard)
+    return () => document.removeEventListener("keydown", heard)
+  }, [pushed])
+}
+
 /** The docked inspector: on a phone its back bar first, then the guard bar while a move waits on its draft, then the pane of what it
  * shows. Pushed on a phone, its first control takes the focus; back, the row it was pushed from takes it again. */
 export function ListInspector({ view, inspect, route, page, pushed, backLabel, seed, servers, onSelect, onBack }: {
@@ -193,10 +218,15 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
       opener.current = at instanceof HTMLElement && at !== document.body ? at : row?.matches("button") ? row : row?.querySelector<HTMLElement>("button") ?? null
       box.current?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true })
     }
-    if (!pushed && wasPushed.current && opener.current?.isConnected) focusBack(opener.current, { preventScroll: true })
+    if (!pushed && wasPushed.current) {
+      /* Pushed by its address alone, nothing pushed it: the page's heading takes the keys, never the body. */
+      if (opener.current?.isConnected) focusBack(opener.current, { preventScroll: true })
+      else if (focusLost()) { const heading = document.querySelector<HTMLElement>("[data-slot=main] h1"); if (heading) focusQuietly(heading) }
+    }
     wasPushed.current = pushed
   }, [pushed])
   useFocusStays(box)
+  useEscapeBack(pushed, page, onBack)
   const list = inspect.kind === "list" ? view.ruleLists.find((l) => l.id === inspect.id) : undefined
   const source = inspect.kind === "source" ? view.ruleSources.find((s) => s.id === inspect.id) : undefined
   const into = inspect.kind === "new" && inspect.into !== null ? view.ruleSources.find((s) => s.id === inspect.into) ?? null : null

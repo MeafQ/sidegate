@@ -50,7 +50,7 @@ function UnifiHeading({ view }: { view: View | undefined }) {
       {/* The green router says it in words too, so the state never rests on colour alone. */}
       {standing?.kind === "answered" && <span className="text-success text-xs">Connected</span>}
       <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
-        <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi" title="Open in UniFi"><ExternalLinkIcon aria-hidden /></a>
+        <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings (opens in new tab)" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
       </Button>
     </div>
   )

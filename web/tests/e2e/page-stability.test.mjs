@@ -260,15 +260,25 @@ describe("the Stability column", () => {
     }
   })
 
-  test("17. on a phone a tap opens a cell's card and a second tap or a tap elsewhere closes it, and the cell's tap area is 28 px tall", async () => {
+  test("17. on a phone a tap opens a cell's card and a second tap or a tap elsewhere closes it, and the cell's tap area is 44 px tall, as its row is", async () => {
     seed()
     const { page, close } = await open("servers", { width: 360, touch: true })
     const opened = () => card(page).isVisible().catch(() => false)
     try {
       const cell = rowOf(page, "Lithuania · proxy").getByRole("button", { name: /^Stability / })
       await cell.waitFor()
-      assert.ok((await cell.boundingBox()).height >= 28, "its tap area is 28 px tall")
-      assert.equal(await page.locator("tbody tr").first().evaluate((tr) => tr.getBoundingClientRect().height) <= 41, true, "and takes no more of the row than its bars")
+      assert.ok((await cell.boundingBox()).height >= 28, "its bars' button is 28 px tall")
+      const reach = await cell.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const x = r.left + r.width / 2
+        const owns = (y) => { const hit = document.elementFromPoint(x, y); return hit !== null && (hit === el || el.contains(hit)) }
+        let top = r.top + r.height / 2, bottom = top
+        while (owns(top - 1)) top--
+        while (owns(bottom + 1)) bottom++
+        return bottom - top + 1
+      })
+      assert.ok(reach >= 44, `its tap area is 44 px tall under a finger: ${reach}`)
+      assert.equal(await page.locator("tbody tr").first().evaluate((tr) => tr.getBoundingClientRect().height), 44, "a row as tall as the finger's tap area, no taller")
       await cell.tap()
       await until(async () => (await opened()) && paired((await card(page).innerText()).split("\n").filter(Boolean)).join("|").startsWith("Failures 1|Seen working 12h|"), "a tap opens the card")
       await cell.tap()

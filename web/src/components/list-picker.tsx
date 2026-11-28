@@ -83,7 +83,7 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
       </PopoverTrigger>
       <PopoverContent align="start" collisionPadding={16} className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] min-w-64 p-0">
         <Menu highlighted={highlighted} onHighlight={setHighlighted}>
-          <ListSearch placeholder="Search" value={search} onValueChange={setSearch} />
+          <ListSearch placeholder="Search" label="Search rule lists" value={search} onValueChange={setSearch} />
           <CommandList className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">
             {lists.length > 0 && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
             {standalone.length > 0 && <CommandGroup>{standalone.map((l) => row(l, sourceOf(l, sources), l.name))}</CommandGroup>}

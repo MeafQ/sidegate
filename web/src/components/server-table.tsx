@@ -189,11 +189,11 @@ function BoxMark({ ticked }: { ticked: boolean }) {
 
 /** The box: a server's tick in the group, saved at once. It says nothing of membership, which the rows' dimming does. A busy box
  * takes no click, and after a second stands at half strength, so nothing unconfirmed looks stored. Its tap area is 28px, past the
- * box's own 16px. */
+ * box's own 16px, and 44px under a finger, which a row as tall leaves room for. */
 function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: ServerView; box: RowBox; tick: (s: ServerView) => void }) {
   return (
     <button type="button" role="checkbox" aria-checked={ticked} aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined} aria-label={`Select ${server.label}`} data-control={control} onClick={() => tick(server)}
-      className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring/50", waits === "slow" && "opacity-50")}>
+      className={cn("relative flex rounded-[4px] outline-none after:absolute after:-inset-1.5 pointer-coarse:after:-inset-y-3.5 pointer-coarse:after:-left-3 pointer-coarse:after:-right-4.5 focus-visible:ring-2 focus-visible:ring-ring/50", waits === "slow" && "opacity-50")}>
       <BoxMark ticked={ticked} />
     </button>
   )
@@ -390,7 +390,7 @@ export const ServerRow = memo(function ServerRow({ server, columns, ticked, wait
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
     <TableRow data-offline={isOffline(server) || undefined} data-in-use={r.inUse || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
-      className={cn("group/row cursor-pointer", isOffline(server) ? "bg-destructive/[0.04] hover:bg-destructive/[0.07]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
+      className={cn("group/row cursor-pointer pointer-coarse:h-11", isOffline(server) ? "bg-destructive/[0.04] hover:bg-destructive/[0.07]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
       {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>
   )

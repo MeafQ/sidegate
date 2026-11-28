@@ -13,7 +13,7 @@ import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
-import { focusLost, focusQuietly } from "@/lib/focus"
+import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { useLiveUpdates, useOffered, useView, type Connection } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
@@ -206,6 +206,10 @@ export function AppShell() {
   const [menuAt, setMenuAt] = useState<string | null>(null)
   const menu = menuAt === pathname
   const setMenu = (open: boolean) => setMenuAt(open ? pathname : null)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const sheet = useRef<HTMLDivElement>(null)
+  /* The address the sheet opened over, so its close knows whether it led to another page. */
+  const openedOver = useRef<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   /* A new page starts at its top, or at the part its address names. */
   useEffect(() => {
@@ -235,10 +239,25 @@ export function AppShell() {
         onClick={(e) => { e.preventDefault(); skipToContent() }}>Skip to content</a>
       <aside className="w-64 shrink-0 max-md:hidden">{nav(null, true)}</aside>
       <Sheet open={menu} onOpenChange={setMenu}>
-        {/* A page opened from it keeps the focus it takes, as a new group's name does. */}
-        <SheetContent side="left" className="bg-sidebar w-72 p-0" onCloseAutoFocus={(e) => { if (menuAt !== null) e.preventDefault() }}>
+        {/* It opens on the page it was opened over, as its link stands in the list. Closed with no other page opened, it gives the keys
+            back to Menu; a page opened from it keeps the focus it takes, its heading or a new group's name. */}
+        <SheetContent ref={sheet} side="left" className="bg-sidebar w-72 p-0"
+          onOpenAutoFocus={(e) => {
+            openedOver.current = window.location.pathname
+            const at = sheet.current?.querySelector<HTMLElement>("a[aria-current=page]") ?? sheet.current?.querySelector<HTMLElement>("nav a, a[href]")
+            if (!at) return
+            e.preventDefault()
+            at.focus({ preventScroll: true })
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            const stayed = window.location.pathname === openedOver.current
+            openedOver.current = null
+            const at = document.activeElement
+            if (stayed && menuButton.current && (focusLost() || (at !== null && sheet.current?.contains(at)))) focusBack(menuButton.current, { preventScroll: true })
+          }}>
           <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, sources and groups</SheetDescription>
+          <SheetDescription className="sr-only">Pages, sources, groups, and split routes</SheetDescription>
           {/* Following a link closes the sheet, so the page it opened is in sight. */}
           <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav(worst)}</div>
         </SheetContent>
@@ -247,7 +266,7 @@ export function AppShell() {
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
           {/* Folded away, the list still says its worst dot, and opens where that dot first stands. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
-          <Button variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? `Menu, update to ${offered.version}` : "Menu"} onClick={() => setMenu(true)}>
+          <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? `Menu, update to ${offered.version}` : "Menu"} onClick={() => setMenu(true)}>
             <MenuIcon />
             {offered && <span className="bg-background absolute right-0.5 bottom-0.5 flex size-3 items-center justify-center rounded-full"><UpdateMark version={offered.version} className="size-2.5" /></span>}
             {worst && <RatingMark rating={worst} className="absolute top-1 right-1 size-1.5" />}

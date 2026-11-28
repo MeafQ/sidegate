@@ -242,7 +242,7 @@ const FACT_CUE = {
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard
  * in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. A screen reader hears its words and its
- * card's lines. Its tap area is 28px tall. Each child is its own row, so a run of words and elements goes in one element. `cue` says
+ * card's lines. Its tap area is 28px tall, 44px under a finger. Each child is its own row, so a run of words and elements goes in one element. `cue` says
  * what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds, as a chip's word is drawn, named by
  * `label`. */
 export function Fact({ lines, className, label, side, align, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
@@ -264,7 +264,7 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
   return (
     <>
       {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
-        <button type="button" {...own} className={cn("focus-visible:ring-ring flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2", FACT_CUE[cue], className)}>
+        <button type="button" {...own} className={cn("focus-visible:ring-ring flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2 pointer-coarse:not-[.absolute,.fixed]:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2", FACT_CUE[cue], className)}>
           {children}
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>

@@ -106,7 +106,7 @@ export const cardLines = (stability: Stability): Line[] => [
  * tall, and takes no more of the row's height than its line. */
 export function StabilityCell({ stability, side = "left", align, className }: { stability: Stability; side?: Side; align?: Align; className?: string }) {
   return (
-    <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end", className)}>
+    <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
       <StabilityMark stability={stability} />
     </Fact>
   )
