@@ -28,3 +28,13 @@ Factual record of one-off owner UI decisions made during polish passes (not glob
   - Edit rule list dialog — `web/src/components/edit-rule-list-dialog.tsx` — full (removed)
   - Bundle / Profile settings dialog — `web/src/components/edit-rule-source-dialog.tsx` — full (removed)
 - **Removed with them:** the split route's `How matching works` toggle and panel, `Proxy exit for all`, the profile-added toast, the picker's `Add all N lists`, the 32-rule-limit toast, the rule's trouble hover card and pencil, the Rule lists table's fold, action slots and row menus.
+
+## 2026-11-28 — `/ui-polish` whole-app pass (`t3/ui-polish-baseline-probe`)
+
+- **Accepted visual & interaction choices:**
+  - Sidebar 7-day failover counts (`web/src/lib/troubles.ts`) tone amber (`warn`) regardless of count so red (`bad`) stays reserved for traffic offline now (`e409af7e`).
+  - Always-open bundle and profile headers on `/rule-lists` (`web/src/pages/rule-lists.tsx`) omit rolled-up child trouble when the troubled list row is visible directly below, keeping source-level refresh failures and hidden-child rollups (`52287972`).
+  - Docked list inspector (`web/src/components/inspector.tsx`, `web/src/components/list-pane.tsx`) hides duplicate footer `Discard`/`Save` buttons and interruption notice while the top unsaved guard bar is shown, and compacts 2+ interrupted clients in the footer to `"Saving interrupts N clients"` with a `Fact` card listing each client (`401d09c1`).
+  - New split route (`web/src/components/pipeline-card.tsx`) hides the destination match tester until at least one rule has a list picked (`0497fdee`).
+  - Phone `/rule-lists` toolbar (`web/src/pages/rule-lists.tsx`) puts Search and `+ Add rule list` on row 1 and places the `Needs attention` filter chip on row 2 (`4d2c7477`).
+  - List inspector (`web/src/components/list-pane.tsx`) labels list-origin settings `"URL & refresh"`, `"Bundle"`, or `"Profile"` so `"Source"` refers exclusively to proxy subscriptions; Settings Analytics Retention (`web/src/pages/settings.tsx`) orders `Discard` before `Save` to match all other editors (`c01a4b17`).
