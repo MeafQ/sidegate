@@ -156,7 +156,7 @@ function Lists({ view }: { view: View }) {
       <div className="flex flex-col gap-3">
         <Toolbar>
           {/* On a phone Search and Add rule list share the first row, Search taking its room, and the filter has a row of its own. */}
-          <InputGroup className="w-56 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1">
+          <InputGroup className="w-56 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 pointer-coarse:h-9">
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput placeholder="Search" aria-label="Search rule lists" value={search} onChange={(e) => setSearch(e.target.value)} />
             {search !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton></InputGroupAddon>}

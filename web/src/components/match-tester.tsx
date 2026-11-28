@@ -93,7 +93,7 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
   return (
     <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
       <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
-        <InputGroup className="h-8 min-w-0 flex-1 basis-48 max-sm:basis-full">
+        <InputGroup className="h-8 min-w-0 flex-1 basis-48 max-sm:basis-full pointer-coarse:h-9">
           <InputGroupAddon><SearchIcon /></InputGroupAddon>
           <InputGroupInput ref={field} aria-label="Test a domain or IPv4" placeholder="Domain or IPv4…" value={query} autoComplete="off" spellCheck={false} inputMode="url"
             onChange={(e) => setQuery(e.target.value)} />

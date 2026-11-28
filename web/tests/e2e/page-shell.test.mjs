@@ -772,9 +772,9 @@ describe("Events at a glance", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. Events' Client and Reason filters are a standard control's height, 28 px, on a wide screen and a phone", async () => {
+  test("17. Events' Client and Reason filters are a standard control's height, 28 px, on a wide screen, and 36 px under a finger on a phone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", [])] })
-    for (const [width, height] of [[1280, 28], [360, 28]]) {
+    for (const [width, height] of [[1280, 28], [360, 36]]) {
       const { page, close } = await open("events", { width, touch: width < 640 })
       try {
         for (const name of ["Client", "Reason"]) {

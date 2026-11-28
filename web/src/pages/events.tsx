@@ -11,6 +11,8 @@ import { serversRead, switchesRead, useReplaced, useServerIndex, useSwitches, us
 import type { SwitchReason } from "@/lib/schema"
 
 const ALL = "all"
+/** A filter's select: 36px tall under a finger, as a search field is. */
+const FILTER = "min-w-28 pointer-coarse:data-[size=default]:h-9"
 /** The search params the filters are kept in. */
 const CLIENT = "client"
 const REASON = "reason"
@@ -38,14 +40,14 @@ export function EventsPage() {
       {!none && (
         <Toolbar>
           <Select value={slot} onValueChange={setSlot}>
-            <SelectTrigger ref={slotFilter} aria-label="Client" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger ref={slotFilter} aria-label="Client" className={FILTER}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Client: all</SelectItem>
               {slots.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={reason} onValueChange={setReason}>
-            <SelectTrigger aria-label="Reason" className="min-w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label="Reason" className={FILTER}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Reason: all</SelectItem>
               {(Object.entries(REASON_WORDS) as [SwitchReason, string][]).map(([k, words]) => <SelectItem key={k} value={k}><ReasonMark reason={k} />{words}</SelectItem>)}

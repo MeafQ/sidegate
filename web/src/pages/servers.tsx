@@ -148,7 +148,7 @@ function ServersWaiting({ tab }: { tab: Tab }) {
     <>
       <Toolbar>
         {filtered ? <Button variant="outline" size="icon" aria-label="Search" aria-disabled tabIndex={-1}><SearchIcon /></Button> : (
-          <InputGroup className="w-56 max-sm:w-32" data-disabled>
+          <InputGroup className="w-56 max-sm:w-32 pointer-coarse:h-9" data-disabled>
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput placeholder="Search" aria-label="Search servers" disabled />
           </InputGroup>
