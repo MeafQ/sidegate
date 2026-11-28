@@ -66,7 +66,7 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
   }).toSorted((a, b) => Number(taken(a)) - Number(taken(b)) || a.name.localeCompare(b.name))
   const searching = search.trim() !== ""
   const row = (list: RuleListView, source: RuleSourceView | null, name: string) => (
-    <CommandItem key={list.id} value={list.id} keywords={[list.name, ...(source ? [source.name] : [])]} disabled={off(list)} className={cn(NO_TRAILING_CHECK, "items-start", source && source.holds.kind !== "single" && "pl-6")}
+    <CommandItem key={list.id} value={list.id} keywords={[list.name, ...(source ? [source.name] : [])]} disabled={off(list)} className={cn(NO_TRAILING_CHECK, listTrouble(list, source) === null ? "items-center" : "items-start", source && source.holds.kind !== "single" && "pl-6")}
       onSelect={() => pick(list)}>
       <span className="flex h-[1.625em] w-3.5 shrink-0 items-center">{list.id === value && <CheckIcon className="size-3.5" aria-hidden />}</span>
       <span className="flex min-w-0 flex-1 flex-col"><span className="truncate">{name}</span><ListStatus list={list} source={source} /></span>

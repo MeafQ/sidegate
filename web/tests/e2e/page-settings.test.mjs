@@ -920,7 +920,7 @@ describe("Updates", () => {
       await page.route("**/api/update/check", (r) => r.abort())
       await checkButton(page).click()
       await toast(page, "timed out").waitFor()
-      assert.equal((await toast(page, "timed out").innerText()).replace(/\s+/g, " ").trim(), "Check for updates timed out")
+      assert.equal((await toast(page, "timed out").innerText()).replace(/\s+/g, " ").trim(), "Update check timed out")
       assert.equal(await checkButton(page).isEnabled(), true)
     } finally {
       await close()

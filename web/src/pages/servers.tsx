@@ -7,18 +7,19 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAdd, useNewGroup } from "@/components/app-shell"
 import { DeleteDialog } from "@/components/delete-dialog"
-import { FilterLine, NOT_SET, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
+import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, Loaded, Toolbar, type Read } from "@/components/page"
 import { GroupDot } from "@/components/server"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
-import { COLUMNS, PendingRows, ServerTable, headerOf } from "@/components/server-table"
+import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
 import { PoolUsage } from "@/components/pool-usage"
 import { SourceDetails } from "@/components/source-details"
 import { DeleteButton, RefreshFailure, SkippedMark, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
 import { RatingMark, Toned } from "@/components/status"
+import { amongOf, amongText, useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { ApiError, errorWords } from "@/lib/api"
 import { skippedOf } from "@/lib/feed"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
@@ -52,12 +53,19 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
 function AllServers({ servers, list, view, index }: { servers: ServerView[]; list: Read<unknown>; view: View; index: Map<ServerView["id"], ServerView> }) {
   const newGroup = useNewGroup()
   const whyId = useId()
-  const [name, setName] = useState<Pattern>({ include: "", exclude: "" })
+  /* The filters and the search are kept in the address: what it names that the page has no value for is left unset. */
+  const opened = useOpenedWith()
+  const [name, setName] = useState<Pattern>(() => ({ include: opened(NAME) ?? "", exclude: opened(NOT_NAME) ?? "" }))
   const named = useNamed(name)
-  const [status, setStatus] = useState(NOT_SET)
-  const [countries, setCountries] = useState(NOT_SET)
-  const [sources, setSources] = useState(NOT_SET)
-  const [protocols, setProtocols] = useState(NOT_SET)
+  const [status, setStatus] = useState(() => amongOf(opened(STATUS), (v) => (STATUSES as readonly string[]).includes(v)))
+  const [countries, setCountries] = useState(() => amongOf(opened(COUNTRY), (v) => /^[a-z]{0,3}$/i.test(v)))
+  const [sources, setSources] = useState(() => amongOf(opened(SOURCE), (v) => view.sources.some((s) => s.id === v)))
+  const [protocols, setProtocols] = useState(() => amongOf(opened(PROTOCOL), (v) => Protocol.safeParse(v).success))
+  const [search, setSearch] = useState(() => opened(SEARCH) ?? "")
+  useKeptInAddress({
+    [SEARCH]: search === "" ? null : search, [NAME]: name.include === "" ? null : name.include, [NOT_NAME]: name.exclude === "" ? null : name.exclude,
+    [STATUS]: amongText(status), [COUNTRY]: amongText(countries), [SOURCE]: amongText(sources), [PROTOCOL]: amongText(protocols),
+  })
   const fields: FieldValue<ViewKey>[] = [
     { kind: "pattern", key: "name", value: name, refusal: named.refusal, onChange: setName },
     { kind: "set", key: "status", value: status, onChange: setStatus },
@@ -84,10 +92,19 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
   return (
     <>
       <PoolUsage exit={ALL} view={view} servers={index} />
-      <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched }} />
+      <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched, search: { value: search, onChange: setSearch } }} />
     </>
   )
 }
+
+/** All servers' search params: its search, its name pattern's two sides, and each set filter. */
+const SEARCH = "q"
+const NAME = "name"
+const NOT_NAME = "notName"
+const STATUS = "status"
+const COUNTRY = "country"
+const SOURCE = "source"
+const PROTOCOL = "protocol"
 
 /** All servers as an Exit. */
 const ALL = { kind: "all" } as const

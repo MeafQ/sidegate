@@ -84,7 +84,7 @@ type Facet = {
   }
 }
 
-const STATUSES = ["good", "bad", "none"] as const satisfies readonly ServerRating[]
+export const STATUSES = ["good", "bad", "none"] as const satisfies readonly ServerRating[]
 
 const NAME: Facet = { key: "name", label: "Name" }
 const STATUS: Facet = { key: "status", label: "Status", values: {
@@ -281,7 +281,9 @@ const FIRST_COMPACT = "w-8 sm:w-10"
 
 export const COLUMNS: Column[] = [
   { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
-    cell: "overflow-visible", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
+    /* Its box's tap area reaches past the cell, which clips it as every cell clips its own, 20px out: a cell that clips nothing
+     * would draw a tinted row's hairline under itself alone. */
+    cell: "overflow-clip [overflow-clip-margin:1.25rem]", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
   { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */

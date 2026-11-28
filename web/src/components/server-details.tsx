@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
-import { ageLine, RatingMark, Signed } from "@/components/status"
+import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
@@ -89,6 +89,7 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
   const week = read.state === "loading" ? last ?? read : read
   const retry = { retry: () => setOpening((n) => n + 1), retrying: read.state === "loading" }
   const old = pingAge(h, now)
+  const offline = rate(server).rating === "bad"
   return (
     /* It opens at once. The week's block waits in its own frame, so the read that lands doesn't resize it. */
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
@@ -111,7 +112,9 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
           </Detail>
           <Detail label="Health"><Health server={server} /></Detail>
           <Detail label="Ping p50 / p95">
-            {old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className="text-muted-foreground -my-1.5 inline-flex justify-center align-middle">{pingPair(h)}</Fact> : pingPair(h)}
+            {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
+            {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span> · before it went offline</Quiet>
+              : old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className="text-muted-foreground -my-1.5 inline-flex justify-center align-middle">{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
           <Detail label="Connect p50 / p95">{msPair(h.newConnectionP50Ms, h.newConnectionP95Ms)}</Detail>
           <Detail label="UDP">{{ passed: "Passed", failed: "Failed", unknown: "—" }[server.udp]}</Detail>

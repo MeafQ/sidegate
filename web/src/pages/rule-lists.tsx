@@ -90,7 +90,7 @@ function SourceSection({ source, lists, shown, selected, onSelect }: { source: R
         <span className="shrink-0 pt-1.5">
           {profile === null
             ? <Button size="sm" variant="outline" className="font-normal" onClick={() => onSelect({ kind: "new", into: source.id })}><ListPlusIcon />Add list</Button>
-            : <Button size="sm" variant="outline" className="font-normal" disabled={!canSplit} title={canSplit ? undefined : "No list of this profile has entries to match yet"}
+            : <Button size="sm" variant="outline" className="font-normal" disabled={!canSplit} title={canSplit ? undefined : "No lists in this profile have entries yet"}
               onClick={() => void navigate(fromProfileRoute(source.id), { state: { inApp: true } })}><SplitIcon />Create split route</Button>}
         </span>
       </div>

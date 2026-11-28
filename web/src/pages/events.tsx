@@ -5,11 +5,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { Quiet } from "@/components/status"
 import { ReasonMark, SwitchTimeline, TimelineWaiting } from "@/components/switch-timeline"
+import { useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { REASON_WORDS } from "@/lib/format"
 import { serversRead, switchesRead, useReplaced, useServerIndex, useSwitches, useView } from "@/lib/queries"
 import type { SwitchReason } from "@/lib/schema"
 
 const ALL = "all"
+/** The search params the filters are kept in. */
+const CLIENT = "client"
+const REASON = "reason"
 
 export function EventsPage() {
   const switches = useSwitches()
@@ -18,11 +22,15 @@ export function EventsPage() {
   const servers = useServerIndex()
   /* Once the server list's read has failed, each server a move names is its failed mark, never "Unknown server". */
   const list = useRead(serversRead)
-  const [slot, setSlot] = useState(ALL)
-  const [reason, setReason] = useState(ALL)
+  /* The filters are kept in the address. A reason it names that is none, or a client the view no longer has, is all. */
+  const opened = useOpenedWith()
+  const [slot, setSlot] = useState(() => opened(CLIENT) ?? ALL)
+  const [reason, setReason] = useState(() => { const r = opened(REASON); return r !== null && Object.hasOwn(REASON_WORDS, r) ? r : ALL })
+  useKeptInAddress({ [CLIENT]: slot === ALL ? null : slot, [REASON]: reason === ALL ? null : reason })
   /* Clear goes with the empty result it clears, so it hands the keys to the first filter. */
   const slotFilter = useRef<HTMLButtonElement>(null)
   const slots = view.data?.slots ?? []
+  if (slot !== ALL && view.data && !slots.some((s) => s.id === slot)) setSlot(ALL)
   /* With nothing to filter the selects leave. */
   const none = switches.data?.length === 0 && replaced.length === 0
   return (

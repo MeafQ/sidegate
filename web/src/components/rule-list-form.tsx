@@ -21,7 +21,7 @@ export const Limits = () => (
     { name: "Profiles", words: "Happ or INCY routing profile JSON: a list of each of its buckets, refreshed together" },
   ]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1">
     <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
-    <span>Format &amp; limits</span>
+    <span>Formats &amp; limits</span>
   </Fact>
 )
 

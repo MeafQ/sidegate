@@ -53,7 +53,7 @@ export function useCheck(): { readonly out: boolean; readonly press: () => void 
         const answered = await api.checkForUpdate(false)
         await reread(qc, answered).catch(() => {})
       } catch (error) {
-        say(ending(updateControls.check, "Check for updates", error), signIn)
+        say(ending(updateControls.check, "Update check", error), signIn)
       }
     },
   })

@@ -252,7 +252,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   const nameError = !named ? refusedAt("name") : draft.name !== null && name.trim() === "" ? REQUIRED
     : (plan.kind === "manual" || plan.kind === "single") && nameInUse(lists, name, null) ? NAME_IN_USE : refusedAt("name")
   const listNameError = nameInUse(lists, listName, null) ? NAME_IN_USE : null
-  const missingWords = plan.kind === "profile" && plan.missing.length > 0 ? `Not in its bundles: ${plan.missing.join(", ")}` : null
+  const missingWords = plan.kind === "profile" && plan.missing.length > 0 ? `Missing from profile bundles: ${plan.missing.join(", ")}` : null
   const textError = typed.kind === "refused" ? typed.reason : missingWords ?? refusedAt("text", null)
   const tagsReady = draft.tags.length > 0 && draft.tags.length <= MAX_SELECTED_TAGS && inspection.kind === "read" && bundle !== null
   const can = !out && form.refusal === null && (() => {

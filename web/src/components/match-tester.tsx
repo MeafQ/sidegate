@@ -30,7 +30,7 @@ export type TestedRule = { readonly list: RuleListId | null; readonly listName: 
 export type Verdict = { readonly winner: number | null; readonly shadowed: readonly number[]; readonly words: string; readonly tone: "warn" | "bad" | null }
 
 export function verdictOf(found: RuleListMatch, protocol: Protocol, rules: readonly TestedRule[], everythingElse: string | null): Verdict {
-  const rest = everythingElse ?? "still to pick"
+  const rest = everythingElse ?? "no exit selected"
   if (found.kind === "domain" && protocol === "udp") {
     return { winner: null, shadowed: [], tone: null, words: `Domains match TCP only (UDP 443 is blocked; other UDP ports go to Everything else: ${rest}).` }
   }
@@ -39,10 +39,10 @@ export function verdictOf(found: RuleListMatch, protocol: Protocol, rules: reado
   if (winner === undefined) return { winner: null, shadowed: [], tone: null, words: `No rule matched → Everything else (${rest}).` }
   const rule = rules[winner]
   const named = `Rule ${winner + 1} (${rule.listName})`
-  if (rule.exit === null) return { winner, shadowed, tone: "warn", words: `Matches ${named} → its exit is still to pick.` }
+  if (rule.exit === null) return { winner, shadowed, tone: "warn", words: `Matches ${named} → pick an exit for this rule.` }
   if (rule.offline) return { winner, shadowed, tone: "bad", words: `Matches ${named} → ${rule.exit} is offline; matching traffic is blocked.` }
   const also = shadowed.length === 0 ? "" : ` · also in ${shadowed.length === 1 ? "Rule" : "Rules"} ${shadowed.map((i) => i + 1).join(", ")} (shadowed)`
-  return { winner, shadowed, tone: null, words: `Matches ${named} → ${rule.exit}${also}` }
+  return { winner, shadowed, tone: null, words: `Matches ${named} → ${rule.exit}${also}.` }
 }
 
 /** The tester's state and its presses: a query typed, TCP or UDP, and the last answer, read again on Test or Retry. The answer
@@ -65,7 +65,10 @@ export function useMatchTest() {
       (error: unknown) => {
         if (controller.signal.aborted) return
         const known = error instanceof ApiError
-        setTest({ kind: "failed", words: known ? (error.kind === "validation" ? errorWords(error) : error.kind === "network" ? "Gateway not answering" : errorWords(error)) : "Test failed", retries: !known || error.kind !== "validation" })
+        /* An answer the daemon gave no reason for says what failed, and its status. */
+        const words = !known ? "Test failed" : error.kind === "network" ? "Gateway not answering"
+          : error.kind !== "validation" && error.reason === null ? `Couldn't test destination (HTTP ${error.status})` : errorWords(error)
+        setTest({ kind: "failed", words, retries: !known || error.kind !== "validation" })
       },
     )
   }

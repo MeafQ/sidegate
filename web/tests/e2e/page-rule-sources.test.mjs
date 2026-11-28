@@ -215,7 +215,7 @@ describe("Rule lists, in always-open sections", () => {
       const make = section(again.page, "RoscomVPN").getByRole("button", { name: "Create split route" })
       await make.waitFor()
       assert.equal(await make.isDisabled(), true)
-      assert.equal(await make.getAttribute("title"), "No list of this profile has entries to match yet")
+      assert.equal(await make.getAttribute("title"), "No lists in this profile have entries yet")
     } finally {
       await again.close()
     }

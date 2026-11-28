@@ -62,7 +62,7 @@ export type ViewKey = "name" | "status" | "country" | "source" | "protocol"
  * column's among them: they dim the rows it leaves out, and `end` saves it. Hiding rows there is the search's alone. A source's
  * tab has none. */
 type Filters =
-  | { kind: "view"; fields: FieldValue<ViewKey>[]; end: (matches: number | null) => ReactNode; named: ReadonlySet<string> | null }
+  | { kind: "view"; fields: FieldValue<ViewKey>[]; end: (matches: number | null) => ReactNode; named: ReadonlySet<string> | null; search: { value: string; onChange: (search: string) => void } }
   | { kind: "rule"; fields: FieldValue<RuleKey>[]; end: ReactNode }
 
 /** A group's boxes: whether each server's row stands dimmed, whether it is ticked, whether its box is busy, and the click that
@@ -133,7 +133,9 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
 }) {
   /* Beside a chip line, search starts as a button, so the line has room for a chip at every width. */
   const compactSearch = filters !== undefined
-  const [search, setSearch] = useState("")
+  /* All servers holds its search with its filters, where the address keeps them; a tab's own is its own. */
+  const own = useState("")
+  const [search, setSearch] = filters?.kind === "view" ? [filters.search.value, filters.search.onChange] : own
   const [searching, setSearching] = useState(false)
   /* The server whose details are open, and what they were opened from: the row's name, which takes the keys back when they close. */
   const [serverOpen, setServerOpen] = useState<{ server: ServerView; from: HTMLElement } | null>(null)

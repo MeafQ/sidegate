@@ -1121,7 +1121,7 @@ describe("split routes", () => {
       assert.deepEqual(JSON.parse(requests("POST", "api/rule-lists/match").at(-1).body), { query: "WWW.Video.Example." })
       await ruleAt(page, 2).getByRole("button", { name: /^Actions for rule 2/ }).click()
       await menuItem(page, "Move down").click()
-      await until(async () => (await verdict.innerText()).endsWith("Matches Rule 2 (Community) → Direct · also in Rule 3 (shadowed)"), "the verdict follows the rules' order with no new test")
+      await until(async () => (await verdict.innerText()).endsWith("Matches Rule 2 (Community) → Direct · also in Rule 3 (shadowed)."), "the verdict follows the rules' order with no new test")
       assert.equal(requests("POST", "api/rule-lists/match").length, 1)
       await main(page).getByRole("radio", { name: "UDP" }).click()
       await until(async () => (await verdict.innerText()).includes("Domains match TCP only (UDP 443 is blocked; other UDP ports go to Everything else: Direct)."), "UDP's domain rule")

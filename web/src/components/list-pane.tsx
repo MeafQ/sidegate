@@ -399,7 +399,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
           <Button size="sm" variant="outline" disabled={route.locked} onClick={() => route.removeRuleOf(list.id)}>Remove rule</Button>
           <Button size="sm" variant="ghost" disabled={route.locked} onClick={() => route.pickAnother(list.id)}>Pick another</Button>
         </> : undefined}>
-          {source?.name ?? "Its profile"} no longer has this list.{snapshot && ` Still matching the ${snapshot} snapshot.`}{!inRoute && " Remove it from its split routes; sidegate removes it once unused."}
+          {source?.name ?? "Its profile"} no longer has this list.{snapshot && ` Still matching the ${snapshot} snapshot.`}{!inRoute && " Remove it from split routes below; sidegate deletes it once unused."}
         </Trouble>
       )}
       {missingShown && source !== null && (
@@ -517,7 +517,7 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
       {source.fetch.missingTags.length > 0 && !refreshTroubled(source) && <Trouble tone="warn" words={`Missing ${source.fetch.missingTags.length === 1 ? "tag" : "tags"}: ${source.fetch.missingTags.join(", ")}`} />}
       <Section title="Lists" aside={profile === null
         ? <Button size="sm" variant="outline" onClick={() => onSelect({ kind: "new", into: source.id })}><ListPlusIcon />Add list</Button>
-        : <Button size="sm" variant="outline" disabled={!canSplit} title={canSplit ? undefined : "No list of this profile has entries to match yet"} onClick={() => void navigate(fromProfileRoute(source.id), { state: { inApp: true } })}><SplitIcon />Create split route</Button>}>
+        : <Button size="sm" variant="outline" disabled={!canSplit} title={canSplit ? undefined : "No lists in this profile have entries yet"} onClick={() => void navigate(fromProfileRoute(source.id), { state: { inApp: true } })}><SplitIcon />Create split route</Button>}>
         {lists.length === 0 ? <Quiet className="text-xs">No lists yet</Quiet> : (
           <ul className="flex flex-col">
             {lists.map((l) => {
@@ -536,7 +536,7 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
         )}
       </Section>
       {profile !== null && (
-        <Section title="Profile">
+        <Section title="Routing order">
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
             <dt className="text-muted-foreground">Order</dt><dd>{(profile.order.length > 0 ? profile.order : ["block", "proxy", "direct"] as const).map((a) => ACTION_WORDS[a]).join(" → ")}</dd>
             <dt className="text-muted-foreground">Everything else</dt><dd>{ACTION_WORDS[profile.defaultExit]}</dd>
