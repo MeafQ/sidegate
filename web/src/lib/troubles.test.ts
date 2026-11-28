@@ -36,11 +36,12 @@ const troubles = (source: SourceView, servers: ServerView[] | null = UP, failove
 const traffic = (quota: Partial<Quota>) => of(sub({ quota })).facts?.traffic
 
 describe("a source's failovers in a week", () => {
-  test("under 7 are no trouble, 7 to 20 amber and 21 or more red, in the dot and in words", () => {
+  test("under 7 are no trouble, and 7 or more amber however many, in the dot and in words: red is for what is offline now", () => {
     assert.deepEqual([troubles(sub(), UP, 6), of(sub(), UP, 6).dot.rating], [[], "good"])
     assert.deepEqual([troubles(sub(), UP, 7), of(sub(), UP, 7).dot], [["warn 7 failovers in 7d"], { kind: "rated", rating: "unstable", why: ["7 failovers in 7d"] }])
     assert.deepEqual(troubles(sub(), UP, 20), ["warn 20 failovers in 7d"])
-    assert.deepEqual([troubles(sub(), UP, 21), of(sub(), UP, 21).dot.rating], [["bad 21 failovers in 7d"], "bad"])
+    assert.deepEqual([troubles(sub(), UP, 21), of(sub(), UP, 21).dot.rating], [["warn 21 failovers in 7d"], "unstable"])
+    assert.deepEqual([troubles(sub(), UP, 152), of(sub(), UP, 152).dot.rating], [["warn 152 failovers in 7d"], "unstable"])
   })
   test("are the week's, not the moves the daemon counts for the source's own slots, and count for nothing until the week is read", () => {
     assert.deepEqual(troubles({ ...sub(), moves7d: 30 }, UP, 7), ["warn 7 failovers in 7d"])
@@ -384,10 +385,10 @@ describe("a source's week as drawn", () => {
 describe("a group's dot", () => {
   const servers = new Map(UP.map((s) => [s.id, s]))
   const group = (moves7d: number) => groupState({ resolved: ["a", "b"] as LineageId[], firstChoice: "a" as LineageId, moves7d }, servers)
-  test("is Online under 7 failovers in a week, Unstable from 7 and Offline from 21", () => {
+  test("is Online under 7 failovers in a week and Unstable from 7, however many: failovers never make it Offline", () => {
     assert.equal(group(6).rating, "good")
     assert.deepEqual([group(7).rating, group(7).why], ["unstable", ["7 failovers in 7d"]])
-    assert.deepEqual([group(20).rating, group(21).rating], ["unstable", "bad"])
+    assert.deepEqual([group(20).rating, group(21).rating, group(150).rating], ["unstable", "unstable", "unstable"])
     assert.deepEqual(group(21).why, ["21 failovers in 7d"])
   })
 })

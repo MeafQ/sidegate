@@ -7,9 +7,9 @@ import { listTrouble, refreshTroubled, sourceOf } from "./rule-sources.ts"
 /** Amber or red. */
 export type Tone = "warn" | "bad"
 
-/** Each failover drops every connection of every slot on it: once a day is noticeable, three a day is a broken evening. */
+/** Each failover drops every connection of every slot on it: once a day is noticeable. However many, they are amber: red is kept
+ * for traffic that is offline now, and a week's failovers are a history, not an outage. */
 export const FAILOVERS_WARN = 7
-export const FAILOVERS_BAD = 21
 const EXPIRY_WARN_DAYS = 7
 const TRAFFIC_LOW = 0.1
 const READING_OLD_MS = DAY
@@ -56,7 +56,7 @@ export const leftAmount = ({ left, limit }: Left) => (left > 0 ? size(left) : no
 /** "100 GB left", the list's trouble words. */
 export const leftWords = (t: Left) => `${leftAmount(t)} left`
 
-export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_BAD ? "bad" : n >= FAILOVERS_WARN ? "warn" : null)
+export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_WARN ? "warn" : null)
 export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
 
 /** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. `lists` is

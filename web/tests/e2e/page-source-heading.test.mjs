@@ -16,7 +16,7 @@ const STATES = {
   soon: { dot: "Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing", words: "Expires in 3d 5.0 GB 7d 9 6h ago",
     tones: { "Expires in 3d": "warn", "5.0 GB": "warn", "7d": "muted", "9": "warn", "6h ago": "warn" }, listTones: { "5.0 GB left": "warn", "9 failovers in 7d": "warn", "Refresh failing": "warn" }, list: "3 Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing" },
   expired: { dot: "Expired 2d ago · 25 failovers in 7d", words: "Expired 2d ago 7d 25 24m ago",
-    tones: { "Expired 2d ago": "bad", "25": "bad" }, listTones: { "25 failovers in 7d": "bad" }, list: "3 Expired 2d ago · 25 failovers in 7d" },
+    tones: { "Expired 2d ago": "bad", "25": "warn" }, listTones: { "25 failovers in 7d": "warn" }, list: "3 Expired 2d ago · 25 failovers in 7d" },
   limit: { dot: "0 GB left · Refresh failing", words: "Expires in 30d 0 GB 6d 7d 6h ago",
     tones: { "0 GB": "bad", "6d": "plain", "7d": "muted", "6h ago": "warn" }, listTones: { "0 GB left": "bad", "Refresh failing": "warn" }, list: "3 0 GB left · Refresh failing" },
   stale: { dot: "Online", words: "Expires in 40d — GB 7d 24m ago", tones: { "— GB": "muted", "7d": "muted" }, list: "3" },
