@@ -67,6 +67,9 @@ const CHECK_MS = 20_000
 /** A rule list's fetch before its write or an inspection ends in 45 s at most, rulelist.FetchTimeout, a multi-MB bundle's download
  * and decoding with it. 60 s leaves its way there and back. */
 export const LIST_FETCH_MS = 60_000
+/** How long a rule list's write waits: a pasted list's fetches nothing, so it ends as any write does; one of a URL or a bundle reads
+ * it first. */
+const fetchesFirst = (pressed: RuleListInput | RuleSourceInput) => ("origin" in pressed && pressed.origin.kind === "manual" ? END_MS : LIST_FETCH_MS)
 /** A reason the page doesn't know, or none, is worded by the message. */
 const ErrorBody = z.object({
   kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
@@ -355,8 +358,8 @@ export const actions = {
   deleteSplitRoute: (id: SplitRouteId): Action<void, unknown, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/split-routes/${id}`, body: none, settles: "state", answer: accepted }),
   createSplitRoute: (opening: string): Action<SplitRouteInput, SplitRouteView> => ({ control: control(`new-split-route:${opening}`), method: "PUT", path: "api/split-routes", creates: SPLIT_ROUTES, body: whole, settles: "state", answer: SplitRouteView }),
   /** A stored rule list's settings: its name, its pasted text, or the tags it picks of a bundle, which are read before the write lands,
-   * so it waits LIST_FETCH_MS for an answer. */
-  ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView, endMs: LIST_FETCH_MS }),
+   * so it waits LIST_FETCH_MS for an answer; a pasted list's reads nothing, and waits as any write does. */
+  ruleList: (id: RuleListId): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView, endMs: fetchesFirst }),
   /** A list's delete. A single source's list, and a bundle's last, take their source with them, so they name its revision. */
   deleteRuleList: (id: RuleListId): Action<number | null, unknown, ItemWay> => ({
     control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-lists/${id}`, body: none, settles: "state", answer: accepted,
@@ -367,10 +370,10 @@ export const actions = {
    * whichever it sends. */
   addRuleList: (opening: string): Action<RuleListInput | RuleSourceInput, RuleListView | RuleSourceCreated> => ({
     control: control(`add-rule-list:${opening}`), method: "PUT", path: "api/rule-lists", to: (pressed) => ("initial" in pressed ? "api/rule-sources" : "api/rule-lists"),
-    body: whole, settles: "state", answer: z.union([RuleSourceCreated, RuleListView]), endMs: LIST_FETCH_MS,
+    body: whole, settles: "state", answer: z.union([RuleSourceCreated, RuleListView]), endMs: fetchesFirst,
   }),
   /** A stored rule source's settings: its name, URL and schedule. A new URL is read first. */
-  ruleSource: (id: RuleSourceId): Action<RuleSourceUpdate, RuleSourceView, ItemWay> => ({ control: control(`rule-source:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-sources/${id}`, body: whole, settles: "state", answer: RuleSourceView, endMs: LIST_FETCH_MS }),
+  ruleSource: (id: RuleSourceId): Action<RuleSourceUpdate, RuleSourceView, ItemWay> => ({ control: control(`rule-source:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-sources/${id}`, body: whole, settles: "state", answer: RuleSourceView, endMs: () => LIST_FETCH_MS }),
   /** A source's delete, its lists and URL with it. */
   deleteRuleSource: (id: RuleSourceId): Action<void, unknown, ItemWay> => ({ control: control(`rule-source:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-sources/${id}`, body: none, settles: "state", answer: accepted }),
   refreshRuleSource: (id: RuleSourceId): Action<void, unknown> => ({ control: control(`refresh-rule-source:${id}`), method: "POST", path: `api/rule-sources/${id}/refresh`, body: none, settles: "state", answer: accepted }),

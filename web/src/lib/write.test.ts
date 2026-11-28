@@ -154,7 +154,7 @@ describe("the table of orderings", () => {
     assert.equal(w.sent.length, 2, "the resend went with no one watching")
     let heard = 0
     w.writes.subscribe(() => { heard++ })
-    assert.deepEqual(w.writes.shown(box.control), { phase: "out", sent: { ticked: true }, way: null, slow: true, answer: null, refusal: null, landings: 0, saved: 0, made: null, kept: null })
+    assert.deepEqual(w.writes.shown(box.control), { phase: "out", sent: { ticked: true }, way: null, slow: true, answer: null, refusal: null, landings: 0, saved: 0, made: null, kept: null, failedWith: null })
     await w.land(1)
     await w.read()
     assert.ok(heard > 0)
@@ -218,7 +218,7 @@ describe("the table of orderings", () => {
     assert.equal(ticked(w, AMS), true)
   })
 
-  test("a 502 or 503 answered every time: six attempts under one key, at 30 s one 'timed out' toast with Retry, which resends the same key", async () => {
+  test("a 502 or 503 answered every time but the last attempt's: six attempts under one key, at 30 s one toast naming the last server error, with Retry, which resends the same key", async () => {
     const w = world()
     const box = actions.tick(EU, AMS)
     w.press(box, { ticked: true })
@@ -228,9 +228,9 @@ describe("the table of orderings", () => {
     }
     assert.deepEqual(w.sent.map((s) => s.at), [0, 1_000, 2_000, 4_000, 8_000, 15_000])
     await w.wait(14_999)
-    assert.deepEqual(w.toasts(), [])
+    assert.deepEqual(w.toasts(), [], "the last attempt is still out")
     await w.wait(1)
-    assert.deepEqual(w.toasts(), ["EU · timed out · Retry"])
+    assert.deepEqual(w.toasts(), ["EU · HTTP 502 · Retry"])
     assert.equal(w.sent.every((s) => s.signal.aborted), true, "every attempt is aborted at 30 s")
     assert.deepEqual(w.asked, ["state"], "a fresh read is asked for")
     await w.read()
@@ -238,6 +238,42 @@ describe("the table of orderings", () => {
     w.said[0].act()
     assert.deepEqual(new Set(w.keys()), new Set(["k1"]))
     assert.equal(w.sent.length, 7)
+  })
+
+  test("a pasted list's write ends at 30 s as any write's does; one whose list is fetched first waits 60 s", () => {
+    const list = actions.ruleList("l1")
+    assert.equal(list.endMs?.({ name: "Mine", origin: { kind: "manual", text: "a.example\n" } }), 30_000)
+    assert.equal(list.endMs?.({ name: "Mine", origin: { kind: "from", sourceId: "s1" as never, pick: { kind: "tags", tags: ["google"] } } }), 60_000)
+  })
+
+  test("a 503 answered to every attempt ends the write as the last one comes back, not at 30 s, and names the 503", async () => {
+    const w = world()
+    const box = actions.tick(EU, AMS)
+    w.press(box, { ticked: true })
+    for (const [i, ms] of [1_000, 1_000, 2_000, 4_000, 7_000].entries()) {
+      await w.refuse(i, { kind: "unknown", status: 503 })
+      await w.wait(ms)
+    }
+    assert.deepEqual(w.toasts(), [], "a resend is still to come")
+    await w.refuse(5, { kind: "unknown", status: 503 })
+    assert.deepEqual(w.toasts(), ["EU · HTTP 503 · Retry"], "no resend is left and none is out")
+    assert.equal(w.sent.every((s) => s.signal.aborted), true)
+    assert.deepEqual(w.asked, ["state"], "a fresh read is asked for")
+    await w.read()
+    assert.equal(isPending(w.writes.shown(box.control).phase), false)
+    assert.equal(noAnswer(w.writes.shown(box.control).phase), true, "kept for Retry")
+  })
+
+  test("no connection on every attempt ends as they all come back, still timed out: no server error was answered", async () => {
+    const w = world()
+    const box = actions.tick(EU, AMS)
+    w.press(box, { ticked: true })
+    for (const [i, ms] of [1_000, 1_000, 2_000, 4_000, 7_000].entries()) {
+      await w.refuse(i, NO_CONNECTION)
+      await w.wait(ms)
+    }
+    await w.refuse(5, NO_CONNECTION)
+    assert.deepEqual(w.toasts(), ["EU · timed out · Retry"])
   })
 
   test("a read that began before the 30 s end and lands after it settles nothing; the next one does", async () => {
@@ -1657,7 +1693,7 @@ describe("the machine of one write", () => {
   test("a timer of an earlier press moves nothing on a later press's write", () => {
     const box = actions.tick(EU, AMS) as Action<unknown, unknown>
     const write: Write<unknown> = { key: "k2", method: "PUT", path: box.path, bytes: '{"ticked":true}', precondition: null, made: null, pressed: { ticked: true }, edits: new Map() }
-    const record: Pending<unknown> = { write, action: box, how: { what: "EU" }, startedAt: 7 as Seq, slow: false, phase: { kind: "out", attempts: 1, front: 0, unsure: false } }
+    const record: Pending<unknown> = { write, action: box, how: { what: "EU" }, startedAt: 7 as Seq, slow: false, phase: { kind: "out", attempts: 1, front: 0, unsure: false, resent: 0, failed: 0, status: null } }
     const reads: Reads = { state: { data: undefined, landedBeganAt: null }, settings: { data: undefined, landedBeganAt: null } }
     for (const n of [1, 6]) assert.deepEqual(step(record, { kind: "timer", of: 3 as Seq, n, at: 9 as Seq }, reads), { next: record, effects: [] }, `timer ${n}`)
     assert.equal(step(record, { kind: "timer", of: 7 as Seq, n: 6, at: 9 as Seq }, reads).next?.phase.kind, "unanswered", "its own press's end ends it")
@@ -1670,7 +1706,8 @@ describe("every toast the page can say", () => {
   /* An Exit pick as the slot's tile presses it: the daemon's Exit reasons name the Exit picked and Open its page, the rest the slot. */
   const pick: PressHow<unknown>["refused"] = (r) => (r.reason === "groupEmpty" || r.reason === "sourceEmpty" ? { what: "Empty", open: r.reason === "groupEmpty" ? "/groups/empty" : undefined } : undefined)
   const cases: [Ending, PressHow<unknown>["refused"], string][] = [
-    [{ kind: "noAnswer" }, undefined, "danger EU · timed out · Retry, stays"],
+    [{ kind: "noAnswer", status: null }, undefined, "danger EU · timed out · Retry, stays"],
+    [{ kind: "noAnswer", status: 503 }, undefined, "danger EU · HTTP 503 · Retry, stays"],
     [{ kind: "front", status: 413, retry: false }, undefined, "danger EU · HTTP 413, leaves"],
     [{ kind: "front", status: 429, retry: true }, undefined, "danger EU · HTTP 429 · Retry, stays"],
     [{ kind: "refused", refusal: { code: "validation", reason: "sourceEmpty", detail: null, message: "That source has no servers now.", status: 422, revision: 1, field: null } }, undefined, "danger EU · no servers, leaves"],

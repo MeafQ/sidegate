@@ -124,7 +124,7 @@ function KeyField({ view }: { view: View | undefined }) {
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className="text-warning">{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
-      {line === `${KEY_FIELD}-no-answer` && <NoAnswer id={line} />}
+      {line === `${KEY_FIELD}-no-answer` && <NoAnswer id={line} status={write.failedWith} />}
     </Field>
   )
 }
@@ -203,7 +203,7 @@ function AnalyticsForm() {
   })
   return (
     <AnalyticsCard under={<>
-      {noAnswer(form.phase) && <NoAnswer />}
+      {noAnswer(form.phase) && <NoAnswer status={form.failedWith} />}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
       {saved !== null && form.shown.days < saved && <p className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
     </>} choices={

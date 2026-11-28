@@ -65,15 +65,15 @@ type Plan =
 type Then = "insert" | "lists" | "route"
 
 /** The line under the text that says what it is, as tall whatever it says, so the pane never jumps. */
-function StatusLine({ id, inspection, error, unanswered, typed, inUse, retrying, onRetry }: {
-  id: string; inspection: Inspection; error: string | null; unanswered: boolean; typed: ReturnType<typeof readRuleText>; inUse: boolean
+function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUse, retrying, onRetry }: {
+  id: string; inspection: Inspection; error: string | null; unanswered: boolean; failedWith: number | null; typed: ReturnType<typeof readRuleText>; inUse: boolean
   /** The failure a Retry is out for: its line stays, its Retry spinning, so the keys stay on it. */
   retrying: string | null
   onRetry: () => void
 }) {
   const line = "flex h-5 min-w-0 items-center gap-2 text-xs max-sm:h-8 max-sm:leading-4"
   if (error !== null) return <FieldError id={`${id}-error`} className={line}><span title={error} className={CUT}>{error}</span></FieldError>
-  if (unanswered) return <div className={line}><NoAnswer id={`${id}-no-answer`} /></div>
+  if (unanswered) return <div className={line}><NoAnswer id={`${id}-no-answer`} status={failedWith} /></div>
   const failed = typed.kind === "url" ? (inspection.kind === "failed" ? inspection.words : inspection.kind === "running" ? retrying : null) : null
   if (failed !== null) {
     const words = `Couldn't read the URL: ${failed}`
@@ -275,7 +275,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   }
   const unanswered = noAnswer(form.phase)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
-  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, saving: false, slow: form.slow, word: "Add", notice: null, unheard: false, retry: form.retry } : null)
+  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, saving: false, slow: form.slow, word: "Add", notice: null, unheard: false, failedWith: null, retry: form.retry } : null)
   /* A move the pane makes of its own drops what was typed: it was read already, and the pane it moves to says what came of it. */
   const moveOn = (next: Inspect) => {
     form.discard()
@@ -313,7 +313,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
                 {typed.kind === "url" ? <TextMark kind="url" label="URL" /> : typed.kind === "pasted" ? <TextMark kind="pasted" label={counted(typed.entries, "entry", "entries")} count={typed.entries} /> : null}
               </InputGroup>
               <div ref={line} className="contents">
-                <StatusLine id={`${f}-text`} inspection={inspection} error={textError} unanswered={unanswered} typed={typed} inUse={plan.kind === "inUse"} retrying={retrying} onRetry={retryRead} />
+                <StatusLine id={`${f}-text`} inspection={inspection} error={textError} unanswered={unanswered} failedWith={form.failedWith} typed={typed} inUse={plan.kind === "inUse"} retrying={retrying} onRetry={retryRead} />
               </div>
             </Field>
           )}
@@ -343,7 +343,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
         <ProfileMapping profile={profile} route={route} view={view} servers={servers} serverList={serverList} busy={busy} can={can} proxy={proxy} everythingElse={everythingElse}
           then={pressed} slow={form.slow} onProxy={setProxy} onEverythingElse={setEverythingElse} onPress={press} />
       )}
-      {form.unheard && <div className="flex items-center gap-2 px-3 pb-3"><NoAnswer /><Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button></div>}
+      {form.unheard && <div className="flex items-center gap-2 px-3 pb-3"><NoAnswer status={form.failedWith} /><Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button></div>}
       {plan.kind !== "profile" && (
         <div data-slot="inspector-footer" className="flex flex-wrap items-center gap-2 border-t px-3 py-3">
           <span className="mr-auto flex min-w-0 items-center"><Limits /></span>

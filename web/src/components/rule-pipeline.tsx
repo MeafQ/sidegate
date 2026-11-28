@@ -193,7 +193,9 @@ const unloadedOf = (rules: readonly DraftRule[], view: View) =>
 
 /** Over the Save bar's buttons, so it is in sight wherever the page is scrolled: why the daemon refused the write, naming the lists it
  * is about where the draft knows them, and Retry while it never answered. Nothing while the write has neither. */
-export function WriteTrouble({ refusal, unheard, rules, view, onRetry, className }: { refusal: Refusal | null; unheard: boolean; rules: readonly DraftRule[]; view: View; onRetry: () => void; className?: string }) {
+export function WriteTrouble({ refusal, unheard, failedWith, rules, view, onRetry, className }: {
+  refusal: Refusal | null; unheard: boolean; failedWith: number | null; rules: readonly DraftRule[]; view: View; onRetry: () => void; className?: string
+}) {
   if (refusal === null && !unheard) return null
   const unloaded = refusal?.reason === "ruleListEmpty" ? unloadedOf(rules, view) : []
   return (
@@ -201,7 +203,7 @@ export function WriteTrouble({ refusal, unheard, rules, view, onRetry, className
       {refusal !== null && <FieldError>{unloaded.length > 0 ? `${listed(unloaded)} not loaded yet` : splitRouteRefusalWords(refusal)}</FieldError>}
       {unheard && (
         <div className="flex items-center gap-2">
-          <NoAnswer />
+          <NoAnswer status={failedWith} />
           <Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button>
         </div>
       )}

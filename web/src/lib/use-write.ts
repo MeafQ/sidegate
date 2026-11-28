@@ -31,7 +31,7 @@ type Last = {
   readonly creation: Made
   /** `write`, ended with its fate unknown and kept for Retry and for a press of the same request. `unanswered`: an attempt may
    * have landed. Null while it is out, or once its fate is known. */
-  readonly kept: { readonly unanswered: boolean } | null
+  readonly kept: { readonly unanswered: boolean; readonly status: number | null } | null
   /** The daemon's refusal of `write` that this way draws, until its next press, its draft's next edit or end, or a discard. */
   readonly refusal: Refusal | null
 }
@@ -106,7 +106,7 @@ export function startWrites(io: WritesIo): Writes {
     const next: Shown<unknown, Answered> = {
       phase, sent: record?.write.pressed ?? null, way: record?.how.way ?? null, slow: record?.slow ?? false,
       answer: answers.get(control) ?? null, refusal: last?.refusal ?? null, landings: landings.get(control) ?? 0, saved: saved.get(control) ?? 0,
-      made: last?.write.made ?? null, kept: last?.kept ? last.write.pressed : null,
+      made: last?.write.made ?? null, kept: last?.kept ? last.write.pressed : null, failedWith: last?.kept?.status ?? null,
     }
     shownOf.set(control, (shownOf.get(control) ?? new Map()).set(way, next))
     return next
@@ -140,7 +140,7 @@ export function startWrites(io: WritesIo): Writes {
         at(SLOW_MS, () => ({ kind: "slow", of }))
         timers.set(control, [
           ...SCHEDULE_MS.map((ms, i) => at(ms, () => ({ kind: "timer", of, n: i + 1, at: stamp() }))),
-          at(subject.action.endMs ?? END_MS, () => ({ kind: "timer", of, n: 6, at: stamp() })),
+          at(subject.action.endMs?.(subject.write.pressed) ?? END_MS, () => ({ kind: "timer", of, n: 6, at: stamp() })),
         ])
         return
       }
@@ -202,7 +202,7 @@ export function startWrites(io: WritesIo): Writes {
       case "gone":
         return retire(control, ways.get(control)?.last.get(way)?.creation ?? null)
       case "lost":
-        keepOn(control, way, (last) => ({ ...last, kept: { unanswered: effect.kept.unanswered } }))
+        keepOn(control, way, (last) => ({ ...last, kept: { unanswered: effect.kept.unanswered, status: effect.kept.status } }))
         return
       case "found":
         for (const [name, last] of ways.get(control)?.last ?? []) {
@@ -469,6 +469,7 @@ export function startWrites(io: WritesIo): Writes {
         sending: record?.phase.kind === "out",
         slow: now.phase === "out" && now.slow && now.way === (form.way ?? null),
         unheard,
+        failedWith: now.failedWith,
         retries: unheard && edits.every(([field, edit]) => last.write.edits.get(field) === edit.at),
         phase: now.phase,
         way: now.phase === "out" ? now.way as W | null : null,

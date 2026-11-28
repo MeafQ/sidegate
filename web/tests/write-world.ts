@@ -1,7 +1,7 @@
 /* The table's and the random runs' world: the page's real store and actions, loaded as Vite builds them, against a
  * model daemon that keeps keys and revisions as API.md says, a model query cache, and node's mock timers. */
 import { mock } from "node:test"
-import type { GroupId, LineageId, SettingsView, SlotEdit, SlotId, SourceId, View } from "../src/lib/schema.ts"
+import type { GroupId, LineageId, RuleListInput, SettingsView, SlotEdit, SlotId, SourceId, View } from "../src/lib/schema.ts"
 import type { Action, Answer, ControlKey, PressHow, ReadData, ReadEvent, ReadName, Toast, Write, Writes, WritesIo } from "../src/lib/write.ts"
 
 /** api.ts's, which node's own TypeScript can't read. */
@@ -16,6 +16,7 @@ type Actions = {
   source: (id: SourceId) => Action<Record<string, unknown>, unknown>
   deleteSource: (id: SourceId) => Action<void, unknown>
   probe: (id: LineageId) => Action<void, unknown>
+  ruleList: (id: string) => Action<RuleListInput, unknown>
 }
 
 const { pageModules } = await import(new URL("./page-modules.mjs", import.meta.url).href)

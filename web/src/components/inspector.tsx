@@ -141,7 +141,7 @@ function GuardBar({ page }: { page: PageBlocker }) {
           </span>
         </span>
         {/* A Save pressed here that had no answer says so here, not at the pane's foot. */}
-        {held.unheard && !held.busy && <NoAnswerRetry onRetry={held.retry} />}
+        {held.unheard && !held.busy && <NoAnswerRetry status={held.failedWith} onRetry={held.retry} />}
         {held.notice && <Quiet className="text-[11px] leading-snug">{held.notice}</Quiet>}
       </div>
     </div>

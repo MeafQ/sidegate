@@ -162,13 +162,13 @@ const SAVE_LIST = "Save list"
 const SAVE = "Save"
 
 /** A Save's no answer and its Retry. In the guard bar while it stands, where that Save was pressed; else at the pane's foot. */
-export const NoAnswerRetry = ({ onRetry, className }: { onRetry: () => void; className?: string }) => (
-  <div className={cn("flex items-center gap-2", className)}><NoAnswer /><Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button></div>
+export const NoAnswerRetry = ({ status, onRetry, className }: { status: number | null; onRetry: () => void; className?: string }) => (
+  <div className={cn("flex items-center gap-2", className)}><NoAnswer status={status} /><Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button></div>
 )
 /** The pane's foot's no answer, left to the guard bar while it stands. */
-function FootNoAnswer({ unheard, onRetry }: { unheard: boolean; onRetry: () => void }) {
+function FootNoAnswer({ unheard, status, onRetry }: { unheard: boolean; status: number | null; onRetry: () => void }) {
   const guarded = useContext(GuardShown)
-  return unheard && !guarded ? <NoAnswerRetry onRetry={onRetry} className="px-3 pb-3" /> : null
+  return unheard && !guarded ? <NoAnswerRetry status={status} onRetry={onRetry} className="px-3 pb-3" /> : null
 }
 
 /* ───── a stored source's form, a single URL's list's too ───── */
@@ -272,7 +272,7 @@ function useSourceSettings(source: RuleSourceView, view: View, list: RuleListVie
   const can = form.dirty && !out && form.refusal === null && nameError === null && draft.name.trim() !== "" && !urlBad
   const save = () => { if (can) { if (form.retries) form.retry(); else form.press() } }
   const interrupting = form.changed.has("url")
-  useHold(form.dirty ? { name: source.name, discard: form.discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word, notice: notice(interrupting), unheard: form.unheard, retry: form.retry } : null)
+  useHold(form.dirty ? { name: source.name, discard: form.discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word, notice: notice(interrupting), unheard: form.unheard, failedWith: form.failedWith, retry: form.retry } : null)
   const fields = (
     <>
       <SourceUrlField id={id} source={source} value={draft.url} disabled={out} refused={refusedAt("url")} onType={(next) => form.edit({ url: next })} onKeep={() => form.edit({}, ["url"])} />
@@ -378,7 +378,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
   const clients = presentClients([list], view)
   const interrupting = form.changed.has("text") || form.changed.has("tags")
   const notice = noticeOf(clients, interrupting)
-  useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word: SAVE_LIST, notice, unheard: form.unheard, retry: form.retry } : null)
+  useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word: SAVE_LIST, notice, unheard: form.unheard, failedWith: form.failedWith, retry: form.retry } : null)
   const [deleting, setDeleting] = useState(false)
   const serverList = useRead(serversRead)
   const failed: FailedRead | null = text === undefined && textRead.isError ? { error: textRead.error, retry: () => void textRead.refetch(), retrying: textRead.isFetching } : null
@@ -443,7 +443,7 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
       <Section title="Used by"><UsedBy lists={[list]} view={view} servers={servers} focus={list.id} /></Section>
       {form.refusal !== null && form.refusal.field === null && <FieldError className="px-3 pb-2">{refusalWords(form.refusal)}</FieldError>}
       {nameError !== null && <FieldError className="px-3 pb-2">{nameError}</FieldError>}
-      <FootNoAnswer unheard={form.unheard} onRetry={form.retry} />
+      <FootNoAnswer unheard={form.unheard} status={form.failedWith} onRetry={form.retry} />
       <Footer clients={clients} interrupting={interrupting} dirty={form.dirty} out={out} can={can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
         onDelete={profiled ? null : () => setDeleting(true)} onDiscard={discard} onSave={save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleList", ruleList: list }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
@@ -478,7 +478,7 @@ function SingleListPane({ list, source, view, servers }: { list: RuleListView; s
         <FetchSummary refresh={refresh} />
       </Section>
       <Section title="Used by"><UsedBy lists={[list]} view={view} servers={servers} focus={list.id} /></Section>
-      <FootNoAnswer unheard={form.unheard} onRetry={form.retry} />
+      <FootNoAnswer unheard={form.unheard} status={form.failedWith} onRetry={form.retry} />
       <Footer clients={clients} interrupting={settings.interrupting} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE_LIST}
         onDelete={() => setDeleting(true)} onDiscard={form.discard} onSave={settings.save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleList", ruleList: list }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}
@@ -556,7 +556,7 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
         <FetchSummary refresh={refresh} />
       </Section>
       <Section title="Used by"><UsedBy lists={lists} view={view} servers={servers} focus={null} /></Section>
-      <FootNoAnswer unheard={form.unheard} onRetry={form.retry} />
+      <FootNoAnswer unheard={form.unheard} status={form.failedWith} onRetry={form.retry} />
       <Footer clients={clients} interrupting={settings.interrupting} dirty={form.dirty} out={out} can={settings.can} saving={form.sending && form.way === "save"} slow={form.slow} word={SAVE}
         onDelete={() => setDeleting(true)} onDiscard={form.discard} onSave={settings.save} />
       {deleting && <DeleteDialog doomed={{ kind: "ruleSource", ruleSource: source }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(false)} />}

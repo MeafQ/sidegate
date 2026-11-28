@@ -176,9 +176,10 @@ export function SettingsDialog({ title, description, described = false, held, di
   )
 }
 
-/** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words. */
-export const NoAnswer = ({ id }: { id?: string }) => (
-  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />Request timed out</p>
+/** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words, which name the
+ * server error its attempts last came back with, `status`, where one did. */
+export const NoAnswer = ({ id, status = null }: { id?: string; status?: number | null }) => (
+  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />{status === null ? "Request timed out" : `Server error (HTTP ${status})`}</p>
 )
 
 // ───── a stored source ─────
@@ -360,7 +361,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
         </FieldGroup>
         {state === "unheard" && (
           <div className="flex items-center gap-2">
-            <NoAnswer id={`${f}-no-answer`} />
+            <NoAnswer id={`${f}-no-answer`} status={form.failedWith} />
             <Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button>
           </div>
         )}
@@ -480,7 +481,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
                 : typed.kind === "pasted" ? <TextMark kind="pasted" label={typed.links === null ? "Pasted text" : counted(typed.links, "link")} count={typed.links} /> : null}
             </InputGroup>
             {problem !== null && <FieldError id={`${f}-source-error`}>{problem}</FieldError>}
-            {problem === null && unanswered && <NoAnswer id={`${f}-no-answer`} />}
+            {problem === null && unanswered && <NoAnswer id={`${f}-no-answer`} status={form.failedWith} />}
           </Field>
           {pasted && (
             <Field className="max-w-60">

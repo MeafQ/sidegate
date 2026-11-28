@@ -36,8 +36,9 @@ export type Action<B, R, W extends string = string> = {
   readonly settles: ReadName | "none"
   /** Parses a 2xx body. A body that doesn't parse is version skew and reads as `unknown`: it may have landed. */
   readonly answer: ZodType<R>
-  /** When a write with no answer ends, from its first send, where the daemon may take longer than END_MS to answer. */
-  readonly endMs?: number
+  /** When a write with no answer ends, from its first send, where what was pressed has the daemon take longer than END_MS to
+   * answer, as a list it fetches first. */
+  readonly endMs?: (pressed: B) => number
   /** A yes that did nothing, in words: a press whose Test failed or couldn't run moved nothing. The toast says it, wherever the
    * reader is, once the write settles. Null: the yes did what was pressed. A method, so an action stands as one of any answer. */
   failed?(answer: R): Failed | null
@@ -191,12 +192,14 @@ export type Pending<B> = {
   readonly phase:
     /** Attempts out by the schedule. `attempts` counts sends; `front` those answered from in front of the daemon, which
      * never reached it. While another may have, the write may have landed. `unsure`: it is a lost write sent again under
-     * its key, which an earlier record's attempt may have landed. */
-    | { readonly kind: "out"; readonly attempts: number; readonly front: number; readonly unsure: boolean }
+     * its key, which an earlier record's attempt may have landed. `resent`: the schedule's resends sent so far; `failed`, the
+     * attempts that came back unknown, and `status`, the last server error among them, null while none was. */
+    | { readonly kind: "out"; readonly attempts: number; readonly front: number; readonly unsure: boolean; readonly resent: number; readonly failed: number; readonly status: number | null }
     /** Answered at `since`. Pending until the read passes the landmark, then the ending is said. A read begun after
      * `since` shows the write, so the store keeps one out or due until then. */
     | { readonly kind: "waiting"; readonly landmark: Landmark; readonly then: Then; readonly since: Seq }
-    /** Ended with its fate unknown: 30 s passed, or an attempt was refused in front after another may have landed.
+    /** Ended with its fate unknown: its end passed, or every attempt came back with no answer after the last resend, or an attempt
+     * was refused in front after another may have landed.
      * Every attempt is aborted and the toast said. Settles on a read that began after `since`. */
     | { readonly kind: "unanswered"; readonly since: Seq }
 }
@@ -219,9 +222,10 @@ export type Event<B> =
   | { readonly kind: "slow"; readonly of: Seq }
   | { readonly kind: "read"; readonly at: Seq }
 
-/** How a write ended, for its toast. */
+/** How a write ended, for its toast. A no answer's `status` is the server error its last attempt to come back was answered with,
+ * null where none came back. */
 export type Ending =
-  | { readonly kind: "noAnswer" }
+  | { readonly kind: "noAnswer"; readonly status: number | null }
   | { readonly kind: "refused"; readonly refusal: Refusal }
   | { readonly kind: "front"; readonly status: number; readonly retry: boolean }
   | { readonly kind: "unifi"; readonly status: 401 | 403 }
@@ -259,8 +263,9 @@ export type Effect =
 
 /** A write kept after it ended with its fate unknown. `unanswered`: an attempt may have landed, so the control says No answer
  * and a press of the same request goes out unsure; otherwise none reached the daemon, as a refusal in front says, or no read
- * can show what it did, as of a Test, and it is kept for its toast's Retry alone. */
-export type Kept = { readonly write: Write<unknown>; readonly unanswered: boolean }
+ * can show what it did, as of a Test, and it is kept for its toast's Retry alone. `status`: the server error its attempts last
+ * came back with, null where none did. */
+export type Kept = { readonly write: Write<unknown>; readonly unanswered: boolean; readonly status: number | null }
 
 export type Step<B> = { readonly next: Pending<B> | null; readonly effects: readonly Effect[] }
 
@@ -332,7 +337,7 @@ function refuse<B>(record: Pending<B>, ending: Ending, lost: boolean): Step<B> {
   const refetch: Effect[] = record.action.settles === "none" ? [] : [{ kind: "refetch", read: record.action.settles }]
   const drawn = ending.kind === "refused" && record.how.shows?.(ending.refusal) === true
   const shown: Effect[] = drawn && ending.kind === "refused" ? [{ kind: "refusal", refusal: ending.refusal }, ...said(record, ending)] : [{ kind: "say", ending }]
-  return { next: null, effects: [{ kind: "stop" }, lost ? { kind: "lost", kept: { write: record.write, unanswered: false } } : { kind: "found" }, ...shown, ...refetch] }
+  return { next: null, effects: [{ kind: "stop" }, lost ? { kind: "lost", kept: { write: record.write, unanswered: false, status: null } } : { kind: "found" }, ...shown, ...refetch] }
 }
 
 /** A refusal the form draws is also said when it comes while the form is closed, so the reader hears of it where they are. */
@@ -343,7 +348,7 @@ function abandon<B>(record: Pending<B>, ending: Ending, at: Seq): Step<B> {
   if (record.action.settles === "none") return refuse(record, ending, true)
   return {
     next: { ...record, phase: { kind: "unanswered", since: at } },
-    effects: [{ kind: "stop" }, { kind: "lost", kept: { write: record.write, unanswered: true } }, { kind: "say", ending }, { kind: "refetch", read: record.action.settles }],
+    effects: [{ kind: "stop" }, { kind: "lost", kept: { write: record.write, unanswered: true, status: record.phase.kind === "out" ? record.phase.status : null } }, { kind: "say", ending }, { kind: "refetch", read: record.action.settles }],
   }
 }
 
@@ -396,8 +401,14 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       return front(record, phase, { kind: "unifi", status: answer.status }, event.at)
     case "front":
       return front(record, phase, { kind: "front", status: answer.status, retry: answer.retry }, event.at)
-    case "unknown":
-      return same(record)
+    case "unknown": {
+      /* An answer with a server error's status is kept for the ending's words: one that came back with none, or a 2xx the page
+       * can't read, says nothing of what failed. */
+      const next: Out = { ...phase, failed: phase.failed + 1, status: answer.status >= 500 ? answer.status : phase.status }
+      /* Every resend is out and every attempt came back: none is left to answer, so the write ends now, not at its end. */
+      if (next.resent === SCHEDULE_MS.length && next.failed + next.front >= next.attempts) return abandon({ ...record, phase: next }, { kind: "noAnswer", status: next.status }, event.at)
+      return { next: { ...record, phase: next }, effects: [] }
+    }
   }
 }
 
@@ -413,7 +424,7 @@ export function step<B>(record: Pending<B> | null, event: Event<B>, reads: Reads
   switch (event.kind) {
     case "press": {
       if (record !== null && record.phase.kind !== "unanswered") return same(record)
-      const next: Pending<B> = { write: event.write, action: event.action, how: event.how, startedAt: event.at, slow: false, phase: { kind: "out", attempts: 1, front: 0, unsure: event.unsure } }
+      const next: Pending<B> = { write: event.write, action: event.action, how: event.how, startedAt: event.at, slow: false, phase: { kind: "out", attempts: 1, front: 0, unsure: event.unsure, resent: 0, failed: 0, status: null } }
       return { next, effects: [{ kind: "dismiss" }, { kind: "send", attempt: 1, heal: false }, { kind: "schedule" }] }
     }
     case "answer":
@@ -423,9 +434,9 @@ export function step<B>(record: Pending<B> | null, event: Event<B>, reads: Reads
       if (record === null || record.startedAt !== event.of || record.phase.kind !== "out") return same(record)
       if (event.n < 6) {
         const attempt = record.phase.attempts + 1
-        return { next: { ...record, phase: { ...record.phase, attempts: attempt } }, effects: [{ kind: "send", attempt, heal: true }] }
+        return { next: { ...record, phase: { ...record.phase, attempts: attempt, resent: record.phase.resent + 1 } }, effects: [{ kind: "send", attempt, heal: true }] }
       }
-      return abandon(record, { kind: "noAnswer" }, event.at)
+      return abandon(record, { kind: "noAnswer", status: record.phase.status }, event.at)
     }
     case "slow":
       if (record === null || record.startedAt !== event.of || record.slow) return same(record)
@@ -673,6 +684,8 @@ export type Shown<B, R, W extends string = string> = {
   readonly made: string | null
   /** What the control's lost write pressed, while it is kept: a press of the same request is that write. */
   readonly kept: B | null
+  /** The server error the kept write's attempts last came back with, null where none did or none is kept. */
+  readonly failedWith: number | null
 }
 
 /** A form: its fields over what is stored now, read from the action's own read. */
@@ -720,6 +733,8 @@ export type FormView<D, W extends string = string> = {
   readonly slow: boolean
   /** The form's way keeps its write unanswered, and the control's write isn't out. A definite 429 is not this. */
   readonly unheard: boolean
+  /** The server error the unheard write's attempts last came back with, null where none did. */
+  readonly failedWith: number | null
   /** `unheard`, and the draft holds no edit since that write was pressed: a Save now is its Retry. */
   readonly retries: boolean
   /** `out`: the form is read-only and Save takes no press. Unanswered or lost: the 30 s mark under the field, and Save is
@@ -805,7 +820,7 @@ export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "r
   const warning = said("warning")
   switch (ending.kind) {
     case "noAnswer":
-      return danger("timed out", { word: "Retry", act: { kind: "retry", write } })
+      return danger(ending.status === null ? "timed out" : `HTTP ${ending.status}`, { word: "Retry", act: { kind: "retry", write } })
     case "front":
       return danger(`HTTP ${ending.status}`, ending.retry ? { word: "Retry", act: { kind: "retry", write } } : null)
     case "refused": {
