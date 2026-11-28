@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link } from "react-router"
 import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -56,6 +56,7 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
     setOpen(on)
   }
   const close = () => { setOpen(false); setSearch("") }
+  const content = useRef<HTMLDivElement>(null)
   const taken = (list: RuleListView) => list.id !== value && used.has(list.id)
   const off = (list: RuleListView) => taken(list) || list.domainCount + list.ipCount === 0 || (list.id !== value && list.state?.removedUpstream === true)
   const pick = (list: RuleListView) => { close(); if (list.id !== value) onChange(list.id) }
@@ -81,7 +82,10 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
           <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={16} className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] min-w-64 p-0">
+      {/* On a touch screen the keyboard a focused search brings up would cover the lists, so there the menu takes the keys, as the
+          Exit menu does, and a tap in the search brings the keyboard. */}
+      <PopoverContent ref={content} align="start" collisionPadding={16} className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] min-w-64 p-0"
+        onOpenAutoFocus={(e) => { if (matchMedia("(pointer: coarse)").matches) { e.preventDefault(); content.current?.focus({ preventScroll: true }) } }}>
         <Menu highlighted={highlighted} onHighlight={setHighlighted}>
           <ListSearch placeholder="Search" label="Search rule lists" value={search} onValueChange={setSearch} />
           <CommandList className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">

@@ -381,7 +381,9 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
         <WriteTrouble refusal={form.refusal} unheard={form.unheard} failedWith={form.failedWith} rules={rules} view={view} onRetry={form.retry} className={BAR_TROUBLE} />
         {!prompts ? null : pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="create" onPress={pipeline.toIncomplete} />
           : defaultExit === null ? <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={toDefault}>Pick Everything else&apos;s exit to create</button>
-          : rules.length === 0 ? <Quiet className="text-warning mr-auto text-xs">Add at least one rule to create</Quiet> : null}
+          : rules.length === 0 && view.ruleLists.length > 0 ? <Quiet className="text-warning mr-auto text-xs">Add at least one rule to create</Quiet> : null}
+        {/* With no rule list yet, nothing can be picked: why Create waits, from the start. */}
+        {view.ruleLists.length === 0 && (!prompts || rules.length === 0) && <Quiet className={prompts ? "text-warning mr-auto text-xs" : "mr-auto text-xs"}>Add a rule list first</Quiet>}
         <StillSaving slow={form.slow} />
         <Button variant="outline" disabled={out} onClick={cancel}>Cancel</Button>
         <SaveButton ref={createButton} busy={out} disabled={!canCreate} onClick={create}>Create</SaveButton>

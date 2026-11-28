@@ -552,7 +552,6 @@ describe("a routing profile's import", () => {
     const { page, close } = await open("split-routes/sr-tv", { width: WIDE })
     try {
       await main(page).getByRole("button", { name: "Add rule" }).click()
-      await listOfRule(page, 2).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
       const add = inspector(page)
       await add.getByRole("textbox", { name: "URL or entries" }).fill(PROFILE_URL)
@@ -677,7 +676,6 @@ describe("a split route's rule lists", () => {
     const { page, close } = await open("split-routes/sr-tv", { width: WIDE })
     try {
       await main(page).getByRole("button", { name: "Add rule" }).click()
-      await listOfRule(page, 2).click()
       const menu = opened(page)
       await menu.getByRole("option", { name: /^RoscomVPN/ }).waitFor()
       assert.equal(await menu.getByRole("option", { name: /^Proxy sites/ }).count(), 0, "folded")

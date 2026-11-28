@@ -38,7 +38,8 @@ export const complete = (rule: DraftRule): rule is DraftRule & { list: RuleListI
 
 /** What to focus once the pipeline has drawn what a press did: a control of the rule at a key, or Add rule. `remove` is whichever of
  * Remove and the phone's ⋯ the screen shows. */
-export type Focus = { readonly key: string; readonly part: "drag" | "actions" | "remove" | "list" | "exit" } | "add"
+/** Where the keys go after a press: a rule's part, or its list picker opened (`pick`), or Add rule. */
+export type Focus = { readonly key: string; readonly part: "drag" | "actions" | "remove" | "list" | "pick" | "exit" } | "add"
 
 /** The control a rule was moved by: its number, or its phone ⋯ menu. */
 export type MovedBy = "drag" | "actions"

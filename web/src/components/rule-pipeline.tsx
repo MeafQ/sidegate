@@ -36,7 +36,7 @@ const addRow = (out: boolean, count: number, rule: () => void): AddRow =>
 
 /** Where each part of a rule is found. Remove is the phone's ⋯ where the screen hides it. */
 const PART: Record<Exclude<Focus, "add">["part"], string> = {
-  drag: "[data-part=drag]", actions: "[data-part=actions]", remove: "[data-part=remove], [data-part=actions]", list: "[data-field=list] button", exit: "[data-field=exit] button",
+  drag: "[data-part=drag]", actions: "[data-part=actions]", remove: "[data-part=remove], [data-part=actions]", list: "[data-field=list] button", pick: "[data-field=list] button", exit: "[data-field=exit] button",
 }
 /** Whether the screen draws `el`, which a hidden one at its width is not. */
 const shown = (el: HTMLElement) => el.getClientRects().length > 0
@@ -64,6 +64,7 @@ function usePipelineFocus(container: HTMLElement | null) {
     focus.current = null
     card?.scrollIntoView({ block: "nearest" })
     at.focus({ preventScroll: card !== null })
+    if (to !== "add" && to.part === "pick") at.click()
   })
   /* After the press's own target, so it takes the focus first. */
   useLayoutEffect(() => {
@@ -101,9 +102,10 @@ export function useRulePipeline({ rules, defaultExit, locked, onRules, onDefault
   const focus = usePipelineFocus(containerEl)
 
   const changeRule = (key: string, patch: Partial<DraftRule>) => onRules(rules.map((r) => (r.localKey === key ? patched(r, patch) : r)))
+  /* A rule added has its list picked first, so its picker opens with it. */
   const addRule = () => {
     const rule: DraftRule = { localKey: newId(), id: null, list: null, exit: null }
-    focus({ key: rule.localKey, part: "list" })
+    focus({ key: rule.localKey, part: "pick" })
     onRules([...rules, rule])
   }
   /* A moved rule keeps the focus on what moved it: its number, or its phone ⋯. */

@@ -308,8 +308,8 @@ describe("split routes", () => {
       assert.equal(await createBtn(page).isDisabled(), true)
       await pickList(page, 1, "US streaming")
       await pickExit(page, 1, "All Aurora")
+      /* Add rule opens the new rule's list picker. */
       await main(page).getByRole("button", { name: "Add rule" }).click()
-      await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).click()
       const taken = opened(page).getByRole("option").filter({ hasText: "US streaming" })
       assert.equal(await taken.getAttribute("aria-disabled"), "true")
       assert.match(await taken.innerText(), /Used/)
@@ -371,7 +371,7 @@ describe("split routes", () => {
       await save(page).waitFor({ state: "detached" })
       assert.deepEqual(srSent().rules, [{ id: "r1", list: "ads", exit: { kind: "direct" } }])
       await main(page).getByRole("button", { name: "Add rule" }).click()
-      await pickList(page, 2, "US streaming")
+      await opened(page).getByRole("option").filter({ hasText: "US streaming" }).click()
       await pickExit(page, 2, "All Aurora")
       await save(page).click()
       await save(page).waitFor({ state: "detached" })
@@ -650,6 +650,8 @@ describe("split routes", () => {
       assert.equal(await grip.isDisabled(), true, "a lone rule's grip drags nothing")
       const before = await grip.boundingBox()
       await main(page).getByRole("button", { name: "Add rule", exact: true }).click()
+      await opened(page).waitFor()
+      await page.keyboard.press("Escape")
       const first = grip
       await until(async () => !(await first.isDisabled()), "two rules, and the grip drags")
       const after = await first.boundingBox()
@@ -674,9 +676,11 @@ describe("split routes", () => {
       const add = main(page).getByRole("button", { name: "Add rule", exact: true })
       const [row, frame] = await Promise.all([add.boundingBox(), main(page).locator("ol[aria-label=Rules], button[data-add-rule]").first().locator("..").boundingBox()])
       assert.equal(Math.round(row.width), Math.round(frame.width) - 2, "the card's width, inside its border")
+      await main(page).getByText("Add a rule list first", { exact: true }).waitFor()
+      assert.equal(await createBtn(page).isDisabled(), true, "the hint says why Create waits")
       await add.click()
-      await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).waitFor()
+      assert.equal(await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).getAttribute("aria-expanded"), "true", "Add rule opens the new rule's list picker")
     } finally {
       await close()
     }
@@ -938,7 +942,6 @@ describe("split routes", () => {
     const { page, close } = await open("split-routes/sr-tv")
     try {
       await main(page).getByRole("button", { name: "Add rule" }).click()
-      await ruleAt(page, 2).getByRole("combobox", { name: "Rule list of rule 2" }).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
       const add = inspector(page)
       await add.getByRole("heading", { name: "New rule list" }).waitFor()
