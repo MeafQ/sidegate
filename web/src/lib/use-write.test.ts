@@ -397,6 +397,25 @@ describe("a form's draft", () => {
     assert.equal(toasts.length, 2, "and is said once it goes again")
   })
 
+  test("returning to a form whose no-answer toast is staying dismisses the toast, and closing it again raises the toast again", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] })
+    const { writes, toasts, dismissed } = withToasts()
+    const owning = { ...settings, ownsNoAnswer: true }
+    const first = writes.mount(control, null)
+    writes.edit(owning.action, null, { analyticsRetentionDays: 60 })
+    writes.pressForm(owning)
+    await noAnswer()
+    assert.equal(toasts.length, 0)
+    first()
+    assert.equal(toasts.length, 1, "leaving raises the toast")
+    const before = dismissed.length
+    const second = writes.mount(control, null)
+    assert.equal(dismissed.length, before + 1, "returning dismisses the staying toast")
+    assert.equal(dismissed.at(-1), control)
+    second()
+    assert.equal(toasts.length, 2, "leaving again raises the toast again")
+  })
+
   test("a form's view is slow once its Save has been out a second, retries and all, and not before", async () => {
     mock.timers.enable({ apis: ["setTimeout"] })
     const { writes } = withToasts()

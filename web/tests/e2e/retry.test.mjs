@@ -595,4 +595,34 @@ describe("an answer after the reader has gone", () => {
       await close()
     }
   })
+
+  test("17. keyboard Dismiss and Retry on a Check for updates toast return focus to the checkbox, never body", async () => {
+    const { page, close } = await open("settings")
+    try {
+      const box = page.locator('[data-control~="check-for-updates"]')
+      await box.waitFor()
+      let mode = "fail"
+      await page.route("**/api/settings/check-for-updates", (r) => (r.request().method() === "PUT" && mode === "fail"
+        ? r.fulfill({ status: 429, contentType: "text/html", body: "<h1>429</h1>" }) : r.continue()))
+      await box.click()
+      const said = toastSaying(page, "Check for updates")
+      await said.waitFor()
+      const closeBtn = said.getByRole("button", { name: "Dismiss" })
+      await closeBtn.focus()
+      await page.keyboard.press("Enter")
+      await said.waitFor({ state: "detached" })
+      await until(() => box.evaluate((el) => el === document.activeElement), "Dismiss returns focus to Check for updates")
+
+      await box.click()
+      await said.waitFor()
+      mode = "pass"
+      const retryBtn = said.getByRole("button", { name: "Retry" })
+      await retryBtn.focus()
+      await page.keyboard.press("Enter")
+      await said.waitFor({ state: "detached" })
+      await until(() => box.evaluate((el) => el === document.activeElement), "Retry returns focus to Check for updates")
+    } finally {
+      await close()
+    }
+  })
 })

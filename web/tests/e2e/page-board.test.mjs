@@ -537,10 +537,16 @@ describe("the board", () => {
       let release
       const released = new Promise((r) => { release = r })
       await page.route("**/api/slots/eu/**", async (route) => { await released; await route.continue().catch(() => {}) }, { times: 1 })
-      await tile(page, "EU").getByRole("button", { name: "Enable", exact: true }).click()
+      const enable = tile(page, "EU").getByRole("button", { name: "Enable", exact: true })
+      await enable.focus()
+      await page.keyboard.press("Enter")
       await until(() => trash(page, "EU").isDisabled(), "held by Enable")
+      assert.equal(await enable.getAttribute("aria-disabled"), "true", "Enable uses aria-disabled while in flight")
+      assert.equal(await enable.evaluate((el) => el.disabled), false, "Enable stays focusable while in flight")
+      assert.equal(await enable.evaluate((el) => el === document.activeElement), true, "focus stays on Enable in flight")
       release()
       await until(() => trash(page, "EU").isEnabled(), "and back once it is answered")
+      await until(() => page.getByRole("combobox", { name: "Exit of EU" }).evaluate((el) => el === document.activeElement), "focus moves to EU's Exit combobox once Enable dismisses")
     } finally {
       await close()
     }
@@ -2199,6 +2205,24 @@ describe("a split-routed tile's routes on the board", () => {
       await page.getByRole("link", { name: "Edit split route" }).click()
       await page.waitForURL(/\/split-routes\/sr-tv$/)
       await routes(page).waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("truncated client names, Exit values and sidebar labels carry title tooltips with their full text", async () => {
+    const longSlot = "Living Room Streaming & Media Center Extra Long Name"
+    const longGroup = "European Low Latency Residential Exit Pool Extra Long"
+    daemon.set({
+      groups: new Map([["all-aurora", { ...daemon.group("all-aurora"), name: longGroup }]]),
+      slots: new Map([["eu", { ...daemon.slot("eu"), name: longSlot }]]),
+    })
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await tile(page, longSlot).waitFor()
+      assert.equal(await tile(page, longSlot).locator(`[title="${longSlot}"]`).count(), 1, "slot heading carries full-name title")
+      assert.equal(await page.getByRole("combobox", { name: `Exit of ${longSlot}` }).locator(`[title="${longGroup}"]`).count(), 1, "Exit trigger carries full-name title")
+      assert.equal(await page.getByRole("navigation", { name: "Main" }).locator(`[title="${longGroup}"]`).count(), 1, "sidebar label carries full-name title")
     } finally {
       await close()
     }

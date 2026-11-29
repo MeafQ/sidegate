@@ -131,8 +131,8 @@ function KeyField({ view }: { view: View | undefined }) {
       {line === `${KEY_FIELD}-no-answer` && (
         <div className="flex items-center gap-2">
           <NoAnswer id={line} status={write.failedWith} />
-          {/* Save keeps the keys while the write is out, as for its own press. */}
-          <Button size="sm" variant="outline" onClick={() => { save.current?.focus(); pressed(); write.retry() }}><RotateCcwIcon />Retry</Button>
+          {/* Save keeps the keys while the write is out, falling back to the field when Save is hidden (field cleared). */}
+          <Button size="sm" variant="outline" onClick={() => { (save.current ?? field.current)?.focus({ preventScroll: true }); pressed(); write.retry() }}><RotateCcwIcon />Retry</Button>
         </div>
       )}
     </Field>
@@ -205,11 +205,16 @@ function AnalyticsForm() {
   const save = useRef<HTMLButtonElement>(null)
   const pressed = useKeysBack(out, save)
   const refocus = useRef(false)
+  const focusSave = useRef(false)
   const wasOut = useRef(false)
   useLayoutEffect(() => {
-    const landed = wasOut.current && !out && !form.dirty
+    if (focusSave.current && save.current) {
+      focusSave.current = false
+      save.current.focus({ preventScroll: true })
+    }
+    const ended = wasOut.current && !out
     wasOut.current = out
-    if (refocus.current || (landed && (focusLost() || document.activeElement === save.current))) {
+    if (refocus.current || (ended && !form.dirty && (focusLost() || document.activeElement === save.current))) {
       refocus.current = false
       choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true })
     }
@@ -219,7 +224,7 @@ function AnalyticsForm() {
       {noAnswer(form.phase) && (
         <div className="flex items-center gap-2">
           <NoAnswer status={form.failedWith} />
-          <Button size="sm" variant="outline" onClick={() => { save.current?.focus(); pressed(); form.retry() }}><RotateCcwIcon />Retry</Button>
+          <Button size="sm" variant="outline" onClick={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }}><RotateCcwIcon />Retry</Button>
         </div>
       )}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}

@@ -1376,7 +1376,18 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       const { page, close } = await open("sources/aurora", { width, touch: width < 640 })
       try {
         if (width < 640) {
-          await page.getByRole("button", { name: "More for Aurora" }).click()
+          const more = page.getByRole("button", { name: "More for Aurora" })
+          for (const how of ["Escape", "Cancel"]) {
+            await more.click()
+            await page.getByRole("menuitem", { name: "Delete" }).click()
+            await page.getByRole("alertdialog").waitFor()
+            if (how === "Escape") await page.keyboard.press("Escape")
+            else await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click()
+            await page.getByRole("alertdialog").waitFor({ state: "detached" })
+            await page.locator("[role=menu]").waitFor({ state: "detached" })
+            await until(() => more.evaluate((el) => el === document.activeElement), `phone More → Delete returns focus to More on ${how}`)
+          }
+          await more.click()
           await page.getByRole("menuitem", { name: "Delete" }).click()
         } else {
           await page.getByRole("button", { name: "Delete Aurora" }).click()

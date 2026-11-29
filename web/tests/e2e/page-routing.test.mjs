@@ -949,7 +949,15 @@ describe("split routes", () => {
       assert.equal(await page.getByRole("dialog", { name: "Add rule list" }).count(), 0, "no dialog over the route")
       daemon.set({ listFetchAnswer: "timeout" })
       await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh")
-      await add.getByText("Couldn't read the URL: Request timed out", { exact: true }).waitFor()
+      const urlErr = add.getByText("Couldn't read the URL: Request timed out", { exact: true })
+      await urlErr.waitFor()
+      const errFit = await urlErr.evaluate((el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight) || 18
+        const r = el.getBoundingClientRect()
+        const retry = el.closest("div")?.querySelector("button")?.getBoundingClientRect() ?? null
+        return { overflow: el.scrollWidth - el.clientWidth, lines: r.height / lh, sameRow: retry !== null && retry.left >= r.left && Math.abs((retry.top + retry.height / 2) - (r.top + r.height / 2)) <= lh }
+      })
+      assert.ok(errFit.overflow <= 1 && errFit.lines <= 2.25 && errFit.sameRow, `URL error wraps cleanly to <=2 lines beside Retry: ${JSON.stringify(errFit)}`)
       daemon.set({ listFetchAnswer: null })
       await add.getByRole("textbox", { name: "URL or entries" }).fill("https://lists.example/fresh-ok")
       await add.getByRole("status").filter({ hasText: "Single list" }).waitFor()
@@ -1005,12 +1013,31 @@ describe("split routes", () => {
     }
   })
 
-  test("on a coarse pointer, opening a rule's list picker focuses the menu container and hands ArrowDown and typed letters off to Search", async () => {
-    seedSplit([ruleView("r1", "us", GROUP)])
+  test("on a coarse pointer, split-route flush cells keep clean hit areas and opening a rule's list picker hands ArrowDown and typed letters off to Search", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
+    seedLists(ruleList("us", "US streaming", "video.example\n"), COMMUNITY, ruleList("ads", "Ads", "a.example\nb.example\n"))
     const { page, context, close } = await open("split-routes/sr-tv", { width: 390, height: 844, touch: true })
     try {
       const cdp = await context.newCDPSession(page)
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await ruleAt(page, 1).getByText(/^1 entry\b/).waitFor()
+      assert.equal(await ruleAt(page, 1).getByText("1 entries").count(), 0, "singular 1 entry")
+      const steals = await page.evaluate(() => {
+        const targets = [
+          ...document.querySelectorAll('ol[aria-label="Rules"] li [data-part="drag"], ol[aria-label="Rules"] li [data-field="list"] button, ol[aria-label="Rules"] li [data-field="exit"] button, ol[aria-label="Rules"] li [data-part="actions"]'),
+          document.querySelector("button[data-add-rule]"),
+        ].filter((el) => el && el.checkVisibility())
+        const bad = []
+        for (const el of targets) {
+          const r = el.getBoundingClientRect()
+          for (const [x, y, side] of [[r.left + 1.5, (r.top + r.bottom) / 2, "L"], [r.right - 1.5, (r.top + r.bottom) / 2, "R"], [(r.left + r.right) / 2, r.top + 1.5, "T"], [(r.left + r.right) / 2, r.bottom - 1.5, "B"]]) {
+            const hit = document.elementFromPoint(x, y)
+            if (!hit || (!el.contains(hit) && !hit.contains(el))) bad.push({ label: el.getAttribute("aria-label") || el.textContent?.trim(), side, hit: hit?.getAttribute("aria-label") || hit?.tagName })
+          }
+        }
+        return bad
+      })
+      assert.deepEqual(steals, [], "no flush split-route cell loses its edge hit area to a neighbor on coarse pointer")
       await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
       await opened(page).waitFor()
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "popover-content", "container takes initial focus on coarse pointer")
@@ -1022,9 +1049,9 @@ describe("split routes", () => {
       await opened(page).waitFor({ state: "detached" })
       await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
       await opened(page).waitFor()
-      await page.keyboard.press("c")
+      await page.keyboard.press("a")
       const search = opened(page).getByRole("combobox", { name: "Search rule lists" })
-      await until(async () => (await search.inputValue()) === "c", "typing on the container hands off to Search")
+      await until(async () => (await search.inputValue()) === "a", "typing on the container hands off to Search")
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Search rule lists")
     } finally {
       await close()

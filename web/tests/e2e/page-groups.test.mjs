@@ -401,6 +401,7 @@ describe("a group's page", () => {
       const shown = await namesShown(page)
       const [last, end] = [await page.getByRole("group", { name: "Filters", exact: true }).boundingBox(), await saveAs(page).boundingBox()]
       assert.ok(end.x >= last.x + last.width, "Save as group ends the chip line")
+      assert.equal(await page.getByText("Status isn't saved", { exact: true }).count(), 0, "no Status note without a Status filter")
       await saveAs(page).click()
       const name = page.getByLabel("Name of New group")
       await name.waitFor()
@@ -453,6 +454,10 @@ describe("a group's page", () => {
       await named("edge")
       await until(async () => (await page.locator("tbody tr").count()) === 6, "the same six rows, though the pattern is lower case")
       const shown = await namesShown(page)
+      const statusNote = page.getByText("Status isn't saved", { exact: true })
+      await statusNote.waitFor()
+      assert.equal(await saveAs(page).isEnabled(), true)
+      assert.equal(await saveAs(page).getAttribute("aria-describedby"), await statusNote.getAttribute("id"), "Save as group points at the Status note")
       await saveAs(page).click()
       await page.getByLabel("Name of New group").waitFor()
       const { members } = daemon.group(new URL(page.url()).pathname.split("/").pop())

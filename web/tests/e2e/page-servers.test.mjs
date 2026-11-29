@@ -1196,6 +1196,32 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       await close()
     }
   })
+
+  test("on a coarse pointer, a joined filter chip's right edge resolves to the chip, not its Remove ×", async () => {
+    const { page, close } = await open("servers", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await rowOf(page, "Frankfurt").waitFor()
+      const dialog = await openFilter(page, "Country")
+      await dialog.getByRole("option", { name: /Germany/ }).click()
+      await page.keyboard.press("Escape")
+      const edit = page.getByRole("button", { name: "Edit Country filter" })
+      await edit.waitFor()
+      const hits = await page.evaluate(() => {
+        const e = document.querySelector('button[aria-label="Edit Country filter"]')
+        const r = document.querySelector('button[aria-label="Remove Country filter"]')
+        const eb = e.getBoundingClientRect()
+        const rb = r.getBoundingClientRect()
+        const onEdit = document.elementFromPoint(eb.right - 2, (eb.top + eb.bottom) / 2)
+        const onRemove = document.elementFromPoint((rb.left + rb.right) / 2, (rb.top + rb.bottom) / 2)
+        return { editOk: Boolean(onEdit && e.contains(onEdit)), removeOk: Boolean(onRemove && r.contains(onRemove)) }
+      })
+      assert.deepEqual(hits, { editOk: true, removeOk: true }, "Remove × does not steal the filter chip's right edge on coarse pointer")
+    } finally {
+      await close()
+    }
+  })
 })
 
 describe("Used by under a pool's heading", () => {

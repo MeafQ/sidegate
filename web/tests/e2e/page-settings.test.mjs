@@ -189,6 +189,8 @@ describe("Settings", () => {
       await nav(page).getByRole("link", { name: "Settings" }).click()
       await until(async () => (await picked(page)) === "90d", "the pick kept")
       await page.getByText("Request timed out", { exact: true }).waitFor()
+      await until(async () => (await toast(page, "timed out").count()) === 0, "returning to Settings dismisses the duplicate toast")
+      assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 1, "only the inline Retry shows")
 
       await retention(page, "7d").click()
       answer = "429"
@@ -389,6 +391,71 @@ describe("Settings", () => {
       await page.locator("#unifi").getByRole("button", { name: "Save", exact: true }).click()
       await until(async () => (await field.inputValue()) === "", "key landed")
       await until(() => field.evaluate((el) => el === document.activeElement), "focus returns to API key field after landing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. API key Save keeps focus in flight and returns it to the field on 422 refusal; inline Retry keeps focus off body when Save is hidden", async () => {
+    const { page, close } = await open("settings", { clock: true })
+    try {
+      await settingsRead(page)
+      const field = page.locator("#unifi-key")
+      const saveKey = page.locator("#unifi").getByRole("button", { name: "Save", exact: true })
+      let release
+      const held = new Promise((r) => { release = r })
+      let mode = "refuse"
+      await page.route("**/api/unifi/key", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        if (mode === "refuse") {
+          await held
+          const { revision } = await (await fetch(daemon.url + "api/state")).json()
+          return r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision) }, body: JSON.stringify({ kind: "validation", reason: "keyRefused", message: "Key refused." }) })
+        }
+        if (mode === "drop") return r.abort()
+        return r.continue()
+      })
+      await field.fill("bad-key")
+      await saveKey.focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await saveKey.getAttribute("aria-disabled")) === "true", "API key Save stays focusable in flight")
+      assert.equal(await saveKey.evaluate((el) => el === document.activeElement), true, "focus stays on Save in flight")
+      release()
+      await page.getByText("Key refused", { exact: true }).waitFor()
+      await until(() => field.evaluate((el) => el === document.activeElement), "422 refusal returns focus to #unifi-key")
+
+      // Cleared field hides Save; pressing inline Retry by keyboard keeps focus on #unifi-key (never body).
+      mode = "drop"
+      await field.fill("good-key")
+      await saveKey.click()
+      await page.clock.fastForward(31_000)
+      await page.locator("#unifi").getByText("Request timed out", { exact: true }).waitFor()
+      await field.fill("")
+      assert.equal(await saveKey.count(), 0, "Save hidden after clearing field")
+      mode = "pass"
+      const retryKey = page.locator("#unifi").getByRole("button", { name: "Retry" })
+      await retryKey.focus()
+      await page.keyboard.press("Enter")
+      assert.equal(await field.evaluate((el) => el === document.activeElement), true, "cleared-field Retry focuses #unifi-key in flight")
+      await until(async () => (await page.locator("#unifi").getByText("Request timed out", { exact: true }).count()) === 0, "Retry landed")
+      assert.equal(await field.evaluate((el) => el === document.activeElement), true, "focus remains on #unifi-key after Retry lands")
+
+      // Retention picked back to stored value hides Save; keyboard Retry moves focus to Save in flight (never body).
+      let retDrop = true
+      await page.route("**/api/settings", (r) => (r.request().method() === "PUT" && retDrop ? r.abort() : r.continue()))
+      await retention(page, "90d").click()
+      await settingsSave(page).click()
+      await page.clock.fastForward(31_000)
+      await page.getByText("Request timed out", { exact: true }).waitFor()
+      await retention(page, "30d").click()
+      assert.equal(await settingsSave(page).count(), 0, "Save hidden when pick matches stored")
+      retDrop = false
+      const retryRet = page.getByRole("button", { name: "Retry" })
+      await retryRet.focus()
+      await page.keyboard.press("Enter")
+      assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), "BODY", "Retention Retry keeps focus off body")
+      await until(async () => (await page.getByText("Request timed out", { exact: true }).count()) === 0, "Retention Retry landed")
+      assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), "BODY", "focus stays off body after Retention Retry lands")
     } finally {
       await close()
     }
@@ -941,6 +1008,32 @@ describe("Updates", () => {
       assert.equal(await shownWords(line(page).locator("xpath=ancestor::*[@data-slot='card']")), "About sidegate dev-7990743 Xray v26.10.31")
       assert.equal(await line(page).getByRole("button").count(), 0)
       assert.equal(await mark(page).count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a coarse pointer, Check for updates owns a 44x44 hit area without overlapping Check now", async () => {
+    updater()
+    const { page, close } = await open("settings", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await checkButton(page).waitFor()
+      const res = await page.evaluate(() => {
+        const box = document.querySelector("#check-for-updates")
+        const check = document.querySelector('button[aria-label="Check now"]')
+        const br = box.getBoundingClientRect()
+        const cr = check.getBoundingClientRect()
+        const [bx, by] = [br.left + br.width / 2, br.top + br.height / 2]
+        const owns = [[bx, by], [bx - 20, by], [bx + 20, by], [bx, by - 20], [bx, by + 20]].every(([x, y]) => {
+          const hit = document.elementFromPoint(x, y)
+          return Boolean(hit && box.contains(hit))
+        })
+        const checkHit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2)
+        return { owns, checkOk: Boolean(checkHit && check.contains(checkHit)) }
+      })
+      assert.deepEqual(res, { owns: true, checkOk: true })
     } finally {
       await close()
     }

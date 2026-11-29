@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -388,25 +388,31 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   if (!saved && moved.length > 0) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
   const [rowsRef, closeRef] = useNextFix(blockers.map(keyOf))
-  const fade = useFadedEdges<HTMLUListElement>((ul) => ul)
+  const { ref: fadeRef, mask: fadeMask, clear: fadeClear } = useFadedEdges<HTMLUListElement>((ul) => ul)
+  const listRef = useCallback((ul: HTMLUListElement | null) => {
+    rowsRef.current = ul
+    fadeRef(ul)
+  }, [rowsRef, fadeRef])
   const [opener] = useState(openerOf)
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
-      <AlertDialogContent className={cn((blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
+      <AlertDialogContent className={cn("flex flex-col", (blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
         onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(opener) }}>
-        <AlertDialogHeader className="place-items-start text-left">
+        <AlertDialogHeader className="shrink-0 place-items-start text-left">
           <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
         </AlertDialogHeader>
         {blocked && (
-          <section aria-label="Used by" className="flex min-w-0 flex-col gap-1.5 text-xs/relaxed">
+          <section aria-label="Used by" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 text-xs/relaxed">
             {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
-            <Quiet>
+            <Quiet className="shrink-0">
               {blockers.length === 0 ? "Used by active routes — checking…"
                 : ofList ? `Used by ${counted(blockers.length, "rule")}. Remove ${blockers.length === 1 ? "it" : "them"} to enable Delete; removing a rule saves immediately${interrupts}.`
                 : `Used by ${counted(blockers.length, noun)}. ${fix.enables} ${blockers.length === 1 ? "this" : "each"} ${noun} to enable Delete; ${fix.saves.toLowerCase()} saves immediately${interrupts}.`}
             </Quiet>
-            {/* As tall as a split route tile's routes at most, its edge faded where more rows lie past it. */}
-            <ul ref={(ul) => { rowsRef.current = ul; fade.ref(ul) }} style={{ maskImage: fade.mask }} className="-mx-1 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto px-1">
+            {/* As tall as a split route tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
+            <ul ref={listRef} style={{ maskImage: fadeMask }}
+              onFocus={(e) => { if (e.target.matches(":focus-visible")) fadeClear(e.target.closest("li") ?? e.target) }}
+              className="-mx-1 flex min-h-24 max-h-[min(24rem,60svh)] flex-1 flex-col overflow-y-auto px-1">
               {order.map((key) => {
                 const b = live.get(key)
                 if (b === undefined) {
@@ -435,7 +441,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             </span>
           </section>
         )}
-        <AlertDialogFooter className="flex-col sm:flex-row">
+        <AlertDialogFooter className="shrink-0 flex-col sm:flex-row">
           <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
           <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
             {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete

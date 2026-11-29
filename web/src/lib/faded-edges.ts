@@ -32,11 +32,13 @@ export function useFadedEdges<T extends HTMLElement>(scroller: (root: T) => HTML
   const clear = (row: Element) => {
     const viewport = root && find.current(root)
     if (!viewport) return
+    const hasTop = viewport.scrollTop > 1
+    const hasBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1
     const [r, v] = [row.getBoundingClientRect(), viewport.getBoundingClientRect()]
     const above = r.top - (v.top + FADE_PX)
     const below = r.bottom - (v.bottom - FADE_PX)
-    if (above < 0) viewport.scrollBy({ top: above, behavior: "instant" })
-    else if (below > 0) viewport.scrollBy({ top: below, behavior: "instant" })
+    if (hasTop && above < 0) viewport.scrollBy({ top: above, behavior: "instant" })
+    else if (hasBottom && below > 0) viewport.scrollBy({ top: below, behavior: "instant" })
   }
   return { ref: setRoot, root, mask: `linear-gradient(to bottom, ${top}, ${bottom})`, clear }
 }

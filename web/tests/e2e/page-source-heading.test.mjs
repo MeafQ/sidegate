@@ -1663,4 +1663,28 @@ describe("a source's Used by", () => {
       await close()
     }
   })
+
+  test("17. deleting an unreferenced source sends no refreshes read after DELETE and triggers no 404", async () => {
+    const spare = { ...daemon.source("aurora"), id: "spare", name: "Spare", usedBy: [] }
+    daemon.set({ sources: new Map([["aurora", daemon.source("aurora")], ["spare", spare]]) })
+    const { page, close } = await open("sources/spare")
+    try {
+      await page.locator("[data-slot=source-heading]").waitFor()
+      const seen = []
+      page.on("response", (res) => {
+        if (res.url().includes("/api/sources/spare")) seen.push({ method: res.request().method(), url: res.url(), status: res.status() })
+      })
+      await page.getByRole("button", { name: "Delete Spare" }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click()
+      await page.waitForURL(/\/servers$/)
+      await page.waitForTimeout(300)
+      const delIdx = seen.findIndex((r) => r.method === "DELETE")
+      assert.ok(delIdx >= 0, "DELETE recorded")
+      const after = seen.slice(delIdx + 1).filter((r) => r.url.includes("/refreshes"))
+      assert.deepEqual(after, [], "no GET refreshes after DELETE")
+      assert.deepEqual(seen.filter((r) => r.status === 404), [], "no 404 on deleted source")
+    } finally {
+      await close()
+    }
+  })
 })

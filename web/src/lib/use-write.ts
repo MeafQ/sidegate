@@ -61,8 +61,10 @@ export function startWrites(io: WritesIo): Writes {
   const markers = new Map<ControlKey, Action<unknown, unknown>>()
   /** Each control whose toast on screen waits for a press about the making its write was to, which that making's end takes. */
   const staying = new Set<ControlKey>()
-  /** Each control whose no answer its open form draws in place of the toast: the toast, said if the form closes with it kept. */
-  const unsaid = new Map<ControlKey, { readonly key: string; readonly say: () => void }>()
+  /** Each control whose no answer its open form draws in place of the toast: the toast, said if the form closes with it kept,
+   * and taken back off the screen if the form opens again while that toast is still staying. */
+  const unsaid = new Map<ControlKey, { readonly key: string; readonly way: WayName; readonly say: () => void }>()
+  const owned = new Map<ControlKey, { readonly key: string; readonly way: WayName; readonly say: () => void }>()
   const places = new Map<ControlKey, Place>()
   const timers = new Map<ControlKey, ReturnType<typeof setTimeout>[]>()
   const attempts = new Map<ControlKey, AbortController[]>()
@@ -155,15 +157,22 @@ export function startWrites(io: WritesIo): Writes {
         const toast = retired ? retiredToast(told, effect.ending) : told
         if (effect.ending.kind === "conflict") repin(control, way)
         unsaid.delete(control)
+        owned.delete(control)
         if (toast === null) return
         const button = toast.button
+        const owns = effect.ending.kind === "noAnswer" && subject.how.ownsNoAnswer === true
         const said = () => {
-          if (toast.stays && !retired) staying.add(control)
-          else staying.delete(control)
+          if (toast.stays && !retired) {
+            staying.add(control)
+            if (owns) owned.set(control, { key: subject.write.key, way, say: said })
+          } else {
+            staying.delete(control)
+            owned.delete(control)
+          }
           io.say(toast, () => { if (button) act(control, button.act) })
         }
-        if (effect.ending.kind === "noAnswer" && subject.how.ownsNoAnswer && subject.how.away?.() === false) {
-          unsaid.set(control, { key: subject.write.key, say: said })
+        if (owns && subject.how.away?.() === false) {
+          unsaid.set(control, { key: subject.write.key, way, say: said })
           return
         }
         return said()
@@ -268,6 +277,7 @@ export function startWrites(io: WritesIo): Writes {
 
   function dismiss(control: ControlKey) {
     staying.delete(control)
+    owned.delete(control)
     io.dismiss(control)
   }
 
@@ -547,13 +557,23 @@ export function startWrites(io: WritesIo): Writes {
     away,
     mount: (control, way) => {
       move(control, { kind: "open" })
+      /* Returning to a form whose no-answer toast is still staying: the form owns the inline Retry again, so dismiss the toast
+       * and save it to say again if the form closes with the write still kept. */
+      const shownToast = owned.get(control)
+      const kept = lastOf(control, way)
+      if (shownToast && shownToast.way === way && kept?.kept?.unanswered && kept.write.key === shownToast.key && staying.has(control)) {
+        dismiss(control)
+        unsaid.set(control, shownToast)
+      }
       return () => {
         const at = stamp()
         const owes = out(records.get(control)) ? "out" : lastOf(control, way)?.kept?.unanswered ? "kept" : null
         /* The form that said its no answer closes with the write still kept: the toast's Retry is the one left. */
         const toast = unsaid.get(control)
-        unsaid.delete(control)
-        if (toast && owes === "kept" && lastOf(control, way)?.write.key === toast.key) toast.say()
+        if (toast && toast.way === way) {
+          unsaid.delete(control)
+          if (owes === "kept" && lastOf(control, way)?.write.key === toast.key) toast.say()
+        }
         move(control, { kind: "close", owes, at })
         if (places.get(control)?.kind === "leaving") queueMicrotask(() => move(control, { kind: "over", of: at }))
       }

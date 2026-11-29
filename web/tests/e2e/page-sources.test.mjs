@@ -416,7 +416,7 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. settings opened before the toast's Retry close when that Retry lands, and read no URL after", async () => {
+  test("17. settings reopened after leaving take over the no-answer toast, close when Retry lands, and read no URL after", async () => {
     const { page, close } = await open("servers", { clock: true })
     try {
       await nav(page).locator(`a[href$="/sources/aurora"]`).click()
@@ -433,10 +433,11 @@ describe("a source's page", () => {
       await nav(page).locator(`a[href$="/sources/aurora"]`).click()
       await openAurora(page)
       await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      await until(async () => (await toast(page, "timed out").count()) === 0, "reopening the form takes back its toast")
       await showUrl(page)
       const door = gate()
       how = door.held
-      await said.getByRole("button", { name: "Retry" }).click()
+      await inlineRetry(page).click()
       await until(async () => (await sourceSave(page).getAttribute("aria-busy")) === "true", "sending")
       assert.equal(await settingsDialog(page).getByRole("button", { name: /URL/ }).isDisabled(), true, "the eye waits")
       assert.equal(await settingsDialog(page).getByLabel("URL", { exact: true }).inputValue(), "", "masked while it is out")
@@ -1634,6 +1635,7 @@ describe("adding a source", () => {
       await dialog.waitFor({ state: "hidden" })
       const [id] = addedIds()
       await page.waitForURL(new RegExp(`/sources/${id}$`))
+      await until(() => page.evaluate(() => document.activeElement?.tagName === "H1"), "desktop Add lands focus on the new source's h1")
       assert.equal(await toast(page, "").count(), 0, "no toast: the new source is in sight")
     } finally {
       await close()
@@ -1871,6 +1873,70 @@ describe("adding a source", () => {
         await page.setViewportSize({ width, height: 800 })
         assertRefreshLaidOut(await refreshLayout(group), ["1h", "3h", "6h", "12h", "24h", "Off"], `${width} px`)
       }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. phone Delete with many blockers fades its scrolling edges, clears the fade on Tab, and keeps Delete inside the dialog on short phones", async () => {
+    const base = daemon.slot("eu")
+    const slots = new Map(Array.from({ length: 7 }, (_, i) => {
+      const id = `eu-${i + 1}`
+      return [id, { ...base, id, name: `Client ${i + 1}`, createdAt: new Date(Date.now() + i * 60_000).toISOString(), unifi: { ...base.unifi, name: `Client ${i + 1}`, interface: `pxa${i + 1}` } }]
+    }))
+    daemon.set({ slots })
+    const { page, close } = await open("sources/aurora", { width: 390, height: 844, touch: true })
+    try {
+      await page.getByRole("button", { name: "More for Aurora" }).click()
+      await page.getByRole("menuitem", { name: "Delete" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const ul = dialog.locator("ul")
+      await ul.waitFor()
+      const metrics = await ul.evaluate((el) => ({ clientHeight: el.clientHeight, scrollHeight: el.scrollHeight, mask: getComputedStyle(el).maskImage }))
+      assert.ok(metrics.scrollHeight > metrics.clientHeight, "7 blockers scroll on a phone")
+      assert.ok(metrics.clientHeight <= Math.min(384, 844 * 0.6) + 1, `capped at min(24rem, 60svh): ${metrics.clientHeight}`)
+      assert.match(metrics.mask, /(?:transparent|rgba\(0, 0, 0, 0\))\)$/, "bottom fades at scrollTop 0")
+      assert.doesNotMatch(metrics.mask, /^linear-gradient\((?:to bottom,\s*)?(?:transparent|rgba\(0, 0, 0, 0\))/, "top does not fade at scrollTop 0")
+
+      await ul.evaluate((el) => { el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2) })
+      await until(async () => {
+        const m = await ul.evaluate((el) => getComputedStyle(el).maskImage)
+        return (m.match(/rgba\(0, 0, 0, 0\)|transparent/g) ?? []).length === 2
+      }, "both edges fade mid-scroll")
+
+      await ul.evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await until(async () => {
+        const m = await ul.evaluate((el) => getComputedStyle(el).maskImage)
+        return (m.match(/rgba\(0, 0, 0, 0\)|transparent/g) ?? []).length === 1 && !/(?:transparent|rgba\(0, 0, 0, 0\))\)$/.test(m)
+      }, "only top fades at the bottom")
+
+      // D2: Tabbing down clears the focused row's combobox out of the 32px bottom fade while more rows sit below.
+      await ul.evaluate((el) => { el.scrollTop = 0 })
+      const first = dialog.getByRole("combobox", { name: "Exit of Client 1" })
+      await first.focus()
+      for (let i = 0; i < 4; i++) await page.keyboard.press("Tab")
+      const tabPos = await page.evaluate(() => {
+        const list = document.querySelector("[role=alertdialog] ul")
+        const active = document.activeElement
+        const lr = list.getBoundingClientRect()
+        const ar = active.getBoundingClientRect()
+        return { label: active.getAttribute("aria-label"), gapBottom: Math.round(lr.bottom - ar.bottom), moreBelow: list.scrollHeight - list.scrollTop - list.clientHeight > 1 }
+      })
+      assert.equal(tabPos.label, "Exit of Client 5")
+      if (tabPos.moreBelow) assert.ok(tabPos.gapBottom >= 31, `focused combobox clears the 32px bottom fade: ${JSON.stringify(tabPos)}`)
+
+      // B1: on a short 320x568 phone, the dialog itself does not overflow and Delete stays fully inside the dialog and viewport.
+      await page.setViewportSize({ width: 320, height: 568 })
+      await until(async () => {
+        const fit = await page.evaluate(() => {
+          const d = document.querySelector("[role=alertdialog]")
+          const del = [...d.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete")
+          const dr = d.getBoundingClientRect()
+          const br = del.getBoundingClientRect()
+          return { overflow: d.scrollHeight - d.clientHeight, insideDialog: br.bottom <= dr.bottom + 1 && br.top >= dr.top - 1, insideViewport: br.bottom <= innerHeight }
+        })
+        return fit.overflow <= 1 && fit.insideDialog && fit.insideViewport
+      }, "short 320x568 phone keeps Delete visible inside the dialog with zero outer scroll")
     } finally {
       await close()
     }

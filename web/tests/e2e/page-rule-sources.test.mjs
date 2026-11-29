@@ -688,6 +688,7 @@ describe("a split route's rule lists", () => {
       daemon.changeSplitRoute("sr-tv", { rules: many.map((l, i) => ({ id: `r${i}`, list: l.id, exit: { kind: "block" } })) })
       await row.getByText("32-rule limit reached", { exact: true }).waitFor()
       assert.equal(await row.isDisabled(), true)
+      assert.equal(await row.locator("svg").count(), 0, "no + icon at the 32-rule limit")
     } finally {
       await close()
     }
@@ -766,7 +767,9 @@ describe("a split route's rule lists", () => {
       await add.getByText("Already in this split route", { exact: true }).waitFor()
       assert.equal(await add.getByRole("button", { name: "Use Community" }).count(), 0)
       assert.equal(await add.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
-      await add.getByRole("button", { name: "Clear" }).click()
+      await add.getByRole("button", { name: "Open Community", exact: true }).click()
+      await add.getByRole("heading", { name: "Community", exact: true }).waitFor()
+      assert.match(page.url(), /inspect=community/, "Open Community moves the inspector to that list")
       await listOfRule(page, 1).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
       await text.fill("https://lists.example/community")
