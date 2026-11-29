@@ -1,10 +1,9 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
-import { XIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Command, CommandInput } from "@/components/ui/command"
+import { Command as CommandPrimitive } from "cmdk"
+import { Command } from "@/components/ui/command"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { cn } from "@/lib/utils"
+import { SearchField } from "@/components/search-field"
 
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
  * in order, and a value it doesn't offer, such as a provider's 2 hours or a retention set by hand, a button of its own in order
@@ -154,22 +153,14 @@ export function Menu({ highlighted, onHighlight, children, ...props }: Omit<Comp
   )
 }
 
-/** A list's search, with a × at its end while it holds text, which empties it and gives the keys back to the search, as every
- * search field has. `label` is its name, which says what it searches where the placeholder is a word. */
+/** A list's search: `SearchField` as cmdk's input, which names the option the menu highlights (`Menu`). Escape is the menu's, which
+ * closes it. `label` is its name, which says what it searches where the placeholder is a word. */
 export function ListSearch({ value, onValueChange, placeholder, label }: { value: string; onValueChange: (value: string) => void; placeholder: string; label: string }) {
   const active = useContext(Active)
   return (
-    <div className="relative">
-      {/* The input is cmdk's own, but for the option it names (`Menu`). */}
-      <CommandInput asChild placeholder={placeholder} value={value} onValueChange={onValueChange} className={cn(value !== "" && "pr-6")}>
-        <input aria-label={label} aria-activedescendant={active} />
-      </CommandInput>
-      {value !== "" && (
-        <span className="absolute top-1 right-1.5 flex h-8 items-center">
-          <Button type="button" variant="ghost" size="icon-xs" aria-label="Clear search" className="text-muted-foreground hover:text-foreground" onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => { searchOf(e.currentTarget)?.focus(); onValueChange("") }}><XIcon /></Button>
-        </span>
-      )}
+    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+      <SearchField value={value} onValueChange={onValueChange} label={label} placeholder={placeholder} escapeClears={false} aria-activedescendant={active}
+        renderInput={(input) => <CommandPrimitive.Input asChild value={value}>{input}</CommandPrimitive.Input>} />
     </div>
   )
 }

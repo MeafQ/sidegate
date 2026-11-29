@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Checklist, Drawn, type Drawing, type FacetOption } from "@/components/facet"
+import { TOOLBAR_FIELDS } from "@/components/page"
 import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
 import { cn } from "@/lib/utils"
 
@@ -233,8 +234,9 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-      {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. */}
-      <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2">
+      {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. Filter is a toolbar's
+       * field, as tall as its search under a finger. */}
+      <div className={cn("flex min-w-0 flex-auto flex-wrap items-center gap-2", TOOLBAR_FIELDS)}>
         {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
           <EditorPopover fields={fields}>
             <Button ref={filterRef} variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>

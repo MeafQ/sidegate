@@ -1,8 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { ArrowUpRightIcon, ClipboardPasteIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, SearchIcon, ServerIcon, UserIcon } from "lucide-react"
+import { ArrowUpRightIcon, ClipboardPasteIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, ServerIcon, UserIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useAdd, useNewGroup } from "@/components/app-shell"
@@ -11,6 +10,7 @@ import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/components/page"
+import { SearchField } from "@/components/search-field"
 import { GroupDot } from "@/components/server"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
@@ -149,12 +149,8 @@ function ServersWaiting({ tab }: { tab: Tab }) {
   const frame = (
     <>
       <Toolbar>
-        {filtered ? <Button variant="outline" size="icon" aria-label="Search" aria-disabled tabIndex={-1}><SearchIcon /></Button> : (
-          <InputGroup className="w-56 max-sm:w-32" data-disabled>
-            <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput placeholder="Search" aria-label="Search servers" disabled />
-          </InputGroup>
-        )}
+        <SearchField collapsible={filtered} disabled value="" onValueChange={() => {}} label="Search servers" placeholder="Search"
+          className={filtered ? "w-44 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
         {filtered && <FilterLine fields={[]} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, filtered ? null : [])}><PendingRows columns={columns} /></ServerTable>

@@ -24,9 +24,10 @@ export const BLOCK_GAP = "gap-4 md:gap-6"
  * heading's controls reach 8px past their line (`tap`), so what is under it stands that far below. */
 export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2"
 
-/** A toolbar's own fields under a finger: its search and its default-sized selects and buttons stand 36px tall, the field size,
- * while what they hold and its smaller controls, a filter's chips and icon buttons, keep theirs. Only its direct children grow. */
-export const TOOLBAR_FIELDS = "pointer-coarse:*:data-[slot=input-group]:h-field pointer-coarse:*:data-[slot=select-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=button]:data-[size=default]:h-field"
+/** A toolbar's own fields under a finger: its default-sized selects and buttons, one that opens a popover too, stand 36px tall,
+ * the field size its search (`SearchField`) owns, while what they hold and its smaller controls, a filter's chips and icon
+ * buttons, keep theirs. Only its direct children grow. */
+export const TOOLBAR_FIELDS = "pointer-coarse:*:data-[slot=select-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=button]:data-[size=default]:h-field pointer-coarse:*:data-[slot=popover-trigger]:data-[size=default]:h-field"
 
 /** A list page's first row: its filters, exactly as tall as their controls. */
 export function Toolbar({ children }: { children?: ReactNode }) {

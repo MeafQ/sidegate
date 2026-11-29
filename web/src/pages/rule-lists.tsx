@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
-import { AlertTriangleIcon, ListPlusIcon, ListTreeIcon, PlusIcon, SearchIcon, SplitIcon, XIcon } from "lucide-react"
+import { AlertTriangleIcon, ListPlusIcon, ListTreeIcon, PlusIcon, SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemPress, ItemTitle } from "@/components/ui/item"
@@ -10,6 +9,7 @@ import { InspectorLayout, libraryDefault, ListInspector, shownRow, stands, type 
 import { EmptyState, Loaded, NoMatch, Toolbar } from "@/components/page"
 import { Address, whyFailed } from "@/components/rule-list"
 import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
+import { SearchField } from "@/components/search-field"
 import { Quiet, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { compact, counted } from "@/lib/format"
@@ -126,6 +126,8 @@ const ListsWaiting = () => (
 
 function Lists({ view }: { view: View }) {
   const [search, setSearch] = useState("")
+  /* No match's Clear takes itself away: the keys go to Search, which brings it back. */
+  const searchControl = useRef<HTMLElement>(null)
   const [attention, setAttention] = useState(false)
   const servers = useServerIndex()
   const { asked, seed, select, back } = useInspect()
@@ -152,11 +154,7 @@ function Lists({ view }: { view: View }) {
       <div className="flex flex-col gap-3">
         <Toolbar>
           {/* Narrower than a row, Search and Add rule list share the first line, Search taking its room, and the filter has a line of its own. */}
-          <InputGroup className="w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1">
-            <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput placeholder="Search" aria-label="Search rule lists" value={search} onChange={(e) => setSearch(e.target.value)} />
-            {search !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton></InputGroupAddon>}
-          </InputGroup>
+          <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rule lists" placeholder="Search" className="w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1" />
           {attentionCount > 0 && (
             <span className="flex @max-row/main:order-last @max-row/main:basis-full">
               <Toggle variant="outline" size="sm" pressed={filtering} onPressedChange={setAttention} className="text-warning font-normal">
@@ -166,7 +164,7 @@ function Lists({ view }: { view: View }) {
           )}
           <Button className="ml-auto shrink-0" onClick={() => choose(NEW_LIST)}><PlusIcon />Add rule list</Button>
         </Toolbar>
-        {shown.length === 0 && <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch onClear={() => { setSearch(""); setAttention(false) }} /></div>}
+        {shown.length === 0 && <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch onClear={() => { setSearch(""); setAttention(false); searchControl.current?.focus({ preventScroll: true }) }} /></div>}
         {plain.length > 0 && (
           <section aria-label="Lists" data-entry="lists" className="overflow-hidden rounded-lg border">
             <h2 className="bg-muted/30 text-muted-foreground border-b px-3 py-1.5 text-[11px] font-medium">Lists</h2>

@@ -1,12 +1,11 @@
 import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { SearchIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { TableBody } from "@/components/ui/table"
 import { anySet, clearFields, FilterLine, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
 import type { Busy } from "@/components/group-form"
 import type { Exitable } from "@/components/nav"
 import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
+import { SearchField } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
 import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, sourceName, tallied, type Column, type Names } from "@/components/server-table"
 import { SkippedMark, type SkippedFix } from "@/components/source-heading"
@@ -18,7 +17,6 @@ import { feedOrder } from "@/lib/outbound"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, ServerView, SlotView, SourceView, View } from "@/lib/schema"
 import { carryExit, carryName, defaultRoute, exitWords, listName, routesOf, type Carry } from "@/lib/slots"
-import { cn } from "@/lib/utils"
 
 /** Whether an Exit is this source or group. */
 const isExit = (row: Exitable, exit: Exit) =>
@@ -136,7 +134,6 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /* All servers holds its search with its filters, where the address keeps them; a tab's own is its own. */
   const own = useState("")
   const [search, setSearch] = filters?.kind === "view" ? [filters.search.value, filters.search.onChange] : own
-  const [searching, setSearching] = useState(false)
   /* The server whose details are open, and what they were opened from: the row's name, which takes the keys back when they close. */
   const [serverOpen, setServerOpen] = useState<{ server: ServerView; from: HTMLElement } | null>(null)
   const openDetails = useCallback((server: ServerView, from: HTMLElement) => {
@@ -238,18 +235,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   return (
     <>
       <Toolbar>
-        {compactSearch && !searching && search === "" ? <Button ref={(el) => { searchControl.current = el }} variant="outline" size="icon" aria-label="Search" title="Search" onClick={() => setSearching(true)}><SearchIcon /></Button> : (
-          <InputGroup className={cn(compactSearch ? "w-40" : "w-56", "max-sm:w-32")}>
-            <InputGroupAddon><SearchIcon /></InputGroupAddon>
-            <InputGroupInput ref={(el) => { searchControl.current = el }} placeholder="Search" aria-label="Search servers" autoFocus={compactSearch && searching} value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => setSearching(false)}
-              onKeyDown={(e) => { if (e.key === "Escape" && compactSearch) { setSearch(""); e.currentTarget.blur() } }} />
-            {search !== "" && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
-        )}
+        <SearchField ref={searchControl} collapsible={compactSearch} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search"
+          className={compactSearch ? "w-44 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
         {unheaded.length > 0 && <SkippedMark entries={unheaded} withConfig fix={skipped?.fix} />}
         {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
       </Toolbar>

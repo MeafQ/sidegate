@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { RotateCcwIcon, SearchIcon, XIcon } from "lucide-react"
+import { RotateCcwIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FieldLabel } from "@/components/ui/field"
 import { Item, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
+import { SearchField } from "@/components/search-field"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
 import { filterTags, pickedEntries, tagEntries, tagKey, tagUnit, toggled, withShown } from "@/lib/rule-tags"
@@ -134,14 +134,12 @@ export function TagPicker({ id, bundle, picked, disabled, onChange }: { id: stri
           ))}
         </ul>
       )}
-      <div className="flex items-center gap-2">
-        <InputGroup className="min-w-0 flex-1">
-          <InputGroupAddon><SearchIcon /></InputGroupAddon>
-          <InputGroupInput id={`${id}-filter`} placeholder={`Filter ${figure(bundle.tags.length)} tags…`} value={filter} autoComplete="off" spellCheck={false} onChange={(e) => setFilter(e.target.value)} />
-          {filter !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear filter" onClick={() => setFilter("")}><XIcon /></InputGroupButton></InputGroupAddon>}
-        </InputGroup>
-        <Button size="sm" variant="ghost" disabled={disabled || !canAddShown} onClick={() => onChange(withShown(picked, shown))}>{filter.trim() === "" ? "Select all" : "Select shown"}</Button>
-        <Button size="sm" variant="ghost" disabled={disabled || picked.length === 0} onClick={() => onChange([])}>Clear</Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchField id={`${id}-filter`} value={filter} onValueChange={setFilter} placeholder={`Filter ${figure(bundle.tags.length)} tags…`} clearLabel="Clear filter" className="min-w-48 flex-1" />
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          <Button size="sm" variant="ghost" disabled={disabled || !canAddShown} onClick={() => onChange(withShown(picked, shown))}>{filter.trim() === "" ? "Select all" : "Select shown"}</Button>
+          <Button size="sm" variant="ghost" disabled={disabled || picked.length === 0} onClick={() => onChange([])}>Clear</Button>
+        </span>
       </div>
       <ItemGroup role="group" aria-label="Tags" className="max-h-60 overflow-y-auto rounded-md border">
         {shown.length === 0 ? <Quiet className="block px-3 py-2 text-xs">No tag matches</Quiet> : shown.slice(0, ROWS).map((tag) => {

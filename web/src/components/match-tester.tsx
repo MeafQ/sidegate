@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react"
-import { RotateCcwIcon, SearchIcon, XIcon } from "lucide-react"
+import { RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { TOOLBAR_FIELDS } from "@/components/page"
+import { SearchField } from "@/components/search-field"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
 import { focusLost } from "@/lib/focus"
@@ -83,7 +82,7 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
   const { query, setQuery, protocol, setProtocol, test, run, clear } = tester
   const failure = test.kind === "failed" ? test : test.kind === "running" ? test.failed : null
   const retrying = test.kind === "running" && failure !== null
-  const field = useRef<HTMLInputElement>(null)
+  const field = useRef<HTMLElement>(null)
   /* A Retry that reads an answer takes its line away: the keys go back to the destination's field. */
   const was = useRef(test.kind)
   useEffect(() => {
@@ -93,13 +92,9 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
   }, [test.kind])
   return (
     <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
-      <form role="search" aria-label="Test a destination" className={cn("flex flex-wrap items-center gap-2", TOOLBAR_FIELDS)} onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
-        <InputGroup className="h-8 min-w-0 flex-1 basis-48 @max-row/main:basis-full">
-          <InputGroupAddon><SearchIcon /></InputGroupAddon>
-          <InputGroupInput ref={field} aria-label="Test a domain or IPv4" placeholder="Domain or IPv4…" value={query} autoComplete="off" spellCheck={false} inputMode="url"
-            onChange={(e) => setQuery(e.target.value)} />
-          {query !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear test" onMouseDown={(e) => e.preventDefault()} onClick={clear}><XIcon /></InputGroupButton></InputGroupAddon>}
-        </InputGroup>
+      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
+        <SearchField ref={field} value={query} onValueChange={setQuery} onClear={clear} label="Test a domain or IPv4" placeholder="Domain or IPv4…" clearLabel="Clear test" inputMode="url"
+          className="min-w-0 flex-1 basis-48 @max-row/main:basis-full" />
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Protocol" value={protocol} onValueChange={(v) => { if (v) setProtocol(v as Protocol) }} className="shrink-0">
           <ToggleGroupItem value="tcp" className="px-2.5">TCP</ToggleGroupItem>
           <ToggleGroupItem value="udp" className="px-2.5">UDP</ToggleGroupItem>
