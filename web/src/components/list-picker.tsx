@@ -26,7 +26,7 @@ export function ChosenName({ list, source }: { list: RuleListView; source: RuleS
   const name = qualifiedName(list, source)
   const own = shortName(list, source)
   const lead = own !== name && name.endsWith(own) ? name.slice(0, name.length - own.length) : ""
-  if (lead === "") return <span className="truncate">{name}</span>
+  if (lead === "") return <span className="truncate" title={name}>{name}</span>
   return <span className="truncate text-left [direction:rtl]" title={name}><span dir="ltr"><Quiet>{lead}</Quiet>{own}</span></span>
 }
 

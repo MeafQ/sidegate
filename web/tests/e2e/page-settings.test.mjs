@@ -10,6 +10,8 @@ describe("Settings", () => {
   const picked = async (page) => (await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio", { checked: true }).innerText()).trim()
   const settingsSave = (page) => page.locator("button[data-control=settings]")
   const settingsRead = (page) => until(async () => (await picked(page)) === "30d", "the settings form")
+  /** What a toast of Retention's Save names. */
+  const RETENTION_TOAST = "Settings"
   /** A control's ground as drawn over the page, once its transitions end: its colour, how saturated and light it is, and its words'
    * contrast on it and their weight. */
   const drawn = (locator) => locator.evaluate(async (el) => {
@@ -154,7 +156,7 @@ describe("Settings", () => {
       await page.clock.fastForward(31_000)
       const said = toast(page, "timed out")
       await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Settings timed out Retry")
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), `${RETENTION_TOAST} timed out Retry`)
       await retention(page, "7d").click()
       down = false
       await said.getByRole("button", { name: "Retry" }).click()

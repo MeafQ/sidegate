@@ -106,7 +106,7 @@ function SlotName({ slot, name, out, rename: { text, error, refused, type, start
     const held = out !== null
     return (
       <>
-        <span className="min-w-0 truncate font-medium">{name}</span>
+        <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <Button ref={pencil} size="icon" variant="ghost" className={cn(TILE_ICON, "aria-disabled:hover:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50")} aria-label={`Rename ${slot.name}`} title="Rename"
           aria-disabled={held || undefined} aria-busy={renaming || undefined} onClick={() => { if (!held) start() }} onKeyDown={heldEnter}>
           {renaming ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
@@ -591,7 +591,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
     <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 gap-2 border p-3 ring-0 sm:min-h-28" role="group" aria-label={name}>
       <div className="flex min-h-6 items-center gap-2">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
-        <span className="min-w-0 truncate font-medium">{name}</span>
+        <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className="ml-auto flex shrink-0">
           <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
             <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>

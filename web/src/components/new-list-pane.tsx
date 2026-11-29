@@ -58,7 +58,7 @@ type Plan =
   | { readonly kind: "another"; readonly sourceId: RuleSourceId; readonly name: string }
   | { readonly kind: "use"; readonly list: RuleListView }
   | { readonly kind: "taken"; readonly existing: Inspect | null }
-  | { readonly kind: "inUse" }
+  | { readonly kind: "inUse"; readonly list: RuleListView }
   | { readonly kind: "waiting" }
 
 /** What the pane does once its add lands: what was pressed decides it, so the profile's ending is the reader's choice. */
@@ -79,8 +79,9 @@ function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUs
     const words = `Couldn't read the URL: ${failed}`
     const busy = inspection.kind === "running"
     return (
-      <span role="alert" className={line}>
-        <Toned tone="bad" className="min-w-0"><span title={words} className={CUT}>{words}</span></Toned>
+      <span role="alert" className={cn(line, "h-auto min-h-5 max-sm:h-auto max-sm:min-h-8")}>
+        {/* Why a URL couldn't be read is the reader's to fix, so it wraps to a second line rather than being cut. */}
+        <Toned tone="bad" className="min-w-0 whitespace-normal"><span title={words} className="line-clamp-2 [overflow-wrap:anywhere]">{words}</span></Toned>
         <Button size="xs" variant="outline" className="shrink-0" aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => { if (!busy) onRetry() }}>
           {busy ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry
         </Button>
@@ -191,7 +192,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
     : existing !== null ? (existing.holds.kind === "bundle" ? { kind: "another", sourceId: existing.existingSourceId, name: existing.name }
       : (() => {
         const list = existing.holds.kind === "single" ? lists.find((l) => l.origin.kind === "from" && l.origin.sourceId === existing.existingSourceId) : undefined
-        if (list && route !== null) return list.id !== route.asking && used.has(list.id) ? { kind: "inUse" } : { kind: "use", list }
+        if (list && route !== null) return list.id !== route.asking && used.has(list.id) ? { kind: "inUse", list } : { kind: "use", list }
         return { kind: "taken", existing: list ? { kind: "list", id: list.id } : { kind: "source", id: existing.existingSourceId } }
       })())
     : read?.format === "single" ? { kind: "single" }
@@ -320,6 +321,9 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
           {plan.kind === "taken" && plan.existing !== null && (
             <Button size="sm" variant="outline" className="w-fit" onClick={() => moveOn(plan.existing!)}>Open {existing?.name}<ChevronRightIcon /></Button>
           )}
+          {plan.kind === "inUse" && (
+            <Button size="sm" variant="outline" className="w-fit" onClick={() => moveOn({ kind: "list", id: plan.list.id })}>Open {existing?.name}<ChevronRightIcon /></Button>
+          )}
           {(plan.kind === "manual" || plan.kind === "single" || plan.kind === "waiting") && (
             <NameField id={`${f}-name`} value={name} disabled={out} error={nameError} onChange={(next) => edit({ name: next })} />
           )}
@@ -400,7 +404,7 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, can, 
           label="Proxy exit" placeholder="Pick the proxy exit" align="start" className="w-full" invalid={false} />
         <label htmlFor={`${id}-else`} className="flex items-start gap-2 text-xs/relaxed">
           <Checkbox id={`${id}-else`} checked={everythingElse} disabled={busy} onCheckedChange={(on) => onEverythingElse(on === true)} className="mt-0.5" />
-          <span>Set Everything else to {elseWords} <Quiet>(profile default: {profile.defaultExit})</Quiet>{!everythingElse && route !== null && <Quiet className="block">Keep current Everything else{current && ` (${current})`}</Quiet>}</span>
+          <span>Set Everything else to {elseWords} <Quiet>(profile default: {ACTION_WORDS[profile.defaultExit]})</Quiet>{!everythingElse && route !== null && <Quiet className="block">Keep current Everything else{current && ` (${current})`}</Quiet>}</span>
         </label>
         {!fits && route !== null && <Toned tone="warn" className="text-xs">{route.name} has room for {counted(Math.max(0, route.room), "more rule")}; this adds {adds}</Toned>}
         {proxied && proxy === null && <Quiet className="text-[11px]">Pick the proxy exit to {route ? "insert" : "create"} its rules</Quiet>}

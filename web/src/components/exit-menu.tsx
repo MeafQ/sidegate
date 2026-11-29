@@ -153,7 +153,7 @@ const Dashes = () => (
 /** A pool's name, and how many servers it holds beside it, which no long name cuts. */
 const PoolName = ({ name, held, muted = false }: { name: string; held: number; muted?: boolean }) => (
   <span className="flex min-w-0">
-    <span className={cn("truncate", muted && "text-muted-foreground")}>{name}</span>
+    <span className={cn("truncate", muted && "text-muted-foreground")} title={name}>{name}</span>
     {held > 0 && <Quiet className="shrink-0 whitespace-pre"> · {held}</Quiet>}
   </span>
 )
@@ -637,7 +637,7 @@ export function ExitMenu(props: ExitMenuProps) {
             {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
               : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
               : value.kind === "server" && !servers.has(value.server) && failed ? <CircleXIcon className="text-muted-foreground" aria-hidden />
-              : <span className="truncate">{words(value)}</span>}
+              : <span className="truncate" title={words(value)}>{words(value)}</span>}
           </span>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}
         </Button>

@@ -32,7 +32,7 @@ function withInserted(rules: readonly DraftRule[], to: string | null, made: read
 
 /** Add rule, which says so at the cap. */
 const addRow = (out: boolean, count: number, rule: () => void): AddRow =>
-  count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, onPress: rule } : { words: "Add rule", disabled: out, onPress: rule }
+  count >= MOST_RULES ? { words: `${MOST_RULES}-rule limit reached`, disabled: true, full: true, onPress: rule } : { words: "Add rule", disabled: out, full: false, onPress: rule }
 
 /** Where each part of a rule is found. Remove is the phone's ⋯ where the screen hides it. */
 const PART: Record<Exclude<Focus, "add">["part"], string> = {

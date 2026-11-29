@@ -44,8 +44,8 @@ export type Focus = { readonly key: string; readonly part: "drag" | "actions" | 
 /** The control a rule was moved by: its number, or its phone ⋯ menu. */
 export type MovedBy = "drag" | "actions"
 
-/** What the card's add row says and does. */
-export type AddRow = { words: string; disabled: boolean; onPress: () => void }
+/** What the card's add row says and does. `full`: the route is at its limit, which the row says in place of Add rule. */
+export type AddRow = { words: string; disabled: boolean; full: boolean; onPress: () => void }
 
 /** How a row was chosen for the inspector: a press on its free ground, or the keys coming into it. */
 export type Chosen = "press" | "focus"
@@ -91,7 +91,7 @@ function ListLine({ list, source, match }: { list: RuleListView; source: RuleSou
     <span data-slot="rule-line" className="flex min-w-0 items-center gap-1.5 px-2.5 pb-2 text-[11px] leading-tight sm:pb-2">
       {match}
       {words ? <span data-slot="rule-trouble" data-tone={words.tone} className={cn("min-w-0 truncate", TONE_TEXT[words.tone])} title={words.words}>{words.words}</span>
-        : <Quiet className="min-w-0 truncate">{[`${compact(list.domainCount + list.ipCount)} entries`, tags.length > 0 && tagSummary(tags, 24), hint].filter(Boolean).join(" · ")}</Quiet>}
+        : <Quiet className="min-w-0 truncate">{[`${compact(list.domainCount + list.ipCount)} ${list.domainCount + list.ipCount === 1 ? "entry" : "entries"}`, tags.length > 0 && tagSummary(tags, 24), hint].filter(Boolean).join(" · ")}</Quiet>}
     </span>
   )
 }
@@ -256,7 +256,8 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
         </DndContext>
       )}
       <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none pointer-coarse:after:hidden sm:justify-start sm:pl-[2.75rem]">
-        <PlusIcon aria-hidden />{add.words}
+        {/* At the limit it says so, with nothing that offers to add. */}
+        {!add.full && <PlusIcon aria-hidden />}{add.words}
       </Button>
       <section aria-label="Default" className={cn("bg-muted/50 dark:bg-muted/40 flex items-stretch border-t", columns, defBlocked && FAILED_TINT)}>
         <span aria-hidden className="hidden items-center justify-center sm:flex"><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>

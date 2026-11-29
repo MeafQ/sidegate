@@ -126,7 +126,7 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, aside, o
         {media && <ItemMedia className="h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5">{media}</ItemMedia>}
         <ItemContent className="min-w-0 gap-1">
           <ItemTitle className="w-full min-w-0 justify-between gap-2 font-normal">
-            <span className={cn("truncate", at && "font-medium")}>{label}</span>
+            <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
             {aside ? <span aria-hidden className="size-3.5 shrink-0" /> : count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
             {offered !== undefined && <UpdateMark version={offered} />}
           </ItemTitle>

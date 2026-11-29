@@ -141,7 +141,7 @@ export function NameEdit({ shown, start, placeholder, refuse, pending = false, w
   if (naming.kind === "showing") {
     return (
       <>
-        <h2 className="truncate text-sm font-semibold">{shown}</h2>
+        <h2 className="truncate text-sm font-semibold" title={shown}>{shown}</h2>
         <Button ref={pencil} size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground -my-1 shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
           aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }} onKeyDown={heldEnter}>
           {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
