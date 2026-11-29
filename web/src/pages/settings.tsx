@@ -168,7 +168,7 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
     return settings === undefined ? null : { value: { days: settings.analyticsRetentionDays }, revision: settings.revision }
   },
   body: (shown) => ({ analyticsRetentionDays: shown.days }),
-  print: (_, value) => `Retention ${retentionWord(value)}`,
+  print: (_, value) => retentionWord(value),
   shows: () => false,
   /* Its no answer is the line under Retention, with its Retry, while Settings is open; left first, the toast says it. */
   ownsNoAnswer: true,

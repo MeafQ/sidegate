@@ -51,3 +51,13 @@ Factual record of one-off owner UI decisions made during polish passes (not glob
   - Touch (`pointer: coarse`) search fields, destination match tester, Events filter selects, and the Rule lists phone `+ Add rule list` button beside Search stand `36px` (`h-9`) tall, keeping desktop heights unchanged (`02b6bc18`).
   - Split route rule rows (`web/src/components/pipeline-card.tsx`) swap the rule number for a drag grip icon on row hover or focus (`b80db729`).
   - Settings (`web/src/pages/settings.tsx`) hides API key and Retention `Save` buttons until their section has unsaved changes (`68e73142`).
+
+## 2026-11-29 — `/ui-polish` pass 2 (`t3/ui-polish-diagonal-pass2`)
+
+- **Reverted / kept as-is:**
+  - Delete dialog blocker rows (`web/src/components/delete-dialog.tsx`): keep showing doomed servers/groups inside the combobox on source deletes rather than replacing them with `"Choose new exit"` (reverted `7f8aac7c`).
+  - Skeletons (`web/src/components/ui/skeleton.tsx`): keep immediate skeleton rendering without a 150ms reveal delay (reverted `52976328`).
+- **Accepted visual & interaction choices:**
+  - Open forms (`Source Settings`, `Add source`, Settings `API key`, and Settings `Retention`) own their no-answer error with one inline `Retry` while open and emit a toast only after closing/leaving (`512ae63d`).
+  - Gateway-unreachable dimming (`web/src/components/app-shell.tsx`, `web/src/components/page.tsx`) dims stale page data only and keeps failed-read error cards (`HTTP 502` + `Retry`) at full contrast (`fd82aede`).
+  - Settings Retention toasts (`web/src/pages/settings.tsx`) use `"Retention"` as their subject (matching `"API key"` and `"Check for updates"`) with shortened conflict value detail (`"7d"`, `"1y"`) (`3bb7ce02`).
