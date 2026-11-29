@@ -11,6 +11,7 @@ import { MatchBar, useMatchTest, verdictOf, type Verdict } from "@/components/ma
 import type { Read } from "@/components/page"
 import { whyFailed } from "@/components/rule-list"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
+import { shownRow, type Shown } from "@/components/inspector"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { compact, day } from "@/lib/format"
@@ -67,11 +68,6 @@ const CORNER = <CornerDownRightIcon aria-hidden className="text-muted-foreground
 const STATUS = "min-h-10 min-w-20 rounded-none border-0 border-l border-border/60 bg-transparent px-2.5 @row/main:min-h-9 @row/main:w-full @row/main:min-w-0 @row/main:border-border"
 /* Faint enough that the destructive words on it keep their contrast in light mode. */
 const FAILED_TINT = "bg-destructive/[0.03] dark:bg-destructive/5"
-/** The row the inspector shows, its left edge drawn in the primary ink. */
-const SELECTED = "bg-muted/35 shadow-[inset_3px_0_0_0_var(--color-primary)] dark:bg-muted/25"
-/** The row the docked inspector shows by default, where nothing asked for one: drawn only where the inspector stands beside it. */
-const SELECTED_DOCKED = "@dock/main:bg-muted/35 @dock/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @dock/main:dark:bg-muted/25"
-
 /** What a rule's list holds, or its trouble, under its picker. */
 function ListLine({ list, source, match }: { list: RuleListView; source: RuleSourceView | null; match: ReactNode | null }) {
   const now = useNow()
@@ -276,14 +272,15 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
  * goes. `still`: the number stands but drags nothing, while the rule is the only one or the page is saving. A press on the row's
  * free ground, or the keys coming into it, choose it for the inspector. */
 function SortableRuleRow({ rule, n, named, still, warn, match, selected, className, actions, head, onChoose, children }: {
-  rule: DraftRule; n: number; named: string; still: boolean; warn: boolean; match: "winner" | "shadowed" | undefined; selected: "asked" | "docked" | null; className?: string
+  rule: DraftRule; n: number; named: string; still: boolean; warn: boolean; match: "winner" | "shadowed" | undefined; selected: Shown; className?: string
   actions: ReactNode; head: ReactNode; onChoose: (how: Chosen) => void; children: ReactNode
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.localKey, disabled: still })
+  const shown = shownRow(selected)
   return (
-    <li ref={setNodeRef} data-rule={rule.localKey} data-match={match} data-selected={selected ?? undefined} aria-label={`Rule ${n}`} aria-current={selected === "asked" || undefined}
+    <li ref={setNodeRef} data-rule={rule.localKey} data-match={match} {...shown} aria-label={`Rule ${n}`}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn("group/rule relative flex flex-col p-0 transition-colors @row/main:items-stretch", className, selected === "asked" && SELECTED, selected === "docked" && SELECTED_DOCKED, match === "winner" && "bg-primary/[0.04]", isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}
+      className={cn("group/rule relative flex flex-col p-0 transition-colors @row/main:items-stretch", className, shown.className, match === "winner" && "bg-primary/[0.04]", isDragging && "relative z-10 bg-background shadow-md ring-1 ring-border")}
       /* A menu's portal is the row's in React's tree, not in the page's, so only what stands in the row chooses it. */
       onClick={(e) => { if (e.target instanceof Element && e.currentTarget.contains(e.target) && !e.target.closest("button, a, input, [role=combobox], [role=menuitem]")) onChoose("press") }}
       onFocus={(e) => { if (e.currentTarget.contains(e.target)) onChoose("focus") }}>

@@ -2,6 +2,7 @@ import { useContext, useId, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { AlertTriangleIcon, ChevronRightIcon, ListPlusIcon, RefreshCwIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
@@ -514,11 +515,17 @@ export function SourcePane({ source, view, servers, onSelect }: { source: RuleSo
               const t = listTrouble(l, null)
               return (
                 <li key={l.id}>
-                  <button type="button" className="hover:bg-muted/50 focus-visible:ring-ring/50 flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-2" onClick={() => onSelect({ kind: "list", id: l.id })}>
-                    <span className="min-w-0 flex-1 truncate">{shortName(l, source)}{isNew(l, now) && <Quiet> · New</Quiet>}</span>
-                    {t ? <Toned tone={t.tone} className="shrink-0 text-[11px]">{t.words}</Toned> : <Quiet className="shrink-0 tabular-nums">{compact(l.domainCount + l.ipCount)}</Quiet>}
-                    <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-                  </button>
+                  <Item asChild size="xs" className="px-1.5 py-1">
+                    <button type="button" onClick={() => onSelect({ kind: "list", id: l.id })}>
+                      <ItemContent>
+                        <ItemTitle className="font-normal"><span className="truncate">{shortName(l, source)}</span>{isNew(l, now) && <Quiet className="shrink-0">· New</Quiet>}</ItemTitle>
+                      </ItemContent>
+                      <ItemContent className="flex-row items-center gap-2">
+                        {t ? <Toned tone={t.tone}>{t.words}</Toned> : <Quiet>{compact(l.domainCount + l.ipCount)}</Quiet>}
+                        <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+                      </ItemContent>
+                    </button>
+                  </Item>
                 </li>
               )
             })}

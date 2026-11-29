@@ -5,7 +5,8 @@
  * Variant predicate: docked beside the page from `@dock` (68rem of the page's content), else pushed over the page while
  * `?inspect=` names something; the guard bar stands while a draft holds a move.
  * Worst-case fit: docked, 25rem wide and the screen tall, scrolling inside itself; a long name in the guard bar wraps anywhere, its
- * buttons going under it. */
+ * buttons going under it.
+ * The row the inspector shows, in the page beside it, takes `shownRow`: its tint and its left edge in the primary ink. */
 import { createContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
 import { ChevronLeftIcon, XIcon } from "lucide-react"
@@ -51,6 +52,22 @@ export type RouteContext = {
   readonly insert: (made: readonly InsertedRule[], proxy: ServerExit | null, to: LeafExit | null) => number | null
   readonly undoInsert: () => void
 }
+
+/** How a row stands to the inspector: what it shows because it was asked, what it shows docked by default, or neither. */
+export type Shown = "asked" | "docked" | null
+
+/** The row the inspector shows, its left edge drawn in the primary ink. */
+const SHOWN = "bg-muted/45 shadow-[inset_3px_0_0_0_var(--color-primary)] dark:bg-muted/30"
+/** The row the docked inspector shows by default, nothing having asked: drawn only where the inspector stands beside the page. */
+const SHOWN_DOCKED = "@dock/main:bg-muted/45 @dock/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @dock/main:dark:bg-muted/30"
+
+/** The marks of a row the inspector shows: `data-selected`, `aria-current` once asked, which Back gives the keys again, and its
+ * tint. A caller with classes of its own puts `className` among them. */
+export const shownRow = (shown: Shown) => ({
+  "data-selected": shown ?? undefined,
+  "aria-current": shown === "asked" || undefined,
+  className: shown === "asked" ? SHOWN : shown === "docked" ? SHOWN_DOCKED : undefined,
+})
 
 /** Whether the guard bar stands at the inspector's top with its own Discard and Save, so a pane's footer leaves them to it. */
 export const GuardShown = createContext(false)

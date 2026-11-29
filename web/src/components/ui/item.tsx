@@ -1,3 +1,12 @@
+/* A row in a list: a press, a link or a tick, or a header whose press is stretched under its own action.
+ *
+ * Slots: `ItemMedia` (0..1, a mark or a box) → `ItemContent` (1: `ItemTitle` + 0..3 `ItemDescription`) → a figure `ItemContent`
+ * (0..1, end-aligned `tabular-nums`) → `ItemActions` (0..1, above `ItemPress`). `ItemGroup` frames flush rows with hairlines.
+ * Every slot is a span, so `Item asChild` makes a `<button>`, an `<a>` or a `<label>` row with valid HTML.
+ * Variant predicate: one line everywhere; an `Item` holding `ItemActions` in a container narrower than `@row` (40rem) takes them to
+ * a start-aligned line of their own under its words.
+ * Worst-case fit: at least 28px tall, 44px under a finger, a box in its media giving up its own hit area to the row's; the title
+ * truncates before its badges and counts, which never shrink, and a description wraps to two lines. */
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
@@ -5,13 +14,15 @@ import { Slot } from "radix-ui"
 
 import { Separator } from "@/components/ui/separator"
 
-function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
+/** Flush rows parted by hairlines: a `<ul>` of `<li>`s holding `Item`s (`asChild`), or `Item`s themselves, as a `role="group"`. */
+function ItemGroup({ className, asChild = false, ...props }: React.ComponentProps<"div"> & { asChild?: boolean }) {
+  const Comp = asChild ? Slot.Root : "div"
   return (
-    <div
-      role="list"
+    <Comp
+      role={asChild ? undefined : "list"}
       data-slot="item-group"
       className={cn(
-        "group/item-group flex w-full flex-col gap-4 has-data-[size=sm]:gap-2.5 has-data-[size=xs]:gap-2",
+        "group/item-group flex w-full min-w-0 flex-col divide-y divide-border/60 **:data-[slot=item]:rounded-none",
         className
       )}
       {...props}
@@ -33,14 +44,16 @@ function ItemSeparator({
   )
 }
 
+/* A row that is its own press (a button, a link, a label) lights under the pointer; one holding `ItemPress` lights while that is
+ * hovered or focused, not while its actions are. */
 const itemVariants = cva(
-  "group/item flex w-full flex-wrap items-center rounded-md border text-xs/relaxed transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [a]:transition-colors [a]:hover:bg-muted",
+  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer has-data-[slot=item-press]:relative has-[[data-slot=item-press]:hover]:bg-muted/60 has-[[data-slot=item-press]:focus-visible]:ring-2 has-[[data-slot=item-press]:focus-visible]:ring-inset has-[[data-slot=item-press]:focus-visible]:ring-ring/50 data-disabled:cursor-not-allowed data-disabled:opacity-60",
   {
     variants: {
       variant: {
-        default: "border-transparent",
-        outline: "border-border",
-        muted: "border-transparent bg-muted/50",
+        default: "",
+        outline: "border border-border",
+        muted: "bg-muted/50",
       },
       size: {
         default: "gap-2.5 px-3 py-2.5",
@@ -75,8 +88,21 @@ function Item({
   )
 }
 
+/** A header row's press, stretched over the whole `Item` under its actions: the words it holds name it. */
+function ItemPress({ asChild = false, className, ...props }: React.ComponentProps<"button"> & { asChild?: boolean }) {
+  const Comp = asChild ? Slot.Root : "button"
+  return (
+    <Comp
+      data-slot="item-press"
+      type={asChild ? undefined : "button"}
+      className={cn("min-w-0 truncate text-left outline-none after:absolute after:inset-0", className)}
+      {...props}
+    />
+  )
+}
+
 const itemMediaVariants = cva(
-  "flex shrink-0 items-center justify-center gap-2 group-has-data-[slot=item-description]/item:translate-y-0.5 group-has-data-[slot=item-description]/item:self-start [&_svg]:pointer-events-none",
+  "flex shrink-0 items-center justify-center gap-2 group-has-data-[slot=item-description]/item:translate-y-0.5 group-has-data-[slot=item-description]/item:self-start [&_svg]:pointer-events-none [&_[data-slot=checkbox]]:tap-none",
   {
     variants: {
       variant: {
@@ -96,9 +122,9 @@ function ItemMedia({
   className,
   variant = "default",
   ...props
-}: React.ComponentProps<"div"> & VariantProps<typeof itemMediaVariants>) {
+}: React.ComponentProps<"span"> & VariantProps<typeof itemMediaVariants>) {
   return (
-    <div
+    <span
       data-slot="item-media"
       data-variant={variant}
       className={cn(itemMediaVariants({ variant, className }))}
@@ -107,12 +133,13 @@ function ItemMedia({
   )
 }
 
-function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
+/** The row's words; a second one beside it is its figure column, end-aligned in small tabular figures. */
+function ItemContent({ className, ...props }: React.ComponentProps<"span">) {
   return (
-    <div
+    <span
       data-slot="item-content"
       className={cn(
-        "flex flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0.5 [&+[data-slot=item-content]]:flex-none",
+        "flex min-w-0 flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0.5 [&+[data-slot=item-content]]:flex-none [&+[data-slot=item-content]]:items-end [&+[data-slot=item-content]]:text-right [&+[data-slot=item-content]]:text-[11px] [&+[data-slot=item-content]]:leading-tight [&+[data-slot=item-content]]:tabular-nums",
         className
       )}
       {...props}
@@ -120,12 +147,13 @@ function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
+/** The row's name, a `truncate` span in it giving way before the badges and counts beside it. */
+function ItemTitle({ className, ...props }: React.ComponentProps<"span">) {
   return (
-    <div
+    <span
       data-slot="item-title"
       className={cn(
-        "line-clamp-1 flex w-fit items-center gap-2 text-xs/relaxed leading-snug font-medium underline-offset-4",
+        "flex w-full min-w-0 items-center gap-1.5 text-xs leading-snug font-medium underline-offset-4",
         className
       )}
       {...props}
@@ -133,12 +161,12 @@ function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function ItemDescription({ className, ...props }: React.ComponentProps<"p">) {
+function ItemDescription({ className, ...props }: React.ComponentProps<"span">) {
   return (
-    <p
+    <span
       data-slot="item-description"
       className={cn(
-        "line-clamp-2 text-left text-xs/relaxed font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        "line-clamp-2 min-w-0 text-left text-[11px] leading-tight font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
         className
       )}
       {...props}
@@ -146,11 +174,11 @@ function ItemDescription({ className, ...props }: React.ComponentProps<"p">) {
   )
 }
 
-function ItemActions({ className, ...props }: React.ComponentProps<"div">) {
+function ItemActions({ className, ...props }: React.ComponentProps<"span">) {
   return (
-    <div
+    <span
       data-slot="item-actions"
-      className={cn("flex items-center gap-2", className)}
+      className={cn("relative z-10 flex shrink-0 items-center gap-2 @max-row:basis-full", className)}
       {...props}
     />
   )
@@ -191,6 +219,7 @@ export {
   ItemSeparator,
   ItemTitle,
   ItemDescription,
+  ItemPress,
   ItemHeader,
   ItemFooter,
 }

@@ -116,6 +116,9 @@ type Count = number | "pending" | "failed"
 const AT = "bg-sidebar-accent text-sidebar-accent-foreground [a]:hover:bg-sidebar-accent dark:[a]:hover:bg-sidebar-accent"
 const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/35"
 
+/** An entry's mark, a line of its name tall, so a second line of troubles hangs under the name. */
+const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
+
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
  * order. Each wraps whole, and a muted " ·" ends the line it parts. `aside` is a control in the count's place, outside the link,
  * as a failed read's mark is. `offered` is the release a newer one's mark names there. */
@@ -123,9 +126,9 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, aside, o
   const item = (
     <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
       <Link to={to} aria-current={at ? "page" : undefined} onClick={onClick}>
-        {media && <ItemMedia className="h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5">{media}</ItemMedia>}
-        <ItemContent className="min-w-0 gap-1">
-          <ItemTitle className="w-full min-w-0 justify-between gap-2 font-normal">
+        {media && <ItemMedia className={MEDIA}>{media}</ItemMedia>}
+        <ItemContent className="gap-1">
+          <ItemTitle className="justify-between gap-2 font-normal">
             <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
             {aside ? <span aria-hidden className="size-3.5 shrink-0" /> : count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
             {offered !== undefined && <UpdateMark version={offered} />}
@@ -145,7 +148,7 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, aside, o
     </Item>
   )
   if (!aside) return item
-  return <div data-slot="card-row" className="relative">{item}<span className="absolute top-0.5 right-1 flex">{aside}</span></div>
+  return <div data-slot="card-row" className="relative">{item}<span className="absolute inset-y-0 right-1 flex items-center">{aside}</span></div>
 }
 
 const CountSpinner = () => <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3 shrink-0" />
@@ -161,10 +164,10 @@ function ListWaiting({ failed }: { failed: boolean }) {
         <div className="flex flex-col gap-0.5">
           <Quiet className="px-2 pb-1">Sources</Quiet>
           {["w-20", "w-28", "w-16"].map((width) => (
-            <div key={width} data-slot="list-waiting" className="flex h-[2.125rem] items-center gap-2 px-2">
-              <RatingMark rating="none" />
+            <Item key={width} size="xs" data-slot="list-waiting" aria-hidden>
+              <ItemMedia className={MEDIA}><RatingMark rating="none" /></ItemMedia>
               <Skeleton className={cn("h-2 rounded-full", width)} />
-            </div>
+            </Item>
           ))}
         </div>
       )}

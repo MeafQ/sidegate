@@ -9,6 +9,7 @@
 | A read's waiting, failed and stale states | `web/src/components/page.tsx`: `useRead`, `Loaded`, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross` |
 | Empty list, no match, toolbar, page spacing | `web/src/components/page.tsx`: `EmptyState`, `NoMatch`, `Toolbar`, `BLOCK_GAP`, `HEADING_STACK` |
 | A fact's card, a control's card, a card holding a fix, a text link | `web/src/components/card.tsx`: `Fact`, `Tip`, `OptionFact`, `ActionCard`, `Rows`, `TextLink` |
+| A pressed row in a list and the row the inspector shows | `web/src/components/ui/item.tsx`: `Item`, `ItemGroup`, `ItemPress`; `web/src/components/inspector.tsx`: `shownRow` |
 | Shell, sidebar and content container; the inspector beside a page | `web/src/components/app-shell.tsx`; `web/src/components/inspector.tsx`: `InspectorLayout`, `ListInspector` |
 
 Commits: an edit holds a draft until `DraftActions` saves it; a busy Save keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.

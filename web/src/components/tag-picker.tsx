@@ -3,13 +3,13 @@ import { RotateCcwIcon, SearchIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FieldLabel } from "@/components/ui/field"
+import { Item, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
 import { filterTags, pickedEntries, tagEntries, tagKey, tagUnit, toggled, withShown } from "@/lib/rule-tags"
 import { MAX_SELECTED_TAGS, type ProfileInspection, type RuleListBundle, type RuleSourceId, type RuleSourceInspection, type RuleSourceRead } from "@/lib/schema"
-import { cn } from "@/lib/utils"
 
 /** What an inspection reads: a URL the owner typed, or a stored source's, whose URL the page never sends. */
 export type InspectTarget = { url: string } | { sourceId: RuleSourceId }
@@ -143,22 +143,23 @@ export function TagPicker({ id, bundle, picked, disabled, onChange }: { id: stri
         <Button size="sm" variant="ghost" disabled={disabled || !canAddShown} onClick={() => onChange(withShown(picked, shown))}>{filter.trim() === "" ? "Select all" : "Select shown"}</Button>
         <Button size="sm" variant="ghost" disabled={disabled || picked.length === 0} onClick={() => onChange([])}>Clear</Button>
       </div>
-      <div role="group" aria-label="Tags" className="max-h-60 overflow-y-auto rounded-md border">
+      <ItemGroup role="group" aria-label="Tags" className="max-h-60 overflow-y-auto rounded-md border">
         {shown.length === 0 ? <Quiet className="block px-3 py-2 text-xs">No tag matches</Quiet> : shown.slice(0, ROWS).map((tag) => {
           const key = tagKey(tag.name)
           const on = keys.has(key)
           const off = disabled || (full && !on)
           return (
-            <label key={tag.name} className={cn("hover:bg-muted/60 flex w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-xs/relaxed", off && "cursor-not-allowed opacity-60 hover:bg-transparent")}
-              title={tag.skipped > 0 ? `${figure(tag.skipped)} skipped (keywords, regular expressions or IPv6)` : undefined}>
-              <Checkbox checked={on} disabled={off} onCheckedChange={(checked) => onChange(toggled(picked, tag.name, checked === true))} />
-              <span className="min-w-0 flex-1 truncate font-mono">{tag.name}</span>
-              <Quiet className="shrink-0 tabular-nums">{figure(tagEntries(bundle.format, tag))}</Quiet>
-            </label>
+            <Item key={tag.name} asChild size="xs" data-disabled={off || undefined} className="px-3 py-1.5">
+              <label title={tag.skipped > 0 ? `${figure(tag.skipped)} skipped (keywords, regular expressions or IPv6)` : undefined}>
+                <ItemMedia><Checkbox checked={on} disabled={off} onCheckedChange={(checked) => onChange(toggled(picked, tag.name, checked === true))} /></ItemMedia>
+                <ItemContent><ItemTitle className="font-normal"><span className="truncate font-mono">{tag.name}</span></ItemTitle></ItemContent>
+                <ItemContent><Quiet>{figure(tagEntries(bundle.format, tag))}</Quiet></ItemContent>
+              </label>
+            </Item>
           )
         })}
-        {shown.length > ROWS && <Quiet className="block border-t px-3 py-1.5 text-xs">{figure(shown.length - ROWS)} more · filter to find them</Quiet>}
-      </div>
+        {shown.length > ROWS && <Quiet className="block px-3 py-1.5 text-xs">{figure(shown.length - ROWS)} more · filter to find them</Quiet>}
+      </ItemGroup>
       {full && <Toned tone="warn" className="text-xs">At most {MAX_SELECTED_TAGS} tags per list</Toned>}
     </div>
   )
