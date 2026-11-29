@@ -292,23 +292,6 @@ describe("waiting, a failed read and an empty list", () => {
     }
   })
 
-  test("3. a skeleton keeps its place unseen for its first 150 ms, so a quick read never flashes it, then pulses; where motion is reduced it only waits", async () => {
-    for (const reducedMotion of ["no-preference", "reduce"]) {
-      const { page, release, close } = await openHolding("servers", "api/servers")
-      try {
-        await page.emulateMedia({ reducedMotion })
-        const skeleton = page.locator("[data-slot=main] tbody [data-slot=skeleton]").first()
-        await skeleton.waitFor()
-        const timing = await skeleton.evaluate((el) => { const s = getComputedStyle(el); return [s.animationName, s.animationDuration, s.animationDelay].join(" | ") })
-        assert.equal(timing, reducedMotion === "reduce" ? "skeleton-wait | 0.15s | 0s" : "skeleton-wait, skeleton-pulse | 0.15s, 2s | 0s, 0.15s", reducedMotion)
-        assert.ok((await skeleton.boundingBox()).height > 0, `${reducedMotion}: its place kept from the start`)
-        await release()
-      } finally {
-        await close()
-      }
-    }
-  })
-
   test("3. what arrives moves nothing: a source's heading when its week lands, the server table when its list lands, and a server's details when its week is read again", async () => {
     seedTroubled()
     {

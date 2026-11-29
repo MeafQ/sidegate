@@ -95,7 +95,7 @@ export function Pending({ words, value, className }: { words: string; value?: Re
   return (
     <span role="status" className={cn("flex min-w-0 flex-1", className)}>
       <Fact label={words} lines={[{ words }]} className="min-h-6 min-w-0 flex-1 flex-row items-center gap-2">
-        {value ? <Quiet className="min-w-0 truncate">{value}</Quiet> : <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full" />}
+        {value ? <Quiet className="min-w-0 truncate">{value}</Quiet> : <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />}
         <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground ml-auto size-3.5 motion-reduce:animate-none" />
       </Fact>
     </span>
