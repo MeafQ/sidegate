@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { CheckIcon, ExternalLinkIcon, RouterIcon } from "lucide-react"
+import { CheckIcon, ExternalLinkIcon, RotateCcwIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
@@ -18,7 +18,7 @@ import { ago, every } from "@/lib/format"
 import { settingsRead, updateRead, useView } from "@/lib/queries"
 import type { Settings, SettingsView, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
-import { isPending, noAnswer, useControl, useForm, useUnsaved } from "@/lib/use-write"
+import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
@@ -70,7 +70,8 @@ const KEY_REFUSALS = new Set(["keyRefused", "notAnswering"])
 type KeyDraft = { readonly kind: "typed"; readonly text: string } | { readonly kind: "sent"; readonly text: string; readonly landings: number }
 
 function KeyField({ view }: { view: View | undefined }) {
-  const write = useControl(actions.unifiKey)
+  /* Its no answer is the line under the field, with its Retry, while Settings is open; left first, the toast says it. */
+  const write = useControlOwningNoAnswer(actions.unifiKey)
   const [draft, setDraft] = useState<KeyDraft>({ kind: "typed", text: "" })
   const pending = isPending(write.phase)
   const reason = pending ? null : write.refusal?.reason ?? null
@@ -127,7 +128,13 @@ function KeyField({ view }: { view: View | undefined }) {
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className="text-warning">{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
-      {line === `${KEY_FIELD}-no-answer` && <NoAnswer id={line} status={write.failedWith} />}
+      {line === `${KEY_FIELD}-no-answer` && (
+        <div className="flex items-center gap-2">
+          <NoAnswer id={line} status={write.failedWith} />
+          {/* Save keeps the keys while the write is out, as for its own press. */}
+          <Button size="sm" variant="outline" onClick={() => { save.current?.focus(); pressed(); write.retry() }}><RotateCcwIcon />Retry</Button>
+        </div>
+      )}
     </Field>
   )
 }
@@ -162,6 +169,8 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   body: (shown) => ({ analyticsRetentionDays: shown.days }),
   print: (_, value) => `Retention ${retentionWord(value)}`,
   shows: () => false,
+  /* Its no answer is the line under Retention, with its Retry, while Settings is open; left first, the toast says it. */
+  ownsNoAnswer: true,
 }
 
 /** Retention's choices, then Discard while the pick differs, then Save, as every editor orders them: on a wider screen on one line,
@@ -206,7 +215,12 @@ function AnalyticsForm() {
   })
   return (
     <AnalyticsCard under={<>
-      {noAnswer(form.phase) && <NoAnswer status={form.failedWith} />}
+      {noAnswer(form.phase) && (
+        <div className="flex items-center gap-2">
+          <NoAnswer status={form.failedWith} />
+          <Button size="sm" variant="outline" onClick={() => { save.current?.focus(); pressed(); form.retry() }}><RotateCcwIcon />Retry</Button>
+        </div>
+      )}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
       {saved !== null && form.shown.days < saved && <p className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
     </>} choices={

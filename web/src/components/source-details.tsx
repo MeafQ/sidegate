@@ -224,6 +224,8 @@ function sourceForm(source: SourceView): Form<SourceDraft, SourceInput, SourceVi
     shows: (_, changed) => changed.size === 1,
     fieldOf: (_, changed) => (changed.size === 1 ? [...changed][0] : undefined),
     resentWhy: "changed since this Save",
+    /* Its no answer is the dialog's line, with its Retry, while the dialog is open. */
+    ownsNoAnswer: true,
   }
 }
 
@@ -438,6 +440,8 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   const form = useForm<AddDraft, SourceInput, SourceView>({
     action: actions.addSource(opening), what: "Source", blank: BLANK_ADD,
     stored: () => null, body: addBody, print: () => null, shows: () => true, fieldOf: (reason) => ADD_FIELDS[reason as keyof typeof REFUSAL_WORDS],
+    /* Its no answer is the dialog's line, with its Retry, while the dialog is open. */
+    ownsNoAnswer: true,
   })
   const out = form.phase === "out"
   const [advanced, setAdvanced] = useState(false)
@@ -473,7 +477,13 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
                 : typed.kind === "pasted" ? <TextMark kind="pasted" label={typed.links === null ? "Pasted text" : counted(typed.links, "link")} count={typed.links} /> : null}
             </InputGroup>
             {problem !== null && <FieldError id={`${f}-source-error`}>{problem}</FieldError>}
-            {problem === null && unanswered && <NoAnswer id={`${f}-no-answer`} status={form.failedWith} />}
+            {problem === null && unanswered && (
+              <div className="flex items-center gap-2">
+                <NoAnswer id={`${f}-no-answer`} status={form.failedWith} />
+                {/* The field keeps the keys while the add is out again, as it does while it waits. */}
+                <Button size="sm" variant="outline" onClick={() => { field.current?.focus(); form.retry() }}><RotateCcwIcon />Retry</Button>
+              </div>
+            )}
           </Field>
           {pasted && (
             <Field className="max-w-60">

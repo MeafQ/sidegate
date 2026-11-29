@@ -297,6 +297,8 @@ export function startWrites(io: WritesIo): Writes {
     }
   }
 
+  const away = (control: ControlKey) => places.get(control)?.kind !== "open"
+
   /** Moves the draft's place; a draft whose place ends goes with its refusal. */
   function move(control: ControlKey, event: PlaceEvent) {
     const place = places.get(control) ?? null
@@ -494,7 +496,7 @@ export function startWrites(io: WritesIo): Writes {
         precondition: stored === null || form.action.creates ? { kind: "create" } : { kind: "replace", revision: (draft?.base ?? stored).revision },
         about: (reason) => (form.fieldOf?.(reason, changed) as string | undefined) ?? null,
         clean: () => !formDirty(form.blank, storedOf(form), drafts.get(control)),
-        away: () => places.get(control)?.kind !== "open",
+        away: () => away(control),
         resentWhy: form.resentWhy,
         ownsNoAnswer: form.ownsNoAnswer,
         shows: (refusal) => form.shows(refusal, changed) && holds(refusal),
@@ -542,6 +544,7 @@ export function startWrites(io: WritesIo): Writes {
       if (ways.get(control)?.latest === way) dismiss(control)
       changed(control)
     },
+    away,
     mount: (control, way) => {
       move(control, { kind: "open" })
       return () => {
@@ -636,6 +639,20 @@ export function useControl<B, R, W extends string = string>(action: Action<B, R,
     ...(shown as Shown<B, never, W>),
     answer: answerOf(shown.answer, action),
     press: (pressed, how) => writes.press(action as Action<B, unknown>, pressed, { ...how, way }),
+  }
+}
+
+/** A control whose component draws its no answer itself, with a Retry of its own, as a form does: while the component is on screen
+ * no toast says it, and the toast is said if the component goes with the write still kept. `retry` sends that write again under
+ * its key. */
+export function useControlOwningNoAnswer<B, R, W extends string = string>(action: Action<B, R, W>, way?: NoInfer<W>): ReturnType<typeof useControl<B, R, W>> & { readonly retry: () => void } {
+  const writes = writesFor(useQueryClient())
+  const control = useControl(action, way)
+  useEffect(() => writes.mount(action.control, way ?? null), [writes, action.control, way])
+  return {
+    ...control,
+    press: (pressed, how) => control.press(pressed, { ...how, ownsNoAnswer: true, away: () => writes.away(action.control) }),
+    retry: () => writes.retry(action.control, way ?? null),
   }
 }
 

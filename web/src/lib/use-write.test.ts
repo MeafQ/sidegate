@@ -377,6 +377,26 @@ describe("a form's draft", () => {
     assert.deepEqual(toasts, [])
   })
 
+  test("a control mounted to draw its own no answer says no toast while mounted and the toast once it goes, and a Retry pressed once it is back waits again", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] })
+    const { writes, toasts } = withToasts()
+    const own = { what: "Retention", ownsNoAnswer: true, away: () => writes.away(control) }
+    const release = writes.mount(control, null)
+    writes.press(actions.settings, { analyticsRetentionDays: 60 }, own)
+    await noAnswer()
+    assert.deepEqual(writes.shown(control).kept, { analyticsRetentionDays: 60 }, "the write kept for the control's own Retry")
+    assert.equal(toasts.length, 0, "no toast while it is mounted")
+    release()
+    assert.deepEqual(toasts.map((t) => `${t.what} · ${t.why} · ${t.button?.word}`), ["Retention · timed out · Retry"], "said once it goes")
+    const back = writes.mount(control, null)
+    writes.retry(control, null)
+    await flush()
+    await noAnswer()
+    assert.equal(toasts.length, 1, "its Retry's no answer waits while it is back")
+    back()
+    assert.equal(toasts.length, 2, "and is said once it goes again")
+  })
+
   test("a form's view is slow once its Save has been out a second, retries and all, and not before", async () => {
     mock.timers.enable({ apis: ["setTimeout"] })
     const { writes } = withToasts()

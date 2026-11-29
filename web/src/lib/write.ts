@@ -776,6 +776,8 @@ export type Writes = {
   /** A form that is `way` into the control opened; the release closes it. Its draft's place, and `moved`, say what that does to
    * the draft. */
   readonly mount: (control: ControlKey, way: string | null) => () => void
+  /** Whether nothing that mounted the control is open, so a no answer its press owns is the toast's to say. */
+  readonly away: (control: ControlKey) => boolean
   /** What a toast's button does; the toast holds only the Act. */
   readonly act: (control: ControlKey, act: Act) => void
   /** Sends `way`'s write that ended with no answer again under its key, as its toast's Retry does. */

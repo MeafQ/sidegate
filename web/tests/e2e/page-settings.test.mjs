@@ -40,8 +40,9 @@ describe("Settings", () => {
       await field.fill("k3y-one")
       await save.click()
       await page.clock.fastForward(31_000)
-      const said = toast(page, "timed out")
+      const said = part.locator(":has(> #unifi-key-no-answer)")
       await said.waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0, "the field's line says it, and no toast does")
       await until(async () => (await field.getAttribute("readonly")) === null, "the field the reader's again")
       await field.fill("k3y-two")
       cut = false
@@ -58,8 +59,8 @@ describe("Settings", () => {
     }
   })
 
-  /** Key `k3y-one` gets no answer, the field unlocks, `between` runs, then `k3y-two` is typed and the first key's Retry is pressed,
-   * which UniFi `answer`s. Returns the field, its Save and the toast that refusal is. */
+  /** Key `k3y-one` gets no answer, the field unlocks, `between` runs, then `k3y-two` is typed and the first key's Retry under the
+   * field is pressed, which UniFi `answer`s. Returns the field, its Save and the toast that refusal is. */
   async function earlierKeyRetried(page, answer, between = async () => {}) {
     const part = () => page.locator("#unifi")
     let cut = true
@@ -67,7 +68,7 @@ describe("Settings", () => {
     await part().getByLabel("API key").fill("k3y-one")
     await part().getByRole("button", { name: "Save", exact: true }).click()
     await page.clock.fastForward(31_000)
-    const said = toast(page, "timed out")
+    const said = part().locator(":has(> #unifi-key-no-answer)")
     await said.waitFor()
     await until(async () => (await part().getByLabel("API key").getAttribute("readonly")) === null, "the field the reader's again")
     await between()
@@ -143,7 +144,7 @@ describe("Settings", () => {
     })
   }
 
-  test("17. a save with no answer for 30 s ends with the toast's Retry, the form editable again, and Retry sends the same save under its key, keeping what was picked since", async () => {
+  test("17. a save with no answer for 30 s ends with Request timed out and its Retry under Retention and no toast, the form editable again, and Retry sends the same save under its key, keeping what was picked since", async () => {
     const { page, close } = await open("settings", { clock: true })
     try {
       await settingsRead(page)
@@ -154,12 +155,11 @@ describe("Settings", () => {
       assert.equal(await settingsSave(page).getAttribute("aria-busy"), "true", "Save is Pending")
       assert.equal(await retention(page, "7d").isDisabled(), true, "the form takes no pick while it is out")
       await page.clock.fastForward(31_000)
-      const said = toast(page, "timed out")
-      await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), `${RETENTION_TOAST} timed out Retry`)
+      await page.getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0, "Retention says it, and no toast does")
       await retention(page, "7d").click()
       down = false
-      await said.getByRole("button", { name: "Retry" }).click()
+      await page.getByRole("button", { name: "Retry", exact: true }).click()
       await until(() => daemon.settings().analyticsRetentionDays === 90, "Retry lands the save, without what was picked since")
       assert.equal(new Set(requests("PUT", "api/settings").map((r) => r.idempotencyKey)).size, 1, "under the key every attempt had")
       await until(async () => (await settingsSave(page).isEnabled()) && (await picked(page)) === "7d", "what was picked since stays, to be saved")
@@ -168,7 +168,7 @@ describe("Settings", () => {
     }
   })
 
-  test("17. Retention left after its Save's no answer finds its pick and Request timed out when Settings open again; left after a 429 it is what is stored", async () => {
+  test("17. Retention left after its Save's no answer is its toast, and finds its pick and Request timed out when Settings open again; left after a 429 it is what is stored", async () => {
     const { page, close } = await open("settings", { clock: true })
     try {
       await settingsRead(page)
@@ -178,9 +178,13 @@ describe("Settings", () => {
       await retention(page, "90d").click()
       await settingsSave(page).click()
       await page.clock.fastForward(31_000)
-      await toast(page, "timed out").waitFor()
+      await page.getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0, "no toast while Settings say it")
       await nav(page).getByRole("link", { name: "Events" }).click()
       await page.waitForURL(/\/events$/)
+      const said = toast(page, "timed out")
+      await said.waitFor()
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), `${RETENTION_TOAST} timed out Retry`, "Settings left, the toast says it")
       await page.clock.fastForward(1_000)
       await nav(page).getByRole("link", { name: "Settings" }).click()
       await until(async () => (await picked(page)) === "90d", "the pick kept")

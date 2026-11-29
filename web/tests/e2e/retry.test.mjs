@@ -234,7 +234,7 @@ describe("what ends a write", () => {
     }
   })
 
-  test("16. Cancel after an add got no answer takes its toast and its Retry, and nothing is sent after", async () => {
+  test("16. Cancel after an add got no answer takes its Retry and says no toast, and nothing is sent after", async () => {
     const { page, close } = await open("servers")
     try {
       await page.clock.install()
@@ -245,12 +245,13 @@ describe("what ends a write", () => {
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" ? r.abort() : r.continue()))
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await page.clock.fastForward(31_000)
-      const said = toastSaying(page, "timed out")
+      const said = dialog.locator(':has(> [id$="-no-answer"])')
       await said.waitFor()
+      assert.equal(await toastSaying(page, "timed out").count(), 0, "the dialog says it, and no toast does")
       await dialog.getByRole("button", { name: "Cancel" }).click()
       await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
-      await said.waitFor({ state: "detached" })
+      assert.equal(await toastSaying(page, "timed out").count(), 0, "no toast once Discard took the add")
       const count = sent.length
       await page.clock.fastForward(31_000)
       assert.equal(sent.length, count, "nothing sent after")
@@ -259,7 +260,7 @@ describe("what ends a write", () => {
     }
   })
 
-  test("16. an add with no answer, edited, then sent again by its toast's Retry closes onto the one source Retry made", async () => {
+  test("16. an add with no answer, edited, then sent again by its Retry closes onto the one source Retry made", async () => {
     const { page, close } = await open("servers")
     try {
       await page.clock.install()
@@ -271,8 +272,9 @@ describe("what ends a write", () => {
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" && cut ? r.abort() : r.continue()))
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await page.clock.fastForward(31_000)
-      const said = toastSaying(page, "timed out")
+      const said = dialog.locator(':has(> [id$="-no-answer"])')
       await said.waitFor()
+      assert.equal(await toastSaying(page, "timed out").count(), 0, "the dialog says it, and no toast does")
       await field.fill("https://c.example/sub")
       cut = false
       await said.getByRole("button", { name: "Retry" }).click()
@@ -286,7 +288,7 @@ describe("what ends a write", () => {
     }
   })
 
-  test("16. an add's refusal that a toast's Retry gets after the reader typed a URL over the paste is its toast, and Add sends the URL", async () => {
+  test("16. an add's refusal that its Retry gets after the reader typed a URL over the paste is its toast, and Add sends the URL", async () => {
     const { page, close } = await open("servers")
     try {
       await page.clock.install()
@@ -300,8 +302,9 @@ describe("what ends a write", () => {
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" && cut ? r.abort() : r.continue()))
       await add.click()
       await page.clock.fastForward(31_000)
-      const said = toastSaying(page, "timed out")
+      const said = dialog.locator(':has(> [id$="-no-answer"])')
       await said.waitFor()
+      assert.equal(await toastSaying(page, "timed out").count(), 0, "the dialog says it, and no toast does")
       await field.fill("https://c.example/sub")
       assert.equal(await add.isEnabled(), true, "the URL can be added")
       cut = false
@@ -321,7 +324,7 @@ describe("what ends a write", () => {
     }
   })
 
-  for (const [way, refresh] of [["", false], [", a Refresh picked on the way", true]]) test(`16. an add's refusal that a toast's Retry gets after the reader went to a URL and back${way}, stands under the paste`, async () => {
+  for (const [way, refresh] of [["", false], [", a Refresh picked on the way", true]]) test(`16. an add's refusal that its Retry gets after the reader went to a URL and back${way}, stands under the paste`, async () => {
     const { page, close } = await open("servers")
     try {
       await page.clock.install()
@@ -335,8 +338,9 @@ describe("what ends a write", () => {
       await page.route(/\/api\/sources\/[^/]+$/, (r) => (r.request().method() === "PUT" && cut ? r.abort() : r.continue()))
       await add.click()
       await page.clock.fastForward(31_000)
-      const said = toastSaying(page, "timed out")
+      const said = dialog.locator(':has(> [id$="-no-answer"])')
       await said.waitFor()
+      assert.equal(await toastSaying(page, "timed out").count(), 0, "the dialog says it, and no toast does")
       await field.fill("https://c.example/sub")
       if (refresh) {
         await dialog.getByRole("button", { name: "Advanced" }).click()
@@ -373,7 +377,7 @@ describe("what ends a write", () => {
       })
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await page.clock.fastForward(31_000)
-      await toastSaying(page, "timed out").waitFor()
+      await dialog.getByText("Request timed out", { exact: true }).waitFor()
       assert.equal(daemon.sources().length, 2, "the add landed")
       await field.fill("https://c.example/sub")
       release()
@@ -408,7 +412,7 @@ describe("what ends a write", () => {
       })
       await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await page.clock.fastForward(31_000)
-      await toastSaying(page, "timed out").waitFor()
+      await dialog.getByText("Request timed out", { exact: true }).waitFor()
       assert.equal(daemon.sources().length, 2, "the first add landed")
       await field.fill("not servers")
       await dialog.getByLabel("Name", { exact: true }).fill("Junk")

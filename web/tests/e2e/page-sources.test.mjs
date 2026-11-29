@@ -110,10 +110,17 @@ describe("a source's page", () => {
     await page.getByLabel("Name of Aurora").fill("Borealis")
     await page.keyboard.press("Enter")
   }
-  /** The 30 s of a Save whose attempts all go unanswered, on the page's clock: its toast, past one a Retry dismissed on its way out. */
+  /** The 30 s of a Save whose attempts all go unanswered, on the page's clock. While its settings are open it is their Request
+   * timed out and its Retry, and no toast; with them closed, its toast, past one a Retry dismissed on its way out. */
   const noAnswer = async (page) => {
     await page.clock.fastForward(31_000)
     const said = page.locator('[data-sonner-toast][data-removed="false"]').filter({ hasText: "timed out" })
+    if ((await settingsDialog(page).count()) > 0) {
+      const line = settingsDialog(page).locator(':has(> [id$="-no-answer"])')
+      await line.waitFor()
+      assert.equal(await said.count(), 0, "no toast while the settings say it")
+      return line
+    }
     await until(async () => (await said.count()) === 1, "one no-answer toast")
     return said
   }
@@ -131,7 +138,7 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a source's Save with no answer for 30 s: the dialog editable with Request timed out, the toast's Retry sends the same save under its key, and what was picked since stays", async () => {
+  test("17. a source's Save with no answer for 30 s: the dialog editable with Request timed out and its Retry and no toast, the Retry sends the same save under its key, and what was picked since stays", async () => {
     const { page, close } = await open("sources/aurora", { clock: true })
     try {
       await openAurora(page)
@@ -143,13 +150,11 @@ describe("a source's page", () => {
       await page.keyboard.press("Escape")
       assert.equal(await settingsDialog(page).isVisible(), true, "nothing closes it while its Save is out")
       await page.clock.fastForward(31_000)
-      const said = toast(page, "timed out")
-      await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Aurora timed out Retry")
       await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0, "the dialog says it, and no toast does")
       await refreshRadio(page, "3h").click()
       down = false
-      await said.getByRole("button", { name: "Retry" }).click()
+      await inlineRetry(page).click()
       await until(() => daemon.source("aurora").origin.refreshEverySeconds === 43200, "Retry lands the 12h")
       assert.equal(new Set(requests("PUT", "api/sources/aurora").map((r) => r.idempotencyKey)).size, 1, "under the key every attempt had")
       await until(async () => (await refreshRadio(page, "3h").getAttribute("aria-checked")) === "true" && (await sourceSave(page).isEnabled()), "the 3h picked since stays, to be saved")
@@ -302,7 +307,7 @@ describe("a source's page", () => {
         const said = await noAnswer(page)
         await said.getByRole("button", { name: "Retry" }).click()
         await noAnswer(page)
-        assert.ok(sent.length > 6, `${how}: every attempt and the Retry's`)
+        await until(() => sent.length > 6, `${how}: every attempt and the Retry's`)
         assert.deepEqual([...new Set(sent.map((w) => w.body.origin.url))], [null], `${how}: no PUT sends a URL`)
       } finally {
         await close()
@@ -420,9 +425,11 @@ describe("a source's page", () => {
       await sourcePuts(page, () => how)
       await refreshRadio(page, "Off").click()
       await sourceSave(page).click()
-      const said = await noAnswer(page)
+      await noAnswer(page)
       await page.goBack()
       await page.waitForURL(/\/servers$/)
+      const said = toast(page, "timed out")
+      await said.waitFor()
       await nav(page).locator(`a[href$="/sources/aurora"]`).click()
       await openAurora(page)
       await settingsDialog(page).getByText("Request timed out", { exact: true }).waitFor()
@@ -452,10 +459,12 @@ describe("a source's page", () => {
       const sent = await sourcePuts(page, () => how)
       await refreshRadio(page, "Off").click()
       await sourceSave(page).click()
-      const said = await noAnswer(page)
+      await noAnswer(page)
       await settingsDialog(page).getByLabel("URL", { exact: true }).fill(MINE)
       await page.goBack()
       await page.waitForURL(/\/servers$/)
+      const said = toast(page, "timed out")
+      await said.waitFor()
       how = "pass"
       await said.getByRole("button", { name: "Retry" }).click()
       await until(() => daemon.source("aurora").origin.paused, "the toast's Retry on All servers stores Off")
@@ -1631,7 +1640,7 @@ describe("adding a source", () => {
     }
   })
 
-  test("17. an add with no answer for 30 s: the field editable with Request timed out under it in the toast's mark, and Add unchanged sends the same request under the same key, making one source", async () => {
+  test("17. an add with no answer for 30 s: the field editable with Request timed out under it and its Retry, no toast, and Add unchanged sends the same request under the same key, making one source", async () => {
     const { page, close } = await open("servers", { clock: true })
     try {
       await addMenu(page, "Source")
@@ -1645,12 +1654,10 @@ describe("adding a source", () => {
       await page.clock.fastForward(31_000)
       const line = dialog.getByText("Request timed out", { exact: true })
       await line.waitFor()
-      const said = toast(page, "timed out")
-      const markOf = (where) => where.locator("svg").first().evaluate((svg) => svg.getAttribute("class"))
-      assert.equal(await markOf(line), await markOf(said), "the no-answer toast's mark")
+      assert.equal(await toast(page, "timed out").count(), 0, "the dialog says it, and no toast does")
+      await dialog.getByRole("button", { name: "Retry" }).waitFor()
       assert.equal(await field.getAttribute("readonly"), null, "the field editable again")
       assert.match(await field.getAttribute("aria-describedby"), /no-answer/)
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Source timed out Retry")
       down = false
       await add.click()
       await dialog.waitFor({ state: "hidden" })
@@ -1658,7 +1665,7 @@ describe("adding a source", () => {
       assert.equal(new Set(puts.map((r) => r.idempotencyKey)).size, 1, "the same key throughout")
       assert.equal(new Set(puts.map((r) => r.path)).size, 1, "at the same id")
       assert.equal(addedIds().length, 1, "one source")
-      await said.waitFor({ state: "detached" })
+      assert.equal(await toast(page, "timed out").count(), 0, "no toast after")
     } finally {
       await close()
     }
@@ -1785,7 +1792,7 @@ describe("adding a source", () => {
       const add = dialog.getByRole("button", { name: "Add", exact: true })
       await add.click()
       await page.clock.fastForward(31_000)
-      await toast(page, "timed out").waitFor()
+      await dialog.getByText("Request timed out", { exact: true }).waitFor()
       await field.fill("  https://example.invalid/%  ")
       refuse = true
       await add.click()
