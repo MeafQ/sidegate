@@ -8,9 +8,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
 import { useSlotWrite } from "@/components/slot-board"
@@ -233,9 +234,9 @@ function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view:
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · reverts in {left.shown}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <Button size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={`Keep ${current} on ${slot.name}`} disabled={write.pending} aria-busy={here || undefined} onClick={() => { onPress(); write.keep() }}>
-          {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}<span className="truncate">Keep {current}</span>
-        </Button>
+        <BusyButton size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={`Keep ${current} on ${slot.name}`} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
+          <span className="block truncate">Keep {current}</span>
+        </BusyButton>
       </span>
     </li>
   )
@@ -266,10 +267,8 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
       </span>
       <span className={CONTROL}>
         {removes && rule ? (
-          <Button size="sm" variant="outline" className="max-sm:w-full" aria-label={twice ? `Remove rule ${at + 1} of ${splitRoute.name}` : `Remove rule of ${splitRoute.name}`} disabled={write.pending} aria-busy={here || undefined}
-            onClick={() => { setActing(true); onPress(); write.removeRule(rule.id) }}>
-            {here && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Remove rule
-          </Button>
+          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={twice ? `Remove rule ${at + 1} of ${splitRoute.name}` : `Remove rule of ${splitRoute.name}`} busy={write.pending} spinning={here}
+            onClick={() => { setActing(true); onPress(); write.removeRule(rule.id) }}>Remove rule</BusyButton>
         ) : (
           <>
             <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" exclude={doomedExits(doomed, view, servers)}
@@ -450,9 +449,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         )}
         <AlertDialogFooter className="shrink-0 flex-col sm:flex-row">
           <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
-          <Button variant="destructive" disabled={blockers.length > 0 || isPending(remove.phase)} aria-busy={busy || undefined} onClick={press}>
-            {busy && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
-          </Button>
+          <BusyButton variant="destructive" busy={isPending(remove.phase)} spinning={busy} disabled={blockers.length > 0} onClick={press}>Delete</BusyButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

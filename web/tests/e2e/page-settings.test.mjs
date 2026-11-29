@@ -953,6 +953,33 @@ describe("Updates", () => {
     }
   })
 
+  test("17. Check now pressed is the same 24px icon button with the spinner its one mark, the sign unmounted, at half strength and keeping the keys", async () => {
+    daemon.set({ settings: { ...daemon.settings(), checkForUpdates: false } })
+    const { page, close } = await open("settings")
+    try {
+      await checkButton(page).waitFor()
+      const shape = () => checkButton(page).evaluate((el) => {
+        const { width, height } = el.getBoundingClientRect()
+        /* Its own box, not its turning one's bounds. */
+        const marks = [...el.querySelectorAll("svg")].map((s) => ({ slot: s.dataset.slot ?? "icon", size: getComputedStyle(s).width }))
+        return { width, height, marks, held: el.getAttribute("aria-disabled"), opacity: getComputedStyle(el).opacity, focused: el === document.activeElement }
+      })
+      const idle = await shape()
+      let answer
+      const held = new Promise((done) => { answer = done })
+      await page.route("**/api/update/check", async (r) => { await held; await r.continue() })
+      await checkButton(page).focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await shape()).opacity === "0.5", "Pending, faded")
+      assert.deepEqual(await shape(), { ...idle, marks: [{ slot: "spinner", size: idle.marks[0].size }], held: "true", opacity: "0.5", focused: true })
+      answer()
+      await until(() => checkButton(page).isEnabled(), "answered")
+      assert.equal(await checkButton(page).evaluate((el) => el === document.activeElement), true, "the keys still on it")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Check is Pending until what it found is shown; found nothing newer, it is as it was, a failure is the muted mark beside it, and it always fetches", async () => {
     daemon.set({ settings: { ...daemon.settings(), checkForUpdates: false } })
     const { page, close } = await open("settings")

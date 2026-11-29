@@ -162,6 +162,69 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
+  /** What a Retry is while its read is out: its line up, the spinner its one mark, and the keys on it. */
+  const retryShape = (retry) => retry.evaluate((el) => ({
+    width: el.getBoundingClientRect().width, svgs: [...el.querySelectorAll("svg")].map((s) => s.dataset.slot ?? "icon"), busy: el.getAttribute("aria-busy"),
+    held: el.getAttribute("aria-disabled"), focused: el === document.activeElement,
+  }))
+  /** The next request to `url` held at the daemon's door until `release`. */
+  const holdNext = async (page, url) => {
+    let release
+    const released = new Promise((r) => { release = r })
+    await page.route(url, async (r) => { await released; await r.continue().catch(() => {}) }, { times: 1 })
+    return () => release()
+  }
+
+  test("a bundle's tags that couldn't be read keep the failure up while its Retry is out, the Retry spinning and keeping the keys, until the tags are read", async () => {
+    seed(bundle())
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      await page.route("**/api/rule-sources/inspect", (r) => r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }), { times: 1 })
+      await section(page, "geosite.dat").getByRole("button", { name: "Add list" }).click()
+      const add = inspector(page)
+      const failure = add.getByRole("alert").filter({ hasText: /^Couldn't read the URL: / })
+      await failure.waitFor()
+      const retry = failure.getByRole("button", { name: "Retry", exact: true })
+      const idle = await retryShape(retry)
+      const release = await holdNext(page, "**/api/rule-sources/inspect")
+      await retry.focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await retry.getAttribute("aria-busy")) === "true", "the retry out")
+      assert.deepEqual(await retryShape(retry), { ...idle, svgs: ["spinner"], busy: "true", held: "true", focused: true }, "the failure stays, its Retry spinning as wide, the keys on it")
+      assert.equal(await add.getByText("Inspecting…", { exact: true }).count(), 0, "no Inspecting… in its place")
+      release()
+      await tagBox(add, "google").waitFor()
+      assert.equal(await failure.count(), 0, "the tags read, the failure gone")
+      assert.equal(requests("POST", "api/rule-sources/inspect").length, 1, "the Retry's one read reached the daemon")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a pasted list's entries that couldn't be read keep the failure up while its Retry is out, with no skeleton, until the entries are read", async () => {
+    seed(US)
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      await page.route("**/api/rule-lists/us/text", (r) => r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }), { times: 1 })
+      const insp = await inspect(page, "US streaming")
+      const failure = insp.locator("[data-read-failed]")
+      await failure.getByText("HTTP 503", { exact: true }).waitFor()
+      const retry = failure.getByRole("button", { name: "Retry", exact: true })
+      const idle = await retryShape(retry)
+      const release = await holdNext(page, "**/api/rule-lists/us/text")
+      await retry.click()
+      await until(async () => (await retry.getAttribute("aria-busy")) === "true", "the retry out")
+      assert.deepEqual(await retryShape(retry), { ...idle, svgs: ["spinner"], busy: "true", held: "true", focused: true }, "the failure stays, its Retry spinning as wide")
+      assert.equal(await insp.getByRole("status", { name: "Loading entries…" }).count(), 0, "no skeleton in its place")
+      release()
+      const text = insp.getByRole("textbox", { name: "Entries" })
+      await until(async () => (await text.inputValue().catch(() => "")) === "video.example\n1.1.1.1/32\n", "the list's text")
+      assert.equal(await failure.count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
   test("a profile's list it no longer holds says so and names the route its rule is in, and has no Delete of its own", async () => {
     seed(US, profile(BLOCK, { ...PROXY, state: { ...PROXY.state, addedAt: null, removedUpstream: true } }, DIRECT_IP))
     seedSplit([ruleView("r1", "p-proxy", { kind: "block" })])

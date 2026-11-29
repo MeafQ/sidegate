@@ -4,8 +4,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Fact } from "@/components/card"
-import { RetryButton } from "@/components/commit"
-import { ButtonSpinner, Cross, FailedMark, useRead } from "@/components/page"
+import { BusyButton, RetryButton } from "@/components/commit"
+import { Cross, FailedMark, useRead } from "@/components/page"
 import { Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -80,9 +80,7 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
 function Check() {
   const check = useCheck()
   return (
-    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" disabled={check.out} aria-busy={check.out || undefined} onClick={check.press}>
-      {check.out ? <ButtonSpinner /> : <RefreshCwIcon />}
-    </Button>
+    <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} />
   )
 }
 
@@ -112,9 +110,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
       {press?.kind === "check" && <Check />}
       {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
       {drawn === "update" && (
-        <Button className="max-md:mb-1 max-md:w-full" disabled={pending || ask === null} aria-busy={pending || undefined} onClick={ask ?? undefined}>
-          {pending ? <ButtonSpinner /> : <CircleArrowUpIcon />}Update
-        </Button>
+        <BusyButton className="max-md:mb-1 max-md:w-full" icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
       )}
       {press?.kind === "check" && press.unchecked && <Unchecked {...press.unchecked} />}
       {asking && (

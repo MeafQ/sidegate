@@ -3,6 +3,7 @@ import { Link } from "react-router"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { BusyButton } from "@/components/commit"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { cardLines, ServerName, StabilityCell, StabilityMark } from "@/components/server"
@@ -194,7 +195,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
 /** A segment that opens a card: no ground at rest, the muted one under the pointer, and the focus ring inside its cell. */
 const FACT_CELL = "outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
 
-/** A button whose write is out: the spinner before its word, and no press, though it keeps the keys. Once its write lands it is gone
+/** A button whose write is out: the spinner over its word, and no press, though it keeps the keys. Once its write lands it is gone
  * with the trouble it fixed, and the keys it had go to its card's Exit, where that card is still on the page. */
 export function ActionButton({ pending, disabled = pending, onClick, children }: { pending: boolean; disabled?: boolean; onClick: () => void; children: string }) {
   const button = useRef<HTMLButtonElement>(null)
@@ -206,9 +207,6 @@ export function ActionButton({ pending, disabled = pending, onClick, children }:
     queueMicrotask(() => { if (focusLost() && exit?.isConnected) exit.focus({ preventScroll: true }) })
   }, [])
   return (
-    <Button ref={button} size="sm" variant="outline" aria-disabled={disabled || undefined} aria-busy={pending || undefined} className="aria-disabled:cursor-default aria-disabled:opacity-50"
-      onClick={() => { if (!disabled) onClick() }}>
-      {pending && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{children}
-    </Button>
+    <BusyButton ref={button} size="sm" variant="outline" busy={disabled} spinning={pending} onClick={onClick}>{children}</BusyButton>
   )
 }

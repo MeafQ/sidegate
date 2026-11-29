@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
 import { ChosenName } from "@/components/list-picker"
 import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-edit"
+import { BusyButton, DraftActions } from "@/components/commit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
@@ -214,9 +215,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
         </AlertDialogHeader>
         <AlertDialogFooter className="flex-col sm:flex-row">
           <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={removing} aria-busy={removing || undefined} onClick={remove}>
-            {removing && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Delete
-          </Button>
+          <BusyButton variant="destructive" busy={removing} onClick={remove}>Delete</BusyButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -595,15 +594,15 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && held.current,
     })
   }
-  return <NewSlotCard adding={adding} creating={creating} taken={taken} error={taken ? NAME_IN_USE : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
+  return <NewSlotCard adding={adding} creating={creating} slow={add.slow} taken={taken} error={taken ? NAME_IN_USE : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
 }
 
 /** The new slot's card, in a tile's shape: a muted dot in the status dot's place, its name ready to type over where the tile has its
- * name, its Exit, and Cancel and Create on its line. A name another VPN Client has is ringed with the reason under it, and Create
- * takes no press. One the daemon refused is too, until the next edit, but Create asks again. Enter in the name creates nothing: Add
+ * name, its Exit, and Cancel and Create on its line (`DraftActions`), Still saving… before them while the create is slow. A name
+ * another VPN Client has is ringed with the reason under it, and Create takes no press. One the daemon refused is too, until the next edit, but Create asks again. Enter in the name creates nothing: Add
  * leaves the keys there, so its second Enter would make a slot. While its create is out the card takes no edit and stays. */
-function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, view, servers, list }: {
-  adding: AddingSlot; creating: boolean; taken: boolean; error: string | null; edit: (patch: Pick<AddingSlot, "name"> | Pick<AddingSlot, "exit">) => void; cancel: () => void; create: () => void
+function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, create, view, servers, list }: {
+  adding: AddingSlot; creating: boolean; slow: boolean; taken: boolean; error: string | null; edit: (patch: Pick<AddingSlot, "name"> | Pick<AddingSlot, "exit">) => void; cancel: () => void; create: () => void
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>
 }) {
   const errorId = useId()
@@ -622,18 +621,10 @@ function NewSlotCard({ adding, creating, taken, error, edit, cancel, create, vie
       </div>
       {error !== null && <FieldError id={errorId}>{error}</FieldError>}
       <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new client" className="w-full" />
-      <div className="flex min-h-6 items-center justify-end gap-1.5">
-        <Button type="button" size="sm" variant="outline" className={PHONE_SIZED} disabled={creating} onClick={cancel}>Cancel</Button>
-        <Button type="button" size="sm" className={PHONE_SIZED} disabled={creating || taken || adding.name.trim() === ""} aria-busy={creating || undefined} onClick={create}>
-          {creating && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Create
-        </Button>
-      </div>
+      <DraftActions size="sm" busy={creating} slow={slow} canSave={!taken && adding.name.trim() !== ""} discardLabel="Cancel" saveLabel="Create" onDiscard={cancel} onSave={create} className="min-h-6 self-end" />
     </Card>
   )
 }
-
-/** A board button a thumb presses: 36px tall on a phone, the board's small size on a wider screen. */
-const PHONE_SIZED = "max-sm:h-9 max-sm:px-3"
 
 /** The board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the chevron end uncut: three at 1280px,
  * one on a phone. */

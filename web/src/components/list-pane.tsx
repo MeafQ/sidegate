@@ -7,13 +7,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { Fact, LinkWords, TextLink } from "@/components/card"
-import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { BusyButton, DraftActions, NoAnswerRetry } from "@/components/commit"
 import { GuardShown, presentClients, Section, UsedBy, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
-import { ReadFailed, useRead, type FailedRead } from "@/components/page"
+import { failureOf, ReadFailed, useRead } from "@/components/page"
 import { everyOf, nameInUse } from "@/components/rule-list-form"
 import { Address, useSourceRefresh, whyFailed, type SourceRefresh } from "@/components/rule-list"
 import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
@@ -24,7 +23,7 @@ import { actions, type ItemWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, counted, day, refreshWords } from "@/lib/format"
 import { useHold, type Inspect } from "@/lib/inspect"
-import { serversRead, useRuleListText, useRuleSourceUrl } from "@/lib/queries"
+import { ruleListTextRead, serversRead, useRuleSourceUrl } from "@/lib/queries"
 import { bucketLabel } from "@/lib/rule-profile"
 import { addressParts, bucketOf, isNew, listsOf, listTrouble, maskedUrl, refreshTroubled, shortName, sourceFailing, sourceOf, tagsOf } from "@/lib/rule-sources"
 import { countEntries, DEEPLINK_WORDS, isDeeplink } from "@/lib/rule-text"
@@ -81,9 +80,7 @@ function RefreshFailing({ refresh }: { refresh: SourceRefresh }) {
   return (
     <Trouble tone="warn" words={`Refresh failing: ${whyFailed(refresh.source)}`}
       actions={<>
-        <Button size="sm" variant="outline" disabled={refresh.running} aria-busy={refresh.running || undefined} onClick={refresh.go}>
-          {refresh.running ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry now
-        </Button>
+        <BusyButton size="sm" variant="outline" icon={<RotateCcwIcon />} busy={refresh.running} onClick={refresh.go}>Retry now</BusyButton>
         <Quiet>Refreshing doesn&apos;t interrupt connections</Quiet>
       </>} />
   )
@@ -239,9 +236,7 @@ function FetchSummary({ refresh }: { refresh: SourceRefresh }) {
         {updatedAt === null ? (sourceFailing(source) ? "No snapshot yet" : "Fetching…") : `Updated ${ago(updatedAt, now)}`}
       </p>
       {!refreshTroubled(source) && (
-        <Button size="sm" variant="outline" className="shrink-0" disabled={running || (updatedAt === null && !sourceFailing(source))} aria-busy={running || undefined} onClick={go}>
-          {running ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}Refresh
-        </Button>
+        <BusyButton size="sm" variant="outline" className="shrink-0" icon={<RefreshCwIcon />} busy={running} disabled={updatedAt === null && !sourceFailing(source)} onClick={go}>Refresh</BusyButton>
       )}
     </div>
   )
@@ -338,10 +333,11 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
   const id = useId()
   const now = useNow()
   const manual = list.origin.kind === "manual"
-  const textRead = useRuleListText(list.id, list.revision, manual)
+  const textRead = useRead(ruleListTextRead(list.id, list.revision, manual))
+  const fresh = textRead.state === "read" ? textRead.data : undefined
   /* The text last read stands while a newer one is, so a conflict's read empties no field. */
-  const [text, setText] = useState(textRead.data)
-  if (textRead.data !== undefined && textRead.data !== text) setText(textRead.data)
+  const [text, setText] = useState(fresh)
+  if (fresh !== undefined && fresh !== text) setText(fresh)
   const form = useForm(listForm(list, text))
   const out = form.phase === "out"
   const draft = form.shown
@@ -369,7 +365,8 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
   useHold(form.dirty ? { name: list.name, discard, save: can ? save : null, busy: out, saving: form.sending && form.way === "save", slow: form.slow, word: SAVE_LIST, notice, unheard: form.unheard, failedWith: form.failedWith, retry: form.retry } : null)
   const [deleting, setDeleting] = useState(false)
   const serverList = useRead(serversRead)
-  const failed: FailedRead | null = text === undefined && textRead.isError ? { error: textRead.error, retry: () => void textRead.refetch(), retrying: textRead.isFetching } : null
+  /* A Retry keeps the failure up, its Retry spinning, until the text lands (`useRead`). */
+  const failed = text === undefined ? failureOf(textRead) : null
   const trouble = listTrouble(list, source)
   const snapshot = list.state?.updatedAt ? day(list.state.updatedAt, now) : null
   const removeMissing = missing.length > 0 && missing.length < draft.tags.length ? () => set({ tags: draft.tags.filter((t) => !missing.includes(t)) }) : null

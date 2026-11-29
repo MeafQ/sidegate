@@ -1,13 +1,18 @@
-/* Committing an edit, and recovering a write that had no answer: the one grammar every editor, dialog and instant-save box uses.
+/* Committing an edit, pressing a button whose write is out, and recovering a write that had no answer: the one grammar every editor,
+ * dialog, action and instant-save box uses.
  *
- * Slots: `DraftActions` is [Still saving…] [Discard | Cancel] [Save | Create | Add], at its row's end; `NoAnswerRetry` is
+ * Slots: `DraftActions` is [Still saving…] [Discard | Cancel] [Save | Create | Add], at its row's end; `BusyButton` is a `Button`
+ * whose [icon] or word gives its place to the spinner while its press is out; `RetryButton` is [↺ Retry]; `NoAnswerRetry` is
  * [mark + "Request timed out" | "Server error (HTTP N)"] [Retry]; `TickBox` is a 16px box saved at once.
- * Variant predicate: `busy`, a write of what it saves is out, holds Discard and keeps Save's focus (`aria-disabled`, never
- * `disabled`); `spinning`, Save's own press is out, puts its spinner in its word's place; `slow`, a write out a second or more, shows
- * Still saving… and dims a TickBox. Labels and size are the only other variants.
- * Worst-case fit: the action row never wraps inside itself (`shrink-0`, `whitespace-nowrap`); a line too narrow takes it whole to a
- * line of its own. A no answer's words wrap beside Retry. A TickBox's 44px coarse hit area fits the 44px row it stands in. */
-import { useRef, type ComponentProps, type RefObject } from "react"
+ * Variant predicate: `busy`, a write the button sends is out, keeps its keys and takes no press (`aria-disabled`, never `disabled`),
+ * at half strength; `spinning`, its own press is out, puts the spinner in its icon's place, or over its word; `disabled`, nothing to
+ * send, is native and only while idle; `slow`, a write out a second or more, shows Still saving… and dims a TickBox. Labels, size
+ * and the Button's own variant are the only other variants.
+ * Worst-case fit: a busy button is as wide as it is idle, its spinner the icon's size or laid over its kept word; a word that
+ * truncates still truncates. The action row never wraps inside itself (`shrink-0`, `whitespace-nowrap`); a line too narrow takes
+ * it whole to a line of its own. A no answer's words wrap beside Retry. A TickBox's 44px coarse hit area fits the 44px row it
+ * stands in. */
+import { useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DialogClose } from "@/components/ui/dialog"
@@ -20,17 +25,32 @@ import { cn } from "@/lib/utils"
 export const StillSaving = ({ slow, className }: { slow: boolean; className?: string }) =>
   slow ? <span role="status" className={cn("text-muted-foreground text-xs", className)}>Still saving…</span> : null
 
-/** A Save, Create or Save list. While its write is `busy` it keeps the keys and takes no press, so the focus never drops to the body
- * as it waits; `spinning`, its spinner stands where its word is, the word kept for its name and its width, so nothing beside it
- * moves. `disabled` is a Save with nothing to send. */
-export function SaveButton({ busy, spinning = busy, disabled = false, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean }) {
+type ButtonSize = NonNullable<ComponentProps<typeof Button>["size"]>
+
+/** The spinner's box for each button size: the size the button gives the icon it replaces, so nothing grows as it turns. */
+const SPINNER_SIZE: Record<ButtonSize, string> = {
+  xs: "size-2.5", "icon-xs": "size-2.5", sm: "size-3", "icon-sm": "size-3", default: "size-3.5", icon: "size-3.5", lg: "size-4", "icon-lg": "size-4",
+}
+
+/** The spinner inside a busy button, whose own name is what a reader hears. */
+const ButtonSpinner = ({ size, className }: { size?: ButtonSize | null; className?: string }) =>
+  <Spinner role={undefined} aria-label={undefined} aria-hidden className={cn(SPINNER_SIZE[size ?? "default"], className)} />
+
+/** A button whose press sends a write: Save, Create, Delete, Refresh, Retry. While its write is `busy` it keeps the keys and takes
+ * no press, a submit or a popover's trigger included, so the focus never drops to the body as it waits; `spinning`, its own press
+ * is out, the spinner stands in its `icon`'s place, or, with no icon, over its word, kept for its name and its width, so nothing
+ * beside it moves. `disabled` is a button with nothing to send. */
+export function BusyButton({ busy, spinning = busy, disabled = false, icon, size, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean; icon?: ReactNode }) {
   return (
-    <Button {...props} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={spinning || undefined}
-      className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", className)} onClick={(e) => { if (!busy && !disabled) onClick?.(e) }}>
-      <span className="grid place-items-center">
-        <span className={cn("col-start-1 row-start-1", spinning && "opacity-0")}>{children}</span>
-        {spinning && <Spinner role={undefined} aria-label={undefined} aria-hidden className="col-start-1 row-start-1" />}
-      </span>
+    <Button {...props} size={size} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={spinning || undefined}
+      className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", className)}
+      onClick={(e) => { if (busy || disabled) e.preventDefault(); else onClick?.(e) }}>
+      {icon !== undefined ? <>{spinning ? <ButtonSpinner size={size} /> : icon}{children}</> : (
+        <span className="grid min-w-0 place-items-center">
+          <span className={cn("col-start-1 row-start-1 min-w-0 max-w-full", spinning && "opacity-0")}>{children}</span>
+          {spinning && <ButtonSpinner size={size} className="col-start-1 row-start-1" />}
+        </span>
+      )}
     </Button>
   )
 }
@@ -58,7 +78,7 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
       <StillSaving slow={slow} />
       {discard && (closes ? <DialogClose asChild>{discard}</DialogClose> : discard)}
       {onSave && (
-        <SaveButton ref={save} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</SaveButton>
+        <BusyButton ref={save} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</BusyButton>
       )}
     </span>
   )
@@ -70,8 +90,11 @@ export const NoAnswer = ({ id, status = null }: { id?: string; status?: number |
   <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />{status === null ? "Request timed out" : `Server error (HTTP ${status})`}</p>
 )
 
-/** Retry for a write, which sends it again: never Pending itself, since the write it resends says it is out. */
-export const RetryButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="outline" className="shrink-0" onClick={onClick}><RotateCcwIcon />Retry</Button>
+/** Retry for a write or a read, which sends it again. `busy` while what it resends is out, where its failure stays on screen, and
+ * `spinning` when the press that sent it was this one's. */
+export function RetryButton({ busy = false, spinning = busy, size = "sm", className, ...props }: Omit<ComponentProps<typeof BusyButton>, "busy" | "icon" | "children"> & { busy?: boolean }) {
+  return <BusyButton {...props} size={size} variant="outline" icon={<RotateCcwIcon />} busy={busy} spinning={spinning} className={cn("shrink-0", className)}>Retry</BusyButton>
+}
 
 /** A write's no answer and its Retry, where its Save stands. `onRetry` hands the keys to where the write keeps them before it resends. */
 export const NoAnswerRetry = ({ id, status, onRetry, className }: { id?: string; status: number | null; onRetry: () => void; className?: string }) => (

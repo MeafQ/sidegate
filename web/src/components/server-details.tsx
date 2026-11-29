@@ -55,7 +55,8 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
   const result = test.answer !== before ? test.answer : null
   const testing = isPending(test.phase)
   const run = () => { if (!testing) test.press(undefined, { what: server.label }) }
-  const waits = { "aria-disabled": testing || undefined, className: cn(testing && "cursor-default") }
+  /* At full strength while it spins, unlike a `BusyButton`: the gauge's answer is what it waits for, not a write to hold off. */
+  const waits = { "aria-disabled": testing || undefined, "aria-busy": testing || undefined, className: cn(testing && "cursor-default") }
   /* From the press the gauge's place in the button spins, whether the daemon answers, waits or is out of reach. */
   const mark = testing ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={worded ? "size-3" : "size-3.5"} /> : <GaugeIcon />
   return (

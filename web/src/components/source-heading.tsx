@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, ListXIcon, RefreshCwIcon, RotateCcwIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, ListXIcon, RefreshCwIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { ActionCard, Fact, Rows, Tip, type Line } from "@/components/card"
+import { BusyButton, RetryButton } from "@/components/commit"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
@@ -256,9 +257,7 @@ function FailureCard({ remote, refresh, worked, nextIn, pending, spinning, sent,
             <SelectContent>{agents.map((ua) => <SelectItem key={ua} value={ua} className="font-mono">{ua}</SelectItem>)}</SelectContent>
           </Select>
         )}
-        <Button size="sm" variant="outline" className="shrink-0" disabled={pending} aria-busy={spinning || undefined} onClick={() => { setDraft(null); retry(agents ? agent : undefined) }}>
-          {spinning ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry
-        </Button>
+        <RetryButton busy={pending} spinning={spinning} onClick={() => { setDraft(null); retry(agents ? agent : undefined) }} />
       </div>
     </>
   )
@@ -365,11 +364,12 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
     : worked ? `Refresh, last worked ${worked.heard}`
     : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
   const button = (onClick?: () => void) => (
-    <Button variant="outline" size={shown || spinning ? "default" : "icon"} className={cn(amber && "text-warning")} aria-label={heard} disabled={turning} onClick={onClick}>
-      {first || spinning ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}
+    /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
+    <BusyButton variant="outline" size={shown ? "default" : "icon"} className={cn(amber && "text-warning", spinning && !shown && "motion-reduce:w-auto motion-reduce:px-2")} aria-label={heard}
+      icon={<RefreshCwIcon />} busy={turning} spinning={first || spinning} onClick={onClick}>
       {shown && <span className={cn(spinning && "motion-reduce:hidden")}>{shown}</span>}
       {spinning && <span className="hidden motion-reduce:inline">Refreshing…</span>}
-    </Button>
+    </BusyButton>
   )
   const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
   if (!worked || !failing || listsNone) return <>{off}<Tip lines={next}>{button(() => r.go("heading"))}</Tip></>

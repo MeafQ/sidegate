@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { ruleList, seedRules, server, slotView, source, splitRouteView } from "./fake-daemon.mjs"
 import {
-  servePage, addSlot, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, nav,
+  servePage, addSlot, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
   newSlot, open, opened, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, until,
 } from "./page-harness.mjs"
@@ -420,6 +420,38 @@ describe("the board", () => {
       await tile(page, "Client 1").waitFor()
       await until(async () => (await addSlot(page).getAttribute("aria-busy")) === null, "the box done spinning")
       assert.equal(creates().length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("19. the new slot's Cancel and Create are the editors' row: Create pressed keeps the keys and its width, its word kept under the spinner, Cancel waiting with none, and Still saving… after a second", async () => {
+    const { page, close } = await open("")
+    try {
+      /* Every attempt held, its resends too, so the create stays out past a second. */
+      const held = holdWrites(page, "**/api/slots/*")
+      await held.install()
+      await addSlot(page).click()
+      const create = createSlot(page)
+      const cancel = newSlot(page).getByRole("button", { name: "Cancel", exact: true })
+      const shape = (b) => b.evaluate((el) => ({ width: el.getBoundingClientRect().width, text: el.textContent, svgs: el.querySelectorAll("svg").length, busy: el.getAttribute("aria-busy"), disabled: el.disabled, opacity: getComputedStyle(el).opacity }))
+      const idle = await shape(create)
+      await create.focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await shape(create)).opacity === "0.5", "the create out, its button faded")
+      const out = await shape(create)
+      assert.deepEqual(out, { width: idle.width, text: "Create", svgs: 1, busy: "true", disabled: false, opacity: "0.5" }, "the spinner over its kept word, as wide, at half strength")
+      assert.equal(await create.getAttribute("aria-disabled"), "true", "taking no press")
+      assert.equal(await create.evaluate((el) => el === document.activeElement), true, "and keeping the keys")
+      assert.deepEqual([await cancel.getAttribute("aria-busy"), await cancel.locator("svg").count(), await cancel.isDisabled()], [null, 0, true], "Cancel waits, no spinner of its own")
+      await page.keyboard.press("Enter")
+      await newSlot(page).getByText("Still saving…", { exact: true }).waitFor()
+      const [row, card] = [await create.evaluate((el) => el.parentElement.getBoundingClientRect().toJSON()), await newSlot(page).boundingBox()]
+      assert.ok(row.right <= card.x + card.width && row.left >= card.x, `Still saving…, Cancel and Create fit the card: ${JSON.stringify([row, card])}`)
+      await held.release()
+      await tile(page, "Client 1").waitFor()
+      assert.equal(new Set(creates().map((r) => r.path)).size, 1, "one slot, its resends the same create, the second Enter sending none")
+      assert.equal(await onBox(page), true, "the keys on Add once it lands")
     } finally {
       await close()
     }

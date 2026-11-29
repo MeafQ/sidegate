@@ -3,8 +3,8 @@ import { useLocation, useNavigate } from "react-router"
 import { ArrowUpRightIcon, ClipboardPasteIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, ServerIcon, UserIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { useAdd, useNewGroup } from "@/components/app-shell"
+import { BusyButton } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
@@ -87,7 +87,7 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
     return (
       <span className="ml-auto flex items-center gap-2">
         {why !== null && <span id={whyId} className="text-muted-foreground">{why}</span>}
-        <Button variant="outline" disabled={newGroup.creating || !named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
+        <BusyButton variant="outline" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</BusyButton>
       </span>
     )
   }
@@ -176,7 +176,7 @@ function NoServers({ source, refresh: r, pasteAgain }: { source: SourceView; ref
     return <ServerTable columns={columns} header={(col) => headerOf(col, [])}><PendingRows columns={columns} count={2} /></ServerTable>
   }
   const block = r?.run.kind === "running" && r.run.by === "block"
-  const refreshButton = r && <Button variant="outline" disabled={r.run.kind !== "idle"} aria-busy={block || undefined} onClick={() => r.go("block")}>{block ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RefreshCwIcon />}Refresh</Button>
+  const refreshButton = r && <BusyButton variant="outline" icon={<RefreshCwIcon />} busy={r.run.kind !== "idle"} spinning={block} onClick={() => r.go("block")}>Refresh</BusyButton>
   if (r && isExpired(source, r.now)) {
     const { profileUrl, supportUrl } = r.remote.provider
     const link = (href: string, label: string, Icon: typeof UserIcon) => (

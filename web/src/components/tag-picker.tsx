@@ -1,33 +1,36 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { RotateCcwIcon, XIcon } from "lucide-react"
+import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FieldLabel } from "@/components/ui/field"
 import { Item, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
+import { RetryButton } from "@/components/commit"
 import { SearchField } from "@/components/search-field"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
 import { filterTags, pickedEntries, tagEntries, tagKey, tagUnit, toggled, withShown } from "@/lib/rule-tags"
 import { MAX_SELECTED_TAGS, type ProfileInspection, type RuleListBundle, type RuleSourceId, type RuleSourceInspection, type RuleSourceRead } from "@/lib/schema"
+import { cn } from "@/lib/utils"
 
 /** What an inspection reads: a URL the owner typed, or a stored source's, whose URL the page never sends. */
 export type InspectTarget = { url: string } | { sourceId: RuleSourceId }
 
-/** An inspection as the dialog shows it: none asked, one out, its failure in words, or what the URL holds. */
+/** An inspection as the dialog shows it: none asked, one out, its failure in words, or what the URL holds. A run that is a Retry of
+ * a failure keeps that failure's words, `retrying`, so the failure stays on screen, its Retry spinning, until the run lands. */
 export type Inspection =
   | { kind: "idle" }
-  | { kind: "running" }
+  | { kind: "running"; retrying: string | null }
   | { kind: "failed"; words: string }
   | { kind: "read"; found: RuleSourceInspection }
 
 const IDLE: Inspection = { kind: "idle" }
-const RUNNING: Inspection = { kind: "running" }
 /** A typed URL is read once the typing stops for this long, and a URL typed on cancels the read out. */
 const SETTLE_MS = 400
 
 /** What `target` holds, read once per run: a run begins with each new target and each Retry, and shows nothing of an earlier run's,
- * even one of the same target. A new run aborts the read of the last. `onRead` hears what each run read, once, as it lands. */
+ * even one of the same target, but a failure's words while its Retry runs. A new run aborts the read of the last. `onRead` hears what
+ * each run read, once, as it lands. */
 export function useInspection(target: InspectTarget | null, onRead?: (found: RuleSourceInspection) => void): { inspection: Inspection; retry: () => void } {
   const key = target === null ? null : JSON.stringify(target)
   const [run, setRun] = useState(0)
@@ -37,6 +40,8 @@ export function useInspection(target: InspectTarget | null, onRead?: (found: Rul
     setRun((n) => n + 1)
   }
   const [result, setResult] = useState<{ run: number; inspection: Inspection } | null>(null)
+  /* The failure a Retry's run is for, which a new target's run is not. */
+  const [retried, setRetried] = useState<{ run: number; words: string } | null>(null)
   const heard = useRef(onRead)
   useEffect(() => { heard.current = onRead })
   useEffect(() => {
@@ -61,8 +66,12 @@ export function useInspection(target: InspectTarget | null, onRead?: (found: Rul
       controller.abort()
     }
   }, [key, run])
-  const inspection = key === null ? IDLE : result?.run === run ? result.inspection : RUNNING
-  return { inspection, retry: () => setRun((n) => n + 1) }
+  const inspection: Inspection = key === null ? IDLE : result?.run === run ? result.inspection : { kind: "running", retrying: retried?.run === run ? retried.words : null }
+  const retry = () => {
+    setRetried(inspection.kind === "failed" ? { run: run + 1, words: inspection.words } : null)
+    setRun(run + 1)
+  }
+  return { inspection, retry }
 }
 
 /** What an inspection read of the URL, or null while none is read, or the URL is a stored source's already. */
@@ -83,20 +92,25 @@ export const profileOf = (inspection: Inspection): ProfileInspection | null => {
   return read?.format === "profile" ? read.profile : null
 }
 
-/** An inspection that isn't a bundle's tags: its spinner, or its failure and Retry. */
+/** The failure an inspection shows: its own, or the one its Retry is out for. */
+export const inspectFailure = (inspection: Inspection): string | null =>
+  inspection.kind === "failed" ? inspection.words : inspection.kind === "running" ? inspection.retrying : null
+
+/** An inspection out with no failure to keep on screen: its spinner and Inspecting…. */
+export const Inspecting = ({ className }: { className?: string }) => (
+  <span role="status" className={cn("text-muted-foreground inline-flex items-center gap-1.5 text-xs", className)}>
+    <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" />Inspecting…
+  </span>
+)
+
+/** An inspection that isn't a bundle's tags: its spinner, or its failure and Retry, which stays, its Retry spinning, while it runs. */
 export function InspectStatus({ inspection, onRetry }: { inspection: Inspection; onRetry: () => void }) {
-  if (inspection.kind === "running") {
-    return (
-      <span role="status" className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
-        <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" />Inspecting…
-      </span>
-    )
-  }
-  if (inspection.kind !== "failed") return null
+  const failed = inspectFailure(inspection)
+  if (failed === null) return inspection.kind === "running" ? <Inspecting /> : null
   return (
     <span role="alert" className="flex flex-wrap items-center gap-2 text-xs">
-      <Toned tone="bad" className="whitespace-normal">Couldn't read the URL: {inspection.words}</Toned>
-      <Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button>
+      <Toned tone="bad" className="whitespace-normal">Couldn't read the URL: {failed}</Toned>
+      <RetryButton busy={inspection.kind === "running"} onClick={onRetry} />
     </span>
   )
 }

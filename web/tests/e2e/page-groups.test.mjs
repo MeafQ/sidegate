@@ -392,6 +392,32 @@ describe("a group's page", () => {
     }
   })
 
+  test("17. Save as group pressed spins over its kept word, as wide, at half strength, and keeps the keys until its group opens", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers")
+    try {
+      await row(page, "Amsterdam").waitFor()
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
+      await page.keyboard.press("Escape")
+      await until(async () => (await page.locator("tbody tr").count()) === 3 && (await saveAs(page).isEnabled()), "Germany's servers and Save as group")
+      let release
+      const released = new Promise((r) => { release = r })
+      await page.route("**/api/groups/*", async (r) => { if (r.request().method() === "PUT") await released; await r.continue().catch(() => {}) })
+      const shape = () => saveAs(page).evaluate((el) => ({ width: el.getBoundingClientRect().width, text: el.textContent, svgs: el.querySelectorAll("svg").length, busy: el.getAttribute("aria-busy"), held: el.getAttribute("aria-disabled"), focused: el === document.activeElement, opacity: getComputedStyle(el).opacity }))
+      const idle = await shape()
+      await saveAs(page).click()
+      await until(async () => (await shape()).opacity === "0.5", "the create out, its button faded")
+      assert.deepEqual(await shape(), { width: idle.width, text: "Save as group", svgs: 1, busy: "true", held: "true", focused: true, opacity: "0.5" })
+      await saveAs(page).click({ force: true })
+      release()
+      await page.getByLabel("Name of New group").waitFor()
+      assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/groups/")).length, 1, "the press while out sent nothing")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. on All servers, Country is Germany then Save as group opens a new group to name, whose members are the rows that were shown", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers")

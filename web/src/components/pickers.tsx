@@ -141,8 +141,8 @@ const Active = createContext<string | undefined>(undefined)
  * nothing, wherever the first press moved the focus. Focused, a control takes the highlight from the rows, so it is the one thing
  * that looks chosen, and the search gets it back when the focus does. A key that moves the highlight goes on to the search, as if
  * pressed there, from the control's place among the rows, and one that types a character goes on to the search with it
- * (`onType`). A control that goes, or turns disabled, with the keys on it, as a Retry once its read is out, gives them back where
- * the menu's keys start (`takeKeys`), naming no row. The row the holder keeps is the one record of the highlight: cmdk draws it and Enter picks
+ * (`onType`). A control that goes, or turns disabled or busy (`aria-disabled`), with the keys on it, as a Retry once its read is
+ * out, gives them back where the menu's keys start (`takeKeys`), naming no row. The row the holder keeps is the one record of the highlight: cmdk draws it and Enter picks
  * the drawn row, and the search names it, since cmdk's own name for its active option misses a highlight set from outside and
  * one it sets itself as the search changes. A press puts the focus on the control it lands on, and anywhere else leaves it where
  * it was (`pressed`), so the search and the controls are the only places the keys can be: cmdk's list and root would take it,
@@ -165,7 +165,7 @@ function Menu({ highlighted, onHighlight, onType, children, ...props }: Omit<Com
     if (!el) return
     const watch = new MutationObserver(() => {
       const was = keyed.current
-      if (!was || (was.isConnected && !was.matches(":disabled"))) return
+      if (!was || (was.isConnected && !was.matches(":disabled, [aria-disabled=true]"))) return
       keyed.current = null
       const active = document.activeElement
       const content = el.closest<HTMLElement>("[data-slot=popover-content]")
@@ -174,7 +174,7 @@ function Menu({ highlighted, onHighlight, onType, children, ...props }: Omit<Com
       held.current = ""
       takeKeys(content ?? el)
     })
-    watch.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+    watch.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled", "aria-disabled"] })
     return () => watch.disconnect()
   }, [])
   return (

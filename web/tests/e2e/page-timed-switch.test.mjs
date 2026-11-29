@@ -299,6 +299,38 @@ describe("the Exit a timed switch returns to, in a delete", () => {
     }
   })
 
+  test("on a 390 phone a Keep whose Exit's name is too long cuts it with an ellipsis inside the dialog, and pressed spins over it as wide", async () => {
+    seed()
+    const long = "United States streaming and everything else on the west coast"
+    daemon.set({ groups: new Map([...["home", "uk", "all-aurora"].map((id) => [id, daemon.group(id)]), ["us", picked("us", long, ["l-fra"])]]) })
+    timed(US, HOME)
+    const { page, close } = await open("groups/home", { width: 390, height: 800, touch: true })
+    try {
+      await page.getByRole("button", { name: "Delete Home" }).click()
+      const keep = page.getByRole("alertdialog").getByRole("button", { name: `Keep ${long} on EU` })
+      const fit = () => keep.evaluate((el) => {
+        const words = el.querySelector(".truncate")
+        const [box, dialog] = [el.getBoundingClientRect(), el.closest("[role=alertdialog]").getBoundingClientRect()]
+        return { width: box.width, inside: box.left >= dialog.left && box.right <= dialog.right, cut: words.scrollWidth > words.clientWidth, ellipsis: getComputedStyle(words).textOverflow }
+      })
+      /* Measured once the dialog's own opening has ended. */
+      await keep.waitFor()
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))))
+      const idle = await fit()
+      assert.deepEqual(idle, { width: idle.width, inside: true, cut: true, ellipsis: "ellipsis" }, "cut with an ellipsis, inside the dialog")
+      let release
+      const released = new Promise((r) => { release = r })
+      await page.route("**/api/slots/eu", async (r) => { if (r.request().method() !== "GET") await released; await r.continue().catch(() => {}) })
+      await keep.click()
+      await until(async () => (await keep.getAttribute("aria-busy")) === "true", "the keep out")
+      assert.deepEqual(await fit(), idle, "spinning, as wide and still cut")
+      release()
+      await keep.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
   test("a split route a slot returns to says so in Used by, and its delete's row keeps the slot where it is", async () => {
     seed()
     seedLists()

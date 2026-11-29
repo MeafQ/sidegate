@@ -11,8 +11,8 @@ import { CircleXIcon, RotateCcwIcon, XIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, Fact } from "@/components/card"
+import { BusyButton } from "@/components/commit"
 import { Quiet } from "@/components/status"
 import { ApiError } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -47,8 +47,8 @@ export function failedWords(error: unknown): string {
 const pressedAt = new WeakMap<object, string>()
 
 /** Retry for a read: neutral, and Pending while the retry is out. A read whose failure stands in more than one place has a Retry
- * in each; the one pressed spins and the others wait at half strength, so one press shows one spinner. `place` names where it
- * stands. An answer that doesn't fit the page's schema means the page is older or newer than the daemon, so its one fix is
+ * in each; the one pressed spins and the others wait at half strength, all keeping the keys, so one press shows one spinner.
+ * `place` names where it stands. An answer that doesn't fit the page's schema means the page is older or newer than the daemon, so its one fix is
  * Reload, which fetches the page the daemon serves. */
 export function RetryRead({ error, retry, retrying, place }: { error: unknown; retry: () => void; retrying: boolean; place: string }) {
   const stale = error instanceof ApiError && error.kind === "mismatch"
@@ -57,9 +57,9 @@ export function RetryRead({ error, retry, retrying, place }: { error: unknown; r
   const spinning = retrying && (!pressed || pressed === place)
   const press = () => { if (key) pressedAt.set(key, place); retry() }
   return (
-    <Button size="sm" variant="outline" className="shrink-0" disabled={retrying} aria-busy={spinning || undefined} onClick={stale ? () => window.location.reload() : press}>
-      {spinning ? <ButtonSpinner /> : <RotateCcwIcon />}{stale ? "Reload" : "Retry"}
-    </Button>
+    <BusyButton size="sm" variant="outline" className="shrink-0" busy={retrying} spinning={spinning} icon={<RotateCcwIcon />} onClick={stale ? () => window.location.reload() : press}>
+      {stale ? "Reload" : "Retry"}
+    </BusyButton>
   )
 }
 
@@ -87,9 +87,6 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
     </Alert>
   )
 }
-
-/** The spinner inside a Pending button, whose own name is what a reader hears. */
-export const ButtonSpinner = () => <Spinner role={undefined} aria-label={undefined} aria-hidden />
 
 /** What failed where its place is one fact wide: the muted cross there, a button whose card, opened on a click, is one line, the
  * reason muted, with its fix, `action`, on it. With no fix on the page it is a plain card, opened as any fact's. What names the place, as

@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { RotateCcwIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { BusyButton, RetryButton } from "@/components/commit"
 import { SearchField } from "@/components/search-field"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
@@ -81,18 +79,23 @@ export type MatchTester = ReturnType<typeof useMatchTest>
 export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Verdict | null }) {
   const { query, setQuery, protocol, setProtocol, test, run, clear } = tester
   const failure = test.kind === "failed" ? test : test.kind === "running" ? test.failed : null
-  const retrying = test.kind === "running" && failure !== null
+  const running = test.kind === "running"
+  const retrying = running && failure !== null
+  /* Test and Retry both send the test: the one pressed spins, the other waits. */
+  const [pressed, setPressed] = useState<"test" | "retry">("test")
+  const press = (by: "test" | "retry") => { setPressed(by); run() }
   const field = useRef<HTMLElement>(null)
+  const failureLine = useRef<HTMLSpanElement>(null)
   /* A Retry that reads an answer takes its line away: the keys go back to the destination's field. */
   const was = useRef(test.kind)
   useEffect(() => {
     const from = was.current
     was.current = test.kind
-    if (from === "running" && test.kind === "read" && (focusLost() || document.activeElement?.closest("[data-slot=match-retry]"))) field.current?.focus({ preventScroll: true })
+    if (from === "running" && test.kind === "read" && (focusLost() || failureLine.current?.contains(document.activeElement))) field.current?.focus({ preventScroll: true })
   }, [test.kind])
   return (
     <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
-      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
+      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (!running) press("test") }}>
         <SearchField ref={field} value={query} onValueChange={setQuery} onClear={clear} label="Test a domain or IPv4" placeholder="Domain or IPv4…" clearLabel="Clear test" inputMode="url"
           className="min-w-0 flex-1 basis-48 @max-row/main:basis-full" />
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Protocol" value={protocol} onValueChange={(v) => { if (v) setProtocol(v as Protocol) }} className="shrink-0">
@@ -100,17 +103,13 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
           <ToggleGroupItem value="udp" className="px-2.5">UDP</ToggleGroupItem>
         </ToggleGroup>
         {/* Out, Test takes no press but keeps the keys, as Retry does. */}
-        <Button type="submit" size="sm" variant="outline" className="shrink-0" disabled={query.trim() === ""} aria-disabled={test.kind === "running" || undefined} aria-busy={test.kind === "running" || undefined}>
-          {test.kind === "running" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Test
-        </Button>
+        <BusyButton type="submit" size="sm" variant="outline" className="shrink-0" busy={running} spinning={running && (!retrying || pressed === "test")} disabled={query.trim() === ""}>Test</BusyButton>
       </form>
       {failure && (
-        <span role="alert" className="flex min-h-6 items-center gap-2 text-xs">
+        <span ref={failureLine} role="alert" className="flex min-h-6 items-center gap-2 text-xs">
           <Toned tone={failure.retries ? "bad" : "warn"} className="min-w-0 whitespace-normal">{failure.words}</Toned>
           {failure.retries && (
-            <Button data-slot="match-retry" size="xs" variant="outline" className="shrink-0" aria-disabled={retrying || undefined} aria-busy={retrying || undefined} onClick={() => { if (!retrying) run() }}>
-              {retrying ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry
-            </Button>
+            <RetryButton size="xs" busy={running} spinning={retrying && pressed === "retry"} onClick={() => press("retry")} />
           )}
         </span>
       )}

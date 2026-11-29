@@ -1,12 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
-import { CheckIcon, ChevronRightIcon, PlusIcon, RotateCcwIcon, Undo2Icon } from "lucide-react"
+import { CheckIcon, ChevronRightIcon, PlusIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
-import { Spinner } from "@/components/ui/spinner"
-import { DraftActions, NoAnswer, NoAnswerRetry, StillSaving } from "@/components/commit"
+import { BusyButton, DraftActions, NoAnswer, NoAnswerRetry, RetryButton, StillSaving } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { Section, type RouteContext } from "@/components/inspector"
 import { useRead } from "@/components/page"
@@ -14,7 +13,7 @@ import { everyOf, Limits, NameField, nameInUse } from "@/components/rule-list-fo
 import { fromProfileRoute } from "@/components/rule-pipeline"
 import { RefreshField, TextMark, type Refresh } from "@/components/source-details"
 import { Quiet, Toned } from "@/components/status"
-import { bundleOf, existingOf, InspectStatus, profileOf, readOf, TagPicker, useInspection, type InspectTarget, type Inspection } from "@/components/tag-picker"
+import { bundleOf, existingOf, Inspecting, inspectFailure, InspectStatus, profileOf, readOf, TagPicker, useInspection, type InspectTarget, type Inspection } from "@/components/tag-picker"
 import { actions, newId } from "@/lib/api"
 import { counted, DEFAULT_REFRESH } from "@/lib/format"
 import { focusLost } from "@/lib/focus"
@@ -66,31 +65,27 @@ type Plan =
 type Then = "insert" | "lists" | "route"
 
 /** The line under the text that says what it is, as tall whatever it says, so the pane never jumps. */
-function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUse, retrying, onRetry }: {
+function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUse, onRetry }: {
   id: string; inspection: Inspection; error: string | null; unanswered: boolean; failedWith: number | null; typed: ReturnType<typeof readRuleText>; inUse: boolean
-  /** The failure a Retry is out for: its line stays, its Retry spinning, so the keys stay on it. */
-  retrying: string | null
   onRetry: () => void
 }) {
   const line = "flex h-5 min-w-0 items-center gap-2 text-xs @max-row/pane:h-8 @max-row/pane:leading-4"
   if (error !== null) return <FieldError id={`${id}-error`} className={line}><span title={error} className={CUT}>{error}</span></FieldError>
   if (unanswered) return <div className={line}><NoAnswer id={`${id}-no-answer`} status={failedWith} /></div>
-  const failed = typed.kind === "url" ? (inspection.kind === "failed" ? inspection.words : inspection.kind === "running" ? retrying : null) : null
+  /* A failure's line stays while its Retry is out, its Retry spinning, so the keys stay on it. */
+  const failed = typed.kind === "url" ? inspectFailure(inspection) : null
   if (failed !== null) {
     const words = `Couldn't read the URL: ${failed}`
-    const busy = inspection.kind === "running"
     return (
       <span role="alert" className={cn(line, "h-auto min-h-5 @max-row/pane:h-auto @max-row/pane:min-h-8")}>
         {/* Why a URL couldn't be read is the reader's to fix, so it wraps to a second line rather than being cut. */}
         <Toned tone="bad" className="min-w-0 whitespace-normal"><span title={words} className="line-clamp-2 [overflow-wrap:anywhere]">{words}</span></Toned>
-        <Button size="xs" variant="outline" className="shrink-0" aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => { if (!busy) onRetry() }}>
-          {busy ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <RotateCcwIcon />}Retry
-        </Button>
+        <RetryButton size="xs" busy={inspection.kind === "running"} onClick={onRetry} />
       </span>
     )
   }
   if (typed.kind === "url" && inspection.kind === "running") {
-    return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" />Inspecting…</span>
+    return <Inspecting className={cn(line, "gap-1.5")} />
   }
   const existing = existingOf(inspection)
   if (typed.kind === "url" && existing) return <Toned tone="warn" className={line}><span className={CUT}>{inUse ? IN_USE : `Already added as ${existing.name}`}</span></Toned>
@@ -164,12 +159,9 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
     const kept = keptTags(form.shown.tags, found)
     if (kept !== form.shown.tags) form.edit({ tags: kept })
   })
-  /* A Retry of a failed read keeps its line up while it runs; read at last, the keys go back to the field. */
-  const [retrying, setRetrying] = useState<string | null>(null)
-  if (retrying !== null && inspection.kind !== "running") setRetrying(null)
+  /* A Retry of a failed read keeps its line up while it runs (`useInspection`); read at last, the keys go back to the field. */
   const recovering = useRef(false)
   const retryRead = () => {
-    if (inspection.kind === "failed") setRetrying(inspection.words)
     recovering.current = true
     retry()
   }
@@ -257,7 +249,8 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   const missingWords = plan.kind === "profile" && plan.missing.length > 0 ? `Missing from profile bundles: ${plan.missing.join(", ")}` : null
   const textError = typed.kind === "refused" ? typed.reason : missingWords ?? refusedAt("text", null)
   const tagsReady = draft.tags.length > 0 && draft.tags.length <= MAX_SELECTED_TAGS && inspection.kind === "read" && bundle !== null
-  const can = !out && form.refusal === null && (() => {
+  /* What the press would send is ready, apart from whether a write of it is out. */
+  const ready = form.refusal === null && (() => {
     switch (plan.kind) {
       case "manual": case "single": return name.trim() !== "" && nameError === null
       case "profile": return name.trim() !== "" && missingWords === null
@@ -267,6 +260,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
       case "taken": case "inUse": case "waiting": return false
     }
   })()
+  const can = !out && ready
   /* Shown by default, as an empty page's or route's inspector, the pane names itself in the address once typed in, so the lists it
    * adds, which would make another entry the default, never take it away before it says what came of them. */
   const pinned = useRef(false)
@@ -314,7 +308,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
                 {typed.kind === "url" ? <TextMark kind="url" label="URL" /> : typed.kind === "pasted" ? <TextMark kind="pasted" label={counted(typed.entries, "entry", "entries")} count={typed.entries} /> : null}
               </InputGroup>
               <div ref={line} className="contents">
-                <StatusLine id={`${f}-text`} inspection={inspection} error={textError} unanswered={unanswered} failedWith={form.failedWith} typed={typed} inUse={plan.kind === "inUse"} retrying={retrying} onRetry={retryRead} />
+                <StatusLine id={`${f}-text`} inspection={inspection} error={textError} unanswered={unanswered} failedWith={form.failedWith} typed={typed} inUse={plan.kind === "inUse"} onRetry={retryRead} />
               </div>
             </Field>
           )}
@@ -344,7 +338,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
         </FieldGroup>
       </Section>
       {plan.kind === "profile" && profile !== null && (
-        <ProfileMapping profile={profile} route={route} view={view} servers={servers} serverList={serverList} busy={busy} can={can} proxy={proxy} everythingElse={everythingElse}
+        <ProfileMapping profile={profile} route={route} view={view} servers={servers} serverList={serverList} busy={busy} ready={ready} proxy={proxy} everythingElse={everythingElse}
           then={pressed} slow={form.slow} onProxy={setProxy} onEverythingElse={setEverythingElse} onPress={press} />
       )}
       {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} className="px-3 pb-3" />}
@@ -362,9 +356,9 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
 /** A routing profile's one import ending: its rules in the order they match, the one proxy its proxied rules and Everything else
  * take, whether Everything else follows the profile, and what the import does: rules inserted into the route beside it, or its
  * lists alone; on Rule lists, a split route made of it, or its lists alone. A route's room is checked before the press. */
-function ProfileMapping({ profile, route, view, servers, serverList, busy, can, proxy, everythingElse, then, slow, onProxy, onEverythingElse, onPress }: {
+function ProfileMapping({ profile, route, view, servers, serverList, busy, ready, proxy, everythingElse, then, slow, onProxy, onEverythingElse, onPress }: {
   profile: NonNullable<ReturnType<typeof profileOf>>; route: RouteContext | null; view: View; servers: Map<ServerView["id"], ServerView>; serverList: ReturnType<typeof useRead>
-  busy: boolean; can: boolean; proxy: ServerExit | null; everythingElse: boolean; then: Then; slow: boolean
+  busy: boolean; ready: boolean; proxy: ServerExit | null; everythingElse: boolean; then: Then; slow: boolean
   onProxy: (exit: ServerExit) => void; onEverythingElse: (on: boolean) => void; onPress: (then: Then) => void
 }) {
   const id = useId()
@@ -375,8 +369,9 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, can, 
   const elseWords = fallback === null ? proxyName : ACTION_WORDS[profile.defaultExit]
   const adds = buckets.length
   const fits = route === null || adds <= route.room
-  const ready = can && (!proxied || proxy !== null)
-  const spinning = (t: Then) => busy && then === t && <Spinner role={undefined} aria-label={undefined} aria-hidden />
+  const proxyReady = ready && (!proxied || proxy !== null)
+  /* Each ending's button is busy while either is out; only the pressed one spins. */
+  const ending = (t: Then) => ({ size: "sm", busy, spinning: busy && then === t, onClick: () => onPress(t) }) as const
   const current = route?.defaultExit ? exitWords(route.defaultExit, view.groups, view.sources, servers) : null
   return (
     <>
@@ -411,13 +406,13 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, can, 
         <StillSaving slow={slow} />
         {route !== null ? (
           <>
-            <Button size="sm" variant="outline" disabled={!can} aria-busy={(busy && then === "lists") || undefined} onClick={() => onPress("lists")}>{spinning("lists")}Add lists only</Button>
-            <Button size="sm" disabled={!ready || !fits || route.locked} aria-busy={(busy && then === "insert") || undefined} onClick={() => onPress("insert")}>{spinning("insert")}Insert {counted(adds, "rule")}</Button>
+            <BusyButton {...ending("lists")} variant="outline" disabled={!ready}>Add lists only</BusyButton>
+            <BusyButton {...ending("insert")} disabled={!proxyReady || !fits || route.locked}>Insert {counted(adds, "rule")}</BusyButton>
           </>
         ) : (
           <>
-            <Button size="sm" variant="outline" disabled={!can} aria-busy={(busy && then === "lists") || undefined} onClick={() => onPress("lists")}>{spinning("lists")}Add {counted(adds, "list")}</Button>
-            <Button size="sm" disabled={!ready} aria-busy={(busy && then === "route") || undefined} onClick={() => onPress("route")}>{spinning("route")}Add and create split route</Button>
+            <BusyButton {...ending("lists")} variant="outline" disabled={!ready}>Add {counted(adds, "list")}</BusyButton>
+            <BusyButton {...ending("route")} disabled={!proxyReady}>Add and create split route</BusyButton>
           </>
         )}
       </div>

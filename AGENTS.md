@@ -2,7 +2,7 @@
 
 | Job | Owner |
 | --- | --- |
-| Discard and Save row, Still saving…, width-holding Save; a write's no answer and its Retry; a box saved at once | `web/src/components/commit.tsx`: `DraftActions`, `SaveButton`, `StillSaving`, `NoAnswer`, `NoAnswerRetry`, `RetryButton`, `TickBox` |
+| Discard and Save row, Still saving…, a button whose press is out; a write's no answer and its Retry; a box saved at once | `web/src/components/commit.tsx`: `DraftActions`, `BusyButton`, `StillSaving`, `NoAnswer`, `NoAnswerRetry`, `RetryButton`, `TickBox` |
 | A name renamed in place: a heading's, a pane's, a tile's | `web/src/components/name-edit.tsx`: `NameEdit` |
 | A form in a dialog; the ask before a draft or a leave drops it | `web/src/components/form-dialog.tsx`: `FormDialog`; `web/src/components/discard-dialog.tsx`: `DiscardDialog`, `LeaveDialog` |
 | Delete with what it takes repointed inline | `web/src/components/delete-dialog.tsx`: `DeleteDialog` |
@@ -13,7 +13,7 @@
 | A pressed row in a list and the row the inspector shows | `web/src/components/ui/item.tsx`: `Item`, `ItemGroup`, `ItemPress`; `web/src/components/inspector.tsx`: `shownRow` |
 | Shell, sidebar and content container; the inspector beside a page | `web/src/components/app-shell.tsx`; `web/src/components/inspector.tsx`: `InspectorLayout`, `ListInspector` |
 
-Commits: an edit holds a draft until `DraftActions` saves it; a busy Save keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.
+Commits: an edit holds a draft until `DraftActions` saves it; a busy button keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.
 Widths: page content lays out on `@container/main` (`@row` 40rem, `@dock` 68rem), a pane on `@container/pane`; only the shell reads the viewport (`md:`).
 Touch: primitives own it (`tap` 44px hit area, `pointer-coarse:min-h-tap` picked rows, 36px `h-field`: `SearchField` everywhere, `Toolbar`'s buttons and selects); pages hold no `pointer-coarse:`.
 

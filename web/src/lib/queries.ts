@@ -105,8 +105,8 @@ const SourceUrl = z.strictObject({ url: z.string(), revision: z.number().int().n
 export const useRuleSourceUrl = (id: RuleSourceId, revision: number, enabled: boolean) =>
   useQuery({ ...READ, queryKey: keys.ruleSourceUrl(id, revision), queryFn: async ({ signal }) => (await read(SourceUrl, `api/rule-sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
 /** A pasted rule list's text and the revision it is of, read while its editor is open and forgotten after. */
-export const useRuleListText = (id: RuleListId, revision: number, enabled: boolean) =>
-  useQuery({ ...READ, queryKey: keys.ruleListText(id, revision), queryFn: ({ signal }) => read(RuleListText, `api/rule-lists/${id}/text`, signal), enabled, gcTime: 0, staleTime: Infinity })
+export const ruleListTextRead = (id: RuleListId, revision: number, enabled: boolean) =>
+  queryOptions({ ...READ, queryKey: keys.ruleListText(id, revision), queryFn: ({ signal }) => read(RuleListText, `api/rule-lists/${id}/text`, signal), enabled, gcTime: 0, staleTime: Infinity })
 export const useAnalytics = (q: AnalyticsQuery, enabled = true) => useQuery(analyticsRead(q, enabled))
 
 /** A preview of a rule as the page has it: no answer yet; refused or failed, with what the last answer matched if one stands; or
