@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PencilIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
 import { ChosenName } from "@/components/list-picker"
-import { RenameButtons, useNaming } from "@/components/name-edit"
+import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-edit"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
@@ -30,103 +30,15 @@ import type { ClientTrouble, Exit, HoldSeconds, RuleListView, ServerView, SlotEd
 import { sourceOf } from "@/lib/rule-sources"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
-import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, REQUIRED, UNIFI_TROUBLES } from "@/lib/troubles"
+import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
 import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, outageOf, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
-/** The reasons the daemon refuses a slot's name for, which its name field draws. */
-const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing"])
-
-/** A slot's name being edited, or shown. The pencil starts it, and so does a taken name's Rename. A name another VPN Client has is
- * refused as it is typed, and one the daemon refuses opens the field again on what was sent, with its reason until the next edit.
- * A refused name keeps the field open, and so does an empty one or a write of the slot that is out: Enter and leaving the field
- * don't take it. `finish` says whether the field closed. */
-function useRename(slot: SlotView, view: View, write: ReturnType<typeof useSlotWrite>) {
-  const { naming, type, start, finish } = useNaming(null)
-  const [sent, setSent] = useState("")
-  /* The last refusal the reader has answered, by an edit or Cancel. One from before the tile came was drawn or said then. */
-  const [answered, setAnswered] = useState(write.refusal)
-  const showing = naming.kind === "showing"
-  const refused = showing && !write.pending && write.refusal !== answered ? write.refusal : null
-  useUnsaved(refused !== null)
-  /* Whether a refusal can have the field: the tile is on the page and nothing is being typed there. */
-  const free = useRef(false)
-  useLayoutEffect(() => {
-    free.current = showing
-    return () => { free.current = false }
-  }, [showing])
-  const text = naming.kind === "naming" ? naming.text : refused !== null ? sent : null
-  const error = text === null ? null : text.trim() === "" ? REQUIRED : isNameTaken(text, view, slot.id) ? NAME_IN_USE : refused && refusalWords(refused)
-  const answer = () => setAnswered(write.refusal)
-  return {
-    text, error, refused,
-    type: (typed: string) => {
-      answer()
-      if (showing) start(typed, slot.name)
-      else type(typed)
-    },
-    start: () => { answer(); start(slot.name) },
-    finish: (keep: boolean): boolean => {
-      if (keep && (error !== null || write.out !== null)) return false
-      answer()
-      const typed = finish(keep)?.trim()
-      if (typed && typed !== slot.name) {
-        setSent(typed)
-        write.rename(typed, () => free.current)
-      }
-      return true
-    },
-  }
-}
-
-/** A tile header's icon button: Rename, Delete and a UniFi client's Open UniFi settings alike, in one size and ink. On a wider screen it takes only the
- * header's 24px; on a phone the header is its 40px, as tall as the name's field, so opening or closing the field moves nothing. */
-const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 sm:-my-0.5"
-
-/** The pencil renames. Enter, the ✓ or leaving saves, Esc or the × doesn't. While a rename is out the name shows what was sent,
- * and the pencil's place holds the spinner. While any write of the slot is out the pencil takes no press, so nothing is typed that
- * its one control would drop, but it stays a stop. A refused or empty name is ringed, its reason in the tile's `errorId`. Closed
- * from its keys or its buttons, the field gives the focus back to the pencil, so the keys stay where they were. */
-function SlotName({ slot, name, out, rename: { text, error, refused, type, start, finish }, errorId }: { slot: SlotView; name: string; out: SlotOut; rename: ReturnType<typeof useRename>; errorId: string }) {
-  const renaming = out === "name"
-  const field = useRef<HTMLInputElement>(null)
-  const pencil = useRef<HTMLButtonElement>(null)
-  /* The field closed from its keys or its buttons, not by the focus leaving it, so the focus goes back to the pencil. */
-  const refocus = useRef(false)
-  const naming = text !== null
-  useEffect(() => {
-    if (!naming && refocus.current) pencil.current?.focus()
-    refocus.current = false
-  }, [naming])
-  const close = (keep: boolean) => { if (finish(keep)) refocus.current = true }
-  /* A refusal comes when it comes, so its field takes the keys only from nothing. */
-  useLayoutEffect(() => { if (refused !== null && document.activeElement === document.body) field.current?.focus() }, [refused])
-  if (text === null) {
-    const held = out !== null
-    return (
-      <>
-        <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
-        <Button ref={pencil} size="icon" variant="ghost" className={cn(TILE_ICON, "aria-disabled:hover:text-muted-foreground aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50")} aria-label={`Rename ${slot.name}`} title="Rename"
-          aria-disabled={held || undefined} aria-busy={renaming || undefined} onClick={() => { if (!held) start() }} onKeyDown={heldEnter}>
-          {renaming ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
-        </Button>
-      </>
-    )
-  }
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-1" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}>
-      <Input ref={field} autoFocus={refused === null} aria-label={`Name of ${slot.name}`} className="h-6 min-w-0 flex-1 px-1.5 font-medium" value={text} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined}
-        onFocus={(e) => e.target.select()} onChange={(e) => type(e.target.value)}
-        onKeyDown={(e) => {
-          /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
-          if (e.key === "Enter") { e.preventDefault(); close(true) }
-          if (e.key === "Escape") close(false)
-        }} />
-      <RenameButtons refused={error !== null} onSave={() => close(true)} onCancel={() => close(false)} />
-    </span>
-  )
-}
+/** A tile header's icon button: Delete and a UniFi client's Open UniFi settings alike, in one size and ink. Under a mouse it takes
+ * only the header's 24px; under a finger the header is its 28px, as tall as the name's line and its field, so opening or closing
+ * the field moves nothing. */
+const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 not-pointer-coarse:-my-0.5"
 
 /** A tile's dot. A slot on a server is a dot in its rating's colour, and one that failed a red dot; a slot in any of its grey
  * states, Direct, Block, checking or with no VPN Client, is a ring, so it reads apart from green by its shape as well as its
@@ -548,26 +460,25 @@ function OfflineBadge({ words }: { words: string }) {
  * slot's tile is red at its edge and faintly in its ground, with its Offline badge on its last line, so it stands out from the board at a glance. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
-  const rename = useRename(slot, view, write)
-  const errorId = useId()
+  const rename = useRef<NameEditHandle>(null)
   const client = useControl(actions.enableClient(slot.id))
   const split = slot.exit.kind === "split"
   const failed = slot.status === "failed"
   /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
   const down = outageOf(slot) !== null
+  const openRename = () => rename.current?.open()
   return (
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} tabIndex={down ? -1 : undefined}
-      className={cn("min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
-      <div className="flex min-h-6 items-center gap-2">
-        <TileDot slot={slot} servers={servers} />
-        <SlotName slot={slot} name={write.shown.name} out={write.out} rename={rename} errorId={errorId} />
-        {rename.text === null && (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
-          </span>
-        )}
+      className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+      {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
+      <div className="group/tile-header flex min-h-6 items-start gap-2">
+        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} /></span>
+        <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
+          refuse={(text) => (isNameTaken(text, view, slot.id) ? NAME_IN_USE : null)} refusal={write.refusal} onCommit={write.rename} />
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
+          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
+        </span>
       </div>
-      {rename.error !== null && <FieldError id={errorId}>{rename.error}</FieldError>}
       {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
       <ButtonGroup className="w-full min-w-0">
         <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
@@ -576,8 +487,8 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
       <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-        {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />
-          : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={rename.start} />}
+        {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />
+          : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />}
       </div>
     </Card>
   )

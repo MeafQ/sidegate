@@ -1089,14 +1089,14 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
 })
 
 describe("a heading's rename", () => {
-  test("17. a heading's pencil is an icon button as a tile's is, 28 px square with 8 px corners, and opening its field moves nothing under it", async () => {
+  test("17. a heading's name is its rename's button, 28 px tall with 8 px corners, and opening its field moves nothing under it", async () => {
     for (const width of [1280, 360]) {
       const { page, close } = await open("groups/all-aurora", { width, touch: width < 640 })
       try {
         const pencil = page.locator("[data-slot=main]").getByRole("button", { name: /^Rename / })
         await pencil.waitFor()
-        const drawn = await pencil.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height, getComputedStyle(el).borderTopLeftRadius] })
-        assert.deepEqual(drawn, [28, 28, "8px"], `${width} px`)
+        const drawn = await pencil.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width >= 28, r.height, getComputedStyle(el).borderTopLeftRadius] })
+        assert.deepEqual(drawn, [true, 28, "8px"], `${width} px`)
         const under = page.locator("[data-slot=main] [data-slot=input-group], [data-slot=main] table").first()
         const before = (await under.boundingBox()).y
         await pencil.click()

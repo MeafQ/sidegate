@@ -35,10 +35,11 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
   const exit = { kind: "group", group: group.id } as const
   return (
     <div className={HEADING_STACK}>
-      <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-center gap-x-2">
-        <GroupDot state={state} said={state.troubles.map((t) => t.words)} card />
+      {/* Each part stands on the name's 28px line, so a refused name's reason under its field moves none of them. */}
+      <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+        <span className="flex h-7 shrink-0 items-center"><GroupDot state={state} said={state.troubles.map((t) => t.words)} card /></span>
         {name}
-        {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3">{t.words}</Toned>)}
+        {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3 leading-7">{t.words}</Toned>)}
         <span className="ml-auto shrink-0">
           <DeleteButton name={group.name} disabled={deleteWaits} onDelete={onDelete} />
         </span>

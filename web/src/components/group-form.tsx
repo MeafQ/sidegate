@@ -3,7 +3,7 @@ import { useBlocker, useLocation, useNavigate } from "react-router"
 import { DraftActions } from "@/components/commit"
 import { LeaveDialog } from "@/components/discard-dialog"
 import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
-import { NameEdit } from "@/components/name-edit"
+import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { Quiet } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
 import { useGroupPreview, useSettled } from "@/lib/queries"
@@ -104,8 +104,10 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
   /* The rename is a single control, as a slot's is: the name over the group as stored, apart from the rule's draft. On a conflict
    * the name goes back to what is stored, and Keep mine renames over the group as it is then. */
   const rename = useControl(actions.group(group.id), "rename")
-  const pressRename = (name: string) => rename.press({ name, members: now.members }, {
+  const pressRename = (name: string, canDraw: () => boolean) => rename.press({ name, members: now.members }, {
     what: stored.name, precondition: { kind: "replace", revision: now.revision },
+    /* A refused name is its field's to draw while the field can, and otherwise its toast's. */
+    shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
     conflict: (data) => {
       const then = (data as View).groups.find((g) => g.id === group.id)
       if (!then) return null
@@ -136,12 +138,8 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
     <div ref={box} className="flex flex-1 flex-col gap-4" data-control={actions.group(group.id).control}>
       {heading(
         /* A rename saves at once, like a slot's, and carries none of the rule's edits along. */
-        <NameEdit shown={rename.sent?.name || stored.name} start={stored.name} startNaming={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
-          onFinish={(name) => {
-            onNamed()
-            const typed = name?.trim()
-            if (typed && typed !== stored.name) pressRename(typed)
-          }} />,
+        <NameEdit shown={rename.sent?.name || stored.name} start={stored.name} autoOpen={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
+          refusal={rename.refusal} onOpenChange={(open) => { if (!open && naming) onNamed() }} onCommit={pressRename} />,
         out,
       )}
       {below({
@@ -248,13 +246,16 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   const blank: NewDraft = { ...BLANK, name: free, ticked: [], byTick: false }
   /* Its toasts name the group as typed. */
   const [what, setWhat] = useState(free)
+  /* The name as typed in its field before Enter or leaving it, null while the field is closed: what Create and leaving go by. */
+  const [typing, setTyping] = useState<string | null>(null)
   const form = useForm(newGroupForm(opening, blank, what))
   const out = form.phase === "out"
   const draft = form.shown
+  const typedName = typing ?? draft.name
   const members = membersOf(draft)
   const ticked = new Set<string>(draft.ticked)
   const { refused, matched } = useRuleRead(members, NOTHING_MATCHED)
-  const canSave = !out && refused === null && !bare(members, ticked.size)
+  const canSave = !out && refused === null && !bare(members, ticked.size) && typedName.trim() !== ""
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
   const chosen = conditioned(members) || ticked.size > 0
   /* Box is ticked set by a tick goes with the last box unticked while it is the only condition, so the draft is fresh again. One
@@ -276,7 +277,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   useEffect(() => { if (made !== undefined) navigate(`/groups/${made}`, { replace: true }) }, [made, navigate])
   const edited = RULE.some((k) => !sameJson(draft[k], blank[k])) || draft.ticked.length > 0
   /* Leaving asks while the name differs from the one the page opened with, or a filter or a tick is set. */
-  const typed = edited || draft.name !== free
+  const typed = edited || typedName !== free
   /* A landed Save leaves without asking. */
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     typed && !out && nextLocation.pathname !== currentLocation.pathname && nextLocation.pathname !== `/groups/${form.made}`)
@@ -287,16 +288,20 @@ export function NewGroupDetails({ view, servers, heading, below }: {
     if ((location.state as { inApp?: boolean } | null)?.inApp) void navigate(-1)
     else void navigate("/servers")
   }
+  /* Create takes the name as typed in its open field, as Enter would. */
+  const create = () => {
+    if (!canSave) return
+    const name = typedName.trim()
+    if (name !== draft.name) {
+      form.edit({ name })
+      setWhat(name)
+    }
+    form.press()
+  }
   return (
     <div className="flex flex-1 flex-col gap-4" data-control={actions.createGroup(opening).control}>
       {heading(
-        <NameEdit shown={draft.name} start={draft.name} startNaming waits={out}
-          onFinish={(name) => {
-            const typed = name?.trim()
-            if (out || !typed || typed === draft.name) return
-            change({ name: typed })
-            setWhat(typed)
-          }} />,
+        <NameEdit shown={draft.name} autoOpen commit="form" waits={out} onDraft={setTyping} onCommit={(name) => { change({ name }); setWhat(name) }} />,
       )}
       {below({
         dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
@@ -304,7 +309,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
         fields: ruleFields(draft, edit, refused, out),
         end: <RuleEnd open busy={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
           waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
-          saveLabel="Create" discardLabel="Cancel" onSave={() => { if (canSave) form.press() }} />,
+          saveLabel="Create" discardLabel="Cancel" onSave={create} />,
       })}
       <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={() => null} onDiscard={form.discard} />
     </div>

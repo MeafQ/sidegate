@@ -52,7 +52,9 @@ const nameControl = (box: HTMLElement | null) => box?.querySelector<HTMLElement>
 
 /* The heading's row never wraps: a name being typed narrows its field, so the buttons after it keep their place on a phone. */
 const HEADING = "flex min-w-0 flex-nowrap items-start justify-between gap-2"
-const TITLE = "flex min-h-7 min-w-0 flex-1 items-center gap-2"
+/* Its icon stands on the name's 28px line, so a refused name's reason under its field moves nothing beside it. */
+const TITLE = "flex min-h-7 min-w-0 flex-1 items-start gap-2"
+const TITLE_ICON = <span className="flex h-7 shrink-0 items-center"><SplitIcon className="text-muted-foreground size-4" aria-hidden /></span>
 /* Save and Discard stay at the bottom of the screen while the rules run on past it, so an unsaved edit is never out of sight. */
 const SAVE_BAR = "bg-background sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-3"
 /* A save's trouble is the bar's first row, over its buttons. */
@@ -201,18 +203,14 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       <div className={HEADING_STACK}>
         <div data-slot="split-route-heading" className={HEADING}>
           <div className={TITLE}>
-            <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
-            <NameEdit shown={shownName} start={shownName} pending={renaming} waits={out}
+            {TITLE_ICON}
+            {/* A rename saves at once, as a group's does, and carries none of the draft's edits along: the draft stays, moved on to
+              * the renamed split route as it lands, so Discard puts back only the rules and the default, and Save meets no 412 of
+              * its own rename. */}
+            <NameEdit shown={shownName} pending={renaming} waits={out} refusal={rename.refusal}
               refuse={(text) => (isSplitNameTaken(text, view.splitRoutes, splitRoute.id) ? NAME_IN_USE : null)}
-              onDraft={(text) => setRenameFrom((from) => (text === null ? null : from ?? { name: splitRoute.name, revision: splitRoute.revision }))}
-              /* A rename saves at once, as a group's does, and carries none of the draft's edits along: the draft stays, moved on
-               * to the renamed split route as it lands, so Discard puts back only the rules and the default, and Save meets no 412
-               * of its own rename. */
-              onFinish={(name) => {
-                const typed = name?.trim()
-                if (!typed || typed === shownName) return
-                rename.rename(typed, renameFrom)
-              }} />
+              onOpenChange={(open) => setRenameFrom(open ? { name: splitRoute.name, revision: splitRoute.revision } : null)}
+              onCommit={(name, canDraw) => rename.rename(name, renameFrom, canDraw)} />
           </div>
           <span className="flex shrink-0 items-center gap-1">
             <DeleteButton name={splitRoute.name} disabled={out} onDelete={() => setDeleting(true)} />
@@ -356,16 +354,9 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
     <div ref={(el) => { box.current = el; pipeline.container(el) }} className="flex flex-col gap-3" data-control={actions.createSplitRoute(opening).control}>
       <div data-slot="split-route-heading" className={HEADING}>
         <div className={TITLE}>
-          <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
-          <NameEdit shown={name} start={name} startNaming waits={out}
-            refuse={(text) => (isSplitNameTaken(text, view.splitRoutes) ? NAME_IN_USE : null)}
-            onDraft={setTyping}
-            onFinish={(typedName) => {
-              const next = typedName?.trim()
-              if (out || !next || next === name) return
-              form.edit({ name: next })
-              setWhat(next)
-            }} />
+          {TITLE_ICON}
+          <NameEdit shown={name} autoOpen commit="form" waits={out} refuse={(text) => (isSplitNameTaken(text, view.splitRoutes) ? NAME_IN_USE : null)}
+            onDraft={setTyping} onCommit={(next) => { form.edit({ name: next }); setWhat(next) }} />
         </div>
       </div>
 

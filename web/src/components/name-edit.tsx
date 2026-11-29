@@ -1,15 +1,62 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react"
+/* A name renamed in place: a page's heading, a pane's, a tile's label.
+ *
+ * Slots: at rest one button, [name] [pencil | spinner]; being named [field] [✓] [×], the reason under them while it is refused.
+ * Variant predicate: `as` is a heading (`h2`) or a tile's label (`span`); `lines` 1 truncates, 2 or 3 cut at a word with the
+ * pencil after the last; `commit` "inline" has the ✓ and ×, "form" (a new item, whose page has its own Create and Cancel) the ×
+ * alone while the name is refused. The field is 18rem wide from `@row` of its nearest container, and fills its row below it.
+ * Worst-case fit: at rest the name truncates or wraps and the pencil stays beside its last letter; the field holds 8rem whatever
+ * its holder (a phone, a docked pane, a tile), takes 16px text under a finger so Safari doesn't zoom, and its ✓ and × reach
+ * 44px apart from each other. Opening the field moves nothing: it is as tall as the name's line. */
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react"
 import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { focusLost } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
-import { REQUIRED } from "@/lib/troubles"
+import { refusalWords, REQUIRED } from "@/lib/troubles"
 import { useUnsaved } from "@/lib/use-write"
+import type { Refusal } from "@/lib/write"
+import { cn } from "@/lib/utils"
 
-/** A name of up to `lines` lines, cut to fit, with the pencil after its last letter. It is measured again whenever its row resizes. */
-function LongName({ name, lines, pending, waits, button, onRename }: { name: string; lines: number; pending: boolean; waits: boolean; button: RefObject<HTMLButtonElement | null>; onRename: () => void }) {
+/** The reasons the daemon refuses a name for, which its field draws. */
+export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing"])
+
+/** Opens the field from outside it, as a taken name's Rename does. */
+export type NameEditHandle = { readonly open: () => void }
+
+type Size = "h2" | "span"
+
+/** The name's line at rest and the field's, one height, so opening the field moves nothing; a finger's line is 28px. */
+const ROOT: Record<Size, string> = { h2: "text-sm font-semibold", span: "font-medium" }
+const LINE: Record<Size, string> = { h2: "min-h-7", span: "min-h-6 pointer-coarse:min-h-7" }
+const FIELD: Record<Size, string> = {
+  h2: "h-7 font-semibold not-pointer-coarse:text-sm not-pointer-coarse:md:text-sm pointer-coarse:text-base",
+  span: "h-6 pointer-coarse:h-7 font-medium not-pointer-coarse:text-xs/relaxed not-pointer-coarse:md:text-xs/relaxed pointer-coarse:text-base",
+}
+/** The name's button: while another write is out it dims as a disabled button does, and while its own rename is out it spins. */
+const TRIGGER = "group/name tap rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
+const MARK = "text-muted-foreground size-3.5 shrink-0"
+const PENCIL = "group-hover/name:text-foreground group-aria-disabled/name:group-hover/name:text-muted-foreground transition-colors"
+
+/** A pencil's Enter held through the save it opened: its repeats land on the pencil once the field gives the keys back, and open
+ * the field again unless they go no further. */
+const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
+
+/** Its name holds the name it shows, what was sent while its rename is out. */
+type Trigger = { shown: string; pending: boolean; waits: boolean; onOpen: () => void }
+
+const triggerProps = ({ shown, pending, waits, onOpen }: Trigger) => ({
+  type: "button" as const, "aria-label": `Rename ${shown}`, title: shown,
+  "aria-disabled": pending || waits || undefined, "aria-busy": pending || undefined,
+  onClick: () => { if (!pending && !waits) onOpen() }, onKeyDown: heldEnter,
+})
+
+/** A name of up to `lines` lines, cut at a word to fit, with the pencil after its last letter. It is measured again whenever its
+ * row resizes. */
+function LongName({ lines, line, button, ...trigger }: Trigger & { lines: number; line: string; button: RefObject<HTMLButtonElement | null> }) {
+  const { shown: name, pending } = trigger
   const text = useRef<HTMLSpanElement>(null)
   const pencil = useRef<SVGSVGElement>(null)
   useLayoutEffect(() => {
@@ -30,25 +77,20 @@ function LongName({ name, lines, pending, waits, button, onRename }: { name: str
     if (el.parentElement?.parentElement) row.observe(el.parentElement.parentElement)
     return () => row.disconnect()
   }, [name, lines, button])
+  /* Its padding puts the first line on the 28px line beside it, and leaves the line count its height's. */
   return (
-    <h2 aria-label={name} className="min-w-0 text-sm font-semibold">
-      <button ref={button} type="button" aria-label={`Rename ${name}`} title={name} aria-disabled={pending || waits || undefined} aria-busy={pending || undefined}
-        className="focus-visible:ring-ring tap min-h-6 rounded-md text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 aria-disabled:cursor-default" onClick={() => { if (!pending && !waits) onRename() }} onKeyDown={heldEnter}>
-        <span ref={text} />
-        {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />
-          : <PencilIcon ref={pencil} aria-hidden className="text-muted-foreground ml-1.5 inline size-3.5 align-[-2px]" />}
-      </button>
-    </h2>
+    <button ref={button} {...triggerProps(trigger)} className={cn(TRIGGER, line, "py-1 [overflow-wrap:anywhere]")}>
+      <span ref={text} />
+      {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={cn(MARK, "ml-1.5 inline align-[-2px]")} />
+        : <PencilIcon ref={pencil} aria-hidden className={cn(MARK, PENCIL, "ml-1.5 inline align-[-2px]")} />}
+    </button>
   )
 }
 
-/** A pencil's Enter held through the save it opened: its repeats land on the pencil once the field gives the keys back, and open
- * the field again unless they go no further. */
-const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
-
 /** The ✓ and × beside a name's field, or the × alone without `onSave`. A press on either keeps the focus in the field, so its blur
- * doesn't finish first, and Tab goes from the field to them and on: the naming is over once the keys leave the field and both. A ✓ that can't save, its name refused, is disabled while the field stays open. */
-export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean; onSave?: () => void; onCancel: () => void }) {
+ * doesn't finish first, and Tab goes from the field to them and on: the naming is over once the keys leave the field and both. A
+ * ✓ that can't save is disabled while the field stays open. */
+function RenameButtons({ held, onSave, onCancel }: { held: boolean; onSave?: () => void; onCancel: () => void }) {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault()
   return (
     <>
@@ -56,7 +98,7 @@ export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean;
       {onSave && (
         <span className="inline-flex shrink-0" onPointerDown={keep}>
           <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground"
-            aria-label="Save name" title="Save" disabled={refused} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>
+            aria-label="Save name" title="Save" disabled={held} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>
         </span>
       )}
       <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
@@ -69,10 +111,9 @@ export function RenameButtons({ refused, onSave, onCancel }: { refused: boolean;
 type Naming = { readonly kind: "showing" } | { readonly kind: "naming"; readonly text: string; readonly from: string }
 const SHOWING: Naming = { kind: "showing" }
 
-/** A name edited in place. `finish` ends the naming as it moves, before React draws it, so the blur that follows Enter or Esc
- * finds it over; it gives the text to keep, null for none, or undefined when the naming was over already. `start` opens on a text,
- * over the name it is typed over where that is another. */
-export function useNaming(open: string | null) {
+/** The naming, which `finish` ends as it moves, before React draws it, so the blur that follows Enter or Esc finds it over; it
+ * gives the text to keep, null for none, or undefined when the naming was over already. */
+function useNaming(open: string | null) {
   const [naming, setNaming] = useState<Naming>(open === null ? SHOWING : { kind: "naming", text: open, from: open })
   /* The naming as last moved, for a handler that runs before React has drawn it. */
   const now = useRef(naming)
@@ -80,87 +121,149 @@ export function useNaming(open: string | null) {
     now.current = next
     setNaming(next)
   }
-  useUnsaved(naming.kind === "naming" && naming.text !== naming.from)
   const finish = (keep: boolean): string | null | undefined => {
     const was = now.current
     if (was.kind !== "naming") return undefined
     move(SHOWING)
     return keep ? was.text : null
   }
-  return { naming, start: (text: string, from = text) => move({ kind: "naming", text, from }), type: (text: string) => move({ kind: "naming", text, from: now.current.kind === "naming" ? now.current.from : text }), finish }
+  return {
+    naming,
+    start: (text: string, from = text) => move({ kind: "naming", text, from }),
+    type: (text: string, from: string) => move({ kind: "naming", text, from: now.current.kind === "naming" ? now.current.from : from }),
+    finish,
+  }
 }
 
-/** A heading renamed in place by its pencil, as a single control: the text is its own while the field is open, and Enter or
- * leaving the field gives it to `onFinish`, Esc gives null. With `lines`, the name wraps to that many lines before it is cut, and
- * a click on it renames. While the rename is out (`pending`) the name shows what was sent and the spinner stands in the
- * pencil's place. While another write of its control is out (`waits`) the pencil takes no press and doesn't spin. A name the
- * page refuses (`refuse`) keeps the field open, ringed, with the reason under it: Enter and leaving the field don't take it, and
- * Cancel, as Esc does, puts the old name back. An empty name is refused so too, unless a `placeholder` says what an empty one
- * stands for. Beside the field its ✓ saves as Enter does and its × cancels, for a hand with no keys; a new item's name
- * (`startNaming`) has its page's own Save and Cancel, so its field has only the refused name's ×. `onDraft` hears the text as
- * it is typed, from the pencil's press on, and null once the field closes, after `onFinish`. Closed from its keys or its buttons,
- * the field gives the focus back to the name's pencil, which stays a stop while its rename is out, so the keys stay where they
- * were. */
-export function NameEdit({ shown, start, placeholder, refuse, pending = false, waits = false, startNaming = false, lines, onFinish, onDraft }: {
-  shown: string; start: string; placeholder?: string; refuse?: (text: string) => string | null; pending?: boolean; waits?: boolean; startNaming?: boolean; lines?: number
-  onFinish: (name: string | null) => void
+export type NameEditProps = {
+  shown: string
+  /** What the field opens on, where it is another than `shown`: the name as stored, or empty for one that follows another's. */
+  start?: string
+  /** What an empty name stands for; without one an empty name is Required. */
+  placeholder?: string
+  refuse?: (text: string) => string | null
+  /** The daemon's refusal of the name's write, which opens the field again on what was sent. */
+  refusal?: Refusal | null
+  /** Its own rename is out: the name shows what was sent and spins. */
+  pending?: boolean
+  /** Another write of its control is out: the name takes no press, and the field no Enter. */
+  waits?: boolean
+  as?: Size
+  lines?: 1 | 2 | 3
+  /** A name just made, open to type over as it mounts. */
+  autoOpen?: boolean
+  commit?: "inline" | "form"
+  ref?: Ref<NameEditHandle>
+  /** A name to save, trimmed and another than it opened on. `canDraw` says whether a refusal of it can open the field again, so
+   * the write draws it there rather than as a toast. */
+  onCommit: (name: string, canDraw: () => boolean) => void
+  /** The text as typed, from the field's opening on, and null once it closes, after `onCommit`. */
   onDraft?: (text: string | null) => void
-}) {
-  const { naming, start: begin, type, finish: close } = useNaming(startNaming ? start : null)
-  /* Focused once its effects run, not as it mounts, so a closing sheet's focus trap, which ends in the same commit, can't take
-   * the focus back. */
+  onOpenChange?: (open: boolean) => void
+}
+
+/** A name renamed in place, as a single control: the text is its own while the field is open, and Enter, the ✓ or leaving the
+ * field commits it; Esc or the × puts the name back. A name the page refuses (`refuse`, or empty without a `placeholder`) keeps the
+ * field open, ringed, with the reason under it. One the daemon refuses (`refusal`) opens the field again on what was sent, its
+ * reason under it until the next edit, taking the keys only from nothing. Closed from its keys or its buttons, the field gives
+ * the focus back to the name, which stays a stop while its rename is out. */
+export function NameEdit({ shown, start, placeholder, refuse, refusal = null, pending = false, waits = false, as = "h2", lines = 1, autoOpen = false, commit = "inline", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
+  const opening = start ?? shown
+  const { naming, start: begin, type, finish: close } = useNaming(autoOpen ? opening : null)
   const field = useRef<HTMLInputElement>(null)
-  const pencil = useRef<HTMLButtonElement>(null)
-  /* The field closed from its keys or its ×, not by the focus leaving it, so the focus goes back to the pencil. */
+  const trigger = useRef<HTMLButtonElement>(null)
+  /* The field closed from its keys or its buttons, not by the focus leaving it, so the focus goes back to the name. */
   const refocus = useRef(false)
-  const open = naming.kind === "naming"
-  useEffect(() => {
-    if (open) field.current?.focus()
-    else if (refocus.current) pencil.current?.focus()
-    refocus.current = false
-  }, [open])
   const errorId = useId()
-  const refused = naming.kind !== "naming" ? null
-    : placeholder === undefined && naming.text.trim() === "" ? REQUIRED : refuse?.(naming.text) ?? null
+  const showing = naming.kind === "showing"
+  /* What was last committed, which a refusal opens on, and the last refusal the reader has answered, by an edit, an opening or
+   * Cancel. One from before the name came was drawn or said then. */
+  const [sent, setSent] = useState("")
+  const [answered, setAnswered] = useState(refusal)
+  const served = showing && !pending && refusal !== null && refusal !== answered && NAME_REFUSALS.has(refusal.reason) ? refusal : null
+  useUnsaved((naming.kind === "naming" && naming.text !== naming.from) || served !== null)
+  /* Whether a refusal can have the field: the name is on the page and nothing is being typed there. */
+  const free = useRef(false)
+  useLayoutEffect(() => {
+    free.current = showing
+    return () => { free.current = false }
+  }, [showing])
+  const text = naming.kind === "naming" ? naming.text : served !== null ? sent : null
+  const editing = text !== null
+  const refused = text === null ? null
+    : placeholder === undefined && text.trim() === "" ? REQUIRED : refuse?.(text) ?? (served && refusalWords(served))
+
+  /* Focused once its effects run, not as it mounts, so a closing sheet's focus trap, which ends in the same commit, can't take the
+   * focus back. A refusal comes when it comes, so its field takes the keys only from nothing. */
+  useEffect(() => { if (naming.kind === "naming") field.current?.focus() }, [naming.kind])
+  useLayoutEffect(() => { if (served !== null && focusLost()) field.current?.focus() }, [served])
+  useEffect(() => {
+    if (!editing && refocus.current) trigger.current?.focus()
+    refocus.current = false
+  }, [editing])
+
+  const open = () => {
+    setAnswered(refusal)
+    begin(opening)
+    onOpenChange?.(true)
+    onDraft?.(opening)
+  }
+  useImperativeHandle(ref, () => ({ open: () => { if (!pending && !waits) open() } }))
+  const typed = (next: string) => {
+    setAnswered(refusal)
+    if (showing) onOpenChange?.(true)
+    type(next, opening)
+    onDraft?.(next)
+  }
   const finish = (keep: boolean, back = false) => {
-    if (keep && refused !== null) return
+    if (keep && (refused !== null || waits)) return
     /* Set only, since the blur that follows the field's close finishes again. */
     if (back) refocus.current = true
-    const named = close(keep)
-    if (named === undefined) return
-    onFinish(named)
+    setAnswered(refusal)
+    const kept = close(keep)
+    if (kept === undefined) return
+    const trimmed = kept?.trim()
+    if (trimmed !== undefined && trimmed !== opening.trim()) {
+      setSent(trimmed)
+      onCommit(trimmed, () => free.current)
+    }
+    onOpenChange?.(false)
     onDraft?.(null)
   }
-  const rename = () => {
-    begin(start)
-    onDraft?.(start)
-  }
-  if (naming.kind === "showing" && lines) return <LongName name={shown} lines={lines} pending={pending} waits={waits} button={pencil} onRename={rename} />
-  /* The pencil is an icon button as a tile's is, 28px, and takes only the line its ✓ and × take, so opening the
-   * field moves nothing. */
-  if (naming.kind === "showing") {
+
+  const Root = as
+  if (!editing) {
+    const props = { shown, pending, waits, onOpen: open }
     return (
-      <>
-        <h2 className="truncate text-sm font-semibold" title={shown}>{shown}</h2>
-        <Button ref={pencil} size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground aria-disabled:hover:text-muted-foreground -my-1 shrink-0 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:not-aria-busy:opacity-50" aria-label={`Rename ${shown}`} title="Rename"
-          aria-disabled={pending || waits || undefined} aria-busy={pending || undefined} onClick={() => { if (!pending && !waits) rename() }} onKeyDown={heldEnter}>
-          {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PencilIcon />}
-        </Button>
-      </>
+      <Root data-slot="name-edit" aria-label={as === "h2" ? shown : undefined} className={cn("min-w-0 max-w-full", ROOT[as])}>
+        {lines > 1 ? <LongName {...props} button={trigger} lines={lines} line={LINE[as]} /> : (
+          <button ref={trigger} {...triggerProps(props)} className={cn(TRIGGER, LINE[as], "inline-flex max-w-full min-w-0 items-center gap-1.5")}>
+            <span className="min-w-0 truncate">{shown}</span>
+            {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={MARK} /> : <PencilIcon aria-hidden className={cn(MARK, PENCIL)} />}
+          </button>
+        )}
+      </Root>
     )
   }
   return (
-    <span className="flex min-w-0 flex-col gap-1 max-sm:flex-1">
-      <span className="flex min-w-0 items-center gap-1" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}>
-        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className="h-6 w-48 min-w-0 px-1.5 text-sm font-semibold max-md:text-base max-sm:w-auto max-sm:min-w-[8rem] max-sm:flex-1" value={naming.text} placeholder={placeholder}
+    <span data-slot="name-edit" data-editing="" className="flex w-72 max-w-full min-w-0 flex-col gap-1 @max-row:w-full @max-row:flex-1">
+      <span data-slot="name-edit-row" className="flex min-w-0 items-center gap-1 pointer-coarse:gap-2"
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}
+        onKeyDown={(e) => {
+          /* Esc from the field or its buttons cancels the naming alone, never a layer or pane around it. */
+          if (e.key !== "Escape") return
+          e.preventDefault()
+          e.stopPropagation()
+          finish(false, true)
+        }}>
+        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className={cn("min-w-32 flex-1 px-1.5", FIELD[as])} value={text} placeholder={placeholder}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
-          onFocus={(e) => e.target.select()} onChange={(e) => { type(e.target.value); onDraft?.(e.target.value) }}
+          onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
           onKeyDown={(e) => {
-            /* The Enter's own press goes no further, or it would land on the pencil that has the focus back by then. */
+            /* The Enter's own press goes no further, or it would land on the name that has the focus back by then. */
             if (e.key === "Enter") { e.preventDefault(); finish(true, true) }
-            if (e.key === "Escape") finish(false, true)
           }} />
-        {(!startNaming || refused !== null) && <RenameButtons refused={refused !== null} onSave={startNaming ? undefined : () => finish(true, true)} onCancel={() => finish(false, true)} />}
+        {(commit === "inline" || refused !== null) && <RenameButtons held={refused !== null || waits} onSave={commit === "inline" ? () => finish(true, true) : undefined} onCancel={() => finish(false, true)} />}
       </span>
       {refused !== null && <FieldError id={errorId}>{refused}</FieldError>}
     </span>

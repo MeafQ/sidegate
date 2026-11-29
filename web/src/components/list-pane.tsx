@@ -54,8 +54,7 @@ function Heading({ name, start, refuse, waits, subtitle, onRename }: { name: str
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-3 pt-3 pb-1">
       <div data-slot="inspector-heading" className="flex min-h-7 min-w-0 items-center gap-1.5">
-        <NameEdit shown={name} start={start} waits={waits} refuse={refuse} lines={2}
-          onFinish={(typed) => { const t = typed?.trim(); if (t && t !== name) onRename(t) }} />
+        <NameEdit lines={2} shown={name} start={start} waits={waits} refuse={refuse} onCommit={onRename} />
       </div>
       <Quiet className="min-w-0 truncate text-[11px] leading-tight">{subtitle}</Quiet>
     </div>

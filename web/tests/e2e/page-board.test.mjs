@@ -804,7 +804,7 @@ describe("the board", () => {
         await box.getByRole("button", { name: "Rename EU" }).click()
         await name.fill(to)
         await name.press("Enter")
-        await box.getByRole("button", { name: "Rename EU", disabled: true }).waitFor()
+        await box.getByRole("button", { name: `Rename ${to}`, disabled: true }).waitFor()
       }
       const refused = async () => {
         await error.waitFor()
@@ -854,7 +854,7 @@ describe("the board", () => {
       await box.getByRole("button", { name: "Rename EU" }).click()
       await box.getByLabel("Name of EU").fill("Default")
       await box.getByLabel("Name of EU").press("Enter")
-      await box.getByRole("button", { name: "Rename EU", disabled: true }).waitFor()
+      await box.getByRole("button", { name: "Rename Default", disabled: true }).waitFor()
       await nav(page).getByRole("link", { name: "Events" }).click()
       await page.waitForURL(/\/events$/)
       release()
@@ -1112,7 +1112,7 @@ describe("the board", () => {
       const release = await holdPut(page)
       await box.getByRole("textbox", { name: "Name of EU" }).fill("EU 2")
       await box.getByRole("textbox", { name: "Name of EU" }).press("Enter")
-      await box.getByRole("button", { name: "Rename EU", exact: true, disabled: true }).waitFor()
+      await box.getByRole("button", { name: "Rename EU 2", exact: true, disabled: true }).waitFor()
       assert.equal(await fix.isDisabled(), true, "a taken name's Rename takes no press while the rename is out")
       release()
       await until(() => daemon.slot("eu").name === "EU 2", "the rename lands")

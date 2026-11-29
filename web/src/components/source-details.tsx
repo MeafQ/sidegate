@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
-import { NameEdit } from "@/components/name-edit"
+import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { failedWords } from "@/components/page"
 import { NumberChoices } from "@/components/pickers"
 import { Quiet } from "@/components/status"
@@ -311,8 +311,10 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
 function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
   const view = useView()
   const rename = useControl(actions.source(source.id), "rename")
-  const pressRename = (name: string) => rename.press(renamed(source, name), {
+  const pressRename = (name: string, canDraw: () => boolean) => rename.press(renamed(source, name), {
     what: source.name, precondition: { kind: "replace", revision: source.revision },
+    /* A refused name is its field's to draw while the field can, and otherwise its toast's. */
+    shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
     conflict: (data) => {
       const then = (data as View).sources.find((s) => s.id === source.id)
       if (!then) return null
@@ -324,13 +326,9 @@ function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
   const base = storedDraft(source)
   const pasted = source.origin.kind === "manual"
   const nameControl = (
-    <NameEdit lines={3} shown={rename.sent?.name || source.name} start={base.name} placeholder={source.name} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
-      refuse={(text) => (nameInUse(view.data, text, source.id) ? NAME_IN_USE : null)}
-      onFinish={(name) => {
-        const typed = name?.trim()
-        /* A subscription's name may be cleared, to follow its provider again; pasted servers keep one. */
-        if (typed !== undefined && typed !== base.name && (typed !== "" || !pasted)) pressRename(typed)
-      }} />
+    /* A subscription's name may be cleared, to follow its provider's again; pasted servers keep one. */
+    <NameEdit lines={3} shown={rename.sent?.name || source.name} start={base.name} placeholder={pasted ? undefined : source.name} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
+      refuse={(text) => (nameInUse(view.data, text, source.id) ? NAME_IN_USE : null)} refusal={rename.refusal} onCommit={pressRename} />
   )
   return (
     <div className="flex flex-1 flex-col gap-4">

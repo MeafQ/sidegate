@@ -2,8 +2,8 @@
 
 | Job | Owner |
 | --- | --- |
-| Discard and Save row, Still saving…, width-holding Save | `web/src/components/commit.tsx`: `DraftActions`, `SaveButton`, `StillSaving` |
-| A write's no answer and its Retry; a box saved at once | `web/src/components/commit.tsx`: `NoAnswer`, `NoAnswerRetry`, `RetryButton`, `TickBox` |
+| Discard and Save row, Still saving…, width-holding Save; a write's no answer and its Retry; a box saved at once | `web/src/components/commit.tsx`: `DraftActions`, `SaveButton`, `StillSaving`, `NoAnswer`, `NoAnswerRetry`, `RetryButton`, `TickBox` |
+| A name renamed in place: a heading's, a pane's, a tile's | `web/src/components/name-edit.tsx`: `NameEdit` |
 | A form in a dialog; the ask before a draft or a leave drops it | `web/src/components/form-dialog.tsx`: `FormDialog`; `web/src/components/discard-dialog.tsx`: `DiscardDialog`, `LeaveDialog` |
 | Delete with what it takes repointed inline | `web/src/components/delete-dialog.tsx`: `DeleteDialog` |
 | A read's waiting, failed and stale states | `web/src/components/page.tsx`: `useRead`, `Loaded`, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross` |

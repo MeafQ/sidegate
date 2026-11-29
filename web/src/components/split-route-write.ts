@@ -1,9 +1,11 @@
+import { NAME_REFUSALS } from "@/components/name-edit"
 import { routeOf } from "@/components/route-line"
 import { actions, type ItemWay } from "@/lib/api"
 import { useView } from "@/lib/queries"
 import type { Exit, LeafExit, RuleId, ServerView, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
 import { exitWords, listName, toRuleInput } from "@/lib/slots"
 import { isPending, useControl } from "@/lib/use-write"
+import type { Refusal } from "@/lib/write"
 
 type Servers = Map<ServerView["id"], ServerView>
 
@@ -31,11 +33,12 @@ export function useSplitRouteWrite(splitRoute: SplitRouteView, servers: Servers,
     const kept = mine.rules.find((r) => r.id === edit.rule)
     return { ...base, rules: base.rules.flatMap((r) => (r.id !== edit.rule ? [r] : kept ? [{ ...r, exit: kept.exit }] : [])) }
   }
-  const press = (input: SplitRouteInput, edit: Edit, revision = splitRoute.revision) => {
+  const press = (input: SplitRouteInput, edit: Edit, revision = splitRoute.revision, shows?: (refusal: Refusal) => boolean) => {
     const rule = typeof edit === "object" ? edit.rule : null
     const ruleOf = (of: SplitRouteInput) => of.rules.find((r) => r.id === rule)
     return write.press(input, {
       what: splitRoute.name,
+      shows,
       precondition: { kind: "replace", revision },
       refused: (refusal) => {
         if (edit === "name") return undefined
@@ -65,8 +68,11 @@ export function useSplitRouteWrite(splitRoute: SplitRouteView, servers: Servers,
     shown: write.sent ?? stored,
     pending: isPending(write.phase),
     way: write.way,
-    /* A rename over a name that changed since the field opened (`from`) is a conflict, never an overwrite of the other writer's. */
-    rename: (name: string, from: RenameFrom | null) => press({ ...stored, name }, "name", from && from.name !== splitRoute.name ? from.revision : splitRoute.revision),
+    refusal: write.refusal,
+    /* A rename over a name that changed since the field opened (`from`) is a conflict, never an overwrite of the other writer's. A
+     * refused name is its field's to draw while `canDraw` says the field can, and otherwise its toast's. */
+    rename: (name: string, from: RenameFrom | null, canDraw: () => boolean) => press({ ...stored, name }, "name", from && from.name !== splitRoute.name ? from.revision : splitRoute.revision,
+      (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw()),
     pickDefault: (exit: LeafExit) => press({ ...stored, default: exit }, "default"),
     pickRule: (rule: RuleId, exit: LeafExit) => press({ ...stored, rules: stored.rules.map((r) => (r.id === rule ? { ...r, exit } : r)) }, { kind: "rule", rule }),
     removeRule: (rule: RuleId) => press({ ...stored, rules: stored.rules.filter((r) => r.id !== rule) }, { kind: "rule", rule }),

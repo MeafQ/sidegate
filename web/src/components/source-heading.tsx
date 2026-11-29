@@ -33,7 +33,7 @@ const AGENT_REFUSALS: readonly Failure[] = ["http_401", "http_403", "http_404"]
  * it in the heading, so it opens no card and takes no focus. While the first refresh runs it is the faint Pending dot. */
 function SourceDot({ dot }: { dot: Dot }) {
   return (
-    <span role="img" aria-label={dotWords(dot)} className="flex h-5 shrink-0 items-center">
+    <span role="img" aria-label={dotWords(dot)} className="flex h-7 shrink-0 items-center">
       <RatingMark rating={dot.rating} className={cn(dot.kind === "first" && "motion-safe:animate-pulse")} />
     </span>
   )
@@ -467,10 +467,11 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const expiry = facts?.expiry?.kind === "expires" || facts?.expiry?.kind === "expired" ? facts.expiry : null
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   return (
-    <div data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control}`} className="flex flex-col gap-1">
+    <div data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control}`} className="group/source-heading flex flex-col gap-1">
       <div className="flex items-start gap-x-4 @max-[30rem]/main:grid @max-[30rem]/main:grid-cols-[minmax(0,1fr)_auto] @max-[30rem]/main:gap-y-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 @max-[30rem]/main:contents">
-          <span className="flex min-w-0 max-w-full items-start gap-2 py-1">
+          {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
+          <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2">
             <SourceDot dot={dot} />
             {name}
           </span>
@@ -483,7 +484,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
             </div>
           )}
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 @max-[30rem]/main:col-start-2 @max-[30rem]/main:row-start-1">
+        <span className="flex shrink-0 items-center gap-1.5 @max-[30rem]/main:col-start-2 @max-[30rem]/main:row-start-1 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@max-[30rem]/main:hidden">
           {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} autoOff={autoOff} />}
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
