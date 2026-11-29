@@ -1,3 +1,10 @@
+/* A page's frame: how it reads (`useRead`, `Loaded`, and a read that failed, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross`), its
+ * empty list (`EmptyState`, `NoMatch`), its toolbar and its spacing.
+ *
+ * Slots: a failed read is [mark] [reason] [Retry] where its value would stand; a toolbar is [search] [filters] [end action].
+ * Variant predicate: a failed read's `place`, a page's own row, a table's `row` or a kept `frame`; a read that fails while older
+ * data shows is `stale`, shown over what it dims.
+ * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
 import { useEffect, useId, type ReactNode } from "react"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
 import { CircleXIcon, RotateCcwIcon, XIcon } from "lucide-react"
@@ -13,33 +20,17 @@ import { cn } from "@/lib/utils"
 /** The space between blocks on every page. Rows in a list and a toolbar above its table sit closer. */
 export const BLOCK_GAP = "gap-4 md:gap-6"
 
-/** Save and Discard for a tab's rule, at the end of its filter line, while it differs from what is stored, or a new item's Create
- * and Cancel. Nothing stands beside them: a refused filter says why in its own editor. */
-export function SaveActions({ open, busy, held, canSave, onDiscard, onSave, saveLabel = "Save", discardLabel = "Discard" }: {
-  open: boolean
-  /** Its Save is out: Save spins. */
-  busy: boolean
-  /** A write of what it saves is out, its Save's or another way's: Discard takes no press. */
-  held: boolean
-  canSave: boolean
-  /** Absent while there is nothing to put back. */
-  onDiscard?: () => void
-  onSave: () => void
-  saveLabel?: string
-  discardLabel?: string
-}) {
-  if (!open) return null
-  return (
-    <div role="group" aria-label="Unsaved changes" className="ml-auto flex shrink-0 gap-1.5 whitespace-nowrap">
-      {onDiscard && <Button variant="outline" disabled={held} onClick={onDiscard}>{discardLabel}</Button>}
-      <Button disabled={!canSave} aria-busy={busy || undefined} onClick={onSave}>{busy && <ButtonSpinner />}{saveLabel}</Button>
-    </div>
-  )
-}
+/** A page heading's stack: its row, then what it says under it, as a group's routes or a split route's Used by. Under a finger the
+ * heading's controls reach 8px past their line (`tap`), so what is under it stands that far below. */
+export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2"
+
+/** A toolbar's own fields under a finger: its search and its default-sized selects and buttons stand 36px tall, the field size,
+ * while what they hold and its smaller controls, a filter's chips and icon buttons, keep theirs. Only its direct children grow. */
+export const TOOLBAR_FIELDS = "pointer-coarse:*:data-[slot=input-group]:h-field pointer-coarse:*:data-[slot=select-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=button]:data-[size=default]:h-field"
 
 /** A list page's first row: its filters, exactly as tall as their controls. */
 export function Toolbar({ children }: { children?: ReactNode }) {
-  return <div className="flex min-h-7 min-w-0 flex-wrap items-start gap-2">{children}</div>
+  return <div className={cn("flex min-h-7 min-w-0 flex-wrap items-start gap-2", TOOLBAR_FIELDS)}>{children}</div>
 }
 
 /** What a read that failed says, in the fewest words and the same words for every read: "Timeout" where no answer came, "HTTP 502"
@@ -98,9 +89,6 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
 
 /** The spinner inside a Pending button, whose own name is what a reader hears. */
 export const ButtonSpinner = () => <Spinner role={undefined} aria-label={undefined} aria-hidden />
-
-/** Retry that asks before it acts, so it is never Pending itself. */
-export const RetryButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="outline" className="shrink-0" onClick={onClick}><RotateCcwIcon />Retry</Button>
 
 /** What failed where its place is one fact wide: the muted cross there, a button whose card, opened on a click, is one line, the
  * reason muted, with its fix, `action`, on it. With no fix on the page it is a plain card, opened as any fact's. What names the place, as

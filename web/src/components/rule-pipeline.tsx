@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import type { Blocker } from "react-router"
-import { RotateCcwIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
-import { DiscardDialog } from "@/components/discard-dialog"
+import { TextLink } from "@/components/card"
+import { NoAnswerRetry } from "@/components/commit"
+import { EDITOR_FIELD } from "@/components/discard-dialog"
 import { complete, MOST_RULES, patched, type AddRow, type DraftRule, type Focus, type MovedBy } from "@/components/pipeline-card"
-import { NoAnswer } from "@/components/source-details"
 import { newId } from "@/lib/api"
-import { focusQuietly, scrollBehavior } from "@/lib/focus"
+import { scrollBehavior, usable } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { listsOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, RuleSourceView, ServerExit, View } from "@/lib/schema"
@@ -71,7 +69,7 @@ function usePipelineFocus(container: HTMLElement | null) {
     const gone = last.current
     if (!container || gone === null || gone.isConnected || document.activeElement !== document.body) return
     last.current = null
-    const to = [container.querySelector<HTMLElement>("[data-add-rule]"), ...container.querySelectorAll<HTMLElement>(FIELD)].find(usable)
+    const to = [container.querySelector<HTMLElement>("[data-add-rule]"), ...container.querySelectorAll<HTMLElement>(EDITOR_FIELD)].find(usable)
     to?.focus({ preventScroll: true })
   })
   return (to: Focus) => { focus.current = to }
@@ -203,69 +201,12 @@ export function WriteTrouble({ refusal, unheard, failedWith, rules, view, onRetr
   return (
     <div data-slot="write-trouble" className={cn("flex flex-col gap-1", className)}>
       {refusal !== null && <FieldError>{unloaded.length > 0 ? `${listed(unloaded)} not loaded yet` : splitRouteRefusalWords(refusal)}</FieldError>}
-      {unheard && (
-        <div className="flex items-center gap-2">
-          <NoAnswer status={failedWith} />
-          <Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button>
-        </div>
-      )}
+      {unheard && <NoAnswerRetry status={failedWith} onRetry={onRetry} />}
     </div>
   )
 }
 
-/** "Complete rule N to save", which takes the reader to that rule. */
-export const CompleteRule = ({ at, verb, onPress }: { at: number; verb: string; onPress: () => void }) => (
-  <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={onPress}>
-    Complete rule {at + 1} to {verb}
-  </button>
+/** What the Save bar waits for, "Complete rule N to save", as a link that takes the reader to what is missing. */
+export const CompleteRule = ({ words, onPress }: { words: string; onPress: () => void }) => (
+  <TextLink className="text-warning mr-auto" onClick={onPress}><span className="truncate underline-offset-4 group-hover/link:underline">{words}</span></TextLink>
 )
-
-/** A control of the editor's form a leave called off goes back to: the name's field, a picker, a rule's own button, Add rule. */
-const FIELD = "input, textarea, [role=combobox], [data-part], [data-add-rule]"
-const usable = (el: HTMLElement | null | undefined): el is HTMLElement => el != null && el.isConnected && !el.matches(":disabled, [aria-disabled=true]")
-const firstPicker = () => [...document.querySelectorAll<HTMLElement>("[data-slot=main] [role=combobox]")].find(usable)
-
-/** Once a leave has gone, the page it went to has its heading take the focus that went with the editor, so it never drops to the
- * body. A page that focuses something of its own keeps it. */
-function focusLanding(from: string) {
-  let frames = 120
-  const look = () => {
-    if (--frames < 0) return
-    const at = document.activeElement
-    if (window.location.href === from || at?.closest("[role=alertdialog]")) return void requestAnimationFrame(look)
-    if (at !== null && at !== document.body && at.isConnected) return
-    const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
-    if (heading) focusQuietly(heading)
-  }
-  requestAnimationFrame(look)
-}
-
-/** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; Keep editing closes
- * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds. */
-export function LeaveDialog({ open, name, blocker, back, onDiscard }: { open: boolean; name?: string; blocker: Blocker; back: () => HTMLElement | null; onDiscard: () => void }) {
-  const last = useRef<HTMLElement | null>(null)
-  const leaving = useRef(false)
-  useEffect(() => {
-    const heard = (e: FocusEvent) => {
-      const el = e.target
-      if (el instanceof HTMLElement && el.matches(FIELD) && el.closest("[data-slot=main]") && !el.closest("[role=dialog], [role=alertdialog]")) last.current = el
-    }
-    document.addEventListener("focusin", heard)
-    return () => document.removeEventListener("focusin", heard)
-  }, [])
-  const leave = () => {
-    onDiscard()
-    if (blocker.state !== "blocked") return
-    leaving.current = true
-    focusLanding(window.location.href)
-    blocker.proceed()
-  }
-  const backToEditor = (e: Event) => {
-    if (leaving.current) return void e.preventDefault()
-    const to = [last.current, firstPicker(), back()].find(usable)
-    if (!to) return
-    e.preventDefault()
-    to.focus()
-  }
-  return <DiscardDialog open={open} name={name} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }} onCloseAutoFocus={backToEditor} onDiscard={leave} />
-}

@@ -1,14 +1,24 @@
+/* The inspector beside a page of rule lists or a split route: the pane of the list, the source or the new list it shows.
+ *
+ * Slots: on a narrow page its back bar; the guard bar while a move waits on a draft ([Unsaved changes to …] [DraftActions] [×]);
+ * then the pane, framed in `Section`s, its footer last. `@container/pane` names the pane's own width for what is in it.
+ * Variant predicate: docked beside the page from `@dock` (68rem of the page's content), else pushed over the page while
+ * `?inspect=` names something; the guard bar stands while a draft holds a move.
+ * Worst-case fit: docked, 25rem wide and the screen tall, scrolling inside itself; a long name in the guard bar wraps anywhere, its
+ * buttons going under it. */
 import { createContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link } from "react-router"
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { ChevronLeftIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ListPane, NoAnswerRetry, SourcePane } from "@/components/list-pane"
+import { LinkWords, TextLink } from "@/components/card"
+import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { ListPane, SourcePane } from "@/components/list-pane"
 import { NewListPane } from "@/components/new-list-pane"
 import type { DraftRule } from "@/components/pipeline-card"
-import { Quiet, SaveButton, SlotDot, StillSaving } from "@/components/status"
+import { Quiet, SlotDot } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
 import { docked, HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
-import { focusBack, focusLost, focusQuietly, useKeysBack } from "@/lib/focus"
+import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, shortName, sourceOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, ServerExit, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
@@ -91,10 +101,10 @@ export const stands = (inspect: Inspect, view: View) =>
  * so a split route's draft and its focus survive the push. */
 export function InspectorLayout({ inspecting: pushed, main, inspector }: { inspecting: boolean; main: ReactNode; inspector: ReactNode }) {
   return (
-    <div className="@min-[68rem]/main:grid @min-[68rem]/main:grid-cols-[minmax(0,48rem)_25rem] @min-[68rem]/main:items-start @min-[68rem]/main:gap-4">
-      <div data-slot="inspected" className={cn("min-w-0", pushed && "@max-[68rem]/main:hidden")}>{main}</div>
+    <div className="@dock/main:grid @dock/main:grid-cols-[minmax(0,48rem)_25rem] @dock/main:items-start @dock/main:gap-4">
+      <div data-slot="inspected" className={cn("min-w-0", pushed && "@max-dock/main:hidden")}>{main}</div>
       <aside aria-label="List inspector" data-slot="inspector"
-        className={cn("min-w-0 @min-[68rem]/main:sticky @min-[68rem]/main:top-0 @min-[68rem]/main:max-h-[calc(100svh-6.5rem)] @min-[68rem]/main:overflow-y-auto @min-[68rem]/main:overscroll-contain", !pushed && "@max-[68rem]/main:hidden")}>
+        className={cn("min-w-0 @dock/main:sticky @dock/main:top-0 @dock/main:max-h-[calc(100svh-6.5rem)] @dock/main:overflow-y-auto @dock/main:overscroll-contain", !pushed && "@max-dock/main:hidden")}>
         {inspector}
       </aside>
     </div>
@@ -107,8 +117,6 @@ function GuardBar({ page }: { page: PageBlocker }) {
   const held = page.held.current
   const [saving, setSaving] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
-  const saveButton = useRef<HTMLButtonElement>(null)
-  const pressed = useKeysBack(held?.busy ?? false, saveButton)
   const proceeded = useRef(false)
   const wasBusy = useRef(false)
   useEffect(() => {
@@ -130,13 +138,9 @@ function GuardBar({ page }: { page: PageBlocker }) {
         <span className="flex flex-wrap items-center gap-2">
           <span className="min-w-44 flex-1 [overflow-wrap:anywhere]">Unsaved changes to {held.name}</span>
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <StillSaving slow={held.slow} />
-            <Button size="sm" variant="outline" disabled={held.busy} onClick={() => { if (proceeded.current) return; proceeded.current = true; held.discard(); page.blocker.proceed?.() }}>Discard</Button>
-            {(held.save !== null || held.saving) && (
-              <SaveButton ref={saveButton} size="sm" busy={held.busy} spinning={held.saving} disabled={held.save === null} onClick={() => { pressed(); setSaving(true); held.save?.() }}>
-                {held.word}
-              </SaveButton>
-            )}
+            <DraftActions size="sm" className="gap-1.5" busy={held.busy} spinning={held.saving} slow={held.slow} canSave={held.save !== null} saveLabel={held.word}
+              onDiscard={() => { if (proceeded.current) return; proceeded.current = true; held.discard(); page.blocker.proceed?.() }}
+              onSave={held.save !== null || held.saving ? () => { setSaving(true); held.save?.() } : undefined} />
             <Button size="icon-sm" variant="ghost" aria-label="Keep editing" title="Keep editing" onClick={() => page.blocker.reset?.()}><XIcon /></Button>
           </span>
         </span>
@@ -233,8 +237,8 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
   return (
     <HoldProvider value={page.box}>
       <div ref={box} data-inspect={inspect.kind === "new" ? "new" : inspect.kind === "source" ? `source:${inspect.id}` : inspect.id}
-        className="bg-card text-card-foreground flex min-w-0 flex-col rounded-lg border">
-        <div className="flex items-center border-b px-1 py-1 @min-[68rem]/main:hidden">
+        className="bg-card text-card-foreground @container/pane flex min-w-0 flex-col rounded-lg border">
+        <div className="flex items-center border-b px-1 py-1 @dock/main:hidden">
           <Button data-back variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground min-w-0 font-normal" onClick={onBack}>
             <ChevronLeftIcon aria-hidden /><span className="truncate">{backLabel}</span>
           </Button>
@@ -247,16 +251,6 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
         </GuardShown.Provider>
       </div>
     </HoldProvider>
-  )
-}
-
-/** A link that moves the inspector, never the page: a source's lists, a list's source. */
-export function InspectLink({ to, onSelect, children, className }: { to: Inspect; onSelect: (next: Inspect) => void; children: ReactNode; className?: string }) {
-  return (
-    <button type="button" className={cn("group/link text-foreground inline-flex min-h-6 min-w-0 items-center gap-0.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50", className)} onClick={() => onSelect(to)}>
-      <span className="decoration-foreground/40 group-hover/link:decoration-foreground truncate underline underline-offset-2">{children}</span>
-      <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-    </button>
   )
 }
 
@@ -293,9 +287,9 @@ export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleLi
           <li key={sr.id} data-slot="used-by-route" className="flex min-w-0 flex-col gap-1 text-xs">
             <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
               <span className="inline-flex min-w-0 items-center gap-1.5">
-                <Link to={inspecting(splitRouteAt(sr.id), focus ?? rules[0].rule.list)} state={{ inApp: true }} className={cn(TEXT_LINK, "font-medium")}>
-                  <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{sr.name}</span>
-                </Link>
+                <TextLink asChild className="font-medium">
+                  <Link to={inspecting(splitRouteAt(sr.id), focus ?? rules[0].rule.list)} state={{ inApp: true }}><LinkWords>{sr.name}</LinkWords></Link>
+                </TextLink>
                 <span aria-hidden className="text-muted-foreground">·</span>
               </span>
               {rules.map(({ rule, list, n }, i) => (
@@ -309,11 +303,13 @@ export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleLi
               <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5">
                 {clients.map(({ slot, reverts }, i) => (
                   <span key={slot.id} className="inline-flex items-center gap-1.5">
-                    <Link to="/" state={revealing(slot.id)} className={cn(TEXT_LINK, "gap-1.5")} title={reverts ? `${slot.name} reverts to ${sr.name} after its timed switch` : undefined}>
-                      <SlotDot slot={slot} servers={servers} />
-                      <span className="decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2">{slot.name}</span>
-                      {reverts && <Quiet>(reverts)</Quiet>}
-                    </Link>
+                    <TextLink asChild className="gap-1.5">
+                      <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} reverts to ${sr.name} after its timed switch` : undefined}>
+                        <SlotDot slot={slot} servers={servers} />
+                        <LinkWords>{slot.name}</LinkWords>
+                        {reverts && <Quiet>(reverts)</Quiet>}
+                      </Link>
+                    </TextLink>
                     {i < clients.length - 1 && <span aria-hidden>·</span>}
                   </span>
                 ))}
@@ -325,9 +321,6 @@ export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleLi
     </ul>
   )
 }
-
-/** A link of words alone, as Used by's: 24px tall at least, so a finger or pointer finds it. */
-export const TEXT_LINK = "group/link text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 
 /** Which source a list's link names, or null for a pasted list's and a single URL's, which is its own. */
 export const parentOf = (list: RuleListView, view: View): RuleSourceId | null => {

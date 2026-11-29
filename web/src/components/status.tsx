@@ -1,6 +1,5 @@
-import type { ComponentProps, ReactNode } from "react"
+import type { ReactNode } from "react"
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleIcon, CircleOffIcon, CircleXIcon, ClockIcon, HistoryIcon, type LucideIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
@@ -55,25 +54,6 @@ export const LAST_KNOWN = "Last active server"
 /** A quiet fact: muted text. */
 export function Quiet({ children, className, title, "aria-label": label }: { children: ReactNode; className?: string; title?: string; "aria-label"?: string }) {
   return <span className={cn("text-muted-foreground", className)} title={title} aria-label={label}>{children}</span>
-}
-
-/** Beside a Save whose write has been out a second or more, its retries included: it is still at it, not stuck. */
-export const StillSaving = ({ slow, className }: { slow: boolean; className?: string }) =>
-  slow ? <span role="status" className={cn("text-muted-foreground text-xs", className)}>Still saving…</span> : null
-
-/** A Save, Create or Save list. While its write is `busy` it keeps the keys and takes no press, so the focus never drops to the body
- * as it waits; `spinning`, its spinner stands where its word is, the word kept for its name and its width, so nothing beside it
- * moves. `disabled` is a Save with nothing to send. */
-export function SaveButton({ busy, spinning = busy, disabled = false, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean }) {
-  return (
-    <Button {...props} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={spinning || undefined}
-      className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", className)} onClick={(e) => { if (!busy && !disabled) onClick?.(e) }}>
-      <span className="grid place-items-center">
-        <span className={cn("col-start-1 row-start-1", spinning && "opacity-0")}>{children}</span>
-        {spinning && <Spinner role={undefined} aria-label={undefined} aria-hidden className="col-start-1 row-start-1" />}
-      </span>
-    </Button>
-  )
 }
 
 /** "25 / 35 ms" as a column draws it, with the p95 in `p95ClassName` so a narrow column can hide it. */

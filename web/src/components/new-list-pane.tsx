@@ -6,13 +6,14 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
+import { DraftActions, NoAnswer, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { Section, type RouteContext } from "@/components/inspector"
 import { useRead } from "@/components/page"
 import { everyOf, Limits, NameField, nameInUse } from "@/components/rule-list-form"
 import { fromProfileRoute } from "@/components/rule-pipeline"
-import { NoAnswer, RefreshField, TextMark, type Refresh } from "@/components/source-details"
-import { Quiet, StillSaving, Toned } from "@/components/status"
+import { RefreshField, TextMark, type Refresh } from "@/components/source-details"
+import { Quiet, Toned } from "@/components/status"
 import { bundleOf, existingOf, InspectStatus, profileOf, readOf, TagPicker, useInspection, type InspectTarget, type Inspection } from "@/components/tag-picker"
 import { actions, newId } from "@/lib/api"
 import { counted, DEFAULT_REFRESH } from "@/lib/format"
@@ -33,8 +34,8 @@ import { cn } from "@/lib/utils"
 const IN_USE = "Already in this split route"
 const PLACEHOLDER = "https://…\nexample.com\n1.1.1.1/32"
 const HINT = "Paste an HTTPS URL, or one domain or IPv4 CIDR per line"
-/** Words in the status line: cut to one line on a wide screen, to two on a phone. */
-const CUT = "min-w-0 sm:truncate max-sm:line-clamp-2 max-sm:whitespace-normal"
+/** Words in the status line: cut to one line in a wide pane, to two in a narrow one. */
+const CUT = "min-w-0 @row/pane:truncate @max-row/pane:line-clamp-2 @max-row/pane:whitespace-normal"
 const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
 
 /** A new list's draft. A name that is null follows what the page suggests of the text, and a bundle list's name what its tags do. */
@@ -71,7 +72,7 @@ function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUs
   retrying: string | null
   onRetry: () => void
 }) {
-  const line = "flex h-5 min-w-0 items-center gap-2 text-xs max-sm:h-8 max-sm:leading-4"
+  const line = "flex h-5 min-w-0 items-center gap-2 text-xs @max-row/pane:h-8 @max-row/pane:leading-4"
   if (error !== null) return <FieldError id={`${id}-error`} className={line}><span title={error} className={CUT}>{error}</span></FieldError>
   if (unanswered) return <div className={line}><NoAnswer id={`${id}-no-answer`} status={failedWith} /></div>
   const failed = typed.kind === "url" ? (inspection.kind === "failed" ? inspection.words : inspection.kind === "running" ? retrying : null) : null
@@ -79,7 +80,7 @@ function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUs
     const words = `Couldn't read the URL: ${failed}`
     const busy = inspection.kind === "running"
     return (
-      <span role="alert" className={cn(line, "h-auto min-h-5 max-sm:h-auto max-sm:min-h-8")}>
+      <span role="alert" className={cn(line, "h-auto min-h-5 @max-row/pane:h-auto @max-row/pane:min-h-8")}>
         {/* Why a URL couldn't be read is the reader's to fix, so it wraps to a second line rather than being cut. */}
         <Toned tone="bad" className="min-w-0 whitespace-normal"><span title={words} className="line-clamp-2 [overflow-wrap:anywhere]">{words}</span></Toned>
         <Button size="xs" variant="outline" className="shrink-0" aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => { if (!busy) onRetry() }}>
@@ -294,7 +295,6 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
     else form.press()
   }
   const busy = out
-  const spinner = <Spinner role={undefined} aria-label={undefined} aria-hidden />
 
   return (
     <div data-slot="new-list-pane" className="flex min-w-0 flex-col" data-control={actions.addRuleList(opening).control}>
@@ -347,15 +347,12 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
         <ProfileMapping profile={profile} route={route} view={view} servers={servers} serverList={serverList} busy={busy} can={can} proxy={proxy} everythingElse={everythingElse}
           then={pressed} slow={form.slow} onProxy={setProxy} onEverythingElse={setEverythingElse} onPress={press} />
       )}
-      {form.unheard && <div className="flex items-center gap-2 px-3 pb-3"><NoAnswer status={form.failedWith} /><Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button></div>}
+      {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} className="px-3 pb-3" />}
       {plan.kind !== "profile" && (
         <div data-slot="inspector-footer" className="flex flex-wrap items-center gap-2 border-t px-3 py-3">
           <span className="mr-auto flex min-w-0 items-center"><Limits /></span>
-          <StillSaving slow={form.slow} />
-          {form.dirty && <Button size="sm" variant="outline" disabled={out} onClick={form.discard}>Clear</Button>}
-          <Button size="sm" disabled={!can} aria-busy={busy || undefined} onClick={() => press()}>{busy && spinner}
-            {plan.kind === "another" ? `Add a list to ${plan.name}` : plan.kind === "use" ? `Use ${plan.list.name}` : tagsOnly ? "Add list" : "Add"}
-          </Button>
+          <DraftActions size="sm" busy={busy} slow={form.slow} canSave={can} discardLabel="Clear" onDiscard={form.dirty ? form.discard : undefined} onSave={() => press()}
+            saveLabel={plan.kind === "another" ? `Add a list to ${plan.name}` : plan.kind === "use" ? `Use ${plan.list.name}` : tagsOnly ? "Add list" : "Add"} />
         </div>
       )}
     </div>

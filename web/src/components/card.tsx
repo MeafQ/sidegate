@@ -1,3 +1,12 @@
+/* Facts and their cards: what a word, a mark or a control says past itself, and the words that move the page.
+ *
+ * Slots: `Fact` [words | mark | box] opening a card of lines; `Tip` a card on a control with its own action; `OptionFact` a fact in
+ * a list's option; `ActionCard` a trigger whose card holds one fix; `Rows` a card's named lines outside a card; `TextLink` words
+ * that move the page, their underline `LinkWords`.
+ * Variant predicate: how a card opens (`Opens`: fact, button, hover, option); `cue`, how a fact is drawn at rest; `level`, a card
+ * beside its trigger on a phone too. On a phone every other card opens under its trigger, 16px in from the screen's edge.
+ * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
+ * action card's hit area is 44px tall under a finger (`tap`). */
 import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { Popover as P, Slot } from "radix-ui"
 import { focusCameBack } from "@/lib/focus"
@@ -264,7 +273,7 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
   return (
     <>
       {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
-        <button type="button" {...own} className={cn("focus-visible:ring-ring flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2 pointer-coarse:not-[.absolute,.fixed]:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2", FACT_CUE[cue], className)}>
+        <button type="button" {...own} className={cn("focus-visible:ring-ring flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2 tap", FACT_CUE[cue], className)}>
           {children}
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
@@ -327,7 +336,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
   return (
     <>
       <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
-        className={cn("focus-visible:ring-ring flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
+        className={cn("focus-visible:ring-ring tap flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
@@ -348,3 +357,15 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
     </>
   )
 }
+
+/** A link of words alone: in ink, 24px tall at least and 44px under a finger, its focus ring its own. A button that moves something
+ * on the page, as a list's source moves the inspector; with `asChild` the router's `Link` it holds. Its words underline in
+ * `LinkWords`, so a mark or a muted word beside them in it stays plain. */
+export function TextLink({ asChild = false, className, ...props }: ComponentProps<"button"> & { asChild?: boolean }) {
+  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50", className), ...props }
+  return asChild ? <Slot.Root {...own} /> : <button type="button" {...own} />
+}
+
+/** A text link's words, underlined faintly at rest and in ink under the pointer. */
+export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
+  <span className={cn("decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2", className)}>{children}</span>

@@ -11,8 +11,8 @@ import { serversRead, switchesRead, useReplaced, useServerIndex, useSwitches, us
 import type { SwitchReason } from "@/lib/schema"
 
 const ALL = "all"
-/** A filter's select: 36px tall under a finger, as a search field is. */
-const FILTER = "min-w-28 pointer-coarse:data-[size=default]:h-9"
+/** A filter's select, 36px tall under a finger as the toolbar's fields are. */
+const FILTER = "min-w-28"
 /** The search params the filters are kept in. */
 const CLIENT = "client"
 const REASON = "reason"

@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
-import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { DiscardDialog } from "@/components/discard-dialog"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
@@ -12,10 +10,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
+import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { FormDialog } from "@/components/form-dialog"
 import { NameEdit } from "@/components/name-edit"
 import { failedWords } from "@/components/page"
 import { NumberChoices } from "@/components/pickers"
-import { MarkIcon, Quiet } from "@/components/status"
+import { Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
 import { useSourceUrl, useView } from "@/lib/queries"
@@ -23,7 +23,6 @@ import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
 import { NAME_IN_USE, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
-import { focusBack, openerOf } from "@/lib/focus"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -120,59 +119,6 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
     </Field>
   )
 }
-
-const FIELDS = "input:not([type=hidden]), textarea, select, [role=combobox]"
-
-/** The dialog a source's or a rule list's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
- * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. While `dirty`, each of them asks
- * before the draft goes, and Discard closes. A Cancel inside that is a `DialogClose` asks the same. Keep editing goes back to the
- * field last in focus, or the first, and the dialog's close to what it opened from, while that is still on the page, unless
- * `givesBack` is off, as for a close onto another page, whose heading takes them. Its description is for a screen reader. */
-export function SettingsDialog({ title, description, described = false, held, dirty = false, givesBack = true, onClose, className, children }: {
-  title: string; description: string; held: boolean; dirty?: boolean; givesBack?: boolean; onClose: () => void; className?: string; children: ReactNode
-  /** The description stands under the title, as a stored source's name does under Settings, rather than for a screen reader alone. */
-  described?: boolean
-}) {
-  const [asking, setAsking] = useState(false)
-  const [opener] = useState(openerOf)
-  const content = useRef<HTMLDivElement>(null)
-  const lastField = useRef<HTMLElement | null>(null)
-  const stay = (e: Event) => { if (held) e.preventDefault() }
-  const leave = () => { if (dirty) setAsking(true); else onClose() }
-  const backToOpener = (e: Event) => {
-    if (!givesBack) return e.preventDefault()
-    if (!opener?.isConnected) return
-    e.preventDefault()
-    focusBack(opener)
-  }
-  const backToField = (e: Event) => {
-    const field = lastField.current?.isConnected ? lastField.current : content.current?.querySelector<HTMLElement>(FIELDS)
-    if (!field) return
-    e.preventDefault()
-    field.focus()
-  }
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o && !held) leave() }}>
-      <DialogContent ref={content} showCloseButton={!held} onEscapeKeyDown={stay} onInteractOutside={stay} onCloseAutoFocus={backToOpener}
-        onFocus={(e) => { if (e.target instanceof HTMLElement && e.target.matches(FIELDS)) lastField.current = e.target }}
-        className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl", className)}>
-        {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">Close</span></Button>}
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className={cn(!described && "sr-only")}>{description}</DialogDescription>
-        </DialogHeader>
-        {children}
-        <DiscardDialog open={asking} onOpenChange={setAsking} onCloseAutoFocus={backToField} onDiscard={() => { setAsking(false); onClose() }} />
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-/** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words, which name the
- * server error its attempts last came back with, `status`, where one did. */
-export const NoAnswer = ({ id, status = null }: { id?: string; status?: number | null }) => (
-  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />{status === null ? "Request timed out" : `Server error (HTTP ${status})`}</p>
-)
 
 // ───── a stored source ─────
 
@@ -314,7 +260,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
   }
   const f = `source-${source.id}`
   return (
-    <SettingsDialog title="Settings" description={source.name} described held={state === "sending"} dirty={form.dirty} onClose={close}>
+    <FormDialog title="Settings" description={source.name} described held={state === "sending"} dirty={form.dirty} onClose={close}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           {remote && (
@@ -353,18 +299,10 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
             </Field>
           )}
         </FieldGroup>
-        {state === "unheard" && (
-          <div className="flex items-center gap-2">
-            <NoAnswer id={`${f}-no-answer`} status={form.failedWith} />
-            <Button size="sm" variant="outline" onClick={form.retry}><RotateCcwIcon />Retry</Button>
-          </div>
-        )}
-        <div className="flex items-center justify-end gap-2">
-          <DialogClose asChild><Button variant="outline" disabled={state === "sending"}>Cancel</Button></DialogClose>
-          <Button disabled={!canSave} aria-busy={form.way === "save" || undefined} onClick={save}>{form.way === "save" && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Save</Button>
-        </div>
+        {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
+        <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" onSave={save} className="justify-end" />
       </div>
-    </SettingsDialog>
+    </FormDialog>
   )
 }
 
@@ -464,7 +402,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
   const f = `add-${opening}`
   return (
-    <SettingsDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} dirty={form.dirty} givesBack={added === undefined} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} dirty={form.dirty} givesBack={added === undefined} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           <Field>
@@ -477,13 +415,8 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
                 : typed.kind === "pasted" ? <TextMark kind="pasted" label={typed.links === null ? "Pasted text" : counted(typed.links, "link")} count={typed.links} /> : null}
             </InputGroup>
             {problem !== null && <FieldError id={`${f}-source-error`}>{problem}</FieldError>}
-            {problem === null && unanswered && (
-              <div className="flex items-center gap-2">
-                <NoAnswer id={`${f}-no-answer`} status={form.failedWith} />
-                {/* The field keeps the keys while the add is out again, as it does while it waits. */}
-                <Button size="sm" variant="outline" onClick={() => { field.current?.focus(); form.retry() }}><RotateCcwIcon />Retry</Button>
-              </div>
-            )}
+            {/* The field keeps the keys while the add is out again, as it does while it waits. */}
+            {problem === null && unanswered && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={() => { field.current?.focus(); form.retry() }} />}
           </Field>
           {pasted && (
             <Field className="max-w-60">
@@ -504,12 +437,9 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
             </Fold>
           )}
         </FieldGroup>
-        <div className="flex items-center justify-end gap-2">
-          <DialogClose asChild><Button variant="outline" disabled={out}>Cancel</Button></DialogClose>
-          <Button disabled={!canAdd} aria-busy={out || undefined} onClick={add}>{out && <Spinner role={undefined} aria-label={undefined} aria-hidden />}Add</Button>
-        </div>
+        <DraftActions closes busy={out} canSave={canAdd} discardLabel="Cancel" saveLabel="Add" onSave={add} className="justify-end" />
       </div>
-    </SettingsDialog>
+    </FormDialog>
   )
 }
 

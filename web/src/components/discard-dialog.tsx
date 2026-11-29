@@ -1,5 +1,15 @@
+/* The asks before an edit is lost: `DiscardDialog`, the one ask wherever a draft can go, and `LeaveDialog`, that ask for a leave
+ * of the page a router blocked.
+ *
+ * Slots: the title naming what is lost, one line of what it costs, then Keep editing and Discard.
+ * Variant predicate: none of its own; `name` names the draft when the caller knows it, and where the focus goes on close is the
+ * caller's (`onCloseAutoFocus`, `back`).
+ * Worst-case fit: a long name wraps anywhere in the title; on a phone the buttons stack, Keep editing first. */
+import { useEffect, useRef } from "react"
+import type { Blocker } from "react-router"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { focusQuietly, usable } from "@/lib/focus"
 
 /** The one ask before unsaved changes go, naming what they are to where the caller knows it, in the same words wherever they are: Keep editing, the safe way, first on a phone as on a
  * wide screen, then Discard. Where the focus goes as it closes is the caller's. */
@@ -20,4 +30,53 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
       </AlertDialogContent>
     </AlertDialog>
   )
+}
+
+/** A control of the editor's form a leave called off goes back to: the name's field, a picker, a rule's own button, Add rule. */
+export const EDITOR_FIELD = "input, textarea, [role=combobox], [data-part], [data-add-rule]"
+const firstPicker = () => [...document.querySelectorAll<HTMLElement>("[data-slot=main] [role=combobox]")].find(usable)
+
+/** Once a leave has gone, the page it went to has its heading take the focus that went with the editor, so it never drops to the
+ * body. A page that focuses something of its own keeps it. */
+function focusLanding(from: string) {
+  let frames = 120
+  const look = () => {
+    if (--frames < 0) return
+    const at = document.activeElement
+    if (window.location.href === from || at?.closest("[role=alertdialog]")) return void requestAnimationFrame(look)
+    if (at !== null && at !== document.body && at.isConnected) return
+    const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+    if (heading) focusQuietly(heading)
+  }
+  requestAnimationFrame(look)
+}
+
+/** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; Keep editing closes
+ * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds. */
+export function LeaveDialog({ open, name, blocker, back, onDiscard }: { open: boolean; name?: string; blocker: Blocker; back: () => HTMLElement | null; onDiscard: () => void }) {
+  const last = useRef<HTMLElement | null>(null)
+  const leaving = useRef(false)
+  useEffect(() => {
+    const heard = (e: FocusEvent) => {
+      const el = e.target
+      if (el instanceof HTMLElement && el.matches(EDITOR_FIELD) && el.closest("[data-slot=main]") && !el.closest("[role=dialog], [role=alertdialog]")) last.current = el
+    }
+    document.addEventListener("focusin", heard)
+    return () => document.removeEventListener("focusin", heard)
+  }, [])
+  const leave = () => {
+    onDiscard()
+    if (blocker.state !== "blocked") return
+    leaving.current = true
+    focusLanding(window.location.href)
+    blocker.proceed()
+  }
+  const backToEditor = (e: Event) => {
+    if (leaving.current) return void e.preventDefault()
+    const to = [last.current, firstPicker(), back()].find(usable)
+    if (!to) return
+    e.preventDefault()
+    to.focus()
+  }
+  return <DiscardDialog open={open} name={name} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }} onCloseAutoFocus={backToEditor} onDiscard={leave} />
 }

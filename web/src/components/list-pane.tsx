@@ -1,4 +1,4 @@
-import { useContext, useId, useRef, useState, type ReactNode } from "react"
+import { useContext, useId, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { AlertTriangleIcon, ChevronRightIcon, ListPlusIcon, RefreshCwIcon, RotateCcwIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,20 +8,20 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { DeleteDialog } from "@/components/delete-dialog"
-import { Fact } from "@/components/card"
-import { GuardShown, InspectLink, presentClients, Section, UsedBy, type RouteContext } from "@/components/inspector"
+import { Fact, LinkWords, TextLink } from "@/components/card"
+import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { GuardShown, presentClients, Section, UsedBy, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
 import { ReadFailed, useRead, type FailedRead } from "@/components/page"
 import { everyOf, nameInUse } from "@/components/rule-list-form"
 import { Address, useSourceRefresh, whyFailed, type SourceRefresh } from "@/components/rule-list"
 import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
-import { checkUrl, NoAnswer, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
-import { Quiet, SaveButton, StillSaving, Toned } from "@/components/status"
+import { checkUrl, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
+import { Quiet, Toned } from "@/components/status"
 import { bundleOf, InspectStatus, TagPicker, useInspection } from "@/components/tag-picker"
 import { actions, type ItemWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, counted, day, refreshWords } from "@/lib/format"
-import { useKeysBack } from "@/lib/focus"
 import { useHold, type Inspect } from "@/lib/inspect"
 import { serversRead, useRuleListText, useRuleSourceUrl } from "@/lib/queries"
 import { bucketLabel } from "@/lib/rule-profile"
@@ -116,21 +116,13 @@ function Footer({ clients, interrupting, dirty, out, can, saving, slow, word, on
 }) {
   const guarded = useContext(GuardShown)
   const open = (dirty || saving) && !guarded
-  const saveButton = useRef<HTMLButtonElement>(null)
-  const pressed = useKeysBack(out, saveButton)
   if (!open && !onDelete) return null
   return (
     <div data-slot="inspector-footer" className="flex flex-col gap-2 border-t px-3 py-3">
       {open && <FooterNotice clients={clients} interrupting={interrupting} />}
       <div className="flex items-center gap-2">
         {onDelete && <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive -ml-2" disabled={out} onClick={onDelete}><Trash2Icon />Delete</Button>}
-        {open && (
-          <span role="group" aria-label="Unsaved changes to the list" className="ml-auto flex items-center gap-2">
-            <StillSaving slow={slow} />
-            <Button variant="outline" size="sm" disabled={out} onClick={onDiscard}>Discard</Button>
-            <SaveButton ref={saveButton} size="sm" busy={out} spinning={saving} disabled={!can} onClick={() => { pressed(); onSave() }}>{word}</SaveButton>
-          </span>
-        )}
+        {open && <DraftActions label="Unsaved changes to the list" size="sm" className="ml-auto" busy={out} spinning={saving} slow={slow} canSave={can} saveLabel={word} onDiscard={onDiscard} onSave={onSave} />}
       </div>
     </div>
   )
@@ -144,7 +136,7 @@ function FooterNotice({ clients, interrupting }: { clients: readonly { name: str
   if (!interrupting || clients.length < 2) return <Quiet className="text-right text-[11px] leading-snug">{notice}</Quiet>
   return (
     <span className="flex justify-end text-[11px] leading-snug">
-      <Fact lines={clients.map((c) => ({ words: c.name }))} label={notice} side="top" align="end" level className="text-muted-foreground pointer-coarse:after:-inset-y-2 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:relative justify-center">
+      <Fact lines={clients.map((c) => ({ words: c.name }))} label={notice} side="top" align="end" level className="text-muted-foreground justify-center">
         Saving interrupts {clients.length} clients
       </Fact>
     </span>
@@ -161,11 +153,7 @@ function noticeOf(clients: readonly { name: string }[], interrupting: boolean): 
 const SAVE_LIST = "Save list"
 const SAVE = "Save"
 
-/** A Save's no answer and its Retry. In the guard bar while it stands, where that Save was pressed; else at the pane's foot. */
-export const NoAnswerRetry = ({ status, onRetry, className }: { status: number | null; onRetry: () => void; className?: string }) => (
-  <div className={cn("flex items-center gap-2", className)}><NoAnswer status={status} /><Button size="sm" variant="outline" onClick={onRetry}><RotateCcwIcon />Retry</Button></div>
-)
-/** The pane's foot's no answer, left to the guard bar while it stands. */
+/** The pane's foot's no answer and its Retry, left to the guard bar while it stands, since that Save was pressed there. */
 function FootNoAnswer({ unheard, status, onRetry }: { unheard: boolean; status: number | null; onRetry: () => void }) {
   const guarded = useContext(GuardShown)
   return unheard && !guarded ? <NoAnswerRetry status={status} onRetry={onRetry} className="px-3 pb-3" /> : null
@@ -437,7 +425,9 @@ function PickedListPane({ list, source, view, route, servers, onSelect }: { list
       )}
       {source !== null && (
         <Section title={source.holds.kind === "bundle" ? "Bundle" : "Profile"}>
-          <InspectLink to={{ kind: "source", id: source.id }} onSelect={onSelect} className="text-xs">{source.name}</InspectLink>
+          <TextLink className="gap-0.5 text-xs" onClick={() => onSelect({ kind: "source", id: source.id })}>
+            <LinkWords className="truncate">{source.name}</LinkWords><ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+          </TextLink>
         </Section>
       )}
       <Section title="Used by"><UsedBy lists={[list]} view={view} servers={servers} focus={list.id} /></Section>

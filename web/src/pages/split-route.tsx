@@ -1,21 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { SplitIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { LinkWords, TextLink } from "@/components/card"
+import { DraftActions } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
+import { LeaveDialog } from "@/components/discard-dialog"
 import { clientsOn, InspectorLayout, ListInspector, routeDefault, stands, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
-import { Loaded, useRead, type Read } from "@/components/page"
+import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { complete, MOST_RULES, PipelineCard, type Chosen, type DraftRule, type Servers } from "@/components/pipeline-card"
-import { anyLists, CompleteRule, FROM_PROFILE, LeaveDialog, profileLists, useRulePipeline, WriteTrouble } from "@/components/rule-pipeline"
+import { anyLists, CompleteRule, FROM_PROFILE, profileLists, useRulePipeline, WriteTrouble } from "@/components/rule-pipeline"
 import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
 import { useSplitRouteWrite, type RenameFrom } from "@/components/split-route-write"
-import { Quiet, SaveButton, SlotDot, StillSaving } from "@/components/status"
+import { Quiet, SlotDot } from "@/components/status"
 import { say } from "@/components/toast"
 import { actions, newId, type ItemWay } from "@/lib/api"
-import { scrollBehavior, useKeysBack } from "@/lib/focus"
+import { scrollBehavior } from "@/lib/focus"
 import { counted } from "@/lib/format"
 import { docked, NEW_LIST, sameInspect, useInspect, usePageBlocker, type Inspect, type PageBlocker } from "@/lib/inspect"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
@@ -170,7 +172,6 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const [deleting, setDeleting] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
-  const savePressed = useKeysBack(out, saveButton)
 
   /* Only a move off the page leaves the draft: the inspector's moves are the address's search alone. */
   const page = usePageBlocker({ leaves: (current, next) => (form.dirty || saving) && current.pathname !== next.pathname })
@@ -186,7 +187,6 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const canSave = form.dirty && !out && pipeline.incompleteAt === -1
   const save = () => {
     if (!canSave) return
-    savePressed()
     if (form.retries) form.retry()
     else form.press()
   }
@@ -198,8 +198,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
 
   const main = (
     <div ref={(el) => { box.current = el; pipeline.container(el) }} className="flex flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
-      {/* On touch the heading's icon buttons reach 8px under their line, so Used by stands that far below it. */}
-      <div className="flex flex-col gap-1 pointer-coarse:gap-2">
+      <div className={HEADING_STACK}>
         <div data-slot="split-route-heading" className={HEADING}>
           <div className={TITLE}>
             <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />
@@ -224,10 +223,12 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
             <span>Used by</span>
             {usedBy.map(({ slot, reverts }, i) => (
               <span key={slot.id} className="inline-flex items-center gap-1.5">
-                <Link to="/" state={revealing(slot.id)} className="group/link text-foreground inline-flex min-h-6 items-center gap-1.5" title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
-                  <SlotDot slot={slot} servers={servers} />
-                  <span className="decoration-foreground/50 group-hover/link:decoration-foreground pb-0.5 underline underline-offset-2">{slot.name}</span>
-                </Link>
+                <TextLink asChild className="gap-1.5">
+                  <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
+                    <SlotDot slot={slot} servers={servers} />
+                    <LinkWords>{slot.name}</LinkWords>
+                  </Link>
+                </TextLink>
                 {reverts && <span>(reverts)</span>}
                 {/* Each name but the last ends in its dot, so a line that wraps never starts with one. */}
                 {i < usedBy.length - 1 && <span aria-hidden>·</span>}
@@ -244,11 +245,9 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
       {(form.dirty || saving) ? (
         <div className={SAVE_BAR}>
           <WriteTrouble refusal={form.refusal} unheard={form.unheard} failedWith={form.failedWith} rules={rules} view={view} onRetry={form.retry} className={BAR_TROUBLE} />
-          {pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="save" onPress={pipeline.toIncomplete} />
+          {pipeline.incompleteAt >= 0 ? <CompleteRule words={`Complete rule ${pipeline.incompleteAt + 1} to save`} onPress={pipeline.toIncomplete} />
             : present.length > 0 ? <Quiet className="mr-auto text-xs">Saving interrupts {listed(present.map((s) => s.name))}</Quiet> : null}
-          <StillSaving slow={form.slow} />
-          <Button variant="outline" disabled={out} onClick={discard}>Discard</Button>
-          <SaveButton ref={saveButton} busy={out} spinning={saving} disabled={!canSave} onClick={save}>Save</SaveButton>
+          <DraftActions saveRef={saveButton} busy={out} spinning={saving} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save} />
         </div>
       ) : <WriteTrouble refusal={form.refusal} unheard={form.unheard} failedWith={form.failedWith} rules={rules} view={view} onRetry={form.retry} />}
 
@@ -317,7 +316,6 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   const cardBox = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const createButton = useRef<HTMLButtonElement>(null)
-  const createPressed = useKeysBack(out, createButton)
 
   const made = !out && form.made !== null && view.splitRoutes.some((s) => s.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) navigate(splitRouteAt(made), { replace: true }) }, [made, navigate])
@@ -341,7 +339,6 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   const canCreate = !out && typed.trim() !== "" && !isSplitNameTaken(typed, view.splitRoutes) && rules.length > 0 && pipeline.incompleteAt === -1 && defaultExit !== null
   const create = () => {
     if (!canCreate) return
-    createPressed()
     if (typed.trim() !== name) {
       form.edit({ name: typed.trim() })
       setWhat(typed.trim())
@@ -380,14 +377,12 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
 
       <div className={SAVE_BAR}>
         <WriteTrouble refusal={form.refusal} unheard={form.unheard} failedWith={form.failedWith} rules={rules} view={view} onRetry={form.retry} className={BAR_TROUBLE} />
-        {!prompts ? null : pipeline.incompleteAt >= 0 ? <CompleteRule at={pipeline.incompleteAt} verb="create" onPress={pipeline.toIncomplete} />
-          : defaultExit === null ? <button type="button" className="text-warning mr-auto truncate text-left underline-offset-4 hover:underline" onClick={toDefault}>Pick Everything else&apos;s exit to create</button>
+        {!prompts ? null : pipeline.incompleteAt >= 0 ? <CompleteRule words={`Complete rule ${pipeline.incompleteAt + 1} to create`} onPress={pipeline.toIncomplete} />
+          : defaultExit === null ? <CompleteRule words="Pick Everything else's exit to create" onPress={toDefault} />
           : rules.length === 0 && view.ruleLists.length > 0 ? <Quiet className="text-warning mr-auto text-xs">Add at least one rule to create</Quiet> : null}
         {/* With no rule list yet, nothing can be picked: why Create waits, from the start. */}
         {view.ruleLists.length === 0 && (!prompts || rules.length === 0) && <Quiet className={prompts ? "text-warning mr-auto text-xs" : "mr-auto text-xs"}>Add a rule list first</Quiet>}
-        <StillSaving slow={form.slow} />
-        <Button variant="outline" disabled={out} onClick={cancel}>Cancel</Button>
-        <SaveButton ref={createButton} busy={out} disabled={!canCreate} onClick={create}>Create</SaveButton>
+        <DraftActions saveRef={createButton} busy={out} slow={form.slow} canSave={canCreate} discardLabel="Cancel" onDiscard={cancel} saveLabel="Create" onSave={create} />
       </div>
 
       <LeaveDialog open={page.kind === "leave"} name={typed.trim() || "New split route"} blocker={page.blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))}

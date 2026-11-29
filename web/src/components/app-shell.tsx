@@ -1,3 +1,10 @@
+/* The shell around every page: the sidebar's Nav, the top bar's marks and actions, and the content area pages lay out in.
+ *
+ * Slots: [sidebar | Menu sheet] [top bar: Menu, page title, WAN and UniFi marks, Add, theme] [content: `@container/main`].
+ * Variant predicate: the viewport alone, the shell's own breakpoints: from `md:` the sidebar stands and the content is a rounded
+ * card; narrower the Menu opens Nav in a sheet; from `sm:` the top bar's marks say their words beside them. Pages inside size
+ * themselves on `@container/main`, never on the viewport.
+ * Worst-case fit: the content is 7xl wide at most and scrolls on its own; at 360px the top bar keeps its marks to icons. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"

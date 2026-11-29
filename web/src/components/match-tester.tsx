@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { TOOLBAR_FIELDS } from "@/components/page"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
 import { focusLost } from "@/lib/focus"
@@ -92,8 +93,8 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
   }, [test.kind])
   return (
     <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
-      <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
-        <InputGroup className="h-8 min-w-0 flex-1 basis-48 max-sm:basis-full pointer-coarse:h-9">
+      <form role="search" aria-label="Test a destination" className={cn("flex flex-wrap items-center gap-2", TOOLBAR_FIELDS)} onSubmit={(e) => { e.preventDefault(); if (test.kind !== "running") run() }}>
+        <InputGroup className="h-8 min-w-0 flex-1 basis-48 @max-row/main:basis-full">
           <InputGroupAddon><SearchIcon /></InputGroupAddon>
           <InputGroupInput ref={field} aria-label="Test a domain or IPv4" placeholder="Domain or IPv4…" value={query} autoComplete="off" spellCheck={false} inputMode="url"
             onChange={(e) => setQuery(e.target.value)} />

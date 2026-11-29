@@ -10,7 +10,7 @@ import { DeleteDialog } from "@/components/delete-dialog"
 import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
-import { EmptyState, Loaded, Toolbar, type Read } from "@/components/page"
+import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/components/page"
 import { GroupDot } from "@/components/server"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
@@ -33,9 +33,8 @@ import { groupState, isExpired } from "@/lib/troubles"
 function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
   const state = groupState(group, servers)
   const exit = { kind: "group", group: group.id } as const
-  /* On touch the heading's icon buttons reach 8px under their line, so what takes the group stands that far below it. */
   return (
-    <div className="flex min-w-0 flex-col gap-1 pointer-coarse:gap-2">
+    <div className={HEADING_STACK}>
       <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-center gap-x-2">
         <GroupDot state={state} said={state.troubles.map((t) => t.words)} card />
         {name}
@@ -151,7 +150,7 @@ function ServersWaiting({ tab }: { tab: Tab }) {
     <>
       <Toolbar>
         {filtered ? <Button variant="outline" size="icon" aria-label="Search" aria-disabled tabIndex={-1}><SearchIcon /></Button> : (
-          <InputGroup className="w-56 max-sm:w-32 pointer-coarse:h-9" data-disabled>
+          <InputGroup className="w-56 max-sm:w-32" data-disabled>
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput placeholder="Search" aria-label="Search servers" disabled />
           </InputGroup>

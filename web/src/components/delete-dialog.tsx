@@ -1,3 +1,10 @@
+/* The one Delete ask for a source, a group, a split route, a rule list or a bundle or profile, with what it takes: every slot and
+ * split route that names it, each repointed inline before the delete can go.
+ *
+ * Slots: title naming what goes, then a row per blocker (its name, its Exit menu, the line saying where its traffic goes), then
+ * Cancel or Close and Delete.
+ * Variant predicate: blockers left decide Delete's state; once a row's fix saved, Cancel reads Close; a write out holds the dialog.
+ * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"

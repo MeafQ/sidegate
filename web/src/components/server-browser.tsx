@@ -239,7 +239,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     <>
       <Toolbar>
         {compactSearch && !searching && search === "" ? <Button ref={(el) => { searchControl.current = el }} variant="outline" size="icon" aria-label="Search" title="Search" onClick={() => setSearching(true)}><SearchIcon /></Button> : (
-          <InputGroup className={cn(compactSearch ? "w-40" : "w-56", "max-sm:w-32 pointer-coarse:h-9")}>
+          <InputGroup className={cn(compactSearch ? "w-40" : "w-56", "max-sm:w-32")}>
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput ref={(el) => { searchControl.current = el }} placeholder="Search" aria-label="Search servers" autoFocus={compactSearch && searching} value={search} onChange={(e) => setSearch(e.target.value)} onBlur={() => setSearching(false)}
               onKeyDown={(e) => { if (e.key === "Escape" && compactSearch) { setSearch(""); e.currentTarget.blur() } }} />

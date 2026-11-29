@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { useBlocker, useLocation, useNavigate } from "react-router"
-import { SaveActions } from "@/components/page"
+import { DraftActions } from "@/components/commit"
+import { LeaveDialog } from "@/components/discard-dialog"
 import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NameEdit } from "@/components/name-edit"
-import { LeaveDialog } from "@/components/rule-pipeline"
 import { Quiet } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
 import { useGroupPreview, useSettled } from "@/lib/queries"
@@ -147,7 +147,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
       {below({
         dimmed: (id) => !isIn(id), isTicked, busy, tick, placed, control: (id) => actions.tick(group.id, id).control,
         fields: ruleFields(draft, set, refused),
-        end: <RuleEnd open={otherEdits} busy={form.way === "save"} held={out} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
+        end: <RuleEnd open={otherEdits} busy={out} spinning={form.way === "save"} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
       })}
       <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={saveButton} onDiscard={form.discard} />
     </div>
@@ -183,14 +183,13 @@ const heldCount = (servers: ServerView[], isIn: (id: ServerView["id"]) => boolea
 /** What ends a rule's chip line: how many servers the rule holds, which a refused pattern leaves out, and before it, while there is
  * something to save, Discard while there is something to put back, and Save, or a new group's Cancel and Create, after what Create
  * waits for while it can't act (`waiting`). The count alone stays on the line. */
-function RuleEnd({ count, waiting = null, ...buttons }: ComponentProps<typeof SaveActions> & { count: number | null; waiting?: string | null }) {
-  const { open } = buttons
+function RuleEnd({ open, count, waiting = null, ...buttons }: ComponentProps<typeof DraftActions> & { open: boolean; count: number | null; waiting?: string | null }) {
   if (!open && count === null) return null
   return (
-    <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", open && "max-sm:basis-full")}>
-      {/* A phone's line has no room for it beside the buttons, and the rows under the finger mustn't move as it goes. */}
-      {waiting !== null && <Quiet className="min-w-0 max-sm:hidden">{waiting}</Quiet>}
-      <SaveActions {...buttons} />
+    <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", open && "@max-row/main:basis-full")}>
+      {/* A narrow line has no room for it beside the buttons, and the rows under the finger mustn't move as it goes. */}
+      {waiting !== null && <Quiet className="min-w-0 @max-row/main:hidden">{waiting}</Quiet>}
+      {open && <DraftActions label="Unsaved changes" className="ml-auto gap-1.5" {...buttons} />}
       {count !== null && <Quiet className="ml-auto shrink-0 tabular-nums">{count} in group</Quiet>}
     </div>
   )
@@ -303,7 +302,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
         dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
         control: () => actions.createGroup(opening).control,
         fields: ruleFields(draft, edit, refused, out),
-        end: <RuleEnd open busy={out} held={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
+        end: <RuleEnd open busy={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
           waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
           saveLabel="Create" discardLabel="Cancel" onSave={() => { if (canSave) form.press() }} />,
       })}

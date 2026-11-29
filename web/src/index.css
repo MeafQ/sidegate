@@ -5,6 +5,15 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The app's sizes past the stock scale: under a finger a press is 44px tall (`tap`) and a toolbar's field 36px (`field`); a
+   page's content lays a row out side by side from 40rem (`@row`) and docks its inspector beside it from 68rem (`@dock`). */
+@theme {
+    --spacing-tap: 2.75rem;
+    --spacing-field: 2.25rem;
+    --container-row: 40rem;
+    --container-dock: 68rem;
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Inter Variable', sans-serif;
@@ -130,6 +139,32 @@
   html, body {
     overscroll-behavior: none;
     }
+}
+/* A pressed control's hit area under a finger: at least 44px tall, centred on the control, as wide as it, so it never stacks on
+   a taller control's own height. A control narrower than 44px widens its own (a button's icon sizes, a checkbox). `tap-none` takes
+   it away from a control flush with its neighbours, whose own box is its hit area. */
+@utility tap {
+  @media (pointer: coarse) {
+    &:not(.absolute, .fixed) {
+      position: relative;
+    }
+    &::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      height: max(100%, var(--spacing-tap));
+      translate: 0 -50%;
+      inset-inline: 0;
+    }
+  }
+}
+/* Doubled, so it outweighs a primitive's own widening (`pointer-coarse:after:-inset-x-1`), which comes later. */
+@utility tap-none {
+  @media (pointer: coarse) {
+    &&::after {
+      display: none;
+    }
+  }
 }
 /* Menus are as wide as their longest option: at least their button (and 8rem), at most the screen, so labels never
    wrap whatever the language. Unlayered on purpose: it overrides the component's "as wide as the button" utility. */

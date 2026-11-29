@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { CheckIcon, ExternalLinkIcon, RotateCcwIcon, RouterIcon } from "lucide-react"
+import { ExternalLinkIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { Fact } from "@/components/card"
+import { DraftActions, NoAnswerRetry, TickBox } from "@/components/commit"
 import { FailedMark, Loaded, useRead } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
-import { NoAnswer } from "@/components/source-details"
-import { Quiet, SaveButton, StillSaving, TONE_TEXT, Toned } from "@/components/status"
+import { Quiet, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateFact, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -120,21 +120,13 @@ function KeyField({ view }: { view: View | undefined }) {
             aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })} />
         </InputGroup>
         {/* Save stands while there is a key to save, as every editor's does while it holds an edit. */}
-        {(pending || text.trim() !== "") && (
-          <SaveButton ref={save} busy={pending} disabled={refused} data-control={actions.unifiKey.control} onClick={() => { pressed(); press() }}>Save</SaveButton>
-        )}
-        <StillSaving slow={pending && write.slow} />
+        {(pending || text.trim() !== "") && <DraftActions saveRef={save} busy={pending} slow={pending && write.slow} canSave={!refused} control={actions.unifiKey.control} onSave={press} />}
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className="text-warning">{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
-      {line === `${KEY_FIELD}-no-answer` && (
-        <div className="flex items-center gap-2">
-          <NoAnswer id={line} status={write.failedWith} />
-          {/* Save keeps the keys while the write is out, falling back to the field when Save is hidden (field cleared). */}
-          <Button size="sm" variant="outline" onClick={() => { (save.current ?? field.current)?.focus({ preventScroll: true }); pressed(); write.retry() }}><RotateCcwIcon />Retry</Button>
-        </div>
-      )}
+      {/* Save keeps the keys while the write is out, falling back to the field when Save is hidden (field cleared). */}
+      {line === `${KEY_FIELD}-no-answer` && <NoAnswerRetry id={line} status={write.failedWith} onRetry={() => { (save.current ?? field.current)?.focus({ preventScroll: true }); pressed(); write.retry() }} />}
     </Field>
   )
 }
@@ -174,9 +166,9 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   ownsNoAnswer: true,
 }
 
-/** Retention's choices, then Discard while the pick differs, then Save, as every editor orders them: on a wider screen on one line,
- * on a phone Discard and Save on a line of their own under the choices, so Save never reads as one more choice. */
-const RETENTION_ROW = "flex flex-col items-start gap-2 sm:flex-row sm:items-center"
+/** Retention's choices, then Discard while the pick differs, then Save, as every editor orders them: on a row's width on one line,
+ * narrower Discard and Save on a line of their own under the choices, so Save never reads as one more choice. */
+const RETENTION_ROW = "flex flex-col items-start gap-2 @row/main:flex-row @row/main:items-center"
 
 /** The card around Retention. */
 function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
@@ -221,12 +213,7 @@ function AnalyticsForm() {
   })
   return (
     <AnalyticsCard under={<>
-      {noAnswer(form.phase) && (
-        <div className="flex items-center gap-2">
-          <NoAnswer status={form.failedWith} />
-          <Button size="sm" variant="outline" onClick={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }}><RotateCcwIcon />Retry</Button>
-        </div>
-      )}
+      {noAnswer(form.phase) && <NoAnswerRetry status={form.failedWith} onRetry={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }} />}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
       {saved !== null && form.shown.days < saved && <p className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
     </>} choices={
@@ -236,11 +223,10 @@ function AnalyticsForm() {
           onPick={(v) => form.edit({ days: Number(v) })} />
       </div>
     }>
-      {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
       {(form.dirty || out) && (
-        <SaveButton ref={save} busy={out} data-control={actions.settings.control} onClick={() => { pressed(); form.press() }}>Save</SaveButton>
+        <DraftActions saveRef={save} busy={out} slow={form.slow} canSave control={actions.settings.control} onSave={form.press}
+          onDiscard={form.dirty ? () => { refocus.current = true; form.discard() } : undefined} />
       )}
-      <StillSaving slow={form.slow} />
     </AnalyticsCard>
   )
 }
@@ -282,14 +268,8 @@ function CheckForUpdatesBox() {
       {settings.state === "failed"
         ? <FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" />
         : (
-          <button type="button" role="checkbox" id={CHECK_FIELD} aria-checked={on} data-state={on ? "checked" : "unchecked"} disabled={stored === null}
-            aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined} data-control={actions.checkForUpdates.control}
-            className={cn("group/box relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none after:absolute after:-inset-1.5 pointer-coarse:after:-inset-3.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50", busy && write.slow && "opacity-50")}
-            onClick={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }}>
-            <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
-              {on && <CheckIcon className="size-3.5" />}
-            </span>
-          </button>
+          <TickBox id={CHECK_FIELD} ticked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
+            onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check for updates" })} />
         )}
       <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>
     </Field>

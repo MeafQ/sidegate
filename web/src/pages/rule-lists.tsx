@@ -23,7 +23,7 @@ const ACTION_WORDS = { block: "Block", proxy: "Proxy", direct: "Direct" } as con
 /** The entry the inspector shows, its left edge drawn in the primary ink. */
 const SELECTED = "bg-muted/45 shadow-[inset_3px_0_0_0_var(--color-primary)] dark:bg-muted/30"
 /** The entry the docked inspector shows by default, nothing having asked: drawn only where the inspector stands beside the list. */
-const SELECTED_DOCKED = "@min-[68rem]/main:bg-muted/45 @min-[68rem]/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @min-[68rem]/main:dark:bg-muted/30"
+const SELECTED_DOCKED = "@dock/main:bg-muted/45 @dock/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @dock/main:dark:bg-muted/30"
 type Selected = "asked" | "docked" | null
 const selectedClass = (selected: Selected) => (selected === "asked" ? SELECTED : selected === "docked" ? SELECTED_DOCKED : null)
 const ROW = "hover:bg-muted/40 focus-visible:ring-ring/50 flex w-full min-w-0 items-start gap-3 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset"
@@ -148,27 +148,27 @@ function Lists({ view }: { view: View }) {
   if (entries.length === 0) {
     main = (
       <EmptyState icon={<ListTreeIcon />} title="No rule lists">
-        <Button className="@min-[68rem]/main:hidden" onClick={() => select(NEW_LIST)}><PlusIcon />Add rule list</Button>
+        <Button className="@dock/main:hidden" onClick={() => select(NEW_LIST)}><PlusIcon />Add rule list</Button>
       </EmptyState>
     )
   } else {
     main = (
       <div className="flex flex-col gap-3">
         <Toolbar>
-          {/* On a phone Search and Add rule list share the first row, Search taking its room, and the filter has a row of its own. */}
-          <InputGroup className="w-56 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 pointer-coarse:h-9">
+          {/* Narrower than a row, Search and Add rule list share the first line, Search taking its room, and the filter has a line of its own. */}
+          <InputGroup className="w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1">
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput placeholder="Search" aria-label="Search rule lists" value={search} onChange={(e) => setSearch(e.target.value)} />
             {search !== "" && <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => setSearch("")}><XIcon /></InputGroupButton></InputGroupAddon>}
           </InputGroup>
           {attentionCount > 0 && (
-            <span className="flex max-sm:order-last max-sm:basis-full">
+            <span className="flex @max-row/main:order-last @max-row/main:basis-full">
               <Toggle variant="outline" size="sm" pressed={filtering} onPressedChange={setAttention} className="text-warning font-normal">
                 <AlertTriangleIcon aria-hidden />Needs attention ({attentionCount})
               </Toggle>
             </span>
           )}
-          <Button className="ml-auto shrink-0 pointer-coarse:h-9" onClick={() => choose(NEW_LIST)}><PlusIcon />Add rule list</Button>
+          <Button className="ml-auto shrink-0" onClick={() => choose(NEW_LIST)}><PlusIcon />Add rule list</Button>
         </Toolbar>
         {shown.length === 0 && <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch onClear={() => { setSearch(""); setAttention(false) }} /></div>}
         {plain.length > 0 && (
