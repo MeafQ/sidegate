@@ -17,16 +17,17 @@ export function useKeptInAddress(kept: Readonly<Record<string, string | null>>) 
   const [params, setParams] = useSearchParams()
   const location = useLocation()
   const text = JSON.stringify(kept)
+  const current = params.toString()
   useEffect(() => {
-    const next = new URLSearchParams(params)
+    const next = new URLSearchParams(current)
     for (const [key, value] of Object.entries(JSON.parse(text) as Record<string, string | null>)) {
       if (value === null) next.delete(key)
       else next.set(key, value)
     }
-    if (next.toString() !== params.toString()) setParams(next, { replace: true, preventScrollReset: true, state: location.state })
-    /* Only a filter's change writes: the address's own moves are read, never written back. */
+    if (next.toString() !== current) setParams(next, { replace: true, preventScrollReset: true, state: location.state })
+    /* Keeps the address matched to the mounted filters, including after a same-page sidebar link strips the query string. */
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [text])
+  }, [text, current])
 }
 
 /** A set filter, Is any of or Is none of its values, in the address: its values with commas between, after "not:" for Is none of. */

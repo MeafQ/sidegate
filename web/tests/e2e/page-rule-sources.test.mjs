@@ -272,6 +272,59 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
+  test("Escape closes the pushed inspector when clean, and opens then dismisses the guard bar when dirty", async () => {
+    seed(US, COMMUNITY)
+    const { page, close } = await open("rule-lists", { width: 390, height: 844, touch: true })
+    try {
+      const rowBtn = listRow(page, "US streaming").getByRole("button").first()
+      await rowBtn.click()
+      await inspector(page).getByRole("heading", { name: "US streaming", exact: true }).waitFor()
+      await page.keyboard.press("Escape")
+      await library(page).waitFor()
+      assert.doesNotMatch(page.url(), /inspect=/, "clean Escape clears ?inspect=")
+      assert.equal(await inspector(page).isVisible(), false)
+      await until(async () => page.evaluate(() => document.activeElement?.closest("li[data-list]")?.textContent?.includes("US streaming") ?? false), "focus returns to the row")
+      await rowBtn.click()
+      const text = inspector(page).getByRole("textbox", { name: "Entries" })
+      await until(async () => (await text.inputValue()) !== "", "entries loaded")
+      await text.fill("video.example\nmusic.example\n")
+      await inspector(page).locator("[data-back]").focus()
+      await page.keyboard.press("Escape")
+      const bar = inspector(page).locator("[data-slot=inspector-guard]")
+      await bar.getByText("Unsaved changes to US streaming", { exact: true }).waitFor()
+      assert.match(page.url(), /inspect=us/, "dirty Escape keeps ?inspect=")
+      await page.keyboard.press("Escape")
+      await bar.waitFor({ state: "detached" })
+      assert.match(page.url(), /inspect=us/, "second Escape keeps editing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a 503 on guard-bar Save list surfaces Server error (HTTP 503) and Retry inside the guard bar alone", async () => {
+    seed(US, COMMUNITY)
+    const { page, close } = await open("rule-lists", { width: WIDE, clock: true })
+    try {
+      const insp = await inspect(page, "US streaming")
+      const text = insp.getByRole("textbox", { name: "Entries" })
+      await until(async () => (await text.inputValue()) !== "", "its text")
+      await text.fill("video.example\nmusic.example\n")
+      await page.route("**/api/rule-lists/us", (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }) : r.continue()))
+      await listRow(page, "Community").getByRole("button").first().click()
+      const bar = insp.locator("[data-slot=inspector-guard]")
+      await bar.getByRole("button", { name: "Save list" }).click()
+      for (let i = 0; i < 34; i++) {
+        await page.clock.runFor(500)
+        await page.waitForTimeout(10)
+      }
+      await bar.getByText("Server error (HTTP 503)", { exact: true }).waitFor()
+      await bar.getByRole("button", { name: "Retry", exact: true }).waitFor()
+      assert.equal(await insp.getByRole("button", { name: "Retry", exact: true }).count(), 1, "exactly one Retry, inside the guard bar")
+    } finally {
+      await close()
+    }
+  })
+
   test("a troubled row's words read 4.5:1 on its ground in either theme", async () => {
     seed(US, COMMUNITY)
     daemon.fetchedSource("community", { failureCode: "timeout" })

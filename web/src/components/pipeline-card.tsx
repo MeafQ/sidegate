@@ -170,6 +170,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   }
   const defLive = liveOf(defRoute, defUnchanged)
   const defSegment = segmentOf(defaultExit, defLive)
+  const defEdited = splitRoute !== null && defaultExit !== null && !defUnchanged && defaultExit.kind !== "direct" && defaultExit.kind !== "block"
   /* Each rule as its row draws it, so the card knows before it draws one whether any row has a status. */
   const rows = rules.map((rule, i) => {
     const n = i + 1
@@ -261,7 +262,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
         <div className="flex min-w-0 flex-1 flex-col sm:contents">
           <span className={cn("flex h-8 items-center px-2.5 text-xs sm:h-auto sm:min-h-9", flagIncomplete && defaultExit === null ? "text-warning" : "text-muted-foreground")}>Everything else</span>
           {ARROW}
-          {exitCell(undefined, defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />, defSegment)}
+          {exitCell(undefined, defaultServerOnly ? <ExitMenu {...defaultMenu} serverOnly onChange={onChangeDefault} /> : <ExitMenu {...defaultMenu} onChange={onChangeDefault} />, defSegment, defEdited)}
           <span aria-hidden className="hidden sm:block" />
         </div>
       </section>

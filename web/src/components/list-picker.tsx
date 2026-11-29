@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -6,7 +6,7 @@ import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/componen
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { NO_TRAILING_CHECK } from "@/components/exit-menu"
 import { NoMatch } from "@/components/page"
-import { ListSearch, Menu } from "@/components/pickers"
+import { ListSearch, Menu, menuKeyHandOff } from "@/components/pickers"
 import { Quiet, Toned } from "@/components/status"
 import { compact, counted } from "@/lib/format"
 import { listTrouble, listsOf, qualifiedName, shortName, sourceOf } from "@/lib/rule-sources"
@@ -57,6 +57,11 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
   }
   const close = () => { setOpen(false); setSearch("") }
   const content = useRef<HTMLDivElement>(null)
+  const toSearch = () => {
+    if (matchMedia("(pointer: coarse)").matches) content.current?.focus({ preventScroll: true })
+    else content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
+  }
+  useLayoutEffect(() => { if (open) toSearch() }, [open])
   const taken = (list: RuleListView) => list.id !== value && used.has(list.id)
   const off = (list: RuleListView) => taken(list) || list.domainCount + list.ipCount === 0 || (list.id !== value && list.state?.removedUpstream === true)
   const pick = (list: RuleListView) => { close(); if (list.id !== value) onChange(list.id) }
@@ -85,7 +90,8 @@ export function ListPicker({ value, lists, sources, used, label, disabled, inval
       {/* On a touch screen the keyboard a focused search brings up would cover the lists, so there the menu takes the keys, as the
           Exit menu does, and a tap in the search brings the keyboard. */}
       <PopoverContent ref={content} align="start" collisionPadding={16} className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] min-w-64 p-0"
-        onOpenAutoFocus={(e) => { if (matchMedia("(pointer: coarse)").matches) { e.preventDefault(); content.current?.focus({ preventScroll: true }) } }}>
+        onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }}
+        onKeyDown={menuKeyHandOff(search, setSearch)}>
         <Menu highlighted={highlighted} onHighlight={setHighlighted}>
           <ListSearch placeholder="Search" label="Search rule lists" value={search} onValueChange={setSearch} />
           <CommandList className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-6rem))]">

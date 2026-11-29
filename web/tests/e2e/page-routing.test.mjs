@@ -997,8 +997,90 @@ describe("split routes", () => {
       assert.equal(await segmentOf(page, 3).count(), 0, "Direct has no segment")
       await pickExit(page, 3, "Amsterdam")
       await until(async () => (await shownWords(segmentOf(page, 3))) === "After save", "an edited rule's segment says it shows once saved")
+      await main(page).locator("section[aria-label=Default]").getByRole("combobox").click()
+      await opened(page).getByRole("option").filter({ hasText: "Amsterdam" }).first().click()
+      await until(async () => (await shownWords(main(page).locator("section[aria-label=Default] [data-slot=route-segment]"))) === "After save", "an edited Everything else also says After save")
     } finally {
       await close()
+    }
+  })
+
+  test("on a coarse pointer, opening a rule's list picker focuses the menu container and hands ArrowDown and typed letters off to Search", async () => {
+    seedSplit([ruleView("r1", "us", GROUP)])
+    const { page, context, close } = await open("split-routes/sr-tv", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await context.newCDPSession(page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
+      await opened(page).waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "popover-content", "container takes initial focus on coarse pointer")
+      const highlighted = () => opened(page).locator("[cmdk-item][data-selected=true]").first().getAttribute("data-value")
+      const before = await highlighted()
+      await page.keyboard.press("ArrowDown")
+      await until(async () => (await highlighted()) !== before, "ArrowDown hands off and moves the highlight")
+      await page.keyboard.press("Escape")
+      await opened(page).waitFor({ state: "detached" })
+      await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
+      await opened(page).waitFor()
+      await page.keyboard.press("c")
+      const search = opened(page).getByRole("combobox", { name: "Search rule lists" })
+      await until(async () => (await search.inputValue()) === "c", "typing on the container hands off to Search")
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Search rule lists")
+    } finally {
+      await close()
+    }
+  })
+
+  test("Save keeps keyboard focus and fixed width while in flight without sending a duplicate PUT, and phone 503 errors render inside the sticky bar in view", async () => {
+    seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "community", { kind: "server", server: "l-ams" }), ruleView("r3", "ads", { kind: "block" })])
+    {
+      const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
+      try {
+        await pickExit(page, 3, "Amsterdam")
+        const saveBtn = save(page)
+        const discardBtn = main(page).getByRole("button", { name: "Discard", exact: true })
+        const [saveBefore, discardBefore] = await Promise.all([saveBtn.boundingBox(), discardBtn.boundingBox()])
+        let release
+        const held = new Promise((done) => { release = done })
+        await page.route("**/api/split-routes/sr-tv", async (r) => {
+          if (r.request().method() === "PUT") await held
+          await r.continue()
+        })
+        await saveBtn.focus()
+        await page.keyboard.press("Enter")
+        await until(async () => (await saveBtn.getAttribute("aria-disabled")) === "true", "Save marks aria-disabled while busy")
+        assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Save", "focus stays on Save during flight")
+        const [saveBusy, discardBusy] = await Promise.all([saveBtn.boundingBox(), discardBtn.boundingBox()])
+        assert.ok(Math.abs(saveBusy.width - saveBefore.width) <= 1, "Save keeps its width while spinning")
+        assert.ok(Math.abs(discardBusy.x - discardBefore.x) <= 1, "Discard stays put while Save spins")
+        await page.keyboard.press("Enter")
+        await page.waitForTimeout(100)
+        release()
+        await saveBtn.waitFor({ state: "detached" })
+        assert.equal(srPuts().length, 1, "second Enter sends no duplicate PUT")
+      } finally {
+        await close()
+      }
+    }
+    {
+      seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "community", { kind: "server", server: "l-ams" }), ruleView("r3", "ads", { kind: "block" })])
+      const { page, close } = await open("split-routes/sr-tv", { width: 360, height: 640, touch: true, clock: true })
+      try {
+        await page.route("**/api/split-routes/sr-tv", (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }) : r.continue()))
+        await pickExit(page, 3, "Amsterdam")
+        await save(page).click()
+        for (let i = 0; i < 34; i++) {
+          await page.clock.runFor(500)
+          await page.waitForTimeout(10)
+        }
+        const trouble = main(page).locator(".sticky [data-slot=write-trouble]")
+        await trouble.getByText("Server error (HTTP 503)", { exact: true }).waitFor()
+        await trouble.getByRole("button", { name: "Retry", exact: true }).waitFor()
+        const box = await trouble.boundingBox()
+        assert.ok(box && box.y >= 0 && box.y + box.height <= 640, `save error stays inside the 640px phone viewport (got ${box?.y}..${box && box.y + box.height})`)
+      } finally {
+        await close()
+      }
     }
   })
 

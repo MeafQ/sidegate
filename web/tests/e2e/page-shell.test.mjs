@@ -80,6 +80,20 @@ describe("the list folded away", () => {
       await close()
     }
   })
+
+  test("on a phone the drawer opens with focus on the current page's link and returns focus to Menu on Escape", async () => {
+    const { page, close } = await open("servers", { width: 390, height: 844, touch: true })
+    try {
+      const menu = page.getByRole("button", { name: "Menu" })
+      await menu.click()
+      await nav(page).getByRole("link", { name: /All servers/ }).waitFor()
+      await until(async () => page.evaluate(() => document.activeElement?.getAttribute("aria-current") === "page"), "drawer opens focused on current page link")
+      await page.keyboard.press("Escape")
+      await until(async () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Menu"), "Escape returns focus to Menu")
+    } finally {
+      await close()
+    }
+  })
 })
 
 describe("cards on a phone", () => {
@@ -788,6 +802,25 @@ describe("Events at a glance", () => {
     }
   })
 
+  test("Events' Client and Reason filters persist in the URL across reload, degrade bogus params, and stay synced after clicking the sidebar link", async () => {
+    daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
+    const { page, close } = await open("events", { width: 1280 })
+    try {
+      await page.getByRole("combobox", { name: "Client", exact: true }).click()
+      await page.getByRole("option", { name: "EU", exact: true }).click()
+      await until(async () => new URL(page.url()).searchParams.get("client") === "eu", "client written to URL")
+      await page.reload()
+      await until(async () => (await page.getByRole("combobox", { name: "Client", exact: true }).innerText()) === "EU", "client filter survives reload")
+      await nav(page).getByRole("link", { name: "Events", exact: true }).click()
+      await until(async () => new URL(page.url()).searchParams.get("client") === "eu", "same-page sidebar click keeps address synced with mounted filter")
+      await page.goto(`${daemon.url}events?client=eu&reason=bogus`)
+      await until(async () => (await page.getByRole("combobox", { name: "Client", exact: true }).innerText()) === "EU", "client loaded from URL")
+      assert.equal(await page.getByRole("combobox", { name: "Reason", exact: true }).innerText(), "Reason: all", "bogus reason degrades to all")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. on a 360 px phone a switch that opens is its words' press, 40 px and more to a finger, apart at rest from one that doesn't, and its arrow never stands alone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
     const { page, close } = await open("events", { width: 360, touch: true })
@@ -1371,6 +1404,45 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       const apiKey = page.getByLabel("API key")
       await apiKey.waitFor()
       assert.ok(parseFloat(await apiKey.evaluate((el) => getComputedStyle(el).fontSize)) >= 16, "phone input font size stays >= 16px")
+
+      // Rule lists toolbar Search and + Add rule list match at 36px on touch.
+      daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
+      await page.goto(daemon.url + "rule-lists")
+      const ruleSearch = page.getByRole("textbox", { name: "Search rule lists" }).locator("..")
+      const addList = page.getByRole("button", { name: "Add rule list" })
+      await addList.waitFor()
+      assert.equal(Math.round((await ruleSearch.boundingBox()).height), 36, "rule-lists Search is 36px on touch")
+      assert.equal(Math.round((await addList.boundingBox()).height), 36, "+ Add rule list matches Search at 36px on touch")
+
+      // Dropdown radio items and Select options reach 44px on touch.
+      await page.getByRole("button", { name: /^Theme/ }).click()
+      const darkItem = page.getByRole("menuitemradio", { name: "Dark" })
+      await darkItem.waitFor()
+      assert.ok((await darkItem.evaluate((el) => el.offsetHeight)) >= 44, "Theme dropdown radio item is >= 44px on touch")
+      await page.keyboard.press("Escape")
+
+      daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: today(3600e3), appliedAt: today(3600e3), evidence: [] }] })
+      await page.goto(daemon.url + "events")
+      await page.getByRole("combobox", { name: "Client", exact: true }).click()
+      const opt = page.getByRole("option", { name: "EU", exact: true })
+      await opt.waitFor()
+      assert.ok((await opt.evaluate((el) => el.offsetHeight)) >= 44, "SelectItem is >= 44px on touch")
+      await page.keyboard.press("Escape")
+
+      // Group row checkbox hit area spans >= 44px tall on touch.
+      await page.goto(daemon.url + "groups/all-aurora")
+      const box = page.locator("tbody").getByRole("checkbox").first()
+      await box.waitFor()
+      const hitTall = await box.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const cx = r.left + r.width / 2
+        const hits = (y) => { const hit = document.elementFromPoint(cx, y); return hit === el || el.contains(hit) }
+        let top = r.top, bottom = r.bottom
+        for (let y = r.top - 0.5; y >= r.top - 24; y -= 0.5) { if (hits(y)) top = y; else break }
+        for (let y = r.bottom + 0.5; y <= r.bottom + 24; y += 0.5) { if (hits(y)) bottom = y; else break }
+        return Math.round(bottom - top)
+      })
+      assert.ok(hitTall >= 44, `group checkbox tap height reaches >= 44px (got ${hitTall})`)
     } finally {
       await close()
     }

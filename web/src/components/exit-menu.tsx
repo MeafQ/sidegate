@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
-import { ListSearch, Menu, moves, searchOf } from "@/components/pickers"
+import { ListSearch, Menu, menuKeyHandOff, moves, searchOf } from "@/components/pickers"
 import { splitRouteTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
@@ -323,24 +323,7 @@ function MenuFrame({ open, search, setSearch, cards, failed = null, align = "sta
      * the search takes it instead. */
     <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(32rem,calc(100vw-2rem))] p-0"
       onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return
-        const input = e.currentTarget.querySelector<HTMLInputElement>("[cmdk-input]")
-        if (!input) return
-        if (moves(e) || (e.key === "Enter" && !e.repeat)) {
-          e.preventDefault()
-          input.focus({ preventScroll: true })
-          input.dispatchEvent(new window.KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true }))
-        } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          e.preventDefault()
-          input.focus({ preventScroll: true })
-          setSearch(search + e.key)
-        } else if (e.key === "Backspace" && search !== "") {
-          e.preventDefault()
-          input.focus({ preventScroll: true })
-          setSearch(search.slice(0, -1))
-        }
-      }}
+      onKeyDown={menuKeyHandOff(search, setSearch)}
       {...CLOSING_TAKES_NOTHING}>
       <Menu className="min-h-0" highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
         onClickCapture={(e) => {

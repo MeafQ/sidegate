@@ -885,6 +885,34 @@ describe("the Servers table at rest", () => {
       const up = rowOf(page, "Amsterdam")
       assert.equal(await up.getAttribute("data-offline"), null)
       assert.equal(await up.locator("[data-col=ping] .line-through").count(), 0, "a server online strikes nothing")
+      await down.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.locator(".line-through").waitFor()
+      await dialog.getByText("before it went offline").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("Servers search and filters persist in the URL across reload without stealing focus, keep synced on sidebar re-click, and ignore bogus params", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Search", exact: true }).click()
+      const search = page.getByRole("textbox", { name: "Search servers" })
+      await search.fill("frank")
+      await until(async () => new URL(page.url()).searchParams.get("q") === "frank", "search written to URL")
+      await until(async () => (await page.locator("tbody tr").count()) === 1, "filtered to Frankfurt")
+      await rowOf(page, "Frankfurt").waitFor()
+      await page.reload()
+      await rowOf(page, "Frankfurt").waitFor()
+      assert.equal(await page.getByRole("textbox", { name: "Search servers" }).inputValue(), "frank", "search survives reload")
+      assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Search servers", "restored search does not steal focus on arrival")
+      await nav(page).getByRole("link", { name: /All servers/ }).click()
+      await until(async () => new URL(page.url()).searchParams.get("q") === "frank", "clicking All servers keeps URL synced with mounted search")
+      await page.goto(`${daemon.url}servers?status=bogus&source=nope`)
+      await rowOf(page, "Frankfurt").waitFor()
+      assert.equal(await page.locator("[data-slot=filter-chip]").count(), 0, "bogus params add no chips")
+      assert.ok((await page.locator("tbody tr").count()) >= 2, "bogus params keep all servers visible")
     } finally {
       await close()
     }

@@ -29,6 +29,29 @@ export function NumberChoices({ label, offered, kept, value, word, title, disabl
 /** The keys that move cmdk's highlight. */
 export const moves = (e: KeyboardEvent) => ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || (e.ctrlKey && ["n", "p", "j", "k"].includes(e.key))
 
+/** Hands keys pressed on a popover's frame — as on a touch screen where the search stays unfocused until tapped — on to its cmdk
+ * search, so a hardware keyboard still moves the highlight, picks on Enter and types into Search. */
+export function menuKeyHandOff(search: string, setSearch: (next: string) => void) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return
+    const input = e.currentTarget.querySelector<HTMLInputElement>("[cmdk-input]")
+    if (!input) return
+    if (moves(e) || (e.key === "Enter" && !e.repeat)) {
+      e.preventDefault()
+      input.focus({ preventScroll: true })
+      input.dispatchEvent(new window.KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true }))
+    } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault()
+      input.focus({ preventScroll: true })
+      setSearch(search + e.key)
+    } else if (e.key === "Backspace" && search !== "") {
+      e.preventDefault()
+      input.focus({ preventScroll: true })
+      setSearch(search.slice(0, -1))
+    }
+  }
+}
+
 /** The rows cmdk's highlight moves over. */
 const ROWS = '[cmdk-item=""]:not([aria-disabled="true"])'
 
