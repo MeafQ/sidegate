@@ -44,6 +44,12 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+    /* A skeleton keeps its place unseen for 150 ms, so a read that answers sooner never flashes it, then pulses; where motion is
+       reduced it only waits. */
+    --animate-skeleton: skeleton-wait 150ms, skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 150ms infinite;
+    --animate-skeleton-still: skeleton-wait 150ms;
+    @keyframes skeleton-wait { from, to { opacity: 0; } }
+    @keyframes skeleton-pulse { 50% { opacity: 0.5; } }
 }
 
 /* shadcn/ui v4 Neutral, at the stock radius, with success and warning added for status marks. Light's muted text is a step darker
@@ -166,10 +172,11 @@
 [data-slot="select-item"] {
   padding-right: 2rem;
 }
-/* Waiting stops moving where motion is reduced: every skeleton and spinner, the stock ones too. A popover, card, menu or dialog
-   opens and closes at once, at its final opacity, so a card read in the middle of its fade never shows the page through it. */
+/* Waiting stops moving where motion is reduced: every spinner, the stock ones too, and every skeleton, whose own class keeps only
+   its wait. A popover, card, menu or dialog opens and closes at once, at its final opacity, so a card read in the middle of its fade
+   never shows the page through it. */
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="skeleton"], [data-slot="spinner"] {
+  [data-slot="spinner"] {
     animation: none;
   }
   [class*="animate-in"], [class*="animate-out"] {
