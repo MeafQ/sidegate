@@ -298,7 +298,9 @@ export function useRefresh(source: SourceView) {
   const controls = useControls()
   const action = actions.refresh(source.id)
   const write = controls.shown(action)
-  const refreshes = useRefreshes(source.id, remote !== null)
+  /* Its refreshes are read no more once its Delete is out: the feed's word of the delete comes before the view that drops it. */
+  const removal = controls.shown(actions.deleteSource(source.id))
+  const refreshes = useRefreshes(source.id, remote !== null && !(isPending(removal.phase) && removal.way === "delete"))
   /* The view doesn't say a refresh is running, so once the write has landed the sign turns, from the page's own note, until the
    * daemon has checked since. */
   const [note, setNote] = useState<Asked | null>(null)

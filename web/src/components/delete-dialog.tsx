@@ -16,6 +16,7 @@ import { deleteTakes } from "@/lib/rule-sources"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
+import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { counted, timeLeft } from "@/lib/format"
 import { exitWords, listed, listName, sameExit } from "@/lib/slots"
@@ -387,6 +388,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   if (!saved && moved.length > 0) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
   const [rowsRef, closeRef] = useNextFix(blockers.map(keyOf))
+  const fade = useFadedEdges<HTMLUListElement>((ul) => ul)
   const [opener] = useState(openerOf)
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
@@ -403,7 +405,8 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 : ofList ? `Used by ${counted(blockers.length, "rule")}. Remove ${blockers.length === 1 ? "it" : "them"} to enable Delete; removing a rule saves immediately${interrupts}.`
                 : `Used by ${counted(blockers.length, noun)}. ${fix.enables} ${blockers.length === 1 ? "this" : "each"} ${noun} to enable Delete; ${fix.saves.toLowerCase()} saves immediately${interrupts}.`}
             </Quiet>
-            <ul ref={rowsRef} className="-mx-1 flex max-h-60 flex-col overflow-y-auto px-1">
+            {/* As tall as a split route tile's routes at most, its edge faded where more rows lie past it. */}
+            <ul ref={(ul) => { rowsRef.current = ul; fade.ref(ul) }} style={{ maskImage: fade.mask }} className="-mx-1 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto px-1">
               {order.map((key) => {
                 const b = live.get(key)
                 if (b === undefined) {

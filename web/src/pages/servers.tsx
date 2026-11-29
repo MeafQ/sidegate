@@ -50,7 +50,7 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
 }
 
 /** Every server, with filters that only hide. While one a rule can hold is set, the chip line ends in Save as group, which makes a
- * group of those conditions and opens it to be named. Status stays behind, since no rule holds one. */
+ * group of those conditions and opens it to be named. Status stays behind, since no rule holds one, and says so beside it. */
 function AllServers({ servers, list, view, index }: { servers: ServerView[]; list: Read<unknown>; view: View; index: Map<ServerView["id"], ServerView> }) {
   const newGroup = useNewGroup()
   const whyId = useId()
@@ -79,13 +79,15 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
     include: name.include, exclude: name.exclude, box: null,
   }
   /* A pattern Go refuses makes no group: its chip is ringed, its editor says why, and the line's end is empty. */
-  /* Filters that match no server make no group: Save as group stands, and says why it takes no press in quiet words beside it. */
+  /* Filters that match no server make no group: Save as group stands, and says why it takes no press in quiet words beside it.
+   * A Status set beside them is left out of the group, which says so in the same place. */
   const saveAs = (matches: number | null) => {
     if (!anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null) return null
+    const why = matches === 0 ? "No servers match" : anySet(fields.filter((f) => f.key === "status")) ? "Status isn't saved" : null
     return (
       <span className="ml-auto flex items-center gap-2">
-        {matches === 0 && <span id={whyId} className="text-muted-foreground">No servers match</span>}
-        <Button variant="outline" disabled={newGroup.creating || !named.current || matches === 0} aria-describedby={matches === 0 ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
+        {why !== null && <span id={whyId} className="text-muted-foreground">{why}</span>}
+        <Button variant="outline" disabled={newGroup.creating || !named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</Button>
       </span>
     )
   }

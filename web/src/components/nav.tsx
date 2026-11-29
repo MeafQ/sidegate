@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { Fragment, useEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, ServerIcon, SettingsIcon, SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
+import { useFadedEdges } from "@/lib/faded-edges"
 import { boardOutages, NEW_SPLIT_ROUTE, ownerOf, splitRouteAt } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
@@ -172,42 +173,6 @@ function ListWaiting({ failed }: { failed: boolean }) {
   )
 }
 
-/** How far the list's edge fades. */
-const FADE_PX = 32
-
-/** Fades the list's edge where more of it lies past, so no heading stands over nothing. `clear` scrolls a row out of the fade, so
- * a row whose card is open keeps its ink. */
-function useFadedEdges() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ top: false, bottom: false })
-  useEffect(() => {
-    const viewport = ref.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
-    if (!viewport) return
-    const measure = () => {
-      const { scrollTop, scrollHeight, clientHeight } = viewport
-      setEdges({ top: scrollTop > 1, bottom: scrollHeight - scrollTop - clientHeight > 1 })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(viewport)
-    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild)
-    viewport.addEventListener("scroll", measure, { passive: true })
-    return () => { observer.disconnect(); viewport.removeEventListener("scroll", measure) }
-  }, [])
-  const top = edges.top ? `transparent, #000 ${FADE_PX}px` : "#000"
-  const bottom = edges.bottom ? `#000 calc(100% - ${FADE_PX}px), transparent` : "#000"
-  const clear = (row: Element) => {
-    const viewport = ref.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
-    if (!viewport) return
-    const [r, v] = [row.getBoundingClientRect(), viewport.getBoundingClientRect()]
-    const above = r.top - (v.top + FADE_PX)
-    const below = r.bottom - (v.bottom - FADE_PX)
-    if (above < 0) viewport.scrollTop += above
-    else if (below > 0) viewport.scrollTop += below
-  }
-  return { ref, mask: `linear-gradient(to bottom, ${top}, ${bottom})`, clear }
-}
-
 /** Troubles of a split route in the sidebar: an offline exit on a slot using it, or an exit whose pool has no servers, by the
  * servers it resolves to, whatever its troubles say. */
 export function splitRouteTroubles(sr: SplitRouteView, view: Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[] }): Trouble[] {
@@ -238,14 +203,14 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
   /* Opened only once the menu has closed, since an open menu holds focus and the new draft's name needs it. */
   const draftTo = useRef<string | null>(null)
-  const { ref: list, mask, clear } = useFadedEdges()
+  const { ref: list, root: listRoot, mask, clear } = useFadedEdges<HTMLDivElement>((root) => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]"))
   const read = view.data !== undefined
   /* An entry's dot is its own once the server list is read. Until then, and while that read has failed, the list opens at its
    * top, where All servers says why every count is a dash. */
   const revealed = servers.state === "read" ? reveal : null
   useEffect(() => {
-    if (revealed && read) list.current?.querySelector(`[data-rating=${revealed}]`)?.scrollIntoView({ block: "start" })
-  }, [revealed, read, list])
+    if (revealed && read) listRoot?.querySelector(`[data-rating=${revealed}]`)?.scrollIntoView({ block: "start" })
+  }, [revealed, read, listRoot])
   const sources = rows.filter((r) => r.kind === "source")
   const groups = rows.filter((r) => r.kind === "group")
   const splitRoutes = view.data?.splitRoutes ?? []
