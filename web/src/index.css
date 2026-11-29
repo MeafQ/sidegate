@@ -147,6 +147,12 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* While the gateway is unreachable the page dims what it shows, which is out of date, but never a failed read's card or its Retry,
+   which say what went wrong and fix it: every part of the page that holds no such card is dimmed. Unlayered like the rules above. */
+[data-stale] > :not([data-read-failed], :has([data-read-failed])),
+[data-stale] :has([data-read-failed]) > :not([data-read-failed], :has([data-read-failed])) {
+  opacity: 50%;
+}
 /* Room for a scrollbar is kept whether or not one shows (a mouse's scrollbars take room; a trackpad's float over the
    content), so a list filling in never moves what's above or beside it. A menu
    or a select's list (`…-content`) is as wide as its options, and a scrollbar shows only once it's taller than the

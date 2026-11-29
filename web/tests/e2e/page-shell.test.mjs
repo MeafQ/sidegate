@@ -138,7 +138,7 @@ describe("an unreachable gateway", () => {
         for (let n = el; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity)
         return { box: [r.x, r.y, r.width, r.height].join(), opacity }
       }), selectors)
-      const SHOWN = ['header button[aria-label="WAN down"]', "nav[aria-label=Main]", "[data-slot=main] > div > div"]
+      const SHOWN = ['header button[aria-label="WAN down"]', "nav[aria-label=Main]", "[data-slot=main] > div > div > *"]
       const before = await looks(SHOWN)
       assert.equal(await mark.count(), 0, "no mark while connected")
       assert.deepEqual(before.map((l) => l.opacity), [1, 1, 1], "nothing dimmed while connected")
@@ -172,6 +172,25 @@ describe("an unreachable gateway", () => {
       await mark.waitFor({ state: "detached", timeout: 5000 })
       assert.deepEqual((await looks(SHOWN)).map((l) => l.opacity), [1, 1, 1], "nothing dimmed once connected")
     } finally {
+      await close()
+    }
+  })
+
+  test("17. while the gateway is unreachable a failed read's card and its Retry stay at full strength, and what the page shows around them dims", async () => {
+    daemon.set({ readFails: { "api/servers": Infinity } })
+    const { page, close } = await open("servers")
+    try {
+      const failed = page.locator("[data-slot=main] [data-read-failed]")
+      await failed.getByRole("button", { name: "Retry" }).waitFor()
+      daemon.stop()
+      await page.getByRole("button", { name: /^Gateway unreachable/ }).waitFor({ timeout: 10_000 })
+      const strength = (locator) => locator.evaluate((el) => { let o = 1; for (let n = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity); return o })
+      await until(async () => (await strength(page.getByRole("button", { name: "Filter", exact: true }))) === 0.5, "the toolbar dimmed")
+      assert.equal(await strength(failed), 1, "the failed read's words at full strength")
+      /* Its Retry is at half strength only while a read of its own is out. */
+      await until(async () => (await strength(failed.getByRole("button", { name: "Retry" }))) === 1, "and its Retry, once no read is out")
+    } finally {
+      daemon.start()
       await close()
     }
   })

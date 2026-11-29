@@ -73,7 +73,8 @@ export function RetryRead({ error, retry, retrying, place }: { error: unknown; r
 
 /** A read that failed, where its value would have stood: the muted mark, the reason muted, and Retry. No red, since red and amber
  * belong to dots, bars and the week. A page's read is a muted row of its own; in a `row` of something drawn, as a table's line,
- * Retry stands at the row's right end; inside a `frame` that is kept, as a chart's, the three stand on one centred line. */
+ * Retry stands at the row's right end; inside a `frame` that is kept, as a chart's, the three stand on one centred line. It is
+ * `data-read-failed`, which a page dimmed while the gateway is unreachable leaves at full strength. */
 export function ReadFailed({ error, retry, retrying, place = "page" }: { error: unknown; retry: () => void; retrying: boolean; place?: "page" | "row" | "frame" }) {
   const here = useId()
   const known = error instanceof ApiError
@@ -81,13 +82,13 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
   const words = failedWords(error)
   if (place !== "page") {
     return (
-      <span role="alert" className={cn("text-muted-foreground flex items-center gap-2", place === "row" && "w-full")}>
+      <span role="alert" data-read-failed className={cn("text-muted-foreground flex items-center gap-2", place === "row" && "w-full")}>
         <CircleXIcon aria-hidden className="size-3.5 shrink-0" /><span className={cn(place === "row" && "min-w-0 flex-1")}>{words}</span><RetryRead error={error} retry={retry} retrying={retrying} place={here} />
       </span>
     )
   }
   return (
-    <Alert className="bg-muted/50 text-muted-foreground flex min-h-10 items-center gap-2 py-1.5 pr-1.5 *:[svg]:translate-y-0">
+    <Alert data-read-failed className="bg-muted/50 text-muted-foreground flex min-h-10 items-center gap-2 py-1.5 pr-1.5 *:[svg]:translate-y-0">
       <CircleXIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">{words}</span>
       <RetryRead error={error} retry={retry} retrying={retrying} place={here} />
