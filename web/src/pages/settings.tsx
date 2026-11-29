@@ -160,7 +160,8 @@ type Retention = { days: number }
  * from 1y to 7d would prune what is kept. */
 const SETTINGS: Form<Retention, Settings, SettingsView> = {
   action: actions.settings,
-  what: "Settings",
+  /* Named for what it saves, as the API key's and Check for updates' toasts are. */
+  what: "Retention",
   blank: { days: 30 },
   stored: (data) => {
     const settings = data as SettingsView | undefined

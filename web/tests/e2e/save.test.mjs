@@ -212,7 +212,7 @@ describe("a form's write, against a fake daemon", () => {
       await page.locator("button[data-control=settings]").click()
       const said = toasts(page).filter({ hasText: "changed elsewhere" })
       await said.waitFor()
-      assert.equal(await words(said), "Settings changed elsewhere")
+      assert.equal(await words(said), "Retention changed elsewhere")
       assert.equal(await retention.getByRole("radio", { name: "90d", exact: true }).getAttribute("aria-checked"), "true")
       assert.equal(await page.locator("button[data-control=settings]").isEnabled(), true)
     } finally {

@@ -144,7 +144,7 @@ describe("what ends a write", () => {
       await save.click()
       const said = toastSaying(page, "HTTP 413")
       await said.waitFor()
-      assert.equal(await words(said), "Settings HTTP 413")
+      assert.equal(await words(said), "Retention HTTP 413")
       assert.equal(sent.length, 1, "sent once")
       assert.equal(await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio", { name: "7d", exact: true }).getAttribute("aria-checked"), "true", "the pick stays")
       assert.equal(putsTo("api/settings").length, 0)

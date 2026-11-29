@@ -11,7 +11,7 @@ describe("Settings", () => {
   const settingsSave = (page) => page.locator("button[data-control=settings]")
   const settingsRead = (page) => until(async () => (await picked(page)) === "30d", "the settings form")
   /** What a toast of Retention's Save names. */
-  const RETENTION_TOAST = "Settings"
+  const RETENTION_TOAST = "Retention"
   /** A control's ground as drawn over the page, once its transitions end: its colour, how saturated and light it is, and its words'
    * contrast on it and their weight. */
   const drawn = (locator) => locator.evaluate(async (el) => {
