@@ -44,6 +44,15 @@ export function focusQuietly(el: HTMLElement) {
   el.focus({ preventScroll: true })
 }
 
+/** The element a dialog opened from: what was focused as it began to draw, or, for an item of a menu that closes as the dialog
+ * opens, that menu's trigger. */
+export const openerOf = (): HTMLElement | null => {
+  const at = document.activeElement
+  const menu = at?.closest<HTMLElement>("[role=menu]")
+  const opener = menu?.id ? document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`) : at
+  return opener instanceof HTMLElement && opener !== document.body ? opener : null
+}
+
 /** Whether the keys are on nothing: the body, or a control that has left the page. */
 export const focusLost = () => {
   const at = document.activeElement

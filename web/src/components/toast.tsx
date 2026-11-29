@@ -5,6 +5,7 @@ import { Fact } from "@/components/card"
 import { MarkIcon } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
+import { focusLost, focusQuietly } from "@/lib/focus"
 import type { ControlKey, Toast } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
@@ -27,8 +28,31 @@ export function say(toast: Said, act: () => void): void {
   const id = `${toast.id}#${++count}`
   shown.set(toast.id, id)
   const gone = () => { if (shown.get(toast.id) === id) shown.delete(toast.id) }
-  sonner.custom(() => <ToastBody toast={toast} act={() => { sonner.dismiss(id); act() }} close={() => sonner.dismiss(id)} />, {
+  const leave = (then: () => void) => {
+    sonner.dismiss(id)
+    then()
+    keysOut(toast.id)
+  }
+  sonner.custom(() => <ToastBody toast={toast} act={() => leave(act)} close={() => leave(() => {})} />, {
     id, duration: toast.stays ? Infinity : undefined, onDismiss: gone, onAutoClose: gone,
+  })
+}
+
+/** Where the keys go once a press on a toast takes it, and them with it, away: where the toaster saw them come from, else the
+ * control the toast reports on, else the page's heading, never the body. A frame on, so the control is read as the press left it. */
+function keysOut(control: ControlKey) {
+  const pressed = document.activeElement
+  if (!(pressed instanceof HTMLElement) || pressed.closest("[data-sonner-toast]") === null) return
+  requestAnimationFrame(() => {
+    if (document.activeElement !== pressed) return
+    /* Leaving the toaster, it gives them back to what had them before it, if it saw one. */
+    pressed.blur()
+    if (!focusLost()) return
+    const anchor = [...document.querySelectorAll<HTMLElement>(`[data-control~="${CSS.escape(control)}"]`)].find((a) => a.offsetParent !== null && !a.matches(":disabled"))
+    anchor?.focus({ preventScroll: true })
+    if (!focusLost()) return
+    const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+    if (heading) focusQuietly(heading)
   })
 }
 

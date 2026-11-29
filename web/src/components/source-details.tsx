@@ -23,7 +23,7 @@ import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
 import { NAME_IN_USE, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
-import { focusBack } from "@/lib/focus"
+import { focusBack, openerOf } from "@/lib/focus"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -121,24 +121,15 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
   )
 }
 
-/** The element a dialog opened from: what was focused as it began to draw, or, for an item of a menu that closes as the dialog
- * opens, that menu's trigger. */
-const openerOf = (): HTMLElement | null => {
-  const at = document.activeElement
-  const menu = at?.closest<HTMLElement>("[role=menu]")
-  const opener = menu?.id ? document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`) : at
-  return opener instanceof HTMLElement && opener !== document.body ? opener : null
-}
-
 const FIELDS = "input:not([type=hidden]), textarea, select, [role=combobox]"
 
 /** The dialog a source's or a rule list's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
  * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. While `dirty`, each of them asks
  * before the draft goes, and Discard closes. A Cancel inside that is a `DialogClose` asks the same. Keep editing goes back to the
- * field last in focus, or the first, and the dialog's close to what it opened from, while that is still on the page. Its
- * description is for a screen reader. */
-export function SettingsDialog({ title, description, described = false, held, dirty = false, onClose, className, children }: {
-  title: string; description: string; held: boolean; dirty?: boolean; onClose: () => void; className?: string; children: ReactNode
+ * field last in focus, or the first, and the dialog's close to what it opened from, while that is still on the page, unless
+ * `givesBack` is off, as for a close onto another page, whose heading takes them. Its description is for a screen reader. */
+export function SettingsDialog({ title, description, described = false, held, dirty = false, givesBack = true, onClose, className, children }: {
+  title: string; description: string; held: boolean; dirty?: boolean; givesBack?: boolean; onClose: () => void; className?: string; children: ReactNode
   /** The description stands under the title, as a stored source's name does under Settings, rather than for a screen reader alone. */
   described?: boolean
 }) {
@@ -149,6 +140,7 @@ export function SettingsDialog({ title, description, described = false, held, di
   const stay = (e: Event) => { if (held) e.preventDefault() }
   const leave = () => { if (dirty) setAsking(true); else onClose() }
   const backToOpener = (e: Event) => {
+    if (!givesBack) return e.preventDefault()
     if (!opener?.isConnected) return
     e.preventDefault()
     focusBack(opener)
@@ -468,7 +460,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
   const f = `add-${opening}`
   return (
-    <SettingsDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
+    <SettingsDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} dirty={form.dirty} givesBack={added === undefined} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           <Field>

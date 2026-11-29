@@ -16,7 +16,7 @@ import { deleteTakes } from "@/lib/rule-sources"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
-import { focusBack } from "@/lib/focus"
+import { focusBack, openerOf } from "@/lib/focus"
 import { counted, timeLeft } from "@/lib/format"
 import { exitWords, listed, listName, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -339,7 +339,8 @@ function useNextFix(keys: readonly string[]) {
 /** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
  * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved, and the
  * row's line says where its traffic goes now, in the place the row stood while others are still to fix, or on its own once none is. It is opened by a press
- * elsewhere, with no trigger of its own, so it keeps what had the focus then and gives the focus back to it. */
+ * elsewhere, with no trigger of its own, so it keeps what had the focus then, a menu's trigger for an item of a menu, and gives the
+ * focus back to it. */
 export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   doomed: Doomed
   view: View
@@ -386,7 +387,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   if (!saved && moved.length > 0) setSaved(true)
   const fixes = (b: Blocking) => () => setFixing((was) => new Map(was).set(keyOf(b), b))
   const [rowsRef, closeRef] = useNextFix(blockers.map(keyOf))
-  const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
+  const [opener] = useState(openerOf)
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
       <AlertDialogContent className={cn((blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}

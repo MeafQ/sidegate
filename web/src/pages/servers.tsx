@@ -33,8 +33,9 @@ import { groupState, isExpired } from "@/lib/troubles"
 function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
   const state = groupState(group, servers)
   const exit = { kind: "group", group: group.id } as const
+  /* On touch the heading's icon buttons reach 8px under their line, so what takes the group stands that far below it. */
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1 pointer-coarse:gap-2">
       <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-center gap-x-2">
         <GroupDot state={state} said={state.troubles.map((t) => t.words)} card />
         {name}

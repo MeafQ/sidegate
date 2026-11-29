@@ -198,7 +198,8 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
 
   const main = (
     <div ref={(el) => { box.current = el; pipeline.container(el) }} className="flex flex-col gap-3" data-control={actions.splitRoute(splitRoute.id).control}>
-      <div className="flex flex-col gap-1">
+      {/* On touch the heading's icon buttons reach 8px under their line, so Used by stands that far below it. */}
+      <div className="flex flex-col gap-1 pointer-coarse:gap-2">
         <div data-slot="split-route-heading" className={HEADING}>
           <div className={TITLE}>
             <SplitIcon className="text-muted-foreground size-4 shrink-0" aria-hidden />

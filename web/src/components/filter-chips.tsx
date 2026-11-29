@@ -251,7 +251,8 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
                     <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
                   </Button>
                 </EditorPopover>
-                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+                {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
+                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:after:inset-x-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
               </ButtonGroup>
             )
           })}

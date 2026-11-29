@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,7 @@ import { cardLines, ServerName, StabilityCell, StabilityMark } from "@/component
 import { Fact } from "@/components/card"
 import { LAST_KNOWN, Pending, PingFigures, Quiet, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
+import { focusLost } from "@/lib/focus"
 import { stabilityOf } from "@/lib/failures"
 import { clock, ms } from "@/lib/format"
 import { pingPair } from "@/lib/health"
@@ -193,10 +194,20 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
 /** A segment that opens a card: no ground at rest, the muted one under the pointer, and the focus ring inside its cell. */
 const FACT_CELL = "outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
 
-/** A button whose write is out: the spinner before its word, and no press. */
+/** A button whose write is out: the spinner before its word, and no press, though it keeps the keys. Once its write lands it is gone
+ * with the trouble it fixed, and the keys it had go to its card's Exit, where that card is still on the page. */
 export function ActionButton({ pending, disabled = pending, onClick, children }: { pending: boolean; disabled?: boolean; onClick: () => void; children: string }) {
+  const button = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => () => {
+    const el = button.current
+    if (el === null || document.activeElement !== el) return
+    const exit = el.closest("[data-slot=card]")?.querySelector<HTMLElement>("[role=combobox]")
+    /* After the commit that takes the button away, so an Exit going with its whole card is left alone. */
+    queueMicrotask(() => { if (focusLost() && exit?.isConnected) exit.focus({ preventScroll: true }) })
+  }, [])
   return (
-    <Button size="sm" variant="outline" disabled={disabled} aria-busy={pending || undefined} onClick={onClick}>
+    <Button ref={button} size="sm" variant="outline" aria-disabled={disabled || undefined} aria-busy={pending || undefined} className="aria-disabled:cursor-default aria-disabled:opacity-50"
+      onClick={() => { if (!disabled) onClick() }}>
       {pending && <Spinner role={undefined} aria-label={undefined} aria-hidden />}{children}
     </Button>
   )

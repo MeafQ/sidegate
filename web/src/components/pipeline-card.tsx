@@ -57,8 +57,9 @@ const COLUMNS = "sm:grid-cols-[2.25rem_minmax(0,1fr)_1.75rem_minmax(0,1fr)_2.25r
 const COLUMNS_STATUS = "sm:grid-cols-[2.25rem_minmax(0,1.25fr)_1.75rem_minmax(0,0.85fr)_9rem_2.25rem]"
 /** A tier of a phone's row under its first, parted from the one above; wider, one line of the card's columns. */
 const TIER = "flex min-h-10 min-w-0 items-stretch border-t border-border/60 sm:min-h-9 sm:border-t-0"
-/** A picker flush in its cell: no box, its ring inside. */
-const FLUSH = "h-auto min-h-10 min-w-0 flex-1 rounded-none px-2.5 focus-visible:ring-inset sm:min-h-9"
+/** A picker flush in its cell: no box, its ring inside, and on touch no hit area past its edges, since the cell is 40px tall and its
+ * neighbours touch it. */
+const FLUSH = "h-auto min-h-10 min-w-0 flex-1 rounded-none px-2.5 focus-visible:ring-inset pointer-coarse:after:hidden sm:min-h-9"
 const ARROW = <span aria-hidden className="hidden items-start justify-center pt-3 sm:flex"><ArrowRightIcon className="text-muted-foreground/60 size-3.5" /></span>
 const CORNER = <CornerDownRightIcon aria-hidden className="text-muted-foreground ml-2.5 size-3.5 shrink-0 self-center sm:hidden" />
 /** What a route does now, at its Exit's end, read-only: wider, the status column with its hairline; on a phone as wide as what it
@@ -254,7 +255,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
           </SortableContext>
         </DndContext>
       )}
-      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none sm:justify-start sm:pl-[2.75rem]">
+      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none pointer-coarse:after:hidden sm:justify-start sm:pl-[2.75rem]">
         <PlusIcon aria-hidden />{add.words}
       </Button>
       <section aria-label="Default" className={cn("bg-muted/50 dark:bg-muted/40 flex items-stretch border-t", columns, defBlocked && FAILED_TINT)}>
@@ -287,7 +288,7 @@ function SortableRuleRow({ rule, n, named, still, warn, match, selected, classNa
       onFocus={(e) => { if (e.currentTarget.contains(e.target)) onChoose("focus") }}>
       <div className="flex min-w-0 items-stretch sm:contents">
         <Button ref={setActivatorNodeRef} type="button" variant="ghost" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"} disabled={still}
-          className={cn("h-auto min-h-10 w-9 shrink-0 self-stretch rounded-none p-0 text-[11px] font-medium tabular-nums focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0 sm:min-h-9 sm:w-full sm:self-start sm:pt-0",
+          className={cn("h-auto min-h-10 w-9 shrink-0 self-stretch rounded-none p-0 text-[11px] font-medium tabular-nums focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0 pointer-coarse:after:hidden sm:min-h-9 sm:w-full sm:self-start sm:pt-0",
             warn ? "text-warning" : "text-muted-foreground", still ? "cursor-default opacity-80 hover:bg-transparent disabled:opacity-80" : "hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
           {/* Its number at rest; under the pointer on its row, or with the keys on it, the grip that says it drags. The number stays
               drawn, unseen, so the button keeps its size and its words. */}
@@ -324,7 +325,7 @@ function RuleActions({ named, listed, locked, first, last, onInspect, onMove, on
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground h-auto min-h-10 w-9 shrink-0 rounded-none focus-visible:ring-inset" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
+        <Button type="button" data-part="actions" variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground h-auto min-h-10 w-9 shrink-0 rounded-none focus-visible:ring-inset pointer-coarse:after:hidden" aria-label={`Actions for ${named}`} title="Actions" disabled={locked}>
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>

@@ -5,11 +5,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { Fact } from "@/components/card"
-import { ButtonSpinner, FailedMark, Loaded, useRead } from "@/components/page"
+import { FailedMark, Loaded, useRead } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
 import { NoAnswer } from "@/components/source-details"
-import { Quiet, StillSaving, TONE_TEXT, Toned } from "@/components/status"
+import { Quiet, SaveButton, StillSaving, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateFact, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -93,12 +93,14 @@ function KeyField({ view }: { view: View | undefined }) {
     now.current = draft
     return () => { now.current = null }
   })
-  /* A landed key empties the field and disables Save, so the keys that pressed it go back to the field. */
+  /* Save keeps the keys while its write is out. A landed key empties the field and takes Save away, and a refused one disables it
+   * until the field changes, so either way the keys that pressed it go to the field. */
   const field = useRef<HTMLInputElement>(null)
   const save = useRef<HTMLButtonElement>(null)
+  const pressed = useKeysBack(pending, save)
   useEffect(() => {
-    if (landed && (focusLost() || document.activeElement === save.current)) field.current?.focus({ preventScroll: true })
-  }, [landed])
+    if ((landed || refused) && (focusLost() || document.activeElement === save.current)) field.current?.focus({ preventScroll: true })
+  }, [landed, refused])
   const press = () => {
     const sent = text
     setDraft({ kind: "sent", text: sent, landings: write.landings })
@@ -118,9 +120,7 @@ function KeyField({ view }: { view: View | undefined }) {
         </InputGroup>
         {/* Save stands while there is a key to save, as every editor's does while it holds an edit. */}
         {(pending || text.trim() !== "") && (
-          <Button ref={save} disabled={pending || refused} aria-busy={pending || undefined} data-control={actions.unifiKey.control} onClick={press}>
-            {pending && <ButtonSpinner />}Save
-          </Button>
+          <SaveButton ref={save} busy={pending} disabled={refused} data-control={actions.unifiKey.control} onClick={() => { pressed(); press() }}>Save</SaveButton>
         )}
         <StillSaving slow={pending && write.slow} />
       </div>
@@ -218,9 +218,7 @@ function AnalyticsForm() {
     }>
       {form.dirty && <Button variant="outline" disabled={out} onClick={() => { refocus.current = true; form.discard() }}>Discard</Button>}
       {(form.dirty || out) && (
-        <Button ref={save} disabled={out} aria-busy={out || undefined} data-control={actions.settings.control} onClick={() => { pressed(); form.press() }}>
-          {out && <ButtonSpinner />}Save
-        </Button>
+        <SaveButton ref={save} busy={out} data-control={actions.settings.control} onClick={() => { pressed(); form.press() }}>Save</SaveButton>
       )}
       <StillSaving slow={form.slow} />
     </AnalyticsCard>
@@ -266,7 +264,7 @@ function CheckForUpdatesBox() {
         : (
           <button type="button" role="checkbox" id={CHECK_FIELD} aria-checked={on} data-state={on ? "checked" : "unchecked"} disabled={stored === null}
             aria-disabled={busy || undefined} aria-busy={(busy && write.slow) || undefined} data-control={actions.checkForUpdates.control}
-            className={cn("group/box relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none after:absolute after:-inset-1.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50", busy && write.slow && "opacity-50")}
+            className={cn("group/box relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none after:absolute after:-inset-1.5 pointer-coarse:after:-inset-3.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50", busy && write.slow && "opacity-50")}
             onClick={() => { if (!busy) write.press({ checkForUpdates: !on }, { what: "Check for updates" }) }}>
             <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground dark:bg-input/30")}>
               {on && <CheckIcon className="size-3.5" />}
