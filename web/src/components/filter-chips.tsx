@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type Ref } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
@@ -6,8 +6,9 @@ import { ButtonGroup } from "@/components/ui/button-group"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { Checklist, Drawn, type Drawing, type FacetOption } from "@/components/facet"
+import { Checklist, Drawn, TickRows, type Drawing, type FacetOption } from "@/components/facet"
 import { TOOLBAR_FIELDS } from "@/components/page"
+import { CLOSING_TAKES_NOTHING, menuKeyHandOff, takeKeys } from "@/components/pickers"
 import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
 import { cn } from "@/lib/utils"
 
@@ -21,6 +22,9 @@ export type Pattern = { include: string; exclude: string }
 /** A condition as compared with another: order doesn't matter. */
 export const sameness = <T,>({ not, values }: { not: boolean; values: T[] }) => ({ not, values: values.toSorted() })
 const conditionSet = ({ not, values }: { not: boolean; values: unknown[] }) => not || values.length > 0
+
+/** An editor's search, held by its popover, which empties it as it closes and as its tab changes. */
+type Search = { search: string; setSearch: (search: string) => void }
 
 /** Every filter the server table offers. Each opens from its column's header, and all from the chip line's Filter button. `box` is
  * a group's box column: whether each server is ticked in the group. */
@@ -40,7 +44,7 @@ export type FieldValue<K extends FieldKey = FieldKey> = SetValue<K> | OneValue<K
 /** A filter as the table offers it: its label, a set's or a one's values drawn as its column's cells draw them, and the sets of
  * values a set's one press picks, `presets`. */
 export type FilterField =
-  | SetValue<FieldKey> & { label: string; options: FacetOption[]; presets?: readonly CountryRegion[] }
+  | SetValue<FieldKey> & { label: string; options: FacetOption[]; presets?: readonly CountryRegion[]; searched?: false }
   | OneValue<FieldKey> & { label: string; options: FacetOption[] }
   | PatternValue<FieldKey> & { label: string }
 
@@ -68,24 +72,29 @@ export function clearFields(fields: FieldValue[]) {
   }
 }
 
-/** A set's tick list under "is any of / is none of", and its presets where it has them. */
-function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) {
+/** A set's tick list under "is any of / is none of", and its presets where it has them, which give way to what a search finds, so
+ * its matches stand over a phone's keyboard. A short set has no search (`searched`). */
+function SetEditor({ field, search, setSearch }: { field: Extract<FilterField, { kind: "set" }> } & Search) {
   const { label } = field
   const counts = new Map(field.options.map((o) => [o.value, typeof o.aside === "number" ? o.aside : 0]))
-  const visiblePresets = (field.presets ?? []).filter((preset) => {
+  const visiblePresets = search !== "" ? [] : (field.presets ?? []).filter((preset) => {
     const active = hasRegion(field.value.values, preset)
     const count = preset.codes.reduce((sum, code) => sum + (counts.get(code) ?? 0), 0)
     return active || count > 0
   })
+  const ticks = {
+    facet: field.key, label, options: field.options, value: field.value.values, set: conditionSet(field.value),
+    onChange: (values: string[]) => field.onChange({ ...field.value, values }), onClear: () => field.onChange(NOT_SET),
+  }
   return (
-    <div className="flex flex-col gap-2">
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={field.value.not ? "none" : "any"}
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={field.value.not ? "none" : "any"} className="mx-2.5 shrink-0"
         onValueChange={(v) => { if (v) field.onChange({ ...field.value, not: v === "none" }) }}>
         <ToggleGroupItem value="any">is any of</ToggleGroupItem>
         <ToggleGroupItem value="none">is none of</ToggleGroupItem>
       </ToggleGroup>
       {visiblePresets.length > 0 && (
-        <div role="group" aria-label="Regions" className="flex flex-wrap gap-1">
+        <div role="group" aria-label="Regions" className="mx-2.5 flex shrink-0 flex-wrap gap-1">
           {visiblePresets.map((preset) => {
             const active = hasRegion(field.value.values, preset)
             return (
@@ -95,29 +104,20 @@ function SetEditor({ field }: { field: Extract<FilterField, { kind: "set" }> }) 
           })}
         </div>
       )}
-      <div className="-mx-2.5 -mb-2.5">
-        <Checklist facet={field.key} label={label} options={field.options} value={field.value.values} onChange={(values) => field.onChange({ ...field.value, values })} onClear={() => field.onChange(NOT_SET)} />
-      </div>
+      {field.searched === false ? <TickRows {...ticks} /> : <Checklist {...ticks} search={search} onSearchChange={setSearch} />}
     </div>
   )
 }
 
-/** A one-value filter's values, picked as every set's are: a stock checkbox per value, its words and its count, with no search and
- * no "is any of / is none of", since there are two. One picked is the condition; both or neither is none, and both stay ticked
- * while the list is open. The checkbox is the value's drawing here, so the words stand alone; its chip draws the value whole. */
+/** A one-value filter's values, as the box column's Selected and Not selected: one choice of the two, with its count, or neither,
+ * which a press on the chosen one goes back to. */
 function OneEditor({ field }: { field: Extract<FilterField, { kind: "one" }> }) {
-  const [both, setBoth] = useState(false)
-  const every = field.options.map((o) => o.value)
-  const picked = field.value !== null ? [field.value] : both ? every : []
-  const options = field.options.map((o) => ({ ...o, drawing: { words: o.drawing.words } }))
-  const pick = (values: string[]) => {
-    setBoth(values.length > 1)
-    field.onChange(values.length === 1 ? values[0] : null)
-  }
+  const first = field.options.find((o) => o.value === field.value) ?? field.options[0]
   return (
-    <div className="-mx-2.5 -mb-2.5">
-      <Checklist facet={field.key} label={field.label} options={options} value={picked} onChange={pick} searched={false} />
-    </div>
+    <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={field.label} value={field.value ?? ""} className="mx-2.5 mb-2.5"
+      onValueChange={(v) => field.onChange(v === "" ? null : v)}>
+      {field.options.map((o) => <ToggleGroupItem key={o.value} value={o.value} data-picker-focus={o === first || undefined} className="tabular-nums">{o.drawing.words} ({o.aside})</ToggleGroupItem>)}
+    </ToggleGroup>
   )
 }
 
@@ -132,12 +132,12 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
     if (value[to] === "") onChange({ ...value, [to]: value[side], [side]: "" })
   }
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2 px-2.5 pb-2.5">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={side} onValueChange={(v) => { if (v) turn(v as Side) }}>
         <ToggleGroupItem value="include">{SIDE_WORDS.include}</ToggleGroupItem>
         <ToggleGroupItem value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
       </ToggleGroup>
-      <Input className="h-7 font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder="Text or regex" spellCheck={false}
+      <Input data-picker-focus className="h-7 font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder="Text or regex" spellCheck={false}
         aria-invalid={field.refusal ? true : undefined} aria-describedby={field.refusal ? `${field.key}-refused` : undefined}
         value={value[side]} onChange={(e) => onChange({ ...value, [side]: e.target.value })} />
       {field.refusal && <FieldError id={`${field.key}-refused`} className="-mt-1">{field.refusal}</FieldError>}
@@ -145,29 +145,38 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
   )
 }
 
-/** Filters in one popover, a tab for each when there are several: a column's, or all of a tab's. */
-function Editors({ fields }: { fields: FilterField[] }) {
+/** Filters in one popover, a tab for each when there are several: a column's, or all of a tab's. A tab of its own empties the
+ * search. Only an editor's list gives way to a short screen. */
+function Editors({ fields, search, setSearch }: { fields: FilterField[] } & Search) {
   const [open, setOpen] = useState<string>(() => (fields.find(isSet) ?? fields[0]).key)
   const field = fields.find((f) => f.key === open) ?? fields[0]
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 pt-2.5">
       {fields.length > 1 && (
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} onValueChange={(v) => { if (v) setOpen(v) }}>
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} className="mx-2.5 shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
           {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. */}
           {fields.map((f) => <ToggleGroupItem key={f.key} className="relative" value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
-      {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} />}
+      {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />}
     </div>
   )
 }
 
+/** Where an editor's keys start: its search, its field, its first box or its choice, as a picker's do (`takeKeys`). */
+const FIRST_STOP = "[data-picker-focus], [cmdk-input]"
+
+/** A filter's editors in a popover, which keys and presses reach as a picker's do: the editor's first stop takes the keys as it
+ * opens, or under a finger its frame, and fading out it takes nothing (`CLOSING_TAKES_NOTHING`). */
 function EditorPopover({ fields, open, onOpenChange, children }: { fields: FilterField[]; open?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
+  const [search, setSearch] = useState("")
+  const content = useRef<HTMLDivElement>(null)
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={(on) => { if (!on) setSearch(""); onOpenChange?.(on) }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={16} className="w-80 max-w-[calc(100vw-2rem)]">
-        <Editors fields={fields} />
+      <PopoverContent ref={content} align="start" className="w-80 gap-0 p-0" onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
+        onKeyDown={menuKeyHandOff(search, setSearch)} {...CLOSING_TAKES_NOTHING}>
+        <Editors fields={fields} search={search} setSearch={setSearch} />
       </PopoverContent>
     </Popover>
   )
@@ -197,14 +206,10 @@ const oneDrawing = (field: Extract<FilterField, { kind: "one" }>): Drawing => {
   return field.options.find((x) => x.value === value)?.drawing ?? { words: value }
 }
 
-/** What a chip says: a pattern as the regex it is, a set as its values drawn, a one as its mark alone where it has one, since the
- * mark is the value; its words go to the chip's name. */
+/** What a chip says: a pattern as the regex it is, a set as its values drawn, a one as its value's words. */
 function readout(field: FilterField, side?: Side): ReactNode {
   if (field.kind === "pattern") return <><span className="text-muted-foreground">{field.label} {SIDE_WORDS[side as Side]}</span> <span className="font-mono">{field.value[side as Side]}</span></>
-  if (field.kind === "one") {
-    const drawing = oneDrawing(field)
-    return <><span className="text-muted-foreground">{field.label} is</span> <Drawn facet={field.key} drawing={drawing} wordsClassName={drawing.mark ? "sr-only" : undefined} /></>
-  }
+  if (field.kind === "one") return <><span className="text-muted-foreground">{field.label} is</span> {oneDrawing(field).words}</>
   const preset = field.presets && matchedRegion(field.value.values)
   if (preset) return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {preset.label}</>
   const chosen = field.value.values.map((v) => <Drawn key={v} facet={field.key} drawing={field.options.find((x) => x.value === v)?.drawing ?? { words: "Removed" }} />)
@@ -232,14 +237,30 @@ function cleared({ field, side }: Chip) {
 export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement> }) {
   const [editing, setEditing] = useState<string | null>(null)
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)
+  const line = useRef<HTMLDivElement>(null)
+  /* A chip that goes with the keys on it or in its editor, by its × or its editor closed on nothing set, gives them to the chip that
+   * took its place, else the one before it, else Filter. `keyed` is the chip the keys were last in. */
+  const shown = useRef<string[]>([])
+  const keyed = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const was = shown.current
+    shown.current = chips.map((c) => c.id)
+    const gone = keyed.current === null ? -1 : was.indexOf(keyed.current)
+    const active = document.activeElement
+    if (gone === -1 || shown.current.includes(was[gone]) || (active !== null && active !== document.body)) return
+    keyed.current = null
+    const edits = [...line.current?.querySelectorAll<HTMLElement>("[data-chip-edit]:not(:disabled)") ?? []]
+    const to = edits[Math.min(gone, edits.length - 1)] ?? line.current?.querySelector<HTMLElement>("[data-filter-add]:not(:disabled)")
+    to?.focus()
+  })
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+    <div ref={line} className="flex min-w-0 flex-1 flex-wrap items-center gap-2" onFocusCapture={() => { keyed.current = null }}>
       {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. Filter is a toolbar's
        * field, as tall as its search under a finger. */}
       <div className={cn("flex min-w-0 flex-auto flex-wrap items-center gap-2", TOOLBAR_FIELDS)}>
         {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
           <EditorPopover fields={fields}>
-            <Button ref={filterRef} variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
+            <Button ref={filterRef} data-filter-add variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
           </EditorPopover>
         )}
         <div role="group" aria-label="Filters" className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
@@ -247,9 +268,9 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
             /* A refused chip takes the stock invalid ring, the whole chip, its × too. */
             const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
             return (
-              <ButtonGroup key={chip.id} className="max-w-full min-w-0" aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
+              <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
                 <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-                  <Button variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
+                  <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
                     <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
                   </Button>
                 </EditorPopover>

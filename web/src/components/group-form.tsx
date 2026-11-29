@@ -30,7 +30,7 @@ const membersOf = (d: GroupDraft): Members => ({
 })
 const BLANK: GroupDraft = draftOf({ name: "", members: NO_MEMBERS } as GroupView)
 /** A filter is named in a conflict by its column, never by its chips. */
-const FILTER_WORDS: Record<Exclude<keyof GroupDraft, "name">, string> = { pattern: "Name filter", country: "Country filter", source: "Source filter", protocol: "Protocol filter", box: "Selected filter" }
+const FILTER_WORDS: Record<Exclude<keyof GroupDraft, "name">, string> = { pattern: "Name filter", country: "Country filter", source: "Source filter", protocol: "Protocol filter", box: "Selection filter" }
 
 /** A group's rule as one form of the write path, over what is stored. Its name is in the form's body as stored: a rename is a
  * single control of its own. */

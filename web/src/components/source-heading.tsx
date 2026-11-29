@@ -378,7 +378,7 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
       {off}
       <Popover>
         <PopoverTrigger asChild>{button()}</PopoverTrigger>
-        <PopoverContent align="end" collisionPadding={16} className="w-72 max-w-[calc(100vw-2rem)] gap-3 text-xs/relaxed">
+        <PopoverContent align="end" className="w-72 gap-3 text-xs/relaxed">
           <RefreshFailure r={r} way="card" />
         </PopoverContent>
       </Popover>

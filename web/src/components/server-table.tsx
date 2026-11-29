@@ -82,6 +82,8 @@ type Facet = {
     /** Every value there is, in order, so a rule can name one that no server has now. */
     all?: readonly string[]
     presets?: readonly CountryRegion[]
+    /** A short set of values, as Status's three, ticked with no search. */
+    searched?: false
   }
 }
 
@@ -92,6 +94,7 @@ const STATUS: Facet = { key: "status", label: "Status", values: {
   of: (s) => [rate(s).rating],
   draw: (rating) => ({ words: RATING_WORDS[rating as Rating], mark: <RatingMark rating={rating as Rating} /> }),
   offered: () => [...STATUSES],
+  searched: false,
 } }
 const COUNTRY: Facet = { key: "country", label: "Country", values: {
   of: (s) => (s.country.code ? [s.country.code] : []),

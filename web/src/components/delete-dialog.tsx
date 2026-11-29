@@ -210,7 +210,7 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
+        <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
@@ -272,7 +272,7 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
           </Button>
         ) : (
           <>
-            <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" exclude={doomedExits(doomed, view, servers)}
+            <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" exclude={doomedExits(doomed, view, servers)}
               onChange={(exit) => { setActing(true); onPress(); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
               label={`Exit of ${named}`} className="w-full sm:w-44" />

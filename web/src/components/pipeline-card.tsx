@@ -231,10 +231,8 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
                     head={(
                       <div data-field="list" className="flex min-w-0 flex-1 flex-col @row/main:self-start">
                         <ListPicker variant="ghost" value={rule.list} lists={view.ruleLists} sources={view.ruleSources} used={used} label={`Rule list of rule ${n}`} disabled={locked}
-                          className={cn(FLUSH, "min-h-9 aria-disabled:cursor-default aria-disabled:hover:bg-transparent @row/main:min-h-9")}
-                          onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} />
-                        {ruleList ? <ListLine list={ruleList} source={sourceOf(ruleList, view.ruleSources)} match={matchMark(verdict, i)} />
-                          : rule.list !== null && <span className="text-muted-foreground px-2.5 pb-2 text-[11px] leading-tight">List removed</span>}
+                          className={FLUSH} onChange={(to) => onChangeRule(rule.localKey, { list: to })} onNew={(text) => onNewList(rule.localKey, text)} />
+                        {ruleList && <ListLine list={ruleList} source={sourceOf(ruleList, view.ruleSources)} match={matchMark(verdict, i)} />}
                         {!dirty && live?.listPending === true && <Quiet className="px-2.5 pb-2 text-[11px] leading-tight">Update pending</Quiet>}
                       </div>
                     )}>

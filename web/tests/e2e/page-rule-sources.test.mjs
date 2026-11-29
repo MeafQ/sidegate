@@ -737,16 +737,17 @@ describe("a split route's rule lists", () => {
     }
   })
 
-  test("a bundle's or a profile's lists fold under its name in the picker, short within it and whole on the rule, with no Add all, and a search that could start a list starts one in the inspector", async () => {
+  test("a bundle's or a profile's lists stand under its name in the picker, always open, short within it and whole on the rule, with no Add all, and a search that could start a list starts one in the inspector", async () => {
     seed(US, bundle(), profile())
     seedSplit([ruleView("r1", "us", { kind: "block" })])
     const { page, close } = await open("split-routes/sr-tv", { width: WIDE })
     try {
       await main(page).getByRole("button", { name: "Add rule" }).click()
       const menu = opened(page)
-      await menu.getByRole("option", { name: /^RoscomVPN/ }).waitFor()
-      assert.equal(await menu.getByRole("option", { name: /^Proxy sites/ }).count(), 0, "folded")
-      await menu.getByRole("option", { name: /^RoscomVPN/ }).click()
+      const heading = menu.locator("[cmdk-group-heading]").filter({ hasText: /^RoscomVPN/ })
+      await heading.waitFor()
+      assert.equal((await heading.innerText()).replace(/\s+/g, " "), "RoscomVPN 3 lists", "its name and how many lists it holds head its section")
+      assert.equal(await menu.getByRole("option", { name: /^RoscomVPN/ }).count(), 0, "a section's name is its heading, never a row to unfold")
       await menu.getByRole("option", { name: /^Proxy sites/ }).click()
       await until(async () => (await listOfRule(page, 2).innerText()) === "RoscomVPN · Proxy sites", "named whole on the rule")
       await listOfRule(page, 2).click()
@@ -795,7 +796,7 @@ describe("a split route's rule lists", () => {
     }
   })
 
-  test("each opening unfolds the group of the list picked", async () => {
+  test("each opening is on the list picked, highlighted, in the medium weight beside the violet check and in sight, with the search it was picked by gone", async () => {
     seed(US, profile())
     seedSplit([ruleView("r1", "us", { kind: "block" })])
     const { page, close } = await open("split-routes/sr-tv")
@@ -805,7 +806,20 @@ describe("a split route's rule lists", () => {
       await opened(page).getByRole("option", { name: /^Proxy sites/ }).click()
       await until(async () => (await listOfRule(page, 1).innerText()) === "RoscomVPN · Proxy sites", "picked")
       await listOfRule(page, 1).click()
-      await opened(page).getByRole("option", { name: /^Proxy sites/ }).waitFor({ timeout: 2_000 })
+      const menu = opened(page)
+      assert.equal(await menu.locator("[cmdk-input]").inputValue(), "", "the search it was picked by is gone")
+      const current = menu.locator("[cmdk-item][data-current]")
+      await until(async () => (await current.getAttribute("aria-selected")) === "true", "the list picked is highlighted")
+      assert.deepEqual(await menu.locator("[cmdk-item][data-current]").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0])), ["Proxy sites"], "it alone is current")
+      const look = await current.evaluate((row) => {
+        const check = row.querySelector("svg.lucide-check")
+        const [list, at] = [row.closest("[cmdk-list]").getBoundingClientRect(), row.getBoundingClientRect()]
+        return { weight: getComputedStyle(row).fontWeight, check: check !== null, inSight: at.top >= list.top && at.bottom <= list.bottom }
+      })
+      assert.equal(look.weight, "500", "medium weight")
+      assert.ok(look.check, "its check stands in its lead")
+      assert.ok(look.inSight, "scrolled into sight")
+      assert.ok(await current.locator("svg.lucide-check").evaluate((svg) => svg.classList.contains("text-primary")), "the check is violet")
     } finally {
       await close()
     }

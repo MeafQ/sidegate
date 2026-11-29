@@ -161,7 +161,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const allFields: FilterField[] = (filters?.fields ?? []).map((field: FieldValue) => {
     const facet = FACET_OF.get(field.key) ?? { key: field.key, label: field.key }
     const tally = tallies.get(field.key) ?? NO_OPTIONS
-    if (field.kind === "set") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value.values, names), presets: facet.values?.presets }
+    if (field.kind === "set") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value.values, names), presets: facet.values?.presets, searched: facet.values?.searched }
     if (field.kind === "one") return { ...field, label: facet.label, options: optionsOf(facet, tally, field.value === null ? [] : [field.value], names) }
     return { ...field, label: facet.label }
   })

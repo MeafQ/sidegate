@@ -650,7 +650,9 @@ describe("the reference feed", () => {
     /* Each value drawn under `selector`: its filter, its words and whether they're in sight, its mark, and an option's count. */
     const drawn = (selector) => page.evaluate((sel) => [...document.querySelectorAll(`${sel} [data-facet]`)].map((el) => ({
       facet: el.dataset.facet, words: el.lastElementChild.textContent, shown: el.lastElementChild.getBoundingClientRect().width > 1, mark: el.querySelector(":scope > [aria-hidden]")?.innerHTML ?? "",
-      count: el.closest("[role=option]")?.querySelector(":scope > .tabular-nums").textContent ?? null, ticked: el.closest("[role=option]")?.ariaChecked === "true",
+      /* A searched list's value is an option; a short one's, as Status's, a box's label. */
+      count: el.closest("[role=option], label")?.querySelector(":scope > .tabular-nums").textContent ?? null,
+      ticked: (el.closest("[role=option]") ?? el.closest("label")?.querySelector("[role=checkbox]"))?.ariaChecked === "true",
     })), selector)
     try {
       for (const [tab, facets] of [["servers", ["status", "country", "source", "protocol"]], ["sources/acme", []]]) {
@@ -681,13 +683,13 @@ describe("the reference feed", () => {
           const tabs = await dialog.locator('[aria-label="Filter"]').getByRole("radio").all()
           for (const filter of tabs.length ? tabs : [null]) {
             await filter?.click()
-            const options = (await drawn("[role=dialog] [role=option]")).filter((o) => o.count !== "0")
+            const options = (await drawn("[role=dialog] :is([role=option], label)")).filter((o) => o.count !== "0")
             options.forEach(({ facet, words, mark }) => same("an option")({ facet, words, mark }))
             assert.ok(options.every((o) => o.shown), `${tab}: an option shows its words`)
             const pick = options.find((o) => !o.ticked)
             if (!pick) continue
             offered.add(pick.facet)
-            await dialog.getByRole("option").filter({ has: page.locator(`[data-facet=${pick.facet}]`) }).filter({ hasText: pick.words }).first().click()
+            await dialog.locator("[role=option], label").filter({ has: page.locator(`[data-facet=${pick.facet}]`) }).filter({ hasText: pick.words }).first().click()
           }
           await page.keyboard.press("Escape")
           await dialog.waitFor({ state: "detached" })
@@ -767,7 +769,7 @@ describe("the reference feed", () => {
         await all.page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
         await all.page.keyboard.press("Escape")
         await all.page.getByRole("button", { name: "Search" }).click()
-        await all.page.getByPlaceholder("Search", { exact: true }).fill("zzzz")
+        await all.page.getByRole("textbox", { name: "Search servers" }).fill("zzzz")
         await all.page.getByText("No match", { exact: true }).waitFor()
         await inReach(all.page, `Country beside an open search at ${width} px`)
       } finally {

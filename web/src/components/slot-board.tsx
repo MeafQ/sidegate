@@ -393,7 +393,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
           <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(31rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
+      <PopoverContent align="start" className="@container/menu w-[min(31rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
         <SplitRoutes slot={slot} rows={splitRows(slot, view)} name={name} view={view} servers={servers} onClose={() => setOpen(false)} />
       </PopoverContent>
     </Popover>

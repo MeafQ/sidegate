@@ -1,17 +1,15 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode, type SyntheticEvent } from "react"
-import { flushSync } from "react-dom"
+import { useMemo, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode } from "react"
 import { Link } from "react-router"
-import { BanIcon, CheckIcon, ChevronsUpDownIcon, CircleXIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
+import { BanIcon, CircleXIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
-import { CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
-import { ListSearch, Menu, menuKeyHandOff, moves, searchOf } from "@/components/pickers"
+import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { splitRouteTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
@@ -31,18 +29,6 @@ import { cn } from "@/lib/utils"
 const COL = { ping: "w-24 @max-[24rem]/menu:w-12", stability: "w-20 @max-[24rem]/menu:w-16" }
 const PING_WIDE = "@max-[24rem]/menu:hidden"
 const CELLS = "flex shrink-0 items-center justify-end text-right whitespace-nowrap tabular-nums [&>span]:shrink-0"
-/* The item adds its own invisible check after the row, which would push the columns out of line with the headers. */
-export const NO_TRAILING_CHECK = "[&>svg:last-child]:hidden"
-
-/** The Exit the route is on: its row in the medium weight beside the violet check, so cmdk's highlight, on the first row as the
- * menu opens, is never taken for it. */
-const current = (chosen: boolean, ...classes: Parameters<typeof cn>) => ({ "data-current": chosen || undefined, className: cn(NO_TRAILING_CHECK, chosen && "font-medium", ...classes) })
-
-/** What starts an option: its dot, or Direct's and Block's mark, and on the picked option the check in its place, so the check
- * takes no room of its own from the name. */
-function Lead({ chosen, children }: { chosen: boolean; children: ReactNode }) {
-  return <span className="flex w-2 shrink-0 justify-center">{chosen ? <CheckIcon className="text-primary size-3.5 shrink-0" aria-hidden /> : children}</span>
-}
 
 /** A section's header: its name, and Ping and Stability over their cells. A name that wraps keeps them on its last line. Stability's
  * card, as every option's, opens beside its own trigger, and flips to its left where the screen has no room on its right. */
@@ -67,17 +53,16 @@ function Head({ title }: { title: ReactNode }) {
 type Opened = { by: "keys" } | { by: "trigger"; card: string } | null
 const endKeys = (o: Opened): Opened => (o?.by === "keys" ? null : o)
 
-/** Which of the menu's cards is open, held by the menu so one is open at a time. `held` gives a card its state. */
-function useOptionCards() {
-  const [highlighted, setHighlighted] = useState("")
-  const [opened, setOpened] = useState<Opened>(null)
+/** Which of the menu's cards is open, held by the menu so one is open at a time: the picker's highlight and what opened one.
+ * `held` gives a card its state. */
+function optionCards(highlighted: string, setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void) {
   const held = (card: string): Held => ({
     open: opened?.by === "keys" ? highlighted === card : opened?.card === card,
     onOpenChange: (on) => setOpened((o) => (on ? { by: "trigger", card } : o?.by === "trigger" && o.card === card ? null : o)),
   })
   return { highlighted, setHighlighted, setOpened, held }
 }
-type OptionCards = ReturnType<typeof useOptionCards>
+type OptionCards = ReturnType<typeof optionCards>
 
 /** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. The option's words carry
  * the card's sentence. Its tap area is the row's height. */
@@ -123,12 +108,10 @@ function PendingOptions() {
   return (
     <CommandGroup forceMount heading={<Head title={SINGLE_SERVERS} />}>
       {["w-28", "w-20", "w-24"].map((width) => (
-        <CommandItem key={width} forceMount disabled value={`reading:${width}`} className={NO_TRAILING_CHECK}>
-          <Lead chosen={false}><RatingMark rating="none" /></Lead>
+        <PickerItem key={width} forceMount disabled value={`reading:${width}`} lead={<RatingMark rating="none" />} aside={<PendingStats />}>
           <Skeleton className={cn("h-2 rounded-full", width)} />
           <span className="flex-1" />
-          <PendingStats />
-        </CommandItem>
+        </PickerItem>
       ))}
     </CommandGroup>
   )
@@ -164,14 +147,14 @@ const ALL: OwnerExit = { kind: "all" }
 function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltInExitView; servers: Map<ServerView["id"], ServerView>; chosen: boolean; stats: ReactNode; onPick: () => void; list: Read<unknown> }) {
   const empty = all.resolved.length === 0
   return (
-    <CommandItem {...current(chosen, empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}>
-      <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={groupState(all, list.state === "read" ? servers : null)} said={empty ? ["No servers"] : undefined} /></Lead></span>
+    <PickerItem current={chosen} className={cn(empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}
+      lead={<GroupDot state={groupState(all, list.state === "read" ? servers : null)} said={empty ? ["No servers"] : undefined} />}
+      aside={empty ? null : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={all.name} held={all.resolved.length} muted={empty} />
         {empty && <Toned tone="bad">No servers</Toned>}
       </span>
-      {empty ? null : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}
-    </CommandItem>
+    </PickerItem>
   )
 }
 
@@ -189,29 +172,26 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   const empty = held === 0
   if (standing.dot.kind === "first") {
     return (
-      <CommandItem {...current(chosen)} value={row.id} keywords={[row.name]} disabled>
-        <Lead chosen={chosen}><GroupDot state={standing.dot} /></Lead>
+      <PickerItem current={chosen} value={row.id} keywords={[row.name]} disabled lead={<GroupDot state={standing.dot} />} aside={<PendingStats />}>
         <span className="text-muted-foreground min-w-0 flex-1 truncate">{row.name}</span>
-        <PendingStats />
-      </CommandItem>
+      </PickerItem>
     )
   }
   return (
-    <CommandItem {...current(chosen, empty && "items-start")} value={row.id} keywords={[row.name]}
-      onSelect={() => { if (!empty) onPick() }}>
-      <span className="flex h-[1.625em] shrink-0 items-center"><Lead chosen={chosen}><GroupDot state={standing.dot} said={empty ? standing.troubles.map((t) => t.words) : undefined} /></Lead></span>
+    <PickerItem current={chosen} className={cn(empty && "items-start")} value={row.id} keywords={[row.name]}
+      onSelect={() => { if (!empty) onPick() }} lead={<GroupDot state={standing.dot} said={empty ? standing.troubles.map((t) => t.words) : undefined} />}
+      aside={empty ? (
+        <Button asChild size="sm" variant="outline" className="self-center">
+          <Link to={row.to} onClick={(e) => { e.stopPropagation(); onOpen() }}>Open</Link>
+        </Button>
+      ) : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={row.name} held={held} muted={empty} />
         {empty && standing.troubles.length > 0 && (
           <span className="text-muted-foreground">{standing.troubles.map((t, i) => <span key={t.kind} className={TONE_TEXT[t.tone]}>{i > 0 && " · "}{t.words}</span>)}</span>
         )}
       </span>
-      {empty ? (
-        <Button asChild size="sm" variant="outline" className="self-center">
-          <Link to={row.to} onClick={(e) => { e.stopPropagation(); onOpen() }}>Open</Link>
-        </Button>
-      ) : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}
-    </CommandItem>
+    </PickerItem>
   )
 }
 
@@ -223,10 +203,10 @@ const optionKeywords = (server: ServerView, source: string) => [server.label, so
  * source giving way first and both whole on hover, and what the menu puts at its end, level with the first line. */
 function ServerOption({ server, source, chosen = false, children, ...item }: {
   server: ServerView; source: string; chosen?: boolean; children: ReactNode
-} & Omit<ComponentProps<typeof CommandItem>, "value" | "keywords" | "children" | "className">) {
+} & Omit<ComponentProps<typeof PickerItem>, "value" | "keywords" | "children" | "className" | "current" | "lead" | "aside">) {
   return (
-    <CommandItem {...current(chosen, "items-start")} value={optionValue(server)} keywords={optionKeywords(server, source)} {...item}>
-      <span className="flex h-[1.625em] shrink-0 items-center gap-2"><Lead chosen={chosen}><RatingDot server={server} /></Lead><Flag code={server.country.code} /></span>
+    <PickerItem current={chosen} className="items-start" value={optionValue(server)} keywords={optionKeywords(server, source)} lead={<RatingDot server={server} />} aside={children} {...item}>
+      <span className="flex h-[1.625em] shrink-0 items-center"><Flag code={server.country.code} /></span>
       {/* The source truncates first, as a provider's name is wider than its server's remarks in a narrow menu. */}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${server.label} · ${source}`}>
@@ -239,25 +219,17 @@ function ServerOption({ server, source, chosen = false, children, ...item }: {
           <Quiet className="min-w-0 whitespace-pre @min-[24rem]/menu:overflow-hidden @min-[24rem]/menu:text-ellipsis">{" "}· {source}</Quiet>
         </span>
       </span>
-      {children}
-    </CommandItem>
+    </PickerItem>
   )
 }
 
 /** The read of a menu's list that failed, under its search and outside the list, so cmdk's highlight, filter and groups never
- * meet it: the reason and Retry on one line, whatever the search holds. Retry has the menu's keys (`Menu`). It holds
- * the keys only while it can act: once its read is out, or the read lands and it goes, they are back in the search. Named for
- * what it lists, as a dialog's failed row stands in its named section. */
+ * meet it: the reason and Retry on one line, whatever the search holds. Retry has the menu's keys (`Menu`), which it gives back
+ * once its read is out or the read lands and it goes. Named for what it lists, as a dialog's failed row stands in its named
+ * section. */
 function FailedList({ what, read: failed }: ListFailure) {
-  const row = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = row.current
-    const giveBack = () => { if (el?.contains(document.activeElement)) searchOf(el)?.focus() }
-    if (failed.retrying) giveBack()
-    return giveBack
-  }, [failed.retrying])
   return (
-    <div ref={row} role="group" aria-label={what} className="flex min-h-9 items-center px-3.5 pt-1">
+    <div role="group" aria-label={what} className="flex min-h-9 items-center px-3.5 pt-1">
       <ReadFailed {...failed} place="row" />
     </div>
   )
@@ -265,85 +237,6 @@ function FailedList({ what, read: failed }: ListFailure) {
 
 /** The failed read of what a menu lists, and the name of what that is. */
 type ListFailure = { what: string; read: FailedRead }
-
-/** A key or a press part that comes to a menu fading out ends there: the menu does nothing with it, and nothing under it hears it. */
-const takeNothing = (e: SyntheticEvent<HTMLElement>) => {
-  if (e.currentTarget.dataset.state !== "closed") return
-  e.preventDefault()
-  e.stopPropagation()
-}
-const CLOSING_TAKES_NOTHING = {
-  onKeyDownCapture: takeNothing, onPointerDownCapture: takeNothing, onPointerUpCapture: takeNothing,
-  onMouseDownCapture: takeNothing, onMouseUpCapture: takeNothing, onClickCapture: takeNothing,
-}
-
-/** A menu's frame: the popover a phone gets 16px in from its edges, the search, the failed read of what it lists if it failed, and
- * the list in what's left of the screen, with one card of its rows open at a time. A tap or a click on that card's face closes it
- * and does nothing else: the card stands outside the menu's frame, and its click would reach its row through React's tree and
- * pick it. Every pick in the menu closes it, and from its first pick the menu takes no other: closed, by a pick or any other way,
- * it fades as every popover does and takes no key or press until it has gone. The popover's own state says the menu is closing,
- * so the rule needs no word from a pick, and a list a pick leaves open, as a filter's checklist, takes its next pick. Opened, the
- * menu has the keys in its search, opened again as it fades too, where the popover, still mounted, gives the focus nothing; its
- * highlight is on the option picked now, scrolled into sight. */
-function MenuFrame({ open, search, setSearch, cards, failed = null, align = "start", header, footer, children }: {
-  open: boolean; search: string; setSearch: (search: string) => void; cards: OptionCards; failed?: ListFailure | null
-  align?: "start" | "end"
-  /** A band over the search, in sight whatever the list scrolls to or the search holds. */
-  header?: ReactNode
-  /** A line under the list, in sight whatever the list scrolls to. */
-  footer?: ReactNode
-  children: ReactNode
-}) {
-  const { setOpened, setHighlighted } = cards
-  const content = useRef<HTMLDivElement>(null)
-  /* On a touch screen the keyboard a focused search brings up would cover the menu, so there the menu itself takes the keys and a
-   * tap in the search brings the keyboard. */
-  const toSearch = () => {
-    if (matchMedia(TOUCH).matches) content.current?.focus({ preventScroll: true })
-    else content.current?.querySelector<HTMLElement>("[cmdk-input]")?.focus({ preventScroll: true })
-  }
-  useLayoutEffect(() => {
-    if (!open) return
-    toSearch()
-    /* It opens on the Exit picked now, highlighted and scrolled to the list's middle, so the reader sees where they are first: a
-     * frame on, once cmdk has highlighted its first row. */
-    const frame = requestAnimationFrame(() => {
-      const row = content.current?.querySelector<HTMLElement>("[cmdk-item][data-current]:not([data-disabled=true])")
-      const value = row?.getAttribute("data-value")
-      const list = row?.closest<HTMLElement>("[cmdk-list]")
-      if (!row || !value || !list) return
-      flushSync(() => setHighlighted(value))
-      const [at, box] = [row.getBoundingClientRect(), list.getBoundingClientRect()]
-      list.scrollTop += at.top - box.top - (box.height - at.height) / 2
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [open, setHighlighted])
-  return (
-    /* The popover's own first focus would land on the band's first button, Keep on a timed switch, where a held Enter keeps it:
-     * the search takes it instead. */
-    <PopoverContent ref={content} align={align} collisionPadding={16} className="@container/menu max-h-(--radix-popover-content-available-height) w-[min(32rem,calc(100vw-2rem))] p-0"
-      onOpenAutoFocus={(e) => { e.preventDefault(); toSearch() }}
-      onKeyDown={menuKeyHandOff(search, setSearch)}
-      {...CLOSING_TAKES_NOTHING}>
-      <Menu className="min-h-0" highlighted={cards.highlighted} onHighlight={cards.setHighlighted} onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
-        onClickCapture={(e) => {
-          if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
-          e.stopPropagation()
-          setOpened(null)
-        }}>
-        {header}
-        <ListSearch placeholder="Search" label="Search exits" value={search} onValueChange={setSearch} />
-        {failed && <FailedList {...failed} />}
-        {/* The frame stands in what's left of the screen, and the list alone gives way, so the band, the search and the footer
-         * stay whole however the footer wraps. */}
-        <CommandList className="max-h-[min(30rem,75vh)] min-h-0">
-          {children}
-        </CommandList>
-        {footer && <div data-slot="menu-footer" className="mt-1 flex border-t px-1 pt-1 pb-0">{footer}</div>}
-      </Menu>
-    </PopoverContent>
-  )
-}
 
 /** The most servers the Exit menu draws before Show all: the first listed, or the best matches of a search. A list no longer than
  * this is drawn whole and filtered by cmdk. */
@@ -369,14 +262,17 @@ function SplitOption({ splitRoute, chosen, trouble, groups, sources, servers, ru
     { words: `Everything else → ${defaultWords}`, drawn: <span><Quiet>Everything else → </Quiet>{defaultWords}</span> },
   ]
   return (
-    <CommandItem {...current(chosen)} value={`split:${splitRoute.id}`} keywords={[splitRoute.name, "split", defaultWords]} onSelect={onPick}>
-      <Lead chosen={chosen}><SplitIcon className={cn("-mx-0.5 size-3.5", troubled ? "text-destructive" : "text-muted-foreground")} aria-hidden /></Lead>
+    <PickerItem current={chosen} value={`split:${splitRoute.id}`} keywords={[splitRoute.name, "split", defaultWords]} onSelect={onPick}
+      lead={<SplitIcon className={cn("-mx-0.5 size-3.5", troubled ? "text-destructive" : "text-muted-foreground")} aria-hidden />}
+      aside={(
+        /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
+        <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
+          {/* Its trouble in words before the rest, so the red mark is never all that says it. */}
+          <Quiet className="min-w-0 truncate tabular-nums" title={trouble ? `${trouble.words} · ${summary}` : summary}>{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
+        </OptionFact>
+      )}>
       <span className="min-w-0 flex-1 truncate">{splitRoute.name}</span>
-      <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex shrink-0 items-center py-1.5">
-        {/* Its trouble in words before the rest, so the red mark is never all that says it. */}
-        <Quiet className="shrink-0 tabular-nums">{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
-      </OptionFact>
-    </CommandItem>
+    </PickerItem>
   )
 }
 
@@ -408,14 +304,12 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   return (
     <>
       {!serverOnly && <CommandGroup>
-        <CommandItem {...current(value?.kind === "direct")} value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })}>
-          <Lead chosen={value?.kind === "direct"}><GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
+        <PickerItem current={value?.kind === "direct"} value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })} lead={<GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
           <span className="flex-1">Direct</span>
-        </CommandItem>
-        <CommandItem {...current(value?.kind === "block")} value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })}>
-          <Lead chosen={value?.kind === "block"}><BanIcon className="text-muted-foreground -mx-0.5" aria-hidden /></Lead>
+        </PickerItem>
+        <PickerItem current={value?.kind === "block"} value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })} lead={<BanIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
           <span className="flex-1">Block</span>
-        </CommandItem>
+        </PickerItem>
       </CommandGroup>}
       {splitRows.length > 0 && (
         <CommandGroup heading="Split routes">
@@ -462,7 +356,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
           {/* Past the search's filter and last whatever the search holds, since it stands for the matches not drawn. Pressed, the
             * highlight goes to the first of them. */}
           {drawn.length < matching.length && (
-            <CommandItem forceMount value="servers:all" className={cn(NO_TRAILING_CHECK, "text-muted-foreground")} onSelect={() => {
+            <CommandItem forceMount value="servers:all" className="text-muted-foreground" onSelect={() => {
               const next = matching.find((s, i) => i >= MOST_SERVERS && serverStanding(s) !== "unsupported")
               setShowAll(true)
               setHighlighted(next ? optionValue(next) : "")
@@ -496,8 +390,6 @@ type ExitMenuProps = {
   placeholder?: string
   /** The Exits to omit from the menu, as the ones a delete takes with it. */
   exclude?: (exit: Exit) => boolean
-  /** Marks the combobox invalid when a field still needs a value. */
-  invalid?: boolean
   /** A pick is out: the menu takes no other, and the value stays at full strength, since the line under it is what waits. */
   busy?: boolean
   /** The route is applying the value: a spinner in the chevron's place. */
@@ -527,35 +419,19 @@ type Timed = {
 type Hold = "always" | HoldSeconds
 const HOLDS: readonly Hold[] = ["always", ...HOLD_SECONDS]
 
-/** A screen whose pointer is a finger. */
-const TOUCH = "(pointer: coarse)"
-
 /** A held Enter's repeats press nothing: the Enter that opened the menu lands in its search, never on the band's Keep or Revert. */
 const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
 /** The band over a slot's search while a timed switch holds: how long is left, then Keep and Revert, each naming where it leaves
  * the slot, in the order and the words of the timer's card on the tile. */
 function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert: SlotRevert; current: string; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
-  const bandRef = useRef<HTMLDivElement>(null)
-  const inBand = useRef(false)
-  useLayoutEffect(() => {
-    const band = bandRef.current
-    const content = band?.closest<HTMLElement>("[data-slot=popover-content]")
-    return () => {
-      const active = document.activeElement
-      if (content && (band?.contains(active) || (inBand.current && (active === null || active === document.body)))) {
-        const target = matchMedia(TOUCH).matches ? content : content.querySelector<HTMLElement>("[cmdk-input]")
-        target?.focus({ preventScroll: true })
-      }
-    }
-  }, [])
   const left = timeLeft(revert.at, now)
+  /* In the menu a phone gets, Keep and Revert take a line of their own under how long is left, and a line each where they don't fit
+   * side by side. */
   return (
-    <div ref={bandRef} data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3"
-      onFocusCapture={() => { inBand.current = true }}
-      onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inBand.current = false }}>
+    <div data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 @max-[24rem]/menu:h-auto @max-[24rem]/menu:flex-col @max-[24rem]/menu:items-stretch @max-[24rem]/menu:py-2">
       <span className="shrink-0 text-xs font-medium whitespace-nowrap tabular-nums" aria-label={`Temporary, reverts in ${left.heard}`}>Temporary · {left.shown} left</span>
-      <span className="ml-auto flex min-w-0 items-center gap-1">
+      <span className="ml-auto flex min-w-0 items-center gap-1 @max-[24rem]/menu:ml-0 @max-[24rem]/menu:flex-wrap @max-[24rem]/menu:*:flex-auto">
         <Button type="button" size="sm" variant="outline" className="min-w-0" title={`Keep ${current}`} onKeyDown={noRepeat} onClick={onKeep}>
           <span className="truncate">Keep {current}</span>
         </Button>
@@ -588,28 +464,48 @@ const holdName = (hold: Hold) => (hold === "always" ? "Always" : holdWords(hold)
  * A slot's tile passes `timed`: a footer then offers a pick for a while, and a band over the search, while one holds, Keep and the way
  * back. A pick of the Exit a timed switch returns to goes back now; of the Exit it is on, Always keeps it and a hold starts it again. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, serverOnly = false, list, label, placeholder = "Select exit", exclude, invalid = false, busy = false, pending = false, align, variant = "outline", className } = props
-  const [open, setOpen] = useState(false)
-  const [search, setSearch] = useState("")
+  const { value, groups, servers, sources, splitRoutes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", className } = props
   const failed = failureOf(list)
-  const cards = useOptionCards()
-  const { setOpened } = cards
+  const [opened, setOpened] = useState<Opened>(null)
+  const [hold, setHold] = useState<Hold>("always")
+  const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
+  return (
+    <Picker busy={busy} onOpenChange={(on) => { if (on) setHold("always"); setOpened(null) }}>
+      <PickerTrigger variant={variant} label={label} pending={pending} className={className}>
+        <span className="flex min-w-0 items-center gap-1.5">
+          {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
+          {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
+          {value?.kind === "split" && <SplitIcon className="text-muted-foreground" aria-hidden />}
+          {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
+          {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
+            : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
+            : value.kind === "server" && !servers.has(value.server) && failed ? <CircleXIcon className="text-muted-foreground" aria-hidden />
+            : <span className="truncate" title={words(value)}>{words(value)}</span>}
+        </span>
+      </PickerTrigger>
+      <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
+    </Picker>
+  )
+}
+
+/** The Exit menu's popover: the band of a timed switch, the search, the server list's failed read, the options and Switch for.
+ * A tap or a click on an option's card's face closes the card and does nothing else: the card stands outside the menu's frame,
+ * and its click would reach its row through React's tree and pick it. */
+function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words }: {
+  menu: ExitMenuProps; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
+}) {
+  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, serverOnly = false, list, exclude, align } = props
+  const { search, highlighted, setHighlighted, setOpen } = usePicker()
+  const failed = failureOf(list)
+  const cards = optionCards(highlighted, setHighlighted, opened, setOpened)
   const exits = useStandings()
   const now = useNow()
-  const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
   const timed = props.allowSplit ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
   const base = timed?.revert?.exit ?? value
-  const [hold, setHold] = useState<Hold>("always")
-  const toggle = (on: boolean) => {
-    if (on && busy) return
-    if (on) setHold("always")
-    setOpen(on)
-    setOpened(null)
-  }
+  const close = () => setOpen(false)
   const pick = (exit: Exit) => {
-    toggle(false)
-    setSearch("")
+    close()
     if (props.allowSplit && props.timed) {
       const { revert, onPickTimed, onKeep, onRevertNow } = props.timed
       if (revert !== null && sameExit(exit, revert.exit)) return onRevertNow()
@@ -625,30 +521,20 @@ export function ExitMenu(props: ExitMenuProps) {
     else if (exit.kind !== "split") props.onChange(exit)
   }
   return (
-    <Popover open={open} onOpenChange={toggle}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant={variant} role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined} aria-invalid={invalid || undefined}
-          className={cn("min-w-0 justify-between font-normal", busy && (variant === "outline" ? "cursor-default hover:bg-transparent dark:hover:bg-input/30" : "cursor-default hover:bg-transparent dark:hover:bg-transparent"), className)}>
-          <span className="flex min-w-0 items-center gap-1.5">
-            {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
-            {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
-            {value?.kind === "split" && <SplitIcon className="text-muted-foreground" aria-hidden />}
-            {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
-            {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
-              : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
-              : value.kind === "server" && !servers.has(value.server) && failed ? <CircleXIcon className="text-muted-foreground" aria-hidden />
-              : <span className="truncate" title={words(value)}>{words(value)}</span>}
-          </span>
-          {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}
-        </Button>
-      </PopoverTrigger>
-      <MenuFrame open={open} search={search} setSearch={setSearch} cards={cards} failed={failed && { what: "Server list", read: failed }} align={align}
-        header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { toggle(false); timed.onKeep() }} onRevertNow={() => { toggle(false); timed.onRevertNow() }} />}
-        footer={timed && <HoldFooter hold={hold} onHold={setHold}
-          hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
-        {list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
-        <ExitOptions value={value} exclude={exclude} pick={pick} close={() => toggle(false)} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
-      </MenuFrame>
-    </Popover>
+    <PickerContent floor="32rem" align={align}>
+      <PickerList label="Exits" onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
+        onClickCapture={(e) => {
+          if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
+          e.stopPropagation()
+          setOpened(null)
+        }}
+        header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
+        failed={failed && <FailedList what="Server list" read={failed} />}
+        /* What the list holds once it has read is all a search can match; while it reads or failed, only a search says no match. */
+        empty={(search.trim() !== "" || (list.state === "read" && !failed)) && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
+        footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
+        <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
+      </PickerList>
+    </PickerContent>
   )
 }

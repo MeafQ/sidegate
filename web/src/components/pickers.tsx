@@ -1,9 +1,27 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
+/* A picker: a button that opens a searchable list in a popover, the one grammar of the Exit menu, the rule list picker and a
+ * filter's tick list; with a list's search and its keys (`Menu`, `ListSearch`), and a choice of numbers (`NumberChoices`).
+ *
+ * Slots: `PickerTrigger` is [value, cut to its width] [spinner while `pending` | chevrons]. `PickerContent` holds one `PickerList`:
+ * [header 0..1] [search 0..1] [failed read 0..1] [list 1] [footer 0..1]. A `PickerItem` is [lead 0..1, the check on the current row]
+ * [words] [aside 0..1].
+ * Variant predicate: `variant` is outline, a button of its own, or ghost, flush in a row that draws its own edges; `busy` refuses
+ * to open and keeps the keys (`aria-disabled`, never `disabled`), with no hover or pointer that says it would; `floor` is the
+ * popover's least width, 32rem for an Exit, 20rem for a rule list. Under a finger the popover's frame takes the keys as it opens,
+ * so no keyboard comes up until the search is tapped (`takeKeys`). Every close, whatever its way, empties the search and the
+ * highlight, and an opening highlights the current row in the list's middle.
+ * Worst-case fit: the popover is as wide as its trigger and its floor, at most the screen less 16px a side, and no taller than
+ * the room below or above its trigger: the list alone shrinks and scrolls, its header, search, failed read and footer whole. */
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from "react"
 import { flushSync } from "react-dom"
 import { Command as CommandPrimitive } from "cmdk"
-import { Command } from "@/components/ui/command"
+import { CheckIcon, ChevronsUpDownIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Command, CommandItem, CommandList } from "@/components/ui/command"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { SearchField } from "@/components/search-field"
+import { cn } from "@/lib/utils"
 
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
  * in order, and a value it doesn't offer, such as a provider's 2 hours or a retention set by hand, a button of its own in order
@@ -39,7 +57,7 @@ export function menuKeyHandOff(search: string, setSearch: (next: string) => void
       e.preventDefault()
       input.focus({ preventScroll: true })
       input.dispatchEvent(new window.KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true }))
-    } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (typed(e)) {
       e.preventDefault()
       input.focus({ preventScroll: true })
       setSearch(search + e.key)
@@ -50,6 +68,33 @@ export function menuKeyHandOff(search: string, setSearch: (next: string) => void
     }
   }
 }
+
+/** A screen whose pointer is a finger. */
+const COARSE = "(pointer: coarse)"
+
+/** Gives a popover's keys to where they start, as it opens or when the control that held them goes: under a finger its frame, so
+ * the keyboard a focused field brings up covers nothing until the field is tapped, and `menuKeyHandOff` hands the frame's keys on
+ * to its search; else `first`, its search unless an editor names its own first control, or the frame where it has none. */
+export function takeKeys(content: HTMLElement | null, first = "[cmdk-input]") {
+  if (!content) return
+  const to = matchMedia(COARSE).matches ? content : (content.querySelector<HTMLElement>(first) ?? content)
+  to.focus({ preventScroll: true })
+}
+
+/** A key or a press part that comes to a popover fading out ends there: it does nothing with it, and nothing under it hears it.
+ * Open, it takes them all, so a list a pick leaves open, as a filter's, takes its next pick. */
+const takeNothing = (e: SyntheticEvent<HTMLElement>) => {
+  if (e.currentTarget.dataset.state !== "closed") return
+  e.preventDefault()
+  e.stopPropagation()
+}
+export const CLOSING_TAKES_NOTHING = {
+  onKeyDownCapture: takeNothing, onPointerDownCapture: takeNothing, onPointerUpCapture: takeNothing,
+  onMouseDownCapture: takeNothing, onMouseUpCapture: takeNothing, onClickCapture: takeNothing,
+}
+
+/** A key that types a character, which a menu's control hands on to its search. */
+const typed = (e: KeyboardEvent) => e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey
 
 /** The rows cmdk's highlight moves over. */
 const ROWS = '[cmdk-item=""]:not([aria-disabled="true"])'
@@ -73,9 +118,6 @@ function pressed(e: MouseEvent<HTMLElement>) {
   return null
 }
 
-/** The search a menu's control gives the keys back to. */
-export const searchOf = (el: Element | null) => el?.closest("[cmdk-root]")?.querySelector<HTMLElement>("[cmdk-input]")
-
 /** How a key that moves the highlight goes on from a control to the search: the row cmdk steps from, so that a step reaches the
  * nearest row that way, the last before the control for a step down, the first after it for a step up, "" for none; and the key,
  * which for a step up from below every row is End. A step with no row that way goes nowhere, and a jump to an end needs no row
@@ -94,29 +136,53 @@ function handOff(e: KeyboardEvent, control: Element, rows: Element[]) {
 const Active = createContext<string | undefined>(undefined)
 
 /** A list built on cmdk, whose holder keeps the row it highlights, and which owns the keys of every control in it, whatever the
- * control: a header's Stability, the search's ×, a failed read's Retry, a pick's Clear, a row's Open link. A control's Enter and
- * Space are its own and never reach cmdk, which would pick the highlighted row. A held Enter's repeats pick nothing, wherever the
- * first press moved the focus. Focused, a control takes the highlight from the rows, so it is the one thing that looks chosen,
- * and the search gets it back when the focus does. A key that moves the highlight goes on to the search, as if pressed there,
- * from the control's place among the rows. The row the holder keeps is the one record of the highlight: cmdk draws it and Enter
- * picks the drawn row, and the search names it, since cmdk's own name for its active option misses a highlight set from outside
- * and one it sets itself as the search changes. A press puts the focus on the control it lands on, and anywhere else leaves it
- * where it was (`pressed`), so the search and the controls are the only places the keys can be: cmdk's list and root would take
- * it, and pick on Enter with a stale name for the row, or none. A control takes the focus as a press gives it, with no ring until
- * a key is used, but WebKit focuses no button a press lands on and gives the focus to cmdk's list, from where the menu moves it on
- * to the control. */
-export function Menu({ highlighted, onHighlight, children, ...props }: Omit<ComponentProps<typeof Command>, "value" | "onValueChange" | "onMouseDown" | "onFocus"> & { highlighted: string; onHighlight: (row: string) => void }) {
+ * control: a header's Stability, the search's ×, a failed read's Retry, a pick's Clear, a row's Open link, a footer's hold. A
+ * control's Enter and Space are its own and never reach cmdk, which would pick the highlighted row. A held Enter's repeats pick
+ * nothing, wherever the first press moved the focus. Focused, a control takes the highlight from the rows, so it is the one thing
+ * that looks chosen, and the search gets it back when the focus does. A key that moves the highlight goes on to the search, as if
+ * pressed there, from the control's place among the rows, and one that types a character goes on to the search with it
+ * (`onType`). A control that goes, or turns disabled, with the keys on it, as a Retry once its read is out, gives them back where
+ * the menu's keys start (`takeKeys`), naming no row. The row the holder keeps is the one record of the highlight: cmdk draws it and Enter picks
+ * the drawn row, and the search names it, since cmdk's own name for its active option misses a highlight set from outside and
+ * one it sets itself as the search changes. A press puts the focus on the control it lands on, and anywhere else leaves it where
+ * it was (`pressed`), so the search and the controls are the only places the keys can be: cmdk's list and root would take it,
+ * and pick on Enter with a stale name for the row, or none. A control takes the focus as a press gives it, with no ring until a
+ * key is used, but WebKit focuses no button a press lands on and gives the focus to cmdk's list, from where the menu moves it on
+ * to the control. `label` names the search. */
+function Menu({ highlighted, onHighlight, onType, children, ...props }: Omit<ComponentProps<typeof Command>, "value" | "onValueChange" | "onMouseDown" | "onFocus"> & {
+  highlighted: string; onHighlight: (row: string) => void; onType?: (character: string) => void
+}) {
   const held = useRef("")
   const pressedOn = useRef<HTMLElement | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  /** The control the keys are on, which gives them back if it goes. */
+  const keyed = useRef<HTMLElement | null>(null)
   const [active, setActive] = useState<string>()
   /* Read again with the rows the holder passes, since a row's element comes and goes with them. */
   useLayoutEffect(() => setActive(highlighted ? list.current?.querySelector(`[cmdk-item][data-value="${CSS.escape(highlighted)}"]`)?.id : undefined), [highlighted, children])
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el) return
+    const watch = new MutationObserver(() => {
+      const was = keyed.current
+      if (!was || (was.isConnected && !was.matches(":disabled"))) return
+      keyed.current = null
+      const active = document.activeElement
+      const content = el.closest<HTMLElement>("[data-slot=popover-content]")
+      if ((active !== null && active !== document.body && active !== was) || content?.dataset.state === "closed") return
+      /* What the control did, as a Retry's read, stands for the row it took the highlight from, so none comes back. */
+      held.current = ""
+      takeKeys(content ?? el)
+    })
+    watch.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+    return () => watch.disconnect()
+  }, [])
   return (
     <Command value={highlighted} onValueChange={onHighlight} {...props} onMouseDown={(e) => { pressedOn.current = pressed(e) }}
       onFocus={(e) => { if (e.target.matches("[cmdk-root], [cmdk-list]")) pressedOn.current?.focus() }}>
       <div ref={list} className="contents"
         onFocus={(e) => {
+          keyed.current = e.target.matches(CMDK) ? null : e.target
           if (e.target.matches("[cmdk-input]")) {
             const row = held.current && e.currentTarget.querySelector(`${ROWS}[data-value="${CSS.escape(held.current)}"]`)
             if (row && highlighted === "") onHighlight(held.current)
@@ -126,6 +192,7 @@ export function Menu({ highlighted, onHighlight, children, ...props }: Omit<Comp
             onHighlight("")
           }
         }}
+        onBlur={(e) => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) keyed.current = null }}
         onKeyDown={(e) => {
           if (!(e.target instanceof Element)) return
           if (e.target.matches(CMDK)) {
@@ -137,7 +204,15 @@ export function Menu({ highlighted, onHighlight, children, ...props }: Omit<Comp
             return
           }
           const search = e.currentTarget.querySelector<HTMLElement>("[cmdk-input]")
-          if (!moves(e) || !search) return
+          if (!search) return
+          if (onType && typed(e) && !e.target.matches("input, textarea, [contenteditable]")) {
+            e.preventDefault()
+            e.stopPropagation()
+            search.focus()
+            onType(e.key)
+            return
+          }
+          if (!moves(e)) return
           e.preventDefault()
           e.stopPropagation()
           const step = handOff(e, e.target, [...e.currentTarget.querySelectorAll(ROWS)])
@@ -162,5 +237,144 @@ export function ListSearch({ value, onValueChange, placeholder, label }: { value
       <SearchField value={value} onValueChange={onValueChange} label={label} placeholder={placeholder} escapeClears={false} aria-activedescendant={active}
         renderInput={(input) => <CommandPrimitive.Input asChild value={value}>{input}</CommandPrimitive.Input>} />
     </div>
+  )
+}
+
+/** What a picker is doing while it is open: its search and the row it highlights, both emptied as it closes, whatever its way. */
+type Session = {
+  open: boolean; setOpen: (open: boolean) => void; busy: boolean
+  search: string; setSearch: (search: string) => void; highlighted: string; setHighlighted: (row: string) => void
+}
+const PickerSession = createContext<Session | null>(null)
+
+/** The picker around a part of it: its open state, its search and its highlight, and `setOpen(false)`, which every pick calls. */
+export function usePicker() {
+  const session = useContext(PickerSession)
+  if (!session) throw new Error("usePicker outside a Picker")
+  return session
+}
+
+/** A picker's popover and its session. `busy`, a pick is out: it opens no more. Every close, by a pick, Escape, a press outside, a
+ * link or a band's button, empties the search and the highlight, so it opens fresh. `onOpenChange` hears each change it makes. */
+export function Picker({ busy = false, onOpenChange, children }: { busy?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
+  const [open, setShown] = useState(false)
+  const [search, setSearch] = useState("")
+  const [highlighted, setHighlighted] = useState("")
+  const setOpen = (on: boolean) => {
+    if (on && busy) return
+    if (!on) {
+      setSearch("")
+      setHighlighted("")
+    }
+    setShown(on)
+    onOpenChange?.(on)
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PickerSession value={{ open, setOpen, busy, search, setSearch, highlighted, setHighlighted }}>{children}</PickerSession>
+    </Popover>
+  )
+}
+
+/** A picker's button: what it holds, cut to its width, and its chevrons, or a spinner while the value is `pending`. Busy, it keeps
+ * the keys and shows no hover, as a disabled button would, in either look and theme. */
+export function PickerTrigger({ variant = "outline", label, pending = false, className, children }: {
+  /** An outline button of its own, or `ghost`, flush in a row that draws its own edges. */
+  variant?: "outline" | "ghost"; label?: string; pending?: boolean; className?: string; children: ReactNode
+}) {
+  const { open, busy } = usePicker()
+  return (
+    <PopoverTrigger asChild>
+      <Button type="button" variant={variant} role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined}
+        className={cn("min-w-0 justify-between font-normal aria-disabled:cursor-default aria-disabled:hover:bg-transparent", variant === "outline" ? "dark:aria-disabled:hover:bg-input/30" : "dark:aria-disabled:hover:bg-transparent", className)}>
+        {children}
+        {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}
+      </Button>
+    </PopoverTrigger>
+  )
+}
+
+/** A popover's least width, as wide as its trigger if that is wider: an Exit's, whose rows hold Ping and Stability, and a rule
+ * list's, which a phone gets whole. */
+const FLOOR = {
+  "20rem": "w-[min(max(var(--radix-popover-trigger-width),20rem),calc(100vw-2rem))]",
+  "32rem": "w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))]",
+} as const
+
+/** A picker's popover. Opened, it has the keys where `takeKeys` puts them, again if it opens as it fades out, where the popover,
+ * still mounted, gives the focus nothing; and its highlight is on the current row, scrolled to the list's middle, so the reader
+ * sees where they are first. Its own first focus would land on a header's first button, as a timed switch's Keep, where a held
+ * Enter keeps it. Closed, it fades and takes no key or press until it has gone (`CLOSING_TAKES_NOTHING`). */
+export function PickerContent({ floor, align = "start", children }: { floor: keyof typeof FLOOR; align?: "start" | "end"; children: ReactNode }) {
+  const { open, search, setSearch, setHighlighted } = usePicker()
+  const content = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    takeKeys(content.current)
+    /* A frame on, once cmdk has highlighted its first row. */
+    const frame = requestAnimationFrame(() => {
+      const row = content.current?.querySelector<HTMLElement>("[cmdk-item][data-current]:not([data-disabled=true])")
+      const value = row?.getAttribute("data-value")
+      const list = row?.closest<HTMLElement>("[cmdk-list]")
+      if (!row || !value || !list) return
+      flushSync(() => setHighlighted(value))
+      const [at, box] = [row.getBoundingClientRect(), list.getBoundingClientRect()]
+      list.scrollTop += at.top - box.top - (box.height - at.height) / 2
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, setHighlighted])
+  return (
+    <PopoverContent ref={content} align={align} className={cn("@container/menu p-0", FLOOR[floor])}
+      onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
+      onKeyDown={menuKeyHandOff(search, setSearch)}
+      {...CLOSING_TAKES_NOTHING}>
+      {children}
+    </PopoverContent>
+  )
+}
+
+/** A picker's list: a band over the search, the search, the failed read of what it lists, the list, and a line under it. The list
+ * alone gives way to a short screen, so the rest stays whole however the footer wraps. `label` is what it lists, which names the
+ * list, and the search after it. Inside a `Picker` it keeps the picker's search and highlight; a list of its own, as a filter's,
+ * passes them. `empty` stands in the list before its rows, as cmdk's No match. */
+export function PickerList({ label, placeholder = "Search", header, failed, empty, footer, listRef, search: ownSearch, onSearchChange, highlighted: ownHighlight, onHighlight, children, className, ...props }:
+  Omit<ComponentProps<typeof Menu>, "label" | "highlighted" | "onHighlight" | "onType"> & {
+    label: string; placeholder?: string
+    /** In sight whatever the list scrolls to or the search holds. */
+    header?: ReactNode; failed?: ReactNode; empty?: ReactNode; footer?: ReactNode
+    listRef?: Ref<HTMLDivElement>
+    search?: string; onSearchChange?: (search: string) => void; highlighted?: string; onHighlight?: (row: string) => void
+  }) {
+  const session = useContext(PickerSession)
+  const search = ownSearch ?? session?.search ?? ""
+  const setSearch = onSearchChange ?? session?.setSearch ?? (() => {})
+  const searchLabel = `Search ${label.toLowerCase()}`
+  return (
+    <Menu label={searchLabel} className={cn("min-h-0 flex-1", className)} highlighted={ownHighlight ?? session?.highlighted ?? ""} onHighlight={onHighlight ?? session?.setHighlighted ?? (() => {})}
+      onType={(character) => setSearch(search + character)} {...props}>
+      {header}
+      <ListSearch placeholder={placeholder} label={searchLabel} value={search} onValueChange={setSearch} />
+      {failed}
+      <CommandList ref={listRef} label={label} className="max-h-[30rem] min-h-0 flex-1">
+        {empty}
+        {children}
+      </CommandList>
+      {footer && <div data-slot="menu-footer" className="mt-1 flex shrink-0 items-center gap-2 border-t px-1 pt-1">{footer}</div>}
+    </Menu>
+  )
+}
+
+/** A picker's row. The current one, the value the picker holds, reads in the medium weight beside the violet check, which stands
+ * in its lead's place, so cmdk's highlight, on the first row as the menu opens, is never taken for it, and the words stay in line
+ * with every other row's. `aside` stands at its end. */
+export function PickerItem({ current, lead, aside, className, children, ...props }: ComponentProps<typeof CommandItem> & { current?: boolean; lead?: ReactNode; aside?: ReactNode }) {
+  return (
+    <CommandItem data-current={current || undefined} className={cn(current && "font-medium", className)} {...props}>
+      {(current !== undefined || lead !== undefined) && (
+        <span className="flex h-[1.625em] w-2 shrink-0 items-center justify-center">{current ? <CheckIcon className="text-primary size-3.5 shrink-0" aria-hidden /> : lead}</span>
+      )}
+      {children}
+      {aside}
+    </CommandItem>
   )
 }

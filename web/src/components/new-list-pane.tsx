@@ -398,7 +398,7 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, can, 
       </Section>
       <Section title="Proxy exit">
         <ExitMenu serverOnly value={proxy} onChange={onProxy} busy={busy} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={serverList}
-          label="Proxy exit" placeholder="Pick the proxy exit" align="start" className="w-full" invalid={false} />
+          label="Proxy exit" placeholder="Select proxy exit" align="start" className="w-full" />
         <label htmlFor={`${id}-else`} className="flex items-start gap-2 text-xs/relaxed">
           <Checkbox id={`${id}-else`} checked={everythingElse} disabled={busy} onCheckedChange={(on) => onEverythingElse(on === true)} className="mt-0.5" />
           <span>Set Everything else to {elseWords} <Quiet>(profile default: {ACTION_WORDS[profile.defaultExit]})</Quiet>{!everythingElse && route !== null && <Quiet className="block">Keep current Everything else{current && ` (${current})`}</Quiet>}</span>

@@ -296,7 +296,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. a failed re-read of the server list keeps the servers it had in the Exit menu, its Servers hold the reason and Retry, and a search never says No match for the server the slot uses", async () => {
+  test("17. a failed re-read of the server list keeps the servers it had in the Exit menu, its Servers hold the reason and Retry, and a search that matches none of them says No match", async () => {
     daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })]]) })
     const { page, close } = await open("")
     try {
@@ -314,7 +314,7 @@ describe("the Exit menu", () => {
       assert.equal(await retry.count(), 1, "the failed re-read stands in Servers with Retry")
       await page.keyboard.type("Berlin")
       await page.waitForTimeout(300)
-      assert.equal(await menu.getByText("No match").count(), 0, "what the list holds isn't known, so nothing says no server matches")
+      assert.equal(await menu.getByText("No match", { exact: true }).count(), 1, "a search that matches nothing it holds says so, whatever the read")
       assert.equal(await menu.getByRole("option").count(), 0, "the search still filters the servers the list had")
       assert.equal(await retry.count(), 1, "Retry stands whatever the search holds")
     } finally {

@@ -285,8 +285,7 @@ describe("a new group's draft", () => {
       assert.ok(await dimmed(page, "Frankfurt"), "once a box is ticked, a row outside is dimmed")
       const both = async () => [await tickedOf(page, "Paris"), await tickedOf(page, "Amsterdam"), await tickedOf(page, "Frankfurt")]
       const box = await openFilter(page, "Selection")
-      await box.getByRole("option", { name: /^Selected/ }).click()
-      await box.getByRole("option", { name: /^Not selected/ }).click()
+      await box.getByRole("radio", { name: /^Not selected/ }).click()
       await page.keyboard.press("Escape")
       await page.getByRole("button", { name: "Edit Selection filter, Selection is Not selected", exact: true }).waitFor()
       assert.deepEqual(await both(), [true, true, false], "a change of Selection leaves every box as it was")
@@ -316,7 +315,7 @@ describe("a new group's draft", () => {
     try {
       await draftGroup(page)
       await page.keyboard.press("Enter")
-      await (await openFilter(page, "Selection")).getByRole("option", { name: /^Selected/ }).click()
+      await (await openFilter(page, "Selection")).getByRole("radio", { name: /^Selected/ }).click()
       await page.keyboard.press("Escape")
       await boxOf(page, "Paris").click()
       await page.getByText("1 in group", { exact: true }).waitFor()
@@ -601,7 +600,7 @@ describe("a group's ticks", () => {
       assert.equal(daemon.group("eu").revision, 1, "a tick keeps the rule's revision")
 
       const dialog = await openFilter(page, "Selection")
-      await dialog.getByRole("option", { name: /^Selected/ }).click()
+      await dialog.getByRole("radio", { name: /^Selected/ }).click()
       await page.keyboard.press("Escape")
       await until(async () => (await looks()).Amsterdam === "false lit/dim", "Selected dims the unticked row")
       assert.deepEqual(await looks(), { Frankfurt: "true lit/lit", Amsterdam: "false lit/dim", Paris: "true lit/dim" }, "the ticked row the rule leaves out stays dimmed")
@@ -613,8 +612,7 @@ describe("a group's ticks", () => {
       assert.deepEqual([daemon.group("eu").members.box, daemon.group("eu").resolved], ["ticked", ["l-fra"]], "the ticked servers the other conditions match")
 
       const box = await openFilter(page, "Selection")
-      await box.getByRole("option", { name: /^Selected/ }).click()
-      await box.getByRole("option", { name: /^Not selected/ }).click()
+      await box.getByRole("radio", { name: /^Not selected/ }).click()
       await page.keyboard.press("Escape")
       await until(async () => (await looks()).Frankfurt === "true lit/dim" && (await looks()).Amsterdam === "false lit/lit", "Not selected lights the unticked row")
       await saveButton(page).click()
@@ -813,7 +811,7 @@ describe("a group's ticks", () => {
     const { page, close } = await open("groups/all")
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      await (await openFilter(page, "Selection")).getByRole("option", { name: /^Selected/ }).click()
+      await (await openFilter(page, "Selection")).getByRole("radio", { name: /^Selected/ }).click()
       await page.keyboard.press("Escape")
       await saveBar(page).waitFor()
       let release
@@ -830,7 +828,7 @@ describe("a group's ticks", () => {
       const g = daemon.group("all")
       assert.deepEqual([g.revision, g.members.box, g.ticked, g.resolved], [2, "ticked", ["l-ams"], ["l-ams"]], "the daemon holds both")
       assert.equal(await saveBar(page).count(), 0, "the page still shows the rule saved")
-      assert.equal((await tableOf(page)).chips[0], "Selection is ☑")
+      assert.equal((await tableOf(page)).chips[0], "Selection is Selected")
       await showOthers(page)
       assert.ok((await tickedOf(page, "Amsterdam")) && !(await dimmed(page, "Amsterdam")) && (await dimmed(page, "Paris")), "and the tick under it")
       assert.equal(await page.getByRole("alert").count(), 0, "with no conflict")

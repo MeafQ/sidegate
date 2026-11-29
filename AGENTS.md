@@ -8,7 +8,7 @@
 | Delete with what it takes repointed inline | `web/src/components/delete-dialog.tsx`: `DeleteDialog` |
 | A read's waiting, failed and stale states | `web/src/components/page.tsx`: `useRead`, `Loaded`, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross` |
 | Empty list, no match, toolbar, page spacing | `web/src/components/page.tsx`: `EmptyState`, `NoMatch`, `Toolbar`, `BLOCK_GAP`, `HEADING_STACK` |
-| Search and filter input; its cmdk binding | `web/src/components/search-field.tsx`: `SearchField`; `web/src/components/pickers.tsx`: `ListSearch` |
+| Search and filter input; a searchable picker popover, its trigger, list and rows, and its cmdk search | `web/src/components/search-field.tsx`: `SearchField`; `web/src/components/pickers.tsx`: `Picker`, `PickerTrigger`, `PickerContent`, `PickerList`, `PickerItem`, `ListSearch` |
 | A fact's card, a control's card, a card holding a fix, a text link | `web/src/components/card.tsx`: `Fact`, `Tip`, `OptionFact`, `ActionCard`, `Rows`, `TextLink` |
 | A pressed row in a list and the row the inspector shows | `web/src/components/ui/item.tsx`: `Item`, `ItemGroup`, `ItemPress`; `web/src/components/inspector.tsx`: `shownRow` |
 | Shell, sidebar and content container; the inspector beside a page | `web/src/components/app-shell.tsx`; `web/src/components/inspector.tsx`: `InspectorLayout`, `ListInspector` |

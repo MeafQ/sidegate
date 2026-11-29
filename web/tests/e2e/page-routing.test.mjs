@@ -919,7 +919,7 @@ describe("split routes", () => {
       const remove = doomed.getByRole("button", { name: "Delete", exact: true })
       assert.equal(await remove.isDisabled(), true)
       const exit = doomed.getByRole("combobox", { name: "Exit of Apple TV" })
-      assert.equal(await shownWords(exit), "Choose new exit")
+      assert.equal(await shownWords(exit), "Select new exit")
       await exit.click()
       assert.equal(await opened(page).locator('[data-value="split:sr-tv"]').count(), 0, "doomed split route omitted")
       await opened(page).getByRole("option", { name: "Direct", exact: true }).click()
@@ -1013,7 +1013,7 @@ describe("split routes", () => {
     }
   })
 
-  test("on a coarse pointer, split-route flush cells keep clean hit areas and opening a rule's list picker hands ArrowDown and typed letters off to Search", async () => {
+  test("on a coarse pointer, split-route flush cells keep clean hit areas and opening a rule's list picker on its own list hands an arrow and typed letters off to Search", async () => {
     seedSplit([ruleView("r1", "us", GROUP), ruleView("r2", "ads", { kind: "block" })])
     seedLists(ruleList("us", "US streaming", "video.example\n"), COMMUNITY, ruleList("ads", "Ads", "a.example\nb.example\n"))
     const { page, context, close } = await open("split-routes/sr-tv", { width: 390, height: 844, touch: true })
@@ -1042,9 +1042,10 @@ describe("split routes", () => {
       await opened(page).waitFor()
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "popover-content", "container takes initial focus on coarse pointer")
       const highlighted = () => opened(page).locator("[cmdk-item][data-selected=true]").first().getAttribute("data-value")
-      const before = await highlighted()
-      await page.keyboard.press("ArrowDown")
-      await until(async () => (await highlighted()) !== before, "ArrowDown hands off and moves the highlight")
+      await until(async () => (await highlighted()) === "us", "it opens on the rule's own list")
+      /* Ads, after US streaming, is another rule's and can't be picked, so the step that moves is up, to Community. */
+      await page.keyboard.press("ArrowUp")
+      await until(async () => (await highlighted()) === "community", "ArrowUp hands off and moves the highlight")
       await page.keyboard.press("Escape")
       await opened(page).waitFor({ state: "detached" })
       await ruleAt(page, 1).getByRole("combobox", { name: "Rule list of rule 1" }).click()
@@ -1267,7 +1268,7 @@ describe("split routes", () => {
       await page.getByRole("button", { name: "Delete Germany" }).click()
       const doomed = page.getByRole("alertdialog", { name: "Delete Germany?" })
       const exit = doomed.getByRole("combobox", { name: "Exit of Home (US streaming)" })
-      assert.equal(await shownWords(exit), "Choose new exit")
+      assert.equal(await shownWords(exit), "Select new exit")
       await exit.click()
       await opened(page).getByRole("option", { name: "Block", exact: true }).click()
       await until(() => doomed.getByRole("button", { name: "Delete", exact: true }).isEnabled(), "Delete enables")
