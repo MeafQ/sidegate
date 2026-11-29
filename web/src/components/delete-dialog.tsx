@@ -189,21 +189,29 @@ function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], 
   }
 }
 
+/** What a row's Exit goes with: null while it isn't doomed, so its Exit stands; else the doomed Exit's name where it isn't the item
+ * deleted itself, a server or a group of a doomed source, which the row says quietly while its Exit asks for a new one. */
+function goneWith(exit: Exit, doomed: Doomed, dooms: ((exit: Exit) => boolean) | undefined, view: View, servers: Map<ServerView["id"], ServerView>): { name: string | null } | null {
+  if (!dooms?.(exit)) return null
+  const itself = doomedExitOf(doomed)
+  return { name: itself !== undefined && sameExit(exit, itself) ? null : exitWords(exit, view.groups, view.sources, servers, view.splitRoutes) }
+}
+
 function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: SlotView; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void }) {
   const write = useSlotWrite(slot, servers, "repoint")
   const here = write.out === "exit"
   const current = write.shown.exit
-  const doomedExit = doomedExitOf(doomed)
-  const needsPick = doomedExit !== undefined && sameExit(current, doomedExit)
+  const dooms = doomedExits(doomed, view, servers)
+  const gone = goneWith(current, doomed, dooms, view, servers)
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SlotDot slot={slot} servers={servers} />
         {/* A new Exit is for good, so it ends a timed switch, and with it any way back to what is deleted. */}
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{gone?.name && <Quiet> · {gone.name}</Quiet>}{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
+        <ExitMenu value={gone ? null : current} placeholder="Choose new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={dooms}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
@@ -249,13 +257,13 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
   const shown = removes && rule ? `rule ${at + 1} → ${exitWords(rule.exit, view.groups, view.sources, servers, view.splitRoutes)}` : of
   const here = acting && write.pending
   const current = rule ? write.shown.rules.find((r) => r.id === rule.id)?.exit ?? rule.exit : write.shown.default
-  const doomedExit = doomedExitOf(doomed)
-  const needsPick = doomedExit !== undefined && sameExit(current, doomedExit)
+  const dooms = doomedExits(doomed, view, servers)
+  const gone = removes ? null : goneWith(current, doomed, dooms, view, servers)
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{splitRoute.name}</span><Quiet> · {shown}</Quiet></span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{splitRoute.name}</span><Quiet> · {shown}{gone?.name && ` · ${gone.name}`}</Quiet></span>
       </span>
       <span className={CONTROL}>
         {removes && rule ? (
@@ -265,7 +273,7 @@ function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, 
           </Button>
         ) : (
           <>
-            <ExitMenu value={needsPick ? null : current} placeholder="Choose new exit" exclude={doomedExits(doomed, view, servers)}
+            <ExitMenu value={gone ? null : current} placeholder="Choose new exit" exclude={dooms}
               onChange={(exit) => { setActing(true); onPress(); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
               label={`Exit of ${named}`} className="w-full sm:w-44" />

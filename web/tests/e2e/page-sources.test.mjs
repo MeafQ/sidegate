@@ -1390,7 +1390,8 @@ describe("a source's page", () => {
       await usedBy.getByText("EU", { exact: true }).waitFor()
       const remove = dialog.getByRole("button", { name: "Delete", exact: true })
       assert.equal(await remove.isDisabled(), true, "Delete waits while a slot would refuse it")
-      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "All Aurora", "the slot's own Exit, a group the delete removes")
+      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "Choose new exit", "the slot's own Exit, a group the delete removes, is no exit to keep")
+      await usedBy.getByText("· All Aurora", { exact: true }).waitFor()
       assert.equal(await dialog.getByRole("region", { name: "Removes" }).count(), 0)
       let release
       const held = new Promise((done) => { release = done })
