@@ -683,7 +683,7 @@ describe("live, against a fake daemon", () => {
         await retentionOf(page, word).click()
         await save.click()
         await until(() => puts("api/settings").length === i + 1 && answered(puts("api/settings")) && daemon.settings().revision === 6 + i, { message: `save ${i + 1}` })
-        await until(async () => (await picked(page, word)) && !(await save.isEnabled()), { message: `save ${i + 1} settled` })
+        await until(async () => (await picked(page, word)) && (await save.count()) === 0, { message: `save ${i + 1} settled` })
       }
       const writes = puts("api/settings")
       assert.equal(new Set(writes.map((w) => w.idempotencyKey)).size, 3, "each click is its own action")
