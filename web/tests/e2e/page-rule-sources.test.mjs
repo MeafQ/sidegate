@@ -377,6 +377,37 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
+  test("Add rule list lands the keys in its entries under a mouse, where Escape is its back bar, and on its Back under a finger", async () => {
+    seed(US)
+    const { page, close } = await open("rule-lists", { width: 1280, height: 900 })
+    try {
+      const add = library(page).getByRole("button", { name: "Add rule list" })
+      let pane = await openAdd(page)
+      const text = pane.locator("[data-slot=new-list-pane] textarea")
+      await until(async () => text.evaluate((el) => el === document.activeElement), "the entries take the keys")
+      await page.keyboard.press("Escape")
+      await until(async () => !/inspect=/.test(page.url()), "clean Escape clears ?inspect=")
+      await until(async () => add.evaluate((el) => el === document.activeElement), "Add rule list takes the keys again")
+      pane = await openAdd(page)
+      await until(async () => text.evaluate((el) => el === document.activeElement), "the entries take the keys again")
+      await page.keyboard.type("video.example")
+      assert.equal(await text.inputValue(), "video.example", "typing goes into the entries")
+      await page.keyboard.press("Escape")
+      await pane.locator("[data-slot=inspector-guard]").waitFor()
+      assert.match(page.url(), /inspect=new/, "dirty Escape keeps the pane")
+      assert.equal(await text.inputValue(), "video.example", "and its draft")
+    } finally {
+      await close()
+    }
+    const phone = await open("rule-lists", { width: 390, height: 844, touch: true })
+    try {
+      const pane = await openAdd(phone.page)
+      await until(async () => pane.locator("[data-back]").evaluate((el) => el === document.activeElement), "Back takes the keys, so no keyboard comes up")
+    } finally {
+      await phone.close()
+    }
+  })
+
   test("a 503 on guard-bar Save list surfaces Server error (HTTP 503) and Retry inside the guard bar alone", async () => {
     seed(US, COMMUNITY)
     const { page, close } = await open("rule-lists", { width: WIDE, clock: true })

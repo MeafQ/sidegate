@@ -41,7 +41,8 @@ const shown = (el: HTMLElement) => el.getClientRects().length > 0
 
 /** Shared hook for managing focus after rule insertion, reorder, or removal inside a pipeline container. A press that takes its own
  * control away, as Discard takes its bar, leaves the focus on Add rule, or else the editor's first control that takes it, never on
- * the body. */
+ * the body. One that goes while the editor is held, as a Retry whose save is out, waits for the hold to end, and the tester's
+ * search never takes it, so no keyboard comes up for a field the reader wasn't in. */
 function usePipelineFocus(container: HTMLElement | null) {
   const focus = useRef<Focus | null>(null)
   /* The control of the container last focused, null once the focus went elsewhere. */
@@ -68,9 +69,11 @@ function usePipelineFocus(container: HTMLElement | null) {
   useLayoutEffect(() => {
     const gone = last.current
     if (!container || gone === null || gone.isConnected || document.activeElement !== document.body) return
+    const to = [container.querySelector<HTMLElement>("[data-add-rule]"), ...container.querySelectorAll<HTMLElement>(EDITOR_FIELD)]
+      .find((el) => usable(el) && !el.closest("[data-slot=match-tester]"))
+    if (!to) return
     last.current = null
-    const to = [container.querySelector<HTMLElement>("[data-add-rule]"), ...container.querySelectorAll<HTMLElement>(EDITOR_FIELD)].find(usable)
-    to?.focus({ preventScroll: true })
+    to.focus({ preventScroll: true })
   })
   return (to: Focus) => { focus.current = to }
 }

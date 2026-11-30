@@ -153,14 +153,17 @@ function Lists({ view }: { view: View }) {
     main = (
       <div className="flex flex-col gap-3">
         <Toolbar>
-          {/* Narrower than a row, Search and Add rule list share the first line, Search taking its room, and the filter has a line of its own. */}
+          {/* Narrower than a row, Search and Add rule list share the first line, Search taking its room, and the filter has a line of
+              its own after a break of no height, drawn up over the break's second gap. The filter stays the toolbar's own child, so
+              under a finger it is a field's height. */}
           <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rule lists" placeholder="Search" className="w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1" />
           {attentionCount > 0 && (
-            <span className="flex @max-row/main:order-last @max-row/main:basis-full">
-              <Toggle variant="outline" size="sm" pressed={filtering} onPressedChange={setAttention} className="text-warning font-normal">
+            <>
+              <span aria-hidden className="hidden @max-row/main:order-1 @max-row/main:block @max-row/main:h-0 @max-row/main:basis-full" />
+              <Toggle variant="outline" pressed={filtering} onPressedChange={setAttention} className="text-warning font-normal @max-row/main:order-2 @max-row/main:-mt-2">
                 <AlertTriangleIcon aria-hidden />Needs attention ({attentionCount})
               </Toggle>
-            </span>
+            </>
           )}
           <Button className="ml-auto shrink-0" onClick={() => choose(NEW_LIST)}><PlusIcon />Add rule list</Button>
         </Toolbar>

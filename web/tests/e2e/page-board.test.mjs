@@ -1972,7 +1972,7 @@ describe("the board at a glance", () => {
       assert.equal(await chevron.count(), 1)
       const [c, words] = [await chevron.boundingBox(), await timer.getByText(/left$/).boundingBox()]
       assert.ok(c.x >= words.x + words.width, "after the words")
-      assert.deepEqual([c.width, c.height], [12, 12])
+      assert.deepEqual([c.width, c.height], [14, 14], "as large as every popover trigger's chevron")
     } finally {
       await close()
     }

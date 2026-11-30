@@ -126,7 +126,7 @@ const PING = { pingMs: { label: "p50", color: "var(--foreground)" }, pingP95Ms: 
 /** Each mark a chart draws, named the same way in its legend line and every chart: the p50 line, the p95 line, a failover's dashed
  * line and a source's run in use. */
 const LineMark = ({ series }: { series: "pingMs" | "pingP95Ms" }) =>
-  <span aria-hidden className={cn("inline-block w-3 shrink-0 rounded-full", series === "pingMs" ? "bg-foreground h-0.5" : "bg-muted-foreground h-px")} />
+  <span aria-hidden className={cn("inline-block w-3 shrink-0 rounded-full", series === "pingMs" ? "bg-foreground h-0.5" : "bg-muted-foreground h-[1.5px]")} />
 export const FailoverMark = () => <span aria-hidden className="border-warning inline-block h-2.5 w-0 shrink-0 border-l border-dashed" />
 export const UseMark = () => <span aria-hidden className="bg-muted-foreground inline-block h-0.5 w-3 shrink-0 rounded-full" />
 

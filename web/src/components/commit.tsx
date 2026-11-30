@@ -118,7 +118,7 @@ export function TickBox({ ticked, waits, disabled, onToggle, className, ...props
   return (
     <button type="button" role="checkbox" {...props} aria-checked={ticked} data-state={ticked ? "checked" : "unchecked"} disabled={disabled}
       aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined} onClick={() => { if (waits === null) onToggle() }}
-      className={cn("tap relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none not-pointer-coarse:after:absolute not-pointer-coarse:after:-inset-1.5 pointer-coarse:after:-inset-x-3.5 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
+      className={cn("tap relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none not-pointer-coarse:after:absolute not-pointer-coarse:after:-inset-1.5 pointer-coarse:after:-inset-x-3.5 focus-visible:*:inset-ring focus-visible:*:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50",
         waits === "slow" && "opacity-50", className)}>
       <BoxMark ticked={ticked} />
     </button>

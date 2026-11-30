@@ -135,17 +135,17 @@ const CARD_GAP = 4
 const BAND = 24
 
 /** The week as a line of time, each day's hairline in the muted ink, today ending at the read, a 2px run over each stretch in use,
- * and a dashed amber line at the middle of each six hours that had a failover. `height` is its band, the line at its middle. */
-function WeekLine({ week, width, gap, height, tick }: { week: Week; width: number; gap: number; height: number; tick: { width: number; dash: string } }) {
+ * and a 1px dashed amber line at the middle of each six hours that had a failover, as every chart draws one (`FailoverMark`). `height`
+ * is its band, the line at its middle. */
+function WeekLine({ week, width, gap, height }: { week: Week; width: number; gap: number; height: number }) {
   const layout = weekLayout(week, width, gap)
   const mid = height / 2
-  /* A line an odd number of pixels wide stands on a pixel's middle, so it fills whole pixels. */
-  const across = tick.width % 2 === 1 ? 0.5 : 0
   return (
     <g shapeRendering="crispEdges">
       {layout.days.map((d, i) => d.x1 > d.x0 && <rect key={i} x={d.x0} y={mid - 0.5} width={d.x1 - d.x0} height={1} className="fill-muted-foreground/45" />)}
       {layout.runs.map((r, i) => <rect key={i} data-slot="week-run" x={r.x0} y={mid - 1} width={r.x1 - r.x0} height={2} rx={Math.min(1, (r.x1 - r.x0) / 2)} className="fill-muted-foreground" />)}
-      {layout.failovers.map((x, i) => <line key={i} data-slot="week-failover" x1={x + across} x2={x + across} y1={0} y2={height} strokeWidth={tick.width} strokeDasharray={tick.dash} className="stroke-warning" />)}
+      {/* A 1px line stands on a pixel's middle, so it fills whole pixels. */}
+      {layout.failovers.map((x, i) => <line key={i} data-slot="week-failover" x1={x + 0.5} x2={x + 0.5} y1={0} y2={height} strokeWidth={1} strokeDasharray="3 3" className="stroke-warning" />)}
     </g>
   )
 }
@@ -163,7 +163,7 @@ function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<
       <div className={cn("relative h-11", WEEK_CARD)}>
         <svg aria-hidden viewBox={`0 0 ${CARD_WIDTH} 44`} className="block h-11 w-full touch-pan-y overflow-visible" {...plot}>
           {at && <rect data-slot="week-cursor" x={at.x0} y={0} width={Math.max(1, at.x1 - at.x0)} height={44} className="fill-border" />}
-          <WeekLine week={week} width={CARD_WIDTH} gap={CARD_GAP} height={BAND} tick={{ width: 1, dash: "3 3" }} />
+          <WeekLine week={week} width={CARD_WIDTH} gap={CARD_GAP} height={BAND} />
           {week.days.map((d, i) => <DayLetter key={d.start} x={layout.letters[i]} y={BAND + 6} letter={dayLetter(d.start)} today={i === week.days.length - 1} />)}
         </svg>
       </div>
@@ -222,7 +222,7 @@ function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnTy
     <>
       <Quiet>7d</Quiet>
       <svg data-slot="week-strip" aria-hidden width={STRIP_WIDTH} height={10} viewBox={`0 0 ${STRIP_WIDTH} 10`} className="shrink-0 overflow-visible">
-        <WeekLine week={week} width={STRIP_WIDTH} gap={STRIP_GAP} height={10} tick={{ width: 2, dash: "4 2" }} />
+        <WeekLine week={week} width={STRIP_WIDTH} gap={STRIP_GAP} height={10} />
       </svg>
       {trouble && <Toned tone={trouble.tone}>{week.failovers}</Toned>}
     </>
@@ -350,6 +350,8 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
   const first = run.kind === "first"
   const turning = run.kind !== "idle"
   const spinning = run.kind === "running" && run.by === "heading"
+  /* Where motion is reduced a spin is still, so a refresh of its own or a first one says Refreshing… in words. */
+  const showReduced = first || spinning
   const interval = remote.refreshEverySeconds || remote.provider.suggestedRefreshSeconds || DEFAULT_REFRESH
   const next: Line[] = remote.paused ? [{ name: "Refresh", words: "Off" }]
     : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(interval)}` }]
@@ -365,10 +367,10 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
     : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
   const button = (onClick?: () => void) => (
     /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
-    <BusyButton variant="outline" size={shown ? "default" : "icon"} className={cn(amber && "text-warning", spinning && !shown && "motion-reduce:w-auto motion-reduce:px-2")} aria-label={heard}
+    <BusyButton variant="outline" size={shown ? "default" : "icon"} className={cn(amber && "text-warning", showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")} aria-label={heard}
       icon={<RefreshCwIcon />} busy={turning} spinning={first || spinning} onClick={onClick}>
-      {shown && <span className={cn(spinning && "motion-reduce:hidden")}>{shown}</span>}
-      {spinning && <span className="hidden motion-reduce:inline">Refreshing…</span>}
+      {shown && <span className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
+      {showReduced && <span className="hidden motion-reduce:inline">Refreshing…</span>}
     </BusyButton>
   )
   const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>

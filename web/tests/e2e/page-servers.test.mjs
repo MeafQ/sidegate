@@ -1036,7 +1036,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await header.isVisible(), width >= 640, `${width} px: ${column}'s header ${width >= 640 ? "is" : "is not"} a button`)
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
-            assert.deepEqual(await size(header), [24, 28], `${column}'s header button`)
+            assert.deepEqual(await size(header), [28, 28], `${column}'s header button`)
             assert.equal(await header.locator("svg.lucide-chevron-down").count(), 1, `${column}'s header has the chevron every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }

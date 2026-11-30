@@ -19,7 +19,7 @@ import type { DraftRule } from "@/components/pipeline-card"
 import { Quiet, SlotDot } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
 import { docked, HoldProvider, inspecting, NEW_LIST, type Inspect, type PageBlocker } from "@/lib/inspect"
-import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
+import { fingerPointer, focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { entriesOf, listTrouble, refreshTroubled, ruleTrouble, shortName, sourceOf } from "@/lib/rule-sources"
 import type { LeafExit, RuleListId, RuleListView, RuleSourceId, ServerExit, ServerView, SlotView, SplitRouteView, View } from "@/lib/schema"
@@ -197,9 +197,12 @@ function useFocusStays(box: RefObject<HTMLDivElement | null>) {
 const LAYER = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-radix-popper-content-wrapper]"
 /** A control that takes Escape itself, as a name being typed drops what was typed. */
 const EDITABLE = "input, textarea, select, [contenteditable=true]"
+/** A new list's entries, where the push lands the keys: Escape there is the pane's back bar, as it would be one Tab away. */
+const NEW_LIST_ENTRIES = "[data-slot=new-list-pane] textarea"
 
 /** Escape on the inspector pushed over the page is its back bar, as Back is: clean, it closes and the row it was pushed from takes the
- * keys again; holding a draft, its guard bar asks, and Escape again keeps editing. A layer over it, or a field, takes Escape first. */
+ * keys again; holding a draft, its guard bar asks, and Escape again keeps editing. A layer over it, or a field other than a new list's
+ * entries, takes Escape first. */
 function useEscapeBack(pushed: boolean, page: PageBlocker, onBack: () => void) {
   const latest = useRef({ page, onBack })
   useEffect(() => { latest.current = { page, onBack } })
@@ -207,7 +210,7 @@ function useEscapeBack(pushed: boolean, page: PageBlocker, onBack: () => void) {
     if (!pushed) return
     const heard = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || docked() || document.querySelector(LAYER)) return
-      if (e.target instanceof Element && e.target.closest(EDITABLE)) return
+      if (e.target instanceof Element && e.target.closest(EDITABLE) && !e.target.closest(NEW_LIST_ENTRIES)) return
       const { page: now, onBack: back } = latest.current
       e.preventDefault()
       if (now.kind === "inspector") now.blocker.reset?.()
@@ -219,7 +222,8 @@ function useEscapeBack(pushed: boolean, page: PageBlocker, onBack: () => void) {
 }
 
 /** The docked inspector: on a phone its back bar first, then the guard bar while a move waits on its draft, then the pane of what it
- * shows. Pushed on a phone, its first control takes the focus; back, the row it was pushed from takes it again. */
+ * shows. Pushed on a phone, its first control takes the focus, or a new list's URL or entries where no keyboard comes up with it;
+ * back, the row it was pushed from takes it again. */
 export function ListInspector({ view, inspect, route, page, pushed, backLabel, seed, servers, onSelect, onBack }: {
   view: View; inspect: Inspect; route: RouteContext | null; page: PageBlocker; pushed: boolean; backLabel: string; seed: string
   servers: Map<ServerView["id"], ServerView>
@@ -237,7 +241,9 @@ export function ListInspector({ view, inspect, route, page, pushed, backLabel, s
       const at = document.activeElement
       const row = document.querySelector<HTMLElement>("[data-slot=inspected] [aria-current=true]")
       opener.current = at instanceof HTMLElement && at !== document.body ? at : row?.matches("button") ? row : row?.querySelector<HTMLElement>("button") ?? null
-      box.current?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true })
+      const text = fingerPointer() ? null : box.current?.querySelector<HTMLElement>(NEW_LIST_ENTRIES)
+      const first = text ?? box.current?.querySelector<HTMLElement>("[data-back]")
+      first?.focus({ preventScroll: true })
     }
     if (!pushed && wasPushed.current) {
       /* Pushed by its address alone, nothing pushed it: the page's heading takes the keys, never the body. */

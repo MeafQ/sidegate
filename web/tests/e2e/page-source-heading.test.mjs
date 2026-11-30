@@ -586,7 +586,7 @@ describe("a source's heading", () => {
       const [before, today] = [days.filter(([x]) => x < start), days.filter(([x]) => x >= start)]
       const end = today.length === 1 && today[0][0] === start ? today[0][0] + today[0][1] : start
       return {
-        width: Math.round(svg.getBoundingClientRect().width), days: before.length, whole: [...days.flat(), ...runs.flat(), ...lines].every(Number.isInteger), runs: runs.every(([, w]) => w >= 1),
+        width: Math.round(svg.getBoundingClientRect().width), days: before.length, whole: [...days.flat(), ...runs.flat(), ...lines.map((x) => x - 0.5)].every(Number.isInteger), runs: runs.every(([, w]) => w >= 1),
         today: today.length <= 1 && Math.abs(end - Math.round(start + (since / 86_400_000) * (88 / 7))) <= 1, usedToday: runs.some(([x]) => x >= start),
         countGap: Math.round(svg.nextElementSibling.getBoundingClientRect().left - svg.getBoundingClientRect().right), count: svg.nextElementSibling.textContent,
       }
@@ -1513,6 +1513,11 @@ describe("a source's heading", () => {
         daemon.refreshDocument("steady")
         await until(async () => (await shownWords(refresh).catch(() => "")) === "just now", `${reducedMotion}: the time it checked`)
         assert.equal(await refresh.getAttribute("aria-label"), "Refresh, last worked just now")
+        /* A first refresh spins on its own, so where motion is reduced it says so in words too. */
+        await page.goto(daemon.url + "sources/new")
+        const first = headingOf(page).getByRole("button", { name: "Refreshing…" })
+        await first.waitFor()
+        assert.equal(await shownWords(first), reducedMotion === "reduce" ? "Refreshing…" : "", `${reducedMotion}: a first refresh's label`)
       } finally {
         await close()
       }

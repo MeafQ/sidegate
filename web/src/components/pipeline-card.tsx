@@ -249,7 +249,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
           </SortableContext>
         </DndContext>
       )}
-      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none tap-none @row/main:justify-start @row/main:pl-[2.75rem]">
+      <Button type="button" variant="ghost" data-add-rule disabled={add.disabled} onClick={add.onPress} className="text-muted-foreground hover:text-foreground h-9 w-full justify-center gap-1.5 rounded-none focus-visible:ring-inset tap-none @row/main:justify-start @row/main:pl-[2.75rem]">
         {/* At the limit it says so, with nothing that offers to add. */}
         {!add.full && <PlusIcon aria-hidden />}{add.words}
       </Button>
@@ -285,7 +285,7 @@ function SortableRuleRow({ rule, n, named, still, warn, match, selected, classNa
       <div className="flex min-w-0 items-stretch @row/main:contents">
         <Button ref={setActivatorNodeRef} type="button" variant="ghost" data-part="drag" {...attributes} {...listeners} aria-label={`Reorder ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"} disabled={still}
           className={cn("h-auto min-h-10 w-9 shrink-0 self-stretch rounded-none p-0 text-[11px] font-medium tabular-nums focus-visible:ring-inset active:not-aria-[haspopup]:translate-y-0 tap-none @row/main:min-h-9 @row/main:w-full @row/main:self-start @row/main:pt-0",
-            warn ? "text-warning" : "text-muted-foreground", still ? "cursor-default opacity-80 hover:bg-transparent disabled:opacity-80" : "hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
+            warn ? "text-warning" : "text-muted-foreground", still ? "cursor-default hover:bg-transparent disabled:opacity-100" : "hover:bg-muted/60 hover:text-foreground cursor-grab touch-none active:cursor-grabbing")}>
           {/* Its number at rest; under the pointer on its row, or with the keys on it, the grip that says it drags. The number stays
               drawn, unseen, so the button keeps its size and its words. */}
           {still ? n : (

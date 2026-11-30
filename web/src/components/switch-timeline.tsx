@@ -141,7 +141,7 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
           </TableHeader>
           <TableBody>
             {event.evidence.map((e, i) => (
-              <TableRow key={i}>
+              <TableRow key={i} className="hover:bg-transparent">
                 {cell(signal, e)}
                 <TableCell><ServerName id={e.server} {...names} withProvider={false} /></TableCell>
                 {rest.map((key) => <Fragment key={key}>{cell(key, e)}</Fragment>)}
@@ -213,7 +213,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
         <div className={cn(CARD,
-          opens && "bg-muted/25 hover:bg-muted/55 has-[[data-slot=row-press]:focus-visible]:outline-ring cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:outline-2 has-[[data-slot=row-press]:focus-visible]:outline-offset-2 has-[[data-slot=row-press]:focus-visible]:outline-solid")}>
+          opens && "bg-muted/25 hover:bg-muted dark:hover:bg-muted/55 has-[[data-slot=row-press]:focus-visible]:outline-ring cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:outline-2 has-[[data-slot=row-press]:focus-visible]:outline-offset-2 has-[[data-slot=row-press]:focus-visible]:outline-solid")}>
           {opens && !nests ? (
             <CollapsibleTrigger asChild>
               <button type="button" data-slot="row-press" className={cn(lines, PRESS)}>{words}</button>

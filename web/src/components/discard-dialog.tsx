@@ -19,11 +19,11 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader className="place-items-start text-left">
+        <AlertDialogHeader>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">{name ? `Discard changes to ${name}?` : "Discard changes?"}</AlertDialogTitle>
           <AlertDialogDescription>Your unsaved changes will be lost.</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="flex-col sm:flex-row">
+        <AlertDialogFooter>
           <AlertDialogCancel>Keep editing</AlertDialogCancel>
           <Button variant="destructive" onClick={onDiscard}>Discard</Button>
         </AlertDialogFooter>

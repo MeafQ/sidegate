@@ -21,6 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { SearchField } from "@/components/search-field"
+import { fingerPointer } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
@@ -69,15 +70,12 @@ export function menuKeyHandOff(search: string, setSearch: (next: string) => void
   }
 }
 
-/** A screen whose pointer is a finger. */
-const COARSE = "(pointer: coarse)"
-
 /** Gives a popover's keys to where they start, as it opens or when the control that held them goes: under a finger its frame, so
  * the keyboard a focused field brings up covers nothing until the field is tapped, and `menuKeyHandOff` hands the frame's keys on
  * to its search; else `first`, its search unless an editor names its own first control, or the frame where it has none. */
 export function takeKeys(content: HTMLElement | null, first = "[cmdk-input]") {
   if (!content) return
-  const to = matchMedia(COARSE).matches ? content : (content.querySelector<HTMLElement>(first) ?? content)
+  const to = fingerPointer() ? content : (content.querySelector<HTMLElement>(first) ?? content)
   to.focus({ preventScroll: true })
 }
 
@@ -297,7 +295,7 @@ export function PickerTrigger({ variant = "outline", label, pending = false, cla
 /** A popover's least width, as wide as its trigger if that is wider: an Exit's, whose rows hold Ping and Stability, and a rule
  * list's, which a phone gets whole. */
 const FLOOR = {
-  "20rem": "w-[min(max(var(--radix-popover-trigger-width),20rem),calc(100vw-2rem))]",
+  "20rem": "w-[min(max(var(--radix-popover-trigger-width),20rem),calc(100vw-2rem))] max-sm:w-[calc(100vw-2rem)]",
   "32rem": "w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))]",
 } as const
 

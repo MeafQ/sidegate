@@ -244,9 +244,9 @@ const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefine
  * mark, as Stability's bars, to its right, so it ends where the column's words do. A box, a fact that is its own sized box as an icon
  * mark is, takes the ground on itself. */
 const FACT_CUE = {
-  words: "-mx-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground",
-  mark: "-mr-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted",
-  box: "rounded-md transition-colors hover:bg-muted hover:text-foreground",
+  words: "-mx-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground",
+  mark: "-mr-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted dark:hover:bg-muted/50",
+  box: "rounded-md transition-colors hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground",
 } as const
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard
@@ -273,7 +273,7 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
   return (
     <>
       {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
-        <button type="button" {...own} className={cn("focus-visible:ring-ring flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:ring-2 tap", FACT_CUE[cue], className)}>
+        <button type="button" {...own} className={cn("flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30 tap", FACT_CUE[cue], className)}>
           {children}
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
@@ -336,7 +336,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
   return (
     <>
       <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
-        className={cn("focus-visible:ring-ring tap flex min-h-7 rounded-md outline-none focus-visible:ring-2", className)}>{children}</button>
+        className={cn("tap flex min-h-7 rounded-md outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30", className)}>{children}</button>
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
@@ -362,7 +362,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
  * on the page, as a list's source moves the inspector; with `asChild` the router's `Link` it holds. Its words underline in
  * `LinkWords`, so a mark or a muted word beside them in it stays plain. */
 export function TextLink({ asChild = false, className, ...props }: ComponentProps<"button"> & { asChild?: boolean }) {
-  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50", className), ...props }
+  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30", className), ...props }
   return asChild ? <Slot.Root {...own} /> : <button type="button" {...own} />
 }
 

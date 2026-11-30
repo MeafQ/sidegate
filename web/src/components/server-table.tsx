@@ -1,5 +1,5 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { FlagIcon, InfoIcon, ListFilterIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { CircleDotIcon, FlagIcon, InfoIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -31,7 +31,7 @@ function InUseCell({ carries }: { carries: readonly Carry[] }) {
       <span>{cell.lead}</span>
       {/* The space before the dot can't break, so the dot ends the slots' line and a qualifier that wraps starts its own bare. */}
       {cell.qualifier !== null && <><Quiet className="whitespace-nowrap"> ·</Quiet> <Quiet className="inline-block max-w-full truncate align-bottom">{cell.qualifier}</Quiet></>}
-      {cell.more > 0 && <Quiet className="whitespace-pre"> +{cell.more}</Quiet>}
+      {cell.more > 0 && <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>}
     </span>
   )
   const lines = carries.map((c) => ({ name: carryName(c), words: carryExit(c) }))
@@ -233,7 +233,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className="group-hover/row:text-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 -mx-1 inline-flex max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline focus-visible:ring-2">
+          className="group-hover/row:text-foreground hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30 -mx-1 inline-flex max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline">
           <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
@@ -263,8 +263,8 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
 }
 
 /** A compact column's header stands 4px in from its neighbours, and 12px from the table's edge as the table's first column: its 14px
- * icon on a phone, and from 640px its 24px button, the icon and the chevron every filter header has. Its widths are one on every
- * tab, so Status is as wide where the box comes first as where it does. */
+ * icon on a phone, and from 640px its 28px button, the icon and the chevron every filter header has. Its widths are one on every
+ * tab, so Status is as wide where the box comes first as where it does, while Name keeps its minimum width on the group tab. */
 const COMPACT_HEAD = "px-1"
 const FIRST_COMPACT = "w-8 sm:w-10"
 
@@ -273,10 +273,10 @@ export const COLUMNS: Column[] = [
     /* Its box's tap area reaches past the cell, which clips it as every cell clips its own, 20px out: a cell that clips nothing
      * would draw a tinted row's hairline under itself alone. */
     cell: "overflow-clip [overflow-clip-margin:1.25rem]", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
-  { key: "status", label: "Status", filters: [STATUS], compact: { icon: ListFilterIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
+  { key: "status", label: "Status", filters: [STATUS], compact: { icon: CircleDotIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 sm:w-8", head: COMPACT_HEAD, cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 sm:w-9", head: COMPACT_HEAD, cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",

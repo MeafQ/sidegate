@@ -209,11 +209,11 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
         <Button size="icon" variant="ghost" className={TILE_ICON} aria-label={`Delete ${slot.name}`} title="Delete" disabled={out !== null || held}><Trash2Icon /></Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
-        <AlertDialogHeader className="place-items-start text-left">
+        <AlertDialogHeader>
           <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
           <AlertDialogDescription>Removes the VPN Client from UniFi. Move any Policy Table routes off it first.</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="flex-col sm:flex-row">
+        <AlertDialogFooter>
           <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
           <BusyButton variant="destructive" busy={removing} onClick={remove}>Delete</BusyButton>
         </AlertDialogFooter>
@@ -440,7 +440,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
       className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
       <span ref={mark}>{left.shown} left</span>
-      <ChevronDownIcon className="text-muted-foreground size-3 shrink-0" aria-hidden />
+      <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
     </ActionCard>
   )
 }

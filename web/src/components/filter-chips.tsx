@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
-import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
+import { ChevronDownIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -174,7 +174,7 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   return (
     <Popover open={open} onOpenChange={(on) => { if (!on) setSearch(""); onOpenChange?.(on) }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent ref={content} align="start" className="w-80 gap-0 p-0" onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
+      <PopoverContent ref={content} align="start" className="w-80 gap-0 p-0 max-sm:w-[calc(100vw-2rem)]" onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
         onKeyDown={menuKeyHandOff(search, setSearch)} {...CLOSING_TAKES_NOTHING}>
         <Editors fields={fields} search={search} setSearch={setSearch} />
       </PopoverContent>
@@ -182,17 +182,17 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   )
 }
 
-/** A column's header that opens its filters: its label, or over a narrow column `icon` with a small chevron, as every other filter
- * header has one, and the label as its title. On a phone
+/** A column's header that opens its filters: its label, or over a narrow column `icon`, then the chevron every filter header has,
+ * and the label as its title. A set filter draws the header in the ink, its chip above the table saying what it is. On a phone
  * a narrow column's header is its icon and opens nothing: the chip line's Filter, a full-size button over the table, opens it. */
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
-  const Mark = Icon ?? (on ? ListFilterIcon : ChevronDownIcon)
+  const Mark = Icon ?? ChevronDownIcon
   const button = (
-    <Button variant="ghost" size={Icon ? "icon" : "default"} className={cn(Icon ? "w-6 gap-0 max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" size={Icon ? "icon" : "default"} className={cn(Icon ? "gap-0 max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && label}<Mark className={cn(!on && "text-muted-foreground")} />
-      {Icon && <ChevronDownIcon aria-hidden className="size-2.5 opacity-60" />}
+      {Icon && <ChevronDownIcon aria-hidden className={cn("size-3", !on && "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */

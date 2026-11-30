@@ -291,7 +291,7 @@ function BlockerWaiting() {
       <span aria-hidden className={CONTROL}>
         <span className={cn(buttonVariants({ variant: "outline" }), "pointer-events-none w-full min-w-0 justify-between font-normal sm:w-40")}>
           <Skeleton className="h-2 w-24 rounded-full" />
-          <ChevronsUpDownIcon className="text-muted-foreground opacity-50" />
+          <ChevronsUpDownIcon className="text-muted-foreground" />
         </span>
         <span className="size-3.5 shrink-0" />
       </span>
@@ -404,7 +404,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
     <AlertDialog open onOpenChange={(open) => { if (!open && deleting.kind !== "out") onClose() }}>
       <AlertDialogContent className={cn("flex flex-col", (blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
         onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(opener) }}>
-        <AlertDialogHeader className="shrink-0 place-items-start text-left">
+        <AlertDialogHeader className="shrink-0">
           <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
         </AlertDialogHeader>
         {blocked && (
@@ -447,7 +447,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             </span>
           </section>
         )}
-        <AlertDialogFooter className="shrink-0 flex-col sm:flex-row">
+        <AlertDialogFooter className="shrink-0">
           <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
           <BusyButton variant="destructive" busy={isPending(remove.phase)} spinning={busy} disabled={blockers.length > 0} onClick={press}>Delete</BusyButton>
         </AlertDialogFooter>

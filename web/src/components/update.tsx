@@ -45,7 +45,7 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
           <AlertDialogTitle>{`Update to ${offer.version}?`}</AlertDialogTitle>
           {offer.restartsCore && <AlertDialogDescription>All clients will disconnect briefly.</AlertDialogDescription>}
         </AlertDialogHeader>
-        <AlertDialogFooter className="flex-col sm:flex-row">
+        <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onUpdate}>Update</AlertDialogAction>
         </AlertDialogFooter>
@@ -86,7 +86,8 @@ function Check() {
 
 /** sidegate's line: the version that runs, the release offered over it with its notes, and what can be pressed. It is as tall in
  * every state, where its buttons are. Update is the page's one call to act while a release is offered, in the primary at Save's
- * size; on a narrow screen it is a line of its own, full width. */
+ * size; on a narrow screen it is a line of its own, full width, standing far enough over Check for updates that under a finger
+ * their 44px hit areas never meet. */
 function UpdateLine({ standing }: { standing: Standing }) {
   const { version, to, ended, press, guide } = standing
   const update = useUpdate()
@@ -110,7 +111,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
       {press?.kind === "check" && <Check />}
       {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
       {drawn === "update" && (
-        <BusyButton className="max-md:mb-1 max-md:w-full" icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
+        <BusyButton className="@max-row/main:mb-4.5 @max-row/main:w-full" icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
       )}
       {press?.kind === "check" && press.unchecked && <Unchecked {...press.unchecked} />}
       {asking && (

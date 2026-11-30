@@ -56,6 +56,9 @@ export const openerOf = (): HTMLElement | null => {
 /** Whether `el` can take the keys now: on the page, and neither disabled nor `aria-disabled`. */
 export const usable = (el: HTMLElement | null | undefined): el is HTMLElement => el != null && el.isConnected && !el.matches(":disabled, [aria-disabled=true]")
 
+/** Whether the screen's pointer is a finger, where a focused field brings up a keyboard that covers what it was opened over. */
+export const fingerPointer = () => window.matchMedia("(pointer: coarse)").matches
+
 /** Whether the keys are on nothing: the body, or a control that has left the page. */
 export const focusLost = () => {
   const at = document.activeElement

@@ -530,8 +530,8 @@ function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words 
         }}
         header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
         failed={failed && <FailedList what="Server list" read={failed} />}
-        /* What the list holds once it has read is all a search can match; while it reads or failed, only a search says no match. */
-        empty={(search.trim() !== "" || (list.state === "read" && !failed)) && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
+        /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
+        empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
         footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
         <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
       </PickerList>

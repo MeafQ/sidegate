@@ -434,6 +434,49 @@ describe("split routes", () => {
     }
   })
 
+  test("a control that goes while the editor is held never hands the focus to the tester's search, and Add rule takes it once the hold ends", async () => {
+    seedSplit([ruleView("r1", "ads", { kind: "block" })])
+    const { page, close } = await open("split-routes/sr-tv", { width: 1280, clock: true })
+    try {
+      await pickExit(page, 1, "Direct")
+      await page.evaluate(() => {
+        window.testerFocused = false
+        document.addEventListener("focusin", (e) => { if (e.target instanceof Element && e.target.closest("[data-slot=match-tester]")) window.testerFocused = true })
+      })
+      let release
+      let failing = true
+      let held = 0
+      const out = new Promise((done) => { release = done })
+      await page.route("**/api/split-routes/sr-tv", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        if (failing) return r.fulfill({ status: 503, contentType: "text/plain", body: "busy" })
+        held++
+        await out
+        await r.continue()
+      })
+      await save(page).focus()
+      await page.keyboard.press("Enter")
+      const retry = main(page).getByRole("button", { name: "Retry", exact: true })
+      for (let i = 0; i < 34; i++) {
+        await page.clock.runFor(500)
+        await page.waitForTimeout(10)
+      }
+      await retry.waitFor()
+      failing = false
+      await retry.focus()
+      await page.keyboard.press("Enter")
+      await until(() => held === 1, "Retry sends again")
+      await page.waitForTimeout(200)
+      release()
+      await save(page).waitFor({ state: "detached" })
+      const add = main(page).getByRole("button", { name: "Add rule", exact: true })
+      await until(() => add.evaluate((el) => el === document.activeElement), "Add rule takes the focus once the hold ends")
+      assert.equal(await page.evaluate(() => window.testerFocused), false, "the tester's search never took the focus")
+    } finally {
+      await close()
+    }
+  })
+
   test("a new split route's leave called off goes back to the control last in, never Create, and Discard focuses the page it goes to", async () => {
     seedSplit()
     const { page, close } = await open("rule-lists")
