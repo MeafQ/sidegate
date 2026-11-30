@@ -6,12 +6,13 @@
 @custom-variant dark (&:is(.dark *));
 
 /* The app's sizes past the stock scale: under a finger a press is 44px tall (`tap`) and a toolbar's field 36px (`field`); a
-   page's content lays a row out side by side from 40rem (`@row`) and docks its inspector beside it from 68rem (`@dock`). */
-@theme {
+   page's content lays a row out side by side from 40rem (`@row`) and docks its inspector beside it from 60rem (`@dock`), which
+   the page's script reads too, so the block is static and every variable stands on :root. */
+@theme static {
     --spacing-tap: 2.75rem;
     --spacing-field: 2.25rem;
     --container-row: 40rem;
-    --container-dock: 68rem;
+    --container-dock: 60rem;
 }
 
 @theme inline {

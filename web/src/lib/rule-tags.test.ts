@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { filterTags, keptTags, pickedEntries, suggestedName, tagKeys, tagSummary, toggled, withShown } from "./rule-tags.ts"
+import { filterTags, keptTags, pickedEntries, shownFit, suggestedName, tagKeys, tagSummary, toggled, withShown } from "./rule-tags.ts"
 import { MAX_SELECTED_TAGS, RuleListInput, RuleListView, RuleSourceInspection, type RuleListBundle } from "./schema.ts"
 import { refusalWords, REFUSAL_WORDS } from "./troubles.ts"
 
@@ -19,6 +19,9 @@ describe("picking tags", () => {
     assert.deepEqual(toggled(full, "one-more", true), full)
     assert.equal(withShown([], many(100)).length, MAX_SELECTED_TAGS)
     assert.deepEqual(withShown(["t001"], many(3)), ["t001", "t000", "t002"], "keeps what was picked first")
+    assert.equal(shownFit([], many(100)), false, "a hundred shown never fit, so Select all doesn't offer to cut them")
+    assert.equal(shownFit(["t000"], many(MAX_SELECTED_TAGS)), true, "one picked already among them")
+    assert.equal(shownFit(["other"], many(MAX_SELECTED_TAGS)), false)
   })
   test("keeps of a fresh read only the picks its bundle holds, none of one list, and the same picks when it holds them all", () => {
     const picked = ["youtube", "netflix"]

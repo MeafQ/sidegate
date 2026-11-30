@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { SearchField } from "@/components/search-field"
@@ -75,8 +75,9 @@ export function useMatchTest() {
 }
 export type MatchTester = ReturnType<typeof useMatchTest>
 
-/** The tester's bar at the top of the pipeline: the destination, TCP or UDP, Test, and the one line its answer comes to. */
-export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Verdict | null }) {
+/** The tester's bar: the destination, TCP or UDP where the verdict depends on it, Test, and the one line its answer comes to, with
+ * what acts on it (`aside`). At the top of a split route's pipeline it tests the draft's rules; on Rule lists, every list. */
+export function MatchBar({ tester, verdict, protocols = true, aside, className }: { tester: MatchTester; verdict: Verdict | null; protocols?: boolean; aside?: ReactNode; className?: string }) {
   const { query, setQuery, protocol, setProtocol, test, run, clear } = tester
   const failure = test.kind === "failed" ? test : test.kind === "running" ? test.failed : null
   const running = test.kind === "running"
@@ -94,14 +95,16 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
     if (from === "running" && test.kind === "read" && (focusLost() || failureLine.current?.contains(document.activeElement))) field.current?.focus({ preventScroll: true })
   }, [test.kind])
   return (
-    <div data-slot="match-tester" className="bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2">
+    <div data-slot="match-tester" className={cn("bg-muted/25 flex flex-col gap-1.5 border-b px-2.5 py-2", className)}>
       <form role="search" aria-label="Test a destination" className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (!running) press("test") }}>
         <SearchField ref={field} value={query} onValueChange={setQuery} onClear={clear} label="Test a domain or IPv4" placeholder="Domain or IPv4…" clearLabel="Clear test" inputMode="url"
           className="min-w-0 flex-1 basis-48 @max-row/main:basis-full" />
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Protocol" value={protocol} onValueChange={(v) => { if (v) setProtocol(v as Protocol) }} className="shrink-0">
-          <ToggleGroupItem value="tcp" className="px-2.5">TCP</ToggleGroupItem>
-          <ToggleGroupItem value="udp" className="px-2.5">UDP</ToggleGroupItem>
-        </ToggleGroup>
+        {protocols && (
+          <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Protocol" value={protocol} onValueChange={(v) => { if (v) setProtocol(v as Protocol) }} className="shrink-0">
+            <ToggleGroupItem value="tcp" className="px-2.5">TCP</ToggleGroupItem>
+            <ToggleGroupItem value="udp" className="px-2.5">UDP</ToggleGroupItem>
+          </ToggleGroup>
+        )}
         {/* Out, Test takes no press but keeps the keys, as Retry does. */}
         <BusyButton type="submit" size="sm" variant="outline" className="shrink-0" busy={running} spinning={running && (!retrying || pressed === "test")} disabled={query.trim() === ""}>Test</BusyButton>
       </form>
@@ -114,9 +117,12 @@ export function MatchBar({ tester, verdict }: { tester: MatchTester; verdict: Ve
         </span>
       )}
       {test.kind === "read" && verdict && (
-        <p role="status" data-slot="match-verdict" className={cn("min-h-6 text-xs/relaxed [overflow-wrap:anywhere]", verdict.tone === "bad" ? "text-destructive" : verdict.tone === "warn" ? "text-warning" : "text-foreground")}>
-          <Quiet>{test.found.normalized} · {protocol.toUpperCase()}: </Quiet>{verdict.words}
-        </p>
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <p role="status" data-slot="match-verdict" className={cn("min-w-0 text-xs/relaxed [overflow-wrap:anywhere]", verdict.tone === "bad" ? "text-destructive" : verdict.tone === "warn" ? "text-warning" : "text-foreground")}>
+            <Quiet>{test.found.normalized}{protocols ? ` · ${protocol.toUpperCase()}:` : ""} </Quiet>{verdict.words}
+          </p>
+          {aside}
+        </div>
       )}
     </div>
   )

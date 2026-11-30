@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
-import type { GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
+import type { GroupId, LineageId, RuleListInput, SlotEdit, SlotId, SourceId } from "./schema.ts"
 import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, type Action, type Answer, type Conflicted, type ControlKey, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
 import { actions, closeModules, viewOf, world, type Fetch, type ModelDaemon } from "../../tests/write-world.ts"
 
@@ -241,9 +241,20 @@ describe("the table of orderings", () => {
   })
 
   test("a pasted list's write ends at 30 s as any write's does; one whose list is fetched first waits 60 s", () => {
-    const list = actions.ruleList("l1")
+    const list = actions.ruleList("l1", null)
     assert.equal(list.endMs?.({ name: "Mine", origin: { kind: "manual", text: "a.example\n" } }), 30_000)
     assert.equal(list.endMs?.({ name: "Mine", origin: { kind: "from", sourceId: "s1" as never, pick: { kind: "tags", tags: ["google"] } } }), 60_000)
+  })
+
+  test("a rename, a profile list's write and a bundle list's with its tags as stored read nothing, so they end at 30 s", () => {
+    const tags: RuleListInput["origin"] = { kind: "from", sourceId: "s1" as never, pick: { kind: "tags", tags: ["google", "netflix"] } }
+    const stored = actions.ruleList("l1", tags)
+    assert.equal(stored.endMs?.({ name: "Renamed", origin: { ...tags, pick: { kind: "tags", tags: ["Netflix", "google"] } } }), 30_000, "the same tags, in any order and case")
+    assert.equal(stored.endMs?.({ name: "Mine", origin: { ...tags, pick: { kind: "tags", tags: ["google"] } } }), 60_000, "tags changed: the bundle is read")
+    assert.equal(actions.ruleList("l1", null).endMs?.({ name: "Mine", origin: { kind: "from", sourceId: "s1" as never, pick: { kind: "bucket", bucket: "ProxySites" } } }), 30_000)
+    const source = actions.ruleSource("s1")
+    assert.equal(source.endMs?.({ name: "Mine", url: null, refreshEverySeconds: 3600, paused: true }), 30_000, "a rename or a schedule reads nothing")
+    assert.equal(source.endMs?.({ name: "Mine", url: "https://lists.example/new", refreshEverySeconds: 3600, paused: false }), 60_000, "a new URL is read first")
   })
 
   test("a 503 answered to every attempt ends the write as the last one comes back, not at 30 s, and names the 503", async () => {

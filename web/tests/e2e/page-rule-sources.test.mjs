@@ -1,9 +1,10 @@
 // The page end to end against the fake daemon: rule sources and their lists in Rule lists' always-open sections, the docked list
-// inspector that edits them and adds new ones, a routing profile's one import ending, and the split route editor's list picker.
+// inspector that reads and acts on them, the dialogs that edit and add them, a routing profile's one import ending, and the split
+// route editor's list picker.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { PROFILE, pickedList, remoteRuleList, ruleList, ruleSource, ruleView, seedRules, slotView, splitRouteView } from "./fake-daemon.mjs"
-import { BASE, daemon, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
+import { BASE, daemon, nav, open, opened, requests, servePage, toneOf, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -42,12 +43,18 @@ const fromProfileOf = (page) => {
   const at = new URL(page.url())
   return at.pathname === `${BASE}split-route/new` ? at.searchParams.get("fromProfile") : undefined
 }
-/** Opens the inspector's new list's pane from Rule lists' toolbar. */
+/** A dialog open over the page, by its title. */
+const dialog = (page, name) => page.getByRole("dialog", { name, exact: true })
+/** Opens Add rule list's dialog from Rule lists' toolbar, or its empty state. */
 const openAdd = async (page) => {
   await library(page).getByRole("button", { name: "Add rule list" }).click()
-  await inspector(page).getByRole("heading", { name: "New rule list" }).waitFor()
-  return inspector(page)
+  const add = dialog(page, "Add rule list")
+  await add.waitFor()
+  return add
 }
+/** The page's two columns, the page's and the inspector's, as wide as they stand. */
+const columns = (page) => page.evaluate(() => [document.querySelector("[data-slot=inspected]"), document.querySelector("[data-slot=inspector]")].map((el) => Math.round(el?.getBoundingClientRect().width ?? 0)))
+const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
 /** Shows a list of Rule lists in the inspector, by its row. */
 const inspect = async (page, name, heading = name) => {
   await listRow(page, name).getByRole("button").first().click()
@@ -81,7 +88,7 @@ describe("Rule lists, in always-open sections", () => {
       assert.equal(await section(page, "geosite.dat").locator("li[data-list]").count(), 1, "a bundle's list stands under it with no fold")
       const roscom = section(page, "RoscomVPN")
       await roscom.getByText("Profile", { exact: true }).waitFor()
-      await roscom.getByText("Block → Proxy → Direct · Everything else Proxy", { exact: true }).waitFor()
+      assert.equal(await roscom.getByText(/Block → Proxy → Direct/).count(), 0, "the routing order is the profile's pane's to say")
       assert.deepEqual(await roscom.locator("li[data-list] [data-slot=item-title] > .truncate").allInnerTexts(), ["Block sites", "Proxy sites", "Direct IPs"], "a profile's lists short, in the order they match")
       await roscom.locator("li[data-list]").filter({ hasText: "Proxy sites" }).getByText("New", { exact: true }).waitFor()
       const search = library(page).getByRole("textbox", { name: "Search rule lists" })
@@ -89,6 +96,12 @@ describe("Rule lists, in always-open sections", () => {
       await until(async () => (await library(page).locator("li[data-list]").count()) === 2, "US streaming and Streaming")
       assert.equal(await section(page, "RoscomVPN").count(), 0, "a profile none of whose lists match goes")
       await section(page, "geosite.dat").locator("li[data-list]").filter({ hasText: "Streaming" }).waitFor()
+      await search.fill("youtube")
+      await until(async () => (await library(page).locator("li[data-list]").count()) === 1, "a bundle list by its tag")
+      await section(page, "geosite.dat").locator("li[data-list]").filter({ hasText: "Streaming" }).waitFor()
+      await search.fill("direct ips")
+      await until(async () => (await library(page).locator("li[data-list]").count()) === 1, "a profile list by its bucket")
+      await section(page, "RoscomVPN").locator("li[data-list]").filter({ hasText: "Direct IPs" }).waitFor()
       await search.fill("nothing at all")
       await library(page).getByText("No match", { exact: true }).waitFor()
       await library(page).getByRole("button", { name: "Clear", exact: true }).click()
@@ -111,7 +124,8 @@ describe("Rule lists, in always-open sections", () => {
       await section(page, "geosite.dat").getByRole("button", { name: /^geosite\.dat/ }).click()
       await insp.getByRole("heading", { name: "geosite.dat", exact: true }).waitFor()
       assert.match(page.url(), /inspect=source%3Ageo|inspect=source:geo/)
-      await insp.getByRole("button", { name: "Add list" }).waitFor()
+      await insp.getByRole("button", { name: "Settings", exact: true }).waitFor()
+      assert.equal(await insp.getByRole("button", { name: "Add list" }).count(), 0, "beside Rule lists the bundle's lists and Add list are its section's, not said twice")
       const attention = library(page).getByRole("button", { name: "Needs attention (2)" })
       await attention.click()
       assert.equal(await attention.getAttribute("aria-pressed"), "true")
@@ -125,19 +139,26 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
-  test("a bundle's Add list opens the new list's pane on its tags, read by the bundle's id, and makes its list", async () => {
+  test("a bundle's Add list opens Add rule list on its tags, read by the bundle's id, needs a list name, and makes its list", async () => {
     seed(bundle())
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
       await section(page, "geosite.dat").getByRole("button", { name: "Add list" }).click()
-      const add = inspector(page)
-      await add.getByRole("heading", { name: "Add list to geosite.dat" }).waitFor()
-      assert.match(page.url(), /inspect=new&into=geo/)
+      const add = dialog(page, "Add list to geosite.dat")
+      await add.waitFor()
+      assert.doesNotMatch(page.url(), /inspect=new|into=/, "the address says nothing of a dialog")
       await tagBox(add, "google").click()
-      assert.equal(await add.getByRole("textbox", { name: "List name" }).inputValue(), "Google")
+      const listName = add.getByRole("textbox", { name: "List name" })
+      assert.equal(await listName.inputValue(), "Google")
       assert.deepEqual(sent("POST", "api/rule-sources/inspect"), { sourceId: "geo" }, "read by its id, its URL never sent")
-      await add.getByRole("button", { name: "Add list", exact: true }).click()
-      await add.getByRole("heading", { name: "Google", exact: true }).waitFor()
+      const press = add.getByRole("button", { name: "Add list", exact: true })
+      await listName.fill("")
+      await add.getByText("Required", { exact: true }).waitFor()
+      assert.equal(await press.isDisabled(), true, "a blank list name goes no further")
+      await listName.fill("Google")
+      await press.click()
+      await add.waitFor({ state: "detached" })
+      await inspector(page).getByRole("heading", { name: "Google", exact: true }).waitFor()
       assert.deepEqual(sent("PUT", "api/rule-lists"), { name: "Google", origin: { kind: "from", sourceId: "geo", pick: { kind: "tags", tags: ["google"] } } })
       await section(page, "geosite.dat").locator("li[data-list]").filter({ hasText: "Google" }).waitFor()
     } finally {
@@ -145,18 +166,23 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
-  test("a bundle list its bundle lacks a tag of says so, on its header too, and the inspector takes the tag off in one press and saves", async () => {
+  test("a bundle list its bundle lacks a tag of says so, and Remove missing tag opens Change tags with it taken off, ready to save", async () => {
     seed(bundle({ ...STREAMING, state: { ...STREAMING.state, failureCode: "missing_tag", missingTags: ["youtube"] } }))
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      await section(page, "geosite.dat").getByText("Missing tag: youtube").first().waitFor()
       await listRow(page, "Streaming").getByText("Missing tag: youtube", { exact: true }).waitFor()
       const insp = await inspect(page, "Streaming")
       await insp.locator("[data-slot=trouble]").getByText("Missing tag: youtube").waitFor()
+      await insp.getByRole("list", { name: "Tags" }).locator("li[data-missing]").getByText("youtube").waitFor()
       await insp.getByRole("button", { name: "Remove missing tag" }).click()
-      await insp.getByRole("button", { name: "Save list", exact: true }).click()
-      await until(() => requests("PUT", "api/rule-lists/streaming").length === 1, "the list is saved")
-      assert.deepEqual(sent("PUT", "api/rule-lists/streaming").origin.pick, { kind: "tags", tags: ["netflix"] })
+      const tagsDialog = dialog(page, "Change tags")
+      await tagBox(tagsDialog, "netflix").waitFor()
+      assert.equal(await tagBox(tagsDialog, "youtube").getAttribute("aria-checked"), "false", "the missing tag taken off already")
+      const save = tagsDialog.getByRole("button", { name: "Save list", exact: true })
+      assert.equal(await save.isEnabled(), true, "ready to save")
+      await save.click()
+      await tagsDialog.waitFor({ state: "detached" })
+      assert.deepEqual(sent("PUT", "api/rule-lists/streaming"), { name: "Streaming", origin: { kind: "from", sourceId: "geo", pick: { kind: "tags", tags: ["netflix"] } } })
     } finally {
       await close()
     }
@@ -181,9 +207,10 @@ describe("Rule lists, in always-open sections", () => {
     try {
       await page.route("**/api/rule-sources/inspect", (r) => r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }), { times: 1 })
       await section(page, "geosite.dat").getByRole("button", { name: "Add list" }).click()
-      const add = inspector(page)
+      const add = dialog(page, "Add list to geosite.dat")
       const failure = add.getByRole("alert").filter({ hasText: /^Couldn't read the URL: / })
       await failure.waitFor()
+      await add.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
       const retry = failure.getByRole("button", { name: "Retry", exact: true })
       const idle = await retryShape(retry)
       const release = await holdNext(page, "**/api/rule-sources/inspect")
@@ -217,8 +244,8 @@ describe("Rule lists, in always-open sections", () => {
       assert.deepEqual(await retryShape(retry), { ...idle, svgs: ["spinner"], busy: "true", held: "true", focused: true }, "the failure stays, its Retry spinning as wide")
       assert.equal(await insp.getByRole("status", { name: "Loading entries…" }).count(), 0, "no skeleton in its place")
       release()
-      const text = insp.getByRole("textbox", { name: "Entries" })
-      await until(async () => (await text.inputValue().catch(() => "")) === "video.example\n1.1.1.1/32\n", "the list's text")
+      const preview = insp.locator("[data-slot=entries-preview] pre")
+      await until(async () => (await preview.innerText().catch(() => "")) === "video.example\n1.1.1.1/32", "the list's entries")
       assert.equal(await failure.count(), 0)
     } finally {
       await close()
@@ -234,8 +261,8 @@ describe("Rule lists, in always-open sections", () => {
       const insp = await inspect(page, "Proxy sites", "RoscomVPN · Proxy sites")
       await insp.locator("[data-slot=trouble]").getByText(/RoscomVPN no longer has this list/).waitFor()
       await insp.locator("[data-slot=used-by-route]").getByRole("link", { name: "Home" }).waitFor()
-      await insp.getByText(/^Profile list · RoscomVPN · Proxy sites/).waitFor()
-      assert.equal(await insp.getByRole("button", { name: "Delete", exact: true }).count(), 0, "a profile's list goes only as its bucket does")
+      await insp.getByText("Profile list · RoscomVPN", { exact: true }).waitFor()
+      assert.equal(await insp.getByRole("button", { name: /^Delete/ }).count(), 0, "a profile's list goes only as its bucket does")
       await insp.locator("[data-slot=used-by-route]").getByRole("link", { name: "Home" }).click()
       await page.waitForURL(/\/split-routes\/sr-tv\?inspect=p-proxy/)
       await insp.getByRole("button", { name: "Remove rule" }).waitFor()
@@ -249,7 +276,7 @@ describe("Rule lists, in always-open sections", () => {
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
       const insp = await inspect(page, "Streaming")
-      await insp.getByRole("button", { name: "Delete", exact: true }).click()
+      await insp.getByRole("button", { name: "Delete Streaming", exact: true }).click()
       const doomed = page.getByRole("alertdialog", { name: "Delete Streaming?" })
       await doomed.getByText(/geosite\.dat/).first().waitFor()
       await doomed.getByRole("button", { name: "Delete", exact: true }).click()
@@ -269,12 +296,16 @@ describe("Rule lists, in always-open sections", () => {
       const head = section(page, "RoscomVPN")
       const [words, make] = await Promise.all([head.locator("[data-slot=item-content]").first().boundingBox(), head.getByRole("button", { name: "Create split route" }).boundingBox()])
       assert.ok(make.x >= words.x + words.width && make.y < words.y + words.height, `Create split route stands beside the header's words: ${JSON.stringify({ words, make })}`)
-      /* The header's press is stretched over it: a press on its routing order, not its name, shows the profile. */
-      const order = await head.getByText("Block → Proxy → Direct · Everything else Proxy", { exact: true }).boundingBox()
+      /* The header's press is stretched over it: a press on its address, not its name, shows the profile. */
+      const order = await head.locator(`[title="${PROFILE_URL}"]`).boundingBox()
       assert.equal(new URL(page.url()).search, "", "nothing asked yet")
       await page.mouse.click(order.x + order.width / 2, order.y + order.height / 2)
       await until(() => /inspect=source(%3A|:)roscom/.test(page.url()), "the press asks for the profile")
-      await inspector(page).getByRole("heading", { name: "RoscomVPN", exact: true }).waitFor()
+      const pane = inspector(page)
+      await pane.getByRole("heading", { name: "RoscomVPN", exact: true }).waitFor()
+      assert.match(await pane.innerText(), /Order\s+Block → Proxy → Direct\s+Everything else\s+Proxy/, "the profile's pane says its routing order")
+      assert.equal(await pane.getByText("Ignored fields").count(), 0, "and nothing of fields it ignores")
+      assert.equal(requests("POST", "api/rule-sources/inspect").length, 0, "nor reads the profile for them")
       await head.getByRole("button", { name: "Create split route" }).click()
       await until(() => fromProfileOf(page) === "roscom", "a new split route of the profile opens")
       await main(page).getByRole("textbox", { name: "Name of RoscomVPN" }).waitFor()
@@ -293,32 +324,27 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
-  test("a dirty list holds the inspector where it is: its bar's Discard moves on, Save list saves and then moves on, and × stays", async () => {
+  test("the inspector holds no draft: Edit entries edits in its dialog, which asks before a dirty close and closes as its Save lands", async () => {
     seed(US, COMMUNITY)
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
       const insp = await inspect(page, "US streaming")
-      const text = insp.getByRole("textbox", { name: "Entries" })
+      await insp.getByRole("button", { name: "Edit", exact: true }).click()
+      const edit = dialog(page, "Edit entries")
+      const text = edit.getByRole("textbox", { name: "Entries" })
       await until(async () => (await text.inputValue()) !== "", "its text")
       await text.fill("video.example\nmusic.example\n")
+      await page.keyboard.press("Escape")
+      const ask = page.getByRole("alertdialog", { name: /^Discard changes/ })
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(await text.inputValue(), "video.example\nmusic.example\n", "kept as typed")
+      await edit.getByRole("button", { name: "Save list", exact: true }).click()
+      await edit.waitFor({ state: "detached" })
+      assert.equal(daemon.ruleList("us").text, "video.example\nmusic.example\n")
       await listRow(page, "Community").getByRole("button").first().click()
-      const bar = insp.locator("[data-slot=inspector-guard]")
-      await bar.getByText("Unsaved changes to US streaming", { exact: true }).waitFor()
-      assert.match(page.url(), /inspect=us/, "the selection holds")
-      await bar.getByRole("button", { name: "Keep editing" }).click()
-      await bar.waitFor({ state: "detached" })
-      assert.equal(await text.inputValue(), "video.example\nmusic.example\n")
-      await listRow(page, "Community").getByRole("button").first().click()
-      await bar.getByRole("button", { name: "Save list" }).click()
       await insp.getByRole("heading", { name: "Community", exact: true }).waitFor()
-      assert.equal(daemon.ruleList("us").text, "video.example\nmusic.example\n", "saved, then moved on")
-      await inspect(page, "US streaming")
-      await text.fill("other.example\n")
-      await listRow(page, "Community").getByRole("button").first().click()
-      await bar.getByRole("button", { name: "Discard" }).click()
-      await insp.getByRole("heading", { name: "Community", exact: true }).waitFor()
-      assert.equal(requests("PUT", "api/rule-lists/us").length, 1, "Discard sends nothing")
-      assert.equal(await page.getByRole("alertdialog").count(), 0, "no dialog asked")
+      assert.equal(await page.getByRole("alertdialog").count(), 0, "moving the inspector asks nothing")
     } finally {
       await close()
     }
@@ -348,7 +374,7 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
-  test("Escape closes the pushed inspector when clean, and opens then dismisses the guard bar when dirty", async () => {
+  test("Escape closes the pushed inspector, the keys back on its row, and a dialog under a finger opens with no keyboard", async () => {
     seed(US, COMMUNITY)
     const { page, close } = await open("rule-lists", { width: 390, height: 844, touch: true })
     try {
@@ -357,76 +383,74 @@ describe("Rule lists, in always-open sections", () => {
       await inspector(page).getByRole("heading", { name: "US streaming", exact: true }).waitFor()
       await page.keyboard.press("Escape")
       await library(page).waitFor()
-      assert.doesNotMatch(page.url(), /inspect=/, "clean Escape clears ?inspect=")
+      assert.doesNotMatch(page.url(), /inspect=/, "Escape clears ?inspect=")
       assert.equal(await inspector(page).isVisible(), false)
       await until(async () => page.evaluate(() => document.activeElement?.closest("li[data-list]")?.textContent?.includes("US streaming") ?? false), "focus returns to the row")
       await rowBtn.click()
-      const text = inspector(page).getByRole("textbox", { name: "Entries" })
-      await until(async () => (await text.inputValue()) !== "", "entries loaded")
-      await text.fill("video.example\nmusic.example\n")
-      await inspector(page).locator("[data-back]").focus()
-      await page.keyboard.press("Escape")
-      const bar = inspector(page).locator("[data-slot=inspector-guard]")
-      await bar.getByText("Unsaved changes to US streaming", { exact: true }).waitFor()
-      assert.match(page.url(), /inspect=us/, "dirty Escape keeps ?inspect=")
-      await page.keyboard.press("Escape")
-      await bar.waitFor({ state: "detached" })
-      assert.match(page.url(), /inspect=us/, "second Escape keeps editing")
+      await inspector(page).getByRole("button", { name: "Edit", exact: true }).click()
+      const edit = dialog(page, "Edit entries")
+      await edit.getByRole("textbox", { name: "Entries" }).waitFor()
+      await until(() => page.evaluate(() => document.activeElement?.getAttribute("role") === "dialog"), "the dialog itself has the keys, so no keyboard comes up")
+      assert.equal(await overflows(page), false)
     } finally {
       await close()
     }
   })
 
-  test("Add rule list lands the keys in its entries under a mouse, where Escape is its back bar, and on its Back under a finger", async () => {
+  test("Add rule list lands the keys in its box under a mouse, Escape closes it clean, and a typed draft asks first", async () => {
     seed(US)
-    const { page, close } = await open("rule-lists", { width: 1280, height: 900 })
+    const { page, close } = await open("rule-lists", { width: 1280, height: 800 })
     try {
-      const add = library(page).getByRole("button", { name: "Add rule list" })
-      let pane = await openAdd(page)
-      const text = pane.locator("[data-slot=new-list-pane] textarea")
-      await until(async () => text.evaluate((el) => el === document.activeElement), "the entries take the keys")
+      const addButton = library(page).getByRole("button", { name: "Add rule list" })
+      let add = await openAdd(page)
+      const text = add.getByRole("textbox", { name: "URL or entries" })
+      await until(async () => text.evaluate((el) => el === document.activeElement), "the box takes the keys")
       await page.keyboard.press("Escape")
-      await until(async () => !/inspect=/.test(page.url()), "clean Escape clears ?inspect=")
-      await until(async () => add.evaluate((el) => el === document.activeElement), "Add rule list takes the keys again")
-      pane = await openAdd(page)
-      await until(async () => text.evaluate((el) => el === document.activeElement), "the entries take the keys again")
+      await add.waitFor({ state: "detached" })
+      await until(async () => addButton.evaluate((el) => el === document.activeElement), "Add rule list takes the keys again")
+      add = await openAdd(page)
       await page.keyboard.type("video.example")
-      assert.equal(await text.inputValue(), "video.example", "typing goes into the entries")
+      assert.equal(await text.inputValue(), "video.example", "typing goes into the box")
+      await add.getByText(/^\d+(\.\d)?k? of 500k entries$/).waitFor()
       await page.keyboard.press("Escape")
-      await pane.locator("[data-slot=inspector-guard]").waitFor()
-      assert.match(page.url(), /inspect=new/, "dirty Escape keeps the pane")
-      assert.equal(await text.inputValue(), "video.example", "and its draft")
+      await page.getByRole("alertdialog", { name: /^Discard changes/ }).getByRole("button", { name: "Discard" }).click()
+      await add.waitFor({ state: "detached" })
     } finally {
       await close()
     }
     const phone = await open("rule-lists", { width: 390, height: 844, touch: true })
     try {
-      const pane = await openAdd(phone.page)
-      await until(async () => pane.locator("[data-back]").evaluate((el) => el === document.activeElement), "Back takes the keys, so no keyboard comes up")
+      seed(US)
+      await openAdd(phone.page)
+      await until(() => phone.page.evaluate(() => document.activeElement?.getAttribute("role") === "dialog"), "the dialog takes the keys, so no keyboard comes up")
     } finally {
       await phone.close()
     }
   })
 
-  test("a 503 on guard-bar Save list surfaces Server error (HTTP 503) and Retry inside the guard bar alone", async () => {
+  test("a 503 on Edit entries' Save says Server error (HTTP 503) with its Retry inside the dialog alone, and the Retry saves", async () => {
     seed(US, COMMUNITY)
     const { page, close } = await open("rule-lists", { width: WIDE, clock: true })
     try {
       const insp = await inspect(page, "US streaming")
-      const text = insp.getByRole("textbox", { name: "Entries" })
+      await insp.getByRole("button", { name: "Edit", exact: true }).click()
+      const edit = dialog(page, "Edit entries")
+      const text = edit.getByRole("textbox", { name: "Entries" })
       await until(async () => (await text.inputValue()) !== "", "its text")
       await text.fill("video.example\nmusic.example\n")
-      await page.route("**/api/rule-lists/us", (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }) : r.continue()))
-      await listRow(page, "Community").getByRole("button").first().click()
-      const bar = insp.locator("[data-slot=inspector-guard]")
-      await bar.getByRole("button", { name: "Save list" }).click()
+      const failing = (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 503, contentType: "text/plain", body: "busy" }) : r.continue())
+      await page.route("**/api/rule-lists/us", failing)
+      await edit.getByRole("button", { name: "Save list", exact: true }).click()
       for (let i = 0; i < 34; i++) {
         await page.clock.runFor(500)
         await page.waitForTimeout(10)
       }
-      await bar.getByText("Server error (HTTP 503)", { exact: true }).waitFor()
-      await bar.getByRole("button", { name: "Retry", exact: true }).waitFor()
-      assert.equal(await insp.getByRole("button", { name: "Retry", exact: true }).count(), 1, "exactly one Retry, inside the guard bar")
+      await edit.getByText("Server error (HTTP 503)", { exact: true }).waitFor()
+      assert.equal(await page.getByRole("button", { name: "Retry", exact: true }).count(), 1, "exactly one Retry, inside the dialog")
+      await page.unroute("**/api/rule-lists/us", failing)
+      await edit.getByRole("button", { name: "Retry", exact: true }).click()
+      await edit.waitFor({ state: "detached" })
+      assert.equal(daemon.ruleList("us").text, "video.example\nmusic.example\n", "the Retry saved")
     } finally {
       await close()
     }
@@ -448,7 +472,7 @@ describe("Rule lists, in always-open sections", () => {
     }
   })
 
-  test("a guard bar Save shows progress while out, hides duplicate footer actions, lands with no console errors, and keeps focus off the body", async () => {
+  test("a dialog's Save shows progress while out, takes no close meanwhile, lands with no console errors, and leaves the keys off the body", async () => {
     seed(US, COMMUNITY)
     const { page, close } = await open("rule-lists", { width: WIDE, clock: true })
     const errors = []
@@ -456,36 +480,34 @@ describe("Rule lists, in always-open sections", () => {
     page.on("pageerror", (e) => errors.push(String(e)))
     try {
       const insp = await inspect(page, "US streaming")
-      const text = insp.getByRole("textbox", { name: "Entries" })
+      await insp.getByRole("button", { name: "Edit", exact: true }).click()
+      const edit = dialog(page, "Edit entries")
+      const text = edit.getByRole("textbox", { name: "Entries" })
       await until(async () => (await text.inputValue()) !== "", "its text")
       await text.fill("video.example\nmusic.example\n")
-      await listRow(page, "Community").getByRole("button").first().click()
-      const bar = insp.locator("[data-slot=inspector-guard]")
-      await bar.getByText("Unsaved changes to US streaming", { exact: true }).waitFor()
-      const footer = insp.locator("[data-slot=inspector-footer]")
-      assert.equal(await footer.getByRole("button", { name: "Save list" }).count(), 0, "footer drops duplicate Save while guard bar is up")
-      assert.equal(await footer.getByRole("button", { name: "Discard" }).count(), 0, "footer drops duplicate Discard while guard bar is up")
       let release
       const held = new Promise((done) => { release = done })
       await page.route("**/api/rule-lists/us", async (r) => {
         if (r.request().method() === "PUT") await held
         await r.continue()
       })
-      await bar.getByRole("button", { name: "Save list" }).click()
-      const guardSave = bar.getByRole("button", { name: "Save list" })
-      await until(async () => (await guardSave.getAttribute("aria-busy")) === "true", "guard Save stays mounted and busy")
+      const save = edit.getByRole("button", { name: "Save list", exact: true })
+      await save.click()
+      await until(async () => (await save.getAttribute("aria-busy")) === "true", "Save stays and spins")
       await page.clock.fastForward(1_200)
-      await bar.getByText("Still saving…", { exact: true }).waitFor()
+      await edit.getByText("Still saving…", { exact: true }).waitFor()
+      await page.keyboard.press("Escape")
+      assert.equal(await edit.isVisible(), true, "nothing closes it while its Save is out")
       release()
-      await insp.getByRole("heading", { name: "Community", exact: true }).waitFor()
-      await until(() => page.evaluate(() => document.activeElement !== document.body), "focus lands on the inspector instead of body")
-      assert.deepEqual(errors, [], "no router or console errors on guard Save")
+      await edit.waitFor({ state: "detached" })
+      await until(() => page.evaluate(() => document.activeElement !== document.body), "the keys land on the page, not the body")
+      assert.deepEqual(errors, [], "no router or console errors")
     } finally {
       await close()
     }
   })
 
-  test("multi-client footer notice opens above Save, pressed Needs attention reads 4.5:1 in both themes, and Clear on New rule list focuses the field", async () => {
+  test("Edit entries says Saving interrupts both clients on its route as a count whose card opens above Save, and Needs attention pressed reads 4.5:1 in both themes", async () => {
     seed(US, COMMUNITY)
     daemon.fetchedSource("community", { failureCode: "timeout" })
     const sr = splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, ["tv", "lr"])
@@ -501,6 +523,8 @@ describe("Rule lists, in always-open sections", () => {
         await chip.click()
         await until(async () => (await chip.getAttribute("data-state")) === "on", "pressed")
         await page.mouse.move(0, 0)
+        /* Its colours ease in: measured once they stand. */
+        await chip.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
         const ratios = await chip.evaluate((el) => {
           const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
           const over = (c) => { paint.fillStyle = c; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3) }
@@ -521,37 +545,225 @@ describe("Rule lists, in always-open sections", () => {
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
       const insp = await inspect(page, "US streaming")
-      const text = insp.getByRole("textbox", { name: "Entries" })
+      await insp.getByRole("button", { name: "Edit", exact: true }).click()
+      const edit = dialog(page, "Edit entries")
+      const text = edit.getByRole("textbox", { name: "Entries" })
       await until(async () => (await text.inputValue()) !== "", "its text")
       await text.fill("video.example\nextra.example\n")
-      const footer = insp.locator("[data-slot=inspector-footer]")
-      const notice = footer.getByRole("button", { name: /Saving interrupts Apple TV and Living room/ })
+      const notice = edit.getByRole("button", { name: /Saving interrupts Apple TV and Living room/ })
       await notice.waitFor()
       assert.equal((await notice.innerText()).trim(), "Saving interrupts 2 clients")
       await notice.click()
       const card = page.locator("[data-radix-popper-content-wrapper]").first()
       await card.getByText("Apple TV", { exact: true }).waitFor()
       await card.getByText("Living room", { exact: true }).waitFor()
-      const [cardBox, saveBox] = [await card.boundingBox(), await footer.getByRole("button", { name: "Save list" }).boundingBox()]
+      const [cardBox, saveBox] = [await card.boundingBox(), await edit.getByRole("button", { name: "Save list" }).boundingBox()]
       assert.ok(cardBox.y + cardBox.height <= saveBox.y + 1, `client card opens above Save (card bottom ${cardBox.y + cardBox.height} vs save top ${saveBox.y})`)
-      await footer.getByRole("button", { name: "Discard" }).click()
-
-      const add = await openAdd(page)
-      const box = add.getByRole("textbox", { name: "URL or entries" })
-      await box.fill("example.com")
-      await add.getByRole("button", { name: "Clear" }).click()
-      await until(() => box.evaluate((el) => el === document.activeElement), "Clear returns focus to URL or entries field")
     } finally {
       await close()
     }
   })
 })
 
-describe("the new list's pane", () => {
+describe("the inspector's place and its default", () => {
+  test("at 1280×800 the inspector docks beside Rule lists and a split route, 600 and 352 px, and at 1440 712 and 400, nothing pushed and nothing scrolling sideways", async () => {
+    seed(US, COMMUNITY, bundle())
+    seedSplit([ruleView("r1", "us", { kind: "block" })])
+    for (const [width, height, main, side] of [[1280, 800, 600, 352], [1440, 900, 712, 400]]) {
+      const { page, close } = await open("rule-lists", { width, height })
+      try {
+        await inspector(page).getByRole("heading").first().waitFor()
+        assert.deepEqual(await columns(page), [main, side], `${width}: the page's column and the inspector's`)
+        await listRow(page, "Community").getByRole("button").first().click()
+        await inspector(page).getByRole("heading", { name: "Community", exact: true }).waitFor()
+        assert.equal(await library(page).isVisible(), true, `${width}: the library stays beside it, nothing pushed`)
+        assert.equal(await overflows(page), false)
+        await page.goto(`${daemon.url}split-routes/sr-tv`)
+        await inspector(page).getByRole("heading", { name: "US streaming", exact: true }).waitFor()
+        assert.deepEqual(await columns(page), [main, side], `${width}: a split route docks alike`)
+        const tester = main === 600 ? await page.locator("[data-slot=match-tester] input").boundingBox() : null
+        if (tester) assert.ok(tester.width < 600, `the tester's field fits its column: ${tester.width}`)
+        assert.equal(await overflows(page), false)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("the default is the first entry in red trouble in the order the page draws them, before an amber one above it, else the first entry, and an empty page has no inspector at any width", async () => {
+    seed(US, COMMUNITY, profile(BLOCK, { ...PROXY, state: { ...PROXY.state, removedUpstream: true } }, DIRECT_IP))
+    daemon.fetchedSource("community", { failureCode: "timeout" })
+    let { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      await inspector(page).getByRole("heading", { name: "RoscomVPN · Proxy sites", exact: true }).waitFor()
+      assert.equal(await toneOf(nav(page).getByText("Removed upstream", { exact: true })), "bad", "the sidebar ranks it alike")
+    } finally {
+      await close()
+    }
+    seed(US, bundle())
+    ;({ page, close } = await open("rule-lists", { width: WIDE }))
+    try {
+      await inspector(page).getByRole("heading", { name: "US streaming", exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+    daemon.set(seedRules())
+    for (const width of [390, 1280, 1440]) {
+      ;({ page, close } = await open("rule-lists", { width, touch: width === 390 }))
+      try {
+        await library(page).getByText("No rule lists", { exact: true }).waitFor()
+        assert.equal(await inspector(page).count(), 0, `${width}: no inspector`)
+        assert.equal(await library(page).getByRole("button", { name: "Add rule list" }).isVisible(), true)
+        assert.equal(await overflows(page), false)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("on a phone a route's name in Used by opens the route itself, not its list's inspector over it", async () => {
+    seed(US)
+    seedSplit([ruleView("r1", "us", { kind: "block" })])
+    const { page, close } = await open("rule-lists", { width: 390, height: 844, touch: true })
+    try {
+      await listRow(page, "US streaming").getByRole("button").first().click()
+      await inspector(page).locator("[data-slot=used-by-route]").getByRole("link", { name: "Home" }).click()
+      await page.waitForURL(/\/split-routes\/sr-tv$/)
+      await ruleAt(page, 1).waitFor()
+      assert.equal(await inspector(page).isVisible(), false, "the route in sight")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("the inspector reads and acts", () => {
+  test("a list's name renames at once with nothing else sent, and a name the daemon refuses opens again under the heading", async () => {
+    seed(COMMUNITY, bundle())
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      const insp = await inspect(page, "Streaming")
+      await insp.getByRole("button", { name: "Rename Streaming" }).click()
+      await insp.getByRole("textbox", { name: "Name of Streaming" }).fill("Video")
+      await page.keyboard.press("Enter")
+      await insp.getByRole("heading", { name: "Video", exact: true }).waitFor()
+      assert.deepEqual(sent("PUT", "api/rule-lists/streaming"), { name: "Video", origin: { kind: "from", sourceId: "geo", pick: { kind: "tags", tags: ["netflix", "youtube"] } } }, "its tags as stored, so nothing is read")
+      /* Refused as the daemon refuses a name another list took meanwhile, at the view revision it stands at. */
+      const { revision } = await fetch(`${daemon.url}api/state`).then((r) => r.json())
+      const taken = (r) => (r.request().method() === "PUT" ? r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision) }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "That name is already in use." }) }) : r.continue())
+      await page.route("**/api/rule-lists/streaming", taken)
+      await insp.getByRole("button", { name: "Rename Video" }).click()
+      await insp.getByRole("textbox", { name: "Name of Video" }).fill("Taken")
+      await page.keyboard.press("Enter")
+      const field = insp.locator("[data-slot=inspector-heading]").getByRole("textbox", { name: /^Name of / })
+      await field.waitFor()
+      await insp.locator("[data-slot=inspector-heading]").getByText("Name in use", { exact: true }).waitFor()
+      assert.equal(await field.inputValue(), "Taken", "the field opens again on what was sent")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a bundle's name renames at once, its URL kept unseen and its schedule as stored, and its Settings change the URL in a dialog that says what a new URL interrupts", async () => {
+    seed(bundle())
+    seedSplit([ruleView("r1", "streaming", { kind: "block" })])
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      await section(page, "geosite.dat").getByRole("button", { name: /^geosite\.dat/ }).click()
+      const insp = inspector(page)
+      await insp.getByRole("button", { name: "Rename geosite.dat" }).click()
+      await insp.getByRole("textbox", { name: "Name of geosite.dat" }).fill("Geo")
+      await page.keyboard.press("Enter")
+      await insp.getByRole("heading", { name: "Geo", exact: true }).waitFor()
+      assert.deepEqual(sent("PUT", "api/rule-sources/geo"), { name: "Geo", url: null, refreshEverySeconds: 21_600, paused: false })
+      await insp.getByRole("button", { name: "Settings", exact: true }).click()
+      const settings = dialog(page, "Settings")
+      await settings.getByRole("radio", { name: "12h" }).click()
+      assert.equal(await settings.getByText(/interrupt/).count(), 0, "a schedule interrupts nothing, and says nothing of it")
+      const url = settings.getByRole("textbox", { name: "URL" })
+      assert.equal(await url.inputValue(), GEO_URL)
+      await url.fill("https://mirror.example/v2fly/geosite.dat")
+      await settings.getByText("Saving interrupts Apple TV", { exact: true }).waitFor()
+      await settings.getByRole("button", { name: "Save", exact: true }).click()
+      await settings.waitFor({ state: "detached" })
+      assert.deepEqual(sent("PUT", "api/rule-sources/geo"), { name: "Geo", url: "https://mirror.example/v2fly/geosite.dat", refreshEverySeconds: 43_200, paused: false })
+    } finally {
+      await close()
+    }
+  })
+
+  test("a paused source says Auto-refresh off on its row, its header and beside its Refresh, which asks even before its first snapshot", async () => {
+    const paused = remoteRuleList("community", "Community", { entries: 1500, source: { paused: true } })
+    const unread = { ...GEO, paused: true, fetch: { ...GEO.fetch, outcome: "never", updatedAt: null, checkedAt: null } }
+    seed(paused, { source: unread, lists: [{ ...STREAMING, domainCount: 0, state: { ...STREAMING.state, updatedAt: null } }] })
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      await listRow(page, "Community").getByText("Auto-refresh off ·", { exact: true }).waitFor()
+      await section(page, "geosite.dat").getByText("Auto-refresh off ·", { exact: true }).waitFor()
+      assert.equal(await listRow(page, "Streaming").getByText("No entries").count(), 0, "a list its paused bundle never read is no No entries")
+      const insp = await inspect(page, "Community")
+      await insp.locator("[data-slot=freshness]").getByText(/^Auto-refresh off · Updated /).waitFor()
+      await section(page, "geosite.dat").getByRole("button", { name: /^geosite\.dat/ }).click()
+      await insp.locator("[data-slot=freshness]").getByText("Auto-refresh off · no snapshot yet", { exact: true }).waitFor()
+      const refresh = insp.getByRole("button", { name: "Refresh", exact: true })
+      assert.equal(await refresh.isEnabled(), true, "never stuck on a disabled Fetching…")
+      await refresh.click()
+      await until(() => requests("POST", "api/rule-sources/geo/refresh").length === 1, "the refresh is asked for")
+    } finally {
+      await close()
+    }
+  })
+
+  test("Needs attention keeps a failing bundle's header over its troubled lists alone, and says how many well ones it hides", async () => {
+    const OTHER = pickedList("other", "Other", "geo", { kind: "tags", tags: ["google"] })
+    seed(US, bundle(STREAMING, OTHER))
+    daemon.fetchedSource("geo", { failureCode: "timeout" })
+    const { page, close } = await open("rule-lists", { width: WIDE })
+    try {
+      await library(page).getByRole("button", { name: "Needs attention (1)" }).click()
+      const head = section(page, "geosite.dat")
+      await head.getByText("Refresh failing: Timeout").waitFor()
+      await head.getByText("2 healthy lists hidden", { exact: true }).waitFor()
+      assert.equal(await head.locator("li[data-list]").count(), 0, "its well lists hidden")
+      assert.equal(await listRow(page, "US streaming").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a destination tested on Rule lists marks the lists it matches, Only matches shows them alone, and Escape clears it", async () => {
+    seed(US, ruleList("ads", "Ads", "ads.example\n"), bundle({ ...STREAMING, matches: { domains: ["domain:video.example"], ips: [] } }))
+    const { page, close } = await open("rule-lists", { width: 1280, height: 800 })
+    try {
+      await library(page).getByRole("button", { name: "Test a destination" }).click()
+      const field = library(page).getByRole("textbox", { name: "Test a domain or IPv4" })
+      await field.fill("video.example")
+      await library(page).getByRole("button", { name: "Test", exact: true }).click()
+      await library(page).getByRole("status").filter({ hasText: "Matches 2 rule lists" }).waitFor()
+      assert.deepEqual(await library(page).locator("li[data-matched]").evaluateAll((all) => all.map((li) => li.dataset.list)), ["us", "streaming"])
+      await listRow(page, "US streaming").getByText("Matched", { exact: true }).waitFor()
+      await library(page).getByRole("button", { name: "Only matches" }).click()
+      await until(async () => (await library(page).locator("li[data-list]").count()) === 2, "the matched lists alone")
+      assert.equal(await listRow(page, "Ads").count(), 0)
+      assert.equal(await overflows(page), false)
+      await field.focus()
+      await page.keyboard.press("Escape")
+      await until(async () => (await library(page).locator("li[data-list]").count()) === 3, "cleared, every list again")
+      assert.equal(await library(page).locator("li[data-matched]").count(), 0)
+      await field.fill("nothing.example")
+      await page.keyboard.press("Enter")
+      await library(page).getByRole("status").filter({ hasText: "Matches no rule list" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Add rule list", () => {
   test("a happ:// or incy:// deeplink is refused as it is typed, with nothing sent", async () => {
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const add = inspector(page)
+      const add = await openAdd(page)
       await add.getByRole("textbox", { name: "URL or entries" }).fill("happ://routing/onadd/eyJOYW1lIjoiUiJ9")
       await add.getByText("Deeplinks can't auto-update — paste the raw JSON profile URL instead", { exact: true }).waitFor()
       assert.equal(await add.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
@@ -566,7 +778,7 @@ describe("the new list's pane", () => {
     daemon.set({ listProfiles: new Map([["https://aurora.example/profile-token", { ...PROFILE, name: "" }]]) })
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const add = inspector(page)
+      const add = await openAdd(page)
       const text = add.getByRole("textbox", { name: "URL or entries" })
       await text.fill("https://aurora.example/private-path-token")
       await statusOf(add).filter({ hasText: "Single list" }).waitFor()
@@ -588,7 +800,7 @@ describe("the new list's pane", () => {
   test("a .dat URL is a bundle: its tags are picked inline, no second step, its bundle needs a name, and Add list makes the source and its first list", async () => {
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const add = inspector(page)
+      const add = await openAdd(page)
       await add.getByRole("textbox", { name: "URL or entries" }).fill(GEO_URL)
       await statusOf(add).filter({ hasText: "Bundle · 4 tags" }).waitFor()
       const press = add.getByRole("button", { name: "Add list", exact: true })
@@ -601,7 +813,8 @@ describe("the new list's pane", () => {
       await add.getByRole("textbox", { name: "Bundle name" }).fill("Geo")
       await add.getByRole("textbox", { name: "List name" }).fill("Video")
       await press.click()
-      await add.getByRole("heading", { name: "Video", exact: true }).waitFor()
+      await add.waitFor({ state: "detached" })
+      await inspector(page).getByRole("heading", { name: "Video", exact: true }).waitFor()
       const body = sent("PUT", "api/rule-sources")
       assert.deepEqual([body.name, body.initial], ["Geo", { kind: "bundle", listName: "Video", tags: ["netflix", "youtube"] }])
       await section(page, "Geo").locator("li[data-list]").filter({ hasText: "Video" }).waitFor()
@@ -610,33 +823,38 @@ describe("the new list's pane", () => {
     }
   })
 
-  test("a URL added already offers another list of its bundle, or opens the list of a single URL", async () => {
+  test("a URL added already offers another list of its bundle in place, or opens the list of a single URL", async () => {
     seed(COMMUNITY, bundle())
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const add = await openAdd(page)
+      let add = await openAdd(page)
       const text = add.getByRole("textbox", { name: "URL or entries" })
       await text.fill(GEO_URL)
       await add.getByText("Already added as geosite.dat", { exact: true }).waitFor()
       await add.getByRole("button", { name: "Add a list to geosite.dat" }).click()
-      await add.getByRole("heading", { name: "Add list to geosite.dat" }).waitFor()
-      await openAdd(page)
+      const into = dialog(page, "Add list to geosite.dat")
+      await tagBox(into, "google").waitFor()
+      await page.keyboard.press("Escape")
+      await into.waitFor({ state: "detached" })
+      add = await openAdd(page)
       await text.fill("https://lists.example/community")
       await add.getByText("Already added as Community", { exact: true }).waitFor()
       assert.equal(await add.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
       await add.getByRole("button", { name: "Open Community" }).click()
-      await add.getByRole("heading", { name: "Community", exact: true }).waitFor()
+      await add.waitFor({ state: "detached" })
+      await inspector(page).getByRole("heading", { name: "Community", exact: true }).waitFor()
     } finally {
       await close()
     }
   })
 
-  test("a single URL's list shown whole needs its URL: cleared, it says so and Save list waits", async () => {
+  test("a single URL's list's Settings need its URL: cleared, it says so and Save list waits", async () => {
     seed(COMMUNITY)
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const edit = inspector(page)
-      await edit.getByRole("heading", { name: "Community", exact: true }).waitFor()
+      await inspector(page).getByRole("heading", { name: "Community", exact: true }).waitFor()
+      await inspector(page).getByRole("button", { name: "Settings", exact: true }).click()
+      const edit = dialog(page, "Settings")
       const url = edit.getByLabel("URL", { exact: true })
       assert.equal(await url.inputValue(), "https://lists.example/community")
       await url.fill("")
@@ -658,7 +876,7 @@ describe("a routing profile's import", () => {
     daemon.set({ listProfiles: new Map([[PROFILE_URL, PROFILE]]) })
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const add = inspector(page)
+      const add = await openAdd(page)
       await add.getByRole("textbox", { name: "URL or entries" }).fill(PROFILE_URL)
       await statusOf(add).filter({ hasText: "Profile · RoscomVPN · 4 lists" }).waitFor()
       assert.equal(await add.getByRole("textbox", { name: "Profile name" }).inputValue(), "RoscomVPN", "named as the profile names itself")
@@ -688,24 +906,22 @@ describe("a routing profile's import", () => {
     }
   })
 
-  test("Add N lists alone adds them and says so in the pane, with the profile a press away", async () => {
+  test("Add N lists alone adds them, the dialog closing onto the profile in the inspector", async () => {
     daemon.set({ listProfiles: new Map([[PROFILE_URL, PROFILE]]) })
     const { page, close } = await open("rule-lists", { width: WIDE })
     try {
-      const add = inspector(page)
+      const add = await openAdd(page)
       await add.getByRole("textbox", { name: "URL or entries" }).fill(PROFILE_URL)
       await add.getByRole("button", { name: "Add 4 lists", exact: true }).click()
-      await add.getByText("RoscomVPN added · 4 lists", { exact: true }).waitFor()
-      assert.equal(await toast(page, "RoscomVPN added").count(), 0, "no toast says it again")
-      await add.getByRole("button", { name: "View RoscomVPN" }).click()
-      await add.getByRole("heading", { name: "RoscomVPN", exact: true }).waitFor()
+      await add.waitFor({ state: "detached" })
+      await inspector(page).getByRole("heading", { name: "RoscomVPN", exact: true }).waitFor()
       await section(page, "RoscomVPN").waitFor()
     } finally {
       await close()
     }
   })
 
-  test("added over a split route's rule, Insert puts its rules where the rule was in their order, its proxy picked once, the room checked before the press, and Undo takes them out of the draft alone", async () => {
+  test("added over a split route's rule, Insert puts its rules where the rule was in their order, its proxy picked once, the room checked before the press, and Undo over the rules takes them out of the draft alone", async () => {
     daemon.set({ listProfiles: new Map([[PROFILE_URL, PROFILE]]) })
     seed(US)
     seedSplit([ruleView("r1", "us", { kind: "block" })])
@@ -713,7 +929,7 @@ describe("a routing profile's import", () => {
     try {
       await main(page).getByRole("button", { name: "Add rule" }).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
-      const add = inspector(page)
+      const add = dialog(page, "Add rule list")
       await add.getByRole("textbox", { name: "URL or entries" }).fill(PROFILE_URL)
       const insert = add.getByRole("button", { name: "Insert 4 rules", exact: true })
       await insert.waitFor()
@@ -727,14 +943,17 @@ describe("a routing profile's import", () => {
       assert.equal(values.includes("direct") || values.includes("block"), false, `a proxy's Exit is a server's: ${values}`)
       await menu.getByRole("option").filter({ hasText: "All Aurora" }).first().click()
       await insert.click()
-      await add.getByText("Inserted 4 rules", { exact: true }).waitFor()
+      await add.waitFor({ state: "detached" })
+      const strip = main(page).locator("[data-slot=inserted]")
+      await strip.getByText("Inserted 4 rules", { exact: true }).waitFor()
+      await inspector(page).getByRole("heading", { name: "RoscomVPN", exact: true }).waitFor()
       const names = await Promise.all([1, 2, 3, 4, 5].map((n) => listOfRule(page, n).innerText()))
       assert.deepEqual(names, ["US streaming", "RoscomVPN · Block sites", "RoscomVPN · Proxy sites", "RoscomVPN · Direct sites", "RoscomVPN · Direct IPs"])
       const exits = await Promise.all([2, 3, 4, 5].map((n) => exitOfRule(page, n).innerText()))
       assert.deepEqual(exits, ["Block", "All Aurora", "Direct", "Direct"])
-      await add.getByRole("button", { name: "Undo" }).click()
+      await strip.getByRole("button", { name: "Undo" }).click()
       await until(async () => (await main(page).locator("[data-rule]").count()) === 2, "the draft back to its rule and the one it asked from")
-      await add.getByText("Insert undone · the lists stay in Rule lists", { exact: true }).waitFor()
+      await strip.getByText("Insert undone · the lists stay in Rule lists", { exact: true }).waitFor()
       assert.equal(await listOfRule(page, 2).innerText(), "Select rule list", "the rule it was asked from is empty again")
       assert.equal(requests("PUT", "api/split-routes/sr-tv").length, 0)
     } finally {
@@ -747,9 +966,11 @@ describe("a routing profile's import", () => {
     const many = Array.from({ length: 30 }, (_, i) => ruleList(`l${i}`, `List ${String(i).padStart(2, "0")}`, `site${i}.example\n`))
     seed(...many)
     seedSplit(many.map((l, i) => ruleView(`r${i}`, l.id, { kind: "block" })))
-    const { page, close } = await open("split-routes/sr-tv?inspect=new", { width: WIDE })
+    const { page, close } = await open("split-routes/sr-tv", { width: WIDE })
     try {
-      const add = inspector(page)
+      await main(page).getByRole("button", { name: "Add rule" }).click()
+      await opened(page).getByRole("button", { name: "New rule list…" }).click()
+      const add = dialog(page, "Add rule list")
       await add.getByRole("textbox", { name: "URL or entries" }).fill(PROFILE_URL)
       await add.getByText("Home has room for 2 more rules; this adds 4", { exact: true }).waitFor()
       await add.getByRole("combobox", { name: "Proxy exit" }).click()
@@ -781,6 +1002,23 @@ describe("a subscription's URL", () => {
 })
 
 describe("a split route's rule lists", () => {
+  test("a new split route with no list to show yet holds a quiet placeholder whose New rule list opens Add rule list, and what it adds fills the rule", async () => {
+    const { page, close } = await open("split-route/new", { width: WIDE })
+    try {
+      const insp = inspector(page)
+      await insp.getByRole("heading", { name: "No rule list yet" }).waitFor()
+      await insp.getByRole("button", { name: "New rule list" }).click()
+      const add = dialog(page, "Add rule list")
+      await add.getByRole("textbox", { name: "URL or entries" }).fill("fresh.example")
+      await add.getByRole("button", { name: "Add", exact: true }).click()
+      await add.waitFor({ state: "detached" })
+      await insp.getByRole("heading", { name: "fresh.example", exact: true }).waitFor()
+      await until(async () => (await listOfRule(page, 1).innerText()) === "fresh.example", "the rule has it")
+    } finally {
+      await close()
+    }
+  })
+
   test("Add rule is a plain ghost row across the card, and says so at the 32-rule limit", async () => {
     const many = Array.from({ length: 32 }, (_, i) => ruleList(`l${i}`, `List ${String(i).padStart(2, "0")}`, `site${i}.example\n`))
     seed(...many)
@@ -816,10 +1054,13 @@ describe("a split route's rule lists", () => {
       await opened(page).getByRole("option").filter({ hasText: "Direct" }).first().click()
       await ruleAt(page, 1).locator("[data-slot=rule-line]").click()
       await insp.getByRole("heading", { name: "US streaming", exact: true }).waitFor()
-      const text = insp.getByRole("textbox", { name: "Entries" })
+      await insp.getByRole("button", { name: "Edit", exact: true }).click()
+      const edit = dialog(page, "Edit entries")
+      const text = edit.getByRole("textbox", { name: "Entries" })
       await until(async () => (await text.inputValue()) === "video.example\n1.1.1.1/32\n", "the list's text")
       await text.fill("video.example\n1.1.1.1/32\nmusic.example\n")
-      await insp.getByRole("button", { name: "Save list", exact: true }).click()
+      await edit.getByRole("button", { name: "Save list", exact: true }).click()
+      await edit.waitFor({ state: "detached" })
       await until(() => requests("PUT", "api/rule-lists/us").length === 1, "the list saved")
       assert.equal(JSON.parse(requests("PUT", "api/rule-lists/us").at(-1).body).origin.text, "video.example\n1.1.1.1/32\nmusic.example\n")
       assert.equal(new URL(page.url()).pathname, `${BASE}split-routes/sr-tv`, "the page stays")
@@ -851,8 +1092,7 @@ describe("a split route's rule lists", () => {
       await opened(page).getByRole("option", { name: /^Streaming/ }).waitFor()
       await opened(page).locator("[cmdk-input]").fill("fresh.example")
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
-      const add = inspector(page)
-      await add.getByRole("heading", { name: "New rule list" }).waitFor()
+      const add = dialog(page, "Add rule list")
       assert.equal(await add.getByRole("textbox", { name: "URL or entries" }).inputValue(), "fresh.example", "what was searched for")
       assert.equal(await add.getByRole("textbox", { name: "Name" }).inputValue(), "fresh.example")
       await add.getByRole("button", { name: "Add", exact: true }).click()
@@ -869,21 +1109,23 @@ describe("a split route's rule lists", () => {
     try {
       await listOfRule(page, 2).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
-      const add = inspector(page)
+      const add = dialog(page, "Add rule list")
       const text = add.getByRole("textbox", { name: "URL or entries" })
       await text.fill("https://lists.example/community")
       await add.getByText("Already in this split route", { exact: true }).waitFor()
       assert.equal(await add.getByRole("button", { name: "Use Community" }).count(), 0)
       assert.equal(await add.getByRole("button", { name: "Add", exact: true }).isDisabled(), true)
       await add.getByRole("button", { name: "Open Community", exact: true }).click()
-      await add.getByRole("heading", { name: "Community", exact: true }).waitFor()
+      await add.waitFor({ state: "detached" })
+      await inspector(page).getByRole("heading", { name: "Community", exact: true }).waitFor()
       assert.match(page.url(), /inspect=community/, "Open Community moves the inspector to that list")
       await listOfRule(page, 1).click()
       await opened(page).getByRole("button", { name: "New rule list…" }).click()
       await text.fill("https://lists.example/community")
       await add.getByText("Already added as Community", { exact: true }).waitFor()
       await add.getByRole("button", { name: "Use Community", exact: true }).click()
-      await add.getByRole("heading", { name: "Community", exact: true }).waitFor()
+      await add.waitFor({ state: "detached" })
+      await inspector(page).getByRole("heading", { name: "Community", exact: true }).waitFor()
       assert.equal(await listOfRule(page, 1).innerText(), "Community", "the rule's own list is its to use")
     } finally {
       await close()

@@ -2,7 +2,7 @@ import { counted, DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, t
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { DEEPLINK_WORDS } from "./rule-text.ts"
 import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, RuleSourceView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
-import { listTrouble, refreshTroubled, sourceOf } from "./rule-sources.ts"
+import { listTrouble, sourceOf, sourceTrouble } from "./rule-sources.ts"
 
 /** Amber or red. */
 export type Tone = "warn" | "bad"
@@ -228,12 +228,12 @@ export const splitRouteRefusalWords = (refusal: Parameters<typeof refusalWords>[
 export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
 
 /** Rule lists' trouble, as their entry in the sidebar says it: the worst of every list's and every source's, red before amber and,
- * at one tone, a list's own trouble before a source's failing refresh. A source whose reads fail with no list picked of it yet
- * still fails. */
+ * at one tone, a list's own trouble, or a paused profile's missing tags, before a source's failing refresh. A source whose reads
+ * fail with no list picked of it yet still fails. */
 export function listsTrouble(sources: readonly RuleSourceView[], lists: readonly RuleListView[]): Trouble[] {
   const found = [
     ...lists.flatMap((l) => { const t = listTrouble(l, sourceOf(l, sources)); return t ? [t] : [] }),
-    ...(sources.some(refreshTroubled) ? [{ kind: "failing", tone: "warn", words: REFRESH_FAILING } as const] : []),
+    ...sources.flatMap((s) => { const t = sourceTrouble(s); return t === null ? [] : [t.kind === "failing" ? { kind: "failing", tone: "warn", words: REFRESH_FAILING } as const : t] }),
   ]
   const rank = (t: (typeof found)[number]) => (t.tone === "bad" ? 0 : 2) + (t.kind === "failing" ? 1 : 0)
   const worst = found.toSorted((a, b) => rank(a) - rank(b))[0]

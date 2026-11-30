@@ -1,19 +1,24 @@
-/* The dialog a form opens in: a source's settings, Add source. Its write's state decides what closes it.
+/* The dialog a form opens in: a source's settings, Add source, Add rule list, a rule list's entries, tags and settings. Its write's
+ * state decides what closes it.
  *
  * Slots: title, then its description (under the title, or for a screen reader alone), then the form's fields and its own
  * `DraftActions` (with `closes`), then the Discard ask it opens over itself.
- * Variant predicate: `held`, a write out, closes nothing and swaps × for a disabled one; `dirty` asks before a close drops the draft;
- * `givesBack` off leaves the focus to the page a close lands on.
+ * Variant predicate: `held`, a write out, closes nothing and swaps × for a disabled one; `dirty` asks before a close drops the draft,
+ * and tells a page that holds `DialogDrafts` so its leave asks too; `givesBack` off leaves the focus to the page a close lands on.
+ * Under a finger it opens with the keys on the dialog itself, so no keyboard comes up over it until a field is tapped.
  * Worst-case fit: 2xl wide at most and the screen less 2rem tall, scrolling inside itself, close button and all. */
-import { useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DiscardDialog } from "@/components/discard-dialog"
-import { focusBack, openerOf } from "@/lib/focus"
+import { fingerPointer, focusBack, focusQuietly, openerOf } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
 const FIELDS = "input:not([type=hidden]), textarea, select, [role=combobox]"
+
+/** A page that asks before a leave drops a draft hears here whether a dialog over it holds one. */
+export const DialogDrafts = createContext<((dirty: boolean) => void) | null>(null)
 
 /** The dialog a source's or a rule list's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
  * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. While `dirty`, each of them asks
@@ -28,6 +33,15 @@ export function FormDialog({ title, description, described = false, held, dirty 
   const [asking, setAsking] = useState(false)
   const [opener] = useState(openerOf)
   const content = useRef<HTMLDivElement>(null)
+  const report = useContext(DialogDrafts)
+  useLayoutEffect(() => { report?.(dirty) }, [report, dirty])
+  useLayoutEffect(() => () => report?.(false), [report])
+  /* Under a finger the first field would bring a keyboard up over what the dialog says: the dialog takes the keys itself. */
+  const quietOpen = (e: Event) => {
+    if (!fingerPointer() || !content.current) return
+    e.preventDefault()
+    focusQuietly(content.current)
+  }
   const lastField = useRef<HTMLElement | null>(null)
   const stay = (e: Event) => { if (held) e.preventDefault() }
   const leave = () => { if (dirty) setAsking(true); else onClose() }
@@ -45,7 +59,7 @@ export function FormDialog({ title, description, described = false, held, dirty 
   }
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !held) leave() }}>
-      <DialogContent ref={content} showCloseButton={!held} onEscapeKeyDown={stay} onInteractOutside={stay} onCloseAutoFocus={backToOpener}
+      <DialogContent ref={content} showCloseButton={!held} onOpenAutoFocus={quietOpen} onEscapeKeyDown={stay} onInteractOutside={stay} onCloseAutoFocus={backToOpener}
         onFocus={(e) => { if (e.target instanceof HTMLElement && e.target.matches(FIELDS)) lastField.current = e.target }}
         className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl", className)}>
         {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">Close</span></Button>}

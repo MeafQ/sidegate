@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { addressParts, bucketOrder, deleteTakes, entriesOf, isNew, listTrouble, listsOf, maskedUrl, qualifiedName, rolledUp, ruleTrouble, shortName, subscriptionHosts, urlName } from "./rule-sources.ts"
+import { addressParts, bucketOrder, deleteTakes, entriesOf, firstReadRuns, freshness, isNew, libraryOrder, listTrouble, listsOf, maskedUrl, qualifiedName, rolledUp, ruleTrouble, shortName, sourceTrouble, subscriptionHosts, urlName } from "./rule-sources.ts"
 import { listsTrouble } from "./troubles.ts"
 import { RuleListView, RuleSourceView, type ProfileBucket } from "./schema.ts"
 
@@ -55,9 +55,16 @@ describe("a list's trouble", () => {
     assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), PROFILE)?.kind, "failing", "the profile's last read failed")
     assert.equal(listTrouble(WHOLE, SINGLE), null)
   })
-  test("rolls up to its header", () => {
-    assert.equal(rolledUp([WHOLE, BUCKET])?.words, "Removed upstream")
-    assert.equal(rolledUp([WHOLE]), null)
+  test("rolls up to its header, an empty list's too", () => {
+    assert.equal(rolledUp([WHOLE, BUCKET], PROFILE)?.words, "Removed upstream")
+    assert.equal(rolledUp([WHOLE], PROFILE), null)
+    assert.equal(rolledUp([ofProfile("a", "R · P", "ProxySites", { domainCount: 0, ipCount: 0 })], PROFILE)?.kind, "empty")
+  })
+  test("under its source's header is its own alone: never the source's failing reads, and never empty before the source is read", () => {
+    assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), PROFILE, true), null, "the header says the failing refresh")
+    const unread = { ...BUNDLE, fetch: { ...BUNDLE.fetch, updatedAt: null, failures: 0, outcome: "never" } } as RuleSourceView
+    assert.equal(listTrouble({ ...TAGS, domainCount: 0, ipCount: 0, state: healthy }, unread, true), null, "a list its source hasn't read yet is no No entries")
+    assert.equal(listTrouble({ ...TAGS, domainCount: 0, ipCount: 0, state: healthy }, BUNDLE, true)?.kind, "empty")
   })
   test("is no trouble from a paused source's failing read while it has what it cached", () => {
     const paused = { ...PROFILE, paused: true }
@@ -80,11 +87,49 @@ describe("Rule lists' trouble in the sidebar", () => {
   test("is a failing source's refresh, with no list picked of it too", () => {
     assert.deepEqual(sidebar([PROFILE], []), [["warn", "Refresh failing"]])
   })
+  test("is a paused profile's missing tags, which no failing refresh says", () => {
+    const paused = { ...PROFILE, paused: true, fetch: { ...PROFILE.fetch, missingTags: ["geoip:ru"] } }
+    assert.deepEqual(sidebar([paused], []), [["warn", "Missing tag: geoip:ru"]])
+  })
   test("is the worst trouble, red before amber, a list's own before a failing refresh at one tone", () => {
     assert.deepEqual(sidebar([SINGLE, BUNDLE], [TAGS]), [["warn", "Missing tag: youtube"]])
     assert.deepEqual(sidebar([PROFILE, BUNDLE], [TAGS, ofProfile("a", "R · P", "ProxySites")]), [["warn", "Missing tag: youtube"]], "Missing tag before Refresh failing")
     assert.deepEqual(sidebar([PROFILE, BUNDLE], [TAGS, BUCKET]), [["bad", "Removed upstream"]], "red before amber")
     assert.deepEqual(sidebar([SINGLE], [{ ...WHOLE, domainCount: 0, ipCount: 0 }]), [["bad", "No entries"]])
+  })
+})
+
+describe("a source's own trouble", () => {
+  test("is its failing reads, or, paused on what it cached, the tags its last read lacked", () => {
+    assert.equal(sourceTrouble(PROFILE)?.kind, "failing")
+    assert.deepEqual(sourceTrouble({ ...PROFILE, paused: true }), { kind: "missing", tone: "warn", words: "Missing tag: geosite:twitch-ads" }, "paused, its missing tag still says")
+    assert.equal(sourceTrouble({ ...PROFILE, paused: true, fetch: { ...PROFILE.fetch, missingTags: [] } }), null)
+    assert.deepEqual(sourceTrouble({ ...PROFILE, paused: true, fetch: { ...PROFILE.fetch, missingTags: ["a", "b"] } }), { kind: "missing", tone: "warn", words: "Missing tags: a, b" })
+    assert.equal(sourceTrouble(BUNDLE), null)
+  })
+})
+
+describe("a source's freshness", () => {
+  const now = Date.parse("2026-11-04T14:00:00Z")
+  const read = { ...BUNDLE, paused: false, refreshEverySeconds: 86_400, fetch: { ...BUNDLE.fetch, updatedAt: "2026-11-04T12:00:00Z" } }
+  test("says when it was read and how often, Auto-refresh off while paused, and never Fetching… for a paused source never read", () => {
+    assert.equal(freshness(read, now), "Updated 2h ago · every 24h")
+    assert.equal(freshness({ ...read, refreshEverySeconds: 0 }, now), "Updated 2h ago · every 6h", "zero follows the default")
+    assert.equal(freshness({ ...read, paused: true }, now), "Auto-refresh off · Updated 2h ago")
+    const never = { ...read, fetch: { ...read.fetch, updatedAt: null, failures: 0, outcome: "never" } } as RuleSourceView
+    assert.equal(freshness({ ...never, paused: true }, now), "Auto-refresh off · no snapshot yet")
+    assert.equal(firstReadRuns({ ...never, paused: true }), false, "a paused source's Refresh asks for its first read")
+    assert.equal(freshness(never, now), "Fetching…")
+    assert.equal(firstReadRuns(never), true)
+    assert.equal(freshness({ ...never, fetch: { ...never.fetch, failures: 1 } }, now), "No snapshot yet")
+  })
+})
+
+describe("Rule lists' order", () => {
+  test("is the pasted lists and single URLs by name first, then each bundle and profile by name", () => {
+    const { plain, groups } = libraryOrder(entriesOf([SINGLE, BUNDLE, PROFILE], [MANUAL, WHOLE, TAGS]))
+    assert.deepEqual(plain.map((e) => e.list.name), ["ads", "Ads"])
+    assert.deepEqual(groups.map((e) => e.source.name), ["geosite.dat", "RoscomVPN"])
   })
 })
 

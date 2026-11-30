@@ -22,6 +22,9 @@ export function keptTags(picked: readonly string[], found: RuleSourceRead): read
 }
 
 /** The picked tags with every one of `shown` ticked too, in their order, up to MAX_SELECTED_TAGS. */
+/** Whether every tag shown fits beside those picked, so Select all takes them all rather than some cut off at the cap. */
+export const shownFit = (picked: readonly string[], shown: readonly RuleListTag[]) => new Set([...picked, ...shown.map((t) => tagKey(t.name))]).size <= MAX_SELECTED_TAGS
+
 export function withShown(picked: readonly string[], shown: readonly RuleListTag[]): string[] {
   const out = [...picked]
   for (const tag of shown) {

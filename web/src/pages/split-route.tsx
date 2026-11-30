@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
-import { SplitIcon } from "lucide-react"
+import { Link, useBlocker, useLocation, useNavigate, useParams, useSearchParams, type Location } from "react-router"
+import { SplitIcon, Undo2Icon, XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useAddRuleList } from "@/components/add-rule-list-dialog"
 import { LinkWords, TextLink } from "@/components/card"
 import { DraftActions } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog } from "@/components/discard-dialog"
+import { DialogDrafts } from "@/components/form-dialog"
 import { clientsOn, InspectorLayout, ListInspector, routeDefault, stands, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
@@ -19,7 +22,7 @@ import { say } from "@/components/toast"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { scrollBehavior } from "@/lib/focus"
 import { counted } from "@/lib/format"
-import { docked, NEW_LIST, sameInspect, useInspect, usePageBlocker, type Inspect, type PageBlocker } from "@/lib/inspect"
+import { docked, sameInspect, useInspect, type Inspect } from "@/lib/inspect"
 import { serversRead, stateRead, useServerIndex } from "@/lib/queries"
 import { insertedRules, ruleExit, splitRouteName } from "@/lib/rule-profile"
 import type { Exit, LeafExit, RuleId, RuleListId, ServerExit, SlotRuleInput, SplitRouteInput, SplitRouteView, View } from "@/lib/schema"
@@ -67,27 +70,45 @@ const sayKept = (names: readonly string[]) => {
   if (names.length > 0) say({ id: ADDED, mark: "ok", what: "Added to Rule lists", why: `${listed([...names])} ${names.length === 1 ? "stays" : "stay"} in Rule lists`, muted: null, button: null, stays: false }, () => {})
 }
 
+/** The page's one blocker, as a router takes one: a leave of what the page edits, or of what a dialog over it holds, which its Leave
+ * dialog asks about. `leaves` says whether a navigation leaves the page's draft; a move of `?inspect=` alone never does. `exempt` is
+ * a navigation nothing blocks, as a create's move to what it made. Its `drafts` hears a dialog's draft. */
+function useLeaveBlocker({ leaves, exempt = () => false }: { leaves: (current: Location, next: Location) => boolean; exempt?: (next: Location) => boolean }) {
+  const [held, setHeld] = useState(false)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    !exempt(nextLocation) && (leaves(currentLocation, nextLocation) || (held && currentLocation.pathname !== nextLocation.pathname)))
+  return { blocker, asks: blocker.state === "blocked", drafts: setHeld }
+}
+
+/** What a profile's import inserted into the draft, with Undo, which takes its rules back out of the draft alone, the lists staying in
+ * Rule lists. Over the rules, so it is in sight beside the docked inspector and on a phone alike. */
+function Inserted({ count, undone, locked, onUndo, onDismiss }: { count: number; undone: boolean; locked: boolean; onUndo: () => void; onDismiss: () => void }) {
+  return (
+    <div role="status" data-slot="inserted" className="bg-muted/40 flex min-h-9 items-center gap-2 rounded-lg border py-1 pr-1 pl-3 text-xs">
+      <span className="min-w-0 flex-1">{undone ? "Insert undone · the lists stay in Rule lists" : `Inserted ${counted(count, "rule")}`}</span>
+      {!undone && <Button size="xs" variant="outline" disabled={locked} onClick={onUndo}><Undo2Icon />Undo</Button>}
+      <Button size="icon-sm" variant="ghost" aria-label="Dismiss" title="Dismiss" className="text-muted-foreground" onClick={onDismiss}><XIcon /></Button>
+    </div>
+  )
+}
+
 /** The split route's side of the docked inspector, shared by its editor and its create page: which rule the inspector shows, the
- * presses that move it, and what the inspector may do to the draft. */
-function useRouteInspector({ view, rules, defaultExit, name, path, splitRoute, clients, locked, pipeline, page }: {
+ * presses that move it, Add rule list over the route, and what both may do to the draft. */
+function useRouteInspector({ view, rules, defaultExit, name, path, splitRoute, clients, locked, pipeline }: {
   view: View; rules: readonly DraftRule[]; defaultExit: LeafExit | null; name: string; path: string; splitRoute: SplitRouteView | null
-  clients: RouteContext["clients"]; locked: boolean; pipeline: ReturnType<typeof useRulePipeline>; page: PageBlocker
+  clients: RouteContext["clients"]; locked: boolean; pipeline: ReturnType<typeof useRulePipeline>
 }) {
-  const { asked, seed, select, back } = useInspect()
+  const { asked, select, back } = useInspect()
   const [made, setMade] = useState<readonly RuleListId[]>([])
-  const shown: Inspect = asked !== null && stands(asked, view) ? asked : routeDefault(rules, view)
-  const selected = shown.kind === "list" ? rules.find((r) => r.list === shown.id)?.localKey ?? null : shown.kind === "new" ? pipeline.asking : null
+  const [inserted, setInserted] = useState<{ count: number; undone: boolean } | null>(null)
+  const shown: Inspect | null = asked !== null && stands(asked, view) ? asked : routeDefault(rules, view)
+  const selected = shown?.kind === "list" ? rules.find((r) => r.list === shown.id)?.localKey ?? null : null
   const choose = (key: string, how: Chosen) => {
-    if (how === "focus" && (page.holding || !docked())) return
+    if (how === "focus" && !docked()) return
     const rule = rules.find((r) => r.localKey === key)
-    if (!rule) return
-    pipeline.ask(rule.list === null ? key : null)
-    const next: Inspect = rule.list === null ? NEW_LIST : { kind: "list", id: rule.list }
+    if (!rule || rule.list === null) return
+    const next: Inspect = { kind: "list", id: rule.list }
     if (!sameInspect(asked, next)) select(next)
-  }
-  const newList = (key: string, text: string) => {
-    pipeline.ask(key)
-    select(NEW_LIST, text)
   }
   const note = (id: RuleListId) => setMade((was) => [...was, id])
   /* On a phone the route is hidden under the inspector, so a fix made in its rules goes back to it first, to show it. */
@@ -101,23 +122,37 @@ function useRouteInspector({ view, rules, defaultExit, name, path, splitRoute, c
   const route: RouteContext = {
     name, path, splitRoute, rules, defaultExit, clients, locked, room: pipeline.room, populated: (splitRoute?.rules.length ?? 0) > 0,
     asking: rules.find((r) => r.localKey === pipeline.asking)?.list ?? null,
-    ...pipeline.route,
     removeRuleOf: (id) => { pipeline.route.removeRuleOf(id); if (!docked()) back() },
     pickAnother: (id) => { if (docked()) pipeline.route.pickAnother(id); else { picking.current = id; back() } },
     added: (id) => { note(id); pipeline.route.added(id) },
     insert: (lists, proxy, to) => {
       for (const l of lists) note(l.list)
-      return pipeline.route.insert(lists, proxy, to)
+      const count = pipeline.route.insert(lists, proxy, to)
+      if (count !== null) setInserted({ count, undone: false })
+      return count
     },
+  }
+  const servers = useServerIndex()
+  /* What Add rule list made shows in the docked inspector; on a phone the route stays in sight, the rule filled. */
+  const add = useAddRuleList({ view, route, servers, onLanded: (next) => { if (docked() && !sameInspect(asked, next)) select(next) }, onClosed: () => pipeline.ask(null) })
+  const newList = (key: string, text: string) => {
+    pipeline.ask(key)
+    add.open(null, text)
   }
   /* What the draft took of the lists made here, by name, for the toast its Discard says. */
   const kept = () => made.flatMap((id) => view.ruleLists.filter((l) => l.id === id).map((l) => l.name))
-  const servers = useServerIndex()
   const inspector = (
-    <ListInspector view={view} inspect={shown} route={route} page={page} pushed={asked !== null} backLabel={name} seed={seed} servers={servers}
-      onSelect={(next, text) => { if (next.kind !== "new") pipeline.ask(null); select(next, text) }} onBack={back} />
+    <ListInspector view={view} inspect={shown} route={route} pushed={asked !== null} backLabel={name} servers={servers}
+      onSelect={select} onBack={back} onAdd={(into) => add.open(into)} />
   )
-  return { inspecting: asked !== null, selected, defaulted: asked === null, choose, newList, inspector, kept, forget: () => setMade([]) }
+  const insertedStrip = inserted !== null && (
+    <Inserted count={inserted.count} undone={inserted.undone} locked={locked} onDismiss={() => setInserted(null)}
+      onUndo={() => { pipeline.route.undoInsert(); setInserted({ ...inserted, undone: true }) }} />
+  )
+  return {
+    inspecting: asked !== null, selected, defaulted: asked === null, choose, newList, inspector, dialog: add.dialog, insertedStrip, kept,
+    forget: () => { setMade([]); setInserted(null) },
+  }
 }
 
 /** "Checked top to bottom · first match wins", over the pipeline. */
@@ -176,16 +211,16 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
   const saveButton = useRef<HTMLButtonElement>(null)
 
   /* Only a move off the page leaves the draft: the inspector's moves are the address's search alone. */
-  const page = usePageBlocker({ leaves: (current, next) => (form.dirty || saving) && current.pathname !== next.pathname })
-  const asks = page.kind === "leave" && !saving
-  useLayoutEffect(() => { if (page.kind === "leave" && saving) page.blocker.reset?.() }, [page.kind, page.blocker, saving])
+  const page = useLeaveBlocker({ leaves: (current, next) => (form.dirty || saving) && current.pathname !== next.pathname })
+  const asks = page.asks && !saving
+  useLayoutEffect(() => { if (page.asks && saving) page.blocker.reset?.() }, [page.asks, page.blocker, saving])
 
   const usedBy = clientsOn(splitRoute, view.slots)
   const usingSlots = usedBy.filter((u) => !u.reverts).map((u) => u.slot)
   const present = usingSlots.filter((s) => s.unifi.client === "present")
   const activeSlot = present[0] ?? usingSlots[0] ?? null
   const shownName = renaming ? rename.shown.name : splitRoute.name
-  const inspector = useRouteInspector({ view, rules, defaultExit, name: shownName, path: splitRouteAt(splitRoute.id), splitRoute, clients: present, locked: out, pipeline, page })
+  const inspector = useRouteInspector({ view, rules, defaultExit, name: shownName, path: splitRouteAt(splitRoute.id), splitRoute, clients: present, locked: out, pipeline })
   const canSave = form.dirty && !out && pipeline.incompleteAt === -1
   const save = () => {
     if (!canSave) return
@@ -236,6 +271,7 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
         )}
       </div>
 
+      {inspector.insertedStrip}
       <Order />
       <PipelineCard {...pipeline.card} defaultExit={defaultExit} activeSlot={activeSlot} splitRoute={splitRoute} view={view} servers={servers} list={list} dirty={form.dirty} flagIncomplete
         selected={inspector.selected} defaulted={inspector.defaulted} onSelectRule={inspector.choose} onNewList={inspector.newList} onChangeDefault={(to) => edit({ default: to })} />
@@ -249,11 +285,16 @@ function SplitRouteEditor({ splitRoute, view, servers, list }: { splitRoute: Spl
         </div>
       ) : <WriteTrouble refusal={form.refusal} unheard={form.unheard} failedWith={form.failedWith} rules={rules} view={view} onRetry={form.retry} />}
 
-      <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={() => { page.held.current?.discard(); discard() }} />
+      <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, nameControl(box.current))} onDiscard={discard} />
       {deleting && <DeleteDialog doomed={{ kind: "splitRoute", splitRoute }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
     </div>
   )
-  return <InspectorLayout inspecting={inspector.inspecting} main={main} inspector={inspector.inspector} />
+  return (
+    <DialogDrafts.Provider value={page.drafts}>
+      <InspectorLayout inspecting={inspector.inspecting} main={main} inspector={inspector.inspector} />
+      {inspector.dialog}
+    </DialogDrafts.Provider>
+  )
 }
 
 /** A new split route as one form: Everything else's Exit is null while a routing profile it opened of proxies the rest. */
@@ -323,11 +364,11 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
   const prompts = edited || start.seeded
   /* A new split route of another profile, or a blank one, is a leave of this one too; the inspector's moves are not. */
   const fromOf = (search: string) => new URLSearchParams(search).get(FROM_PROFILE)
-  const page = usePageBlocker({
+  const page = useLeaveBlocker({
     leaves: (current, next) => edited && !out && (next.pathname !== current.pathname || fromOf(next.search) !== fromOf(current.search)),
     exempt: (next) => form.made !== null && next.pathname === splitRouteAt(form.made),
   })
-  const inspector = useRouteInspector({ view, rules, defaultExit, name: typed.trim() || "New split route", path: location.pathname, splitRoute: null, clients: [], locked: out, pipeline, page })
+  const inspector = useRouteInspector({ view, rules, defaultExit, name: typed.trim() || "New split route", path: location.pathname, splitRoute: null, clients: [], locked: out, pipeline })
   const cancel = () => {
     if (out) return
     if ((location.state as { inApp?: boolean } | null)?.inApp) void navigate(-1)
@@ -360,6 +401,7 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
         </div>
       </div>
 
+      {inspector.insertedStrip}
       <Order />
       <div ref={cardBox}>
         <PipelineCard {...pipeline.card} defaultExit={defaultExit} defaultServerOnly={start.defaultServerOnly} activeSlot={null} splitRoute={null} view={view} servers={servers} list={list} dirty={false} flagIncomplete={prompts}
@@ -376,11 +418,16 @@ function NewSplitRoute({ view, servers, list, from }: { view: View; servers: Ser
         <DraftActions saveRef={createButton} busy={out} slow={form.slow} canSave={canCreate} discardLabel="Cancel" onDiscard={cancel} saveLabel="Create" onSave={create} />
       </div>
 
-      <LeaveDialog open={page.kind === "leave"} name={typed.trim() || "New split route"} blocker={page.blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))}
-        onDiscard={() => { page.held.current?.discard(); sayKept(inspector.kept()); form.discard() }} />
+      <LeaveDialog open={page.asks} name={typed.trim() || "New split route"} blocker={page.blocker} back={() => firstEnabled(createButton.current, nameControl(box.current))}
+        onDiscard={() => { sayKept(inspector.kept()); form.discard() }} />
     </div>
   )
-  return <InspectorLayout inspecting={inspector.inspecting} main={main} inspector={inspector.inspector} />
+  return (
+    <DialogDrafts.Provider value={page.drafts}>
+      <InspectorLayout inspecting={inspector.inspecting} main={main} inspector={inspector.inspector} />
+      {inspector.dialog}
+    </DialogDrafts.Provider>
+  )
 }
 
 const SplitRouteWaiting = () => (

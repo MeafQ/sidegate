@@ -1,3 +1,4 @@
+import { ago, DEFAULT_REFRESH, listFailureWords, refreshWords } from "./format.ts"
 import type { ProfileAction, ProfileBucket, RuleListView, RuleSourceView, SourceView } from "./schema.ts"
 
 /* Rule sources and the lists picked of them, as the page groups, names and rates them. A source holds one list, a bundle of tagged
@@ -56,6 +57,16 @@ export function entriesOf(sources: readonly RuleSourceView[], lists: readonly Ru
 
 export const entryName = (entry: ListEntry) => (entry.kind === "group" ? entry.source.name : entry.list.name)
 
+/** A list of its own on Rule lists: a pasted one or a single URL's. */
+export type PlainEntry = Exclude<ListEntry, { kind: "group" }>
+export type GroupEntry = Extract<ListEntry, { kind: "group" }>
+
+/** Entries in the order Rule lists draws them, which its inspector's default walks too: the pasted lists and single URLs by name in
+ * one section first, then each bundle and profile by its name, its lists in `listsOf`'s order. */
+export function libraryOrder(entries: readonly ListEntry[]): { plain: PlainEntry[]; groups: GroupEntry[] } {
+  return { plain: entries.filter((e): e is PlainEntry => e.kind !== "group"), groups: entries.filter((e): e is GroupEntry => e.kind === "group") }
+}
+
 /** The prefix a profile names its lists by. */
 const prefixOf = (source: RuleSourceView) => `${source.name} · `
 
@@ -84,14 +95,15 @@ export const autoOff = (source: RuleSourceView) => source.paused && source.fetch
 export const refreshTroubled = (source: RuleSourceView) => sourceFailing(source) && !autoOff(source)
 
 /** What is wrong with a list, worst first: its profile dropped its bucket, it holds nothing, its bundle lacks every tag or some of
- * them, or its source's reads fail. `severe` is what its own state says, which its header rolls up. */
+ * them, or its source's reads fail. `own` leaves its source's failing reads out, for a list under its source's header, which says
+ * them itself. */
 export type ListTrouble =
   | { readonly kind: "removed"; readonly tone: "bad"; readonly words: string }
   | { readonly kind: "empty"; readonly tone: "bad"; readonly words: string }
   | { readonly kind: "missing"; readonly tone: "bad" | "warn"; readonly words: string; readonly tags: readonly string[] }
   | { readonly kind: "failing"; readonly tone: "warn"; readonly words: string }
 
-export function listTrouble(list: RuleListView, source: RuleSourceView | null): ListTrouble | null {
+export function listTrouble(list: RuleListView, source: RuleSourceView | null, own = false): ListTrouble | null {
   if (list.state?.removedUpstream) return { kind: "removed", tone: "bad", words: "Removed upstream" }
   const missing = list.state?.missingTags ?? []
   if (missing.length > 0) {
@@ -99,9 +111,38 @@ export function listTrouble(list: RuleListView, source: RuleSourceView | null): 
     return { kind: "missing", tone: all ? "bad" : "warn", tags: missing, words: all ? "All tags missing" : missing.length === 1 ? `Missing tag: ${missing[0]}` : `${missing.length} tags missing` }
   }
   if (list.domainCount + list.ipCount === 0 && (source === null || source.fetch.updatedAt !== null)) return { kind: "empty", tone: "bad", words: "No entries" }
-  if (source !== null && refreshTroubled(source)) return { kind: "failing", tone: "warn", words: "Refresh failing" }
+  if (!own && source !== null && refreshTroubled(source)) return { kind: "failing", tone: "warn", words: "Refresh failing" }
   return null
 }
+
+/** Why a source's last read failed, in words: a profile's missing tags by name. */
+export function whyFailed({ fetch: { failureCode, missingTags } }: RuleSourceView): string {
+  if (missingTags.length > 0) return missingTags.length === 1 ? `Missing tag: ${missingTags[0]}` : `Missing tags: ${missingTags.join(", ")}`
+  return failureCode ? listFailureWords(failureCode) : "Failed"
+}
+
+/** What is wrong with a bundle or a profile itself: its reads fail, or, paused on what it cached, its last read lacked tags its
+ * profile names. */
+export type SourceTrouble = { readonly kind: "failing" | "missing"; readonly tone: "warn"; readonly words: string }
+
+export function sourceTrouble(source: RuleSourceView): SourceTrouble | null {
+  if (refreshTroubled(source)) return { kind: "failing", tone: "warn", words: `Refresh failing: ${whyFailed(source)}` }
+  const { missingTags } = source.fetch
+  if (missingTags.length > 0) return { kind: "missing", tone: "warn", words: `Missing ${missingTags.length === 1 ? "tag" : "tags"}: ${missingTags.join(", ")}` }
+  return null
+}
+
+/** When a source was read and how often it is: Auto-refresh off while paused, with when it was last read or that it never was;
+ * else when it was read and its interval; else, never read, that its first read failed or runs. */
+export function freshness(source: RuleSourceView, now: number): string {
+  const { updatedAt } = source.fetch
+  if (source.paused) return updatedAt === null ? "Auto-refresh off · no snapshot yet" : `Auto-refresh off · Updated ${ago(updatedAt, now)}`
+  if (updatedAt !== null) return `Updated ${ago(updatedAt, now)} · every ${refreshWords(source.refreshEverySeconds || DEFAULT_REFRESH)}`
+  return sourceFailing(source) ? "No snapshot yet" : "Fetching…"
+}
+
+/** Whether a source's first read is out: never read, not failing, not paused, so a Refresh would ask for what runs already. */
+export const firstReadRuns = (source: RuleSourceView) => source.fetch.updatedAt === null && !sourceFailing(source) && !source.paused
 
 /** What a split route's rule says of its list's trouble. A list whose source fails still matches what it cached, and Rule lists says
  * the failure, so the rule says nothing; one that never loaded matches nothing, and is unavailable. */
@@ -114,9 +155,9 @@ export function ruleTrouble(list: RuleListView, source: RuleSourceView | null): 
 }
 
 /** The trouble a source's header rolls up of its lists: the worst of their own, or null. */
-export function rolledUp(lists: readonly RuleListView[]): ListTrouble | null {
-  const troubles = lists.map((l) => listTrouble(l, null)).filter((t) => t?.kind === "removed" || t?.kind === "missing")
-  return troubles.find((t) => t?.tone === "bad") ?? troubles[0] ?? null
+export function rolledUp(lists: readonly RuleListView[], source: RuleSourceView): ListTrouble | null {
+  const troubles = lists.flatMap((l) => listTrouble(l, source, true) ?? [])
+  return troubles.find((t) => t.tone === "bad") ?? troubles[0] ?? null
 }
 
 /** A source's address, drawn in two spans so a narrow row cuts its middle: the host and folders, and the file with what is hidden after

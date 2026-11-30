@@ -387,6 +387,9 @@ export type SourceView = z.infer<typeof SourceView>
 /** The most tags one rule list picks of a bundle, internal/domain's MaxSelectedTags. */
 export const MAX_SELECTED_TAGS = 64
 
+/** The most entries every rule list on the gateway holds together, internal/daemon's MaxTotalRuleEntries. */
+export const MAX_TOTAL_ENTRIES = 500_000
+
 /** A Happ or INCY routing profile's six lists, by the field that holds each, internal/domain's ProfileBuckets. */
 export const ProfileBucket = z.enum(["BlockSites", "BlockIp", "ProxySites", "ProxyIp", "DirectSites", "DirectIp"])
 export type ProfileBucket = z.infer<typeof ProfileBucket>

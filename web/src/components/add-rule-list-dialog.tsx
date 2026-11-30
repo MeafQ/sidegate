@@ -1,13 +1,26 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+/* Add rule list: one dialog for every way a list comes, opened from Rule lists, a bundle's Add list, a rule's New rule list… and a
+ * split route's empty inspector. One box takes a URL or pasted entries, read as it is typed, and the dialog's ending fits what it
+ * is: pasted entries and a single URL take a name; a bundle its tags and a list name; a routing profile its one mapping, the proxy
+ * for its proxied rules and whether Everything else follows it. `into` adds a list to a stored bundle. Its add commits at once, as
+ * a list of Rule lists, whatever becomes of the split route it was opened over.
+ *
+ * Slots: the box and its status line; a URL added already's Open, Use or Add a list to; the name, tags, list name and refresh as
+ * the plan needs; a profile's rules and its proxy; the no answer and its Retry; the foot: Formats & limits, the gateway's entries
+ * against its cap, then Cancel and the plan's Add.
+ * Variant predicate: the plan, of what is typed and read (`Plan`); a profile's foot has its two endings for Cancel's Add.
+ * Worst-case fit: 2xl wide at most and the screen less 2rem tall, scrolling inside itself; a status line's failure or missing tags
+ * wrap; on a phone the foot's buttons go under its facts. */
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
-import { CheckIcon, ChevronRightIcon, PlusIcon, Undo2Icon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { BusyButton, DraftActions, NoAnswer, NoAnswerRetry, RetryButton, StillSaving } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
-import { Section, type RouteContext } from "@/components/inspector"
+import { FormDialog } from "@/components/form-dialog"
+import type { RouteContext } from "@/components/inspector"
 import { useRead } from "@/components/page"
 import { everyOf, Limits, NameField, nameInUse } from "@/components/rule-list-form"
 import { fromProfileRoute } from "@/components/rule-pipeline"
@@ -15,15 +28,15 @@ import { RefreshField, TextMark, type Refresh } from "@/components/source-detail
 import { Quiet, Toned } from "@/components/status"
 import { bundleOf, existingOf, Inspecting, inspectFailure, InspectStatus, profileOf, readOf, TagPicker, useInspection, type InspectTarget, type Inspection } from "@/components/tag-picker"
 import { actions, newId } from "@/lib/api"
-import { counted, DEFAULT_REFRESH } from "@/lib/format"
+import { compact, counted, DEFAULT_REFRESH } from "@/lib/format"
 import { focusLost } from "@/lib/focus"
-import { useHold, type Inspect } from "@/lib/inspect"
+import type { Inspect } from "@/lib/inspect"
 import { serversRead } from "@/lib/queries"
-import { bucketCount, bucketLabel, insertedRules, profilePrefix, ruleExit } from "@/lib/rule-profile"
+import { ACTION_WORDS, bucketCount, bucketLabel, insertedRules, profilePrefix, ruleExit } from "@/lib/rule-profile"
 import { bucketOf, bucketOrder, subscriptionHosts, urlName } from "@/lib/rule-sources"
 import { pastedName, readRuleText } from "@/lib/rule-text"
 import { keptTags, suggestedName, tagKeys } from "@/lib/rule-tags"
-import { MAX_SELECTED_TAGS, type ProfileAction, type RuleListInput, type RuleListView, type RuleSourceCreated, type RuleSourceId, type RuleSourceInput, type RuleSourceView, type ServerExit, type ServerView, type View } from "@/lib/schema"
+import { MAX_SELECTED_TAGS, MAX_TOTAL_ENTRIES, type RuleListInput, type RuleListView, type RuleSourceId, type RuleSourceInput, type RuleSourceView, type ServerExit, type ServerView, type View } from "@/lib/schema"
 import { exitWords } from "@/lib/slots"
 import { NAME_IN_USE, REQUIRED, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { noAnswer, useControl, useForm } from "@/lib/use-write"
@@ -33,22 +46,21 @@ import { cn } from "@/lib/utils"
 const IN_USE = "Already in this split route"
 const PLACEHOLDER = "https://…\nexample.com\n1.1.1.1/32"
 const HINT = "Paste an HTTPS URL, or one domain or IPv4 CIDR per line"
-/** Words in the status line: cut to one line in a wide pane, to two in a narrow one. */
-const CUT = "min-w-0 @row/pane:truncate @max-row/pane:line-clamp-2 @max-row/pane:whitespace-normal"
-const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
+/** Words in the status line: cut to one line in a wide dialog, to two in a narrow one. */
+const CUT = "min-w-0 @row/add:truncate @max-row/add:line-clamp-2 @max-row/add:whitespace-normal"
 
 /** A new list's draft. A name that is null follows what the page suggests of the text, and a bundle list's name what its tags do. */
 type AddDraft = { name: string | null; text: string; refresh: Refresh; listName: string | null; tags: readonly string[] }
 const BLANK_ADD: AddDraft = { name: null, text: "", refresh: { seconds: DEFAULT_REFRESH, paused: false }, listName: null, tags: [] }
 
-/** The field each of the daemon's refusals of an add is about. */
+/** The field each of the daemon's refusals of an add is about. A refused name is the list name's where the list is a bundle's. */
 const ADD_FIELDS: Partial<Record<keyof typeof REFUSAL_WORDS, keyof AddDraft>> = {
   nameMissing: "name", nameTaken: "name", badRefresh: "refresh",
   textMissing: "text", urlMissing: "text", notHttps: "text", badRuleEntry: "text", noUsableEntries: "text", tooManyEntries: "text", tooLarge: "text", unsupportedFormat: "text", fetchFailed: "text",
   budgetExceeded: "text", deeplinkNotSupported: "text", duplicateUrl: "text", formatChanged: "text", missingTag: "tags", badSelection: "tags", notBundle: "tags",
 }
 
-/** What Add does with what is typed and read: the write it sends, the pane it moves to, or why it can't yet. */
+/** What Add does with what is typed and read: the write it sends, what it opens, or why it can't yet. */
 type Plan =
   | { readonly kind: "manual" }
   | { readonly kind: "single" }
@@ -61,23 +73,25 @@ type Plan =
   | { readonly kind: "inUse"; readonly list: RuleListView }
   | { readonly kind: "waiting" }
 
-/** What the pane does once its add lands: what was pressed decides it, so the profile's ending is the reader's choice. */
+/** What the dialog does once its add lands: what was pressed decides it, so the profile's ending is the reader's choice. */
 type Then = "insert" | "lists" | "route"
 
-/** The line under the text that says what it is, as tall whatever it says, so the pane never jumps. */
+/** The line under the text that says what it is, as tall whatever it says, so the dialog never jumps; what is wrong wraps rather
+ * than being cut, as it is the reader's to fix. */
 function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUse, onRetry }: {
   id: string; inspection: Inspection; error: string | null; unanswered: boolean; failedWith: number | null; typed: ReturnType<typeof readRuleText>; inUse: boolean
   onRetry: () => void
 }) {
-  const line = "flex h-5 min-w-0 items-center gap-2 text-xs @max-row/pane:h-8 @max-row/pane:leading-4"
-  if (error !== null) return <FieldError id={`${id}-error`} className={line}><span title={error} className={CUT}>{error}</span></FieldError>
+  const line = "flex h-5 min-w-0 items-center gap-2 text-xs @max-row/add:h-8 @max-row/add:leading-4"
+  const wraps = "h-auto min-h-5 @max-row/add:h-auto @max-row/add:min-h-8"
+  if (error !== null) return <FieldError id={`${id}-error`} className={cn(line, wraps)}><span className="min-w-0 [overflow-wrap:anywhere]">{error}</span></FieldError>
   if (unanswered) return <div className={line}><NoAnswer id={`${id}-no-answer`} status={failedWith} /></div>
   /* A failure's line stays while its Retry is out, its Retry spinning, so the keys stay on it. */
   const failed = typed.kind === "url" ? inspectFailure(inspection) : null
   if (failed !== null) {
     const words = `Couldn't read the URL: ${failed}`
     return (
-      <span role="alert" className={cn(line, "h-auto min-h-5 @max-row/pane:h-auto @max-row/pane:min-h-8")}>
+      <span role="alert" className={cn(line, wraps)}>
         {/* Why a URL couldn't be read is the reader's to fix, so it wraps to a second line rather than being cut. */}
         <Toned tone="bad" className="min-w-0 whitespace-normal"><span title={words} className="line-clamp-2 [overflow-wrap:anywhere]">{words}</span></Toned>
         <RetryButton size="xs" busy={inspection.kind === "running"} onClick={onRetry} />
@@ -97,56 +111,40 @@ function StatusLine({ id, inspection, error, unanswered, failedWith, typed, inUs
   return <span role="status" className={cn(line, "text-muted-foreground")}><span className={CUT}>{words}</span></span>
 }
 
-/** A new list, or an import, in the inspector: one box for a URL or pasted entries, read as it is typed, and an ending that fits
- * what it is. Pasted entries and a single URL take a name; a bundle its tags and a list name, inline; a routing profile its one
- * mapping, the proxy for its proxied rules and whether Everything else follows it. `into` adds a list to a stored bundle. Its add
- * commits at once, as a list of Rule lists, whatever becomes of the split route beside it. */
-export function NewListPane({ into, seed, view, route, servers, onSelect }: {
-  into: RuleSourceView | null; seed: string; view: View; route: RouteContext | null; servers: Map<ServerView["id"], ServerView>; onSelect: (next: Inspect, seed?: string) => void
+/** Where Add rule list was opened: into a stored bundle, or for a new list, with what a rule's search started it with. */
+type Opening = { readonly key: string; readonly into: RuleSourceId | null; readonly seed: string }
+
+/** Add rule list and what opens it. `onLanded` hears what an add made, or a URL added already's list, for the inspector to show; a
+ * close drops what was typed. `onClosed` hears every close. */
+export function useAddRuleList({ view, route, servers, onLanded, onClosed }: {
+  view: View; route: RouteContext | null; servers: Map<ServerView["id"], ServerView>; onLanded: (next: Inspect) => void; onClosed?: () => void
 }) {
-  const [opening, setOpening] = useState(newId)
-  const [done, setDone] = useState<{ made: RuleSourceCreated; inserted: number | null } | null>(null)
-  if (done !== null) return <ImportDone made={done.made} inserted={done.inserted} route={route} onSelect={onSelect} onAnother={() => { setDone(null); setOpening(newId()) }} />
-  return <NewListForm key={opening} opening={opening} into={into} seed={seed} view={view} route={route} servers={servers} onSelect={onSelect} onImported={(made, inserted) => setDone({ made, inserted })} />
-}
-
-/** What an import came to: its lists added, and in a route's inspector the rules it inserted, which Undo takes back out of the draft
- * alone, the lists staying in Rule lists. */
-function ImportDone({ made, inserted, route, onSelect, onAnother }: { made: RuleSourceCreated; inserted: number | null; route: RouteContext | null; onSelect: (next: Inspect) => void; onAnother: () => void }) {
-  const [undone, setUndone] = useState(false)
-  return (
-    <div className="flex flex-col">
-      <Section title="New rule list">
-        <p className="flex items-center gap-2 text-xs"><CheckIcon aria-hidden className="text-success size-3.5 shrink-0" />{made.source.name} added · {counted(made.lists.length, "list")}</p>
-        {inserted !== null && route !== null && (
-          <div role="status" data-slot="inserted" className="bg-muted/40 flex items-center gap-2 rounded-md border px-3 py-2 text-xs">
-            <span className="min-w-0 flex-1">{undone ? "Insert undone · the lists stay in Rule lists" : `Inserted ${counted(inserted, "rule")}`}</span>
-            {!undone && <Button size="xs" variant="outline" disabled={route.locked} onClick={() => { route.undoInsert(); setUndone(true) }}><Undo2Icon />Undo</Button>}
-          </div>
-        )}
-        <span className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => onSelect({ kind: "source", id: made.source.id })}>View {made.source.name}<ChevronRightIcon /></Button>
-          <Button size="sm" variant="ghost" onClick={onAnother}><PlusIcon />Add another</Button>
-        </span>
-      </Section>
-    </div>
+  const [opening, setOpening] = useState<Opening | null>(null)
+  const open = (into: RuleSourceId | null = null, seed = "") => setOpening({ key: newId(), into, seed })
+  const close = () => { setOpening(null); onClosed?.() }
+  const into = opening?.into != null ? view.ruleSources.find((s) => s.id === opening.into) ?? null : null
+  const dialog = opening !== null && (opening.into === null || into !== null) && (
+    <AddRuleListDialog key={opening.key} opening={opening.key} into={into} seed={opening.seed} view={view} route={route} servers={servers}
+      onLanded={(next) => { close(); onLanded(next) }} onInto={(id) => open(id)} onClose={close} />
   )
+  return { open, dialog, opened: opening !== null }
 }
 
-function NewListForm({ opening, into, seed, view, route, servers, onSelect, onImported }: {
+function AddRuleListDialog({ opening, into, seed, view, route, servers, onLanded, onInto, onClose }: {
   opening: string; into: RuleSourceView | null; seed: string; view: View; route: RouteContext | null; servers: Map<ServerView["id"], ServerView>
-  onSelect: (next: Inspect, seed?: string) => void; onImported: (made: RuleSourceCreated, inserted: number | null) => void
+  onLanded: (next: Inspect) => void; onInto: (bundle: RuleSourceId) => void; onClose: () => void
 }) {
   const navigate = useNavigate()
   const serverList = useRead(serversRead)
   const lists = view.ruleLists
   const adding = useControl(actions.addRuleList(opening))
   const [blank] = useState<AddDraft>({ ...BLANK_ADD, text: seed })
-  const said = { what: "Rule list" }
+  const said: { what: string; listNamed: boolean } = { what: "Rule list", listNamed: false }
   const form = useForm<AddDraft, RuleListInput | RuleSourceInput, unknown>({
     action: actions.addRuleList(opening) as Action<RuleListInput | RuleSourceInput, unknown>,
     get what() { return said.what }, blank,
-    stored: () => null, body: (d) => body(d), print: () => null, shows: () => true, fieldOf: (reason) => ADD_FIELDS[reason as keyof typeof REFUSAL_WORDS],
+    stored: () => null, body: (d) => body(d), print: () => null, shows: () => true,
+    fieldOf: (reason) => ((reason === "nameTaken" || reason === "nameMissing") && said.listNamed ? "listName" : ADD_FIELDS[reason as keyof typeof REFUSAL_WORDS]),
     ownsNoAnswer: true,
   })
   const draft = form.shown
@@ -167,7 +165,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   }
   const field = useRef<HTMLTextAreaElement>(null)
   const line = useRef<HTMLDivElement>(null)
-  /* Before the inspector's own keeper hears the Retry go, so the keys land on the field and not on the heading. */
+  /* As the Retry's read lands, before anything else hears its line go, so the keys land on the field. */
   useLayoutEffect(() => {
     if (!recovering.current || inspection.kind === "running") return
     recovering.current = false
@@ -198,6 +196,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   const listName = draft.listName ?? suggestedName(draft.tags)
   const tagsOnly = plan.kind === "into" || plan.kind === "bundle"
   said.what = (plan.kind === "into" ? listName : name).trim() || "Rule list"
+  said.listNamed = tagsOnly
   function body(d: AddDraft): RuleListInput | RuleSourceInput {
     const sourceName = (d.name ?? suggested).trim()
     const tags = tagKeys(d.tags)
@@ -215,7 +214,8 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
   const then = useRef<Then>("lists")
   const [pressed, setPressed] = useState<Then>("lists")
 
-  /* Once the view holds what this opening's Add made, the inspector moves on to it, or the import's ending says what it did. */
+  /* Once the view holds what this opening's Add made, the dialog closes onto it: the list made, a bundle's first list, or a profile
+   * as its ending says, its rules inserted into the route, or a new split route of it. */
   const [landedBefore] = useState(adding.landings)
   const finished = useRef(false)
   useEffect(() => {
@@ -223,29 +223,33 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
     finished.current = true
     const made = adding.answer
     if (made === null) return
+    form.discard()
     if (!("source" in made)) {
       route?.added(made.id)
-      return onSelect({ kind: "list", id: made.id })
+      return onLanded({ kind: "list", id: made.id })
     }
     if (made.source.holds.kind !== "profile") {
       const first = made.lists[0]
-      if (!first) return onSelect({ kind: "source", id: made.source.id })
+      if (!first) return onLanded({ kind: "source", id: made.source.id })
       route?.added(first.id)
-      return onSelect({ kind: "list", id: first.id })
+      return onLanded({ kind: "list", id: first.id })
     }
     const order = bucketOrder(made.source.holds.order)
     const ordered = made.lists.filter((l) => l.domainCount + l.ipCount > 0).toSorted((a, b) => order.indexOf(bucketOf(a) ?? "BlockSites") - order.indexOf(bucketOf(b) ?? "BlockSites"))
-    if (then.current === "route") return void navigate(fromProfileRoute(made.source.id), { state: { inApp: true, proxy, everythingElse } })
+    if (then.current === "route") {
+      onClose()
+      return void navigate(fromProfileRoute(made.source.id), { state: { inApp: true, proxy, everythingElse } })
+    }
     const fallback = ruleExit(made.source.holds.defaultExit) ?? proxy
-    if (then.current === "insert" && route !== null) return onImported(made, route.insert(insertedRules(ordered), proxy, everythingElse ? fallback : null))
-    onImported(made, null)
+    if (then.current === "insert" && route !== null) route.insert(insertedRules(ordered), proxy, everythingElse ? fallback : null)
+    onLanded({ kind: "source", id: made.source.id })
   })
 
   const refusedAt = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? refusalWords(form.refusal) : null)
   const named = plan.kind === "manual" || plan.kind === "single" || plan.kind === "profile" || plan.kind === "bundle"
   const nameError = !named ? refusedAt("name") : draft.name !== null && name.trim() === "" ? REQUIRED
     : (plan.kind === "manual" || plan.kind === "single") && nameInUse(lists, name, null) ? NAME_IN_USE : refusedAt("name")
-  const listNameError = nameInUse(lists, listName, null) ? NAME_IN_USE : null
+  const listNameError = draft.listName !== null && listName.trim() === "" ? REQUIRED : nameInUse(lists, listName, null) ? NAME_IN_USE : refusedAt("listName")
   const missingWords = plan.kind === "profile" && plan.missing.length > 0 ? `Missing from profile bundles: ${plan.missing.join(", ")}` : null
   const textError = typed.kind === "refused" ? typed.reason : missingWords ?? refusedAt("text", null)
   const tagsReady = draft.tags.length > 0 && draft.tags.length <= MAX_SELECTED_TAGS && inspection.kind === "read" && bundle !== null
@@ -261,42 +265,39 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
     }
   })()
   const can = !out && ready
-  /* Shown by default, as an empty page's or route's inspector, the pane names itself in the address once typed in, so the lists it
-   * adds, which would make another entry the default, never take it away before it says what came of them. */
-  const pinned = useRef(false)
-  const pin = () => {
-    if (pinned.current) return
-    pinned.current = true
-    onSelect({ kind: "new", into: into?.id ?? null }, seed)
-  }
   const unanswered = noAnswer(form.phase)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
-  const { release } = useHold(form.dirty && !out ? { name: "the new list", discard: form.discard, save: null, busy: out, saving: false, slow: form.slow, word: "Add", notice: null, unheard: false, failedWith: null, retry: form.retry } : null)
-  /* A move the pane makes of its own drops what was typed: it was read already, and the pane it moves to says what came of it. */
+  /* A URL added already moves on of its own: what was typed was read already, and what it opens says what came of it. */
   const moveOn = (next: Inspect) => {
     form.discard()
-    release()
-    onSelect(next)
+    onLanded(next)
   }
-  const f = `new-list-${opening}`
+  const f = `add-rule-list-${opening}`
   const press = (next: Then = "lists") => {
     if (!can) return
-    if (plan.kind === "another") return moveOn({ kind: "new", into: plan.sourceId })
+    if (plan.kind === "another") { form.discard(); return onInto(plan.sourceId) }
     if (plan.kind === "use") { route?.added(plan.list.id); return moveOn({ kind: "list", id: plan.list.id }) }
     then.current = next
     setPressed(next)
     if (form.retries) form.retry()
     else form.press()
   }
-  const busy = out
+
+  const total = view.ruleLists.reduce((n, l) => n + l.domainCount + l.ipCount, 0)
+  const foot = (
+    <span className="mr-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <Limits />
+      <span data-slot="entry-budget" title="Entries every rule list on the gateway holds together, against its cap"
+        className={cn("text-xs tabular-nums", total >= MAX_TOTAL_ENTRIES * 0.9 ? "text-warning" : "text-muted-foreground")}>
+        {compact(total)} of {compact(MAX_TOTAL_ENTRIES)} entries
+      </span>
+    </span>
+  )
 
   return (
-    <div data-slot="new-list-pane" className="flex min-w-0 flex-col" data-control={actions.addRuleList(opening).control}>
-      <div className="flex flex-col gap-0.5 px-3 pt-3 pb-1">
-        <h2 className="text-sm font-semibold">{into ? `Add list to ${into.name}` : "New rule list"}</h2>
-        {into && <Quiet className="text-[11px] leading-tight">Pick its tags</Quiet>}
-      </div>
-      <Section>
+    <FormDialog title={into ? `Add list to ${into.name}` : "Add rule list"} description={into ? "Pick its tags" : "A URL, or entries pasted one a line"} described={into !== null}
+      held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
+      <div data-slot="add-rule-list" className="@container/add flex min-w-0 flex-col gap-4" data-control={actions.addRuleList(opening).control}>
         <FieldGroup className="gap-4">
           {into === null && (
             <Field className="gap-1.5">
@@ -304,7 +305,7 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
               <InputGroup className="relative">
                 <InputGroupTextarea ref={field} id={`${f}-text`} className="read-only:text-muted-foreground field-sizing-fixed h-28 min-h-0 overflow-y-auto pr-10 font-mono" value={draft.text} placeholder={PLACEHOLDER} spellCheck={false} readOnly={out}
                   aria-invalid={textError !== null || undefined} aria-describedby={textError !== null ? `${f}-text-error` : unanswered ? `${f}-text-no-answer` : undefined}
-                  onChange={(e) => { pin(); edit({ text: e.target.value, ...(readRuleText(e.target.value).kind === "url" && e.target.value.trim() === url ? {} : { tags: [] }) }) }} />
+                  onChange={(e) => edit({ text: e.target.value, ...(readRuleText(e.target.value).kind === "url" && e.target.value.trim() === url ? {} : { tags: [] }) })} />
                 {typed.kind === "url" ? <TextMark kind="url" label="URL" /> : typed.kind === "pasted" ? <TextMark kind="pasted" label={counted(typed.entries, "entry", "entries")} count={typed.entries} /> : null}
               </InputGroup>
               <div ref={line} className="contents">
@@ -312,11 +313,8 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
               </div>
             </Field>
           )}
-          {plan.kind === "taken" && plan.existing !== null && (
-            <Button size="sm" variant="outline" className="w-fit" onClick={() => moveOn(plan.existing!)}>Open {existing?.name}<ChevronRightIcon /></Button>
-          )}
-          {plan.kind === "inUse" && (
-            <Button size="sm" variant="outline" className="w-fit" onClick={() => moveOn({ kind: "list", id: plan.list.id })}>Open {existing?.name}<ChevronRightIcon /></Button>
+          {(plan.kind === "taken" || plan.kind === "inUse") && (
+            <Button size="sm" variant="outline" className="w-fit" onClick={() => moveOn(plan.kind === "taken" ? plan.existing! : { kind: "list", id: plan.list.id })}>Open {existing?.name}<ChevronRightIcon /></Button>
           )}
           {(plan.kind === "manual" || plan.kind === "single" || plan.kind === "waiting") && (
             <NameField id={`${f}-name`} value={name} disabled={out} error={nameError} onChange={(next) => edit({ name: next })} />
@@ -329,36 +327,44 @@ function NewListForm({ opening, into, seed, view, route, servers, onSelect, onIm
               {plan.kind === "into" && refusedAt("text") !== null && <FieldError>{refusedAt("text")}</FieldError>}
             </Field>
           )}
-          {tagsOnly && <NameField id={`${f}-list-name`} label="List name" value={listName} disabled={out} error={listNameError ?? refusedAt("listName")} onChange={(next) => edit({ listName: next })} />}
+          {tagsOnly && <NameField id={`${f}-list-name`} label="List name" value={listName} disabled={out} error={listNameError} onChange={(next) => edit({ listName: next })} />}
           {plan.kind === "bundle" && <NameField id={`${f}-name`} label="Bundle name" value={name} disabled={out} error={nameError} onChange={(next) => edit({ name: next })} />}
           {plan.kind === "profile" && <NameField id={`${f}-name`} label="Profile name" value={name} disabled={out} error={nameError} onChange={(next) => edit({ name: next })} />}
           {(plan.kind === "single" || plan.kind === "bundle" || plan.kind === "profile" || (typed.kind === "url" && plan.kind === "waiting")) && (
             <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refusedAt("refresh")} onChange={(refresh) => edit({ refresh: everyOf(refresh) })} />
           )}
         </FieldGroup>
-      </Section>
-      {plan.kind === "profile" && profile !== null && (
-        <ProfileMapping profile={profile} route={route} view={view} servers={servers} serverList={serverList} busy={busy} ready={ready} proxy={proxy} everythingElse={everythingElse}
-          then={pressed} slow={form.slow} onProxy={setProxy} onEverythingElse={setEverythingElse} onPress={press} />
-      )}
-      {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} className="px-3 pb-3" />}
-      {plan.kind !== "profile" && (
-        <div data-slot="inspector-footer" className="flex flex-wrap items-center gap-2 border-t px-3 py-3">
-          <span className="mr-auto flex min-w-0 items-center"><Limits /></span>
-          <DraftActions size="sm" busy={busy} slow={form.slow} canSave={can} discardLabel="Clear" onDiscard={form.dirty ? form.discard : undefined} onSave={() => press()}
-            saveLabel={plan.kind === "another" ? `Add a list to ${plan.name}` : plan.kind === "use" ? `Use ${plan.list.name}` : tagsOnly ? "Add list" : "Add"} />
-        </div>
-      )}
-    </div>
+        {plan.kind === "profile" && profile !== null && (
+          <ProfileMapping profile={profile} route={route} view={view} servers={servers} serverList={serverList} busy={out} ready={ready} proxy={proxy} everythingElse={everythingElse}
+            then={pressed} slow={form.slow} foot={foot} onProxy={setProxy} onEverythingElse={setEverythingElse} onPress={press} />
+        )}
+        {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
+        {plan.kind !== "profile" && (
+          <div data-slot="add-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {foot}
+            <DraftActions closes busy={out} slow={form.slow} canSave={can} discardLabel="Cancel" onSave={() => press()}
+              saveLabel={plan.kind === "another" ? `Add a list to ${plan.name}` : plan.kind === "use" ? `Use ${plan.list.name}` : tagsOnly ? "Add list" : "Add"} />
+          </div>
+        )}
+      </div>
+    </FormDialog>
   )
 }
+
+/** A block of the dialog under its title. */
+const Block = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section aria-label={title} className="flex min-w-0 flex-col gap-2">
+    <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>
+    {children}
+  </section>
+)
 
 /** A routing profile's one import ending: its rules in the order they match, the one proxy its proxied rules and Everything else
  * take, whether Everything else follows the profile, and what the import does: rules inserted into the route beside it, or its
  * lists alone; on Rule lists, a split route made of it, or its lists alone. A route's room is checked before the press. */
-function ProfileMapping({ profile, route, view, servers, serverList, busy, ready, proxy, everythingElse, then, slow, onProxy, onEverythingElse, onPress }: {
+function ProfileMapping({ profile, route, view, servers, serverList, busy, ready, proxy, everythingElse, then, slow, foot, onProxy, onEverythingElse, onPress }: {
   profile: NonNullable<ReturnType<typeof profileOf>>; route: RouteContext | null; view: View; servers: Map<ServerView["id"], ServerView>; serverList: ReturnType<typeof useRead>
-  busy: boolean; ready: boolean; proxy: ServerExit | null; everythingElse: boolean; then: Then; slow: boolean
+  busy: boolean; ready: boolean; proxy: ServerExit | null; everythingElse: boolean; then: Then; slow: boolean; foot: ReactNode
   onProxy: (exit: ServerExit) => void; onEverythingElse: (on: boolean) => void; onPress: (then: Then) => void
 }) {
   const id = useId()
@@ -375,7 +381,7 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, ready
   const current = route?.defaultExit ? exitWords(route.defaultExit, view.groups, view.sources, servers) : null
   return (
     <>
-      <Section title="Rules in profile order">
+      <Block title="Rules in profile order">
         <ol aria-label="Profile rules" className="flex flex-col divide-y rounded-md border text-xs">
           {buckets.map((b, i) => (
             <li key={b.bucket} className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
@@ -390,8 +396,8 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, ready
             <span className="shrink-0">→ {everythingElse || route === null ? elseWords : current ?? "kept"}</span>
           </li>
         </ol>
-      </Section>
-      <Section title="Proxy exit">
+      </Block>
+      <Block title="Proxy exit">
         <ExitMenu serverOnly value={proxy} onChange={onProxy} busy={busy} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={serverList}
           label="Proxy exit" placeholder="Select proxy exit" align="start" className="w-full" />
         <label htmlFor={`${id}-else`} className="flex items-start gap-2 text-xs/relaxed">
@@ -400,9 +406,9 @@ function ProfileMapping({ profile, route, view, servers, serverList, busy, ready
         </label>
         {!fits && route !== null && <Toned tone="warn" className="text-xs">{route.name} has room for {counted(Math.max(0, route.room), "more rule")}; this adds {adds}</Toned>}
         {proxied && proxy === null && <Quiet className="text-[11px]">Pick the proxy exit to {route ? "insert" : "create"} its rules</Quiet>}
-      </Section>
-      <div data-slot="inspector-footer" className="flex flex-wrap items-center justify-end gap-2 border-t px-3 py-3">
-        <span className="mr-auto flex min-w-0 items-center"><Limits /></span>
+      </Block>
+      <div data-slot="add-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+        {foot}
         <StillSaving slow={slow} />
         {route !== null ? (
           <>

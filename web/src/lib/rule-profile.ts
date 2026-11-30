@@ -12,6 +12,12 @@ const LABELS: Record<ProfileBucket, string> = {
 /** "Proxy sites": a bucket as the page names it. */
 export const bucketLabel = (bucket: ProfileBucket) => LABELS[bucket]
 
+/** What a profile does with what a bucket matches, in words. */
+export const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
+
+/** "Block → Proxy → Direct": the order a profile's actions match in, block-proxy-direct where it says none. */
+export const orderWords = (order: readonly ProfileAction[]) => (order.length > 0 ? order : (["block", "proxy", "direct"] as const)).map((a) => ACTION_WORDS[a]).join(" → ")
+
 /** What a profile does with what a bucket matches, by its field's name, as internal/domain's ProfileBucket.Action reads it. */
 export const bucketAction = (bucket: ProfileBucket): ProfileAction => (bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct")
 

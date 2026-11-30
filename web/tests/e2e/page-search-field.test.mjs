@@ -93,7 +93,7 @@ describe("a search field", () => {
     const { page, close } = await open("rule-lists", { width: 320, height: 800 })
     try {
       await main(page).getByRole("button", { name: "Add rule list" }).click()
-      const pane = page.getByRole("complementary", { name: "List inspector" })
+      const pane = page.getByRole("dialog", { name: "Add rule list" })
       await pane.getByRole("textbox", { name: "URL or entries" }).fill(GEO_URL)
       const filter = pane.getByPlaceholder(/^Filter \d+ tags…$/)
       await filter.waitFor()

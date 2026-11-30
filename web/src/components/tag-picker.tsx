@@ -9,7 +9,7 @@ import { RetryButton } from "@/components/commit"
 import { SearchField } from "@/components/search-field"
 import { Quiet, Toned } from "@/components/status"
 import { api, ApiError, errorWords } from "@/lib/api"
-import { filterTags, pickedEntries, tagEntries, tagKey, tagUnit, toggled, withShown } from "@/lib/rule-tags"
+import { filterTags, pickedEntries, shownFit, tagEntries, tagKey, tagUnit, toggled, withShown } from "@/lib/rule-tags"
 import { MAX_SELECTED_TAGS, type ProfileInspection, type RuleListBundle, type RuleSourceId, type RuleSourceInspection, type RuleSourceRead } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
@@ -121,7 +121,8 @@ const ROWS = 400
 const figure = (n: number) => n.toLocaleString("en-US")
 
 /** A bundle's tags to pick from: a filter over a list that scrolls, the picked ones above it as chips to take off, and what they add
- * up to. `picked` holds tag keys. At most MAX_SELECTED_TAGS are picked, and at that many the rest can't be ticked. */
+ * up to. `picked` holds tag keys. At most MAX_SELECTED_TAGS are picked, and at that many the rest can't be ticked; Select all stands
+ * only while every tag shown fits, so it never picks some of them cut off at the cap. */
 export function TagPicker({ id, bundle, picked, disabled, onChange }: { id: string; bundle: RuleListBundle; picked: readonly string[]; disabled: boolean; onChange: (picked: string[]) => void }) {
   const [filter, setFilter] = useState("")
   const shown = useMemo(() => filterTags(bundle.tags, filter), [bundle.tags, filter])
@@ -151,7 +152,7 @@ export function TagPicker({ id, bundle, picked, disabled, onChange }: { id: stri
       <div className="flex flex-wrap items-center gap-2">
         <SearchField id={`${id}-filter`} value={filter} onValueChange={setFilter} placeholder={`Filter ${figure(bundle.tags.length)} tags…`} clearLabel="Clear filter" className="min-w-48 flex-1" />
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="ghost" disabled={disabled || !canAddShown} onClick={() => onChange(withShown(picked, shown))}>{filter.trim() === "" ? "Select all" : "Select shown"}</Button>
+          {shownFit(picked, shown) && <Button size="sm" variant="ghost" disabled={disabled || !canAddShown} onClick={() => onChange(withShown(picked, shown))}>{filter.trim() === "" ? "Select all" : "Select shown"}</Button>}
           <Button size="sm" variant="ghost" disabled={disabled || picked.length === 0} onClick={() => onChange([])}>Clear</Button>
         </span>
       </div>
