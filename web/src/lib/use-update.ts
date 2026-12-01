@@ -1,5 +1,5 @@
 /* The updater as the page runs it: the automatic check, the presses of Check and Update, and the reload over another release. */
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { CancelledError, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { dismiss, say, type Said } from "@/components/toast"
 import { ApiError, api, signIn, updateControls, type UpdateView } from "@/lib/api"
@@ -14,6 +14,8 @@ import type { ControlKey } from "@/lib/write"
 const POLL_MS = 2_000
 const PRESS = ["update", "press"]
 const CHECK = ["update", "check"]
+/** How long a check pressed that found nothing newer says so. */
+const UP_TO_DATE_MS = 4_000
 
 /** Reads the view afresh, over what an answer brought: the last read asked is the last to land, whatever order answers came in. A
  * read a reconnect cancels is asked again. */
@@ -41,23 +43,36 @@ function ending(id: ControlKey, what: string, error: unknown): Said {
   return danger(toastWhy(refusalWords({ reason: error.reason, detail: error.detail, message: error.message })))
 }
 
-/** Check for a newer release, as a press. Pending until what it found is shown. */
-export function useCheck(): { readonly out: boolean; readonly press: () => void } {
+/** Check for a newer release, as a press. Pending until what it found is shown. `upToDate` while this press, answered, found nothing
+ * newer, no update running and the check unfailed, for a moment or until the next press. */
+export function useCheck(): { readonly out: boolean; readonly upToDate: boolean; readonly press: () => void } {
   const qc = useQueryClient()
   const out = useIsMutating({ mutationKey: CHECK }) > 0
+  const [upToDate, setUpToDate] = useState(false)
+  useEffect(() => {
+    if (!upToDate) return
+    const timer = setTimeout(() => setUpToDate(false), UP_TO_DATE_MS)
+    return () => clearTimeout(timer)
+  }, [upToDate])
   const { mutate } = useMutation({
     mutationKey: CHECK, networkMode: "always",
-    mutationFn: async () => {
+    mutationFn: async (): Promise<UpdateView | null> => {
       dismiss(updateControls.check)
       try {
         const answered = await api.checkForUpdate(false)
-        await reread(qc, answered).catch(() => {})
+        return await reread(qc, answered).catch(() => answered)
       } catch (error) {
         say(ending(updateControls.check, "Update check", error), signIn)
+        return null
       }
     },
   })
-  return { out, press: () => { if (!out) mutate() } }
+  const press = () => {
+    if (out) return
+    setUpToDate(false)
+    mutate(undefined, { onSuccess: (final) => setUpToDate(final !== null && !final.check.failure && !final.offered && !final.running) })
+  }
+  return { out, upToDate, press }
 }
 
 /** Update, confirmed: one press, sent once. Pending until the view says what became of it. One refused, or with no answer and

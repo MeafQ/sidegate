@@ -1,18 +1,18 @@
-import { useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowRightIcon, CircleAlertIcon, CircleArrowUpIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
-import { Cross, FailedMark, useRead } from "@/components/page"
+import { Cross, FailedMark, firstControl, useRead, useRecovered } from "@/components/page"
 import { Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { updateRead } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
-import { focusBack } from "@/lib/focus"
+import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
 import { useCheck, useUpdate } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
@@ -58,9 +58,9 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
  * card is the words, with the fix there is: Retry, which asks again, or the guide to the recovery over SSH. */
 function EndedMark({ ended, guide, onRetry }: { ended: Ended; guide: string | null; onRetry: (() => void) | null }) {
   const action = ended.kind === "recovery" && guide !== null
-    ? <Button asChild size="icon-sm" variant="outline" className="shrink-0"><a href={guide} target="_blank" rel="noreferrer" aria-label="Open recovery guide (opens in new tab)" title="Open recovery guide"><ExternalLinkIcon /></a></Button>
+    ? <Button asChild size="sm" variant="outline" className="shrink-0"><a href={guide} target="_blank" rel="noreferrer" aria-label="Open recovery guide (opens in new tab)" title="Open recovery guide">Recovery guide<ExternalLinkIcon aria-hidden /></a></Button>
     : onRetry && <RetryButton onClick={onRetry} />
-  return <Cross what="Update" words={ended.words} action={action ?? undefined} className={cn("min-w-7 justify-center", ended.kind === "interrupted" && "text-warning")} />
+  return <Cross what="Update" words={ended.words} action={action ?? undefined} className={cn("min-w-7 justify-center", ended.kind === "interrupted" && "text-warning", ended.kind === "recovery" && "text-destructive")} />
 }
 
 /** Why the last check learned nothing, beside Check, whose press is its fix. */
@@ -76,18 +76,22 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
 }
 
 /** Check now, the icon that asks for a release at once: named apart from the Check for updates box beside it, which turns the
- * automatic check on or off. */
-function Check() {
+ * automatic check on or off. A press that found nothing newer says Up to date beside it for a moment, quietly, as Still saving… is
+ * said. */
+function Check({ keys }: { keys: ReturnType<typeof useHoldsKeys> }) {
   const check = useCheck()
   return (
-    <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} />
+    <>
+      <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys} />
+      {check.upToDate && <span role="status" className="text-muted-foreground text-xs">Up to date</span>}
+    </>
   )
 }
 
 /** sidegate's line: the version that runs, the release offered over it with its notes, and what can be pressed. It is as tall in
  * every state, where its buttons are. Update is the page's one call to act while a release is offered, in the primary at Save's
- * size; on a narrow screen it is a line of its own, full width, standing far enough over Check for updates that under a finger
- * their 44px hit areas never meet. */
+ * size; on a narrow screen it is a line of its own, full width, standing far enough under the Notes link and over Check for
+ * updates that under a finger their 44px hit areas never meet. */
 function UpdateLine({ standing }: { standing: Standing }) {
   const { version, to, ended, press, guide } = standing
   const update = useUpdate()
@@ -98,6 +102,18 @@ function UpdateLine({ standing }: { standing: Standing }) {
   const ask = offer && (() => setAsking(offer))
   /* A press that is out stands in Update, whatever the last one left. */
   const drawn = press?.kind === "retry" && update.out ? "update" : press?.kind
+  /* Check now leaves as the release it found is offered: the keys it held as it left go to Update. A release the load's own check
+   * found takes no keys. */
+  const updateButton = useRef<HTMLButtonElement>(null)
+  const checkHeld = useRef(false)
+  const checkKeys = useHoldsKeys(checkHeld)
+  const wasCheck = useRef(drawn === "check")
+  useLayoutEffect(() => {
+    const found = wasCheck.current && drawn === "update" && checkHeld.current
+    wasCheck.current = drawn === "check"
+    if (drawn !== "check") checkHeld.current = false
+    if (found && focusLost()) updateButton.current?.focus({ preventScroll: true })
+  }, [drawn])
   return (
     <div ref={line} data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
       <span className="flex min-h-7 items-center gap-1.5">
@@ -108,10 +124,10 @@ function UpdateLine({ standing }: { standing: Standing }) {
           </Button>
         )}
       </span>
-      {press?.kind === "check" && <Check />}
+      {press?.kind === "check" && <Check keys={checkKeys} />}
       {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
       {drawn === "update" && (
-        <BusyButton className="@max-row/main:mb-4.5 @max-row/main:w-full" icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
+        <BusyButton ref={updateButton} className="@max-row/main:mt-3.5 @max-row/main:mb-4.5 @max-row/main:w-full" icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
       )}
       {press?.kind === "check" && press.unchecked && <Unchecked {...press.unchecked} />}
       {asking && (
@@ -122,12 +138,14 @@ function UpdateLine({ standing }: { standing: Standing }) {
   )
 }
 
-/** sidegate as About shows it. While it is read, the version's place; a failed read is the cross whose card has Retry. */
+/** sidegate as About shows it. While it is read, the version's place; a failed read is the cross whose card has Retry, which hands
+ * its keys to the line's first button as the read lands. */
 export function SidegateFact() {
   const update = useRead(updateRead)
+  const recovered = useRecovered(update.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot=update-line]")))
   if (update.state === "read") return <UpdateLine standing={standingOf(update.data)} />
   return (
-    <div className="flex min-h-7 items-center">
+    <div className="flex min-h-7 items-center" {...recovered}>
       {update.state === "failed" ? <FailedMark failed={update} what="Version" /> : <VersionWaiting />}
     </div>
   )

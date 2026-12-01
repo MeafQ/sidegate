@@ -882,7 +882,7 @@ describe("the page on the fake daemon's seeds", () => {
     const { page, close } = await open(daemon.url + "settings")
     try {
       const part = page.locator("#unifi")
-      const field = part.getByLabel("API key")
+      const field = part.getByLabel("API key", { exact: true })
       const save = part.getByRole("button", { name: "Save", exact: true })
       await field.waitFor()
       assert.equal(await field.getAttribute("placeholder"), "••••••••••••••••", "a stored key is the dots")
@@ -917,7 +917,7 @@ describe("the page on the fake daemon's seeds", () => {
     const { page, close } = await open(daemon.url + "settings")
     try {
       const part = page.locator("#unifi")
-      const field = part.getByLabel("API key")
+      const field = part.getByLabel("API key", { exact: true })
       await field.waitFor()
       await page.route("**/api/unifi/key", (route) => route.fulfill({ status: 401, contentType: "text/html", body: "" }))
       await field.fill("k3y-unsaved")

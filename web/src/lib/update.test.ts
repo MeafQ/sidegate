@@ -38,6 +38,7 @@ describe("About's line", () => {
       const want = { landed: [undefined, "update"], landedWithError: ["untidy", "update"], putBackFailed: ["recovery", "update"], refused: ["failed", "retry"], rolledBack: ["failed", "retry"], failed: ["failed", "retry"] }[outcome]
       assert.deepEqual([ended?.kind, press?.kind], want, outcome)
       assert.ok(outcome === "landed" || ended?.words, outcome)
+      if (press?.kind === "update") assert.equal(press.offer, outcome === "putBackFailed" ? null : offered, `${outcome}: Update disabled only while recovery is needed`)
     }
     for (const reason of UpdateReason.options) {
       const { ended, press } = standingOf(view({ offered, last: last("failed", reason) }))

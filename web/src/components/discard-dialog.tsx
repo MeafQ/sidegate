@@ -32,8 +32,8 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
   )
 }
 
-/** A control of the editor's form a leave called off goes back to: the name's field, a picker, a rule's own button, Add rule. */
-export const EDITOR_FIELD = "input, textarea, [role=combobox], [data-part], [data-add-rule]"
+/** A control of the editor's form a leave called off goes back to: the name's field, a picker, a choice, a rule's own button, Add rule. */
+export const EDITOR_FIELD = "input, textarea, [role=combobox], [role=radio], [data-part], [data-add-rule]"
 const firstPicker = () => [...document.querySelectorAll<HTMLElement>("[data-slot=main] [role=combobox]")].find(usable)
 
 /** Once a leave has gone, the page it went to has its heading take the focus that went with the editor, so it never drops to the

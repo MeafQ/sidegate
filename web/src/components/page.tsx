@@ -5,7 +5,7 @@
  * Variant predicate: a failed read's `place`, a page's own row, a table's `row` or a kept `frame`; a read that fails while older
  * data shows is `stale`, shown over what it dims.
  * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
-import { useEffect, useId, type ReactNode } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
 import { CircleXIcon, RotateCcwIcon, XIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -15,6 +15,7 @@ import { ActionCard, Fact } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { Quiet } from "@/components/status"
 import { ApiError } from "@/lib/api"
+import { focusLost, focusQuietly, usable, useHoldsKeys } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
 /** The space between blocks on every page. Rows in a list and a toolbar above its table sit closer. */
@@ -138,11 +139,49 @@ export function useRead<T, K extends QueryKey>(options: UseQueryOptions<T, Error
 /** The failure a read shows: its own with nothing to show, or a later read's over what it shows. */
 export const failureOf = (read: Read<unknown>): FailedRead | null => (read.state === "failed" ? read : read.state === "read" ? read.stale : null)
 
-/** A query's three states: its waiting shape while it loads, the failed read where it would stand, then its content. */
+/** Where a failure stood as it left: the element that holds it, and the one before it. */
+export type FailedSpot = { parent: Element | null; prev: Element | null }
+
+/** A control that takes the keys: a picked choice first, then any. */
+const CONTROL = "button, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])"
+/** The first control in `el` that can take the keys now, a picked choice before the rest. */
+export const firstControl = (el: Element | null | undefined): HTMLElement | undefined =>
+  [el?.querySelector<HTMLElement>("[role=radio][aria-checked=true]"), ...(el?.querySelectorAll<HTMLElement>(CONTROL) ?? [])].find(usable)
+
+/** Hands the keys on when a failed read that held them recovers: its Retry, on the page or in its cross's card, leaves as the read
+ * lands, so they go to what `to` finds where the failure stood, or to the page's heading, and never drop to the body. A read that
+ * recovers while the keys are elsewhere moves nothing. Spread what it returns on what holds the failure. */
+export function useRecovered(state: Read<unknown>["state"], to: (spot: FailedSpot) => HTMLElement | null | undefined) {
+  const held = useRef(false)
+  const keys = useHoldsKeys(held)
+  const was = useRef(state)
+  const spot = useRef<FailedSpot>({ parent: null, prev: null })
+  useLayoutEffect(() => {
+    const recovered = was.current === "failed" && state === "read"
+    was.current = state
+    if (state === "failed") return
+    const had = held.current
+    held.current = false
+    if (!recovered || !had || !focusLost()) return
+    const el = to(spot.current)
+    if (usable(el)) return el.focus({ preventScroll: true })
+    const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+    if (heading) focusQuietly(heading)
+  })
+  return {
+    ref: (el: HTMLElement | null) => { if (el) spot.current = { parent: el.parentElement, prev: el.previousElementSibling } },
+    ...keys,
+  }
+}
+
+/** A query's three states: its waiting shape while it loads, the failed read where it would stand, then its content, whose first
+ * control takes the keys when its Retry had them. */
 export function Loaded<T, K extends QueryKey>({ query, skeleton, children }: { query: UseQueryOptions<T, Error, T, K>; skeleton: ReactNode; children: (data: T) => ReactNode }) {
   const read = useRead(query)
+  const recovered = useRecovered(read.state, ({ parent, prev }) => firstControl(prev ? prev.nextElementSibling : parent?.firstElementChild))
   if (read.state === "read") return children(read.data)
-  if (read.state === "failed") return <ReadFailed {...read} />
+  /* Its holder draws no box of its own, so it lays out as the failure alone does. */
+  if (read.state === "failed") return <div className="contents" {...recovered}><ReadFailed {...read} /></div>
   return skeleton
 }
 

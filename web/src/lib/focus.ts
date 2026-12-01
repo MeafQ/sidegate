@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react"
+import { useEffect, useRef, type FocusEvent, type RefObject } from "react"
 
 /** Controls whose next focus is the keys coming back from a layer that closed, not the reader reaching them: a card on one stays
  * shut for that focus. A mark lasts until that focus or the end of the task it was made in, whichever is first. */
@@ -64,6 +64,22 @@ export const focusLost = () => {
   const at = document.activeElement
   return at === null || at === document.body || !at.isConnected
 }
+
+/** Focus handlers that keep `held` true while the keys are in what they are spread on, and as it leaves the page holding them, so
+ * what stands in its place can take them. Focus that moves on clears it, and so does focus dropped to the page's background while
+ * it stays; the check waits a microtask, by when a holder that left the page shows it. */
+export const useHoldsKeys = (held: RefObject<boolean>) => ({
+  onFocus: () => { held.current = true },
+  onBlur: (e: FocusEvent) => {
+    const holder = e.currentTarget
+    if (e.relatedTarget instanceof Node) {
+      if (!holder.contains(e.relatedTarget)) held.current = false
+      return
+    }
+    const left = e.target
+    queueMicrotask(() => { if (left.isConnected && !holder.contains(document.activeElement)) held.current = false })
+  },
+})
 
 /** A smooth scroll, or a jump for a reader who asks for less motion. */
 export const scrollBehavior = (): ScrollBehavior => (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth")

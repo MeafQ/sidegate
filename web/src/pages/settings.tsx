@@ -1,29 +1,35 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useBlocker } from "react-router"
 import { ExternalLinkIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { Fact } from "@/components/card"
-import { DraftActions, NoAnswerRetry, TickBox } from "@/components/commit"
-import { FailedMark, Loaded, useRead } from "@/components/page"
+import { DraftActions, NoAnswerRetry, StillSaving, TickBox } from "@/components/commit"
+import { LeaveDialog } from "@/components/discard-dialog"
+import { FailedMark, ReadFailed, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateFact, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { focusLost, useKeysBack } from "@/lib/focus"
+import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
-import { settingsRead, updateRead, useView } from "@/lib/queries"
+import { settingsRead, stateRead, updateRead } from "@/lib/queries"
 import type { Settings, SettingsView, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
-/** A Save on its control's line, 8px after it, as every card that saves has it. */
-const SAVE_ROW = "flex items-center gap-2"
+/** A Save on its control's line, 8px after it, as every card that saves has it. Still saving… comes after Save, wrapping before it
+ * would move Save or narrow the control. */
+const SAVE_ROW = "flex items-center gap-2 flex-wrap"
+
+/** Reports whether an editor holds a draft a leave would drop, and how to drop it. */
+type OnDraft = (discard: (() => void) | null) => void
 
 // ───── UniFi ─────
 
@@ -35,8 +41,10 @@ function routerTone(standing: UnifiStanding | null): string {
 
 /** The card's top line, as a slot box's: the router where the box has its dot, the name, UniFi's trouble in its colour, and Open in
  * UniFi at the end. While the key has worked since the daemon started, the trouble's words open a card with when it last did. */
-function UnifiHeading({ view }: { view: View | undefined }) {
+function UnifiHeading({ state }: { state: Read<View> }) {
   const now = useNow()
+  const view = state.state === "read" ? state.data : undefined
+  const recovered = useRecovered(state.state, keyFieldBack)
   const standing = view ? unifiStanding(view) : null
   const trouble = standing?.kind === "trouble" ? UNIFI_TROUBLES[standing.trouble] : null
   const lastWorked = standing?.kind === "trouble" ? standing.lastWorked : null
@@ -44,6 +52,7 @@ function UnifiHeading({ view }: { view: View | undefined }) {
     <div className="flex min-h-6 items-center gap-2">
       <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
       <CardTitle>UniFi</CardTitle>
+      {state.state === "failed" && <div className="contents" {...recovered}><FailedMark failed={state} what="UniFi" /></div>}
       {trouble && (lastWorked
         ? <Fact lines={[{ name: "Last worked", words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
@@ -57,19 +66,21 @@ function UnifiHeading({ view }: { view: View | undefined }) {
 }
 
 const KEY_FIELD = "unifi-key"
+/** Where a recovered state read's Retry hands its keys: the key field, but not under a finger, whose keyboard it would bring up. */
+const keyFieldBack = () => (fingerPointer() ? null : document.getElementById(KEY_FIELD))
 /** The refusals the key's field draws itself: UniFi refused the key it was sent, or didn't answer its try. */
 const KEY_REFUSALS = new Set(["keyRefused", "notAnswering"])
 
 /** The field that replaces the key. It is write-only: a stored key is the placeholder's dots, since no route returns it, and a pasted
  * key shows plain until it is saved, so a paste cut short shows and the browser offers no password to save over UniFi's login. Its
- * mono is compact at every width, so a key shows both its ends on a phone, and it stops at 320px, so Save stays beside it. The
- * daemon tries it on UniFi before storing it: a refusal keeps the text, in the invalid field, until it changes; UniFi's silence is
- * this press's amber line, and Save tries again. */
+ * mono is the field's own size, 16px on a phone so focusing it never zooms the page, and it stops at 320px, so Save stays beside
+ * it; Still saving… goes after Save, under them on a narrow card. The daemon tries it on UniFi before storing it: a refusal keeps
+ * the text, in the invalid field, until it changes; UniFi's silence is this press's amber line, and Save tries again. */
 /** The key field's text: as typed, or as the last press sent it while the field still holds it, with the control's landings before
  * that press, so a landing since empties the field. */
 type KeyDraft = { readonly kind: "typed"; readonly text: string } | { readonly kind: "sent"; readonly text: string; readonly landings: number }
 
-function KeyField({ view }: { view: View | undefined }) {
+function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft }) {
   /* Its no answer is the line under the field, with its Retry, while Settings is open; left first, the toast says it. */
   const write = useControlOwningNoAnswer(actions.unifiKey)
   const [draft, setDraft] = useState<KeyDraft>({ kind: "typed", text: "" })
@@ -82,6 +93,12 @@ function KeyField({ view }: { view: View | undefined }) {
   /* The field holds the key its last press sent until it is typed over or a landing empties it: only then are that key's refusal
    * and UniFi's silence over it lines under the field. */
   const holds = draft.kind === "sent" && !landed
+  /* A leave asks first over a key typed and not out; while it is out, or after its no answer, the toast takes it on. */
+  const leaves = text.trim() !== "" && !pending && !(holds && write.phase === "lost")
+  useEffect(() => {
+    onDraft(leaves ? () => setDraft({ kind: "typed", text: "" }) : null)
+    return () => onDraft(null)
+  }, [leaves, onDraft])
   const refused = reason === "keyRefused" && holds
   const silent = reason === "notAnswering" && holds
   const line = refused || silent ? `${KEY_FIELD}-line` : write.phase === "lost" ? `${KEY_FIELD}-no-answer` : undefined
@@ -90,7 +107,7 @@ function KeyField({ view }: { view: View | undefined }) {
    * the view has caught up with it: a toast's Retry may send it after another was typed, or Settings may be left while the view
    * catches up, and then it is the toast's. */
   const now = useRef<KeyDraft | null>(draft)
-  useEffect(() => {
+  useLayoutEffect(() => {
     now.current = draft
     return () => { now.current = null }
   })
@@ -107,7 +124,7 @@ function KeyField({ view }: { view: View | undefined }) {
     setDraft({ kind: "sent", text: sent, landings: write.landings })
     write.press(sent.trim(), {
       what: "API key",
-      shows: (refusal) => KEY_REFUSALS.has(refusal.reason) && now.current?.kind === "sent" && now.current.text === sent,
+      shows: (refusal) => KEY_REFUSALS.has(refusal.reason) && field.current?.isConnected === true && now.current?.kind === "sent" && now.current.text === sent,
     })
   }
   return (
@@ -115,12 +132,19 @@ function KeyField({ view }: { view: View | undefined }) {
       <FieldLabel htmlFor={KEY_FIELD}>API key</FieldLabel>
       <div className={SAVE_ROW}>
         <InputGroup className={cn("min-w-0 max-w-80 flex-1", pending && "text-muted-foreground")}>
-          <InputGroupInput ref={field} id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono text-xs/relaxed max-md:text-base"
+          <InputGroupInput ref={field} id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono"
             placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
-            aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })} />
+            aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })}
+            onKeyDown={(e) => {
+              /* Enter saves while Save would: a key to send, none out, and not the one refused. The keys stay in the field. */
+              if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || pending || refused || text.trim() === "") return
+              e.preventDefault()
+              press()
+            }} />
         </InputGroup>
         {/* Save stands while there is a key to save, as every editor's does while it holds an edit. */}
-        {(pending || text.trim() !== "") && <DraftActions saveRef={save} busy={pending} slow={pending && write.slow} canSave={!refused} control={actions.unifiKey.control} onSave={press} />}
+        {(pending || text.trim() !== "") && <DraftActions label="API key changes" saveRef={save} busy={pending} canSave={!refused} control={actions.unifiKey.control} onSave={press} />}
+        <StillSaving slow={pending && write.slow} className="@max-row/main:basis-full" />
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
@@ -131,11 +155,11 @@ function KeyField({ view }: { view: View | undefined }) {
   )
 }
 
-function UnifiPart({ view }: { view: View | undefined }) {
+function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) {
   return (
     <Card id={UNIFI_PART} className="scroll-mt-4">
-      <CardHeader><UnifiHeading view={view} /></CardHeader>
-      <CardContent><KeyField view={view} /></CardContent>
+      <CardHeader><UnifiHeading state={state} /></CardHeader>
+      <CardContent><KeyField view={state.state === "read" ? state.data : undefined} onDraft={onDraft} /></CardContent>
     </Card>
   )
 }
@@ -167,10 +191,11 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
 }
 
 /** Retention's choices, then Discard while the pick differs, then Save, as every editor orders them: on a row's width on one line,
- * narrower Discard and Save on a line of their own under the choices, so Save never reads as one more choice. */
-const RETENTION_ROW = "flex flex-col items-start gap-2 @row/main:flex-row @row/main:items-center"
+ * narrower Discard and Save on a line of their own under the choices, so Save never reads as one more choice, and 16px under
+ * them, so under a finger their 44px hit areas never meet. */
+const RETENTION_ROW = "flex flex-col items-start gap-4 @row/main:flex-row @row/main:items-center @row/main:gap-2"
 
-/** The card around Retention. */
+/** The card around Retention, its heading and label kept whatever the settings' read shows. */
 function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
   return (
     <Card>
@@ -178,7 +203,7 @@ function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choice
       <CardContent>
         <Field>
           <FieldLabel>Retention</FieldLabel>
-          <div className={RETENTION_ROW}>{choices}<div className={SAVE_ROW}>{children}</div></div>
+          <div className={RETENTION_ROW}>{choices}{children && <div className={SAVE_ROW}>{children}</div>}</div>
           {under}
         </Field>
       </CardContent>
@@ -188,11 +213,18 @@ function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choice
 
 /** Retention's choices over what is stored, which stays a choice whatever is picked. While the pick differs from it, Discard and Save
  * stand: Discard takes the pick back to it, and gives the keys to the choice it took the pick back to. */
-function AnalyticsForm() {
+function AnalyticsForm({ onDraft }: { onDraft: OnDraft }) {
   const form = useForm(SETTINGS)
   const settings = useRead(settingsRead)
   const saved = settings.state === "read" ? settings.data.analyticsRetentionDays : null
   const out = form.phase === "out"
+  /* A leave asks first over a pick not out; while it is out, or after its no answer, the toast takes it on. */
+  const leaves = form.dirty && !out && !noAnswer(form.phase)
+  const { discard } = form
+  useEffect(() => {
+    onDraft(leaves ? discard : null)
+    return () => onDraft(null)
+  })
   const choices = useRef<HTMLDivElement>(null)
   const save = useRef<HTMLButtonElement>(null)
   const pressed = useKeysBack(out, save)
@@ -211,28 +243,41 @@ function AnalyticsForm() {
       choices.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true })
     }
   })
+  const lost = noAnswer(form.phase)
+  const prunes = saved !== null && form.shown.days < saved
   return (
     <AnalyticsCard under={<>
-      {noAnswer(form.phase) && <NoAnswerRetry status={form.failedWith} onRetry={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }} />}
+      {lost && <NoAnswerRetry id={RETENTION_NO_ANSWER} status={form.failedWith} onRetry={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }} />}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
-      {saved !== null && form.shown.days < saved && <p className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
+      {prunes && <p id={RETENTION_PRUNE} role="status" className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
     </>} choices={
       <div ref={choices} className="contents">
         <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
-          word={retentionWord}
+          word={retentionWord} describedBy={[lost && RETENTION_NO_ANSWER, prunes && RETENTION_PRUNE].filter(Boolean).join(" ") || undefined}
           onPick={(v) => form.edit({ days: Number(v) })} />
       </div>
     }>
       {(form.dirty || out) && (
-        <DraftActions saveRef={save} busy={out} slow={form.slow} canSave control={actions.settings.control} onSave={form.press}
-          onDiscard={form.dirty ? () => { refocus.current = true; form.discard() } : undefined} />
+        <>
+          <DraftActions label="Retention changes" saveRef={save} busy={out} canSave control={actions.settings.control} onSave={form.press}
+            onDiscard={form.dirty ? () => { refocus.current = true; form.discard() } : undefined} />
+          <StillSaving slow={out && form.slow} />
+        </>
       )}
     </AnalyticsCard>
   )
 }
 
-/** The form while the settings are on their way: the choices drawn, taking no press. */
-function AnalyticsWaiting() {
+const RETENTION_PRUNE = "retention-prune"
+const RETENTION_NO_ANSWER = "retention-no-answer"
+
+/** Retention as the settings' read has it: while it is on its way, the choices drawn, taking no press; a failed read where they
+ * stand, under the card's heading, whose Retry hands its keys to the pick as the read lands; then the form. */
+function Analytics({ onDraft }: { onDraft: OnDraft }) {
+  const settings = useRead(settingsRead)
+  const recovered = useRecovered(settings.state, () => firstControl(document.querySelector("[data-slot=main] [role=radiogroup][aria-label=Retention]")))
+  if (settings.state === "read") return <AnalyticsForm onDraft={onDraft} />
+  if (settings.state === "failed") return <AnalyticsCard choices={<div className="contents" {...recovered}><ReadFailed place="row" {...settings} /></div>} />
   return <AnalyticsCard choices={<NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
 }
 
@@ -259,6 +304,7 @@ const CHECK_FIELD = "check-for-updates"
  * click; a failed read is the cross in its place. */
 function CheckForUpdatesBox() {
   const settings = useRead(settingsRead)
+  const recovered = useRecovered(settings.state, () => document.getElementById(CHECK_FIELD))
   const write = useControl(actions.checkForUpdates)
   const busy = isPending(write.phase)
   const stored = settings.state === "read" ? settings.data.checkForUpdates : null
@@ -266,28 +312,33 @@ function CheckForUpdatesBox() {
   return (
     <Field orientation="horizontal" className="gap-2">
       {settings.state === "failed"
-        ? <FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" />
+        ? <div className="contents" {...recovered}><FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" /></div>
         : (
           <TickBox id={CHECK_FIELD} ticked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
             onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check for updates" })} />
         )}
-      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>
+      {/* A failed read's cross names it already, and there is no box for the words to tick. */}
+      {settings.state === "failed"
+        ? <span aria-hidden className="text-xs/relaxed leading-snug">Check for updates</span>
+        : <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>}
     </Field>
   )
 }
 
 /** Xray and the version that runs, always plain. An older core is its version, an arrow, and the release's muted, the value known
  * but not in effect, with nothing offered for it. A version not read is the muted dash alone. */
-function XrayFact({ view }: { view: View | undefined }) {
-  if (view === undefined) return <VersionWaiting />
-  const core = coreOf(view.core)
-  if (core.kind === "unknown") return <Quiet aria-label="Version not known">—</Quiet>
-  if (core.kind === "runningUnknown") return <Quiet aria-label="Running version not known">—</Quiet>
+function XrayFact({ state }: { state: Read<View> }) {
+  const recovered = useRecovered(state.state, keyFieldBack)
+  if (state.state === "failed") return <div className="flex min-h-7 items-center" {...recovered}><FailedMark failed={state} what="Xray" /></div>
+  if (state.state === "waiting") return <VersionWaiting />
+  const core = coreOf(state.data.core)
+  if (core.kind === "unknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">Version not known</span></Quiet>
+  if (core.kind === "runningUnknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">Running version not known</span></Quiet>
   if (core.kind === "same") return <span className="tabular-nums">{versionWord(core.version)}</span>
   return <VersionLine running={versionWord(core.running)} next={versionWord(core.version)} heard=", the release ships " />
 }
 
-function About({ view }: { view: View | undefined }) {
+function About({ state }: { state: Read<View> }) {
   const build = useRead(updateRead)
   /* A development build has no releases to check for. */
   const checks = build.state !== "read" || build.data.releases
@@ -296,21 +347,31 @@ function About({ view }: { view: View | undefined }) {
       <CardHeader><CardTitle>About</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex flex-col gap-1"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesBox />}</div>
-        <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact view={view} /></div>
+        <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
       </CardContent>
     </Card>
   )
 }
 
+/** The key's Save and Retention's, which Keep editing falls back to. */
+const SAVES = [actions.unifiKey.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+
+/** Settings' one leave guard, over the key typed and Retention's pick: Discard drops both, Keep editing goes back to the field or
+ * choice last in, or else a Save. */
 export function SettingsPage() {
-  const view = useView()
+  const state = useRead(stateRead)
+  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
+  const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
+  const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    (drafts.current.key !== null || drafts.current.retention !== null) && nextLocation.pathname !== currentLocation.pathname)
+  const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
   return (
     <>
-      <UnifiPart view={view.data} />
-      <Loaded query={settingsRead} skeleton={<AnalyticsWaiting />}>
-        {() => <AnalyticsForm />}
-      </Loaded>
-      <About view={view.data} />
+      <UnifiPart state={state} onDraft={onKey} />
+      <Analytics onDraft={onRetention} />
+      <About state={state} />
+      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={saves} onDiscard={() => { drafts.current.key?.(); drafts.current.retention?.() }} />
     </>
   )
 }

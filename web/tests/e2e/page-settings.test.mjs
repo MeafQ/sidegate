@@ -33,7 +33,7 @@ describe("Settings", () => {
     const { page, close } = await open("settings", { clock: true })
     try {
       const part = page.locator("#unifi")
-      const field = part.getByLabel("API key")
+      const field = part.getByLabel("API key", { exact: true })
       const save = part.getByRole("button", { name: "Save", exact: true })
       let cut = true
       await page.route("**/api/unifi/key", (r) => (cut ? r.abort() : r.continue()))
@@ -65,20 +65,20 @@ describe("Settings", () => {
     const part = () => page.locator("#unifi")
     let cut = true
     await page.route("**/api/unifi/key", (r) => (cut ? r.abort() : r.continue()))
-    await part().getByLabel("API key").fill("k3y-one")
+    await part().getByLabel("API key", { exact: true }).fill("k3y-one")
     await part().getByRole("button", { name: "Save", exact: true }).click()
     await page.clock.fastForward(31_000)
     const said = part().locator(":has(> #unifi-key-no-answer)")
     await said.waitFor()
-    await until(async () => (await part().getByLabel("API key").getAttribute("readonly")) === null, "the field the reader's again")
+    await until(async () => (await part().getByLabel("API key", { exact: true }).getAttribute("readonly")) === null, "the field the reader's again")
     await between()
-    await part().getByLabel("API key").fill("k3y-two")
+    await part().getByLabel("API key", { exact: true }).fill("k3y-two")
     daemon.set({ unifiKeyAnswer: answer })
     cut = false
     await said.getByRole("button", { name: "Retry" }).click()
     await until(() => requests("PUT", "api/unifi/key").some((r) => r.status === 422), "the daemon refuses the first key")
     const refused = page.locator("[data-sonner-toast]").filter({ hasText: /^API key/ }).filter({ hasNotText: "timed out" })
-    return { field: part().getByLabel("API key"), save: part().getByRole("button", { name: "Save", exact: true }), refused, line: part().locator("[data-slot=field-error]") }
+    return { field: part().getByLabel("API key", { exact: true }), save: part().getByRole("button", { name: "Save", exact: true }), refused, line: part().locator("[data-slot=field-error]") }
   }
 
   test("17. an earlier key's refusal after Settings were left and opened again, another key typed, is a toast, and the typed key stays saveable", async () => {
@@ -121,7 +121,7 @@ describe("Settings", () => {
       const { page, close } = await open("settings")
       try {
         const part = page.locator("#unifi")
-        await part.getByLabel("API key").fill("k3y-one")
+        await part.getByLabel("API key", { exact: true }).fill("k3y-one")
         const release = daemon.holdReads("api/state")
         daemon.changeSlot("eu", { name: "EU 2" }, { announce: false })
         await part.getByRole("button", { name: "Save", exact: true }).click()
@@ -135,9 +135,9 @@ describe("Settings", () => {
         assert.ok(!(await said.innerText()).includes("k3y"), "the toast names no key")
         await nav(page).getByRole("link", { name: "Settings" }).click()
         await page.waitForURL(/\/settings$/)
-        await part.getByLabel("API key").waitFor()
+        await part.getByLabel("API key", { exact: true }).waitFor()
         assert.equal(await part.locator("[data-slot=field-error]").count(), 0, "no line under a field that holds no key")
-        assert.equal(await part.getByLabel("API key").inputValue(), "")
+        assert.equal(await part.getByLabel("API key", { exact: true }).inputValue(), "")
       } finally {
         await close()
       }
@@ -197,6 +197,7 @@ describe("Settings", () => {
       await settingsSave(page).click()
       await toast(page, "HTTP 429").waitFor()
       await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.getByRole("alertdialog", { name: "Discard changes?" }).getByRole("button", { name: "Discard", exact: true }).click()
       await page.waitForURL(/\/events$/)
       await page.clock.fastForward(1_000)
       await nav(page).getByRole("link", { name: "Settings" }).click()
@@ -516,6 +517,234 @@ describe("Settings", () => {
       }
     }
   })
+
+  const leaveAsk = (page) => page.getByRole("alertdialog", { name: "Discard changes?" })
+  const focusOffBody = (page) => page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.activeElement.isConnected)
+  const isFocused = (locator) => locator.evaluate((el) => el === document.activeElement)
+
+  test("17. a key typed asks before Settings are left: Keep editing keeps it with the keys in its field, Discard leaves and drops it", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await settingsRead(page)
+      const field = page.locator("#unifi-key")
+      await field.fill("k3y-typed")
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await leaveAsk(page).getByRole("button", { name: "Keep editing" }).click()
+      await leaveAsk(page).waitFor({ state: "detached" })
+      assert.match(page.url(), /\/settings$/)
+      assert.equal(await field.inputValue(), "k3y-typed")
+      await until(() => isFocused(field), "the keys back in the API key field")
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await leaveAsk(page).getByRole("button", { name: "Discard", exact: true }).click()
+      await page.waitForURL(/\/events$/)
+      await nav(page).getByRole("link", { name: "Settings" }).click()
+      await page.waitForURL(/\/settings$/)
+      assert.equal(await page.locator("#unifi-key").inputValue(), "", "the draft dropped")
+      assert.equal(requests("PUT", "api/unifi/key").length, 0, "nothing sent")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Retention pick not saved asks before Settings are left: Keep editing keeps it with the keys on it, Discard leaves and drops it", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await settingsRead(page)
+      await retention(page, "90d").click()
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await leaveAsk(page).getByRole("button", { name: "Keep editing" }).click()
+      await leaveAsk(page).waitFor({ state: "detached" })
+      assert.match(page.url(), /\/settings$/)
+      assert.equal(await picked(page), "90d")
+      await until(() => isFocused(retention(page, "90d")), "the keys back on the checked choice")
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await leaveAsk(page).getByRole("button", { name: "Discard", exact: true }).click()
+      await page.waitForURL(/\/events$/)
+      await nav(page).getByRole("link", { name: "Settings" }).click()
+      await until(async () => (await picked(page).catch(() => null)) === "30d", "the pick dropped")
+      assert.equal(requests("PUT", "api/settings").length, 0, "nothing sent")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Settings are left without asking while a key or a Retention pick is out, and after a key's save got no answer", async () => {
+    const { page, close } = await open("settings", { clock: true })
+    try {
+      await settingsRead(page)
+      let release
+      const held = new Promise((done) => { release = done })
+      let key = "hold"
+      await page.route("**/api/unifi/key", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        if (key === "drop") return r.abort()
+        await held
+        return r.continue()
+      })
+      await page.route("**/api/settings", async (r) => {
+        if (r.request().method() === "PUT") await held
+        return r.continue()
+      })
+      const goAndBack = async (what) => {
+        await nav(page).getByRole("link", { name: "Events" }).click()
+        await page.waitForURL(/\/events$/)
+        assert.equal(await leaveAsk(page).count(), 0, what)
+        await nav(page).getByRole("link", { name: "Settings" }).click()
+        await page.waitForURL(/\/settings$/)
+        await page.locator("#unifi-key").waitFor()
+      }
+
+      await page.locator("#unifi-key").fill("k3y-out")
+      await page.locator("#unifi").getByRole("button", { name: "Save", exact: true }).click()
+      await until(async () => (await page.locator("#unifi").getByRole("button", { name: "Save", exact: true }).getAttribute("aria-busy")) === "true", "the key out")
+      await retention(page, "90d").click()
+      await settingsSave(page).click()
+      await until(async () => (await settingsSave(page).getAttribute("aria-busy")) === "true", "the pick out")
+      await goAndBack("a key and a pick out leave without asking")
+      release()
+      await until(async () => (await picked(page)) === "90d", "the pick landed")
+
+      key = "drop"
+      await page.locator("#unifi-key").fill("k3y-lost")
+      await page.locator("#unifi").getByRole("button", { name: "Save", exact: true }).click()
+      await page.clock.fastForward(31_000)
+      await page.locator("#unifi").getByText("Request timed out", { exact: true }).waitFor()
+      await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.waitForURL(/\/events$/)
+      assert.equal(await leaveAsk(page).count(), 0, "a key with no answer leaves without asking, its toast taking it on")
+      await toast(page, "timed out").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Enter in the API key field saves it once while Save would, and nothing while it is empty, out or refused, the keys staying in the field", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await settingsRead(page)
+      const field = page.locator("#unifi-key")
+      let sent = 0
+      let release
+      let held = new Promise((done) => { release = done })
+      let answer = "pass"
+      await page.route("**/api/unifi/key", async (r) => {
+        if (r.request().method() !== "PUT") return r.continue()
+        sent++
+        await held
+        if (answer === "refuse") {
+          const { revision } = await (await fetch(daemon.url + "api/state")).json()
+          return r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": String(revision) }, body: JSON.stringify({ kind: "validation", reason: "keyRefused", message: "Key refused." }) })
+        }
+        return r.continue()
+      })
+      await field.focus()
+      await page.keyboard.press("Enter")
+      await field.fill("   ")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.equal(sent, 0, "an empty or blank field sends nothing")
+
+      await field.fill("k3y-good")
+      await page.keyboard.press("Enter")
+      await until(() => sent === 1, "Enter saves")
+      await until(async () => (await field.getAttribute("readonly")) !== null, "the key out")
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.equal(sent, 1, "Enter while the key is out sends nothing more")
+      assert.equal(await isFocused(field), true, "the keys stay in the field while the key is out")
+      release()
+      await until(async () => (await field.inputValue()) === "", "the key landed")
+      assert.equal(await isFocused(field), true, "the keys stay in the field as the key lands")
+
+      answer = "refuse"
+      held = new Promise((done) => { release = done })
+      await field.fill("bad-key")
+      await page.keyboard.press("Enter")
+      await until(() => sent === 2, "Enter saves the next key")
+      release()
+      await page.locator("#unifi").getByText("Key refused", { exact: true }).waitFor()
+      await page.keyboard.press("Enter")
+      await page.waitForTimeout(300)
+      assert.equal(sent, 2, "Enter over the key refused sends nothing")
+      assert.equal(await isFocused(field), true, "the keys stay in the field after the refusal")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a failed state read is UniFi's and Xray's cross, and its Retry pressed from the keys hands them on, never to the body", async () => {
+    let failing = true
+    const { page, close } = await open("settings")
+    try {
+      await page.route("**/api/state", (r) => (failing && r.request().method() === "GET" ? r.fulfill({ status: 500, contentType: "text/html", body: "<h1>500</h1>" }) : r.continue()))
+      await page.reload()
+      const unifi = page.getByRole("button", { name: "UniFi: HTTP 500" })
+      await unifi.waitFor()
+      await page.getByRole("button", { name: "Xray: HTTP 500" }).waitFor()
+      failing = false
+      await unifi.focus()
+      await page.keyboard.press("Enter")
+      const retry = page.locator("[data-radix-popper-content-wrapper]").getByRole("button", { name: "Retry" })
+      await retry.focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await unifi.count()) === 0, "the state read")
+      await until(() => focusOffBody(page), "the keys handed on, not dropped to the body")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a failed settings read keeps Analytics' heading around its Retry, and Retry from the keys, on it or the update read's, hands them on", async () => {
+    daemon.set({ readFails: { "api/settings": 1 } })
+    const { page, close } = await open("settings", { noCheck: true })
+    try {
+      const analytics = page.locator("main [data-slot=card]").filter({ has: page.getByText("Analytics", { exact: true }) })
+      const retry = analytics.getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      assert.equal(await analytics.getByText("Retention", { exact: true }).count(), 1, "its label kept too")
+      await retry.focus()
+      await page.keyboard.press("Enter")
+      await settingsRead(page)
+      await until(() => focusOffBody(page), "the keys handed on as the settings land")
+      assert.equal(await isFocused(retention(page, "30d")), true, "to the stored choice")
+
+      daemon.set({ readFails: { "api/update": 1 } })
+      await page.reload()
+      const version = page.getByRole("button", { name: "Version: HTTP 502" })
+      await version.focus()
+      await page.keyboard.press("Enter")
+      const again = page.locator("[data-radix-popper-content-wrapper]").getByRole("button", { name: "Retry" })
+      await again.focus()
+      await page.keyboard.press("Enter")
+      await page.locator("[data-slot=update-line]").waitFor()
+      await until(() => focusOffBody(page), "the keys handed on as the update read lands")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a Retry left for the page's background while its read is out takes no keys back as the read lands", async () => {
+    daemon.set({ readFails: { "api/settings": 1 } })
+    const { page, close } = await open("settings", { noCheck: true })
+    try {
+      const analytics = page.locator("main [data-slot=card]").filter({ has: page.getByText("Analytics", { exact: true }) })
+      const retry = analytics.getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      let release
+      const out = new Promise((r) => { release = r })
+      await page.route("**/api/settings", async (r) => { if (r.request().method() === "GET") await out; await r.continue() })
+      await retry.focus()
+      await page.keyboard.press("Enter")
+      await until(async () => (await retry.getAttribute("aria-disabled")) === "true", "the Retry out")
+      await page.locator("[data-slot=main] h1").click()
+      assert.equal(await page.evaluate(() => document.activeElement?.tagName), "BODY", "the keys left for the background")
+      release()
+      await settingsRead(page)
+      assert.equal(await page.evaluate(() => document.activeElement?.tagName), "BODY", "the landing takes no keys back")
+    } finally {
+      await close()
+    }
+  })
 })
 
 describe("Updates", () => {
@@ -734,7 +963,7 @@ describe("Updates", () => {
 
   for (const [what, path, edit, kept] of [
     ["a pick not saved", "settings", (page) => retention(page, "90d").click(), async (page) => assert.equal(await picked(page), "90d")],
-    ["a key typed", "settings", (page) => page.getByLabel("API key").fill("k3y"), async (page) => assert.equal(await page.getByLabel("API key").inputValue(), "k3y")],
+    ["a key typed", "settings", (page) => page.getByLabel("API key", { exact: true }).fill("k3y"), async (page) => assert.equal(await page.getByLabel("API key", { exact: true }).inputValue(), "k3y")],
     ["a name typed", "sources/aurora", async (page) => {
       await page.getByRole("button", { name: /^Rename / }).click()
       await page.getByLabel(/^Name of /).fill("Boreal")
@@ -777,8 +1006,8 @@ describe("Updates", () => {
     try {
       await retention(page, "90d").click()
       await retention(page, "30d").click()
-      await page.getByLabel("API key").fill("k3y")
-      await page.getByLabel("API key").fill("")
+      await page.getByLabel("API key", { exact: true }).fill("k3y")
+      await page.getByLabel("API key", { exact: true }).fill("")
       await restart(page, NEW)
       await until(async () => (await loads(page).catch(() => null)) === "reload", "reloaded", 20_000)
     } finally {
@@ -832,13 +1061,16 @@ describe("Updates", () => {
       const cut = button(page, "Update: Interrupted")
       await cut.waitFor()
       assert.equal(await updateButton(page).isEnabled(), true)
-      assert.equal(await cut.evaluate((b) => getComputedStyle(b).color), await page.evaluate(() => { const x = document.body.appendChild(Object.assign(document.createElement("i"), { className: "text-warning" })); const c = getComputedStyle(x).color; x.remove(); return c }))
+      const ink = (token) => page.evaluate((className) => { const x = document.body.appendChild(Object.assign(document.createElement("i"), { className })); const c = getComputedStyle(x).color; x.remove(); return c }, token)
+      assert.equal(await cut.evaluate((b) => getComputedStyle(b).color), await ink("text-warning"))
       updater({ found: FOUND, last: last("putBackFailed") })
       const needed = button(page, "Update: Recovery needed")
       await needed.waitFor()
-      assert.equal(await updateButton(page).isEnabled(), true)
+      assert.equal(await updateButton(page).isEnabled(), false, "no other try while recovery over SSH is needed")
+      assert.equal(await shownWords(line(page)), "v0.1.0 v0.2.0 Update", "Update stays with the offer, disabled")
+      assert.equal(await needed.evaluate((b) => getComputedStyle(b).color), await ink("text-destructive"))
       await needed.click()
-      assert.equal(await shownWords(card(page)), "Recovery needed")
+      assert.equal(await shownWords(card(page)), "Recovery needed Recovery guide", "the guide's link says what it opens")
       assert.equal(await card(page).getByRole("link", { name: "Open recovery guide" }).getAttribute("href"), "https://example.test/OWNER/sidegate/blob/v0.1.0/docs/operate.md")
       await page.keyboard.press("Escape")
       daemon.set(NEW)
@@ -985,6 +1217,8 @@ describe("Updates", () => {
     const { page, close } = await open("settings")
     try {
       await checkButton(page).waitFor()
+      await until(() => checks().length === 1, "the load's automatic check")
+      assert.equal(await shownWords(line(page)), "v0.1.0", "the load's check says nothing")
       let answer
       const held = new Promise((done) => { answer = done })
       await page.route("**/api/update/check", async (r) => { await held; await r.continue() })
@@ -994,7 +1228,8 @@ describe("Updates", () => {
       answer()
       await until(() => checkButton(page).isEnabled(), "answered")
       await page.unroute("**/api/update/check")
-      assert.equal(await shownWords(line(page)), "v0.1.0")
+      await until(async () => (await shownWords(line(page))) === "v0.1.0 Up to date", "a press that found nothing newer says so")
+      assert.equal(await line(page).getByRole("status").innerText(), "Up to date")
       assert.deepEqual(checks().map((r) => r.body), ['{"auto":true}', '{"auto":false}'])
 
       for (const [failure, words] of [["unreachable", "Could not reach GitHub"], ["clockWrong", "Clock is wrong"], ["filesUnavailable", "Release files unavailable"], ["malformed", "Unknown format"]]) {
@@ -1007,7 +1242,12 @@ describe("Updates", () => {
       }
       await line(page).getByRole("button", { name: /^Check for updates: / }).click()
       assert.match(await shownWords(card(page)), /^Unknown format (now|\d+\w+ ago|just now)/)
-      daemon.set({ checkFails: null, latest: "v0.2.0" })
+      await page.keyboard.press("Escape")
+      daemon.set({ checkFails: null })
+      await checkButton(page).click()
+      await until(async () => (await shownWords(line(page))) === "v0.1.0 Up to date", "the next press that found nothing newer")
+      await until(async () => (await shownWords(line(page))) === "v0.1.0", "Up to date goes after a moment")
+      daemon.set({ latest: "v0.2.0" })
       await checkButton(page).click()
       await updateButton(page).waitFor()
       assert.equal(await shownWords(line(page)), "v0.1.0 v0.2.0 Update")
@@ -1021,6 +1261,40 @@ describe("Updates", () => {
       await toast(page, "timed out").waitFor()
       assert.equal((await toast(page, "timed out").innerText()).replace(/\s+/g, " ").trim(), "Update check timed out")
       assert.equal(await checkButton(page).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Check now pressed from the keys that finds a release hands them to Update", async () => {
+    daemon.set({ latest: "v0.1.0" })
+    const { page, close } = await open("settings")
+    try {
+      await checkButton(page).waitFor()
+      await until(() => checks().length === 1, "the load's automatic check")
+      daemon.set({ latest: "v0.2.0" })
+      await checkButton(page).focus()
+      await page.keyboard.press("Enter")
+      await updateButton(page).waitFor()
+      await until(() => updateButton(page).evaluate((el) => el === document.activeElement), "the keys on Update, never the body")
+      assert.equal(await line(page).getByText("Up to date").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a release the load's own check finds takes no keys onto Update", async () => {
+    daemon.set({ latest: "v0.2.0" })
+    const { page, close } = await open("settings")
+    try {
+      let release
+      const out = new Promise((r) => { release = r })
+      await page.route("**/api/update/check", async (r) => { await out; await r.continue() })
+      await page.reload()
+      await checkButton(page).waitFor()
+      release()
+      await updateButton(page).waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement?.tagName), "BODY", "the keys stay where they were")
     } finally {
       await close()
     }
@@ -1061,6 +1335,39 @@ describe("Updates", () => {
         return { owns, checkOk: Boolean(checkHit && check.contains(checkHit)) }
       })
       assert.deepEqual(res, { owns: true, checkOk: true })
+    } finally {
+      await close()
+    }
+  })
+
+  /** Whether each of `a` and `b` owns the 44px-tall band its hit area is, centred on it, at its centre and 20px over and under it,
+   * and the two bands don't meet. */
+  const ownBands = (first, second) => first.evaluate((a, b) => {
+    const band = (el) => { const r = el.getBoundingClientRect(); const y = r.top + r.height / 2; const h = Math.max(r.height, 44) / 2; return { x: r.left + r.width / 2, y, top: y - h, bottom: y + h } }
+    const owns = (el) => { const { x, y } = band(el); return [y, y - 20, y + 20].every((at) => { const hit = document.elementFromPoint(x, at); return Boolean(hit && el.contains(hit)) }) }
+    const [x, y] = [band(a), band(b)]
+    return { owns: [owns(a), owns(b)], apart: x.bottom <= y.top || y.bottom <= x.top }
+  }, second)
+
+  test("on a coarse pointer, Retention's choices and the Discard and Save under them, and the notes link and Update, own 44px hit areas that never meet", async () => {
+    updater({ found: FOUND })
+    const { page, close } = await open("settings", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await until(async () => (await picked(page).catch(() => null)) === "30d", "the settings form")
+      await retention(page, "7d").click()
+      const discard = page.getByRole("button", { name: "Discard", exact: true })
+      const save = page.locator("button[data-control=settings]")
+      await discard.waitFor()
+      for (const word of ["7d", "30d", "90d", "1y"]) {
+        for (const [name, under] of [["Discard", discard], ["Save", save]]) {
+          assert.deepEqual(await ownBands(retention(page, word), await under.elementHandle()), { owns: [true, true], apart: true }, `${word} and ${name}`)
+        }
+      }
+      const notes = line(page).getByRole("link", { name: /^Notes for v0\.2\.0/ })
+      await updateButton(page).waitFor()
+      assert.deepEqual(await ownBands(notes, await updateButton(page).elementHandle()), { owns: [true, true], apart: true }, "notes and Update")
     } finally {
       await close()
     }

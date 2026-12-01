@@ -77,9 +77,9 @@ function standing(view: UpdateView): Ended | null {
 }
 
 /** About's line. `to` is the release the arrow names, with its notes' page while it is the one offered. `press` is what can be
- * pressed: `update` the offer's Update, disabled and Pending while one runs; `retry` the same from the end's own card; `check` a
- * check, where nothing is offered; null on a development build. `unchecked` is why the last check learned nothing, said beside
- * Check alone. */
+ * pressed: `update` the offer's Update, disabled and Pending while one runs, and disabled while recovery is needed; `retry` the
+ * same from the end's own card; `check` a check, where nothing is offered; null on a development build. `unchecked` is why the last
+ * check learned nothing, said beside Check alone. */
 export type Standing = {
   readonly version: string
   readonly to: { readonly version: string; readonly notes: string | null } | null
@@ -92,6 +92,13 @@ export type Standing = {
   readonly guide: string | null
 }
 
+/** What the offer's line can press after the last update's end: Retry where another try is all there is to do; Update, disabled
+ * while recovery over SSH is needed, since another try over a release that is neither for sure is no fix; else Update. */
+function offeredPress(ended: Ended | null, offer: Offer): NonNullable<Standing["press"]> {
+  if (ended?.kind === "failed") return { kind: "retry", offer }
+  return { kind: "update", offer: ended?.kind === "recovery" ? null : offer, running: false }
+}
+
 export function standingOf(view: UpdateView): Standing {
   const { version, releases, guide, check, offered, running } = view
   const target = running?.version ?? offered?.version ?? version
@@ -99,7 +106,7 @@ export function standingOf(view: UpdateView): Standing {
   if (!releases) return { version, to: null, ended: null, press: null, guide: null }
   if (running) return { version, to, ended: null, press: { kind: "update", offer: offered, running: true }, guide }
   const ended = standing(view)
-  if (offered) return { version, to, ended, press: ended?.kind === "failed" ? { kind: "retry", offer: offered } : { kind: "update", offer: offered, running: false }, guide }
+  if (offered) return { version, to, ended, press: offeredPress(ended, offered), guide }
   return { version, to, ended, press: { kind: "check", unchecked: check.failure && { words: CHECK_WORDS[check.failure], at: check.at } }, guide }
 }
 

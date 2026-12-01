@@ -1432,7 +1432,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       assert.equal(await skip.evaluate((el) => getComputedStyle(el).position), "fixed", "focused skip link stays fixed on coarse pointer")
       assert.equal(await mainX(), 0, "focused skip link does not push main sideways")
       await page.goto(daemon.url + "settings")
-      const apiKey = page.getByLabel("API key")
+      const apiKey = page.getByLabel("API key", { exact: true })
       await apiKey.waitFor()
       assert.ok(parseFloat(await apiKey.evaluate((el) => getComputedStyle(el).fontSize)) >= 16, "phone input font size stays >= 16px")
 
