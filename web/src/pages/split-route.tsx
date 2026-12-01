@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { Link, useBlocker, useLocation, useNavigate, useParams, useSearchParams, type Location } from "react-router"
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { SplitIcon, Undo2Icon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -7,7 +7,7 @@ import { useAddRuleList } from "@/components/add-rule-list-dialog"
 import { LinkWords, TextLink } from "@/components/card"
 import { DraftActions } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
-import { LeaveDialog } from "@/components/discard-dialog"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
 import { clientsOn, InspectorLayout, ListInspector, routeDefault, stands, type RouteContext } from "@/components/inspector"
 import { NameEdit } from "@/components/name-edit"
@@ -68,16 +68,6 @@ const BAR_TROUBLE = "basis-full"
 const ADDED = "split-route:added" as ControlKey
 const sayKept = (names: readonly string[]) => {
   if (names.length > 0) say({ id: ADDED, mark: "ok", what: "Added to Rule lists", why: `${listed([...names])} ${names.length === 1 ? "stays" : "stay"} in Rule lists`, muted: null, button: null, stays: false }, () => {})
-}
-
-/** The page's one blocker, as a router takes one: a leave of what the page edits, or of what a dialog over it holds, which its Leave
- * dialog asks about. `leaves` says whether a navigation leaves the page's draft; a move of `?inspect=` alone never does. `exempt` is
- * a navigation nothing blocks, as a create's move to what it made. Its `drafts` hears a dialog's draft. */
-function useLeaveBlocker({ leaves, exempt = () => false }: { leaves: (current: Location, next: Location) => boolean; exempt?: (next: Location) => boolean }) {
-  const [held, setHeld] = useState(false)
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    !exempt(nextLocation) && (leaves(currentLocation, nextLocation) || (held && currentLocation.pathname !== nextLocation.pathname)))
-  return { blocker, asks: blocker.state === "blocked", drafts: setHeld }
 }
 
 /** What a profile's import inserted into the draft, with Undo, which takes its rules back out of the draft alone, the lists staying in

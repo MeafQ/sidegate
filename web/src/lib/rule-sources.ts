@@ -154,12 +154,6 @@ export function ruleTrouble(list: RuleListView, source: RuleSourceView | null): 
   return list.domainCount + list.ipCount === 0 ? { kind: "unavailable", tone: "bad", words: "List unavailable" } : null
 }
 
-/** The trouble a source's header rolls up of its lists: the worst of their own, or null. */
-export function rolledUp(lists: readonly RuleListView[], source: RuleSourceView): ListTrouble | null {
-  const troubles = lists.flatMap((l) => listTrouble(l, source, true) ?? [])
-  return troubles.find((t) => t.tone === "bad") ?? troubles[0] ?? null
-}
-
 /** A source's address, drawn in two spans so a narrow row cuts its middle: the host and folders, and the file with what is hidden after
  * it, `?•••` past a path or `/•••` past a host alone. */
 export function addressParts({ address, hasHidden }: Pick<RuleSourceView, "address" | "hasHidden">): { dir: string; file: string } {

@@ -1,13 +1,15 @@
 /* The inspector's panes: a rule list's and a bundle's or profile's. A pane reads and acts: its name renames in place at once, its
  * Refresh and Retry now run at once, and what it edits opens in a dialog, so a pane holds no draft of its own.
  *
- * Slots: the heading row [name ✎] [Delete], what it is under it; its troubles, each with its fix; what it holds; its source, how
- * fresh it is, Refresh and Settings; a profile's routing order; a source's lists beside a split route; what it matches; what uses it.
- * Variant predicate: a pasted list holds its entries, a bundle list its tags; a list of a bundle or profile links to it; a profile's
- * list has no Delete, since it goes only as its bucket does; a source's lists show only beside a split route, where Rule lists isn't.
+ * Slots: a bundle's or profile's list's way up to it [source / list]; the heading row [name ✎] [Delete], what it is under it; its
+ * troubles, each with its fix; what it holds; its source, how fresh it is, Refresh and Settings; a profile's routing order; a
+ * source's lists, with Add list or Create split route; what it matches; what uses it.
+ * Variant predicate: a pasted list holds its entries, a bundle list its tags; a list of a bundle or profile links to it, above its
+ * name and in its source's block; a profile's list has no Delete, since it goes only as its bucket does; Create split route waits,
+ * saying why under it, while no list of its profile has entries.
  * Worst-case fit: 22rem wide; a long name wraps to two lines with its pencil after it, Delete staying at the row's end; a trouble's
  * buttons wrap under its words. */
-import { useState, type ReactNode } from "react"
+import { useId, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { AlertTriangleIcon, ChevronRightIcon, ListPlusIcon, PencilIcon, RefreshCwIcon, RotateCcwIcon, Settings2Icon, SplitIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -93,12 +95,14 @@ function KindWords({ source, list }: { source: RuleSourceView | null; list: Rule
   return [`${source.holds.kind === "bundle" ? "Bundle" : "Profile"} list · ${source.name}`, bucket && !said && bucketLabel(bucket)].filter(Boolean).join(" · ")
 }
 
-/** A pane's heading: its name, renamed in place at once, Delete at the row's end, and what it is under them. */
-function Heading({ rename, refuse, subtitle, badge, onDelete, deleteName }: {
-  rename: Rename; refuse: (text: string) => string | null; subtitle: ReactNode; badge?: ReactNode; onDelete: (() => void) | null; deleteName: string
+/** A pane's heading: the way up to what holds it (`crumb`), its name, renamed in place at once, Delete at the row's end, and what it
+ * is under them. */
+function Heading({ rename, refuse, subtitle, badge, crumb, onDelete, deleteName }: {
+  rename: Rename; refuse: (text: string) => string | null; subtitle: ReactNode; badge?: ReactNode; crumb?: ReactNode; onDelete: (() => void) | null; deleteName: string
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-3 pt-3 pb-1">
+      {crumb}
       <div data-slot="inspector-heading" className="group/heading flex min-h-7 min-w-0 items-start justify-between gap-2">
         <span className="flex min-w-0 flex-1 items-start gap-1.5">
           <NameEdit lines={2} shown={rename.shown} pending={rename.pending} waits={rename.waits} refusal={rename.refusal} refuse={refuse}
@@ -266,14 +270,22 @@ function ListBody({ list, view, route, servers, onSelect, rename }: ListProps & 
   }
   const drawn = opening !== null && (opening.kind === "delete" || savedOf(opening.kind) === opening.saved) ? opening : null
   const openSettings = () => open("settings")
+  const toSource = source !== null && !single ? () => onSelect({ kind: "source", id: source.id }) : null
+  const crumb = toSource && source && (
+    <nav aria-label="Breadcrumb" data-slot="breadcrumb" className="text-muted-foreground flex min-w-0 items-center gap-1 text-[11px] leading-tight">
+      <TextLink className="min-h-5 shrink-0 text-[11px]" onClick={toSource}><LinkWords className="max-w-40 truncate">{source.name}</LinkWords></TextLink>
+      <span aria-hidden>/</span>
+      <span aria-current="page" className="min-w-0 truncate">{shortName(list, source)}</span>
+    </nav>
+  )
   const parent = source === null ? null : single ? <span className="text-xs"><Address source={source} /></span> : (
-    <TextLink className="gap-0.5 text-xs" onClick={() => onSelect({ kind: "source", id: source.id })}>
+    <TextLink className="gap-0.5 text-xs" onClick={toSource ?? undefined}>
       <LinkWords className="truncate">{source.name}</LinkWords><ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
     </TextLink>
   )
   return (
     <div className="flex min-w-0 flex-col" data-control={single && source ? `${actions.ruleSource(source.id).control} ${listAction.control}` : listAction.control}>
-      <Heading rename={rename} deleteName={list.name} subtitle={<KindWords source={source} list={list} />} badge={isNew(list, now) ? <RowBadge kind="new">New</RowBadge> : undefined}
+      <Heading rename={rename} deleteName={list.name} crumb={crumb} subtitle={<KindWords source={source} list={list} />} badge={isNew(list, now) ? <RowBadge kind="new">New</RowBadge> : undefined}
         refuse={(t) => (nameInUse(view.ruleLists, t, list.id) ? NAME_IN_USE : null)} onDelete={profiled ? null : () => setOpening({ kind: "delete" })} />
       {trouble?.kind === "removed" && (
         <Trouble tone="bad" words="Removed upstream" actions={inRoute && route ? <>
@@ -322,10 +334,10 @@ function ListBody({ list, view, route, servers, onSelect, rename }: ListProps & 
 
 /* ───── a bundle or a profile ───── */
 
-/** A bundle or a profile: its name, its trouble, where it is read from and how fresh, a profile's routing order, its lists beside a
- * split route, and the routes that use them. */
-export function SourcePane({ source, view, route, servers, onSelect, onAdd }: {
-  source: RuleSourceView; view: View; route: RouteContext | null; servers: Servers; onSelect: (next: Inspect) => void; onAdd: (into: RuleSourceId) => void
+/** A bundle or a profile: its name, its trouble, where it is read from and how fresh, a profile's routing order, its lists with Add
+ * list or Create split route, and the routes that use them. */
+export function SourcePane({ source, view, servers, onSelect, onAdd }: {
+  source: RuleSourceView; view: View; servers: Servers; onSelect: (next: Inspect) => void; onAdd: (into: RuleSourceId) => void
 }) {
   const navigate = useNavigate()
   const now = useNow()
@@ -339,6 +351,7 @@ export function SourcePane({ source, view, route, servers, onSelect, onAdd }: {
   const profile = source.holds.kind === "profile" ? source.holds : null
   const canSplit = profile !== null && profileLists(source, lists).length > 0
   const openSettings = () => setOpening({ kind: "settings", saved: controls.shown(action).saved })
+  const why = useId()
   return (
     <div className="flex min-w-0 flex-col" data-control={`${action.control} ${actions.refreshRuleSource(source.id).control}`}>
       <Heading rename={rename} deleteName={source.name} subtitle={`${profile ? "Profile" : "Bundle"} · ${counted(lists.length, "list")}`}
@@ -354,34 +367,36 @@ export function SourcePane({ source, view, route, servers, onSelect, onAdd }: {
           </dl>
         </Section>
       )}
-      {route !== null && (
-        <Section title="Lists" aside={profile === null
-          ? <Button size="sm" variant="outline" onClick={() => onAdd(source.id)}><ListPlusIcon />Add list</Button>
-          : <Button size="sm" variant="outline" disabled={!canSplit} title={canSplit ? undefined : "No lists in this profile have entries yet"} onClick={() => void navigate(fromProfileRoute(source.id), { state: { inApp: true } })}><SplitIcon />Create split route</Button>}>
-          {lists.length === 0 ? <Quiet className="text-xs">No lists yet</Quiet> : (
-            <ul className="flex flex-col">
-              {lists.map((l) => {
-                const t = listTrouble(l, source, true)
-                return (
-                  <li key={l.id}>
-                    <Item asChild size="xs" className="px-1.5 py-1">
-                      <button type="button" onClick={() => onSelect({ kind: "list", id: l.id })}>
-                        <ItemContent>
-                          <ItemTitle className="font-normal"><span className="truncate">{shortName(l, source)}</span>{isNew(l, now) && <RowBadge kind="new">New</RowBadge>}</ItemTitle>
-                        </ItemContent>
-                        <ItemContent className="flex-row items-center gap-2">
-                          {t ? <Toned tone={t.tone}>{t.words}</Toned> : <Quiet>{compact(l.domainCount + l.ipCount)}</Quiet>}
-                          <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-                        </ItemContent>
-                      </button>
-                    </Item>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </Section>
-      )}
+      <Section title="Lists" aside={profile === null
+        ? <Button size="sm" variant="outline" onClick={() => onAdd(source.id)}><ListPlusIcon />Add list</Button>
+        /* Waiting, it keeps the keys, so what it waits for is read out as it is reached, and said under it. */
+        : <Button size="sm" variant="outline" aria-disabled={!canSplit || undefined} aria-describedby={canSplit ? undefined : why}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            onClick={() => { if (canSplit) void navigate(fromProfileRoute(source.id), { state: { inApp: true } }) }}><SplitIcon />Create split route</Button>}>
+        {profile !== null && !canSplit && <Quiet className="text-[11px] leading-snug"><span id={why}>No lists in this profile have entries yet</span></Quiet>}
+        {lists.length === 0 ? <Quiet className="text-xs">No lists yet</Quiet> : (
+          <ul className="flex flex-col">
+            {lists.map((l) => {
+              const t = listTrouble(l, source, true)
+              return (
+                <li key={l.id}>
+                  <Item asChild size="xs" className="px-1.5 py-1">
+                    <button type="button" onClick={() => onSelect({ kind: "list", id: l.id })}>
+                      <ItemContent>
+                        <ItemTitle className="font-normal"><span className="truncate">{shortName(l, source)}</span>{isNew(l, now) && <RowBadge kind="new">New</RowBadge>}</ItemTitle>
+                      </ItemContent>
+                      <ItemContent className="flex-row items-center gap-2">
+                        {t ? <Toned tone={t.tone}>{t.words}</Toned> : <Quiet>{compact(l.domainCount + l.ipCount)}</Quiet>}
+                        <ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+                      </ItemContent>
+                    </button>
+                  </Item>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Section>
       <Section title="Used by"><UsedBy lists={lists} view={view} servers={servers} focus={null} /></Section>
       {opening?.kind === "settings" && controls.shown(action).saved === opening.saved && <RuleSourceSettingsDialog source={source} clients={clients} saveLabel="Save" onClose={() => setOpening(null)} />}
       {opening?.kind === "delete" && <DeleteDialog doomed={{ kind: "ruleSource", ruleSource: source }} view={view} servers={servers} list={serverList} onClose={() => setOpening(null)} />}

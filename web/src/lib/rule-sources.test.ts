@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { addressParts, bucketOrder, deleteTakes, entriesOf, firstReadRuns, freshness, isNew, libraryOrder, listTrouble, listsOf, maskedUrl, qualifiedName, rolledUp, ruleTrouble, shortName, sourceTrouble, subscriptionHosts, urlName } from "./rule-sources.ts"
+import { addressParts, bucketOrder, deleteTakes, entriesOf, firstReadRuns, freshness, isNew, libraryOrder, listTrouble, listsOf, maskedUrl, qualifiedName, ruleTrouble, shortName, sourceTrouble, subscriptionHosts, urlName } from "./rule-sources.ts"
 import { listsTrouble } from "./troubles.ts"
 import { RuleListView, RuleSourceView, type ProfileBucket } from "./schema.ts"
 
@@ -54,11 +54,6 @@ describe("a list's trouble", () => {
     assert.equal(listTrouble({ ...WHOLE, domainCount: 0, ipCount: 0 }, SINGLE)?.kind, "empty")
     assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), PROFILE)?.kind, "failing", "the profile's last read failed")
     assert.equal(listTrouble(WHOLE, SINGLE), null)
-  })
-  test("rolls up to its header, an empty list's too", () => {
-    assert.equal(rolledUp([WHOLE, BUCKET], PROFILE)?.words, "Removed upstream")
-    assert.equal(rolledUp([WHOLE], PROFILE), null)
-    assert.equal(rolledUp([ofProfile("a", "R · P", "ProxySites", { domainCount: 0, ipCount: 0 })], PROFILE)?.kind, "empty")
   })
   test("under its source's header is its own alone: never the source's failing reads, and never empty before the source is read", () => {
     assert.equal(listTrouble(ofProfile("a", "R · P", "ProxySites"), PROFILE, true), null, "the header says the failing refresh")

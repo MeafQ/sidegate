@@ -1,12 +1,12 @@
 /* The asks before an edit is lost: `DiscardDialog`, the one ask wherever a draft can go, and `LeaveDialog`, that ask for a leave
- * of the page a router blocked.
+ * of the page a router blocked, which `useLeaveBlocker` blocks.
  *
  * Slots: the title naming what is lost, one line of what it costs, then Keep editing and Discard.
  * Variant predicate: none of its own; `name` names the draft when the caller knows it, and where the focus goes on close is the
  * caller's (`onCloseAutoFocus`, `back`).
  * Worst-case fit: a long name wraps anywhere in the title; on a phone the buttons stack, Keep editing first. */
-import { useEffect, useRef } from "react"
-import type { Blocker } from "react-router"
+import { useEffect, useRef, useState } from "react"
+import { useBlocker, type Blocker, type Location } from "react-router"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { focusQuietly, usable } from "@/lib/focus"
@@ -79,4 +79,22 @@ export function LeaveDialog({ open, name, blocker, back, onDiscard }: { open: bo
     to.focus()
   }
   return <DiscardDialog open={open} name={name} onOpenChange={(next) => { if (!next && blocker.state === "blocked") blocker.reset() }} onCloseAutoFocus={backToEditor} onDiscard={leave} />
+}
+
+/** What a dialog's draft over the page holds still: a move to another page, or any move of the address too, where what the page
+ * shows (`?inspect=`, `?test`) holds the dialog, which goes with it. */
+export type DialogHolds = "page" | "address"
+
+/** The page's one blocker, as a router takes one: a leave of what the page edits, or of what a dialog over it holds, which its Leave
+ * dialog asks about. `leaves` says whether a navigation leaves the page's draft; a move of `?inspect=` alone never does. A dialog's
+ * draft holds what `holds` says. `exempt` is a navigation nothing blocks, as a create's move to what it made. Its `drafts` hears a
+ * dialog's draft, for `DialogDrafts`. */
+export function useLeaveBlocker({ leaves = () => false, holds = "page", exempt = () => false }: {
+  leaves?: (current: Location, next: Location) => boolean; holds?: DialogHolds; exempt?: (next: Location) => boolean
+}) {
+  const [held, setHeld] = useState(false)
+  const moves = (current: Location, next: Location) => current.pathname !== next.pathname || (holds === "address" && current.search !== next.search)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    !exempt(nextLocation) && (leaves(currentLocation, nextLocation) || (held && moves(currentLocation, nextLocation))))
+  return { blocker, asks: blocker.state === "blocked", drafts: setHeld }
 }

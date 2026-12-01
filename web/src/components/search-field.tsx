@@ -1,11 +1,12 @@
 /* A search or filter field: what narrows a list, in a toolbar, a pane, a card or a menu.
  *
- * Slots: [search mark] [text] [× while it holds text]; collapsed, one outline button with the mark.
+ * Slots: [its mark, a magnifier unless `icon` names another] [text] [× while it holds text, or what `hasValue` says it holds];
+ * collapsed, one outline button with the mark.
  * Variant predicate: `collapsible` collapses it to its button while it is empty and away from the keys, or disabled; else it is
  * the field. A menu's search is cmdk's input (`renderInput`), which keeps Escape for the menu (`escapeClears`).
  * Worst-case fit: the text scrolls inside the field, as wide as its holder gives; under a finger it stands 36px tall (`h-field`),
  * its button 36px square, and the × reaches 44px within the field's own edge. */
-import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type Ref } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react"
 import { SearchIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
@@ -16,6 +17,10 @@ type Props = Omit<ComponentProps<"input">, "ref" | "type" | "value" | "onChange"
   onValueChange: (value: string) => void
   /** What the × and Escape do in place of emptying the text, as a test cancels what it ran too. */
   onClear?: () => void
+  /** Whether there is something for × and Escape to clear, the text emptied too: a test's answer stands after its text is gone. */
+  hasValue?: boolean
+  /** Its mark, where a magnifier would say search and it is no search: a destination test's crosshair. */
+  icon?: ReactNode
   /** Its name, where the placeholder is a word or a label names the field. */
   label?: string
   placeholder?: string
@@ -36,7 +41,7 @@ type Props = Omit<ComponentProps<"input">, "ref" | "type" | "value" | "onChange"
 /** Search and filter: the one field every list narrows by. Its × empties the text and leaves the keys in it, wherever the press
  * came from; Escape does the same, and collapsible, Escape on an empty field folds it into its button with the keys on it. Text
  * it is given, as an address restores, opens it without taking the keys. */
-export function SearchField({ value, onValueChange, onClear, label, placeholder, clearLabel = "Clear search", triggerLabel = "Search", collapsible = false,
+export function SearchField({ value, onValueChange, onClear, hasValue, icon = <SearchIcon />, label, placeholder, clearLabel = "Clear search", triggerLabel = "Search", collapsible = false,
   disabled = false, escapeClears = true, className, renderInput = (input) => input, ref, ...props }: Props) {
   const [open, setOpen] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -52,12 +57,13 @@ export function SearchField({ value, onValueChange, onClear, label, placeholder,
     else if (ref) ref.current = el
   }
   const clear = () => (onClear ? onClear() : onValueChange(""))
+  const held = hasValue ?? value !== ""
 
   if (collapsible && ((!open && value === "") || disabled)) {
     return (
       <Button ref={(el) => { trigger.current = el; point(el) }} type="button" variant="outline" size="icon" aria-label={triggerLabel} title={triggerLabel}
         disabled={disabled} className="size-7 pointer-coarse:size-field" onClick={() => { focusNext.current = "input"; setOpen(true) }}>
-        <SearchIcon />
+        {icon}
       </Button>
     )
   }
@@ -65,15 +71,15 @@ export function SearchField({ value, onValueChange, onClear, label, placeholder,
     <InputGroup data-disabled={disabled ? "true" : undefined} className={cn("h-7 pointer-coarse:h-field", className)}
       onFocus={collapsible ? () => setOpen(true) : undefined}
       onBlur={collapsible ? (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false) } : undefined}>
-      <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
+      <InputGroupAddon aria-hidden>{icon}</InputGroupAddon>
       {renderInput(
         <InputGroupInput {...props} ref={(el) => { input.current = el; point(el) }} className="h-full" type="text" autoComplete="off" spellCheck={false} aria-label={label}
           placeholder={placeholder} disabled={disabled} value={value} onChange={(e) => onValueChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key !== "Escape" || !escapeClears || (value === "" && !collapsible)) return
+            if (e.key !== "Escape" || !escapeClears || (!held && !collapsible)) return
             e.preventDefault()
             e.stopPropagation()
-            if (value !== "") {
+            if (held) {
               setOpen(true)
               clear()
             } else {
@@ -82,7 +88,7 @@ export function SearchField({ value, onValueChange, onClear, label, placeholder,
             }
           }} />,
       )}
-      {value !== "" && !disabled && (
+      {held && !disabled && (
         <InputGroupAddon align="inline-end">
           {/* Its ink lifts under the pointer, which reads on any ground. Under a finger 28px, its hit area widened to 44px over the
            * text and up to the field's edge, from inside its border. */}

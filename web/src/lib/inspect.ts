@@ -36,35 +36,47 @@ export const sameInspect = (a: Inspect | null, b: Inspect | null) => a === b || 
 /** What a navigation carries for the inspector: that it pushed the inspector over the page, so its back bar goes Back. */
 type InspectState = { readonly inspectPushed?: boolean }
 
+/** Where an inspector stands beside its page from: `dock` (60rem of the page's content), as beside a split route, or `row` (40rem),
+ * as Rule lists' detail beside its outline. */
+export type Beside = "dock" | "row"
+
 /** Whether the inspector stands docked beside the page, rather than pushed over it as a page of its own: the page's content is
- * `@dock` wide, as the layout's own container query reads it. */
-export function docked(): boolean {
+ * `@dock` wide, or `@row` wide for an inspector that stands beside it from there, as the layout's own container query reads it. */
+export function docked(at: Beside = "dock"): boolean {
   const box = document.querySelector("[data-slot=inspected]")?.closest<HTMLElement>("[class~='@container/main']")
   if (!box) return false
   const root = getComputedStyle(document.documentElement)
-  const dock = parseFloat(root.getPropertyValue("--container-dock")) * parseFloat(root.fontSize)
+  const from = parseFloat(root.getPropertyValue(`--container-${at}`)) * parseFloat(root.fontSize)
   const style = getComputedStyle(box)
-  return box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= dock
+  return box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= from
 }
 
 /** The inspector's selection, from the address, and the presses that change it. Docked, a selection replaces the address, so Back
  * leaves the page as it would without the inspector. Pushed over the page on a phone, the first selection pushes, so Back returns
- * to the page; one after it replaces, so Back never steps through every row looked at. */
-export function useInspect() {
+ * to the page; one after it replaces, so Back never steps through every row looked at. `also` names another search param that
+ * opens the pushed view as `inspect` does, as Rule lists' `test` opens its destination test. */
+export function useInspect({ beside = "dock", also = null }: { beside?: Beside; also?: string | null } = {}) {
   const [params, setParams] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
   const asked = inspectOf(params)
   const state = (location.state ?? {}) as InspectState & Record<string, unknown>
-  const select = (next: Inspect | null) => {
-    const pushes = asked === null && next !== null && !docked()
-    const pushed = pushes || (asked !== null && state.inspectPushed === true)
-    setParams(withInspect(params, next), { replace: !pushes, state: { ...state, inspectPushed: next !== null && pushed } })
+  const opens = (p: URLSearchParams) => inspectOf(p) !== null || (also !== null && p.has(also))
+  /** To the address `next`, pushed where it opens the view over the page on a phone, replaced otherwise. */
+  const go = (next: URLSearchParams) => {
+    const pushes = !opens(params) && opens(next) && !docked(beside)
+    const pushed = pushes || (opens(params) && state.inspectPushed === true)
+    setParams(next, { replace: !pushes, state: { ...state, inspectPushed: opens(next) && pushed } })
   }
+  const select = (next: Inspect | null) => go(withInspect(params, next))
   /** Off the inspector, back to the page under it. */
   const back = () => {
-    if (state.inspectPushed) void navigate(-1)
-    else select(null)
+    if (state.inspectPushed) return void navigate(-1)
+    const next = withInspect(params, null)
+    if (also !== null) next.delete(also)
+    go(next)
   }
-  return { asked, select, back }
+  /** The address `next` in place of this one, whatever it opens: what a view under way writes of itself. */
+  const replace = (next: URLSearchParams) => setParams(next, { replace: true, state: location.state })
+  return { asked, params, select, go, back, replace }
 }

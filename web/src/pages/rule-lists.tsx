@@ -1,116 +1,38 @@
-import { useRef, useState, type ReactNode } from "react"
-import { useNavigate } from "react-router"
-import { AlertTriangleIcon, CrosshairIcon, ListPlusIcon, ListTreeIcon, PlusIcon, SplitIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { AlertTriangleIcon, ListTreeIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Toggle } from "@/components/ui/toggle"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemPress, ItemTitle } from "@/components/ui/item"
 import { useAddRuleList } from "@/components/add-rule-list-dialog"
-import { Tip } from "@/components/card"
-import { DOCK_GRID, InspectorLayout, libraryDefault, ListInspector, shownRow, stands, type Shown } from "@/components/inspector"
-import { MatchBar, useMatchTest, type Verdict } from "@/components/match-tester"
+import { DestinationTest } from "@/components/destination-test"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
+import { DialogDrafts } from "@/components/form-dialog"
+import { LIST_DETAIL_GRID, libraryDefault, ListDetailLayout, ListInspector, stands, type Shown } from "@/components/inspector"
+import { liveMatches, listsWatch, shownMatch, useMatchTest } from "@/components/match-tester"
 import { EmptyState, Loaded, NoMatch, Toolbar } from "@/components/page"
-import { Address, RowBadge } from "@/components/rule-list"
-import { fromProfileRoute, profileLists } from "@/components/rule-pipeline"
+import { RowBadge } from "@/components/rule-list"
+import { listKind, OutlineGroup, OutlineNav, OutlineRail, OutlineRow, PinnedTest, RailNote } from "@/components/rule-library-nav"
 import { SearchField } from "@/components/search-field"
-import { Quiet, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { compact, counted } from "@/lib/format"
-import { sameInspect, useInspect, type Inspect } from "@/lib/inspect"
+import { docked, sameInspect, useInspect, withInspect, type Inspect } from "@/lib/inspect"
 import { stateRead, useServerIndex } from "@/lib/queries"
 import { bucketLabel } from "@/lib/rule-profile"
-import { bucketOf, entriesOf, isNew, libraryOrder, listsOf, listTrouble, rolledUp, shortName, sourceTrouble, tagsOf, whyFailed, type ListEntry } from "@/lib/rule-sources"
-import { tagSummary } from "@/lib/rule-tags"
-import type { RuleListId, RuleListView, RuleSourceId, RuleSourceView, View } from "@/lib/schema"
+import { bucketOf, entriesOf, isNew, listsOf, listTrouble, shortName, sourceTrouble, tagsOf, whyFailed, type GroupEntry, type ListEntry, type PlainEntry } from "@/lib/rule-sources"
+import type { RuleListView, RuleSourceView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
-/** How many split routes use the lists, quietly. */
-const usedWords = (lists: readonly RuleListView[]) => {
-  const routes = new Set(lists.flatMap((l) => l.usedBy.flatMap((u) => (u.kind === "split" ? [u.split] : []))))
-  return routes.size === 0 ? null : `Used by ${counted(routes.size, "route")}`
-}
+/** The address's destination test: `?test=<destination>` while a test stands, `?test` alone while the test is open with none. */
+const TEST = "test"
 
-/** A source's address, after Auto-refresh off while it is paused, on what it cached or before its first snapshot. */
-const SourceWords = ({ source }: { source: RuleSourceView }) => (
-  source.paused ? <span className="flex min-w-0 gap-1"><span className="shrink-0">Auto-refresh off ·</span><Address source={source} /></span> : <Address source={source} />
-)
-
-/** One list's row: its name, what it is or its trouble in its colour, and its entries. A press shows it in the inspector. */
-function ListRow({ list, source, child, selected, matched, onSelect }: { list: RuleListView; source: RuleSourceView | null; child: boolean; selected: Shown; matched: boolean; onSelect: () => void }) {
-  const now = useNow()
-  /* Under its source's header a list says its own trouble; the source's failing reads are the header's to say. */
-  const trouble = listTrouble(list, source, child)
-  const tags = tagsOf(list)
-  const sub = trouble !== null ? <Toned tone={trouble.tone} className="whitespace-normal">{trouble.kind === "failing" && source ? `Refresh failing: ${whyFailed(source)}` : trouble.words}</Toned>
-    : child ? (tags.length > 0 ? tagSummary(tags) : null)
-    : source === null ? "Manual" : <SourceWords source={source} />
-  const used = usedWords([list])
-  const shown = shownRow(selected)
-  return (
-    <li data-entry={child ? "child" : "list"} data-list={list.id} data-matched={matched || undefined}>
-      <Item asChild size="xs" {...shown} className={cn("px-3", sub && "items-start", child && "pl-7", shown.className)}>
-        <button type="button" onClick={onSelect}>
-          <ItemContent>
-            <ItemTitle>
-              <span className="truncate" title={list.name}>{child ? shortName(list, source) : list.name}</span>
-              {matched && <RowBadge kind="matched">Matched</RowBadge>}
-              {isNew(list, now) && <RowBadge kind="new">New</RowBadge>}
-            </ItemTitle>
-            {sub && <ItemDescription>{sub}</ItemDescription>}
-          </ItemContent>
-          <ItemContent>
-            <span className="text-foreground">{compact(list.domainCount + list.ipCount)}</span>
-            {used && <Quiet>{used}</Quiet>}
-          </ItemContent>
-        </button>
-      </Item>
-    </li>
-  )
+/** `params` with the test it keeps: `value`, or none. */
+const withTest = (params: URLSearchParams, value: string | null) => {
+  const next = new URLSearchParams(params)
+  if (value === null) next.delete(TEST)
+  else next.set(TEST, value)
+  return next
 }
-
-/** A bundle's or a profile's section: its header, which shows the source, with its own action, and its lists always under it. Under
- * Needs attention a source in trouble keeps its header over only its lists in trouble, and says how many well ones it hides. */
-function SourceSection({ source, lists, shown, filtering, matched, selected, onSelect, onAdd }: {
-  source: RuleSourceView; lists: readonly RuleListView[]; shown: readonly RuleListView[]; filtering: boolean; matched: ReadonlySet<RuleListId> | null
-  selected: (inspect: Inspect) => Shown; onSelect: (next: Inspect) => void; onAdd: (into: RuleSourceId) => void
-}) {
-  const navigate = useNavigate()
-  const profile = source.holds.kind === "profile" ? source.holds : null
-  /* The section is always open, so a list's trouble is said on its own row: the header rolls up only the troubles of lists a search
-   * or a filter hides, and keeps the source's own. */
-  const trouble = sourceTrouble(source) ?? rolledUp(lists.filter((l) => !shown.some((s) => s.id === l.id)), source)
-  const canSplit = profile !== null && profileLists(source, lists).length > 0
-  const here = shownRow(selected({ kind: "source", id: source.id }))
-  return (
-    <section aria-label={source.name} data-entry={profile ? "profile" : "bundle"} className="overflow-hidden rounded-lg border">
-      <Item size="xs" variant="muted" {...here} className={cn("items-start rounded-none bg-muted/30 px-3", here.className)}>
-        <ItemContent>
-          <ItemTitle className="gap-2">
-            <ItemPress className="font-semibold" title={source.name} onClick={() => onSelect({ kind: "source", id: source.id })}>{source.name}</ItemPress>
-            <RowBadge kind="kind">{profile ? "Profile" : "Bundle"}</RowBadge>
-            <Quiet className="shrink-0 text-[11px] font-normal tabular-nums">{counted(lists.length, "list")}</Quiet>
-          </ItemTitle>
-          <ItemDescription><SourceWords source={source} /></ItemDescription>
-          {trouble && <ItemDescription><Toned tone={trouble.tone} className="whitespace-normal"><AlertTriangleIcon aria-hidden className="mr-1 inline size-3 align-[-2px]" />{trouble.words}</Toned></ItemDescription>}
-        </ItemContent>
-        <ItemActions>
-          {profile === null
-            ? <Button size="sm" variant="outline" className="font-normal" onClick={() => onAdd(source.id)}><ListPlusIcon />Add list</Button>
-            : <Button size="sm" variant="outline" className="font-normal" disabled={!canSplit} title={canSplit ? undefined : "No lists in this profile have entries yet"}
-              onClick={() => void navigate(fromProfileRoute(source.id), { state: { inApp: true } })}><SplitIcon />Create split route</Button>}
-        </ItemActions>
-      </Item>
-      {shown.length > 0 ? (
-        <ItemGroup asChild>
-          <ul className="border-t">
-            {shown.map((l) => <ListRow key={l.id} list={l} source={source} child matched={matched?.has(l.id) ?? false} selected={selected({ kind: "list", id: l.id })} onSelect={() => onSelect({ kind: "list", id: l.id })} />)}
-          </ul>
-        </ItemGroup>
-      ) : lists.length === 0 ? <Quiet className="block border-t px-3 py-2 pl-7 text-[11px]">No lists yet</Quiet>
-        : filtering && <Quiet className="block border-t px-3 py-2 pl-7 text-[11px]">{counted(lists.length, "healthy list")} hidden</Quiet>}
-    </section>
-  )
-}
+const href = (params: URLSearchParams) => `?${params}`
 
 /** Whether an entry has a trouble Needs attention keeps: a list's own, or a source's own. */
 const troubled = (entry: ListEntry): boolean =>
@@ -123,135 +45,203 @@ const listWords = (list: RuleListView) => {
   return [list.name, ...tagsOf(list), ...(bucket ? [bucketLabel(bucket)] : [])]
 }
 
-/** The entries a search finds, by a list's name, tags or bucket, or a source's name or address, a bundle or profile keeping its header
- * over each of its lists it finds; under Needs attention only what is in trouble, a source's well lists hidden under its header; and
- * while a tested destination's matches are asked for, only the lists it matches. */
-function searched(entries: readonly ListEntry[], words: string, attention: boolean, only: ReadonlySet<RuleListId> | null): ListEntry[] {
+/** A bundle or profile as the outline draws it: the lists it shows, and how many well ones Needs attention hides. */
+type FoundGroup = GroupEntry & { readonly hidden: number }
+
+/** The entries a search finds, by a list's name, tags or bucket, or a source's name or address, a bundle or profile keeping its row
+ * over each of its lists it finds; under Needs attention only what is in trouble, a source's well lists that the search finds
+ * counted under its row. Standalone lists first, then bundles and profiles, each by name. */
+function searched(entries: readonly ListEntry[], words: string, attention: boolean): { plain: PlainEntry[]; groups: FoundGroup[] } {
   const has = (texts: readonly string[]) => words === "" || texts.some((text) => text.toLowerCase().includes(words))
-  return entries.flatMap((entry): ListEntry[] => {
-    if (attention && !troubled(entry)) return []
+  const plain: PlainEntry[] = []
+  const groups: FoundGroup[] = []
+  for (const entry of entries) {
+    if (attention && !troubled(entry)) continue
     if (entry.kind !== "group") {
-      if (only !== null && !only.has(entry.list.id)) return []
-      const found = entry.kind === "manual" ? listWords(entry.list) : [...listWords(entry.list), entry.source.name, entry.source.address]
-      return has(found) ? [entry] : []
+      if (has(entry.kind === "manual" ? listWords(entry.list) : [...listWords(entry.list), entry.source.name, entry.source.address])) plain.push(entry)
+      continue
     }
     const header = has([entry.source.name, entry.source.address])
-    const lists = entry.lists.filter((l) => (!attention || listTrouble(l, entry.source, true) !== null) && (only === null || only.has(l.id)) && (header || has(listWords(l))))
-    return (only === null ? header || lists.length > 0 : lists.length > 0) ? [{ ...entry, lists }] : []
-  })
+    const found = entry.lists.filter((l) => header || has(listWords(l)))
+    const lists = attention ? found.filter((l) => listTrouble(l, entry.source, true) !== null) : found
+    if (header || lists.length > 0) groups.push({ ...entry, lists, hidden: found.length - lists.length })
+  }
+  return { plain, groups }
+}
+
+/** A row's trouble, in words: a single URL's failing refresh says why. */
+const troubleOf = (list: RuleListView, source: RuleSourceView | null, child: boolean) => {
+  const trouble = listTrouble(list, source, child)
+  if (trouble === null) return null
+  return { tone: trouble.tone, words: trouble.kind === "failing" && source ? `Refresh failing: ${whyFailed(source)}` : trouble.words }
 }
 
 const ListsWaiting = () => (
-  <div className={DOCK_GRID} aria-busy aria-label="Loading rule lists…">
+  <div className={LIST_DETAIL_GRID} aria-busy aria-label="Loading rule lists…">
     <div className="flex min-w-0 flex-col gap-3">
-      <Skeleton className="h-7 w-56 rounded-md" />
+      <Skeleton className="h-7 w-full rounded-md" />
+      <Skeleton className="h-9 w-full rounded-md" />
       {["h-24", "h-32"].map((h) => <Skeleton key={h} className={cn("w-full rounded-lg", h)} />)}
     </div>
-    <Skeleton className="hidden h-72 w-full rounded-lg @dock/main:block" />
+    <Skeleton className="hidden h-72 w-full rounded-lg @row/main:block" />
   </div>
 )
 
-/** What a tested destination comes to on Rule lists: how many lists it matches. */
-const verdictOf = (n: number): Verdict => ({ winner: null, shadowed: [], tone: null, words: n === 0 ? "Matches no rule list" : `Matches ${counted(n, "rule list")}` })
-
 function Lists({ view }: { view: View }) {
+  const now = useNow()
   const [search, setSearch] = useState("")
   /* No match's Clear takes itself away: the keys go to Search, which brings it back. */
   const searchControl = useRef<HTMLElement>(null)
   const [attention, setAttention] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const [onlyMatches, setOnlyMatches] = useState(false)
-  const tester = useMatchTest()
   const servers = useServerIndex()
-  const { asked, select, back } = useInspect()
-  const shownInspect = asked !== null && stands(asked, view) ? asked : libraryDefault(view)
-  const choose = (next: Inspect) => { if (!sameInspect(asked, next)) select(next) }
-  const add = useAddRuleList({ view, route: null, servers, onLanded: choose })
+  const { asked, params, select, go, back, replace } = useInspect({ beside: "row", also: TEST })
+  const tester = useMatchTest({ watch: listsWatch(view.ruleLists) })
   const entries = entriesOf(view.ruleSources, view.ruleLists)
+
+  /* The test: the open view says it in the address, `?test`, with no list asked for. While one stands, the address keeps what it
+   * asked, and its answer's form once read, so a reload tests it again, and a list opened from it keeps it. */
+  const testOpen = asked === null && params.has(TEST)
+  const asking = params.get(TEST) ?? ""
+  const found = shownMatch(tester.test)
+  const kept = tester.test.kind === "idle" ? null : tester.test.kind === "read" ? tester.test.found.normalized : tester.sent
+  const matched = found === null ? null : new Set(liveMatches(found, view.ruleLists))
+  /* Each follows the other as it changes, never as the other does: the address as it asks another test, the test as it asks or
+   * reads another destination. */
+  const heard = useRef({ asking: "", kept: null as string | null })
+  useEffect(() => {
+    const was = heard.current
+    heard.current = { asking, kept }
+    if (asking !== was.asking && asking !== "" && asking !== tester.sent && asking !== found?.normalized) tester.ask(asking)
+    else if (kept !== was.kept && kept !== null && params.has(TEST) && asking !== kept) replace(withTest(params, kept))
+  })
+
+  /* A list or source the address names that has gone, deleted here or elsewhere: beside the outline the default takes its place, the
+   * address clean; pushed over it, back to the outline. */
+  const gone = asked !== null && !stands(asked, view)
+  const left = useRef(false)
+  useEffect(() => {
+    if (gone === left.current) return
+    left.current = gone
+    if (!gone) return
+    if (docked("row")) select(null)
+    else back()
+  })
+
+  const shownInspect = asked !== null && !gone ? asked : testOpen ? null : libraryDefault(view)
+  const addressOf = (next: Inspect) => withTest(withInspect(params, next), kept)
+  const choose = (next: Inspect) => { if (!sameInspect(asked, next)) go(addressOf(next)) }
+  const testAddress = withTest(withInspect(params, null), kept ?? "")
+  const clearTest = () => {
+    tester.clear()
+    if (params.has(TEST)) replace(withTest(params, testOpen ? "" : null))
+  }
+
+  /* A dialog's draft holds the page and the address alike, since what the inspector shows holds the dialog; what a dialog itself
+   * opens as it lands passes. */
+  const passing = useRef(false)
+  const page = useLeaveBlocker({ holds: "address", exempt: () => passing.current })
+  const add = useAddRuleList({ view, route: null, servers, onLanded: (next) => { passing.current = true; choose(next); passing.current = false } })
+
   const attentionCount = entries.reduce((n, e) => n + (e.kind === "group" ? Number(sourceTrouble(e.source) !== null) + e.lists.filter((l) => listTrouble(l, e.source, true) !== null).length : Number(troubled(e))), 0)
-  /* Needs attention filters only while something needs it, so fixing the last trouble shows every list again, not No match. */
-  const filtering = attention && attentionCount > 0
-  const matched = tester.test.kind === "read" ? new Set(tester.test.found.lists) : null
-  const only = onlyMatches && matched !== null ? matched : null
-  const { plain, groups } = libraryOrder(searched(entries, search.trim().toLowerCase(), filtering, only))
+  /* Needs attention ends as the last trouble does, so one that comes later shows every list until it is asked for again. */
+  if (attention && attentionCount === 0) setAttention(false)
+  const { plain, groups } = searched(entries, search.trim().toLowerCase(), attention)
   const selected = (inspect: Inspect): Shown => (!sameInspect(shownInspect, inspect) ? null : asked === null ? "docked" : "asked")
-  const stopTesting = () => { tester.clear(); setOnlyMatches(false); setTesting(false) }
-  let main: ReactNode
+
+  /* Nothing to list: the page alone, with no outline and no inspector beside it. */
   if (entries.length === 0) {
-    main = (
-      <EmptyState icon={<ListTreeIcon />} title="No rule lists">
-        <Button onClick={() => add.open()}><PlusIcon />Add rule list</Button>
-      </EmptyState>
-    )
-  } else {
-    main = (
-      <div className="flex flex-col gap-3">
-        <Toolbar>
-          {/* Narrower than a row, Search, Test and Add rule list share the first line, Search taking its room, and the filter has a line
-              of its own after a break of no height, drawn up over the break's second gap. The filter stays the toolbar's own child, so
-              under a finger it is a field's height. */}
-          <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rule lists" placeholder="Search" className="min-w-40 max-w-56 flex-1 @max-row/main:max-w-none @max-row/main:min-w-0" />
-          {attentionCount > 0 && (
-            <>
-              <span aria-hidden className="hidden @max-row/main:order-1 @max-row/main:block @max-row/main:h-0 @max-row/main:basis-full" />
-              <Toggle variant="outline" pressed={filtering} onPressedChange={setAttention} className="text-warning font-normal @max-row/main:order-2 @max-row/main:-mt-2">
-                <AlertTriangleIcon aria-hidden />Needs attention ({attentionCount})
-              </Toggle>
-            </>
-          )}
-          <Tip lines={[{ words: "Test a destination" }]}>
-            <Toggle variant="outline" aria-label="Test a destination" pressed={testing} onPressedChange={(on) => (on ? setTesting(true) : stopTesting())} className="aspect-square shrink-0 px-0">
-              <CrosshairIcon aria-hidden />
-            </Toggle>
-          </Tip>
-          <Button className="ml-auto shrink-0" onClick={() => add.open()}><PlusIcon />Add rule list</Button>
-        </Toolbar>
-        {testing && (
-          <div className="overflow-hidden rounded-lg border">
-            <MatchBar tester={tester} protocols={false} className="border-b-0" verdict={matched === null ? null : verdictOf(matched.size)}
-              aside={matched !== null && matched.size > 0 && (
-                <Toggle variant="outline" size="sm" pressed={onlyMatches} onPressedChange={setOnlyMatches} className="font-normal">Only matches</Toggle>
-              )} />
-          </div>
-        )}
-        {plain.length === 0 && groups.length === 0 && (
-          <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5">
-            <NoMatch onClear={() => { setSearch(""); setAttention(false); setOnlyMatches(false); searchControl.current?.focus({ preventScroll: true }) }} />
-          </div>
-        )}
-        {plain.length > 0 && (
-          <section aria-label="Lists" data-entry="lists" className="overflow-hidden rounded-lg border">
-            <h2 className="bg-muted/30 text-muted-foreground border-b px-3 py-1.5 text-[11px] font-medium">Lists</h2>
-            <ItemGroup asChild>
-              <ul>
-                {plain.map((e) => (
-                  <ListRow key={e.list.id} list={e.list} source={e.kind === "single" ? e.source : null} child={false} matched={matched?.has(e.list.id) ?? false}
-                    selected={selected({ kind: "list", id: e.list.id })} onSelect={() => choose({ kind: "list", id: e.list.id })} />
-                ))}
-              </ul>
-            </ItemGroup>
-          </section>
-        )}
-        {groups.map((e) => (
-          <SourceSection key={e.source.id} source={e.source} lists={listsOf(e.source, view.ruleLists)} shown={e.lists} filtering={filtering} matched={matched}
-            selected={selected} onSelect={choose} onAdd={(into) => add.open(into)} />
-        ))}
+    return (
+      <div data-slot="inspected" className="min-w-0">
+        <EmptyState icon={<ListTreeIcon />} title="No rule lists">
+          <Button onClick={() => add.open()}><PlusIcon />Add rule list</Button>
+        </EmptyState>
+        {add.dialog}
       </div>
     )
   }
+
+  const listRow = (list: RuleListView, source: RuleSourceView | null, child: boolean) => {
+    const at: Inspect = { kind: "list", id: list.id }
+    const kind = child ? null : listKind(source)
+    const hit = matched?.has(list.id) ?? false
+    return (
+      <OutlineRow key={list.id} entry={child ? "child" : "list"} list={list.id} matched={hit} to={href(addressOf(at))} shown={selected(at)} onOpen={() => choose(at)}
+        mark={kind?.mark} kind={kind?.word} railed={child} name={child ? shortName(list, source) : list.name} title={list.name}
+        badges={<>{hit && <RowBadge kind="matched">Matched</RowBadge>}{isNew(list, now) && <RowBadge kind="new">New</RowBadge>}</>}
+        count={compact(list.domainCount + list.ipCount)} trouble={troubleOf(list, source, child)} />
+    )
+  }
+
+  const outline = (
+    <div className="flex min-w-0 flex-col gap-3">
+      <Toolbar>
+        <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rule lists" placeholder="Search" className="min-w-0 flex-1" />
+        <Button aria-label="Add rule list" title="Add rule list" className="shrink-0" onClick={() => add.open()}><PlusIcon />Add</Button>
+        {attentionCount > 0 && (
+          <Toggle variant="outline" pressed={attention} onPressedChange={setAttention} className="data-[state=off]:text-warning basis-full justify-start font-normal">
+            <AlertTriangleIcon aria-hidden />Needs attention ({attentionCount})
+          </Toggle>
+        )}
+      </Toolbar>
+      <OutlineNav label="Rule lists">
+        <PinnedTest to={href(testAddress)} shown={testOpen ? "asked" : null} onOpen={() => go(testAddress)}
+          answer={found === null || matched === null ? null : `${found.normalized} · ${counted(matched.size, "list")}`}
+          onClear={tester.test.kind === "idle" ? null : clearTest} />
+        {plain.length === 0 && groups.length === 0 && (
+          <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5">
+            <NoMatch onClear={() => { setSearch(""); setAttention(false); searchControl.current?.focus({ preventScroll: true }) }} />
+          </div>
+        )}
+        {plain.length > 0 && (
+          <OutlineGroup label="Standalone lists">
+            {plain.map((e) => listRow(e.list, e.kind === "single" ? e.source : null, false))}
+          </OutlineGroup>
+        )}
+        {groups.length > 0 && (
+          <OutlineGroup label="Bundles & profiles">
+            {groups.map((e) => {
+              const at: Inspect = { kind: "source", id: e.source.id }
+              const all = listsOf(e.source, view.ruleLists)
+              const kind = listKind(e.source)
+              return (
+                <OutlineRow key={e.source.id} entry={e.source.holds.kind === "profile" ? "profile" : "bundle"} to={href(addressOf(at))} shown={selected(at)} onOpen={() => choose(at)}
+                  mark={kind.mark} name={e.source.name} title={e.source.name} strong badges={<RowBadge kind="kind">{kind.word}</RowBadge>}
+                  count={counted(all.length, "list")} trouble={sourceTrouble(e.source)}
+                  rail={(
+                    <OutlineRail label={e.source.name}>
+                      {e.lists.map((l) => listRow(l, e.source, true))}
+                      {all.length === 0 ? <RailNote>No lists yet</RailNote> : e.hidden > 0 && <RailNote>{counted(e.hidden, "healthy list")} hidden</RailNote>}
+                    </OutlineRail>
+                  )} />
+              )
+            })}
+          </OutlineGroup>
+        )}
+      </OutlineNav>
+    </div>
+  )
+
+  const inspecting = asked !== null || testOpen
   return (
-    <>
-      <InspectorLayout inspecting={asked !== null} main={main}
-        inspector={shownInspect === null ? null : (
-          <ListInspector view={view} inspect={shownInspect} route={null} pushed={asked !== null} backLabel="Rule lists" servers={servers}
-            onSelect={select} onBack={back} onAdd={(into) => add.open(into)} />
+    <DialogDrafts.Provider value={page.drafts}>
+      <ListDetailLayout inspecting={inspecting} outline={outline}
+        detail={(
+          <ListInspector view={view} inspect={shownInspect} route={null} pushed={inspecting} beside="row" backLabel="Rule lists" servers={servers}
+            onSelect={choose} onBack={back} onAdd={(into) => add.open(into)}>
+            {testOpen ? (
+              <DestinationTest tester={tester} view={view} servers={servers} listTo={(id) => href(addressOf({ kind: "list", id }))}
+                onOpen={(id) => choose({ kind: "list", id })} onAddSeed={(text) => add.open(null, text)} onClear={clearTest} />
+            ) : undefined}
+          </ListInspector>
         )} />
       {add.dialog}
-    </>
+      <LeaveDialog open={page.asks} blocker={page.blocker} back={() => null} onDiscard={add.close} />
+    </DialogDrafts.Provider>
   )
 }
 
-/** Every rule list, grouped by the bundle or profile it is picked of, beside the inspector of the one picked. */
+/** Every rule list in an outline, standalone lists and each bundle's and profile's on its rail, and the destination test pinned over
+ * them, beside the inspector of the one picked. */
 export function RuleListsPage() {
   return <Loaded query={stateRead} skeleton={<ListsWaiting />}>{(view) => <Lists view={view} />}</Loaded>
 }

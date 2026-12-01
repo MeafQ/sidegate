@@ -127,7 +127,7 @@ export function useAddRuleList({ view, route, servers, onLanded, onClosed }: {
     <AddRuleListDialog key={opening.key} opening={opening.key} into={into} seed={opening.seed} view={view} route={route} servers={servers}
       onLanded={(next) => { close(); onLanded(next) }} onInto={(id) => open(id)} onClose={close} />
   )
-  return { open, dialog, opened: opening !== null }
+  return { open, close, dialog, opened: opening !== null }
 }
 
 function AddRuleListDialog({ opening, into, seed, view, route, servers, onLanded, onInto, onClose }: {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ExitMenu } from "@/components/exit-menu"
 import { ListPicker } from "@/components/list-picker"
-import { MatchBar, useMatchTest, verdictOf, type Verdict } from "@/components/match-tester"
+import { listsWatch, MatchBar, useMatchTest, verdictOf, type Verdict } from "@/components/match-tester"
 import type { Read } from "@/components/page"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
 import { shownRow, type Shown } from "@/components/inspector"
@@ -131,7 +131,7 @@ export function PipelineCard({ rules, defaultExit, defaultServerOnly = false, ac
   onSelectRule: (ruleKey: string, how: Chosen) => void
 }) {
   const factsOf = useRouteFacts(view, servers, list)
-  const tester = useMatchTest()
+  const tester = useMatchTest({ watch: listsWatch(view.ruleLists) })
   /* An owner is empty by its members, whatever its troubles say: a full pool whose servers all failed is Offline, not empty. */
   const emptyOwner = (exit: Exit) => ownerOf(exit, view)?.view.resolved.length === 0
   /* A route is live while a slot UniFi has carries it as the page shows it: stored, or changed elsewhere on the page. */

@@ -23,7 +23,7 @@ const seedSplit = () => {
 
 /** Shows US streaming in the list inspector, by its row. */
 const inspectUs = async (page) => {
-  await page.locator("[data-slot=inspected] li[data-list]").filter({ hasText: "US streaming" }).getByRole("button").first().click()
+  await page.locator("[data-slot=inspected] li[data-list]").filter({ hasText: "US streaming" }).getByRole("link").first().click()
   await inspector(page).getByRole("heading", { name: "US streaming", exact: true }).waitFor()
 }
 
@@ -89,17 +89,23 @@ describe("a name renamed in place", () => {
     })
   }
 
-  test("in the docked inspector the field fills its pane, as wide as it is, not a page heading's 18rem", async () => {
-    daemon.set(seedRules(US))
-    const { page, close } = await open("rule-lists", { width: 1440 })
+  test("in the inspector docked beside a split route the field fills its pane, as wide as it is, and beside Rule lists' outline, a pane a page wide, it is a page heading's 18rem", async () => {
+    seedSplit()
+    daemon.set({ splitRoutes: new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, ["tv"])]]) })
+    const { page, close } = await open("split-routes/sr-tv", { width: 1440 })
     try {
-      await inspectUs(page)
       const pane = inspector(page).locator("[data-inspect]")
       await inspector(page).getByRole("button", { name: "Rename US streaming" }).click()
       const field = inspector(page).getByRole("textbox", { name: "Name of US streaming" })
       await field.waitFor()
       const [f, p] = [await field.boundingBox(), await pane.boundingBox()]
       assert.ok(f.width > 260 && f.width > p.width - 100, `the field fills the pane: ${f.width} of ${p.width}`)
+      await page.goto(`${daemon.url}rule-lists`)
+      await inspectUs(page)
+      await inspector(page).getByRole("button", { name: "Rename US streaming" }).click()
+      await field.waitFor()
+      const row = await field.locator("xpath=ancestor::*[@data-slot='name-edit'][1]").boundingBox()
+      assert.equal(Math.round(row.width), 288, "a heading's 18rem")
     } finally {
       await close()
     }

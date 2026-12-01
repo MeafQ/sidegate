@@ -52,7 +52,7 @@ const library = (page) => page.locator("[data-slot=inspected]")
 const listRow = (page, name) => library(page).locator("li[data-list]").filter({ hasText: name })
 /** Shows a list of Rule lists in the inspector, by its row. */
 const inspect = async (page, name) => {
-  await listRow(page, name).getByRole("button").first().click()
+  await listRow(page, name).getByRole("link").first().click()
   await inspector(page).getByRole("heading", { name, exact: true }).waitFor()
 }
 const discards = (page) => page.getByRole("alertdialog", { name: /^Discard changes( to .+)?\?$/ })
@@ -96,7 +96,8 @@ describe("rule lists", () => {
       assert.deepEqual([made.ifNoneMatch, JSON.parse(made.body)], ["*", { name: "US streaming", origin: { kind: "manual", text: "video.example\n1.1.1.1/32\n" } }])
       assert.match(await nav(page).getByRole("link", { name: /^Rule lists/ }).innerText(), /Rule lists\s+1/, "counted from one")
       assert.match((await inspector(page).innerText()).replace(/\s+/g, " "), /Matches Domains 1 IPv4 \/ CIDR 1 Skipped 0/)
-      assert.ok((await listRow(page, "US streaming").innerText()).includes("Manual"))
+      await inspector(page).getByText("Manual list", { exact: true }).waitFor()
+      assert.equal(await listRow(page, "US streaming").locator("[data-slot=item-description]").count(), 0, "a well list's row says only its name and entries")
     } finally {
       await close()
     }
@@ -143,7 +144,7 @@ describe("rule lists", () => {
       assert.match((await shown.innerText()).replace(/\s+/g, " "), /Matches Domains 1\.5k IPv4 \/ CIDR 40 Skipped 2k/, "most of it skipped is said beside it")
       assert.deepEqual(JSON.parse(requests("PUT", "api/rule-sources").at(-1).body), { name: "Community", url: "https://lists.example/a", refreshEverySeconds: 43_200, paused: false, initial: { kind: "single" } })
       const { id } = (await fetch(`${daemon.url}api/state`).then((r) => r.json())).ruleSources.find((x) => x.name === "Community")
-      await row.getByText("lists.example/a", { exact: true }).waitFor()
+      assert.equal(await row.getByText("lists.example/a").count(), 0, "its address is the inspector's to say")
       daemon.fetchedSource(id, { failureCode: "timeout" })
       await row.getByText("Refresh failing: Timeout", { exact: true }).waitFor()
       await shown.getByText("Refresh failing: Timeout", { exact: true }).waitFor()
@@ -160,7 +161,7 @@ describe("rule lists", () => {
     const { page, close } = await open("rule-lists", { width: 390 })
     try {
       assert.equal(await inspector(page).isVisible(), false, "nothing pushed yet")
-      await listRow(page, "Community").getByRole("button").first().click()
+      await listRow(page, "Community").getByRole("link").first().click()
       await page.waitForURL(/inspect=community/)
       await until(async () => !(await library(page).isVisible()), "the list is under the inspector")
       const back = inspector(page).getByRole("button", { name: "Rule lists" })
@@ -179,7 +180,7 @@ describe("rule lists", () => {
       await back.click()
       await library(page).waitFor()
       assert.equal(new URL(page.url()).search, "", "Back off the inspector")
-      await until(() => listRow(page, "Community").getByRole("button").first().evaluate((el) => el === document.activeElement), "the row it was pushed from takes the keys")
+      await until(() => listRow(page, "Community").getByRole("link").first().evaluate((el) => el === document.activeElement), "the row it was pushed from takes the keys")
     } finally {
       await close()
     }
@@ -189,7 +190,8 @@ describe("rule lists", () => {
     seedSplit([ruleView("r1", "us", GROUP)])
     const { page, close } = await open("rule-lists")
     try {
-      await listRow(page, "US streaming").getByText("Used by 1 route", { exact: true }).waitFor()
+      await listRow(page, "US streaming").waitFor()
+      assert.equal(await listRow(page, "US streaming").getByText(/Used by/).count(), 0, "what uses a list is the inspector's to say")
       await inspect(page, "US streaming")
       const shown = inspector(page)
       await shown.locator("[data-slot=used-by-route]").getByRole("link", { name: "Home", exact: true }).waitFor()

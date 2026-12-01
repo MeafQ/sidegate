@@ -4,8 +4,10 @@
  * Slots: on a narrow page its back bar; then the pane, framed in `Section`s. `@container/pane` names the pane's own width for what
  * is in it. A split route with no list to show holds a quiet placeholder with New rule list.
  * Variant predicate: docked beside the page from `@dock` (60rem of the page's content), else pushed over the page while `?inspect=`
- * names something. A page with nothing to inspect (`inspector` null) is one column, with no track kept for it.
- * Worst-case fit: docked, 22rem wide at 60rem of content and 25rem from 66rem, the screen tall, scrolling inside itself.
+ * names something. A page with nothing to inspect (`inspector` null) is one column, with no track kept for it. Rule lists turns it
+ * round (`ListDetailLayout`): its outline is the narrow column and the inspector the wide one, side by side from `@row` (40rem).
+ * Worst-case fit: docked, 22rem wide at 60rem of content and 25rem from 66rem, the screen tall, scrolling inside itself; beside an
+ * outline, what is left of 40rem past its 15rem, scrolling with the page.
  * The row the inspector shows, in the page beside it, takes `shownRow`: its tint and its left edge in the primary ink. */
 import { useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react"
 import { Link, useNavigate } from "react-router"
@@ -16,7 +18,7 @@ import { ListPane, SourcePane } from "@/components/list-pane"
 import type { DraftRule } from "@/components/pipeline-card"
 import { Quiet, SlotDot } from "@/components/status"
 import { exitWords, revealing, splitRouteAt } from "@/lib/slots"
-import { docked, inspecting, type Inspect } from "@/lib/inspect"
+import { docked, inspecting, type Beside, type Inspect } from "@/lib/inspect"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import type { InsertedRule } from "@/lib/rule-profile"
 import { entriesOf, libraryOrder, listTrouble, ruleTrouble, shortName, sourceOf, sourceTrouble } from "@/lib/rule-sources"
@@ -54,16 +56,20 @@ export type RouteContext = {
 export type Shown = "asked" | "docked" | null
 
 /** The row the inspector shows, its left edge drawn in the primary ink. */
-const SHOWN = "bg-muted/45 shadow-[inset_3px_0_0_0_var(--color-primary)] dark:bg-muted/30"
-/** The row the docked inspector shows by default, nothing having asked: drawn only where the inspector stands beside the page. */
-const SHOWN_DOCKED = "@dock/main:bg-muted/45 @dock/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @dock/main:dark:bg-muted/30"
+const SHOWN = "bg-muted shadow-[inset_3px_0_0_0_var(--color-primary)] dark:bg-muted/60"
+/** The row the docked inspector shows by default, nothing having asked: drawn only where the inspector stands beside the page, from
+ * `@dock` or, beside an outline, from `@row`. */
+const SHOWN_DOCKED: Record<Beside, string> = {
+  dock: "@dock/main:bg-muted @dock/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @dock/main:dark:bg-muted/60",
+  row: "@row/main:bg-muted @row/main:shadow-[inset_3px_0_0_0_var(--color-primary)] @row/main:dark:bg-muted/60",
+}
 
 /** The marks of a row the inspector shows: `data-selected`, `aria-current` once asked, which Back gives the keys again, and its
  * tint. A caller with classes of its own puts `className` among them. */
-export const shownRow = (shown: Shown) => ({
+export const shownRow = (shown: Shown, at: Beside = "dock") => ({
   "data-selected": shown ?? undefined,
   "aria-current": shown === "asked" || undefined,
-  className: shown === "asked" ? SHOWN : shown === "docked" ? SHOWN_DOCKED : undefined,
+  className: shown === "asked" ? SHOWN : shown === "docked" ? SHOWN_DOCKED[at] : undefined,
 })
 
 /** The inspector's own frame: a section's title and what it holds, parted from the one above by a hairline, which stands 12px under
@@ -128,6 +134,26 @@ export function InspectorLayout({ inspecting: pushed, main, inspector }: { inspe
   )
 }
 
+/** Rule lists' two columns from `@row`: its outline 15rem to 18rem, 30% of the page between, and the inspector the rest. A page's
+ * skeleton takes them too, so nothing jumps as it loads. */
+export const LIST_DETAIL_GRID = "@row/main:grid @row/main:grid-cols-[clamp(15rem,30%,18rem)_minmax(0,1fr)] @row/main:items-start @row/main:gap-4"
+
+/** An outline beside the inspector it opens: two columns once the page is 40rem wide, the outline held at the top as the page
+ * scrolls, scrolling inside itself, and the inspector the page's own scroll. Narrower, the outline alone, and the inspector a page of
+ * its own pushed over it while it shows something (`inspecting`): the outline stays drawn, hidden, so its search and its focus
+ * survive the push. Its margin is its padding's, so a focused control's ring stands inside its scroll. */
+export function ListDetailLayout({ inspecting: pushed, outline, detail }: { inspecting: boolean; outline: ReactNode; detail: ReactNode }) {
+  return (
+    <div className={LIST_DETAIL_GRID}>
+      <div data-slot="inspected"
+        className={cn("min-w-0 @row/main:sticky @row/main:top-0 @row/main:-m-1 @row/main:max-h-[calc(100svh-6.5rem)] @row/main:overflow-y-auto @row/main:overscroll-contain @row/main:p-1", pushed && "@max-row/main:hidden")}>
+        {outline}
+      </div>
+      <aside aria-label="List inspector" data-slot="inspector" className={cn("min-w-0", !pushed && "@max-row/main:hidden")}>{detail}</aside>
+    </div>
+  )
+}
+
 /** Keeps the keys in the inspector as what had them goes: a pane that swaps for another. They go to the pane's heading, its rename
  * or else the heading itself, only while they are on nothing, so a press elsewhere keeps its own focus. */
 function useFocusStays(box: RefObject<HTMLDivElement | null>) {
@@ -158,20 +184,20 @@ const EDITABLE = "input, textarea, select, [contenteditable=true]"
 
 /** Escape on the inspector pushed over the page is its back bar, as Back is: it closes and the row it was pushed from takes the keys
  * again. A layer over it, or a field, takes Escape first. */
-function useEscapeBack(pushed: boolean, onBack: () => void) {
+function useEscapeBack(pushed: boolean, onBack: () => void, beside: Beside) {
   const latest = useRef(onBack)
   useEffect(() => { latest.current = onBack })
   useEffect(() => {
     if (!pushed) return
     const heard = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || docked() || document.querySelector(LAYER)) return
+      if (e.key !== "Escape" || e.defaultPrevented || docked(beside) || document.querySelector(LAYER)) return
       if (e.target instanceof Element && e.target.closest(EDITABLE)) return
       e.preventDefault()
       latest.current()
     }
     document.addEventListener("keydown", heard)
     return () => document.removeEventListener("keydown", heard)
-  }, [pushed])
+  }, [pushed, beside])
 }
 
 /** A split route's inspector with no list to show yet: what goes there, and New rule list. */
@@ -186,11 +212,12 @@ function RoutePlaceholder({ onAdd }: { onAdd: () => void }) {
 }
 
 /** The docked inspector: on a phone its back bar first, then the pane of what it shows, or on a split route with no list a
- * placeholder. Pushed on a phone, its back bar takes the focus, so no keyboard comes up; back, the row it was pushed from takes it
- * again. `onAdd` opens Add rule list, into a bundle where it names one. */
-export function ListInspector({ view, inspect, route, pushed, backLabel, servers, onSelect, onBack, onAdd }: {
+ * placeholder, or what `children` is in place of a pane, as Rule lists' destination test. Pushed on a phone, its back bar takes
+ * the focus, so no keyboard comes up; back, the row it was pushed from takes it again. `beside` is where it docks from. `onAdd`
+ * opens Add rule list, into a bundle where it names one. */
+export function ListInspector({ view, inspect, route, pushed, backLabel, servers, beside = "dock", children, onSelect, onBack, onAdd }: {
   view: View; inspect: Inspect | null; route: RouteContext | null; pushed: boolean; backLabel: string
-  servers: Map<ServerView["id"], ServerView>
+  servers: Map<ServerView["id"], ServerView>; beside?: Beside; children?: ReactNode
   onSelect: (next: Inspect) => void; onBack: () => void; onAdd: (into: RuleSourceId | null) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
@@ -198,12 +225,12 @@ export function ListInspector({ view, inspect, route, pushed, backLabel, servers
   /* A push takes the focus into the inspector, where the page under it is hidden; its end gives it back to what pushed it. */
   const wasPushed = useRef(pushed)
   useEffect(() => {
-    const narrow = box.current !== null && !docked()
+    const narrow = box.current !== null && !docked(beside)
     if (pushed && !wasPushed.current && narrow) {
       /* A tap on a row's free ground leaves the keys on the body: the row it chose stands for it, by its first control. */
       const at = document.activeElement
       const row = document.querySelector<HTMLElement>("[data-slot=inspected] [aria-current=true]")
-      opener.current = at instanceof HTMLElement && at !== document.body ? at : row?.matches("button") ? row : row?.querySelector<HTMLElement>("button") ?? null
+      opener.current = at instanceof HTMLElement && at !== document.body ? at : row?.matches("a, button") ? row : row?.querySelector<HTMLElement>("a, button") ?? null
       box.current?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true })
     }
     if (!pushed && wasPushed.current) {
@@ -212,22 +239,22 @@ export function ListInspector({ view, inspect, route, pushed, backLabel, servers
       else if (focusLost()) { const heading = document.querySelector<HTMLElement>("[data-slot=main] h1"); if (heading) focusQuietly(heading) }
     }
     wasPushed.current = pushed
-  }, [pushed])
+  }, [pushed, beside])
   useFocusStays(box)
-  useEscapeBack(pushed, onBack)
+  useEscapeBack(pushed, onBack, beside)
   const list = inspect?.kind === "list" ? view.ruleLists.find((l) => l.id === inspect.id) : undefined
   const source = inspect?.kind === "source" ? view.ruleSources.find((s) => s.id === inspect.id) : undefined
   return (
-    <div ref={box} data-inspect={inspect === null ? "" : inspect.kind === "source" ? `source:${inspect.id}` : inspect.id}
+    <div ref={box} data-inspect={children ? "test" : inspect === null ? "" : inspect.kind === "source" ? `source:${inspect.id}` : inspect.id}
       className="bg-card text-card-foreground @container/pane flex min-w-0 flex-col rounded-lg border">
-      <div className="flex items-center border-b px-1 py-1 @dock/main:hidden">
+      <div className={cn("flex items-center border-b px-1 py-1", beside === "row" ? "@row/main:hidden" : "@dock/main:hidden")}>
         <Button data-back variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground min-w-0 font-normal" onClick={onBack}>
           <ChevronLeftIcon aria-hidden /><span className="truncate">{backLabel}</span>
         </Button>
       </div>
-      {list ? <ListPane key={list.id} list={list} view={view} route={route} servers={servers} onSelect={onSelect} />
-        : source ? <SourcePane key={source.id} source={source} view={view} route={route} servers={servers} onSelect={onSelect} onAdd={onAdd} />
-        : <RoutePlaceholder onAdd={() => onAdd(null)} />}
+      {children ?? (list ? <ListPane key={list.id} list={list} view={view} route={route} servers={servers} onSelect={onSelect} />
+        : source ? <SourcePane key={source.id} source={source} view={view} servers={servers} onSelect={onSelect} onAdd={onAdd} />
+        : <RoutePlaceholder onAdd={() => onAdd(null)} />)}
     </div>
   )
 }
@@ -251,7 +278,7 @@ export function UsedBy({ lists, view, servers, focus }: { lists: readonly RuleLi
   const navigate = useNavigate()
   /* On a phone the route opens as it is, its rules in sight, rather than under its inspector pushed over it again. */
   const openRoute = (e: MouseEvent, sr: SplitRouteView) => {
-    if (docked() || e.metaKey || e.ctrlKey || e.shiftKey) return
+    if (docked("dock") || e.metaKey || e.ctrlKey || e.shiftKey) return
     e.preventDefault()
     void navigate(splitRouteAt(sr.id), { state: { inApp: true } })
   }
