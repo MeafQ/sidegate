@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { after, before, describe, test } from "node:test"
 
-import { ServerView, SourceView } from "./schema.ts"
+import { MatchResponse, ServerView, SourceView, View } from "./schema.ts"
 
-const { acme, server, startFakeDaemon } = await import(new URL("../../tests/e2e/fake-daemon.mjs", import.meta.url).href)
+const { acme, homeLibrary, server, startFakeDaemon } = await import(new URL("../../tests/e2e/fake-daemon.mjs", import.meta.url).href)
 
 const H = (hours: number) => new Date(Date.now() - hours * 3600e3).toISOString()
 
@@ -41,15 +41,34 @@ describe("the fake daemon's source, as Go sends it", () => {
     assert.equal(res.status, 400, await res.clone().text())
   })
 
-  test("refuses a split route with a rule id twice as malformed, as Go does", async () => {
+  test("refuses a route with a rule id twice as malformed, naming the second rule, as Go does", async () => {
     const { csrf } = (await (await fetch(`${daemon.url}api/session`)).json()) as { csrf: string }
-    const rule = (list: string) => ({ id: "r1", list, exit: { kind: "block" } })
-    const res = await fetch(`${daemon.url}api/split-routes/home`, {
+    const rule = (entry: string) => ({ id: "r1", inline: [entry], refs: [], exit: { kind: "block" } })
+    const res = await fetch(`${daemon.url}api/routes/home`, {
       method: "PUT", headers: { "Content-Type": "application/json", "If-None-Match": "*", "X-Sidegate-Csrf": csrf, "Idempotency-Key": crypto.randomUUID() },
-      body: JSON.stringify({ name: "Home", default: { kind: "direct" }, rules: [rule("ads"), rule("us")] }),
+      body: JSON.stringify({ name: "Home", default: { kind: "direct" }, rules: [rule("ads.example"), rule("us.example")] }),
     })
     assert.equal(res.status, 422)
-    assert.equal(((await res.json()) as { reason: string }).reason, "malformed")
+    assert.deepEqual(await res.json(), { kind: "validation", reason: "malformed", message: 'rule "r1" is malformed or repeated', ruleIndex: 1 })
+  })
+})
+
+describe("the fake daemon's library, as Go sends it", () => {
+  test("the L2 shell's lists and routes parse as the page reads them, and a match test reads their entries", async () => {
+    const daemon: Daemon = await startFakeDaemon({ port: 0, dist: "", base: "/" })
+    try {
+      daemon.set(homeLibrary())
+      const view = View.parse(await (await fetch(`${daemon.url}api/state`)).json())
+      assert.deepEqual(view.routes.map((r) => [r.name, r.rules.length]), [["Home", 5], ["Work", 3]])
+      assert.deepEqual(view.lists.map((l) => l.name), ["Ad feed", "geoip.dat", "geosite.dat", "RoscomVPN", "Streaming", "Work tools"])
+      const { csrf } = (await (await fetch(`${daemon.url}api/session`)).json()) as { csrf: string }
+      const res = await fetch(`${daemon.url}api/match`, { method: "POST", headers: { "Content-Type": "application/json", "X-Sidegate-Csrf": csrf }, body: JSON.stringify({ query: "youtube.com" }) })
+      const match = MatchResponse.parse(await res.json())
+      assert.deepEqual(match.routes.find((r) => r.route === "home")?.winner, 0, "Home's first rule takes it")
+      assert.deepEqual(match.routes.find((r) => r.route === "home")?.shadowed, [2], "and its third would")
+    } finally {
+      await daemon.close()
+    }
   })
 })
 

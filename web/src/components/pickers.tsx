@@ -147,7 +147,7 @@ const Active = createContext<string | undefined>(undefined)
  * and pick on Enter with a stale name for the row, or none. A control takes the focus as a press gives it, with no ring until a
  * key is used, but WebKit focuses no button a press lands on and gives the focus to cmdk's list, from where the menu moves it on
  * to the control. `label` names the search. */
-function Menu({ highlighted, onHighlight, onType, children, ...props }: Omit<ComponentProps<typeof Command>, "value" | "onValueChange" | "onMouseDown" | "onFocus"> & {
+export function Menu({ highlighted, onHighlight, onType, children, ...props }: Omit<ComponentProps<typeof Command>, "value" | "onValueChange" | "onMouseDown" | "onFocus"> & {
   highlighted: string; onHighlight: (row: string) => void; onType?: (character: string) => void
 }) {
   const held = useRef("")

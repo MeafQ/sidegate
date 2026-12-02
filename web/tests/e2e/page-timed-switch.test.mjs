@@ -2,7 +2,7 @@
 // returns to as a use a delete has to free.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, ruleList, seedRules, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
 import { addSlot, daemon, newSlot, open, opened, requests, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
@@ -67,11 +67,11 @@ describe("a timed switch", () => {
       await page.keyboard.press("Escape")
       await opened(page).waitFor({ state: "detached" })
 
-      await page.goto(daemon.url + "split-routes/sr-home")
+      await page.goto(daemon.url + "routes/sr-home")
       for (const label of ["Exit of rule 1", "Everything else exit of Streams"]) {
         await page.getByRole("combobox", { name: label }).click()
         await opened(page).locator("[cmdk-list]").waitFor()
-        assert.equal(await holds(opened(page)).count(), 0, `${label}: a split route's Exits are for good`)
+        assert.equal(await holds(opened(page)).count(), 0, `${label}: a route's Exits are for good`)
         await page.keyboard.press("Escape")
         await opened(page).waitFor({ state: "detached" })
       }
@@ -266,11 +266,8 @@ describe("a timed switch", () => {
   })
 })
 
-/** A split route Streams of one rule, sr-home, which nothing uses yet. */
-const seedLists = () => daemon.set({
-  ...seedRules(ruleList("ads", "Ads", "ads.example\n")),
-  splitRoutes: new Map([["sr-home", splitRouteView("sr-home", 1, { name: "Streams", default: { kind: "direct" }, rules: [{ id: "r1", list: "ads", exit: { kind: "block" } }] })]]),
-})
+/** A route Streams of one rule, sr-home, which nothing uses yet. */
+const seedLists = () => daemon.set(library([manualList("ads", "Ads", "ads.example\n")], [routeOf("sr-home", "Streams", { kind: "direct" }, [rule("r1", { kind: "block" }, { refs: [{ source: "ads", slice: "" }] })])]))
 
 describe("the Exit a timed switch returns to, in a delete", () => {
   const dialogOf = (page) => page.getByRole("alertdialog")
@@ -331,21 +328,22 @@ describe("the Exit a timed switch returns to, in a delete", () => {
     }
   })
 
-  test("a split route a slot returns to says so in Used by, and its delete's row keeps the slot where it is", async () => {
+  test("a route a slot returns to says so in its facts, and its delete's row keeps the slot where it is", async () => {
     seed()
     seedLists()
-    timed({ kind: "direct" }, { kind: "split", split: "sr-home" })
-    const { page, close } = await open("split-routes/sr-home")
+    timed({ kind: "direct" }, { kind: "route", route: "sr-home" })
+    const { page, close } = await open("routes/sr-home", { width: 1280 })
     try {
+      await page.locator("[data-slot=route-heading]").getByRole("button", { name: "Rename Streams" }).waitFor()
       const line = page.locator("[data-slot=used-by]")
       await line.waitFor()
-      assert.equal((await line.innerText()).replace(/\s+/g, " "), "Used by EU (reverts)")
+      assert.equal((await line.innerText()).replace(/\s+/g, " "), "Used by EU (returns)")
       await page.getByRole("button", { name: "Delete Streams" }).click()
       const row = dialogOf(page).getByRole("region", { name: "Used by" }).getByRole("listitem")
       await row.getByRole("button", { name: "Keep Direct on EU" }).click()
       await row.waitFor({ state: "detached" })
       await deleteOf(page).click()
-      await until(() => requests("DELETE", "api/split-routes/sr-home").some((r) => r.status === 200), "Streams deleted")
+      await until(() => requests("DELETE", "api/routes/sr-home").some((r) => r.status === 200), "Streams deleted")
     } finally {
       await close()
     }

@@ -1,0 +1,230 @@
+/* A route's rule as one card (R1): one row, never opened or closed, its matches a box that opens the rule's match popover. Everything
+ * else is a card of the same row, its Exit where every rule's is.
+ *
+ * Slots: [grip] [n] [match box: every chip wrapping freely, each with its ×, then full-height `+` on the right opening the popover] |
+ * [→ Exit, 176px] [what its Exit does now, 112px] [× on a wide page, ⋯ on a phone]. On a phone the Exit and what it does take a line
+ * of their own under the rest, after a ↳. A chip is the name of a ref or an entry, a trouble's word after it; lit by a destination
+ * test, the brand's edge or a firmer one.
+ * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
+ * where the winning Exit is offline; `still` while the grip moves nothing; `locked` while the route's Save is out.
+ * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
+ * what it does. */
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
+import { useSortable } from "@dnd-kit/sortable"
+import { CSS } from "@dnd-kit/utilities"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
+import { TONE_TEXT } from "@/components/status"
+import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
+import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/components/rule-input"
+import type { MatchSourceView } from "@/lib/schema"
+import { cn } from "@/lib/utils"
+
+/** The row's grid: grip, matches and the controls on a phone, the Exit and what it does on a line of their own under them; wider,
+ * the Exit and what it does sit before the controls, in a column every card shares. */
+export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 pr-2 pl-1 @row/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+/** The leading track: the grip and the rule's number, 54px; Everything else's ↳ takes the same, so every match box starts in one line. */
+export const LEAD = "flex w-13.5 shrink-0 items-center gap-0.5"
+/** The Exit and what it does: a line of their own on a phone, after a ↳; wider, a column the matches point into with an →. */
+export const RIGHT = "order-last col-span-3 flex min-w-0 items-center gap-2 px-2 pt-2.5 @row/main:order-none @row/main:col-span-1 @row/main:px-0 @row/main:pt-0"
+export const EXIT_WIDTH = "min-w-0 flex-1 @row/main:w-44 @row/main:flex-none"
+/** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. */
+export const LATENCY = "flex min-w-26 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
+/** The controls' track, one icon button, which Everything else keeps empty so its Exit lines up. */
+export const CONTROLS = "flex w-7 shrink-0 items-center justify-end"
+/** What leads the Exit: an → from the matches on a wide page, a ↳ under them on a phone. */
+export function ExitLead() {
+  return (
+    <>
+      <ArrowRightIcon aria-hidden className="text-muted-foreground/60 hidden size-3.5 shrink-0 @row/main:block" />
+      <CornerDownRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0 @row/main:hidden" />
+    </>
+  )
+}
+
+/** A card: a destination test draws the winning one with the brand's edge and a tint of it, red where its Exit is offline, a
+ * shadowed one with a firmer edge, and dims the rest. */
+export const CARD = "bg-card text-card-foreground min-w-0 rounded-lg border transition-opacity"
+export const WON = "border-brand bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))]"
+export const WON_DOWN = "border-destructive bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]"
+export const SHADOWED = "border-foreground/30"
+export const DIM = "opacity-45"
+
+/** What a search draws on a rule: the words to mark, a destination's verdict, whether the rule misses (`dim`), and whether the
+ * winning rule's Exit is offline (`down`). */
+export type RuleSearch = { readonly words: string; readonly verdict: RuleVerdict | null; readonly dim: boolean; readonly down: boolean }
+
+export function RuleCard({ rule, n, total, rules, lists, still, locked, search, exit, segment, pin, editing, onEditing, onChange, onRemove, onMove }: {
+  rule: DraftRule; n: number; total: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]
+  still: boolean; locked: boolean; search: RuleSearch | null
+  /** The rule's Exit picker, an ExitMenu. */
+  exit: ReactNode
+  /** What the Exit does now, a RouteSegment, or what stands in for one. */
+  segment: ReactNode
+  pin: Pin | null
+  /** Its match popover is open. */
+  editing: boolean
+  onEditing: (open: boolean) => void
+  onChange: (patch: Partial<Pick<DraftRule, "inline" | "refs">>) => void
+  onRemove: () => void
+  onMove: (by: -1 | 1) => void
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.key, disabled: still })
+  const named = `rule ${n}`
+  const verdict = search?.verdict ?? null
+  const state = verdict?.state ?? null
+  const lit: Lit = state === "won" ? "won" : state === "shadowed" ? "shadowed" : null
+  /* A refusal pinned to the rule as a whole, or to an item of it, said under its row too, so it shows with the popover shut. */
+  return (
+    <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} aria-label={`Rule ${n}`}
+      style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
+      className={cn(CARD, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim && DIM, isDragging && "relative z-10 shadow-md")}>
+      <div className={HEADER}>
+        <span className={LEAD}>
+          <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"}
+            aria-disabled={still || undefined}
+            className={cn("text-muted-foreground tap-none size-8 min-h-10", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+            <GripVerticalIcon aria-hidden />
+          </Button>
+          <span aria-hidden className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[11.5px] font-medium tabular-nums">{n}</span>
+        </span>
+        <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
+          <PopoverAnchor asChild>
+            <MatchBox rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
+              onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
+          </PopoverAnchor>
+          {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
+        </Popover>
+        <div className={RIGHT}>
+          <ExitLead />
+          <div className={EXIT_WIDTH}>{exit}</div>
+          <span className={LATENCY}>{segment}</span>
+        </div>
+        <span className={CONTROLS}>
+          <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={onRemove} className="hidden @row/main:inline-flex">
+            <XIcon />
+          </Button>
+          <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
+        </span>
+      </div>
+      {pin !== null && <p role="alert" data-slot="rule-refusal" className="text-destructive px-3 pb-2 text-[11px] leading-tight [overflow-wrap:anywhere]">{pin.words}</p>}
+    </li>
+  )
+}
+
+/** Chips and their × remove button: 24px tall on a pointer, 28px under a finger, capped at 18rem wide, the × inset 2px from every border with an expanded hit area. */
+const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-transparent bg-muted pl-2 pr-0.5 text-[11px] font-medium pointer-coarse:h-7"
+const CHIP_LIT = { won: "border-brand bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-foreground", shadowed: "border-foreground/45 bg-transparent text-foreground" } as const
+const CHIP_TROUBLE = { bad: "border-destructive/30 bg-destructive/15 text-destructive", warn: "border-warning/30 bg-warning/15 text-warning" } as const
+const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-[22px]"
+const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5"
+
+/** An item as its chip draws it: lit, troubled, or plain; a text search's words marked; its × taking it out of the rule. */
+function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
+  const troubled = Boolean(item.trouble && !lit)
+  return (
+    <span data-chip data-lit={lit ?? undefined} className={cn(CHIP, lit ? CHIP_LIT[lit] : item.trouble && CHIP_TROUBLE[item.trouble.tone])} title={item.label}>
+      <span className={cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")}><Found text={item.label} query={words} /></span>
+      {troubled && item.trouble && <span className={cn("shrink-0 font-semibold", TONE_TEXT[item.trouble.tone])}>· {item.trouble.words}</span>}
+      <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} title="Remove" disabled={locked} onClick={onRemove}
+        className={cn(REMOVE,
+          troubled ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+          "focus-visible:ring-ring/60 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
+        <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
+      </button>
+    </span>
+  )
+}
+
+/** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
+ * to the right edge that stretches as the box grows. The box itself is no press: it anchors the popover. */
+function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, ref, ...anchor }: {
+  rule: DraftRule; n: number; lists: readonly MatchSourceView[]; words: string; verdict: RuleVerdict | null; lit: Lit; locked: boolean
+  onRemoveItem: (item: Item) => void
+  ref?: Ref<HTMLDivElement>
+} & ComponentProps<"div">) {
+  const q = words.trim().toLowerCase()
+  const items = itemsOf(rule, lists).map((item) => ({ item, lit: litOf(item, verdict, lit), found: q !== "" && item.label.toLowerCase().includes(q) }))
+  const rank = ({ item, lit, found }: (typeof items)[number]) => (lit || found ? 0 : item.trouble ? 1 : 2)
+  const sorted = items.toSorted((a, b) => rank(a) - rank(b))
+  const root = useRef<HTMLDivElement | null>(null)
+  const chips = useRef<HTMLDivElement>(null)
+  /* A removed chip's × had the keys: the × now in its place takes them, else the one before it, else the box's `+` button. */
+  const refocus = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const was = refocus.current
+    if (was === null) return
+    refocus.current = null
+    const removes = [...(chips.current?.querySelectorAll<HTMLElement>("[data-part=remove-match]") ?? [])]
+    const to = removes[Math.min(was, removes.length - 1)] ?? root.current?.querySelector<HTMLElement>("[data-part=matches]")
+    to?.focus({ preventScroll: true })
+  })
+  const remove = (item: Item, place: number) => {
+    if (locked) return
+    if (chips.current?.contains(document.activeElement)) refocus.current = place
+    onRemoveItem(item)
+  }
+  return (
+    <div ref={(el) => { root.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el }} {...anchor} data-slot="match-box"
+      className="bg-background/50 border-border focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors">
+      {sorted.length === 0 ? (
+        <PopoverTrigger asChild>
+          <button type="button" data-part="matches" aria-label={`Matches of rule ${n}`} aria-disabled={locked || undefined}
+            className="tap-none text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 flex min-h-10 w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
+            <span className="truncate">Add domains, IPs, or rulesets…</span>
+            <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+          </button>
+        </PopoverTrigger>
+      ) : (
+        <>
+          <div className="flex min-w-0 flex-1 items-center px-1.5 py-1.5">
+            <div ref={chips} data-slot="chips" className={CHIPS}>
+              {sorted.map(({ item, lit }, place) => <Chip key={item.key} item={item} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
+            </div>
+          </div>
+          <PopoverTrigger asChild>
+            <button type="button" data-part="matches" aria-label={`Add match to rule ${n}`}
+              title="Add match" aria-disabled={locked || undefined}
+              className="tap-none border-border/60 text-muted-foreground hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
+              <PlusIcon aria-hidden className="size-4" />
+            </button>
+          </PopoverTrigger>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** A phone's one press for a rule's own actions, so moving one never needs a drag. What an item does waits for the menu to close, so
+ * the focus it then moves to is not taken back by the menu on its way out. */
+function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
+  named: string; locked: boolean; first: boolean; last: boolean; onEdit: () => void; onMove: (by: -1 | 1) => void; onRemove: () => void
+}) {
+  const chosen = useRef<"edit" | "up" | "down" | "remove" | null>(null)
+  const afterClose = (e: Event) => {
+    const was = chosen.current
+    chosen.current = null
+    if (was === null) return
+    e.preventDefault()
+    if (was === "edit") onEdit()
+    else if (was === "remove") onRemove()
+    else onMove(was === "up" ? -1 : 1)
+  }
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" data-part="actions" variant="ghost" size="icon" className="@row/main:hidden" aria-label={`More for ${named}`} title="More">
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
+        <DropdownMenuItem disabled={locked} onSelect={() => { chosen.current = "edit" }}><ListPlusIcon />Edit matches</DropdownMenuItem>
+        <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />Move up</DropdownMenuItem>
+        <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />Move down</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />Remove</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}

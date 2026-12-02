@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, RefreshEvent, ReplacedEvent, RuleListText, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type Members, type RuleListId, type RuleSourceId, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, or disconnected since the feed first failed. A
  * disconnected page knows whether the feed is back, and is connected again once a read of the state lands after that. */
@@ -100,13 +100,19 @@ const StoredUrl = z.strictObject({ url: z.string() })
  * forgotten once no one shows it. */
 export const useSourceUrl = (id: SourceId, revision: number, enabled: boolean) =>
   useQuery({ ...READ, queryKey: keys.sourceUrl(id, revision), queryFn: async ({ signal }) => (await read(StoredUrl, `api/sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
-const SourceUrl = z.strictObject({ url: z.string(), revision: z.number().int().nonnegative() })
-/** A rule source's stored URL, as a source's, never cached. */
-export const useRuleSourceUrl = (id: RuleSourceId, revision: number, enabled: boolean) =>
-  useQuery({ ...READ, queryKey: keys.ruleSourceUrl(id, revision), queryFn: async ({ signal }) => (await read(SourceUrl, `api/rule-sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
-/** A pasted rule list's text and the revision it is of, read while its editor is open and forgotten after. */
-export const ruleListTextRead = (id: RuleListId, revision: number, enabled: boolean) =>
-  queryOptions({ ...READ, queryKey: keys.ruleListText(id, revision), queryFn: ({ signal }) => read(RuleListText, `api/rule-lists/${id}/text`, signal), enabled, gcTime: 0, staleTime: Infinity })
+/** A feed's stored URL, as a source's, never cached. */
+export const useListUrl = (id: ListId, revision: number, enabled: boolean) =>
+  useQuery({ ...READ, queryKey: keys.listUrl(id, revision), queryFn: async ({ signal }) => (await read(ListUrl, `api/lists/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
+/** Pasted text and the revision it is of, read while its editor is open and forgotten after. */
+export const listTextRead = (id: ListId, revision: number, enabled: boolean) =>
+  queryOptions({ ...READ, queryKey: keys.listText(id, revision), queryFn: ({ signal }) => read(ListText, `api/lists/${id}/text`, signal), enabled, gcTime: 0, staleTime: Infinity })
+/** A bundle's catalog at the list's revision, read when something asks for its tags: its page, or a rule's picker searching them. */
+export const catalogRead = (id: ListId, revision: number, enabled = true) =>
+  queryOptions({ ...READ, queryKey: keys.catalog(id, revision), queryFn: ({ signal }) => read(CatalogView, `api/lists/${id}/catalog`, signal), enabled, staleTime: Infinity })
+export const useCatalog = (id: ListId, revision: number, enabled = true) => useQuery(catalogRead(id, revision, enabled))
+/** Where a destination goes, against what the daemon last published and a draft's rules when one is sent. Null input asks nothing. */
+export const useMatch = (input: MatchInput | null) =>
+  useQuery({ ...READ, queryKey: keys.match(input ?? { query: "" }), queryFn: ({ signal }) => api.match(input as MatchInput, signal), enabled: input !== null, gcTime: 30_000 })
 export const useAnalytics = (q: AnalyticsQuery, enabled = true) => useQuery(analyticsRead(q, enabled))
 
 /** A preview of a rule as the page has it: no answer yet; refused or failed, with what the last answer matched if one stands; or

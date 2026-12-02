@@ -11,6 +11,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"sidegate/internal/domain"
 )
 
 // Xray's geosite.dat and geoip.dat: a GeoSiteList or GeoIPList, each field 1 of it one tagged list.
@@ -62,10 +64,7 @@ const (
 
 // TagInfo is one tagged list of a bundle: the entries it would give and those it skips, counted item by
 // item before repeats fold.
-type TagInfo struct {
-	Name                  string
-	Domains, IPs, Skipped int
-}
+type TagInfo = domain.TagInfo
 
 // Bundle is what a bundle holds, its tags in order of name.
 type Bundle struct {
@@ -212,28 +211,27 @@ func fieldsFrame(b []byte, cut, items bool) bool {
 // say whether it holds domains or IPs holds nothing to pick: ErrNoEntries.
 func InspectGeoDat(ctx context.Context, r io.Reader) (Bundle, error) {
 	counts := map[string]*TagInfo{}
-	format, err := walkGeoDat(ctx, r, func(name string) geoVisitor {
-		info := counts[name]
-		if info == nil {
-			info = &TagInfo{Name: name}
-			counts[name] = info
-		}
-		return &tagCounter{info: info}
-	})
+	format, _, _, err := collectGeoDat[string](ctx, r, nil, nil, counts)
 	if err != nil {
 		return Bundle{}, err
 	}
 	if format == "" {
 		return Bundle{}, ErrNoEntries
 	}
-	out := Bundle{Format: format, Tags: make([]TagInfo, 0, len(counts))}
-	for _, name := range slices.Sorted(maps.Keys(counts)) {
-		out.Tags = append(out.Tags, *counts[name])
-	}
+	out := Bundle{Format: format, Tags: catalogOf(counts)}
 	if err := ctx.Err(); err != nil { // Ended while the tags were sorted.
 		return Bundle{}, err
 	}
 	return out, nil
+}
+
+// catalogOf is counts in order of name.
+func catalogOf(counts map[string]*TagInfo) []TagInfo {
+	out := make([]TagInfo, 0, len(counts))
+	for _, name := range slices.Sorted(maps.Keys(counts)) {
+		out = append(out, *counts[name])
+	}
+	return out
 }
 
 // ParseGeoDat reads the tags pick names from a bundle into one list. A tag the bundle lacks fails it as
@@ -267,11 +265,12 @@ func ParseGeoDat(ctx context.Context, r io.Reader, pick []string) (Parsed, error
 }
 
 // collectGeoDat reads, in one pass through a bundle, the tags each list picks of it into that list's
-// collector, and says the bundle's format, the picked tags it lacks, and each list that failed apart
-// from the rest: a collector that refuses an item takes no more, and the pass goes on for the others.
-// A tag two lists pick is read once into both. A bundle framed wrong anywhere, a context that ended, or
-// collectors past what they may hold together fail the whole pass.
-func collectGeoDat[K comparable](ctx context.Context, r io.Reader, picks map[K][]string, into map[K]*collector) (Format, []string, map[K]error, error) {
+// collector, counting every tag into counts when it is given, and says the bundle's format, the picked
+// tags it lacks, and each list that failed apart from the rest: a collector that refuses an item takes
+// no more, and the pass goes on for the others. A tag two lists pick is read once into both. A bundle
+// framed wrong anywhere, a context that ended, or collectors past what they may hold together fail the
+// whole pass.
+func collectGeoDat[K comparable](ctx context.Context, r io.Reader, picks map[K][]string, into map[K]*collector, counts map[string]*TagInfo) (Format, []string, map[K]error, error) {
 	takers := map[string][]K{}
 	for list, tags := range picks {
 		for _, tag := range tags {
@@ -283,12 +282,19 @@ func collectGeoDat[K comparable](ctx context.Context, r io.Reader, picks map[K][
 	found := map[string]bool{}
 	broken := map[K]error{}
 	format, err := walkGeoDat(ctx, r, func(name string) geoVisitor {
-		lists := takers[name]
-		if len(lists) == 0 {
-			return skipTag{}
-		}
-		found[name] = true
 		var each fanout
+		if counts != nil {
+			info := counts[name]
+			if info == nil {
+				info = &TagInfo{Name: name}
+				counts[name] = info
+			}
+			each = append(each, &tagCounter{info: info})
+		}
+		lists := takers[name]
+		if len(lists) > 0 {
+			found[name] = true
+		}
 		for _, list := range lists {
 			if broken[list] == nil {
 				each = append(each, isolated[K]{v: &tagCollector{c: into[list], prefixes: map[netip.Prefix]bool{}}, list: list, broken: broken})

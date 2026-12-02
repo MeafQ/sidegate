@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
 import { useFadedEdges } from "@/lib/faded-edges"
-import { boardOutages, NEW_SPLIT_ROUTE, ownerOf, splitRouteAt } from "@/lib/slots"
+import { boardOutages, LISTS, NEW_ROUTE, ownerOf, routeAt } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
@@ -20,7 +20,7 @@ import type { Rating } from "@/lib/health"
 import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, type Dot, type Tone, type Trouble } from "@/lib/troubles"
 import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
-import type { AnalyticsBucket, Exit, GroupView, ServerView, SlotView, SourceView, SplitRouteView } from "@/lib/schema"
+import type { AnalyticsBucket, Exit, GroupView, RouteView, ServerView, SlotView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a slot can point at and holds servers: a whole subscription, or a set picked across them. */
@@ -80,10 +80,10 @@ export function useStandings() {
 /** A trouble's tone as a dot's colour. */
 const TONE_RATING = { bad: "bad", warn: "unstable" } as const satisfies Record<Tone, Rating>
 
-/** Rule lists' trouble, as its entry in the list says it. */
+/** Rulesets' trouble, as its entry in the list says it. */
 export function useListsTrouble(): Trouble[] {
   const view = useView()
-  return listsTrouble(view.data?.ruleSources ?? [], view.data?.ruleLists ?? [])
+  return listsTrouble(view.data?.lists ?? [])
 }
 
 /** The Dashboard's trouble, how many of its clients are down, or none, and the first of them on the board, offline before degraded. */
@@ -101,7 +101,7 @@ export function showTile(id: SlotView["id"]) {
   tile.focus({ preventScroll: true })
 }
 
-/** The list's worst dot, Rule lists' and the Dashboard's troubles among them, red before amber, or null while nothing in it is in
+/** The list's worst dot, Rulesets' and the Dashboard's troubles among them, red before amber, or null while nothing in it is in
  * trouble. */
 export function worstOf(standings: Map<string, Standing>, troubles: readonly Trouble[]): Extract<Rating, "bad" | "unstable"> | null {
   const ratings = [...[...standings.values()].map((s) => s.dot.rating), ...troubles.map((t) => TONE_RATING[t.tone])]
@@ -171,15 +171,14 @@ function ListWaiting({ failed }: { failed: boolean }) {
           ))}
         </div>
       )}
-      <Button variant="outline" className="w-full" disabled><PlusIcon />Add<ChevronDownIcon /></Button>
     </>
   )
 }
 
-/** Troubles of a split route in the sidebar: an offline exit on a slot using it, or an exit whose pool has no servers, by the
- * servers it resolves to, whatever its troubles say. */
-export function splitRouteTroubles(sr: SplitRouteView, view: Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[] }): Trouble[] {
-  const using = view.slots.filter((s) => s.exit.kind === "split" && s.exit.split === sr.id)
+/** Troubles of a route in the sidebar: an offline exit on a slot using it, or an exit whose pool has no servers, by the servers it
+ * resolves to, whatever its troubles say. */
+export function routeTroubles(sr: RouteView, view: Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[] }): Trouble[] {
+  const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
   if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
     return [{ kind: "servers", tone: "bad", words: "Exit offline" }]
   }
@@ -188,7 +187,7 @@ export function splitRouteTroubles(sr: SplitRouteView, view: Parameters<typeof o
   return []
 }
 
-/** The whole app's list: the dashboard, then every source, group and split route, then the pages about the daemon itself. `reveal` opens it at
+/** The whole app's list: the dashboard, then every source, group and route, then the pages about the daemon itself. `reveal` opens it at
  * the first entry whose dot has that colour, as the Menu button's dot promises. Under Dashboard stand how many of its clients are
  * down; where the list stands beside the page (`beside`), a press of it there brings the first of them into view, so one below the
  * fold is a press away and nothing above the board moves it. */
@@ -216,8 +215,9 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
   }, [revealed, read, listRoot])
   const sources = rows.filter((r) => r.kind === "source")
   const groups = rows.filter((r) => r.kind === "group")
-  const splitRoutes = view.data?.splitRoutes ?? []
-  const draftActive = pathname === NEW_GROUP || pathname === NEW_SPLIT_ROUTE
+  const routes = view.data?.routes ?? []
+  const draftActive = pathname === NEW_GROUP || pathname === NEW_ROUTE
+  const listsAt = pathname === LISTS || pathname.startsWith(`${LISTS}/`)
   const section = (title: string, list: Exitable[]) => list.length > 0 && (
     <div className="flex flex-col gap-0.5">
       <Quiet className="px-2 pb-1">{title}</Quiet>
@@ -249,34 +249,35 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
                 aside={listFailed && <FailedMark failed={listFailed} what="All servers" className="px-1.5" />} />
               {section("Sources", sources)}
               {section("Groups", groups)}
-              {splitRoutes.length > 0 && (
+              {routes.length > 0 && (
                 <div className="flex flex-col gap-0.5">
-                  <Quiet className="px-2 pb-1">Split routes</Quiet>
-                  {splitRoutes.map((sr) => {
-                    const to = splitRouteAt(sr.id)
-                    const troubles = splitRouteTroubles(sr, view.data)
+                  <Quiet className="px-2 pb-1">Routes</Quiet>
+                  {routes.map((sr) => {
+                    const to = routeAt(sr.id)
+                    const troubles = routeTroubles(sr, view.data)
                     const rating = troubles.length > 0 ? "bad" : undefined
                     return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<SplitIcon className={cn(rating === "bad" && "text-destructive")} />} troubles={troubles} rating={rating} />
                   })}
                 </div>
               )}
-              {/* A new group's or split route's draft has no entry of its own until it is saved, so Add stands for it. */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" aria-current={draftActive ? "page" : undefined} className={cn("w-full", draftActive && "border-transparent bg-muted dark:bg-muted")}><PlusIcon />Add<ChevronDownIcon /></Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftTo.current) { e.preventDefault(); navigate(draftTo.current, { state: { inApp: true } }) } draftTo.current = null }}>
-                  <DropdownMenuItem onSelect={onAdd}><PlusIcon />Source</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><LayersIcon />Group</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { draftTo.current = NEW_SPLIT_ROUTE }}><SplitIcon />Split route</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
             </>
           )}
         </div>
       </ScrollArea>
+      {/* Add stands under the list, never scrolled away: a new group's or route's draft has no entry of its own until it is saved, so
+          Add stands for it. */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" disabled={!view.data} aria-current={draftActive ? "page" : undefined} className={cn("w-full", draftActive && "border-transparent bg-muted dark:bg-muted")}><PlusIcon />Add<ChevronDownIcon /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftTo.current) { e.preventDefault(); navigate(draftTo.current, { state: { inApp: true } }) } draftTo.current = null }}>
+          <DropdownMenuItem onSelect={onAdd}><PlusIcon />Source</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><LayersIcon />Group</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_ROUTE }}><SplitIcon />Route</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <div className="flex flex-col gap-0.5">
-        <ListItem to="/rule-lists" at={pathname === "/rule-lists"} label="Rule lists" count={view.data?.ruleLists.length || undefined} media={<ListTreeIcon />} troubles={lists} rating={lists[0] && TONE_RATING[lists[0].tone]} />
+        <ListItem to={LISTS} at={listsAt} label="Rulesets" count={view.data?.lists.length || undefined} media={<ListTreeIcon />} troubles={lists} rating={lists[0] && TONE_RATING[lists[0].tone]} />
         <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
         <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
       </div>

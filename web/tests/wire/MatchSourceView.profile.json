@@ -1,0 +1,51 @@
+{
+  "kind": "feed",
+  "id": "profile",
+  "revision": 1,
+  "name": "Roscom",
+  "address": "sub.provider.example",
+  "hasHidden": true,
+  "holds": {
+    "kind": "profile",
+    "profileName": "RoscomVPN",
+    "order": [
+      "block",
+      "proxy",
+      "direct"
+    ],
+    "defaultExit": "proxy"
+  },
+  "refreshEverySeconds": 86400,
+  "paused": false,
+  "dueAt": "2026-11-04T13:00:00Z",
+  "fetch": {
+    "outcome": "failed",
+    "checkedAt": "2026-11-04T12:00:00Z",
+    "updatedAt": "2026-11-04T11:00:00Z",
+    "failures": 1,
+    "failureCode": "missing_tag",
+    "retryAfter": "2026-11-04T13:00:00Z",
+    "missingTags": [
+      "geosite:twitch-ads"
+    ]
+  },
+  "slices": [
+    {
+      "slice": "block:domains",
+      "domains": 2,
+      "ips": 0,
+      "skipped": 2,
+      "updatedAt": "2026-11-04T12:00:00Z",
+      "failure": null
+    },
+    {
+      "slice": "proxy:ips",
+      "domains": 0,
+      "ips": 1,
+      "skipped": 0,
+      "updatedAt": "2026-11-04T12:00:00Z",
+      "failure": "missing_upstream"
+    }
+  ],
+  "usedBy": []
+}

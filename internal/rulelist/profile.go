@@ -516,7 +516,7 @@ func (b BucketSpec) into(c *collector) error {
 // bundle reads one bundle a profile names, on the same guarded client, and says which tags picked of
 // it it lacks. It sends nothing of the profile's request. Its caller holds the heavy gate.
 func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileBucket]*collector) ([]string, *http.Response, error) {
-	resp, code := f.get(ctx, domain.NewSecret(n.url), domain.RuleSourceFetchState{})
+	resp, code := f.get(ctx, domain.NewSecret(n.url), domain.FeedFetch{})
 	if code != "" {
 		return nil, resp, codeError(code)
 	}
@@ -531,7 +531,7 @@ func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileB
 	case !isBundle:
 		return nil, resp, ErrNestedNotBundle
 	}
-	format, lacked, broken, err := collectGeoDat(ctx, body, n.picks, into)
+	format, lacked, broken, err := collectGeoDat(ctx, body, n.picks, into, nil)
 	switch {
 	case err == nil && format != "" && format != n.format:
 		err = ErrBinaryFormat

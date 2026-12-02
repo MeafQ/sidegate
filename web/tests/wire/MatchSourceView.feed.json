@@ -1,0 +1,34 @@
+{
+  "kind": "feed",
+  "id": "feed",
+  "revision": 1,
+  "name": "Ad feed",
+  "address": "raw.githubusercontent.com/org/repo/main/ads.txt",
+  "hasHidden": false,
+  "holds": {
+    "kind": "single"
+  },
+  "refreshEverySeconds": 3600,
+  "paused": false,
+  "dueAt": "2026-11-04T13:02:38.94Z",
+  "fetch": {
+    "outcome": "ok",
+    "checkedAt": "2026-11-04T12:00:00Z",
+    "updatedAt": "2026-11-04T12:00:00Z",
+    "failures": 0,
+    "failureCode": null,
+    "retryAfter": null,
+    "missingTags": []
+  },
+  "slices": [
+    {
+      "slice": "",
+      "domains": 1,
+      "ips": 1,
+      "skipped": 0,
+      "updatedAt": "2026-11-04T12:00:00Z",
+      "failure": null
+    }
+  ],
+  "usedBy": []
+}

@@ -2,14 +2,13 @@
 // by it, its keys, where the focus goes, and its sizes under a finger.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { ruleList, ruleView, seedRules, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
 import { daemon, open, opened, rowOf, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
 
-const US = ruleList("us", "US streaming", "video.example\n1.1.1.1/32\n")
-const ADS = ruleList("ads", "Ads", "ads.example\n")
-const GEO_URL = "https://cdn.example/v2fly/geosite.dat"
+const US = manualList("us", "US streaming", "video.example\n1.1.1.1/32\n")
+const ADS = manualList("ads", "Ads", "ads.example\n")
 const main = (page) => page.locator("[data-slot=main]")
 const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
 /** A coarse pointer, as a phone's finger. */
@@ -74,11 +73,11 @@ describe("a search field", () => {
     }
   })
 
-  test("on Rule lists, No match's Clear gives the keys to Search", async () => {
-    daemon.set(seedRules(US, ADS))
-    const { page, close } = await open("rule-lists", { width: 1280 })
+  test("on Rulesets, No match's Clear gives the keys to Search", async () => {
+    daemon.set(library([US, ADS]))
+    const { page, close } = await open("rulesets", { width: 1280 })
     try {
-      const search = main(page).getByRole("textbox", { name: "Search rule lists" })
+      const search = main(page).getByRole("textbox", { name: "Search rulesets, tags, or test a domain or IP" })
       await search.fill("zzzz")
       const line = main(page).locator("[data-slot=table-line]")
       await line.getByRole("button", { name: "Clear", exact: true }).click()
@@ -89,42 +88,17 @@ describe("a search field", () => {
     }
   })
 
-  test("a bundle's tag filter at 320px wraps Select all and Clear under it, and its × keeps the keys in it", async () => {
-    const { page, close } = await open("rule-lists", { width: 320, height: 800 })
+  test("a route's search: Enter on Clear search empties it and gives the keys back to it", async () => {
+    const { lists, routes } = library([US, ADS], [routeOf("sr-tv", "Home", { kind: "direct" }, [rule("r1", { kind: "direct" }, { refs: [{ source: "us", slice: "" }] })])])
+    const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, routes), createdAt: new Date(Date.now() + 60_000).toISOString() }
+    daemon.set({ lists, routes, slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
+    const { page, close } = await open("routes/sr-tv", { width: 1280 })
     try {
-      await main(page).getByRole("button", { name: "Add rule list" }).click()
-      const pane = page.getByRole("dialog", { name: "Add rule list" })
-      await pane.getByRole("textbox", { name: "URL or entries" }).fill(GEO_URL)
-      const filter = pane.getByPlaceholder(/^Filter \d+ tags…$/)
-      await filter.waitFor()
-      const row = filter.locator("xpath=../..")
-      const [field, all, clear] = [await filter.locator("xpath=..").boundingBox(), await row.getByRole("button", { name: "Select all" }).boundingBox(), await row.getByRole("button", { name: "Clear", exact: true }).boundingBox()]
-      assert.ok(all.y >= field.y + field.height, "Select all on a line of its own under the filter")
-      assert.ok(field.width >= 192, `the filter keeps its 12rem: ${field.width}`)
-      assert.ok(clear.x + clear.width <= field.x + field.width + 1, "Clear ends at the filter's right edge")
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, "no horizontal overflow")
-      await filter.fill("net")
-      await pane.getByRole("button", { name: "Clear filter" }).click()
-      assert.equal(await filter.inputValue(), "")
-      assert.ok(await focused(filter), "the keys in the filter")
-    } finally {
-      await close()
-    }
-  })
-
-  test("a split route's tester: Enter on Clear test empties it and gives the keys back to it", async () => {
-    daemon.set(seedRules(US, ADS))
-    const sr = splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "direct" } }] }, ["tv"])
-    const splits = new Map([["sr-tv", sr]])
-    const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules: [ruleView("r1", "us", { kind: "direct" })] }, splits), createdAt: new Date(Date.now() + 60_000).toISOString() }
-    daemon.set({ splitRoutes: splits, slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
-    const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
-    try {
-      const query = main(page).getByRole("textbox", { name: "Test a domain or IPv4" })
+      const query = main(page).getByRole("textbox", { name: "Search rules or test a domain or IP" })
       await query.fill("video.example")
       await page.keyboard.press("Tab")
-      const clear = main(page).getByRole("button", { name: "Clear test" })
-      assert.ok(await focused(clear), "one Tab from the field reaches Clear test")
+      const clear = main(page).getByRole("button", { name: "Clear search" })
+      assert.ok(await focused(clear), "one Tab from the field reaches Clear search")
       await page.keyboard.press("Enter")
       assert.equal(await query.inputValue(), "")
       assert.ok(await focused(query), "the keys back in the field")

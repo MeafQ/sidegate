@@ -1,5 +1,5 @@
-/* The one Delete ask for a source, a group, a split route, a rule list or a bundle or profile, with what it takes: every slot and
- * split route that names it, each repointed inline before the delete can go.
+/* The one Delete ask for a source, a group, a route or a list, with what it takes: every slot and route rule that names it, each
+ * repointed inline before the delete can go.
  *
  * Slots: title naming what goes, then a row per blocker (its name, its Exit menu, the line saying where its traffic goes), then
  * Cancel or Close and Delete.
@@ -15,75 +15,63 @@ import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
 import { useSlotWrite } from "@/components/slot-board"
-import { useSplitRouteWrite } from "@/components/split-route-write"
+import { useRouteRepoint } from "@/components/route-repoint"
 import { Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
-import type { Exit, GroupView, RuleListView, RuleSourceView, ServerView, SlotView, SourceView, SplitRouteView, SplitRuleView, UsageRef, View } from "@/lib/schema"
-import { deleteTakes } from "@/lib/rule-sources"
+import type { Exit, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { counted, timeLeft } from "@/lib/format"
-import { exitWords, listed, listName, sameExit } from "@/lib/slots"
+import { exitWords, listed, ruleWords, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** What a delete is of: a source, a group, a split route, a rule list or a bundle or profile with its lists, as the view has it now. */
+/** What a delete is of: a source, a group, a route or a list, as the view has it now. */
 export type Doomed =
   | { readonly kind: "source"; readonly source: SourceView }
   | { readonly kind: "group"; readonly group: GroupView }
-  | { readonly kind: "splitRoute"; readonly splitRoute: SplitRouteView }
-  | { readonly kind: "ruleList"; readonly ruleList: RuleListView }
-  | { readonly kind: "ruleSource"; readonly ruleSource: RuleSourceView }
+  | { readonly kind: "route"; readonly route: RouteView }
+  | { readonly kind: "list"; readonly list: MatchSourceView }
 
 const nameOf = (doomed: Doomed): string => {
   switch (doomed.kind) {
     case "source": return doomed.source.name
     case "group": return doomed.group.name
-    case "splitRoute": return doomed.splitRoute.name
-    case "ruleList": return doomed.ruleList.name
-    case "ruleSource": return doomed.ruleSource.name
+    case "route": return doomed.route.name
+    case "list": return doomed.list.name
   }
 }
 
-/** The delete's action, and what its press sends: a list that takes its source with it names that source's revision. */
-function deleteOf(doomed: Doomed, view: View): { action: Action<unknown, unknown, ItemWay>; pressed: unknown } {
+/** The delete's action. */
+function deleteOf(doomed: Doomed): Action<unknown, unknown, ItemWay> {
   switch (doomed.kind) {
-    case "source": return { action: actions.deleteSource(doomed.source.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
-    case "group": return { action: actions.deleteGroup(doomed.group.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
-    case "splitRoute": return { action: actions.deleteSplitRoute(doomed.splitRoute.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
-    case "ruleSource": return { action: actions.deleteRuleSource(doomed.ruleSource.id) as Action<unknown, unknown, ItemWay>, pressed: undefined }
-    case "ruleList": return {
-      action: actions.deleteRuleList(doomed.ruleList.id) as Action<unknown, unknown, ItemWay>,
-      pressed: deleteTakes(doomed.ruleList, view.ruleSources, view.ruleLists)?.revision ?? null,
-    }
+    case "source": return actions.deleteSource(doomed.source.id) as Action<unknown, unknown, ItemWay>
+    case "group": return actions.deleteGroup(doomed.group.id) as Action<unknown, unknown, ItemWay>
+    case "route": return actions.deleteRoute(doomed.route.id) as Action<unknown, unknown, ItemWay>
+    case "list": return actions.deleteList(doomed.list.id) as Action<unknown, unknown, ItemWay>
   }
 }
 
-/** What a list's delete takes with it: a single URL's, its URL; a bundle's last, the bundle. */
-function takesWords(doomed: Doomed, view: View): string | null {
-  if (doomed.kind !== "ruleList") return null
-  const source = deleteTakes(doomed.ruleList, view.ruleSources, view.ruleLists)
-  if (source === null) return null
-  return source.holds.kind === "single" ? "Its URL is deleted with it." : `This is the last list of ${source.name}, so the bundle is deleted with it.`
-}
+/** What a list's delete takes with it: a feed's URL, and every slice stored of it. */
+const takesWords = (doomed: Doomed): string | null =>
+  (doomed.kind !== "list" ? null : doomed.list.kind === "feed" ? "Its URL and everything read from it are deleted with it." : null)
 
-/** A route that would refuse the delete: a slot on it, a slot on another Exit whose timed switch returns to it, or a split route's
- * default (`rule: null`) or rule. A slot on it whose switch also returns to it is one row: a new Exit for good ends both. */
+/** A route that would refuse the delete: a slot on it, a slot on another Exit whose timed switch returns to it, or a route's default
+ * (`rule: null`) or rule. A slot on it whose switch also returns to it is one row: a new Exit for good ends both. */
 type Blocking =
   | { readonly kind: "slot"; readonly slot: SlotView }
   | { readonly kind: "slotRevert"; readonly slot: SlotView }
-  | { readonly kind: "split"; readonly splitRoute: SplitRouteView; readonly rule: SplitRuleView | null }
+  | { readonly kind: "route"; readonly route: RouteView; readonly rule: RouteRuleView | null }
 
 const usedByOf = (doomed: Doomed): readonly UsageRef[] => {
   switch (doomed.kind) {
     case "source": return doomed.source.usedBy
     case "group": return doomed.group.usedBy
-    case "splitRoute": return doomed.splitRoute.usedBy
-    case "ruleSource": return doomed.ruleSource.usedBy
-    case "ruleList": return doomed.ruleList.usedBy
+    case "route": return doomed.route.usedBy
+    case "list": return doomed.list.usedBy
   }
 }
 
@@ -98,34 +86,37 @@ function blockersOf(doomed: Doomed, view: View): Blocking[] {
         if (!slot || (ref.kind === "slotRevert" && on.has(ref.slot))) return []
         return [{ kind: ref.kind, slot }]
       }
-      case "split": {
-        const splitRoute = view.splitRoutes.find((s) => s.id === ref.split)
-        if (!splitRoute) return []
-        if (ref.rule === null) return [{ kind: "split", splitRoute, rule: null }]
-        const rule = splitRoute.rules.find((r) => r.id === ref.rule)
-        return rule ? [{ kind: "split", splitRoute, rule }] : []
+      case "route": {
+        const route = view.routes.find((s) => s.id === ref.route)
+        if (!route) return []
+        if (ref.rule === null) return [{ kind: "route", route, rule: null }]
+        const rule = route.rules.find((r) => r.id === ref.rule)
+        return rule ? [{ kind: "route", route, rule }] : []
       }
     }
   })
 }
 
 /** A blocker's row's key, which outlives the view that drew it. */
-const keyOf = (b: Blocking) => b.kind === "split" ? `split:${b.splitRoute.id}/${b.rule?.id ?? ""}` : `${b.kind}:${b.slot.id}`
+const keyOf = (b: Blocking) => b.kind === "route" ? `route:${b.route.id}/${b.rule?.id ?? ""}` : `${b.kind}:${b.slot.id}`
 
 /** A blocker the reader fixed, as the view has it now: its name, and the Exit its traffic goes to now, or null for a rule removed,
- * or a slot or split route gone from the view, deleted elsewhere, whose old Exit it no longer goes to. */
-function movedOf(b: Blocking, view: View, servers: Map<ServerView["id"], ServerView>): { name: string; to: string | null } {
-  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.splitRoutes)
-  if (b.kind !== "split") {
+ * or a slot or route gone from the view, deleted elsewhere, whose old Exit it no longer goes to. A rule a list's delete took the
+ * list out of says where it goes still, or that it is removed. */
+function movedOf(b: Blocking, doomed: Doomed, view: View, servers: Map<ServerView["id"], ServerView>): { name: string; to: string | null } {
+  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
+  if (b.kind !== "route") {
     const slot = view.slots.find((s) => s.id === b.slot.id)
     return { name: slot?.name ?? b.slot.name, to: slot ? words(slot.exit) : null }
   }
-  const splitRoute = view.splitRoutes.find((s) => s.id === b.splitRoute.id)
-  const routeName = splitRoute?.name ?? b.splitRoute.name
-  if (b.rule === null) return { name: `${routeName} (Everything else)`, to: splitRoute ? words(splitRoute.default) : null }
+  const route = view.routes.find((s) => s.id === b.route.id)
+  const routeName = route?.name ?? b.route.name
+  if (b.rule === null) return { name: `${routeName} (Everything else)`, to: route ? words(route.default) : null }
   const ruleId = b.rule.id
-  const rule = splitRoute?.rules.find((r) => r.id === ruleId)
-  return { name: `${routeName} (${listName(b.rule.list, view.ruleLists)})`, to: rule ? words(rule.exit) : null }
+  const rule = route?.rules.find((r) => r.id === ruleId)
+  const name = `${routeName} (${ruleWords(b.route.rules, ruleId)})`
+  if (doomed.kind === "list" && rule) return { name: `${name} without ${doomed.list.name}`, to: words(rule.exit) }
+  return { name, to: rule ? words(rule.exit) : null }
 }
 
 /** A route the reader moved off the doomed item: a tick, its name, and where its traffic goes now, or that its rule is removed. */
@@ -169,18 +160,18 @@ const doomedExitOf = (doomed: Doomed): Exit | undefined => {
   switch (doomed.kind) {
     case "group": return { kind: "group", group: doomed.group.id }
     case "source": return { kind: "source", source: doomed.source.id }
-    case "splitRoute": return { kind: "split", split: doomed.splitRoute.id }
-    case "ruleList": case "ruleSource": return undefined
+    case "route": return { kind: "route", route: doomed.route.id }
+    case "list": return undefined
   }
 }
 
-/** The Exits a delete takes with it, which a blocker's replacement can't be: the doomed group or split route, or a source with its
+/** The Exits a delete takes with it, which a blocker's replacement can't be: the doomed group or route, or a source with its
  * servers, the groups it removes, and All servers when it holds the last of them. */
 function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], ServerView>): ((exit: Exit) => boolean) | undefined {
   switch (doomed.kind) {
     case "group": return (exit) => exit.kind === "group" && exit.group === doomed.group.id
-    case "splitRoute": return (exit) => exit.kind === "split" && exit.split === doomed.splitRoute.id
-    case "ruleList": case "ruleSource": return undefined
+    case "route": return (exit) => exit.kind === "route" && exit.route === doomed.route.id
+    case "list": return undefined
     case "source": {
       const { id, removes, resolved } = doomed.source
       const lastOfAll = view.builtIns.find((b) => b.id === "all")?.resolved.every((s) => resolved.includes(s)) ?? false
@@ -211,7 +202,7 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
+        <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" allowRoute routes={view.routes} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
@@ -225,7 +216,7 @@ function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view:
   const write = useSlotWrite(slot, servers, "repoint", true)
   const now = useNow()
   const here = write.out === "exit"
-  const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.splitRoutes)
+  const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.routes)
   const left = slot.revert && timeLeft(slot.revert.at, now)
   return (
     <li className={ROW}>
@@ -242,33 +233,34 @@ function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view:
   )
 }
 
-/** A split route's rule or Everything else in the way. `twice`: another row is of the same split route, so its Remove names its rule. */
-function SplitBlocker({ splitRoute, rule, doomed, removes, view, servers, list, onPress, twice }: {
-  splitRoute: SplitRouteView; rule: SplitRuleView | null; doomed: Doomed; removes: boolean; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void
-  twice: boolean
+/** A route's rule or Everything else in the way. A list's delete takes the list out of the rule, and the rule with it when nothing of
+ * its own is left; anything else's picks the rule's Exit anew. */
+function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
+  route: RouteView; rule: RouteRuleView | null; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void
 }) {
-  const write = useSplitRouteWrite(splitRoute, servers, "repoint")
+  const write = useRouteRepoint(route, servers)
   const [acting, setActing] = useState(false)
   if (acting && !write.pending) setActing(false)
-  const of = rule ? listName(rule.list, view.ruleLists) : "Everything else"
-  const named = `${splitRoute.name} (${of})`
-  /* A list's own rows would each repeat its name: they say which rule it is and where it goes instead. */
-  const at = rule ? splitRoute.rules.findIndex((r) => r.id === rule.id) : -1
-  const shown = removes && rule ? `rule ${at + 1} → ${exitWords(rule.exit, view.groups, view.sources, servers, view.splitRoutes)}` : of
+  const at = rule ? route.rules.findIndex((r) => r.id === rule.id) : -1
+  const of = rule ? `rule ${at + 1}` : "Everything else"
+  const named = `${route.name} (${of})`
+  const unref = doomed.kind === "list" && rule !== null ? doomed.list.id : null
+  const shown = rule ? `${of} → ${exitWords(rule.exit, view.groups, view.sources, servers, view.routes)}` : of
   const here = acting && write.pending
   const current = rule ? write.shown.rules.find((r) => r.id === rule.id)?.exit ?? rule.exit : write.shown.default
   const doomedExit = doomedExitOf(doomed)
   const needsPick = doomedExit !== undefined && sameExit(current, doomedExit)
+  const takes = unref !== null && rule !== null && write.takesRule(rule.id, unref)
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{splitRoute.name}</span><Quiet> · {shown}</Quiet></span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{route.name}</span><Quiet> · {shown}</Quiet></span>
       </span>
       <span className={CONTROL}>
-        {removes && rule ? (
-          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={twice ? `Remove rule ${at + 1} of ${splitRoute.name}` : `Remove rule of ${splitRoute.name}`} busy={write.pending} spinning={here}
-            onClick={() => { setActing(true); onPress(); write.removeRule(rule.id) }}>Remove rule</BusyButton>
+        {unref !== null && rule ? (
+          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={`${takes ? "Remove" : "Take it out of"} rule ${at + 1} of ${route.name}`} busy={write.pending} spinning={here}
+            onClick={() => { setActing(true); onPress(); write.unref(rule.id, unref) }}>{takes ? "Remove rule" : "Remove from rule"}</BusyButton>
         ) : (
           <>
             <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" exclude={doomedExits(doomed, view, servers)}
@@ -343,7 +335,7 @@ function useNextFix(keys: readonly string[]) {
   return [rows, close] as const
 }
 
-/** Delete dialog with inline repointing for every slot or split route referencing the doomed source, group, split route or rule list.
+/** Delete dialog with inline repointing for every slot or route referencing the doomed source, group, route or list.
  * Once a row the reader pressed is gone, its fix saved, the dialog's way out is Close: Cancel would say it undoes what saved, and the
  * row's line says where its traffic goes now, in the place the row stood while others are still to fix, or on its own once none is. It is opened by a press
  * elsewhere, with no trigger of its own, so it keeps what had the focus then, a menu's trigger for an item of a menu, and gives the
@@ -358,33 +350,32 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
 }) {
   const source = doomed.kind === "source" ? doomed.source : null
   const name = nameOf(doomed)
-  const { action, pressed } = deleteOf(doomed, view)
-  const remove = useControl(action, "delete")
+  const remove = useControl(deleteOf(doomed), "delete")
   const blockers = blockersOf(doomed, view)
-  const ofList = doomed.kind === "ruleList" || doomed.kind === "ruleSource"
-  const takes = takesWords(doomed, view)
-  const allRules = blockers.length > 0 && blockers.every((b) => b.kind === "split" && b.rule !== null)
-  const allSlots = blockers.length > 0 && blockers.every((b) => b.kind !== "split")
+  const ofList = doomed.kind === "list"
+  const takes = takesWords(doomed)
+  const allRules = blockers.length > 0 && blockers.every((b) => b.kind === "route" && b.rule !== null)
+  const allSlots = blockers.length > 0 && blockers.every((b) => b.kind !== "route")
   const noun = allRules ? "rule" : allSlots ? "client" : "route"
   const reverts = blockers.filter((b) => b.kind === "slotRevert").length
   const fix = reverts === 0 ? { saves: "Choosing a replacement exit", enables: "Choose a new exit for" }
     : reverts === blockers.length ? { saves: "Keeping the current exit", enables: "Keep the current exit of" }
     : { saves: "Choosing a replacement exit or keeping the current exit", enables: "Choose a new exit or keep the current exit for" }
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
-  /* A split route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
-  const routes = new Set(blockers.flatMap((b) => (b.kind === "split" ? [b.splitRoute.id] : [])))
-  const interrupted = view.slots.filter((s) => s.exit.kind === "split" && routes.has(s.exit.split) && s.unifi.client === "present").map((s) => s.name)
+  /* A route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
+  const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
+  const interrupted = view.slots.filter((s) => s.exit.kind === "route" && routes.has(s.exit.route) && s.unifi.client === "present").map((s) => s.name)
   const interrupts = interrupted.length > 0 ? ` and interrupts ${listed(interrupted)}` : ""
   const failed = failureOf(useRead(stateRead))
   const deleting = deletingOf(remove, failed)
   const unread = deleting.kind === "reading" || deleting.kind === "failed"
   const blocked = blockers.length > 0 || unread
   const busy = deleting.kind === "out" || deleting.kind === "reading"
-  const press = () => remove.press(pressed, { what: name, shows: (refusal) => refusal.code === "referenced" })
+  const press = () => remove.press(undefined, { what: name, shows: (refusal) => refusal.code === "referenced" })
   const [fixing, setFixing] = useState<ReadonlyMap<string, Blocking>>(new Map())
   const [saved, setSaved] = useState(false)
   const keys = new Set(blockers.map(keyOf))
-  const moved = [...fixing].filter(([key]) => !keys.has(key)).map(([key, b]) => ({ key, ...movedOf(b, view, servers) }))
+  const moved = [...fixing].filter(([key]) => !keys.has(key)).map(([key, b]) => ({ key, ...movedOf(b, doomed, view, servers) }))
   /* Every row in the place it first stood, a fixed one too, so the rows still to fix never move up. */
   const [order, setOrder] = useState<readonly string[]>(() => [...keys])
   const added = [...keys].filter((key) => !order.includes(key))
@@ -412,10 +403,10 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
             <Quiet className="shrink-0">
               {blockers.length === 0 ? "Used by active routes — checking…"
-                : ofList ? `Used by ${counted(blockers.length, "rule")}. Remove ${blockers.length === 1 ? "it" : "them"} to enable Delete; removing a rule saves immediately${interrupts}.`
+                : ofList ? `Used by ${counted(blockers.length, "rule")}. Take it out of ${blockers.length === 1 ? "that rule" : "each"} to enable Delete; each saves immediately${interrupts}.`
                 : `Used by ${counted(blockers.length, noun)}. ${fix.enables} ${blockers.length === 1 ? "this" : "each"} ${noun} to enable Delete; ${fix.saves.toLowerCase()} saves immediately${interrupts}.`}
             </Quiet>
-            {/* As tall as a split route tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
+            {/* As tall as a routed tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
             <ul ref={listRef} style={{ maskImage: fadeMask }}
               onFocus={(e) => { if (e.target.matches(":focus-visible")) fadeClear(e.target.closest("li") ?? e.target) }}
               className="-mx-1 flex min-h-24 max-h-[min(24rem,60svh)] flex-1 flex-col overflow-y-auto px-1">
@@ -424,12 +415,11 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 if (b === undefined) {
                   const m = movedByKey.get(key)
                   const was = fixing.get(key)
-                  return m && was ? <MovedRow key={key} name={m.name} to={m.to} low={was.kind === "slotRevert" || (ofList && was.kind === "split" && was.rule !== null)} /> : null
+                  return m && was ? <MovedRow key={key} name={m.name} to={m.to} low={was.kind === "slotRevert" || (ofList && was.kind === "route" && was.rule !== null)} /> : null
                 }
                 return b.kind === "slot" ? <SlotBlocker key={key} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
                   : b.kind === "slotRevert" ? <RevertBlocker key={key} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
-                  : <SplitBlocker key={key} splitRoute={b.splitRoute} rule={b.rule} doomed={doomed} removes={ofList} view={view} servers={servers} list={list} onPress={fixes(b)}
-                    twice={blockers.filter((o) => o.kind === "split" && o.splitRoute.id === b.splitRoute.id).length > 1} />
+                  : <RouteBlocker key={key} route={b.route} rule={b.rule} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
               })}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
             </ul>
@@ -437,7 +427,6 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         )}
         {!blocked && moved.length > 0 && <section aria-label="Moved" className="text-xs/relaxed"><Moved moved={moved} /></section>}
         {!blocked && takes !== null && <Quiet className="text-xs/relaxed">{takes}</Quiet>}
-        {!blocked && doomed.kind === "ruleSource" && <Quiet className="text-xs/relaxed">Its lists and its URL are deleted with it.</Quiet>}
         {!blocked && source && (
           <section aria-label="Removes" className="flex flex-col gap-1 text-xs/relaxed">
             <Quiet>Removes</Quiet>

@@ -1244,20 +1244,20 @@ describe("Used by under a pool's heading", () => {
     }
   })
 
-  test("17. Used by names a client that reverts to the group, and a split route with a rule on it, each with the way to it", async () => {
+  test("17. Used by names a client that reverts to the group, and a route with a rule on it, each with the way to it", async () => {
     owners()
     const eu = daemon.slot("eu")
     const home = daemon.slot("home")
-    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: AURORA } }]
+    const rules = [{ id: "r1", inline: ["domain:video.example"], refs: [], exit: { kind: "group", group: AURORA } }]
     daemon.set({
-      splitRoutes: new Map([["sr-tv", { id: "sr-tv", revision: 1, name: "Living Room", default: { kind: "direct" }, rules, usedBy: [] }]]),
+      routes: new Map([["sr-tv", { id: "sr-tv", revision: 1, name: "Living Room", default: { kind: "direct" }, rules }]]),
       slots: new Map([["eu", { ...eu, exit: { kind: "direct" }, status: "direct", revert: { exit: { kind: "group", group: AURORA }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }], ["home", { ...home, exit: { kind: "direct" }, status: "direct" }]]),
     })
     const { page, close } = await open("groups/all-aurora")
     try {
       await usage(page).waitFor()
       assert.equal(await usedBy(page), "Used by EU (reverts) · Living Room")
-      assert.equal(await usage(page).getByRole("link", { name: "Living Room" }).getAttribute("href"), `${BASE}split-routes/sr-tv`)
+      assert.equal(await usage(page).getByRole("link", { name: "Living Room" }).getAttribute("href"), `${BASE}routes/sr-tv`)
       assert.equal(await controls(page).count(), 0, "read-only")
     } finally {
       await close()

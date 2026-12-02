@@ -1,0 +1,52 @@
+{
+  "kind": "feed",
+  "id": "bundle",
+  "revision": 4,
+  "name": "geosite.dat",
+  "address": "cdn.example/geosite.dat",
+  "hasHidden": true,
+  "holds": {
+    "kind": "geodat",
+    "format": "geosite",
+    "tags": 3
+  },
+  "refreshEverySeconds": 86400,
+  "paused": false,
+  "dueAt": "2026-11-05T12:20:26.88Z",
+  "fetch": {
+    "outcome": "partial",
+    "checkedAt": "2026-11-04T12:00:00Z",
+    "updatedAt": "2026-11-04T12:00:00Z",
+    "failures": 0,
+    "failureCode": null,
+    "retryAfter": null,
+    "missingTags": []
+  },
+  "slices": [
+    {
+      "slice": "gone",
+      "domains": 1,
+      "ips": 0,
+      "skipped": 2,
+      "updatedAt": null,
+      "failure": null
+    },
+    {
+      "slice": "netflix",
+      "domains": 1,
+      "ips": 0,
+      "skipped": 2,
+      "updatedAt": "2026-11-03T12:00:00Z",
+      "failure": null
+    },
+    {
+      "slice": "youtube",
+      "domains": 1,
+      "ips": 0,
+      "skipped": 2,
+      "updatedAt": "2026-11-03T12:00:00Z",
+      "failure": "missing_tag"
+    }
+  ],
+  "usedBy": []
+}

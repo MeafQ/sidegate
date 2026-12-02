@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { BusyButton } from "@/components/commit"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
-import { cardLines, ServerName, StabilityCell, StabilityMark } from "@/components/server"
+import { cardLines, ServerName, StabilityCell } from "@/components/server"
 import { Fact } from "@/components/card"
 import { LAST_KNOWN, Pending, PingFigures, Quiet, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
@@ -43,8 +43,8 @@ export function useConnectingGrace(createdAt: string, unestablished: boolean): b
   return grace !== null
 }
 
-/** Where a refused Exit is fixed, when it has a page: a group's, source's or split route's tab. */
-export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group" ? `/groups/${exit.group}` : exit.kind === "source" ? `/sources/${exit.source}` : exit.kind === "split" ? `/split-routes/${exit.split}` : undefined)
+/** Where a refused Exit is fixed, when it has a page: a group's, source's or route's tab. */
+export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group" ? `/groups/${exit.group}` : exit.kind === "source" ? `/sources/${exit.source}` : exit.kind === "route" ? `/routes/${exit.route}` : undefined)
 
 /** What a route's line reads beside the route. `picking`: an Exit pick of it is out. */
 export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>): (route: Route, picking?: boolean) => RouteFacts {
@@ -126,15 +126,15 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
 }
 
 /** A read-only segment's own look; the row it stands in sets its height, edges and padding. */
-const SEGMENT = "flex shrink-0 items-center justify-end gap-1.5 text-xs/relaxed font-normal tabular-nums whitespace-nowrap"
-/** A segment's ping: the typical and tail figures, the tail left out on a phone. */
+const SEGMENT = "flex h-7 shrink-0 items-center justify-end gap-1.5 text-xs leading-none font-normal tabular-nums whitespace-nowrap pointer-coarse:h-9"
+/** A segment's ping: the typical and tail figures, the tail left out on a phone, on the flag's centre line. */
 const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
-  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
+  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate leading-none"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
 
 /** The segment `exitSegment` names, at the end of a rule's Exit, read-only: the daemon picks a pool's server. A live pool's is the
  * flag and ping of the server it is on, whose card names the server and says its ping and stability; Switching while it moves; or
  * its reason. An owner with no servers opens its page, as All servers can't, and a pool with servers and none up says Offline. One
- * server's is its ping and stability, whose card says more, or Offline. `className` places it in its row. */
+ * server's is its ping alone, its card the same as a pool's, so every segment's ping ends in one column; or Offline. `className` places it in its row. */
 export function RouteSegment({ segment, servers, view, className }: { segment: ExitSegment; view: View; servers: Servers; className?: string }) {
   const now = useNow()
   const at = cn(SEGMENT, className)
@@ -156,11 +156,11 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
       if (segment.line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>Offline</span>
       const { server } = segment.line
       const stability = stabilityOf(server.health, now)
+      const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
       return (
-        <Fact asChild lines={() => cardLines(stability)} label={`${server.label}: ${pingPair(server.health)}. ${stability.heard}`} side="left">
+        <Fact asChild lines={lines} label={`${server.label}: ${pingPair(server.health)}. ${stability.heard}`} side="left">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
             {ping(server.health)}
-            <StabilityMark stability={stability} />
           </button>
         </Fact>
       )

@@ -1,10 +1,9 @@
 import { z } from "zod"
-import { tagKeys } from "@/lib/rule-tags"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, GroupPreview, GroupView, ProbeResult, UsageRef, RuleListMatch, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, Session, SettingsView, SlotView, SourceView, SplitRouteView, UpdateView,
-  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type Members, type RuleListId, type RuleListInput, type RuleSourceId, type RuleSourceInput, type RuleSourceUpdate, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type SplitRouteId, type SplitRouteInput, type View,
+  ChangeEvent, EntryFault, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
+  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -20,10 +19,11 @@ export function newId(): string {
  * and the change feed. A write's response means durable acceptance, not applied readiness: what follows arrives through `events`. */
 export interface Api {
   previewGroup(members: Members, signal?: AbortSignal): Promise<GroupPreview>
-  /** What a URL holds, one the owner typed or a stored rule source's, which the daemon reads and never sends back. Stores nothing. */
-  inspectRuleSource(target: { url: string } | { sourceId: RuleSourceId }, signal?: AbortSignal): Promise<RuleSourceInspection>
-  /** Which stored lists match a domain or an IPv4 address, read of what the daemon last published. Stores nothing. */
-  matchRuleLists(query: string, signal?: AbortSignal): Promise<RuleListMatch>
+  /** What a URL holds, one the owner typed or a stored feed's, which the daemon reads and never sends back. Stores nothing. */
+  inspectList(target: { url: string } | { sourceId: ListId }, signal?: AbortSignal): Promise<ListInspection>
+  /** Where a domain or an IPv4 address goes: every stored slice that holds it, each saved route's verdict, and a draft's when one is
+   * sent, read of what the daemon last published. Stores nothing. */
+  match(input: MatchInput, signal?: AbortSignal): Promise<MatchResponse>
   /** Ends when the check did. `auto` is the page's own, which the daemon keeps to once a day and to its setting. */
   checkForUpdate(auto: boolean): Promise<UpdateView>
   /** One press of Update, sent once: what became of it is read from api/update. */
@@ -65,24 +65,16 @@ const REVISION_HEADER = "Sidegate-Revision"
 const NO_ANSWER = "Gateway not answering"
 /** A check answers in 15 s at most, and 20 s leaves its way there and back. */
 const CHECK_MS = 20_000
-/** A rule list's fetch before its write or an inspection ends in 45 s at most, rulelist.FetchTimeout, a multi-MB bundle's download
- * and decoding with it. 60 s leaves its way there and back. */
+/** A feed's read before its write, an inspection, or a route's save that loads a bundle's tag ends in 45 s at most, a multi-MB bundle's
+ * download and decoding with it. 60 s leaves its way there and back. */
 export const LIST_FETCH_MS = 60_000
-/** How long a new rule list's write waits: a pasted list's fetches nothing, so it ends as any write does; one of a URL or a bundle reads
- * it first. */
-const fetchesFirst = (pressed: RuleListInput | RuleSourceInput) => ("origin" in pressed && pressed.origin.kind === "manual" ? END_MS : LIST_FETCH_MS)
-/** How long a stored rule list's write waits: only a bundle list whose tags change reads its bundle first, so a pasted list's, a
- * profile list's and a rename's end as any write does. `stored` is the list's origin as the page has it. */
-const listFetches = (stored: RuleListView["origin"] | null) => (pressed: RuleListInput) => {
-  const { origin } = pressed
-  if (origin.kind === "manual" || origin.pick.kind !== "tags") return END_MS
-  const was = stored?.kind === "from" && stored.pick.kind === "tags" ? tagKeys(stored.pick.tags) : null
-  return was !== null && JSON.stringify(was) === JSON.stringify(tagKeys(origin.pick.tags)) ? END_MS : LIST_FETCH_MS
-}
+/** How long a list's write waits: a feed's new URL is read first; pasted text, a rename and a schedule read nothing. */
+const listFetches = (pressed: MatchSourceInput) => (pressed.kind === "feed" && pressed.url !== undefined ? LIST_FETCH_MS : END_MS)
 /** A reason the page doesn't know, or none, is worded by the message. */
 const ErrorBody = z.object({
   kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
   existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(),
+  ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), fault: EntryFault.optional(), ref: SliceRef.optional(),
 })
 const MISMATCH = "Bad answer from the gateway: page and daemon may differ in version"
 const SIGNED_OUT = "Signed out of UniFi. Sign in again."
@@ -123,9 +115,13 @@ function answerOf(res: Response, text: string, schema: z.ZodType<unknown>): Answ
   if (revision === null) return { kind: "unknown", status: res.status }
   const stored = res.status === 412 ? daemon.data.revision ?? etagRevision(res) : null
   if (stored !== null) return { kind: "conflict", revision, stored }
-  const { existingSourceId, existingName } = daemon.data
-  const refused = { kind: "refused", revision, status: res.status, code: kind, reason, detail: daemon.data.detail ?? null, message } as const
-  return existingSourceId === undefined ? refused : { ...refused, existing: { sourceId: existingSourceId, name: existingName ?? "" } }
+  const { existingSourceId, existingName, ruleIndex, entryIndex, entry, fault, ref } = daemon.data
+  const pinned = ruleIndex === undefined ? undefined : { ruleIndex, ...(entryIndex === undefined ? {} : { entryIndex }), ...(entry === undefined ? {} : { entry }), ...(fault === undefined ? {} : { fault }), ...(ref === undefined ? {} : { ref }) }
+  return {
+    kind: "refused", revision, status: res.status, code: kind, reason, detail: daemon.data.detail ?? null, message,
+    ...(existingSourceId === undefined ? {} : { existing: { sourceId: existingSourceId, name: existingName ?? "" } }),
+    ...(pinned === undefined ? {} : { pinned }),
+  }
 }
 
 function liveApi(): Api & {
@@ -259,8 +255,8 @@ function liveApi(): Api & {
     session,
     read,
     previewGroup: (members, signal) => unkeyed(GroupPreview, "api/groups/preview", { members }, signal),
-    inspectRuleSource: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(RuleSourceInspection, "api/rule-sources/inspect", target, limited), signal),
-    matchRuleLists: (query, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(RuleListMatch, "api/rule-lists/match", { query }, limited), signal),
+    inspectList: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(ListInspection, "api/lists/inspect", target, limited), signal),
+    match: (input, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(MatchResponse, "api/match", input, limited), signal),
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
@@ -318,7 +314,7 @@ const none = () => undefined
 const SLOTS = { listed: (data: ReadData) => (data as View).slots }
 const SOURCES = { listed: (data: ReadData) => (data as View).sources }
 const GROUPS = { listed: (data: ReadData) => (data as View).groups }
-const SPLIT_ROUTES = { listed: (data: ReadData) => (data as View).splitRoutes }
+const ROUTES = { listed: (data: ReadData) => (data as View).routes }
 /** Which making of source `id` the view lists: two at one id were made at different times. One stored before the daemon kept the
  * time is the one made before any it keeps. */
 const sourceMade = (id: SourceId) => (data: ReadData) => {
@@ -329,7 +325,7 @@ const sourceMade = (id: SourceId) => (data: ReadData) => {
 /** The ways into a slot's one write: its tile, a delete dialog's blocker row, and Delete. */
 const SLOT_WAYS = ["tile", "repoint", "delete"] as const
 export type SlotWay = (typeof SLOT_WAYS)[number]
-/** The ways into a source's, group's, split route's or rule list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
+/** The ways into a source's, group's, route's or list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
 const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
 /** The ways into a source's one refresh: the heading's Refresh, the Retry in its card, or the Refresh or Retry in the table's place. */
@@ -362,31 +358,17 @@ export const actions = {
   createGroup: (opening: string): Action<GroupCreate, GroupView> => ({ control: control(`new-group:${opening}`), method: "PUT", path: "api/groups", creates: GROUPS, body: whole, settles: "state", answer: GroupView }),
   /** Save as group: a new group at once, on one control so a second waits for the first. */
   newGroup: { control: control("group:new"), method: "PUT", path: "api/groups", creates: GROUPS, body: whole<GroupCreate>, settles: "state", answer: GroupView } satisfies Action<GroupCreate, GroupView>,
-  /** A stored split route's settings and rename. */
-  splitRoute: (id: SplitRouteId): Action<SplitRouteInput, SplitRouteView, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/split-routes/${id}`, body: whole, settles: "state", answer: SplitRouteView }),
-  deleteSplitRoute: (id: SplitRouteId): Action<void, unknown, ItemWay> => ({ control: control(`split-route:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/split-routes/${id}`, body: none, settles: "state", answer: accepted }),
-  createSplitRoute: (opening: string): Action<SplitRouteInput, SplitRouteView> => ({ control: control(`new-split-route:${opening}`), method: "PUT", path: "api/split-routes", creates: SPLIT_ROUTES, body: whole, settles: "state", answer: SplitRouteView }),
-  /** A stored rule list's settings: its name, its pasted text, or the tags it picks of a bundle, which are read before the write lands,
-   * so a change of them waits LIST_FETCH_MS for an answer; anything else reads nothing, and waits as any write does. `stored` is its
-   * origin as the page has it, null for one it doesn't know. */
-  ruleList: (id: RuleListId, stored: RuleListView["origin"] | null): Action<RuleListInput, RuleListView, ItemWay> => ({ control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-lists/${id}`, body: whole, settles: "state", answer: RuleListView, endMs: listFetches(stored) }),
-  /** A list's delete. A single source's list, and a bundle's last, take their source with them, so they name its revision. */
-  deleteRuleList: (id: RuleListId): Action<number | null, unknown, ItemWay> => ({
-    control: control(`rule-list:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-lists/${id}`, body: none, settles: "state", answer: accepted,
-    to: (sourceRevision) => (sourceRevision === null ? `api/rule-lists/${id}` : `api/rule-lists/${id}?sourceRevision=${sourceRevision}`),
-  }),
-  /** One opening of Add rule list: pasted text, or a list of tags of a bundle stored already, at an id the daemon picks; or a new rule
-   * source and the lists it starts with, which the daemon reads the URL for before it lands. One action, so the dialog's draft is one
-   * whichever it sends. */
-  addRuleList: (opening: string): Action<RuleListInput | RuleSourceInput, RuleListView | RuleSourceCreated> => ({
-    control: control(`add-rule-list:${opening}`), method: "PUT", path: "api/rule-lists", to: (pressed) => ("initial" in pressed ? "api/rule-sources" : "api/rule-lists"),
-    body: whole, settles: "state", answer: z.union([RuleSourceCreated, RuleListView]), endMs: fetchesFirst,
-  }),
-  /** A stored rule source's settings: its name, URL and schedule. A new URL is read first; a rename or a schedule alone reads nothing. */
-  ruleSource: (id: RuleSourceId): Action<RuleSourceUpdate, RuleSourceView, ItemWay> => ({ control: control(`rule-source:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/rule-sources/${id}`, body: whole, settles: "state", answer: RuleSourceView, endMs: (pressed) => (pressed.url === null ? END_MS : LIST_FETCH_MS) }),
-  /** A source's delete, its lists and URL with it. */
-  deleteRuleSource: (id: RuleSourceId): Action<void, unknown, ItemWay> => ({ control: control(`rule-source:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/rule-sources/${id}`, body: none, settles: "state", answer: accepted }),
-  refreshRuleSource: (id: RuleSourceId): Action<void, unknown> => ({ control: control(`refresh-rule-source:${id}`), method: "POST", path: `api/rule-sources/${id}/refresh`, body: none, settles: "state", answer: accepted }),
+  /** A stored route's one document: its name, rules and default, in one write under one If-Match. A save that newly refers to a bundle's
+   * tag not loaded yet reads it first, so it waits LIST_FETCH_MS. */
+  route: (id: RouteId): Action<RouteInput, RouteView, ItemWay> => ({ control: control(`route:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/routes/${id}`, body: whole, settles: "state", answer: RouteView, endMs: () => LIST_FETCH_MS }),
+  deleteRoute: (id: RouteId): Action<void, unknown, ItemWay> => ({ control: control(`route:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/routes/${id}`, body: none, settles: "state", answer: accepted }),
+  createRoute: (opening: string): Action<RouteInput, RouteView> => ({ control: control(`new-route:${opening}`), method: "PUT", path: "api/routes", creates: ROUTES, body: whole, settles: "state", answer: RouteView, endMs: () => LIST_FETCH_MS }),
+  /** A stored list's settings: its name, its pasted text, or a feed's URL, schedule and pause. A feed's new URL is read first. */
+  list: (id: ListId): Action<MatchSourceInput, MatchSourceView, ItemWay> => ({ control: control(`list:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/lists/${id}`, body: whole, settles: "state", answer: MatchSourceView, endMs: listFetches }),
+  deleteList: (id: ListId): Action<void, unknown, ItemWay> => ({ control: control(`list:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/lists/${id}`, body: none, settles: "state", answer: accepted }),
+  /** One opening of Add list: pasted text, or a feed's URL the daemon reads before it lands, at an id the daemon makes. */
+  addList: (opening: string): Action<MatchSourceInput, MatchSourceView> => ({ control: control(`add-list:${opening}`), method: "PUT", path: "api/lists", body: whole, settles: "state", answer: MatchSourceView, endMs: listFetches }),
+  refreshList: (id: ListId): Action<void, unknown> => ({ control: control(`refresh-list:${id}`), method: "POST", path: `api/lists/${id}/refresh`, body: none, settles: "state", answer: accepted }),
   tick: (group: GroupId, server: LineageId): Action<{ ticked: boolean }, GroupView> => ({
     control: control(`tick:${group}:${server}`), method: "PUT", path: `api/groups/${group}/ticked/${server}`, body: ({ ticked }) => ({ ticked }), settles: "state", answer: GroupView,
   }),

@@ -1,0 +1,19 @@
+{
+  "query": "www.video.example",
+  "draft": {
+    "rules": [
+      {
+        "id": "r1",
+        "inline": [
+          "video.example"
+        ],
+        "refs": [
+          {
+            "source": "streaming",
+            "slice": ""
+          }
+        ]
+      }
+    ]
+  }
+}

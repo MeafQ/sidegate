@@ -16,21 +16,21 @@ import { RATING_WORDS, STANDING_WORDS, rate, serverStanding } from "@/lib/health
 import { feedOrder } from "@/lib/outbound"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, ServerView, SlotView, SourceView, View } from "@/lib/schema"
-import { carryExit, carryName, defaultRoute, exitWords, listName, routesOf, type Carry } from "@/lib/slots"
+import { carryExit, carryName, defaultRoute, exitWords, routesOf, ruleWords, type Carry } from "@/lib/slots"
 
 /** Whether an Exit is this source or group. */
 const isExit = (row: Exitable, exit: Exit) =>
   row.kind === "source" ? exit.kind === "source" && exit.source === row.source.id : exit.kind === "group" && exit.group === row.group.id
 
 /** The servers routes are on right now through this source or group. */
-const inUseThrough = (row: Exitable, slots: SlotView[], splitRoutes: View["splitRoutes"]) =>
-  new Set(slots.flatMap((slot) => routesOf(slot, splitRoutes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
+const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) =>
+  new Set(slots.flatMap((slot) => routesOf(slot, routes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
-/** Which routes a server carries, and through what: a slot by its name, a rule by its slot's and its list's, and the pool a
+/** Which routes a server carries, and through what: a slot by its name, a rule by its slot's and its place, and the pool a
  * route goes through. Group or source membership alone isn't use. On `here`'s own tab, a route whose Exit is `here` names no pool. */
 function carrying(server: ServerView, slots: SlotView[], view: View, here?: Exitable): Carry[] {
-  return slots.flatMap((slot) => [{ ...defaultRoute(slot, view.splitRoutes), slot: slot.name, rule: null }, ...slot.rules.map((rule) => ({ ...rule, slot: slot.name, rule: listName(rule.list, view.ruleLists) }))]).flatMap(({ exit, appliedServer, slot, rule }): Carry[] => {
-    const words = exitWords(exit, view.groups, view.sources, new Map(), view.splitRoutes)
+  return slots.flatMap((slot) => [{ ...defaultRoute(slot, view.routes), slot: slot.name, rule: null }, ...slot.rules.map((rule) => ({ ...rule, slot: slot.name, rule: ruleWords(slot.rules, rule.id) }))]).flatMap(({ exit, appliedServer, slot, rule }): Carry[] => {
+    const words = exitWords(exit, view.groups, view.sources, new Map(), view.routes)
     if (exit.kind === "server") return exit.server === server.id ? [{ slot, rule, via: null, exit: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
@@ -220,7 +220,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     if (folds && members.length === 0) setShowOthers(true)
     box.tick(s)
   }))
-  const active = here && inUseThrough(here, view.slots, view.splitRoutes)
+  const active = here && inUseThrough(here, view.slots, view.routes)
   const grouped = useMemo(() => ofSource && groupsByHome(pool), [ofSource, pool])
   const sections = useMemo<Section[] | null>(() => (grouped && source && visible.length > 0 ? sectionsOf(visible, source) : null), [grouped, source, visible])
   const headed = useMemo(() => new Set(grouped && source ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [s.heading.key as string] : [])) : []), [grouped, source, pool])

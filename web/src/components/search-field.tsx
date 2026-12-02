@@ -5,7 +5,7 @@
  * Variant predicate: `collapsible` collapses it to its button while it is empty and away from the keys, or disabled; else it is
  * the field. A menu's search is cmdk's input (`renderInput`), which keeps Escape for the menu (`escapeClears`).
  * Worst-case fit: the text scrolls inside the field, as wide as its holder gives; under a finger it stands 36px tall (`h-field`),
- * its button 36px square, and the × reaches 44px within the field's own edge. */
+ * its button 36px square, and the × reaches 44px tall, never left over the text. */
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react"
 import { SearchIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -90,9 +90,9 @@ export function SearchField({ value, onValueChange, onClear, hasValue, icon = <S
       )}
       {held && !disabled && (
         <InputGroupAddon align="inline-end">
-          {/* Its ink lifts under the pointer, which reads on any ground. Under a finger 28px, its hit area widened to 44px over the
-           * text and up to the field's edge, from inside its border. */}
-          <InputGroupButton size="icon-xs" aria-label={clearLabel} className="text-muted-foreground hover:text-foreground pointer-coarse:size-7 pointer-coarse:after:-left-3 pointer-coarse:after:-right-1.5"
+          {/* Its ink lifts under the pointer, which reads on any ground. Under a finger 32px, its hit area 44px tall and widened only
+           * to the field's edge, never over the text, which keeps every press inside its own box. */}
+          <InputGroupButton size="icon-xs" aria-label={clearLabel} className="text-muted-foreground hover:text-foreground pointer-coarse:h-8 pointer-coarse:w-11 pointer-coarse:after:left-0 pointer-coarse:after:-right-1"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setOpen(true)

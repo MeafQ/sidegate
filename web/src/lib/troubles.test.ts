@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { CLIENT_TROUBLES, dotWords, groupState, NAME_IN_USE, REQUIRED, isExpired, lastWorked, refusalWords, splitRouteRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { CLIENT_TROUBLES, dotWords, groupState, NAME_IN_USE, REQUIRED, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -444,14 +444,14 @@ describe("UniFi's standing", () => {
   })
 })
 
-describe("a split route's refusal", () => {
+describe("a route's refusal", () => {
   const refusal = (reason: string) => ({ reason, detail: null, message: `daemon says ${reason}` })
   test("asks for a rule where a group's asks for a filter or servers", () => {
-    assert.equal(splitRouteRefusalWords(refusal("ruleMissing")), "Add at least one rule")
+    assert.equal(routeRefusalWords(refusal("ruleMissing")), "Add at least one rule")
     assert.equal(refusalWords(refusal("ruleMissing")), "Add a filter or select servers")
   })
   test("says every other reason as any refusal does", () => {
-    for (const reason of ["nameTaken", "ruleListGone", "unknownReason"]) assert.equal(splitRouteRefusalWords(refusal(reason)), refusalWords(refusal(reason)))
+    for (const reason of ["nameTaken", "listGone", "unknownReason"]) assert.equal(routeRefusalWords(refusal(reason)), refusalWords(refusal(reason)))
   })
 
   test("a late refusal of a name reads as the field's own check of it does", () => {

@@ -36,9 +36,9 @@ func served(t *testing.T, h http.HandlerFunc) (*Fetcher, *httptest.Server) {
 }
 
 // readSingle reads location as a single list, on state's validators.
-func readSingle(f *Fetcher, location string, state domain.RuleSourceFetchState) SourceRead {
+func readSingle(f *Fetcher, location string, state domain.FeedFetch) SourceRead {
 	return f.Read(context.Background(), SourceRequest{Basis: SourceBasis{Source: "s1", Revision: 3}, Location: domain.NewSecret(location),
-		Shape: domain.ShapeSingle, State: state, Conditional: true})
+		Holds: domain.HoldsSingle, State: state, Conditional: true})
 }
 
 func TestAFetchedListIsParsedAndItsValidatorsKept(t *testing.T) {
@@ -49,14 +49,14 @@ func TestAFetchedListIsParsedAndItsValidatorsKept(t *testing.T) {
 		w.Header().Set("Last-Modified", "Sun, 01 Nov 2026 10:00:00 GMT")
 		w.Write([]byte("example.com\n1.1.1.1\n::1\n10.0.0.1\n"))
 	})
-	got := readSingle(f, srv.URL, domain.RuleSourceFetchState{Failures: 2, Failure: "timeout", RetryAfter: t0.Add(-time.Hour)})
+	got := readSingle(f, srv.URL, domain.FeedFetch{Failures: 2, Failure: "timeout", RetryAfter: t0.Add(-time.Hour)})
 	if got.Outcome != fetch.Updated || got.Basis != (SourceBasis{Source: "s1", Revision: 3}) {
 		t.Fatalf("%+v", got)
 	}
 	if !slices.Equal(got.Single.Domains, []string{"domain:example.com"}) || !slices.Equal(got.Single.IPs, []string{"1.1.1.1/32"}) || got.Single.Skipped != 2 {
 		t.Errorf("snapshot %+v", got.Single)
 	}
-	want := domain.RuleSourceFetchState{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0, UpdatedAt: t0, Outcome: domain.OutcomeOK}
+	want := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0, UpdatedAt: t0, Outcome: domain.OutcomeOK}
 	if !reflect.DeepEqual(got.Next, want) {
 		t.Errorf("state %+v", got.Next)
 	}
@@ -72,7 +72,7 @@ func TestA304KeepsTheSnapshotAndTheValidatorsItLeavesOut(t *testing.T) {
 		w.Header().Set("ETag", `"v2"`)
 		w.WriteHeader(http.StatusNotModified)
 	})
-	was := domain.RuleSourceFetchState{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour), Failures: 1, Failure: "timeout"}
+	was := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour), Failures: 1, Failure: "timeout"}
 	got := readSingle(f, srv.URL, was)
 	want := was
 	want.ETag, want.CheckedAt, want.Failures, want.Failure, want.Outcome = `"v2"`, t0, 0, "", domain.OutcomeUnchanged
@@ -82,11 +82,11 @@ func TestA304KeepsTheSnapshotAndTheValidatorsItLeavesOut(t *testing.T) {
 	if asked.Get("If-None-Match") != `"v1"` || asked.Get("If-Modified-Since") != was.LastModified {
 		t.Errorf("asked with %v", asked)
 	}
-	if got := readSingle(f, srv.URL, domain.RuleSourceFetchState{}); got.Next.Failure != string(fetch.FailUnexpected304) {
+	if got := readSingle(f, srv.URL, domain.FeedFetch{}); got.Next.Failure != string(fetch.FailUnexpected304) {
 		t.Errorf("a 304 to a request with no validators: %+v", got.Next)
 	}
 	asked = nil
-	forced := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(srv.URL), Shape: domain.ShapeSingle, State: was})
+	forced := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(srv.URL), Holds: domain.HoldsSingle, State: was})
 	if forced.Next.Failure != string(fetch.FailUnexpected304) || asked.Get("If-None-Match") != "" || asked.Get("If-Modified-Since") != "" {
 		t.Errorf("a read for the body sent %v and took its 304 as %+v", asked, forced.Next)
 	}
@@ -138,7 +138,7 @@ func TestAFailedFetchKeepsTheLastValidatorsAndSaysWhy(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, srv := served(t, c.serve)
-			was := domain.RuleSourceFetchState{ETag: `"v1"`, UpdatedAt: t0.Add(-time.Hour)}
+			was := domain.FeedFetch{ETag: `"v1"`, UpdatedAt: t0.Add(-time.Hour)}
 			got := readSingle(f, srv.URL, was)
 			want := was
 			want.CheckedAt, want.Failures, want.Failure, want.Outcome = t0, 1, string(c.want), domain.OutcomeFailed
@@ -156,7 +156,7 @@ func TestAGzippedListIsRead(t *testing.T) {
 		gz.Write([]byte("example.com\n"))
 		gz.Close()
 	})
-	if got := readSingle(f, srv.URL, domain.RuleSourceFetchState{}); got.Outcome != fetch.Updated {
+	if got := readSingle(f, srv.URL, domain.FeedFetch{}); got.Outcome != fetch.Updated {
 		t.Errorf("%+v", got)
 	}
 }
@@ -166,8 +166,8 @@ func TestRetryAfterIsAFloorNoScheduleShortens(t *testing.T) {
 		w.Header().Set("Retry-After", "86400")
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
-	got := readSingle(f, srv.URL, domain.RuleSourceFetchState{})
-	if due := Due(domain.RuleSource{ID: "s1", RefreshEvery: time.Hour}, got.Next); !due.Equal(t0.Add(24 * time.Hour)) {
+	got := readSingle(f, srv.URL, domain.FeedFetch{})
+	if due := Due("s1", domain.ListFeed{RefreshEvery: time.Hour}, got.Next); !due.Equal(t0.Add(24 * time.Hour)) {
 		t.Errorf("due %v", due)
 	}
 }
@@ -187,45 +187,46 @@ func TestTheClientReachesOnlyPublicHTTPS(t *testing.T) {
 		"file:///etc/passwd":             fetch.FailInvalidLocation,
 		"":                               fetch.FailInvalidLocation,
 	} {
-		if got := readSingle(f, location, domain.RuleSourceFetchState{}); got.Outcome != fetch.FetchFailed || got.Next.Failure != string(want) {
+		if got := readSingle(f, location, domain.FeedFetch{}); got.Outcome != fetch.FetchFailed || got.Next.Failure != string(want) {
 			t.Errorf("%s: %+v", location, got.Next)
 		}
 	}
 }
 
 func TestDue(t *testing.T) {
-	remote := domain.RuleSource{ID: "s1", RefreshEvery: 3 * time.Hour}
+	remote := domain.ListFeed{RefreshEvery: 3 * time.Hour}
 	within := func(at time.Time, after time.Duration) bool {
 		d := at.Sub(t0)
 		return d >= after && d <= after+after/20
 	}
 	for _, c := range []struct {
 		name  string
-		r     domain.RuleSource
-		state domain.RuleSourceFetchState
+		r     domain.ListFeed
+		state domain.FeedFetch
 		ok    func(time.Time) bool
 	}{
-		{"never fetched", remote, domain.RuleSourceFetchState{}, time.Time.IsZero},
-		{"paused", domain.RuleSource{ID: "s1", Paused: true}, domain.RuleSourceFetchState{CheckedAt: t0}, fetch.Never.Equal},
-		{"after a success", remote, domain.RuleSourceFetchState{CheckedAt: t0}, func(at time.Time) bool { return within(at, 3*time.Hour) }},
-		{"with no interval", domain.RuleSource{ID: "s1"}, domain.RuleSourceFetchState{CheckedAt: t0}, func(at time.Time) bool { return within(at, fetch.DefaultRefresh) }},
-		{"after a failure", remote, domain.RuleSourceFetchState{CheckedAt: t0, Failures: 1}, func(at time.Time) bool { return within(at, time.Minute) }},
-		{"after many", remote, domain.RuleSourceFetchState{CheckedAt: t0, Failures: 9}, func(at time.Time) bool { return within(at, time.Hour) }},
+		{"never fetched", remote, domain.FeedFetch{}, time.Time.IsZero},
+		{"paused", domain.ListFeed{Paused: true}, domain.FeedFetch{CheckedAt: t0}, fetch.Never.Equal},
+		{"after a success", remote, domain.FeedFetch{CheckedAt: t0}, func(at time.Time) bool { return within(at, 3*time.Hour) }},
+		{"with no interval", domain.ListFeed{}, domain.FeedFetch{CheckedAt: t0}, func(at time.Time) bool { return within(at, fetch.DefaultRefresh) }},
+		{"after a failure", remote, domain.FeedFetch{CheckedAt: t0, Failures: 1}, func(at time.Time) bool { return within(at, time.Minute) }},
+		{"after many", remote, domain.FeedFetch{CheckedAt: t0, Failures: 9}, func(at time.Time) bool { return within(at, time.Hour) }},
 	} {
-		if at := Due(c.r, c.state); !c.ok(at) {
+		if at := Due("s1", c.r, c.state); !c.ok(at) {
 			t.Errorf("%s: due %v", c.name, at)
 		}
 	}
 }
 
-// readBundle reads location as a bundle for picks, on no validator.
-func readBundle(f *Fetcher, location string, picks map[domain.RuleListID][]string) SourceRead {
+// readBundle reads location as a bundle for tags, on no validator.
+func readBundle(f *Fetcher, location string, tags ...string) SourceRead {
 	return f.Read(context.Background(), SourceRequest{Basis: SourceBasis{Source: "s1", Revision: 3}, Location: domain.NewSecret(location),
-		Shape: domain.ShapeBundle, Picks: picks})
+		Holds: domain.HoldsGeoDat, Tags: tags})
 }
 
-// A bundle is read once for every list picked of it, and each list takes its tags or fails alone.
-func TestABundleIsReadOnceForEveryList(t *testing.T) {
+// A bundle is read once for every tag asked of it, with its catalog, and each tag takes its entries or
+// fails alone.
+func TestABundleIsReadOnceForEveryTag(t *testing.T) {
 	body := sites()
 	reads := 0
 	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) {
@@ -244,18 +245,21 @@ func TestABundleIsReadOnceForEveryList(t *testing.T) {
 		gz.Write(body)
 		gz.Close()
 	})
-	got := readBundle(f, srv.URL+"/geosite.dat", map[domain.RuleListID][]string{"a": {"youtube", "xbox"}, "b": {"youtube", "nope", "gone"}, "c": {"xbox"}})
-	if got.Outcome != fetch.Updated || reads != 1 || got.Bundle != domain.BundleGeoSite || got.Next.ETag != `"b1"` {
+	got := readBundle(f, srv.URL+"/geosite.dat", "youtube", "xbox", "nope")
+	if got.Outcome != fetch.Updated || reads != 1 || got.Holds != domain.HoldsGeoDat || got.Bundle != domain.BundleGeoSite || got.Next.ETag != `"b1"` {
 		t.Fatalf("%d reads, %+v", reads, got)
 	}
-	if a := got.Lists["a"]; a.Failure != "" || len(a.Snapshot.Domains) != 5 {
-		t.Errorf("a took %+v", a)
+	if !slices.EqualFunc(got.Catalog, []TagInfo{{Name: "google"}, {Name: "xbox"}, {Name: "youtube"}}, func(a, b TagInfo) bool { return a.Name == b.Name }) {
+		t.Errorf("catalog %+v", got.Catalog)
 	}
-	if b := got.Lists["b"]; b.Failure != FailMissingTag || !slices.Equal(b.Missing, []string{"gone", "nope"}) || !b.Snapshot.Empty() {
-		t.Errorf("b took %+v", b)
+	if y := got.Tags["youtube"]; y.Failure != "" || y.Snapshot.Empty() {
+		t.Errorf("youtube took %+v", y)
 	}
-	if c := got.Lists["c"]; c.Failure != "" || c.Snapshot.Empty() {
-		t.Errorf("c took %+v", c)
+	if n := got.Tags["nope"]; n.Failure != FailMissingTag || !slices.Equal(n.Missing, []string{"nope"}) || !n.Snapshot.Empty() {
+		t.Errorf("nope took %+v", n)
+	}
+	if x := got.Tags["xbox"]; x.Failure != "" || x.Snapshot.Empty() {
+		t.Errorf("xbox took %+v", x)
 	}
 	for name, c := range map[string]struct {
 		path string
@@ -264,17 +268,17 @@ func TestABundleIsReadOnceForEveryList(t *testing.T) {
 		"one list where a bundle was": {"/list.txt", FailFormatChanged},
 		"a bundle cut short":          {"/cut.dat", fetch.FailUnknownFormat},
 	} {
-		got := readBundle(f, srv.URL+c.path, map[domain.RuleListID][]string{"a": {"youtube"}})
-		if got.Outcome != fetch.FetchFailed || got.Next.Failure != string(c.want) || got.Lists != nil {
+		got := readBundle(f, srv.URL+c.path, "youtube")
+		if got.Outcome != fetch.FetchFailed || got.Next.Failure != string(c.want) || got.Tags != nil {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
-	wrong := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(srv.URL + "/geosite.dat"), Shape: domain.ShapeBundle, Bundle: domain.BundleGeoIP,
-		Picks: map[domain.RuleListID][]string{"a": {"youtube"}}})
+	wrong := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(srv.URL + "/geosite.dat"), Holds: domain.HoldsGeoDat, Bundle: domain.BundleGeoIP,
+		Tags: []string{"youtube"}})
 	if wrong.Next.Failure != string(FailFormatChanged) {
 		t.Errorf("a geoip source that now holds sites: %+v", wrong.Next)
 	}
-	if single := readSingle(f, srv.URL+"/geosite.dat", domain.RuleSourceFetchState{}); single.Next.Failure != string(FailFormatChanged) {
+	if single := readSingle(f, srv.URL+"/geosite.dat", domain.FeedFetch{}); single.Next.Failure != string(FailFormatChanged) {
 		t.Errorf("a single list that is now a bundle: %+v", single.Next)
 	}
 }
@@ -285,37 +289,24 @@ func TestAMalformedItemFailsTheRead(t *testing.T) {
 	for name, item := range malformedItems() {
 		body := pickedBeside(item)
 		f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) { w.Write(body) })
-		got := readBundle(f, srv.URL, map[domain.RuleListID][]string{"l": {"picked"}})
-		if got.Outcome != fetch.FetchFailed || len(got.Lists) != 0 || got.Next.Outcome != domain.OutcomeFailed {
-			t.Errorf("%s: read %v, %+v, %+v", name, got.Outcome, got.Lists, got.Next)
+		got := readBundle(f, srv.URL, "picked")
+		if got.Outcome != fetch.FetchFailed || len(got.Tags) != 0 || got.Next.Outcome != domain.OutcomeFailed {
+			t.Errorf("%s: read %v, %+v, %+v", name, got.Outcome, got.Tags, got.Next)
 		}
 	}
 }
 
-// A list that holds too many entries, or none, fails alone, and lists that pick one tag many times over
-// can't together hold past what one list may.
-func TestABundlesListsAreBoundedApartAndTogether(t *testing.T) {
-	var names []site
-	for i := range MaxEntries/2 + 1 {
-		names = append(names, site{geoRootDomain, fmt.Sprintf("h%d.example", i)})
-	}
-	big := geoSite("big", names...)
+// A tag that holds too many entries, or none, fails alone.
+func TestABundlesTagsAreBoundedApart(t *testing.T) {
 	var huge []site
 	for i := range MaxEntries + 1 {
 		huge = append(huge, site{geoRootDomain, fmt.Sprintf("x%d.example", i)})
 	}
-	body := bundleOf(sites(), big, geoSite("huge", huge...), geoSite("keywords", site{geoPlain, "keyword"}))
+	body := bundleOf(sites(), geoSite("huge", huge...), geoSite("keywords", site{geoPlain, "keyword"}))
 	f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) { w.Write(body) })
-	got := readBundle(f, srv.URL, map[domain.RuleListID][]string{"ok": {"xbox"}, "huge": {"huge"}, "none": {"keywords"}})
-	if got.Outcome != fetch.Updated || got.Lists["ok"].Failure != "" || got.Lists["huge"].Failure != fetch.FailTooManyEntries || got.Lists["none"].Failure != fetch.FailNoUsableEntries {
-		t.Errorf("%+v", got.Lists)
-	}
-	many := map[domain.RuleListID][]string{}
-	for i := range 6 {
-		many[domain.RuleListID(fmt.Sprint(i))] = []string{"big"}
-	}
-	if got := readBundle(f, srv.URL, many); got.Outcome != fetch.FetchFailed || got.Next.Failure != string(FailBudgetExceeded) {
-		t.Errorf("six lists of one long tag: %+v", got.Next)
+	got := readBundle(f, srv.URL, "xbox", "huge", "keywords")
+	if got.Outcome != fetch.Updated || got.Tags["xbox"].Failure != "" || got.Tags["huge"].Failure != fetch.FailTooManyEntries || got.Tags["keywords"].Failure != fetch.FailNoUsableEntries {
+		t.Errorf("%+v", got.Tags)
 	}
 }
 
@@ -335,11 +326,10 @@ func TestABundleMayBeLargerThanOneList(t *testing.T) {
 			w.Write(huge)
 		}
 	})
-	picks := map[domain.RuleListID][]string{"a": {"xbox"}}
-	if got := readBundle(f, srv.URL+"/large", picks); got.Outcome != fetch.Updated {
+	if got := readBundle(f, srv.URL+"/large", "xbox"); got.Outcome != fetch.Updated {
 		t.Errorf("a 24 MiB bundle: %+v", got.Next)
 	}
-	if got := readBundle(f, srv.URL+"/huge", picks); got.Next.Failure != string(fetch.FailTooLarge) {
+	if got := readBundle(f, srv.URL+"/huge", "xbox"); got.Next.Failure != string(fetch.FailTooLarge) {
 		t.Errorf("a 34 MiB bundle: %+v", got.Next)
 	}
 }
@@ -413,12 +403,11 @@ func TestBundlesDecodeOneAtATime(t *testing.T) {
 	if _, code := f.Inspect(ctx, domain.NewSecret(srv.URL)); code != fetch.FailTimeout {
 		t.Errorf("an inspection beside another decoding: %s", code)
 	}
-	picks := map[domain.RuleListID][]string{"a": {"xbox"}}
-	if got := f.Read(ctx, SourceRequest{Location: domain.NewSecret(srv.URL), Shape: domain.ShapeBundle, Picks: picks}); got.Next.Failure != string(fetch.FailTimeout) {
+	if got := f.Read(ctx, SourceRequest{Location: domain.NewSecret(srv.URL), Holds: domain.HoldsGeoDat, Tags: []string{"xbox"}}); got.Next.Failure != string(fetch.FailTimeout) {
 		t.Errorf("a fetch beside another decoding: %+v", got.Next)
 	}
 	done := make(chan SourceRead)
-	go func() { done <- readBundle(f, srv.URL, picks) }()
+	go func() { done <- readBundle(f, srv.URL, "xbox") }()
 	select {
 	case got := <-done:
 		t.Fatalf("a decoding ran beside another: %+v", got)
@@ -490,8 +479,8 @@ func TestABundleFramedWrongInAnUnpickedTagFails(t *testing.T) {
 		t.Fatal("the bundle's head isn't a bundle's")
 	}
 	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) { w.Write(body) })
-	got := readBundle(f, srv.URL, map[domain.RuleListID][]string{"a": {"picked"}})
-	if got.Outcome != fetch.FetchFailed || got.Next.Failure != string(fetch.FailUnknownFormat) || got.Lists != nil {
+	got := readBundle(f, srv.URL, "picked")
+	if got.Outcome != fetch.FetchFailed || got.Next.Failure != string(fetch.FailUnknownFormat) || got.Tags != nil {
 		t.Errorf("a bundle framed wrong past its picked tag: %+v", got)
 	}
 	if _, err := ParseGeoDat(context.Background(), bytes.NewReader(body), []string{"picked"}); !errors.Is(err, ErrBinaryFormat) {
@@ -499,22 +488,22 @@ func TestABundleFramedWrongInAnUnpickedTagFails(t *testing.T) {
 	}
 }
 
-// A bundle that holds none of the tags picked of it is still a bundle of its kind, so each list says
-// which of its tags it lacks.
-func TestABundleWithNoPickedTagNamesEachListsMissingTags(t *testing.T) {
+// A bundle that holds none of the tags asked of it is still a bundle of its kind, so each tag says it is
+// missing.
+func TestABundleWithNoAskedTagNamesEachMissingTag(t *testing.T) {
 	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) { w.Write(sites()) })
-	got := readBundle(f, srv.URL, map[domain.RuleListID][]string{"a": {"gone"}, "b": {"nope", "gone2"}})
-	if got.Outcome != fetch.Updated || got.Bundle != domain.BundleGeoSite || len(got.Lists) != 2 {
+	got := readBundle(f, srv.URL, "gone", "nope")
+	if got.Outcome != fetch.Updated || got.Bundle != domain.BundleGeoSite || len(got.Tags) != 2 {
 		t.Fatalf("read %+v", got)
 	}
-	for id, want := range map[domain.RuleListID][]string{"a": {"gone"}, "b": {"gone2", "nope"}} {
-		if l := got.Lists[id]; l.Failure != FailMissingTag || !slices.Equal(l.Missing, want) {
-			t.Errorf("%s took %+v", id, l)
+	for _, tag := range []string{"gone", "nope"} {
+		if l := got.Tags[tag]; l.Failure != FailMissingTag || !slices.Equal(l.Missing, []string{tag}) {
+			t.Errorf("%s took %+v", tag, l)
 		}
 	}
 	none := bundleOf(geoIP("private", false, "10.0.0.0/8"))
 	f, srv = served(t, func(w http.ResponseWriter, r *http.Request) { w.Write(none) })
-	if got := readBundle(f, srv.URL, map[domain.RuleListID][]string{"a": {"gone"}}); got.Bundle != domain.BundleGeoIP || got.Lists["a"].Failure != FailMissingTag {
+	if got := readBundle(f, srv.URL, "gone"); got.Bundle != domain.BundleGeoIP || got.Tags["gone"].Failure != FailMissingTag {
 		t.Errorf("a geoip bundle without the tag: %+v", got)
 	}
 }

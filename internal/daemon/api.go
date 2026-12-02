@@ -67,11 +67,11 @@ var phaseNames = map[gateway.Phase]string{gateway.Closed: "closed", gateway.Read
 
 // ExitDTO is schema.ts's Exit, one arm by Kind.
 type ExitDTO struct {
-	Kind   string              `json:"kind"`
-	Server domain.LineageID    `json:"server,omitempty"`
-	Group  domain.GroupID      `json:"group,omitempty"`
-	Source domain.SourceID     `json:"source,omitempty"`
-	Split  domain.SplitRouteID `json:"split,omitempty"`
+	Kind   string           `json:"kind"`
+	Server domain.LineageID `json:"server,omitempty"`
+	Group  domain.GroupID   `json:"group,omitempty"`
+	Source domain.SourceID  `json:"source,omitempty"`
+	Route  domain.RouteID   `json:"route,omitempty"`
 }
 
 func exitDTO(e domain.Exit) ExitDTO {
@@ -79,16 +79,16 @@ func exitDTO(e domain.Exit) ExitDTO {
 	dto.Server, _ = e.Server()
 	dto.Group, _ = e.Group()
 	dto.Source, _ = e.Source()
-	dto.Split, _ = e.Split()
+	dto.Route, _ = e.Route()
 	return dto
 }
 
 // admit takes the arm Kind names, and refuses one carrying another arm's field.
 func (dto ExitDTO) admit() (domain.Exit, error) {
 	exit := map[string]domain.Exit{"server": domain.ServerExit(dto.Server), "group": domain.GroupExit(dto.Group), "source": domain.SourceExit(dto.Source),
-		"split": domain.SplitExit(dto.Split), "all": domain.AllExit(), "direct": domain.DirectExit(), "block": domain.BlockExit()}[dto.Kind]
+		"route": domain.RouteExit(dto.Route), "all": domain.AllExit(), "direct": domain.DirectExit(), "block": domain.BlockExit()}[dto.Kind]
 	if exitDTO(exit) != dto {
-		return domain.Exit{}, errors.New("an Exit is one server, group, source or split route, all servers, Direct or Block")
+		return domain.Exit{}, errors.New("an Exit is one server, group, source or route, all servers, Direct or Block")
 	}
 	return exit, nil
 }
@@ -173,13 +173,6 @@ func (dto SlotEditDTO) admit() (SlotEdit, *Answer) {
 }
 
 const slotEditArms = "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow."
-
-// SlotRuleInputDTO is schema.ts's SlotRuleInput. A new rule leaves its id to the daemon.
-type SlotRuleInputDTO struct {
-	ID   domain.RuleID     `json:"id,omitempty"`
-	List domain.RuleListID `json:"list"`
-	Exit ExitDTO           `json:"exit"`
-}
 
 func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
 	exit, err := dto.Exit.admit()
@@ -352,19 +345,18 @@ type RevertDTO struct {
 }
 
 // SlotRuleView is schema.ts's SlotRuleView: one rule as its slot's default route is in SlotView.
-// ListPending says the core still holds the list as it was before its last change.
+// EntriesPending says the core still holds what the rule matched before its last change.
 type SlotRuleView struct {
-	ID            domain.RuleID     `json:"id"`
-	List          domain.RuleListID `json:"list"`
-	Exit          ExitDTO           `json:"exit"`
-	Status        string            `json:"status"`
-	DownReason    *string           `json:"downReason"`
-	Server        *domain.LineageID `json:"server"`
-	AppliedServer *domain.LineageID `json:"appliedServer"`
-	Applied       SelectionDTO      `json:"applied"`
-	LeavingBy     *time.Time        `json:"leavingBy"`
-	Pending       bool              `json:"pending"`
-	ListPending   bool              `json:"listPending"`
+	ID             domain.RuleID     `json:"id"`
+	Exit           ExitDTO           `json:"exit"`
+	Status         string            `json:"status"`
+	DownReason     *string           `json:"downReason"`
+	Server         *domain.LineageID `json:"server"`
+	AppliedServer  *domain.LineageID `json:"appliedServer"`
+	Applied        SelectionDTO      `json:"applied"`
+	LeavingBy      *time.Time        `json:"leavingBy"`
+	Pending        bool              `json:"pending"`
+	EntriesPending bool              `json:"entriesPending"`
 }
 
 // drawnRoute is what the page reads of one route to draw where it is.
@@ -405,28 +397,28 @@ func (r drawnRoute) on() *domain.LineageID {
 }
 
 // UsageRef is schema.ts's UsageRef: a direct slot (kind="slot"), a slot whose timed switch returns to it
-// (kind="slotRevert"), or a split route's default (kind="split", rule=null) or rule (kind="split", rule=<id>).
+// (kind="slotRevert"), or a route's default (kind="route", rule=null) or rule (kind="route", rule=<id>).
 type UsageRef struct {
-	Kind  string              `json:"kind"`
-	Slot  domain.SlotID       `json:"slot,omitempty"`
-	Split domain.SplitRouteID `json:"split,omitempty"`
-	Rule  *domain.RuleID      `json:"rule,omitempty"`
+	Kind  string         `json:"kind"`
+	Slot  domain.SlotID  `json:"slot,omitempty"`
+	Route domain.RouteID `json:"route,omitempty"`
+	Rule  *domain.RuleID `json:"rule,omitempty"`
 }
 
-// MarshalJSON writes split refs with an explicit null rule when targeting the split route's default,
-// matching schema.ts's strict discriminated union.
+// MarshalJSON writes route refs with an explicit null rule when targeting the route's default, matching
+// schema.ts's strict discriminated union.
 func (u UsageRef) MarshalJSON() ([]byte, error) {
-	if u.Kind != "split" {
+	if u.Kind != "route" {
 		return json.Marshal(struct {
 			Kind string        `json:"kind"`
 			Slot domain.SlotID `json:"slot"`
 		}{Kind: u.Kind, Slot: u.Slot})
 	}
 	return json.Marshal(struct {
-		Kind  string              `json:"kind"`
-		Split domain.SplitRouteID `json:"split"`
-		Rule  *domain.RuleID      `json:"rule"`
-	}{Kind: "split", Split: u.Split, Rule: u.Rule})
+		Kind  string         `json:"kind"`
+		Route domain.RouteID `json:"route"`
+		Rule  *domain.RuleID `json:"rule"`
+	}{Kind: "route", Route: u.Route, Rule: u.Rule})
 }
 
 func usageRefs(refs []Reference) []UsageRef {
@@ -440,7 +432,7 @@ func usageRefs(refs []Reference) []UsageRef {
 			out = append(out, UsageRef{Kind: "slot", Slot: r.Slot})
 			continue
 		}
-		ref := UsageRef{Kind: "split", Split: r.Split}
+		ref := UsageRef{Kind: "route", Route: r.Route}
 		if r.Rule != "" {
 			ref.Rule = ptrTo(r.Rule)
 		}
@@ -734,9 +726,8 @@ type View struct {
 	Slots        []SlotView            `json:"slots"`
 	Sources      []SourceView          `json:"sources"`
 	Groups       []GroupView           `json:"groups"`
-	SplitRoutes  []SplitRouteView      `json:"splitRoutes"`
-	RuleSources  []RuleSourceView      `json:"ruleSources"`
-	RuleLists    []RuleListView        `json:"ruleLists"`
+	Routes       []RouteView           `json:"routes"`
+	Lists        []MatchSourceView     `json:"lists"`
 	BuiltIns     []BuiltInExitView     `json:"builtIns"`
 	WAN          string                `json:"wan"`
 	VPNClients   VpnClients            `json:"vpnClients"`
@@ -1440,6 +1431,12 @@ func (e *CommandError) answer() *Answer {
 	}
 	if x := e.ExistingSource; x != nil {
 		body.ExistingSourceID, body.ExistingName = x.ID, x.Name
+	}
+	if r := e.Rule; r != nil {
+		body.RuleIndex, body.Ref = &r.Index, e.Ref
+		if f := r.Entry; f != nil {
+			body.EntryIndex, body.Entry, body.Fault = &f.Index, &f.Entry, f.Fault
+		}
 	}
 	a := &Answer{Status: refusalStatus[e.Kind]}
 	if e.Kind == KindStale {

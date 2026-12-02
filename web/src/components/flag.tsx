@@ -8,8 +8,9 @@ const fileOf = (code: string) => FILES[`/node_modules/circle-flags/flags/${code.
 /** A country as a filter's option, a chip and a server's details draw it: its round flag and its name. */
 export const countryDrawing = (code: string | null) => ({ words: countryName(code), mark: <Flag code={code} /> })
 
-/** A country's round flag. No country, or one with no flag, gets the set's own unknown flag. */
+/** A country's round flag, a hairline rim keeping a dark top stripe off a dark ground. No country, or one with no flag, gets the
+ * set's own unknown flag. */
 export function Flag({ code, className }: { code: string | null; className?: string }) {
   const name = countryName(code)
-  return <img src={(code ? fileOf(code) : undefined) ?? fileOf("xx")} alt={name} title={name} loading="lazy" className={cn("inline-block size-4 shrink-0", className)} />
+  return <img src={(code ? fileOf(code) : undefined) ?? fileOf("xx")} alt={name} title={name} loading="lazy" className={cn("inline-block size-4 shrink-0 rounded-full ring-1 ring-foreground/15", className)} />
 }

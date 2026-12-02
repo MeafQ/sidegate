@@ -48,8 +48,10 @@ func wireRig(t *testing.T) *rig {
 	r.paste("streaming", "video.example\nfull:cdn.example.net\n203.0.113.0/24")
 	r.paste("community", "news.example")
 	r.paste("ads", "ads.example")
-	r.single("feed", "feed-list", "Ad feed", "https://raw.githubusercontent.com/org/repo/main/ads.txt", "feed.example\n198.51.100.0/24")
-	r.putSplit("split", domain.AllExit(), on("streaming", domain.GroupExit("mine")), on("community", domain.ServerExit("d")), on("ads", domain.BlockExit()))
+	r.single("feed", "Ad feed", "https://raw.githubusercontent.com/org/repo/main/ads.txt", "feed.example\n198.51.100.0/24")
+	ads := on("ads", domain.BlockExit())
+	ads.Inline = []string{"full:tracker.example", "192.0.2.0/24"}
+	r.putSplit("split", domain.AllExit(), on("streaming", domain.GroupExit("mine")), on("community", domain.ServerExit("d")), ads)
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20), r.probe("d", domain.Failed, 0))
 	r.reportApplied("block")
 	r.reportApplied("direct")
@@ -92,11 +94,11 @@ func wireSamples(t *testing.T) map[string]any {
 	for _, g := range view.Groups {
 		samples["GroupView."+string(g.ID)] = g
 	}
-	for _, sr := range view.SplitRoutes {
-		samples["SplitRouteView."+string(sr.ID)] = sr
+	for _, route := range view.Routes {
+		samples["RouteView."+string(route.ID)] = route
 	}
-	for _, l := range view.RuleLists {
-		samples["RuleListView."+string(l.ID)] = l
+	for _, l := range view.Lists {
+		samples["MatchSourceView."+string(l.ID)] = l
 	}
 	for _, b := range view.BuiltIns {
 		samples["BuiltInExitView."+string(b.ID)] = b
@@ -128,43 +130,42 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SourceView.unread"] = sourceView(domain.Source{ID: "new", Revision: 1, Name: "New", Origin: domain.ManualOrigin(domain.Manual{})}, "New", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 
 	hosts := map[string]bool{fetch.HostKey("Sub.Provider.example"): true}
-	single := ruleSourceState{RuleSource: domain.RuleSource{ID: "single", Revision: 2, Name: "Ads", Location: "ref", RefreshEvery: 6 * time.Hour, Holds: domain.SingleHolds()},
-		Fetch: domain.RuleSourceFetchState{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
-	whole := ruleListState{RuleList: domain.RuleList{ID: "ads-list", Revision: 2, Name: "Ads", Origin: domain.FromSource(domain.FromRuleSource{SourceID: "single", Pick: domain.WholePick()})},
-		Snapshot: domain.RuleListSnapshot{Digest: "d", Domains: []string{"domain:a.example"}, IPs: []string{"203.0.113.0/24"}, Skipped: 3}, State: &domain.RuleListState{UpdatedAt: at.Add(-time.Hour)}}
-	samples["RuleSourceView.single"] = ruleSourceView(single, domain.NewSecret("https://raw.githubusercontent.com/org/repo/main/ads.txt"), hosts, []ruleListState{whole}, world)
-	samples["RuleListView.whole"] = ruleListView(whole, world)
-	tags, _ := domain.TagsPick([]string{"netflix", "youtube"})
-	bundle := ruleSourceState{RuleSource: domain.RuleSource{ID: "bundle", Revision: 4, Name: "geosite.dat", Location: "ref", RefreshEvery: 24 * time.Hour, Holds: domain.BundleHolds(domain.BundleGeoSite)},
-		Fetch: domain.RuleSourceFetchState{CheckedAt: at, UpdatedAt: at, Outcome: domain.OutcomePartial}}
-	picked := ruleListState{RuleList: domain.RuleList{ID: "streaming", Revision: 3, Name: "Streaming", Origin: domain.FromSource(domain.FromRuleSource{SourceID: "bundle", Pick: tags})},
-		Snapshot: domain.RuleListSnapshot{Digest: "g", Domains: []string{"domain:netflix.com", "domain:youtube.com"}, Skipped: 12},
-		State:    &domain.RuleListState{UpdatedAt: at.Add(-24 * time.Hour), Failure: string(rulelist.FailMissingTag), MissingTags: []string{"youtube"}}}
-	samples["RuleSourceView.bundle"] = ruleSourceView(bundle, domain.NewSecret("https://cdn.example/geosite.dat?key=secret"), hosts, []ruleListState{picked}, world)
-	samples["RuleListView.tags"] = ruleListView(picked, world)
-	profile := ruleSourceState{RuleSource: domain.RuleSource{ID: "profile", Revision: 1, Name: "Roscom", Location: "ref", RefreshEvery: 24 * time.Hour,
-		Holds: domain.ProfileHeld(domain.ProfileHolds{Name: "RoscomVPN", Order: [3]domain.ProfileAction{domain.ActionBlock, domain.ActionProxy, domain.ActionDirect}, Default: domain.ActionProxy})},
-		Fetch: domain.RuleSourceFetchState{CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(rulelist.FailMissingTag), RetryAfter: at.Add(time.Hour),
+	single := listState{MatchSource: domain.FeedSource("single", 2, "Ads", domain.ListFeed{Location: "ref", RefreshEvery: 6 * time.Hour, Holds: domain.SingleHolds()}),
+		Fetch: domain.FeedFetch{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
+	catalog := []domain.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "steam", Domains: 12}, {Name: "youtube", Domains: 120, Skipped: 9}}
+	bundle := listState{MatchSource: domain.FeedSource("bundle", 4, "geosite.dat", domain.ListFeed{Location: "ref", RefreshEvery: 24 * time.Hour, Holds: domain.GeoDatHolds(domain.BundleGeoSite, catalog)}),
+		Fetch: domain.FeedFetch{CheckedAt: at, UpdatedAt: at, Outcome: domain.OutcomePartial}}
+	profile := listState{MatchSource: domain.FeedSource("profile", 1, "Roscom", domain.ListFeed{Location: "ref", RefreshEvery: 24 * time.Hour,
+		Holds: domain.ProfileHeld(domain.ProfileHolds{Name: "RoscomVPN", Order: [3]domain.ProfileAction{domain.ActionBlock, domain.ActionProxy, domain.ActionDirect}, Default: domain.ActionProxy})}),
+		Fetch: domain.FeedFetch{CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(rulelist.FailMissingTag), RetryAfter: at.Add(time.Hour),
 			Outcome: domain.OutcomeFailed, MissingTags: []string{"geosite:twitch-ads"}}}
-	bucket := ruleListState{RuleList: domain.RuleList{ID: "profiled", Revision: 1, Name: "Roscom · Block sites", Origin: domain.FromSource(domain.FromRuleSource{SourceID: "profile", Pick: domain.BucketPick(domain.BlockSites)})},
-		Snapshot: domain.RuleListSnapshot{Digest: "p", Domains: []string{"domain:ads.example", "domain:torrent.example"}, Skipped: 4},
-		State:    &domain.RuleListState{UpdatedAt: at, AddedAt: at, RemovedUpstream: true}}
-	samples["RuleSourceView.profile"] = ruleSourceView(profile, domain.NewSecret("https://sub.provider.example/routing/TOKEN.json"), hosts, []ruleListState{bucket}, world)
-	samples["RuleListView.bucket"] = ruleListView(bucket, world)
-	answered := samples["RuleSourceView.single"].(RuleSourceView)
-	answered.Address, answered.HasHidden = hostAddress(domain.NewSecret("https://raw.githubusercontent.com/org/repo/main/ads.txt"))
-	samples["RuleSourceCreated.single"] = CreatedRuleSource{Source: answered, Lists: []RuleListView{ruleListView(whole, world)}}
-	inspect := func(found rulelist.Inspection) RuleSourceInspection {
-		out := RuleSourceInspection{Kind: "inspection"}
+	entries := func(digest string, domains ...string) domain.EntrySet {
+		return domain.EntrySet{Digest: digest, Domains: domains, Skipped: 2}
+	}
+	stored := map[domain.SliceRef]domain.Slice{
+		{Source: "single"}:                          {Entries: domain.EntrySet{Digest: "d", Domains: []string{"domain:a.example"}, IPs: []string{"203.0.113.0/24"}, Skipped: 3}, UpdatedAt: at.Add(-time.Hour)},
+		{Source: "bundle", Slice: "netflix"}:        {Entries: entries("n", "domain:netflix.com"), UpdatedAt: at.Add(-24 * time.Hour)},
+		{Source: "bundle", Slice: "youtube"}:        {Entries: entries("y", "domain:youtube.com"), UpdatedAt: at.Add(-24 * time.Hour), Failure: string(rulelist.FailMissingTag)},
+		{Source: "bundle", Slice: "gone"}:           {Entries: entries("g", "domain:gone.example")},
+		{Source: "profile", Slice: "block:domains"}: {Entries: entries("p", "domain:ads.example", "domain:torrent.example"), UpdatedAt: at},
+		{Source: "profile", Slice: "proxy:ips"}:     {Entries: domain.EntrySet{Digest: "q", IPs: []string{"198.51.100.0/24"}}, UpdatedAt: at, Failure: string(rulelist.FailMissingUpstream)},
+	}
+	samples["MatchSourceView.single"] = listView(single, domain.NewSecret("https://raw.githubusercontent.com/org/repo/main/ads.txt"), hosts, stored, world)
+	samples["MatchSourceView.bundle"] = listView(bundle, domain.NewSecret("https://cdn.example/geosite.dat?key=secret"), hosts, stored, world)
+	samples["MatchSourceView.profile"] = listView(profile, domain.NewSecret("https://sub.provider.example/routing/TOKEN.json"), hosts, stored, world)
+	_, held, _ := bundle.feedHolds().GeoDat()
+	samples["CatalogView.bundle"] = catalogView(bundle, held, stored)
+	inspect := func(found rulelist.Inspection) ListInspection {
+		out := ListInspection{Kind: "inspection"}
 		inspected(&out, found)
 		return out
 	}
-	samples["RuleSourceInspection.single"] = inspect(rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 2, IPs: 1, Skipped: 1}})
-	samples["RuleSourceInspection.geosite"] = inspect(rulelist.Inspection{Format: rulelist.FormatGeoSite,
+	samples["ListInspection.single"] = inspect(rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 2, IPs: 1, Skipped: 1}})
+	samples["ListInspection.geosite"] = inspect(rulelist.Inspection{Format: rulelist.FormatGeoSite,
 		Tags: []rulelist.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "youtube", Domains: 120, Skipped: 9}}})
-	samples["RuleSourceInspection.geoip"] = inspect(rulelist.Inspection{Format: rulelist.FormatGeoIP,
+	samples["ListInspection.geoip"] = inspect(rulelist.Inspection{Format: rulelist.FormatGeoIP,
 		Tags: []rulelist.TagInfo{{Name: "cn", IPs: 8000, Skipped: 1200}, {Name: "telegram", IPs: 10}}})
-	samples["RuleSourceInspection.profile"] = inspect(rulelist.Inspection{Format: rulelist.FormatProfile, Profile: &rulelist.ProfileInspection{
+	samples["ListInspection.profile"] = inspect(rulelist.Inspection{Format: rulelist.FormatProfile, Profile: &rulelist.ProfileInspection{
 		Name: "RoscomVPN", DefaultExit: domain.ActionProxy, RouteOrder: "block-proxy-direct", DomainStrategy: "IPIfNonMatch",
 		Fingerprint: "5f2b0c3a9d6e4f1b8a7c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a", Ignored: []string{"DnsHosts", "FakeDNS", "UseChunkFiles"},
 		Buckets: []rulelist.BucketInfo{
@@ -173,14 +174,15 @@ func wireSamples(t *testing.T) map[string]any {
 			{Bucket: domain.DirectSites, Entries: rulelist.Counts{Domains: 50211, Skipped: 40}},
 			{Bucket: domain.DirectIP, Entries: rulelist.Counts{IPs: 9012, Skipped: 18}},
 		}}})
-	stored := domain.RuleSourceID("bundle")
-	samples["RuleSourceInspection.stored"] = func() RuleSourceInspection {
+	storedID := domain.MatchSourceID("bundle")
+	samples["ListInspection.stored"] = func() ListInspection {
 		out := inspect(rulelist.Inspection{Format: rulelist.FormatGeoSite, Tags: []rulelist.TagInfo{{Name: "netflix", Domains: 40}}})
-		out.ExistingSourceID = &stored
+		out.ExistingSourceID = &storedID
 		return out
 	}()
-	samples["RuleSourceInspection.existing"] = RuleSourceInspection{Kind: "existing", ExistingSourceID: &stored, Name: "geosite.dat", Holds: ptr(holdsDTO(bundle.Holds))}
-	samples["RuleListText.manual"] = RuleListText{Revision: 2, Text: "video.example\n"}
+	samples["ListInspection.existing"] = ListInspection{Kind: "existing", ExistingSourceID: &storedID, Name: "geosite.dat", Holds: ptr(holdsDTO(bundle.feedHolds()))}
+	samples["ListText.manual"] = ListText{Revision: 2, Text: "video.example\n"}
+	samples["ListURL.feed"] = ListURL{Revision: 2, URL: "https://lists.example/ads.txt?token=secret"}
 
 	present, _ := world.catalogue.Lookup("a")
 	missing := present
@@ -218,13 +220,18 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ServerPage.unnamed"] = ServerPage{Items: []ServerView{withHealth(unnamed, record{})}}
 
 	samples["GroupPreview.matched"] = GroupPreview{Matched: []domain.LineageID{"a"}}
-	published := r.app.published.Load().lists
-	for name, query := range map[string]string{"domain": "www.video.example", "ipv4": "203.0.113.7", "none": "nothing.example"} {
-		dest, fault := rulelist.ParseDestination(query)
+	pub := r.app.published.Load()
+	draft := &MatchDraftDTO{Rules: []MatchDraftRuleDTO{{ID: "r-new", Inline: []string{"video.example", "not an entry", "10.0.0.1"}, Refs: []SliceRefDTO{{Source: "streaming"}, {Source: "nowhere"}}},
+		{Inline: []string{"203.0.113.0/24"}, Refs: []SliceRefDTO{}}}}
+	for name, c := range map[string]struct {
+		query string
+		draft *MatchDraftDTO
+	}{"domain": {"www.video.example", draft}, "ipv4": {"203.0.113.7", draft}, "none": {"nothing.example", nil}, "inline": {"tracker.example", nil}} {
+		dest, fault := rulelist.ParseDestination(c.query)
 		if fault != 0 {
-			t.Fatalf("%s: %v", query, fault)
+			t.Fatalf("%s: %v", c.query, fault)
 		}
-		samples["RuleListMatch."+name] = matchOf(dest, published)
+		samples["MatchResponse."+name] = matchOf(dest, c.draft, pub.lists, pub.slices, pub.world.routes)
 	}
 
 	up := domain.Serving(present.Ref)
@@ -255,7 +262,8 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ChangeEvent.slot"] = ChangeEvent{ID: "1", At: at, Revision: 1, Kind: "slot", Slot: &slot}
 	samples["ChangeEvent.source"] = ChangeEvent{ID: "2", At: at, Revision: 1, Kind: "source", Source: &source}
 	samples["ChangeEvent.group"] = ChangeEvent{ID: "3", At: at, Revision: 1, Kind: "group"}
-	samples["ChangeEvent.ruleList"] = ChangeEvent{ID: "4", At: at, Revision: 1, Kind: "ruleList"}
+	samples["ChangeEvent.list"] = ChangeEvent{ID: "4", At: at, Revision: 1, Kind: "list"}
+	samples["ChangeEvent.route"] = ChangeEvent{ID: "6", At: at, Revision: 1, Kind: "route"}
 	samples["ChangeEvent.builtIn"] = ChangeEvent{ID: "5", At: at, Revision: 1, Kind: "builtIn"}
 
 	dims := map[domain.LineageID]dimension{"a": {Source: "s", Country: "DE"}}
@@ -271,26 +279,20 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SlotInput.group"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}}
 	samples["SlotInput.server"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}}
 	samples["SlotInput.source"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}}
-	samples["SlotInput.split"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "split", Split: "sr-split"}}
+	samples["SlotInput.route"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "route", Route: "sr-split"}}
 	samples["SlotInput.direct"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}}
 	samples["SlotInput.block"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "block"}}
 	samples["SlotInput.all"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "all"}}
-	samples["SplitRouteInput.rules"] = SplitRouteInputDTO{Name: "Home", Default: ExitDTO{Kind: "direct"}, Rules: []SlotRuleInputDTO{
-		{ID: "r1", List: "streaming", Exit: ExitDTO{Kind: "group", Group: "mine"}}, {List: "community", Exit: ExitDTO{Kind: "all"}}}}
-	text, sourceID := "video.example\n", domain.RuleSourceID("bundle")
-	listName := "Streaming"
-	samples["RuleListInput.manual"] = RuleListInputDTO{Name: "L", Origin: RuleListOriginInputDTO{Kind: "manual", Text: &text}}
-	samples["RuleListInput.keepText"] = RuleListInputDTO{Name: "L", Origin: RuleListOriginInputDTO{Kind: "manual"}}
-	samples["RuleListInput.tags"] = RuleListInputDTO{Name: "L", Origin: RuleListOriginInputDTO{Kind: "from", SourceID: &sourceID, Pick: &RuleListPickDTO{Kind: domain.PickTags, Tags: []string{"netflix"}}}}
-	samples["RuleListInput.whole"] = RuleListInputDTO{Name: "L", Origin: RuleListOriginInputDTO{Kind: "from", SourceID: &sourceID, Pick: &RuleListPickDTO{Kind: domain.PickWhole}}}
-	samples["RuleListInput.bucket"] = RuleListInputDTO{Name: "L", Origin: RuleListOriginInputDTO{Kind: "from", SourceID: &sourceID, Pick: &RuleListPickDTO{Kind: domain.PickBucket, Bucket: domain.ProxySites}}}
-	samples["RuleSourceInput.single"] = RuleSourceInputDTO{Name: "Ads", URL: "https://lists.example/ads.txt", RefreshEverySeconds: 21600, Initial: SourceInitalDTO{Kind: domain.ShapeSingle}}
-	samples["RuleSourceInput.bundle"] = RuleSourceInputDTO{Name: "geosite.dat", URL: "https://lists.example/geosite.dat", RefreshEverySeconds: 86400,
-		Initial: SourceInitalDTO{Kind: domain.ShapeBundle, ListName: &listName, Tags: []string{"netflix", "youtube"}}}
-	samples["RuleSourceInput.profile"] = RuleSourceInputDTO{Name: "Roscom", URL: "https://lists.example/roscom.json", RefreshEverySeconds: 86400, Paused: true, Initial: SourceInitalDTO{Kind: domain.ShapeProfile}}
-	newURL := "https://lists.example/other.txt"
-	samples["RuleSourceUpdate.keep"] = RuleSourceUpdateDTO{Name: "Ads", RefreshEverySeconds: 3600, Paused: true}
-	samples["RuleSourceUpdate.url"] = RuleSourceUpdateDTO{Name: "Ads", URL: &newURL, RefreshEverySeconds: 3600}
+	samples["RouteInput.rules"] = RouteInputDTO{Name: "Home", Default: ExitDTO{Kind: "direct"}, Rules: []RouteRuleInputDTO{
+		{ID: "r1", Inline: []string{}, Refs: []SliceRefDTO{{Source: "streaming"}}, Exit: ExitDTO{Kind: "group", Group: "mine"}},
+		{Inline: []string{"Tracker.Example", "192.0.2.0/24"}, Refs: []SliceRefDTO{{Source: "bundle", Slice: "netflix"}, {Source: "bundle", Slice: "youtube"}}, Exit: ExitDTO{Kind: "all"}},
+		{Inline: []string{}, Refs: []SliceRefDTO{{Source: "profile", Slice: "proxy"}, {Source: "profile", Slice: "block:ips"}}, Exit: ExitDTO{Kind: "block"}}}}
+	text, newURL, every, paused := "video.example\n", "https://lists.example/ads.txt", 21600.0, true
+	samples["MatchSourceInput.manual"] = MatchSourceInputDTO{Kind: "manual", Name: "L", Text: &text}
+	samples["MatchSourceInput.keepText"] = MatchSourceInputDTO{Kind: "manual", Name: "L"}
+	samples["MatchSourceInput.feed"] = MatchSourceInputDTO{Kind: "feed", Name: "Ads", URL: &newURL, RefreshEverySeconds: &every}
+	samples["MatchSourceInput.keepURL"] = MatchSourceInputDTO{Kind: "feed", Name: "Ads", Paused: &paused}
+	samples["MatchInput.draft"] = MatchInputDTO{Query: "www.video.example", Draft: &MatchDraftDTO{Rules: []MatchDraftRuleDTO{{ID: "r1", Inline: []string{"video.example"}, Refs: []SliceRefDTO{{Source: "streaming"}}}}}}
 	samples["GroupInput.rule"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{"s"}}, Countries: AmongDTO[string]{Not: true, Values: []string{"DE"}},
 		Protocols: AmongDTO[string]{Values: []string{"vless"}}, Include: "a", Exclude: "b", Box: boxDTO(domain.BoxUnticked)}}
 	samples["GroupInput.list"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{}}, Countries: AmongDTO[string]{Values: []string{}},
@@ -318,8 +320,8 @@ func wireSamples(t *testing.T) map[string]any {
 			samples["GroupView.reverting"] = g
 		}
 	}
-	for _, sr := range timed.SplitRoutes {
-		samples["SplitRouteView.reverting"] = sr
+	for _, route := range timed.Routes {
+		samples["RouteView.reverting"] = route
 	}
 	return samples
 }
@@ -400,7 +402,9 @@ func wireLimits() map[string]any {
 		holds[i] = int64(d / time.Second)
 	}
 	return map[string]any{
-		"maxRules": domain.MaxRules, "maxSelectedTags": domain.MaxSelectedTags,
+		"maxNameLength": domain.MaxNameLength,
+		"maxRules":      domain.MaxRules, "maxInlineEntries": domain.MaxInline, "maxInlineBytes": domain.MaxInlineBytes, "maxRefs": domain.MaxRefs,
+		"maxTotalRuleEntries": MaxTotalRuleEntries, "maxTotalRuleBytes": MaxTotalRuleBytes,
 		"maxRuleEntries": rulelist.MaxEntries, "maxManualRuleBytes": rulelist.MaxManualBytes,
 		"minRefreshSeconds": int64(fetch.MinRefresh / time.Second), "maxRefreshSeconds": int64(fetch.MaxRefresh / time.Second),
 		"holdSeconds": holds, "minRetentionDays": MinRetentionDays, "maxRetentionDays": MaxRetentionDays,
@@ -495,76 +499,55 @@ func TestWireInputsAdmit(t *testing.T) {
 			if got := encodedSample(t, slotEditDTO(edit)); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
-		case SplitRouteInputDTO:
-			var dto SplitRouteInputDTO
+		case RouteInputDTO:
+			var dto RouteInputDTO
 			if refused := decode(body, &dto); refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
+				continue
 			}
 			def, err := dto.Default.admit()
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			var rules []domain.SlotRule
-			for _, r := range dto.Rules {
-				id := r.ID
-				if id == "" {
-					id = "tmp"
-				}
-				ex, err := r.Exit.admit()
-				if err != nil {
-					t.Errorf("%s: %v", name, err)
-					continue
-				}
-				rules = append(rules, domain.SlotRule{ID: id, List: r.List, Exit: ex})
-			}
-			sr, err := domain.NewSplitRoute("sr", 1, dto.Name, def, rules)
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
+			rules, refused := dto.admitRules()
+			if refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
 				continue
 			}
-			back := SplitRouteInputDTO{Name: sr.Name, Default: exitDTO(sr.Default), Rules: []SlotRuleInputDTO{}}
-			for i, rule := range sr.Rules {
-				if dto.Rules[i].ID == "" {
-					rule.ID = ""
-				}
-				back.Rules = append(back.Rules, SlotRuleInputDTO{ID: rule.ID, List: rule.List, Exit: exitDTO(rule.Exit)})
+			if _, err := domain.NewRoute("sr", 1, dto.Name, def, rules); err != nil {
+				t.Errorf("%s: %v", name, err)
 			}
-			if got := encodedSample(t, back); !bytes.Equal(got, body) {
+			if got := encodedSample(t, dto); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
-		case RuleListInputDTO:
-			var dto RuleListInputDTO
+		case MatchSourceInputDTO:
+			var dto MatchSourceInputDTO
 			if refused := decode(body, &dto); refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
 				continue
 			}
-			if p := dto.Origin.Pick; p != nil {
-				if _, refused := p.admit(); refused != nil {
+			if dto.URL != nil {
+				if _, refused := sourceURL(*dto.URL); refused != nil {
 					t.Errorf("%s: %s", name, refused.Body)
+				}
+			}
+			if dto.Text != nil {
+				if _, err := rulelist.Parse(*dto.Text, true); err != nil {
+					t.Errorf("%s: %v", name, err)
 				}
 			}
 			if got := encodedSample(t, dto); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
-		case RuleSourceInputDTO:
-			var dto RuleSourceInputDTO
+		case MatchInputDTO:
+			var dto MatchInputDTO
 			if refused := decode(body, &dto); refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
 				continue
 			}
-			if _, refused := sourceURL(dto.URL); refused != nil {
-				t.Errorf("%s: %s", name, refused.Body)
-			}
-			if dto.Initial.Kind == domain.ShapeBundle {
-				if _, refused := pickedTags(dto.Initial.Tags); refused != nil {
-					t.Errorf("%s: %s", name, refused.Body)
-				}
-			}
-		case RuleSourceUpdateDTO:
-			var dto RuleSourceUpdateDTO
-			if refused := decode(body, &dto); refused != nil {
-				t.Errorf("%s: %s", name, refused.Body)
+			if got := encodedSample(t, dto); !bytes.Equal(got, body) {
+				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
 		case GroupInputDTO:
 			var dto GroupInputDTO
@@ -617,7 +600,7 @@ func slotEditDTO(edit SlotEdit) SlotEditDTO {
 
 func TestStateCodecRoundTrips(t *testing.T) {
 	for _, intent := range []domain.SlotIntent{exitIntent(t, "S", domain.ServerExit("a")), exitIntent(t, "G", domain.GroupExit("g")), exitIntent(t, "R", domain.SourceExit("s")),
-		exitIntent(t, "P", domain.SplitExit("sr")), exitIntent(t, "D", domain.DirectExit()), exitIntent(t, "B", domain.BlockExit())} {
+		exitIntent(t, "P", domain.RouteExit("sr")), exitIntent(t, "D", domain.DirectExit()), exitIntent(t, "B", domain.BlockExit())} {
 		body, err := encodeIntent(intent)
 		if err != nil {
 			t.Fatal(err)

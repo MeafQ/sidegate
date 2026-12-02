@@ -179,7 +179,7 @@ type web struct {
 	assets fs.FS
 	token  func() string
 	keys   keyLocks
-	urls   keyLocks // By a rule source's URL digest, so two writes of one URL read it one after the other.
+	urls   keyLocks // By a feed's URL digest, so two writes of one URL read it one after the other.
 	// replayed is called for an answer given from the store. Only a test sets it.
 	replayed func(*http.Request)
 }
@@ -227,8 +227,9 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/replaced", w.replaced)
 	read("api/sources/{id}/refreshes", w.refreshes)
 	read("api/sources/{id}/url", w.sourceURL)
-	read("api/rule-lists/{id}/text", w.ruleListText)
-	read("api/rule-sources/{id}/url", w.ruleSourceURL)
+	read("api/lists/{id}/text", w.listText)
+	read("api/lists/{id}/url", w.listURL)
+	read("api/lists/{id}/catalog", w.listCatalog)
 	read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
@@ -249,29 +250,19 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
-	mux.Handle("POST "+base+"api/rule-sources/inspect", w.unkeyed(http.StatusOK, w.inspectRuleSource))
-	mux.Handle("PUT "+base+"api/rule-sources", w.createRuleSource())
-	mux.Handle("PUT "+base+"api/rule-sources/{id}", w.putRuleSource())
-	write("DELETE "+base+"api/rule-sources/{id}", parseDeleteRuleSource)
-	write("POST "+base+"api/rule-sources/{id}/refresh", func(r *http.Request, body []byte) (Command, *Answer) {
-		if len(body) > 0 {
-			return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "A refresh has no body.")
-		}
-		return RefreshRuleSource{ID: domain.RuleSourceID(r.PathValue("id"))}, nil
-	})
-	mux.Handle("POST "+base+"api/rule-lists/match", w.unkeyed(http.StatusOK, w.matchRuleLists))
-	mux.Handle("PUT "+base+"api/rule-lists", w.createRuleList())
-	mux.Handle("PUT "+base+"api/rule-lists/{id}", w.putRuleList())
-	write("DELETE "+base+"api/rule-lists/{id}", parseDeleteRuleList)
+	mux.Handle("POST "+base+"api/lists/inspect", w.unkeyed(http.StatusOK, w.inspectList))
+	mux.Handle("PUT "+base+"api/lists", w.createList())
+	mux.Handle("PUT "+base+"api/lists/{id}", w.putList())
+	write("DELETE "+base+"api/lists/{id}", parseDeleteList)
+	write("POST "+base+"api/lists/{id}/refresh", parseRefreshList)
+	mux.Handle("POST "+base+"api/match", w.unkeyedUpTo(maxSourceBody, http.StatusOK, w.match))
 	write("PUT "+base+"api/groups/{id}", parsePutGroup)
 	write("DELETE "+base+"api/groups/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteGroup{ID: domain.GroupID(r.PathValue("id"))}, nil
 	})
 	write("PUT "+base+"api/groups/{id}/ticked/{server}", parseTickServer)
-	write("PUT "+base+"api/split-routes/{id}", parsePutSplitRoute)
-	write("DELETE "+base+"api/split-routes/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
-		return DeleteSplitRoute{ID: domain.SplitRouteID(r.PathValue("id"))}, nil
-	})
+	mux.Handle("PUT "+base+"api/routes/{id}", w.putRoute())
+	write("DELETE "+base+"api/routes/{id}", parseDeleteRoute)
 	mux.Handle("POST "+base+"api/groups/preview", w.unkeyed(http.StatusOK, w.previewGroup))
 	read("api/update", w.update)
 	mux.Handle("POST "+base+"api/update/check", w.unkeyed(http.StatusOK, w.checkForUpdates))
@@ -581,28 +572,11 @@ func readBody(rw http.ResponseWriter, r *http.Request, limit int64) ([]byte, boo
 	return body, true
 }
 
-// ruleReceipts partitions the fingerprints of rule-source and rule-list writes by the schema that made
-// them their present form.
-const ruleReceipts = "rule-sources"
-
-// slotReceipts partitions the fingerprints of slot writes by the schema that made them their present form.
-const slotReceipts = "slot-edits"
-
 func fingerprint(r *http.Request, body []byte) []byte {
 	sum := sha256.New()
 	parts := []string{r.Method, r.URL.Path, r.Header.Get("If-Match"), r.Header.Get("If-None-Match")}
 	if r.URL.RawQuery != "" {
 		parts = append(parts, r.URL.RawQuery)
-	}
-	if strings.Contains(r.URL.Path, "/api/rule-") {
-		// Rule sources replaced rule lists of their own URL, so a key a list write took before them
-		// replays nothing of what it answered then.
-		parts = append(parts, ruleReceipts)
-	}
-	if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/api/slots/") {
-		// A slot edit became one arm of SlotEdit and its answer gained revert, so a key a {name, exit}
-		// write took before replays nothing of what it answered then.
-		parts = append(parts, slotReceipts)
 	}
 	for _, part := range parts {
 		fmt.Fprintf(sum, "%d:%s,", len(part), part)

@@ -65,7 +65,7 @@ func TestALargePoolIsDiscoveredThroughABoundedWindow(t *testing.T) {
 	mute := func(i int) bool {
 		return i%50 == 7 && i%5 != 4 && l.r.c.evidence.book.records[domain.LineageID(fmt.Sprintf("s%03d", i))].Checked.IsZero()
 	}
-	if got := len(l.r.c.world.routes); got != n {
+	if got := len(l.r.c.world.probes); got != n {
 		t.Fatalf("%d servers may be used, want all %d", got, n)
 	}
 	l.stride = 200 * time.Millisecond

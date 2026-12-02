@@ -60,12 +60,10 @@ func (c *controller) noteChanges(view View, now time.Time) {
 		func(id domain.SourceID) { c.change("source", "", id) })
 	c.seenGroups = diffed(view.Groups, c.seenGroups, func(g GroupView) (domain.GroupID, any) { return g.ID, g },
 		func(domain.GroupID) { c.change("group", "", "") })
-	c.seenSplits = diffed(view.SplitRoutes, c.seenSplits, func(sr SplitRouteView) (domain.SplitRouteID, any) { return sr.ID, sr },
-		func(domain.SplitRouteID) { c.change("splitRoute", "", "") })
-	c.seenLists = diffed(view.RuleLists, c.seenLists, func(l RuleListView) (domain.RuleListID, any) { return l.ID, l },
-		func(domain.RuleListID) { c.change("ruleList", "", "") })
-	c.seenRules = diffed(view.RuleSources, c.seenRules, func(src RuleSourceView) (domain.RuleSourceID, any) { return src.ID, src },
-		func(domain.RuleSourceID) { c.change("ruleList", "", "") })
+	c.seenRoutes = diffed(view.Routes, c.seenRoutes, func(r RouteView) (domain.RouteID, any) { return r.ID, r },
+		func(domain.RouteID) { c.change("route", "", "") })
+	c.seenLists = diffed(view.Lists, c.seenLists, func(l MatchSourceView) (domain.MatchSourceID, any) { return l.ID, l },
+		func(domain.MatchSourceID) { c.change("list", "", "") })
 	builtIns, _ := json.Marshal(view.BuiltIns)
 	if c.seenBuiltIns != string(builtIns) {
 		if c.seenBuiltIns != "" {

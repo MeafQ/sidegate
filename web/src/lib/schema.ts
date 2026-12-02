@@ -8,9 +8,8 @@ export const SourceId = z.string().min(1).brand<"SourceId">()
 export const LineageId = z.string().min(1).brand<"LineageId">()
 export const SlotId = z.string().min(1).brand<"SlotId">()
 export const GroupId = z.string().min(1).brand<"GroupId">()
-export const SplitRouteId = z.string().min(1).brand<"SplitRouteId">()
-export const RuleListId = z.string().min(1).brand<"RuleListId">()
-export const RuleSourceId = z.string().min(1).brand<"RuleSourceId">()
+export const RouteId = z.string().min(1).brand<"RouteId">()
+export const ListId = z.string().min(1).brand<"ListId">()
 export const RuleId = z.string().min(1).brand<"RuleId">()
 /** An Exit the product defines. */
 export const BuiltInId = z.literal("all")
@@ -20,9 +19,8 @@ export type SourceId = z.infer<typeof SourceId>
 export type LineageId = z.infer<typeof LineageId>
 export type SlotId = z.infer<typeof SlotId>
 export type GroupId = z.infer<typeof GroupId>
-export type SplitRouteId = z.infer<typeof SplitRouteId>
-export type RuleListId = z.infer<typeof RuleListId>
-export type RuleSourceId = z.infer<typeof RuleSourceId>
+export type RouteId = z.infer<typeof RouteId>
+export type ListId = z.infer<typeof ListId>
 export type RuleId = z.infer<typeof RuleId>
 export type BuiltInId = z.infer<typeof BuiltInId>
 export type EventId = z.infer<typeof EventId>
@@ -32,7 +30,7 @@ const Time = z.iso.datetime({ offset: true })
 const Seconds = z.number().nonnegative()
 const Count = z.number().int().nonnegative()
 
-/** An Exit through servers: a proxy's, never Direct, Block or a split route. */
+/** An Exit through servers: a proxy's, never Direct, Block or a route. */
 const SERVER_EXITS = [
   z.strictObject({ kind: z.literal("server"), server: LineageId }),
   z.strictObject({ kind: z.literal("group"), group: GroupId }),
@@ -44,7 +42,7 @@ const SERVER_EXITS = [
 export const ServerExit = z.discriminatedUnion("kind", SERVER_EXITS)
 export type ServerExit = z.infer<typeof ServerExit>
 
-/** An Exit a split route's rule or default takes: anything but another split route. */
+/** An Exit a route's rule or default takes: anything but another route. */
 const LEAF_EXITS = [
   ...SERVER_EXITS,
   z.strictObject({ kind: z.literal("direct") }),
@@ -53,16 +51,12 @@ const LEAF_EXITS = [
 export const LeafExit = z.discriminatedUnion("kind", LEAF_EXITS)
 export type LeafExit = z.infer<typeof LeafExit>
 
-/** A slot's Exit: a leaf, or a named, reusable split-routing policy, never nested inside another split route. */
-export const Exit = z.discriminatedUnion("kind", [...LEAF_EXITS, z.strictObject({ kind: z.literal("split"), split: SplitRouteId })])
+/** A slot's Exit: a leaf, or a named, reusable routing policy, never nested inside another route. */
+export const Exit = z.discriminatedUnion("kind", [...LEAF_EXITS, z.strictObject({ kind: z.literal("route"), route: RouteId })])
 export type Exit = z.infer<typeof Exit>
 
 /** Whether `exit` goes through servers. */
-export const isServerExit = (exit: Exit): exit is ServerExit => exit.kind !== "direct" && exit.kind !== "block" && exit.kind !== "split"
-
-/** One rule of a split route as sent. The daemon names a rule sent with no id, and an id outlives its rule's edits and moves. */
-export const SlotRuleInput = z.strictObject({ id: RuleId.optional(), list: RuleListId, exit: LeafExit })
-export type SlotRuleInput = z.infer<typeof SlotRuleInput>
+export const isServerExit = (exit: Exit): exit is ServerExit => exit.kind !== "direct" && exit.kind !== "block" && exit.kind !== "route"
 
 /** PUT /api/slots/{id}'s create (If-None-Match: *): a slot is made on its Exit for good. */
 export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit })
@@ -85,34 +79,45 @@ export const SlotEdit = z.discriminatedUnion("kind", [
 ])
 export type SlotEdit = z.infer<typeof SlotEdit>
 
-/** What references a group, source, rule list or split route: a slot on it, a slot whose timed switch returns to it, or a split
- * route's default (rule: null) or rule. */
+/** What references a group, source, list or route: a slot on it, a slot whose timed switch returns to it, or a route's default
+ * (rule: null) or rule. */
 export const UsageRef = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("slot"), slot: SlotId }),
   z.strictObject({ kind: z.literal("slotRevert"), slot: SlotId }),
-  z.strictObject({ kind: z.literal("split"), split: SplitRouteId, rule: RuleId.nullable() }),
+  z.strictObject({ kind: z.literal("route"), route: RouteId, rule: RuleId.nullable() }),
 ])
 export type UsageRef = z.infer<typeof UsageRef>
 
-/** One rule of a stored split route. */
-export const SplitRuleView = z.strictObject({ id: RuleId, list: RuleListId, exit: LeafExit })
-export type SplitRuleView = z.infer<typeof SplitRuleView>
+/** One slice of a list a rule refers to: `""` for the whole of pasted text or a single feed, a bundle's tag (`netflix`), a profile's
+ * action (`proxy`), which stands for its cells as they come and go, or one of its cells (`proxy:domains`). */
+export const SliceRef = z.strictObject({ source: ListId, slice: z.string() })
+export type SliceRef = z.infer<typeof SliceRef>
 
-/** PUT /api/split-routes/{id}. Rules come before default, first match first. */
-export const SplitRouteInput = z.strictObject({ name: z.string().min(1), default: LeafExit, rules: z.array(SlotRuleInput) })
-export type SplitRouteInput = z.infer<typeof SplitRouteInput>
+/** One rule of a route as sent: its own entries as typed, and the slices it refers to. The daemon names a rule sent with no id, and an id
+ * outlives its rule's edits and moves. */
+export const RouteRuleInput = z.strictObject({ id: RuleId.optional(), inline: z.array(z.string()), refs: z.array(SliceRef), exit: LeafExit })
+export type RouteRuleInput = z.infer<typeof RouteRuleInput>
 
-/** A named, reusable split-routing policy in View.splitRoutes. */
-export const SplitRouteView = z.strictObject({
-  id: SplitRouteId,
+/** One rule of a stored route: its own entries in the core's syntax (`domain:example.com`, `203.0.113.7/32`), its refs, and the union's
+ * counts. */
+export const RouteRuleView = z.strictObject({ id: RuleId, inline: z.array(z.string()), refs: z.array(SliceRef), exit: LeafExit, domains: Count, ips: Count })
+export type RouteRuleView = z.infer<typeof RouteRuleView>
+
+/** PUT /api/routes/{id}. Rules come before default, first match first. */
+export const RouteInput = z.strictObject({ name: z.string().min(1), default: LeafExit, rules: z.array(RouteRuleInput) })
+export type RouteInput = z.infer<typeof RouteInput>
+
+/** A named, reusable routing policy in View.routes. */
+export const RouteView = z.strictObject({
+  id: RouteId,
   revision: Count,
   name: z.string(),
   default: LeafExit,
-  rules: z.array(SplitRuleView),
-  /** The slots on this split route, then those whose timed switch returns to it. */
+  rules: z.array(RouteRuleView),
+  /** The slots on this route, then those whose timed switch returns to it. */
   usedBy: z.array(UsageRef),
 })
-export type SplitRouteView = z.infer<typeof SplitRouteView>
+export type RouteView = z.infer<typeof RouteView>
 
 export const Verdict = z.enum(["unknown", "succeeded", "failed"])
 export type Verdict = z.infer<typeof Verdict>
@@ -173,7 +178,6 @@ const RouteDown = DownReason.exclude(["unselected", "deleting", "noExit"]).nulla
 /** One rule of a slot: a route of its own, as the slot's default is. */
 export const SlotRuleView = z.strictObject({
   id: RuleId,
-  list: RuleListId,
   exit: LeafExit,
   status: RouteStatus,
   downReason: RouteDown,
@@ -183,8 +187,8 @@ export const SlotRuleView = z.strictObject({
   applied: Selection,
   leavingBy: Time.nullable(),
   pending: z.boolean(),
-  /** The core still holds its list as it was before its last change. */
-  listPending: z.boolean(),
+  /** The core still holds what the rule matched before its last change. */
+  entriesPending: z.boolean(),
 })
 export type SlotRuleView = z.infer<typeof SlotRuleView>
 
@@ -289,7 +293,7 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
   "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
-  "missing_tag", "budget_exceeded", "deeplink_not_supported", "format_changed",
+  "missing_tag", "missing_upstream", "budget_exceeded", "deeplink_not_supported", "format_changed",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
@@ -384,10 +388,13 @@ export const SourceView = z.strictObject({
 })
 export type SourceView = z.infer<typeof SourceView>
 
-/** The most tags one rule list picks of a bundle, internal/domain's MaxSelectedTags. */
-export const MAX_SELECTED_TAGS = 64
-
-/** The most entries every rule list on the gateway holds together, internal/daemon's MaxTotalRuleEntries. */
+/** The caps a route and the lists it refers to keep, internal/domain's and internal/daemon's: tests/wire/limits.json holds them equal. */
+export const MAX_NAME_LENGTH = 48
+export const MAX_RULES = 32
+export const MAX_INLINE_ENTRIES = 64
+export const MAX_INLINE_BYTES = 4096
+export const MAX_REFS = 64
+/** The most entries every route matches together, each union once. */
 export const MAX_TOTAL_ENTRIES = 500_000
 
 /** A Happ or INCY routing profile's six lists, by the field that holds each, internal/domain's ProfileBuckets. */
@@ -397,108 +404,56 @@ export type ProfileBucket = z.infer<typeof ProfileBucket>
 export const ProfileAction = z.enum(["block", "proxy", "direct"])
 export type ProfileAction = z.infer<typeof ProfileAction>
 
-/** What a list picks of its rule source: the whole of a single list, the union of tags of a geosite.dat or geoip.dat, each in lower
- * case, sorted and once each, or one bucket of a routing profile. */
-export const RuleListPick = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("whole") }),
-  z.strictObject({ kind: z.literal("tags"), tags: z.array(z.string().min(1)).min(1).max(MAX_SELECTED_TAGS) }),
-  z.strictObject({ kind: z.literal("bucket"), bucket: ProfileBucket }),
-])
-export type RuleListPick = z.infer<typeof RuleListPick>
-
-/** How a rule source's last read ended: `partial` when some lists of a bundle took it and some didn't. */
+/** How a feed's last read ended: `partial` when some tags of a bundle took it and some didn't. */
 export const FetchOutcome = z.enum(["never", "ok", "unchanged", "partial", "failed"])
 export type FetchOutcome = z.infer<typeof FetchOutcome>
 
-/** What a rule source's URL holds, as it last said: one list, a bundle of tagged lists, or a routing profile. */
-export const RuleSourceHolds = z.discriminatedUnion("kind", [
+/** What a feed's URL holds, as it last said: one list, an Xray `geosite.dat` or `geoip.dat` of tagged lists counting its catalog, or a
+ * routing profile. */
+export const Holds = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("single") }),
-  z.strictObject({ kind: z.literal("bundle"), bundleKind: z.enum(["geosite", "geoip"]) }),
+  z.strictObject({ kind: z.literal("geodat"), format: z.enum(["geosite", "geoip"]), tags: Count }),
   z.strictObject({ kind: z.literal("profile"), profileName: z.string(), order: z.array(ProfileAction), defaultExit: ProfileAction }),
 ])
-export type RuleSourceHolds = z.infer<typeof RuleSourceHolds>
+export type Holds = z.infer<typeof Holds>
 
-/** One URL the gateway fetches on a schedule for every list made of it. Its URL can hold a token, so no view holds it: `address` is
- * its host, port and path, and `hasHidden` says it held more. `usedBy` is every rule of its lists. */
-export const RuleSourceView = z.strictObject({
-  id: RuleSourceId,
-  revision: Count,
-  name: z.string(),
-  address: z.string(),
-  hasHidden: z.boolean(),
-  holds: RuleSourceHolds,
-  refreshEverySeconds: Seconds,
-  paused: z.boolean(),
-  dueAt: Time,
+/** One slice stored of a list: the whole (`""`) of pasted text or a single feed, a bundle's tag a rule loaded, or a profile's cell.
+ * `updatedAt` is null for one not loaded yet, and `failure` why its last read kept what it held. */
+export const SliceView = z.strictObject({ slice: z.string(), domains: Count, ips: Count, skipped: Count, updatedAt: Time.nullable(), failure: Failure.nullable() })
+export type SliceView = z.infer<typeof SliceView>
+
+const ManualList = z.strictObject({ kind: z.literal("manual"), id: ListId, revision: Count, name: z.string(), slices: z.array(SliceView), usedBy: z.array(UsageRef) })
+/** A feed's URL can hold a token, so no view holds it: `address` is its host, port and path, and `hasHidden` says it held more. */
+const FeedList = z.strictObject({
+  kind: z.literal("feed"), id: ListId, revision: Count, name: z.string(), address: z.string(), hasHidden: z.boolean(), holds: Holds,
+  refreshEverySeconds: Seconds, paused: z.boolean(), dueAt: Time,
   fetch: z.strictObject({
     outcome: FetchOutcome, checkedAt: Time.nullable(), updatedAt: Time.nullable(), failures: Count, failureCode: Failure.nullable(), retryAfter: Time.nullable(),
     /** The qualified tags a profile's bundles lacked, `geosite:twitch-ads`. */
     missingTags: z.array(z.string()),
   }),
-  usedBy: z.array(UsageRef),
+  slices: z.array(SliceView), usedBy: z.array(UsageRef),
 })
-export type RuleSourceView = z.infer<typeof RuleSourceView>
+/** A list a rule refers to: pasted text, or a feed the gateway fetches on a schedule. `usedBy` is every rule that refers to it. */
+export const MatchSourceView = z.discriminatedUnion("kind", [ManualList, FeedList])
+export type MatchSourceView = z.infer<typeof MatchSourceView>
+export type FeedView = z.infer<typeof FeedList>
 
-/** A rule list's counts. Its text has a route of its own. `state` is a picked list's: when its entries last changed, when a profile
- * added it after its source was made, why a bundle's last read kept what it held with the tags it lacked, and that its profile no
- * longer holds its bucket while a rule matches it. */
-export const RuleListView = z.strictObject({
-  id: RuleListId,
-  revision: Count,
-  name: z.string(),
-  origin: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("manual") }),
-    z.strictObject({ kind: z.literal("from"), sourceId: RuleSourceId, pick: RuleListPick }),
-  ]),
-  domainCount: Count,
-  ipCount: Count,
-  /** Lines of a fetched list that are no entry. */
-  skipped: Count,
-  state: z.strictObject({ updatedAt: Time.nullable(), addedAt: Time.nullable(), failureCode: Failure.nullable(), missingTags: z.array(z.string()), removedUpstream: z.boolean() }).nullable(),
-  /** Its rules. */
-  usedBy: z.array(UsageRef),
-})
-export type RuleListView = z.infer<typeof RuleListView>
+/** PUT /api/lists and /api/lists/{id}: pasted text, a text left out keeping the stored one, or a feed, a URL, schedule or pause left out
+ * keeping its own. */
+export const MatchSourceInput = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("manual"), name: z.string().min(1), text: z.string().optional() }),
+  z.strictObject({ kind: z.literal("feed"), name: z.string().min(1), url: z.url().optional(), refreshEverySeconds: Seconds.optional(), paused: z.boolean().optional() }),
+])
+export type MatchSourceInput = z.infer<typeof MatchSourceInput>
 
-/** PUT /api/rule-lists and /api/rule-lists/{id}: pasted text, a null text keeping the stored one, or what a list picks of a source. */
-export const RuleListInput = z.strictObject({
-  name: z.string().min(1),
-  origin: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("manual"), text: z.string().nullable() }),
-    z.strictObject({ kind: z.literal("from"), sourceId: RuleSourceId, pick: RuleListPick }),
-  ]),
-})
-export type RuleListInput = z.infer<typeof RuleListInput>
+const Counts = z.strictObject({ domains: Count, ips: Count, skipped: Count })
+export const TagCount = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count })
+export type TagCount = z.infer<typeof TagCount>
 
-/** PUT /api/rule-sources: a new source, and what it starts with: its one list, a bundle's first list, or a list of each bucket. */
-export const RuleSourceInput = z.strictObject({
-  name: z.string().min(1),
-  url: z.url(),
-  refreshEverySeconds: Seconds,
-  paused: z.boolean(),
-  initial: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("single") }),
-    z.strictObject({ kind: z.literal("bundle"), listName: z.string().min(1), tags: z.array(z.string().min(1)).min(1).max(MAX_SELECTED_TAGS) }),
-    z.strictObject({ kind: z.literal("profile") }),
-  ]),
-})
-export type RuleSourceInput = z.infer<typeof RuleSourceInput>
-
-/** PUT /api/rule-sources/{id}. A null URL keeps the stored one. */
-export const RuleSourceUpdate = z.strictObject({ name: z.string().min(1), url: z.url().nullable(), refreshEverySeconds: Seconds, paused: z.boolean() })
-export type RuleSourceUpdate = z.infer<typeof RuleSourceUpdate>
-
-/** What a new source made: itself, as its key's receipt has it, its address the host alone, and its lists. */
-export const RuleSourceCreated = z.strictObject({ source: RuleSourceView, lists: z.array(RuleListView) })
-export type RuleSourceCreated = z.infer<typeof RuleSourceCreated>
-
-const RuleListCounts = z.strictObject({ domains: Count, ips: Count, skipped: Count })
-export const RuleListTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count })
-export type RuleListTag = z.infer<typeof RuleListTag>
-
-/** One bucket of a routing profile as a list would hold it. `missing` names the tags of it its bundle lacks. */
+/** One bucket of a routing profile, stored as its cell (`block:domains`). `missing` names the tags of it its bundles lack. */
 export const ProfileBucketInfo = z.strictObject({
-  bucket: ProfileBucket, action: ProfileAction, kind: z.enum(["domains", "ips"]), domains: Count, ips: Count, skipped: Count, missing: z.array(z.string()),
+  bucket: ProfileBucket, cell: z.string(), action: ProfileAction, kind: z.enum(["domains", "ips"]), domains: Count, ips: Count, skipped: Count, missing: z.array(z.string()),
 })
 export type ProfileBucketInfo = z.infer<typeof ProfileBucketInfo>
 
@@ -512,28 +467,65 @@ export type ProfileInspection = z.infer<typeof ProfileInspection>
 
 /** What a URL holds, by its format: one list's counts, a bundle's tags with each one's counts, or a routing profile's buckets. */
 const Read = z.discriminatedUnion("format", [
-  z.strictObject({ kind: z.literal("inspection"), existingSourceId: RuleSourceId.optional(), format: z.literal("single"), entries: RuleListCounts }),
-  z.strictObject({ kind: z.literal("inspection"), existingSourceId: RuleSourceId.optional(), format: z.enum(["geosite", "geoip"]), tags: z.array(RuleListTag).default([]) }),
-  z.strictObject({ kind: z.literal("inspection"), existingSourceId: RuleSourceId.optional(), format: z.literal("profile"), profile: ProfileInspection }),
+  z.strictObject({ kind: z.literal("inspection"), existingSourceId: ListId.optional(), format: z.literal("single"), entries: Counts }),
+  z.strictObject({ kind: z.literal("inspection"), existingSourceId: ListId.optional(), format: z.enum(["geosite", "geoip"]), tags: z.array(TagCount).default([]) }),
+  z.strictObject({ kind: z.literal("inspection"), existingSourceId: ListId.optional(), format: z.literal("profile"), profile: ProfileInspection }),
 ])
 
-/** POST /api/rule-sources/inspect, `{ url }` or `{ sourceId }`: a source that already reads the URL, named without a read, or what the
- * URL holds. */
-export const RuleSourceInspection = z.union([
-  z.strictObject({ kind: z.literal("existing"), existingSourceId: RuleSourceId, name: z.string(), holds: RuleSourceHolds }),
+/** POST /api/lists/inspect, `{ url }` or `{ sourceId }`: a feed that already reads the URL, named without a read, or what the URL holds. */
+export const ListInspection = z.union([
+  z.strictObject({ kind: z.literal("existing"), existingSourceId: ListId, name: z.string(), holds: Holds }),
   Read,
 ])
-export type RuleSourceInspection = z.infer<typeof RuleSourceInspection>
-export type RuleSourceRead = z.infer<typeof Read>
-export type RuleListBundle = Extract<RuleSourceRead, { format: "geosite" | "geoip" }>
+export type ListInspection = z.infer<typeof ListInspection>
+export type ListRead = z.infer<typeof Read>
 
-/** POST /api/rule-lists/match, `{ query }`: every stored list whose entries match a domain or an IPv4 address, by id in order. */
-export const RuleListMatch = z.strictObject({ kind: z.enum(["domain", "ipv4"]), normalized: z.string(), lists: z.array(RuleListId) })
-export type RuleListMatch = z.infer<typeof RuleListMatch>
+/** GET /api/lists/{id}/catalog: a bundle's tags as its last read counted them, with each tag a rule loaded that it no longer holds. */
+export const CatalogTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count, loaded: z.boolean(), failure: Failure.nullable() })
+export type CatalogTag = z.infer<typeof CatalogTag>
+export const CatalogView = z.strictObject({ revision: Count, tags: z.array(CatalogTag) })
+export type CatalogView = z.infer<typeof CatalogView>
 
-/** GET /api/rule-lists/{id}/text: a pasted list's text and the revision it is of, so an editor saves against what it shows. */
-export const RuleListText = z.strictObject({ revision: Count, text: z.string() })
-export type RuleListText = z.infer<typeof RuleListText>
+/** GET /api/lists/{id}/text: pasted text and the revision it is of, so an editor saves against what it shows. */
+export const ListText = z.strictObject({ revision: Count, text: z.string() })
+export type ListText = z.infer<typeof ListText>
+/** GET /api/lists/{id}/url: a feed's whole URL for its editor, never cached. */
+export const ListUrl = z.strictObject({ revision: Count, url: z.string() })
+export type ListUrl = z.infer<typeof ListUrl>
+
+/** Why an entry of a rule's own is none: not a domain or IPv4 range at all, a private range, or IPv6. */
+export const EntryFault = z.enum(["invalid", "private", "ipv6"])
+export type EntryFault = z.infer<typeof EntryFault>
+
+/** POST /api/match: one destination, and a route's rules as an editor holds them, entries as typed. */
+export const MatchInput = z.strictObject({
+  query: z.string(),
+  draft: z.strictObject({ rules: z.array(z.strictObject({ id: RuleId.optional(), inline: z.array(z.string()), refs: z.array(SliceRef) })) }).optional(),
+})
+export type MatchInput = z.infer<typeof MatchInput>
+
+export const MatchedRef = z.strictObject({ ruleIndex: Count, source: ListId, slice: z.string() })
+export type MatchedRef = z.infer<typeof MatchedRef>
+export const MatchedInline = z.strictObject({ ruleIndex: Count, entry: z.string() })
+export type MatchedInline = z.infer<typeof MatchedInline>
+export const RuleEntryFault = z.strictObject({ ruleIndex: Count, entryIndex: Count, entry: z.string(), fault: EntryFault })
+export type RuleEntryFault = z.infer<typeof RuleEntryFault>
+
+/** A route's verdict, read in the core's order: `winner` takes it, null for the default; `shadowed` match too; `earlierOtherKind` hold
+ * entries of the other kind before the winner, which a connection may meet first. */
+const Verdicts = {
+  winner: Count.nullable(), shadowed: z.array(Count), earlierOtherKind: z.array(Count), matchedRefs: z.array(MatchedRef), matchedInline: z.array(MatchedInline),
+}
+export const RouteMatch = z.strictObject({ route: RouteId, ...Verdicts })
+export type RouteMatch = z.infer<typeof RouteMatch>
+/** The draft's verdict, with the refs that hold nothing stored to match and the entries that are none. */
+export const DraftMatch = z.strictObject({ ...Verdicts, unloadedRefs: z.array(MatchedRef), faults: z.array(RuleEntryFault) })
+export type DraftMatch = z.infer<typeof DraftMatch>
+
+export const MatchResponse = z.strictObject({
+  kind: z.enum(["domain", "ipv4"]), normalized: z.string(), matchedSlices: z.array(SliceRef), routes: z.array(RouteMatch), draft: DraftMatch.optional(),
+})
+export type MatchResponse = z.infer<typeof MatchResponse>
 
 /** An Exit the product defines, as a group is given. */
 export const BuiltInExitView = z.strictObject({
@@ -569,9 +561,8 @@ export const View = z.strictObject({
   slots: z.array(SlotView),
   sources: z.array(SourceView),
   groups: z.array(GroupView),
-  splitRoutes: z.array(SplitRouteView),
-  ruleSources: z.array(RuleSourceView),
-  ruleLists: z.array(RuleListView),
+  routes: z.array(RouteView),
+  lists: z.array(MatchSourceView),
   builtIns: z.array(BuiltInExitView),
   wan: WanState,
   vpnClients: VpnClients,

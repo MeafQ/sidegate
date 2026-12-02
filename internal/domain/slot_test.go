@@ -2,8 +2,6 @@ package domain
 
 import (
 	"errors"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,66 +110,6 @@ func TestAnOwnerAnswersToItsOwnArmAlone(t *testing.T) {
 	}
 }
 
-func TestRuleAdmission(t *testing.T) {
-	many := func(n int) []SlotRule {
-		var rules []SlotRule
-		for i := range n {
-			id := strconv.Itoa(i)
-			rules = append(rules, SlotRule{ID: RuleID(id), List: RuleListID(id), Exit: DirectExit()})
-		}
-		return rules
-	}
-	for _, c := range []struct {
-		name  string
-		rules []SlotRule
-		ok    bool
-		is    error
-	}{
-		{"none", nil, true, nil},
-		{"two in order", []SlotRule{{"b", "l2", GroupExit("g")}, {"a", "l1", AllExit()}}, true, nil},
-		{"as many as a slot takes", many(MaxRules), true, nil},
-		{"one too many", many(MaxRules + 1), false, ErrTooManyRules},
-		{"one list twice", []SlotRule{{"a", "l1", DirectExit()}, {"b", "l1", BlockExit()}}, false, ErrDuplicateRuleList},
-		{"one ID twice", []SlotRule{{"a", "l1", DirectExit()}, {"a", "l2", BlockExit()}}, false, nil},
-		{"no ID", []SlotRule{{"", "l1", DirectExit()}}, false, nil},
-		{"an ID no tag can hold", []SlotRule{{"a.b", "l1", DirectExit()}}, false, nil},
-		{"an ID no owner key can hold", []SlotRule{{"a/b", "l1", DirectExit()}}, false, nil},
-		{"no list", []SlotRule{{"a", "", DirectExit()}}, false, nil},
-		{"no Exit", []SlotRule{{"a", "l1", Exit{}}}, false, nil},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			sr, err := NewSplitRoute("sr", 1, "EU", DirectExit(), c.rules)
-			if (err == nil) != c.ok || c.is != nil && !errors.Is(err, c.is) {
-				t.Fatalf("err = %v", err)
-			}
-			if c.ok && !slices.Equal(sr.Rules, c.rules) {
-				t.Fatalf("rules = %+v", sr.Rules)
-			}
-		})
-	}
-	if _, err := NewSplitRoute("sr", 1, "Nested", SplitExit("other"), nil); !errors.Is(err, ErrNestedSplitRoute) {
-		t.Errorf("nested default err = %v", err)
-	}
-	if _, err := NewSplitRoute("sr", 1, "Nested", DirectExit(), []SlotRule{{"a", "l1", SplitExit("other")}}); !errors.Is(err, ErrNestedSplitRoute) {
-		t.Errorf("nested rule err = %v", err)
-	}
-	if intent, err := NewIntent("EU", SplitExit("sr"), nil); err != nil || intent.Exit().Kind() != "split" {
-		t.Errorf("split intent = %+v, %v", intent, err)
-	}
-}
-
-func TestAnIntentsRulesCantBeChangedBehindIt(t *testing.T) {
-	given := []SlotRule{{"a", "l1", DirectExit()}}
-	sr, err := NewSplitRoute("sr", 1, "EU", DirectExit(), given)
-	if err != nil {
-		t.Fatal(err)
-	}
-	given[0].Exit = BlockExit()
-	if !sr.Rules[0].Exit.Direct() {
-		t.Error("the split route's rule changed under it")
-	}
-}
-
 func TestValidID(t *testing.T) {
 	for id, want := range map[string]bool{"a": true, "A-z_09": true, strings.Repeat("a", 32): true, strings.Repeat("a", 33): false,
 		"": false, "a.b": false, "a/b": false, "a b": false, "é": false} {
@@ -234,7 +172,7 @@ func TestAllocateTakesTheLowestFreeOrdinal(t *testing.T) {
 // either end. A time already past still builds, so a daemon that was down loads what fell due.
 func TestATimedIntentReturnsElsewhereAtASetTime(t *testing.T) {
 	at := time.Date(2026, 11, 27, 13, 0, 0, 0, time.FixedZone("CET", 3600))
-	exits := []Exit{ServerExit("a"), GroupExit("g"), SourceExit("s"), SplitExit("sr"), AllExit(), DirectExit(), BlockExit()}
+	exits := []Exit{ServerExit("a"), GroupExit("g"), SourceExit("s"), RouteExit("sr"), AllExit(), DirectExit(), BlockExit()}
 	for _, exit := range exits {
 		for _, back := range exits {
 			intent, err := NewIntent("EU", exit, &Revert{Exit: back, At: at})

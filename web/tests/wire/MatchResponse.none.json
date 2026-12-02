@@ -1,0 +1,18 @@
+{
+  "kind": "domain",
+  "normalized": "nothing.example",
+  "matchedSlices": [],
+  "routes": [
+    {
+      "route": "sr-split",
+      "winner": null,
+      "shadowed": [],
+      "earlierOtherKind": [
+        0,
+        2
+      ],
+      "matchedRefs": [],
+      "matchedInline": []
+    }
+  ]
+}

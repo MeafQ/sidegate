@@ -1,0 +1,66 @@
+{
+  "id": "sr-split",
+  "revision": 1,
+  "name": "split",
+  "default": {
+    "kind": "all"
+  },
+  "rules": [
+    {
+      "id": "r-streaming",
+      "inline": [],
+      "refs": [
+        {
+          "source": "streaming",
+          "slice": ""
+        }
+      ],
+      "exit": {
+        "kind": "group",
+        "group": "mine"
+      },
+      "domains": 2,
+      "ips": 1
+    },
+    {
+      "id": "r-community",
+      "inline": [],
+      "refs": [
+        {
+          "source": "community",
+          "slice": ""
+        }
+      ],
+      "exit": {
+        "kind": "server",
+        "server": "d"
+      },
+      "domains": 2,
+      "ips": 0
+    },
+    {
+      "id": "r-ads",
+      "inline": [
+        "full:tracker.example",
+        "192.0.2.0/24"
+      ],
+      "refs": [
+        {
+          "source": "ads",
+          "slice": ""
+        }
+      ],
+      "exit": {
+        "kind": "block"
+      },
+      "domains": 2,
+      "ips": 1
+    }
+  ],
+  "usedBy": [
+    {
+      "kind": "slotRevert",
+      "slot": "split"
+    }
+  ]
+}

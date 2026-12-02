@@ -1,9 +1,0 @@
-{
-  "name": "Roscom",
-  "url": "https://lists.example/roscom.json",
-  "refreshEverySeconds": 86400,
-  "paused": true,
-  "initial": {
-    "kind": "profile"
-  }
-}

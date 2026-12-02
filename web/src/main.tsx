@@ -10,12 +10,13 @@ import { BASE } from "@/lib/api"
 import { startPage } from "@/lib/use-write"
 import { EventsPage } from "@/pages/events"
 import { NotFound } from "@/components/slot-board"
-import { RuleListsPage } from "@/pages/rule-lists"
+import { ListPage } from "@/pages/list"
+import { ListsPage } from "@/pages/lists"
 import { ServersPage } from "@/pages/servers"
 import { SlotsPage } from "@/pages/slots"
 import { SettingsPage } from "@/pages/settings"
-import { NewSplitRoutePage, SplitRoutePage } from "@/pages/split-route"
-import { NEW_SPLIT_ROUTE } from "@/lib/slots"
+import { NewRoutePage, RoutePage } from "@/pages/route"
+import { LISTS, NEW_ROUTE } from "@/lib/slots"
 import "./index.css"
 
 const queryClient = new QueryClient({
@@ -32,9 +33,10 @@ const router = createBrowserRouter([{
     { path: "/servers", element: <ServersPage /> },
     { path: "/sources/:id", element: <ServersPage /> },
     { path: "/groups/:id", element: <ServersPage /> },
-    { path: "/split-routes/:id", element: <SplitRoutePage /> },
-    { path: NEW_SPLIT_ROUTE, element: <NewSplitRoutePage /> },
-    { path: "/rule-lists", element: <RuleListsPage /> },
+    { path: "/routes/:id", element: <RoutePage /> },
+    { path: NEW_ROUTE, element: <NewRoutePage /> },
+    { path: LISTS, element: <ListsPage /> },
+    { path: `${LISTS}/:id`, element: <ListPage /> },
     { path: "/events", element: <EventsPage /> },
     { path: "/settings", element: <SettingsPage /> },
     { path: "*", element: <NotFound /> },

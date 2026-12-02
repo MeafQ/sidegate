@@ -195,13 +195,13 @@ func TestAnEmptyReportAfterARestartKeepsTheAcknowledgment(t *testing.T) {
 	w.closedOnce("eu", op)
 }
 
-// W23. state.db at schema 16, as the release before this one wrote it: slot eu on a, then a failure move
+// W23. state.db at schema 17, as the release before this one wrote it: slot eu on a, then a failure move
 // to b still pending, its close unattempted. Its row names no debt, so the plan closes under the pending
 // move as that release's did. A report of the attempt outlasts a restart, so the close is attempted once
 // in all; and a debt a later switch inherits from that row outlasts one too.
 func TestAnUpgradeKeepsAPendingForcedClose(t *testing.T) {
 	t.Run("acknowledged once", func(t *testing.T) {
-		r := newRigAt(t, v16State(t), t0.Add(10*time.Minute))
+		r := newRigAt(t, v17State(t), t0.Add(10*time.Minute))
 		p, pending := r.c.state.pending[defaultOf("eu")]
 		if !pending || p.Reason != domain.FailureMove {
 			t.Fatalf("pending %+v", p)
@@ -220,7 +220,7 @@ func TestAnUpgradeKeepsAPendingForcedClose(t *testing.T) {
 		w.closedOnce("eu", p.ID)
 	})
 	t.Run("inherited", func(t *testing.T) {
-		r := newRigAt(t, v16State(t), t0.Add(10*time.Minute))
+		r := newRigAt(t, v17State(t), t0.Add(10*time.Minute))
 		first := r.operation("eu")
 		rotated := lineage(t, "b", "good", "DE", "198.51.100.20")
 		rotated.Ref.Digest = domain.Digest{9, 9}
@@ -238,13 +238,15 @@ func TestAnUpgradeKeepsAPendingForcedClose(t *testing.T) {
 	})
 }
 
-// v16State is a data dir holding testdata/schema16.state.db.gz, unpacked: a schema 16 file of slot eu
-// on group all-good, which landed on b, then on a picked by hand, and owes a failure move back to b. All
-// servers holds a pick of a, and source good has a pick of b queued, with its move to a picked server
-// still unshown.
-func v16State(t *testing.T) string {
+// v17State is a data dir holding testdata/schema17.state.db.gz, unpacked: the schema 16 file of slot eu
+// on group all-good, which landed on b, then on a picked by hand, and owes a failure move back to b, as
+// the release of schema 17 upgraded it.
+func v17State(t *testing.T) string { return unpackedState(t, "schema17.state.db.gz") }
+
+// unpackedState is a data dir holding testdata's name, unpacked.
+func unpackedState(t *testing.T, name string) string {
 	t.Helper()
-	packed, err := os.Open(filepath.Join("testdata", "schema16.state.db.gz"))
+	packed, err := os.Open(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -361,9 +361,9 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
 	wants, syncers := make(chan []unifi.Want, 1), make(chan unifi.Syncer, 1)
-	sourceJobs := make(chan sourceJob, fetchCapacity)
-	sourceResults := make(chan sourceResult, fetchCapacity)
-	c.goals, c.plans, c.fetchJobs, c.sourceJobs = goals, make(chan observationPlan, 1), jobs, sourceJobs
+	listJobs := make(chan listJob, fetchCapacity)
+	listResults := make(chan listResult, fetchCapacity)
+	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, make(chan observationPlan, 1), jobs, listJobs
 	c.wants, c.syncers, c.clientReports = wants, syncers, make(chan clientReport, 1)
 	syncer := app.control.key.syncer
 	var wg sync.WaitGroup
@@ -439,8 +439,8 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	})
 	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientReports, time.After) })
 	app.sourceRead = h.readSource
-	actor(func() { fetching(ctx, sourceJobs, sourceResults, app.fetchSourceJob) })
-	actor(func() { c.run(ctx, app.commands, results, sourceResults, frames, reports) })
+	actor(func() { fetching(ctx, listJobs, listResults, app.fetchListJob) })
+	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
 	return func() {
 		cancel()
 		wg.Wait()
@@ -457,22 +457,35 @@ func (h *pageDaemon) readSource(ctx context.Context, req rulelist.SourceRequest)
 	now := time.Now()
 	if answer != "" {
 		return rulelist.SourceRead{Basis: req.Basis, Outcome: fetch.FetchFailed,
-			Next: domain.RuleSourceFetchState{CheckedAt: now, Failures: req.State.Failures + 1, Failure: answer, Outcome: domain.OutcomeFailed}}
+			Next: domain.FeedFetch{CheckedAt: now, Failures: req.State.Failures + 1, Failure: answer, Outcome: domain.OutcomeFailed}}
 	}
 	snapshot, err := rulelist.Parse("example.com\n192.0.2.0/24", false)
 	if err != nil {
 		panic(err)
 	}
-	read := rulelist.SourceRead{Basis: req.Basis, Outcome: fetch.Updated, Next: domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, Outcome: domain.OutcomeOK}}
-	switch req.Shape {
-	case domain.ShapeSingle:
-		read.Single = snapshot
-	case domain.ShapeBundle:
-		read.Bundle, read.Lists = cmp.Or(req.Bundle, domain.BundleGeoSite), map[domain.RuleListID]rulelist.ListRead{}
-		for id := range req.Picks {
-			read.Lists[id] = rulelist.ListRead{Snapshot: snapshot}
+	read := rulelist.SourceRead{Basis: req.Basis, Outcome: fetch.Updated, Next: domain.FeedFetch{CheckedAt: now, UpdatedAt: now, Outcome: domain.OutcomeOK}}
+	read.Holds = req.Holds
+	if read.Holds == "" {
+		// A new feed holds what its URL says: a bundle's ends in .dat, and a profile's names one.
+		switch location := req.Location.Reveal(); {
+		case strings.HasSuffix(location, ".dat"):
+			read.Holds = domain.HoldsGeoDat
+		case strings.Contains(location, "profile"):
+			read.Holds = domain.HoldsProfile
+		default:
+			read.Holds = domain.HoldsSingle
 		}
-	case domain.ShapeProfile:
+	}
+	switch read.Holds {
+	case domain.HoldsSingle:
+		read.Single = snapshot
+	case domain.HoldsGeoDat:
+		read.Bundle, read.Tags = cmp.Or(req.Bundle, domain.BundleGeoSite), map[string]rulelist.ListRead{}
+		read.Catalog = []domain.TagInfo{{Name: "lab", Domains: 1, IPs: 1}, {Name: "video", Domains: 1, IPs: 1}}
+		for _, tag := range req.Tags {
+			read.Tags[tag] = rulelist.ListRead{Snapshot: snapshot}
+		}
+	case domain.HoldsProfile:
 		domains, err := rulelist.Parse("example.com", false)
 		if err != nil {
 			panic(err)
@@ -482,7 +495,7 @@ func (h *pageDaemon) readSource(ctx context.Context, req rulelist.SourceRequest)
 			panic(err)
 		}
 		read.Profile = &rulelist.ProfileRead{Holds: domain.ProfileHolds{Name: "Lab", Order: rulelist.DefaultRouteOrder, Default: domain.ActionDirect},
-			Buckets: map[domain.ProfileBucket]domain.RuleListSnapshot{domain.ProxySites: domains, domain.DirectIP: ips}}
+			Buckets: map[domain.ProfileBucket]domain.EntrySet{domain.ProxySites: domains, domain.DirectIP: ips}}
 	}
 	return read
 }

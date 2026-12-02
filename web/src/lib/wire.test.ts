@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, CheckFailure, HOLD_SECONDS, MAX_SELECTED_TAGS, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListMatch, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
-  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
@@ -16,8 +16,8 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.json", "limits.json"].includes(f)).map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, BuiltInExitView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RuleListInput, RuleListMatch, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInput, RuleSourceInspection, RuleSourceUpdate, RuleSourceView, ServerPage, Session, SettingsView,
-  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SplitRouteInput, SplitRouteView, SwitchEvent, UpdateView, View, VpnClients,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, ReplacedEvent, RouteInput, RouteView, ServerPage, Session, SettingsView,
+  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
 test("every sample parses with its schema and comes back whole", () => {
@@ -53,19 +53,19 @@ const within = (prefix: string) => {
   return seen
 }
 
-test("a split route's write carries its rules, and a rule's id is its own to leave out", () => {
-  assert.equal(SplitRouteInput.safeParse({ name: "Home", default: { kind: "direct" } }).success, false, "rules are required")
-  const rules = (read("SplitRouteInput.rules.json") as { rules: { id?: string }[] }).rules
-  assert.deepEqual(rules.map((r) => "id" in r), [true, false])
+test("a route's write carries its rules, and a rule's id is its own to leave out", () => {
+  assert.equal(RouteInput.safeParse({ name: "Home", default: { kind: "direct" } }).success, false, "rules are required")
+  const rules = (read("RouteInput.rules.json") as { rules: { id?: string }[] }).rules
+  assert.deepEqual(rules.map((r) => "id" in r), [true, false, false])
   const { exit } = read("SlotView.split.json") as { exit: unknown }
-  assert.deepEqual(exit, { kind: "split", split: "sr-split" })
+  assert.deepEqual(exit, { kind: "route", route: "sr-split" })
 })
 
-test("a split route's default and rules never hold another split route, though a slot's Exit can", () => {
-  const nested = { kind: "split", split: "sr-other" }
-  const input = read("SplitRouteInput.rules.json") as { rules: object[] }
-  const view = read("SplitRouteView.sr-split.json") as { rules: object[] }
-  for (const [name, schema, sample] of [["SplitRouteInput", SplitRouteInput, input], ["SplitRouteView", SplitRouteView, view]] as const) {
+test("a route's default and rules never hold another route, though a slot's Exit can", () => {
+  const nested = { kind: "route", route: "sr-other" }
+  const input = read("RouteInput.rules.json") as { rules: object[] }
+  const view = read("RouteView.sr-split.json") as { rules: object[] }
+  for (const [name, schema, sample] of [["RouteInput", RouteInput, input], ["RouteView", RouteView, view]] as const) {
     assert.equal(schema.safeParse(sample).success, true, `${name} parses as sampled`)
     assert.equal(schema.safeParse({ ...sample, default: nested }).success, false, `${name} refuses a nested default`)
     assert.equal(schema.safeParse({ ...sample, rules: sample.rules.map((r) => ({ ...r, exit: nested })) }).success, false, `${name} refuses a nested rule`)
@@ -78,24 +78,24 @@ test("every union arm has a sample", () => {
     for (const arm of want) assert.ok(seen.get(key)?.has(arm), `no sample has ${key} ${arm}`)
   }
   const slots = within("SlotView.")
-  arms(slots, "kind", ["server", "group", "source", "split", "all", "direct", "block", "up", "down"])
+  arms(slots, "kind", ["server", "group", "source", "route", "all", "direct", "block", "up", "down"])
   arms(slots, "status", ["serving", "checking", "failed", "direct", "block"])
   arms(slots, "client", ["present", "disabled", "deleted"])
-  arms(within("SlotInput."), "kind", ["server", "group", "source", "split", "all", "direct", "block"])
-  arms(within("SplitRouteView."), "kind", ["all", "group", "server", "block"])
-  arms(within("SplitRouteInput."), "kind", ["direct", "group", "all"])
-  arms(within("GroupView."), "kind", ["slot", "slotRevert", "split"])
-  arms(within("SplitRouteView."), "kind", ["slot", "slotRevert"])
+  arms(within("SlotInput."), "kind", ["server", "group", "source", "route", "all", "direct", "block"])
+  arms(within("RouteView."), "kind", ["all", "group", "server", "block"])
+  arms(within("RouteInput."), "kind", ["direct", "group", "all", "block"])
+  arms(within("GroupView."), "kind", ["slot", "slotRevert", "route"])
+  arms(within("RouteView."), "kind", ["slot", "slotRevert"])
   arms(within("SlotEdit."), "kind", ["rename", "setExit", "keep", "revertNow"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
-  arms(within("RuleListView."), "kind", ["from", "manual", "whole", "tags", "bucket"])
-  arms(within("RuleListInput."), "kind", ["from", "manual", "whole", "tags", "bucket"])
-  arms(within("RuleSourceView."), "kind", ["single", "bundle", "profile", "split"])
-  arms(within("RuleSourceView."), "outcome", ["unchanged", "partial", "failed"])
-  arms(within("RuleSourceInput."), "kind", ["single", "bundle", "profile"])
-  arms(within("RuleSourceInspection."), "kind", ["existing", "inspection"])
-  arms(within("RuleSourceInspection."), "format", ["single", "geosite", "geoip", "profile"])
-  arms(within("RuleSourceInspection."), "action", ["block", "proxy", "direct"])
+  arms(within("MatchSourceView."), "kind", ["manual", "feed", "single", "geodat", "profile", "route"])
+  arms(within("MatchSourceView."), "outcome", ["ok", "unchanged", "partial", "failed"])
+  arms(within("MatchSourceInput."), "kind", ["manual", "feed"])
+  arms(within("ListInspection."), "kind", ["existing", "inspection"])
+  arms(within("ListInspection."), "format", ["single", "geosite", "geoip", "profile"])
+  arms(within("ListInspection."), "action", ["block", "proxy", "direct"])
+  arms(within("MatchResponse."), "kind", ["domain", "ipv4"])
+  arms(within("MatchResponse."), "fault", ["invalid", "private"])
   arms(within("SwitchEvent."), "kind", ["up", "down", "slot", "group", "source", "builtin", "rule"])
   const unread = read("SourceView.unread.json") as { feed: unknown }
   assert.equal(unread.feed, null, "a source before its first parse has no feed")
@@ -131,9 +131,10 @@ test("the page's caps and their words are Go's", () => {
   assert.deepEqual([...HOLD_SECONDS], limits.holdSeconds, "a timed switch's lengths differ from Go's Holds")
   for (const seconds of limits.holdSeconds) assert.ok(SlotHold.safeParse({ seconds }).success, `a timed switch holds for ${seconds}s`)
   for (const hold of [{ seconds: "always" }, { seconds: 60 }, {}, { seconds: 3600, extra: 1 }]) assert.equal(SlotHold.safeParse(hold).success, false, `${JSON.stringify(hold)} is no timed switch`)
-  assert.equal(MAX_SELECTED_TAGS, limits.maxSelectedTags)
+  assert.deepEqual([MAX_NAME_LENGTH, MAX_RULES, MAX_INLINE_ENTRIES, MAX_INLINE_BYTES, MAX_REFS, MAX_TOTAL_ENTRIES], [limits.maxNameLength, limits.maxRules, limits.maxInlineEntries, limits.maxInlineBytes, limits.maxRefs, limits.maxTotalRuleEntries])
   for (const days of [limits.minRetentionDays, limits.maxRetentionDays]) assert.ok(Settings.safeParse({ analyticsRetentionDays: days }).success, `${days}d is within Go's retention`)
   for (const days of [limits.minRetentionDays - 1, limits.maxRetentionDays + 1]) assert.equal(Settings.safeParse({ analyticsRetentionDays: days }).success, false, `${days}d is outside Go's retention`)
+  assert.equal(REFUSAL_WORDS.nameTooLong, `At most ${limits.maxNameLength} characters`)
   assert.equal(REFUSAL_WORDS.tooManyRules, `At most ${limits.maxRules} rules per route`)
   assert.equal(REFUSAL_WORDS.tooManyEntries, `At most ${limits.maxRuleEntries.toLocaleString("en-US")} entries`)
   assert.equal(REFUSAL_WORDS.retentionRange, `${limits.minRetentionDays}d to ${limits.maxRetentionDays}d`)

@@ -10,7 +10,6 @@ import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
-import { ChosenName } from "@/components/list-picker"
 import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-edit"
 import { BusyButton, DraftActions } from "@/components/commit"
 import { EmptyState, useRead, type Read } from "@/components/page"
@@ -27,12 +26,11 @@ import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
-import type { ClientTrouble, Exit, HoldSeconds, RuleListView, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
-import { sourceOf } from "@/lib/rule-sources"
+import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, listName, nextSlotName, outageOf, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, splitNote, splitNoteWords, splitRouteAt, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, nextSlotName, outageOf, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -107,11 +105,11 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
 }
 
 /** The reasons the daemon refuses a picked Exit for (`admitExit` in internal/daemon/commands.go): each is about the Exit, not the slot. */
-const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "splitRouteGone", "builtInEmpty", "serverGone"])
+const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "routeGone", "builtInEmpty", "serverGone"])
 
 /** What a refusal of `exit` names when it is the Exit's own: the Exit and its page. Any other is about the slot. */
 const refusedExit = (reason: string, exit: Exit, view: View | undefined, servers: Map<ServerView["id"], ServerView>) =>
-  EXIT_REFUSALS.has(reason) ? { what: exitWords(exit, view?.groups ?? [], view?.sources ?? [], servers, view?.splitRoutes), open: routeOf(exit) } : undefined
+  EXIT_REFUSALS.has(reason) ? { what: exitWords(exit, view?.groups ?? [], view?.sources ?? [], servers, view?.routes), open: routeOf(exit) } : undefined
 
 /** What of a slot is out on its one control: its name, its Exit (a pick, a Keep or a Revert now), or its delete; null while nothing is. */
 type SlotOut = "name" | "exit" | "remove" | null
@@ -155,11 +153,11 @@ export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], Serv
       precondition: { kind: "replace", revision: slot.version },
       refused: (refusal) => (edit.kind === "setExit" ? refusedExit(refusal.reason, edit.exit, view, servers) : undefined),
       conflict: (data) => {
-        const { slots, groups, sources, splitRoutes } = data as View
+        const { slots, groups, sources, routes } = data as View
         const now = slots.find((s) => s.id === slot.id)
         if (!now) return null
         if (edit.kind === "keep" && now.revert === null && sameExit(now.exit, slot.exit)) return { kind: "agreed" }
-        const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
+        const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
         if (inDialog) return { kind: "form", stored: now.name !== slot.name ? now.name : heldWords(now, words) }
         const again: SlotEdit = edit.kind === "keep" || edit.kind === "revertNow" ? { kind: "setExit", exit: editedOf(slot, edit).exit, duration: "always" } : edit
         return {
@@ -222,7 +220,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   )
 }
 
-/** What a route of a split route does now, at its row's end, as the split route's page shows it: Switching while it moves; on a
+/** What a route of a route does now, at its row's end, as the route's page shows it: Switching while it moves; on a
  * pool, the flag and ping of the server it is on; on a server, its ping; or Offline or Checking. Block and Direct say no more than
  * their Exit does, so they have nothing here. */
 function routeNow(route: Route, servers: Map<ServerView["id"], ServerView>) {
@@ -256,7 +254,7 @@ function routeWords(route: Route, exit: string, servers: Map<ServerView["id"], S
   return [exit, route.exit.kind !== "server" && server?.label, ms(server?.health.pingP50Ms ?? null)].filter(Boolean).join(" · ")
 }
 
-/** A route's Exit as the split route's page draws it: Block and Direct with their marks, a server by its flag and name, a pool by its name. */
+/** A route's Exit as the route's page draws it: Block and Direct with their marks, a server by its flag and name, a pool by its name. */
 function RouteExit({ route, view, servers }: { route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
   const { exit } = route
   if (exit.kind === "block" || exit.kind === "direct") {
@@ -267,7 +265,7 @@ function RouteExit({ route, view, servers }: { route: Route; view: View; servers
   return <span className="text-foreground min-w-0 truncate">{exitWords(exit, view.groups, view.sources, servers)}</span>
 }
 
-/** Where a split route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
+/** Where a route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
  * the Exit while no server is drawn, or Everything else offline. */
 function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
   if (slot.status === "failed") return <OfflineBadge words="Everything else offline" />
@@ -278,49 +276,51 @@ function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Ro
   return <Quiet className="min-w-0 truncate">{exitWords(route.exit, view.groups, view.sources, servers)}</Quiet>
 }
 
-/** One route of a split-routed slot as its tile's routes name it: a rule by its list, or Everything else, with its Exit. */
-type SplitRow = { key: string; name: string; list: RuleListView | null; route: Route }
+/** One route of a routed slot as its tile's routes name it: a rule by what it matches, or Everything else, with its Exit. */
+type RouteRow = { key: string; name: string; route: Route }
 
-function splitRows(slot: SlotView, view: View): SplitRow[] {
-  const [def, ...rules] = routesOf(slot, view.splitRoutes)
+function routeRows(slot: SlotView, view: View): RouteRow[] {
+  const [def, ...rules] = routesOf(slot, view.routes)
+  const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
   return [
-    ...slot.rules.map((rule, i) => ({ key: rule.id, name: listName(rule.list, view.ruleLists), list: view.ruleLists.find((l) => l.id === rule.list) ?? null, route: rules[i] })),
-    { key: "default", name: "Everything else", list: null, route: def },
+    ...slot.rules.map((rule, i) => {
+      const of = stored?.rules.find((r) => r.id === rule.id)
+      return { key: rule.id, name: of ? ruleSummary(of, view.lists) : "Removed rule", route: rules[i] }
+    }),
+    { key: "default", name: "Everything else", route: def },
   ]
 }
 
-/** The rows of the tile's routes share one set of columns on a wide screen, as the split route's page lines its rules up: the rule's
+/** The rows of the tile's routes share one set of columns on a wide screen, as the route's page lines its rules up: the rule's
  * number, its list, the arrow, its Exit and what it does now. On a phone a route on Block or Direct keeps one line, and any other
  * takes two, its Exit under its list as the page's are. */
 const ROUTE_COLUMNS = "sm:grid sm:min-h-9 sm:grid-cols-[1.25rem_minmax(0,0.85fr)_auto_minmax(0,1fr)_minmax(8.75rem,max-content)] sm:items-center sm:gap-x-2 sm:px-3 sm:py-2"
 const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 sm:size-3.5"
 
-/** The tile's split routes, in the popover its last line opens: the split route's name, then every rule and Everything else as its
+/** The tile's routes, in the popover its last line opens: the route's name, then every rule and Everything else as its
  * page lists them, each with its Exit and what it does now, read-only. The list scrolls by the keys too. The way to the split
  * route's page ends it. */
-function SplitRoutes({ slot, rows, name, view, servers, onClose }: {
-  slot: SlotView; rows: readonly SplitRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
+function RouteRows({ slot, rows, name, view, servers, onClose }: {
+  slot: SlotView; rows: readonly RouteRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
 }) {
-  const splitId = slot.exit.kind === "split" ? slot.exit.split : null
+  const routeId = slot.exit.kind === "route" ? slot.exit.route : null
   return (
     <>
       <div className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b px-3">
         <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         <span className="truncate font-medium">{name}</span>
       </div>
-      <div data-slot="split-routes" role="list" aria-label={`Routes of ${slot.name}`} tabIndex={0}
+      <div data-slot="route-rows" role="list" aria-label={`Routes of ${slot.name}`} tabIndex={0}
         className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">
         {rows.map((row, i) => {
-          const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.splitRoutes)
+          const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.routes)
           const fallback = i === rows.length - 1
           const flat = row.route.exit.kind === "block" || row.route.exit.kind === "direct"
           const status = routeNow(row.route, servers)
           const mark = fallback
             ? <span className="flex w-4 shrink-0 sm:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
             : <span className="text-muted-foreground w-4 shrink-0 text-[11px] font-medium tabular-nums sm:w-auto">{i + 1}</span>
-          /* A profile's lists share its name's start: theirs is cut first, so two of them never read the same. */
-          const list = row.list ? <span className="flex min-w-0 flex-1"><ChosenName list={row.list} source={sourceOf(row.list, view.ruleSources)} /></span>
-            : <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{row.name}</span>
+          const list = <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")} title={row.name}>{row.name}</span>
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 sm:ml-0 sm:justify-end">{status}</span>
           const body = flat ? (
             <>
@@ -340,17 +340,17 @@ function SplitRoutes({ slot, rows, name, view, servers, onClose }: {
             </>
           )
           return (
-            <div key={row.key} role="listitem" data-slot="split-route-row" data-route={row.key} title={`${row.name} → ${routeWords(row.route, exit, servers)}`}
+            <div key={row.key} role="listitem" data-slot="route-row" data-route={row.key} title={`${row.name} → ${routeWords(row.route, exit, servers)}`}
               className={cn("w-full min-w-0 text-left", ROUTE_COLUMNS, flat ? "flex min-h-10 items-center gap-2 px-3 py-2" : "flex flex-col gap-1 px-3 py-2", fallback && "bg-muted/20")}>
               {body}
             </div>
           )
         })}
       </div>
-      {splitId && (
+      {routeId && (
         <div className="flex border-t p-1">
           <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground w-full justify-between font-normal">
-            <Link to={splitRouteAt(splitId)} state={{ inApp: true }} onClick={onClose}>Edit split route<ChevronRightIcon aria-hidden /></Link>
+            <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose}>Edit route<ChevronRightIcon aria-hidden /></Link>
           </Button>
         </div>
       )}
@@ -358,31 +358,31 @@ function SplitRoutes({ slot, rows, name, view, servers, onClose }: {
   )
 }
 
-/** Row 3 on a split-routed tile: VPN Client troubles first; otherwise where Everything else goes, and at the end how many rules,
- * how many are offline, or Switching or Checking. It is one control that opens the split route's routes on the board. */
-function SplitState({ slot, view, servers, list, out, rename }: {
+/** Row 3 on a routed tile: VPN Client troubles first; otherwise where Everything else goes, and at the end how many rules,
+ * how many are offline, or Switching or Checking. It is one control that opens the route's routes on the board. */
+function RoutedState({ slot, view, servers, list, out, rename }: {
   slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void
 }) {
-  const splitId = slot.exit.kind === "split" ? slot.exit.split : null
+  const splitId = slot.exit.kind === "route" ? slot.exit.route : null
   const client = clientLine(slot, view.unifiTrouble)
   const quiet = client === null && unestablished(slot)
   const connecting = useConnectingGrace(slot.createdAt, quiet)
   const [open, setOpen] = useState(false)
   if (out === "exit") return <Pending words="Switching…" />
   if (client !== null || quiet || connecting || splitId === null) {
-    const resolved = { ...slot, exit: slotDefaultExit(slot, view.splitRoutes) }
+    const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
     return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} rename={rename} />
   }
-  const routes = routesOf(slot, view.splitRoutes)
+  const routes = routesOf(slot, view.routes)
   const defRoute = routes[0]
-  const note = splitNote(routes)
+  const note = routeNote(routes)
   const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
-  const name = view.splitRoutes.find((r) => r.id === splitId)?.name ?? "Split route"
-  const words = splitNoteWords(note)
+  const name = view.routes.find((r) => r.id === splitId)?.name ?? "Route"
+  const words = routeNoteWords(note)
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" data-slot="split-state"
+        <Button type="button" variant="ghost" data-slot="route-state"
           aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Everything else offline" : defExitWords}, ${words}`}
           className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/50">
           <span className="flex min-w-0 flex-1">
@@ -393,7 +393,7 @@ function SplitState({ slot, view, servers, list, out, rename }: {
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="@container/menu w-[min(31rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
-        <SplitRoutes slot={slot} rows={splitRows(slot, view)} name={name} view={view} servers={servers} onClose={() => setOpen(false)} />
+        <RouteRows slot={slot} rows={routeRows(slot, view)} name={name} view={view} servers={servers} onClose={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
   )
@@ -417,7 +417,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
       }
     }
   }, [])
-  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.splitRoutes)
+  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
   const [temporary, back, at] = [words(slot.exit), words(revert.exit), time(revert.at)]
   const left = timeLeft(revert.at, now)
   const lines: Line[] = [
@@ -455,13 +455,13 @@ function OfflineBadge({ words }: { words: string }) {
   )
 }
 
-/** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or split-routed. A failed
+/** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or routed. A failed
  * slot's tile is red at its edge and faintly in its ground, with its Offline badge on its last line, so it stands out from the board at a glance. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
   const rename = useRef<NameEditHandle>(null)
   const client = useControl(actions.enableClient(slot.id))
-  const split = slot.exit.kind === "split"
+  const split = slot.exit.kind === "route"
   const failed = slot.status === "failed"
   /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
   const down = outageOf(slot) !== null
@@ -480,13 +480,13 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       </div>
       {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
       <ButtonGroup className="w-full min-w-0">
-        <ExitMenu value={write.shown.exit} onChange={write.pick} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+        <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
           label={`Exit of ${slot.name}`} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
       <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-        {split ? <SplitState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />
+        {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />
           : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />}
       </div>
     </Card>
@@ -620,7 +620,7 @@ function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, creat
         <Input autoFocus aria-label="New client name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
       </div>
       {error !== null && <FieldError id={errorId}>{error}</FieldError>}
-      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowSplit splitRoutes={view.splitRoutes} ruleLists={view.ruleLists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new client" className="w-full" />
+      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new client" className="w-full" />
       <DraftActions size="sm" busy={creating} slow={slow} canSave={!taken && adding.name.trim() !== ""} discardLabel="Cancel" saveLabel="Create" onDiscard={cancel} onSave={create} className="min-h-6 self-end" />
     </Card>
   )

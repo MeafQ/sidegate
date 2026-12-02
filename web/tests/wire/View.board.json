@@ -272,8 +272,8 @@
       "version": 1,
       "name": "split",
       "exit": {
-        "kind": "split",
-        "split": "sr-split"
+        "kind": "route",
+        "route": "sr-split"
       },
       "revert": null,
       "status": "checking",
@@ -308,7 +308,6 @@
       "rules": [
         {
           "id": "r-streaming",
-          "list": "streaming",
           "exit": {
             "kind": "group",
             "group": "mine"
@@ -323,11 +322,10 @@
           },
           "leavingBy": null,
           "pending": false,
-          "listPending": false
+          "entriesPending": false
         },
         {
           "id": "r-community",
-          "list": "community",
           "exit": {
             "kind": "server",
             "server": "d"
@@ -342,11 +340,10 @@
           },
           "leavingBy": null,
           "pending": false,
-          "listPending": true
+          "entriesPending": true
         },
         {
           "id": "r-ads",
-          "list": "ads",
           "exit": {
             "kind": "block"
           },
@@ -359,7 +356,7 @@
           },
           "leavingBy": null,
           "pending": false,
-          "listPending": false
+          "entriesPending": false
         }
       ]
     }
@@ -412,18 +409,18 @@
           "slot": "source"
         },
         {
-          "kind": "split",
-          "split": "sr-split",
+          "kind": "route",
+          "route": "sr-split",
           "rule": null
         },
         {
-          "kind": "split",
-          "split": "sr-split",
+          "kind": "route",
+          "route": "sr-split",
           "rule": "r-streaming"
         },
         {
-          "kind": "split",
-          "split": "sr-split",
+          "kind": "route",
+          "route": "sr-split",
           "rule": "r-community"
         }
       ],
@@ -512,8 +509,8 @@
           "slot": "serving"
         },
         {
-          "kind": "split",
-          "split": "sr-split",
+          "kind": "route",
+          "route": "sr-split",
           "rule": "r-streaming"
         }
       ],
@@ -561,7 +558,7 @@
       ]
     }
   ],
-  "splitRoutes": [
+  "routes": [
     {
       "id": "sr-split",
       "revision": 1,
@@ -572,26 +569,53 @@
       "rules": [
         {
           "id": "r-streaming",
-          "list": "streaming",
+          "inline": [],
+          "refs": [
+            {
+              "source": "streaming",
+              "slice": ""
+            }
+          ],
           "exit": {
             "kind": "group",
             "group": "mine"
-          }
+          },
+          "domains": 2,
+          "ips": 1
         },
         {
           "id": "r-community",
-          "list": "community",
+          "inline": [],
+          "refs": [
+            {
+              "source": "community",
+              "slice": ""
+            }
+          ],
           "exit": {
             "kind": "server",
             "server": "d"
-          }
+          },
+          "domains": 2,
+          "ips": 0
         },
         {
           "id": "r-ads",
-          "list": "ads",
+          "inline": [
+            "full:tracker.example",
+            "192.0.2.0/24"
+          ],
+          "refs": [
+            {
+              "source": "ads",
+              "slice": ""
+            }
+          ],
           "exit": {
             "kind": "block"
-          }
+          },
+          "domains": 2,
+          "ips": 1
         }
       ],
       "usedBy": [
@@ -602,8 +626,55 @@
       ]
     }
   ],
-  "ruleSources": [
+  "lists": [
     {
+      "kind": "manual",
+      "id": "ads",
+      "revision": 1,
+      "name": "ads",
+      "slices": [
+        {
+          "slice": "",
+          "domains": 1,
+          "ips": 0,
+          "skipped": 0,
+          "updatedAt": "2026-11-04T12:00:00Z",
+          "failure": null
+        }
+      ],
+      "usedBy": [
+        {
+          "kind": "route",
+          "route": "sr-split",
+          "rule": "r-ads"
+        }
+      ]
+    },
+    {
+      "kind": "manual",
+      "id": "community",
+      "revision": 2,
+      "name": "community",
+      "slices": [
+        {
+          "slice": "",
+          "domains": 2,
+          "ips": 0,
+          "skipped": 0,
+          "updatedAt": "2026-11-04T12:00:00Z",
+          "failure": null
+        }
+      ],
+      "usedBy": [
+        {
+          "kind": "route",
+          "route": "sr-split",
+          "rule": "r-community"
+        }
+      ]
+    },
+    {
+      "kind": "feed",
       "id": "feed",
       "revision": 1,
       "name": "Ad feed",
@@ -624,86 +695,37 @@
         "retryAfter": null,
         "missingTags": []
       },
-      "usedBy": []
-    }
-  ],
-  "ruleLists": [
-    {
-      "id": "ads",
-      "revision": 1,
-      "name": "ads",
-      "origin": {
-        "kind": "manual"
-      },
-      "domainCount": 1,
-      "ipCount": 0,
-      "skipped": 0,
-      "state": null,
-      "usedBy": [
+      "slices": [
         {
-          "kind": "split",
-          "split": "sr-split",
-          "rule": "r-ads"
+          "slice": "",
+          "domains": 1,
+          "ips": 1,
+          "skipped": 0,
+          "updatedAt": "2026-11-04T12:00:00Z",
+          "failure": null
         }
-      ]
-    },
-    {
-      "id": "community",
-      "revision": 2,
-      "name": "community",
-      "origin": {
-        "kind": "manual"
-      },
-      "domainCount": 2,
-      "ipCount": 0,
-      "skipped": 0,
-      "state": null,
-      "usedBy": [
-        {
-          "kind": "split",
-          "split": "sr-split",
-          "rule": "r-community"
-        }
-      ]
-    },
-    {
-      "id": "feed-list",
-      "revision": 1,
-      "name": "Ad feed",
-      "origin": {
-        "kind": "from",
-        "sourceId": "feed",
-        "pick": {
-          "kind": "whole"
-        }
-      },
-      "domainCount": 1,
-      "ipCount": 1,
-      "skipped": 0,
-      "state": {
-        "updatedAt": "2026-11-04T12:00:00Z",
-        "addedAt": null,
-        "failureCode": null,
-        "missingTags": [],
-        "removedUpstream": false
-      },
+      ],
       "usedBy": []
     },
     {
+      "kind": "manual",
       "id": "streaming",
       "revision": 1,
       "name": "streaming",
-      "origin": {
-        "kind": "manual"
-      },
-      "domainCount": 2,
-      "ipCount": 1,
-      "skipped": 0,
-      "state": null,
+      "slices": [
+        {
+          "slice": "",
+          "domains": 2,
+          "ips": 1,
+          "skipped": 0,
+          "updatedAt": "2026-11-04T12:00:00Z",
+          "failure": null
+        }
+      ],
       "usedBy": [
         {
-          "kind": "split",
-          "split": "sr-split",
+          "kind": "route",
+          "route": "sr-split",
           "rule": "r-streaming"
         }
       ]

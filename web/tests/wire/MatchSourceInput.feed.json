@@ -1,0 +1,6 @@
+{
+  "kind": "feed",
+  "name": "Ads",
+  "url": "https://lists.example/ads.txt",
+  "refreshEverySeconds": 21600
+}

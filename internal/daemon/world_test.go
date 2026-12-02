@@ -303,8 +303,8 @@ func TestAGroupThatGrowsMountsItsWindow(t *testing.T) {
 	if r.server("eu") != "z" || len(r.switches()) != before {
 		t.Fatalf("the slot moved to %v", r.server("eu"))
 	}
-	if got := len(r.c.world.Pool(domain.GroupExit(sourceGroup("s"))).members); got != 129 || len(r.c.world.routes) != 129 {
-		t.Fatalf("%d members and %d routes, want all 129 of each", got, len(r.c.world.routes))
+	if got := len(r.c.world.Pool(domain.GroupExit(sourceGroup("s"))).members); got != 129 || len(r.c.world.probes) != 129 {
+		t.Fatalf("%d members and %d routes, want all 129 of each", got, len(r.c.world.probes))
 	}
 	plan, _, err := r.c.desired()
 	if err != nil {
@@ -351,7 +351,7 @@ func TestTheRoutesAreEveryPresentMemberOfAnExitInUse(t *testing.T) {
 	groups := map[domain.GroupID]domain.Group{"second": {ID: "second", Name: "Second", Members: ruleMembers(t, rule{Sources: []domain.SourceID{"second"}})}}
 	refs := func(w world, prefix string) int {
 		n := 0
-		for ref := range w.routes {
+		for ref := range w.probes {
 			if strings.HasPrefix(string(ref.Lineage), prefix) {
 				n++
 			}
@@ -440,7 +440,7 @@ func TestBlockKeepsTheVPNClientWantedAndStopsWatching(t *testing.T) {
 	if target := r.targetOf("eu"); !target.Selection.IsBlocked() {
 		t.Fatalf("the plan doesn't drop: %+v", target.Selection)
 	}
-	if _, routed := r.c.world.routes[r.ref("only-assigned")]; routed {
+	if _, routed := r.c.world.probes[r.ref("only-assigned")]; routed {
 		t.Error("a blocked slot's old assignment still has a probe route")
 	}
 	if obs, _ := r.c.observation(); len(obs.Beats) != 0 {
@@ -892,8 +892,8 @@ func TestARefreshMakesNoGroup(t *testing.T) {
 	if groups := r.app.Snapshot().Groups; len(groups) != 0 {
 		t.Errorf("groups = %+v", groups)
 	}
-	if len(r.c.world.routes) != 0 {
-		t.Errorf("%d probe routes with no slot on the source", len(r.c.world.routes))
+	if len(r.c.world.probes) != 0 {
+		t.Errorf("%d probe routes with no slot on the source", len(r.c.world.probes))
 	}
 	obs, _ := r.c.observation()
 	if len(obs.Sources) != 0 {
@@ -1002,8 +1002,8 @@ func BenchmarkNewWorld(b *testing.B) {
 		id, _ := use.Exit.Group()
 		want += len(w.members[id])
 	}
-	if want == 0 || len(w.routes) != want {
-		b.Fatalf("%d routes for %d members of the groups in use", len(w.routes), want)
+	if want == 0 || len(w.probes) != want {
+		b.Fatalf("%d routes for %d members of the groups in use", len(w.probes), want)
 	}
 }
 

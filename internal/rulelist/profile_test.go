@@ -158,13 +158,13 @@ func TestAURLThatServesADeeplinkIsAProfile(t *testing.T) {
 	if read.Outcome != fetch.Updated || read.Profile == nil || len(read.Profile.Buckets[domain.BlockSites].Domains) != 1 || len(read.Profile.Buckets[domain.DirectIP].IPs) != 1 {
 		t.Errorf("read: %+v", read)
 	}
-	if single := readSingle(f, ps.srv.URL+"/profile.deeplink", domain.RuleSourceFetchState{}); single.Next.Failure != string(FailFormatChanged) {
+	if single := readSingle(f, ps.srv.URL+"/profile.deeplink", domain.FeedFetch{}); single.Next.Failure != string(FailFormatChanged) {
 		t.Errorf("a single list that is now a profile: %+v", single.Next)
 	}
 	if _, code := f.Inspect(context.Background(), domain.NewSecret(ps.srv.URL+"/add.deeplink")); code != FailDeeplinkNotSupported {
 		t.Errorf("another kind inspected: %s", code)
 	}
-	for _, read := range []SourceRead{ps.read(f, "/add.deeplink"), readSingle(f, ps.srv.URL+"/add.deeplink", domain.RuleSourceFetchState{})} {
+	for _, read := range []SourceRead{ps.read(f, "/add.deeplink"), readSingle(f, ps.srv.URL+"/add.deeplink", domain.FeedFetch{})} {
 		if read.Next.Failure != string(FailDeeplinkNotSupported) {
 			t.Errorf("another kind read: %+v", read.Next)
 		}
@@ -283,7 +283,7 @@ func (ps *profileServer) read(f *Fetcher, path string) SourceRead {
 }
 
 func (ps *profileServer) readCtx(ctx context.Context, f *Fetcher, path string) SourceRead {
-	return f.Read(ctx, SourceRequest{Basis: SourceBasis{Source: "p", Revision: 1}, Location: domain.NewSecret(ps.srv.URL + path + "?token=secret-token"), Shape: domain.ShapeProfile})
+	return f.Read(ctx, SourceRequest{Basis: SourceBasis{Source: "p", Revision: 1}, Location: domain.NewSecret(ps.srv.URL + path + "?token=secret-token"), Holds: domain.HoldsProfile})
 }
 
 // Every bucket a profile holds is read of one fetch, each bundle once between them, and a bucket of
@@ -352,8 +352,8 @@ func TestAMutableBundleIsReadAgainUnderAnUnchangedProfile(t *testing.T) {
 	}
 	first := ps.read(f, "/profile")
 	ps.set("/geosite.dat", geoSite("ads", site{geoRootDomain, "ads.example"}, site{geoRootDomain, "more-ads.example"}))
-	second := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(ps.srv.URL + "/profile"), Shape: domain.ShapeProfile, Conditional: true,
-		State: domain.RuleSourceFetchState{ETag: `"p1"`, CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour)}})
+	second := f.Read(context.Background(), SourceRequest{Location: domain.NewSecret(ps.srv.URL + "/profile"), Holds: domain.HoldsProfile, Conditional: true,
+		State: domain.FeedFetch{ETag: `"p1"`, CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour)}})
 	before, after := first.Profile.Buckets[domain.BlockSites], second.Profile.Buckets[domain.BlockSites]
 	if second.Outcome != fetch.Updated || after.Digest == before.Digest || len(after.Domains) != 2 {
 		t.Errorf("the bundle's change was missed: %+v", second)
@@ -477,7 +477,7 @@ func TestAProfileThatChangedShapeFails(t *testing.T) {
 		}
 	}
 	ps.set("/profile", ps.profile(`"BlockSites":["geosite:ads"]`))
-	if got := readSingle(f, ps.srv.URL+"/profile", domain.RuleSourceFetchState{}); got.Next.Failure != string(FailFormatChanged) {
+	if got := readSingle(f, ps.srv.URL+"/profile", domain.FeedFetch{}); got.Next.Failure != string(FailFormatChanged) {
 		t.Errorf("a single list that is now a profile: %+v", got.Next)
 	}
 }
@@ -589,7 +589,7 @@ func TestAKnownProfileIsReadNoFurtherThanItsCap(t *testing.T) {
 	})
 	location := domain.NewSecret("https://profile.test/routing.json")
 	for range 2 {
-		got := f.Read(context.Background(), SourceRequest{Location: location, Shape: domain.ShapeProfile})
+		got := f.Read(context.Background(), SourceRequest{Location: location, Holds: domain.HoldsProfile})
 		if got.Outcome != fetch.FetchFailed || got.Next.Failure != string(fetch.FailTooLarge) {
 			t.Errorf("%+v", got.Next)
 		}
@@ -710,10 +710,10 @@ func TestJSONThatIsBothFormatsIsRefusedAlike(t *testing.T) {
 	f, ps := newProfileServer(t)
 	ps.set("/both", []byte(both))
 	location := domain.NewSecret(ps.srv.URL + "/both")
-	if got := readSingle(f, location.Reveal(), domain.RuleSourceFetchState{}); got.Next.Failure != string(fetch.FailUnknownFormat) {
+	if got := readSingle(f, location.Reveal(), domain.FeedFetch{}); got.Next.Failure != string(fetch.FailUnknownFormat) {
 		t.Errorf("one list: %+v", got.Next)
 	}
-	if got := f.Read(context.Background(), SourceRequest{Location: location, Shape: domain.ShapeProfile}); got.Next.Failure != string(fetch.FailUnknownFormat) {
+	if got := f.Read(context.Background(), SourceRequest{Location: location, Holds: domain.HoldsProfile}); got.Next.Failure != string(fetch.FailUnknownFormat) {
 		t.Errorf("a profile: %+v", got.Next)
 	}
 	if _, code := f.Inspect(context.Background(), location); code != fetch.FailUnknownFormat {

@@ -2,7 +2,7 @@
 // as one grammar: a fresh session each opening, the current row first, a short screen's list alone giving way, and the keys kept.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, ruleList, seedRules, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
 import { daemon, highlightOf, open, openFilter, opened, rowOf, servePage, tableOf, tile, until } from "./page-harness.mjs"
 
 servePage()
@@ -18,18 +18,16 @@ const coarse = async (page, context) => {
   const cdp = await context.newCDPSession(page)
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
 }
-/** A split route Home with one rule on US streaming, beside Ads. */
-const seedRoute = () => {
-  daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n"), ruleList("ads", "Ads", "ads.example\n")))
-  daemon.set({ splitRoutes: new Map([["home", splitRouteView("home", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, [])]]) })
-}
+/** A route Home with one rule on US streaming, beside Ads. */
+const seedRoute = () => daemon.set(library([manualList("us", "US streaming", "video.example\n"), manualList("ads", "Ads", "ads.example\n")],
+  [routeOf("home", "Home", { kind: "direct" }, [rule("r1", { kind: "block" }, { refs: [{ source: "us", slice: "" }] })])]))
 
 describe("a picker", () => {
-  test("the Exit menu and the rule list picker open fresh however they closed: Escape or a press outside leaves no search, and the highlight is back on the current row", async () => {
+  test("a rule's Exit menu opens fresh however it closed: Escape or a press outside leaves no search, and the highlight is back on the current row", async () => {
     seedRoute()
-    const { page, close } = await open("split-routes/home")
+    const { page, close } = await open("routes/home")
     try {
-      for (const name of ["Rule list of rule 1", "Exit of rule 1"]) {
+      for (const name of ["Exit of rule 1"]) {
         const trigger = page.getByRole("combobox", { name, exact: true })
         for (const shut of ["Escape", "a press outside"]) {
           await trigger.click()
@@ -48,20 +46,6 @@ describe("a picker", () => {
           await opened(page).waitFor({ state: "detached" })
         }
       }
-    } finally {
-      await close()
-    }
-  })
-
-  test("with no rule list at all the rule list picker says so over its footer, which opens Rule lists", async () => {
-    const { page, close } = await open("split-route/new")
-    try {
-      await page.locator("[data-slot=main]").getByRole("button", { name: "Add rule", exact: true }).click()
-      const menu = opened(page)
-      await menu.getByText("No rule lists yet", { exact: true }).waitFor()
-      assert.equal(await menu.getByText("No match", { exact: true }).count(), 0, "no No match where there is nothing to match")
-      await menu.getByRole("link", { name: "Rule lists", exact: true }).waitFor()
-      await menu.getByRole("button", { name: "New rule list…" }).waitFor()
     } finally {
       await close()
     }

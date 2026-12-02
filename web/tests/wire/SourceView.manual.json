@@ -40,18 +40,18 @@
       "slot": "source"
     },
     {
-      "kind": "split",
-      "split": "sr-split",
+      "kind": "route",
+      "route": "sr-split",
       "rule": null
     },
     {
-      "kind": "split",
-      "split": "sr-split",
+      "kind": "route",
+      "route": "sr-split",
       "rule": "r-streaming"
     },
     {
-      "kind": "split",
-      "split": "sr-split",
+      "kind": "route",
+      "route": "sr-split",
       "rule": "r-community"
     }
   ],

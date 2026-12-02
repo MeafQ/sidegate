@@ -1,40 +1,24 @@
 // The page end to end against the fake daemon: `NameEdit`, the one name renamed in place, on every page that has one: a VPN
-// Client's tile, a group, a split route, a source and the list inspector's pane. Its press, its width, what it hides beside it on
+// Client's tile, a group, a source and a list's page. Its press, its width, what it hides beside it on
 // a phone, a refusal's field, and its presses under a finger.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { ruleList, seedRules, slotView, splitRouteView } from "./fake-daemon.mjs"
+import { library, manualList } from "./fake-daemon.mjs"
 import { daemon, draftGroup, headingOf, open, requests, saveBar, seedTroubled, servePage, tile, toast, until } from "./page-harness.mjs"
 
 servePage()
 
-const US = ruleList("us", "US streaming", "video.example\n1.1.1.1/32\n")
+const US = manualList("us", "US streaming", "video.example\n1.1.1.1/32\n")
 const main = (page) => page.locator("[data-slot=main]")
-const inspector = (page) => page.getByRole("complementary", { name: "List inspector" })
 const createButton = (page) => saveBar(page).getByRole("button", { name: "Create", exact: true })
-
-/** Apple TV on the split route Home, beside EU. */
-const seedSplit = () => {
-  daemon.set(seedRules(US))
-  const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [] }, ["tv"])]])
-  const tv = slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules: [] }, splits)
-  daemon.set({ splitRoutes: splits, slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
-}
-
-/** Shows US streaming in the list inspector, by its row. */
-const inspectUs = async (page) => {
-  await page.locator("[data-slot=inspected] li[data-list]").filter({ hasText: "US streaming" }).getByRole("link").first().click()
-  await inspector(page).getByRole("heading", { name: "US streaming", exact: true }).waitFor()
-}
 
 /** Each place a name is renamed in: where it opens, the row its name stands on, and the name. */
 const PLACES = [
   { what: "a VPN Client's tile", path: "", name: "EU", row: (page) => tile(page, "EU").locator("[data-slot=name-edit]").locator("xpath=.."), seed: () => {} },
   { what: "a group", path: "groups/all-aurora", name: "All Aurora", row: (page) => main(page).locator("[data-slot=group-heading]"), seed: () => {} },
-  { what: "a split route", path: "split-routes/sr-tv", name: "Home", row: (page) => main(page).locator("[data-slot=split-route-heading]"), seed: seedSplit },
   /* Pasted, so an empty name is refused, as a subscription's isn't. */
   { what: "a source", path: "sources/pasted", name: "Pasted", row: (page) => headingOf(page).locator("> div").first(), seed: seedTroubled },
-  { what: "the list inspector", path: "rule-lists", name: "US streaming", row: (page) => inspector(page).locator("[data-slot=inspector-heading]"), seed: () => daemon.set(seedRules(US)), then: inspectUs },
+  { what: "a list's page", path: "rulesets/us", name: "US streaming", row: (page) => main(page).locator("[data-slot=list-heading]"), seed: () => daemon.set(library([US])) },
 ]
 
 /** The presses on a row: each one's own box, and its hit area under a finger, its `tap` square where it has one; and those that
@@ -73,7 +57,6 @@ describe("a name renamed in place", () => {
       place.seed()
       const { page, close } = await open(place.path, { width: 1440 })
       try {
-        await place.then?.(page)
         const name = place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true })
         const box = await name.boundingBox()
         await page.mouse.click(box.x + 4, box.y + box.height / 2)
@@ -88,28 +71,6 @@ describe("a name renamed in place", () => {
       }
     })
   }
-
-  test("in the inspector docked beside a split route the field fills its pane, as wide as it is, and beside Rule lists' outline, a pane a page wide, it is a page heading's 18rem", async () => {
-    seedSplit()
-    daemon.set({ splitRoutes: new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, ["tv"])]]) })
-    const { page, close } = await open("split-routes/sr-tv", { width: 1440 })
-    try {
-      const pane = inspector(page).locator("[data-inspect]")
-      await inspector(page).getByRole("button", { name: "Rename US streaming" }).click()
-      const field = inspector(page).getByRole("textbox", { name: "Name of US streaming" })
-      await field.waitFor()
-      const [f, p] = [await field.boundingBox(), await pane.boundingBox()]
-      assert.ok(f.width > 260 && f.width > p.width - 100, `the field fills the pane: ${f.width} of ${p.width}`)
-      await page.goto(`${daemon.url}rule-lists`)
-      await inspectUs(page)
-      await inspector(page).getByRole("button", { name: "Rename US streaming" }).click()
-      await field.waitFor()
-      const row = await field.locator("xpath=ancestor::*[@data-slot='name-edit'][1]").boundingBox()
-      assert.equal(Math.round(row.width), 288, "a heading's 18rem")
-    } finally {
-      await close()
-    }
-  })
 
   test("on a 360 px phone a source's field takes its heading's line, Refresh and More hidden while it is open", async () => {
     const { page, close } = await open("sources/aurora", { width: 360, touch: true })
@@ -193,15 +154,15 @@ describe("a name renamed in place", () => {
     }
   })
 
-  test("a split route's rename the daemon refuses as taken opens the field again on what was sent, Name in use under it and no toast, until the next edit, which saves", async () => {
-    seedSplit()
-    const { page, close } = await open("split-routes/sr-tv", { width: 1280 })
+  test("a list's rename the daemon refuses as taken opens the field again on what was sent, Name in use under it and no toast, until the next edit, which saves", async () => {
+    daemon.set(library([US]))
+    const { page, close } = await open("rulesets/us", { width: 1280 })
     try {
-      const heading = main(page).locator("[data-slot=split-route-heading]")
-      await page.route("**/api/split-routes/sr-tv", (r) => (r.request().method() !== "PUT" ? r.continue()
+      const heading = main(page).locator("[data-slot=list-heading]")
+      await page.route("**/api/lists/us", (r) => (r.request().method() !== "PUT" ? r.continue()
         : r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "That name is already in use." }) })), { times: 1 })
-      await heading.getByRole("button", { name: "Rename Home" }).click()
-      const field = heading.getByRole("textbox", { name: "Name of Home" })
+      await heading.getByRole("button", { name: "Rename US streaming" }).click()
+      const field = heading.getByRole("textbox", { name: "Name of US streaming" })
       await field.fill("Office")
       await field.press("Enter")
       const error = heading.getByRole("alert")
@@ -212,7 +173,7 @@ describe("a name renamed in place", () => {
       await field.fill("Office 2")
       assert.equal(await error.count(), 0, "the next edit ends it")
       await field.press("Enter")
-      await until(() => daemon.splitRoute("sr-tv").name === "Office 2", "the rename lands")
+      await until(() => daemon.list("us").name === "Office 2", "the rename lands")
     } finally {
       await close()
     }
@@ -223,7 +184,6 @@ describe("a name renamed in place", () => {
       place.seed()
       const { page, close } = await open(place.path, { width: 360, touch: true })
       try {
-        await place.then?.(page)
         const name = place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true })
         await name.waitFor()
         const rest = await pressesOf(place.row(page))

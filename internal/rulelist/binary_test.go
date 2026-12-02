@@ -561,7 +561,7 @@ func TestAFetchedCompiledRuleSetIsRead(t *testing.T) {
 		"mrs": mrsDomains("remote.example", "+.remote.example"),
 	} {
 		f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(body)) })
-		got := readSingle(f, srv.URL, domain.RuleSourceFetchState{})
+		got := readSingle(f, srv.URL, domain.FeedFetch{})
 		if got.Outcome != fetch.Updated || !slices.Equal(got.Single.Domains, []string{"domain:remote.example"}) {
 			t.Errorf("%s: %+v", name, got)
 		}
@@ -569,7 +569,7 @@ func TestAFetchedCompiledRuleSetIsRead(t *testing.T) {
 	f, srv := served(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(zstdded(make([]byte, maxDecodedBinary+1))))
 	})
-	if got := readSingle(f, srv.URL, domain.RuleSourceFetchState{}); got.Next.Failure != string(fetch.FailTooLarge) {
+	if got := readSingle(f, srv.URL, domain.FeedFetch{}); got.Next.Failure != string(fetch.FailTooLarge) {
 		t.Errorf("a bomb: %+v", got.Next)
 	}
 }

@@ -43,7 +43,7 @@ type windowView struct {
 }
 
 func (v *windowView) routed(ref domain.ServerRef) bool {
-	_, ok := v.world.routes[ref]
+	_, ok := v.world.probes[ref]
 	return ok
 }
 
@@ -60,9 +60,9 @@ func (w probeWindow) turn(v windowView) probeWindow {
 		}
 		next.mounted[ref] = since
 	}
-	if len(v.world.routes) <= maxProbeRoutes {
+	if len(v.world.probes) <= maxProbeRoutes {
 		next.left, next.udp = nil, nil
-		for ref := range v.world.routes {
+		for ref := range v.world.probes {
 			mount(ref)
 		}
 		return next
@@ -329,7 +329,7 @@ func (c *controller) turnWindow() {
 // evaluations is each owner a route follows, as its policy reads it at now.
 func (c *controller) evaluations(now time.Time) []evaluation {
 	var owners []evaluation
-	for _, f := range followings(c.state.slots, c.world.splits) {
+	for _, f := range followings(c.state.slots, c.world.routes) {
 		owners = append(owners, evaluation{now: now, who: f.owner, pool: c.world.Pool(f.exit), memory: c.state.owners[f.owner], ev: c.evidence, t: c.timings})
 	}
 	return owners
@@ -346,7 +346,7 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 		}
 	}
 	for _, row := range c.state.slots {
-		for _, key := range row.keys(c.world.splits) {
+		for _, key := range row.keys(c.world.routes) {
 			route := row.route(key.Rule)
 			serving(route.Selection)
 			pinned[route.LastServed] = true
@@ -381,12 +381,12 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 // probeRoutes is the routes the core is to hold: those of the window, or every one when there are few
 // enough to need none.
 func (c *controller) probeRoutes() map[domain.ServerRef]domain.Lineage {
-	if len(c.world.routes) <= maxProbeRoutes {
-		return c.world.routes
+	if len(c.world.probes) <= maxProbeRoutes {
+		return c.world.probes
 	}
 	out := make(map[domain.ServerRef]domain.Lineage, len(c.window.mounted))
 	for ref := range c.window.mounted {
-		if l, ok := c.world.routes[ref]; ok {
+		if l, ok := c.world.probes[ref]; ok {
 			out[ref] = l
 		}
 	}
@@ -407,11 +407,11 @@ func (c *controller) refusedAsOf(r gateway.Report) map[domain.ServerRef]bool {
 	for _, x := range r.Refused {
 		refused[x.Server] = true
 	}
-	if len(c.world.routes) <= maxProbeRoutes || anotherCore(c.last.Core, r.Core) {
+	if len(c.world.probes) <= maxProbeRoutes || anotherCore(c.last.Core, r.Core) {
 		return refused
 	}
 	for ref := range c.world.refused {
-		_, used := c.world.routes[ref]
+		_, used := c.world.probes[ref]
 		if asked := r.Generation == c.planned.generation && slices.Contains(c.planned.servers, ref); used && !asked {
 			refused[ref] = true
 		}

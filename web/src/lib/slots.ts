@@ -1,13 +1,24 @@
 import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
-import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, RuleListId, ServerView, SlotRuleInput, SlotRuleView, SlotView, SourceView, SplitRouteView, UnifiTrouble, VpnClients } from "./schema.ts"
+import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotRuleView, SlotView, SourceView, UnifiTrouble, VpnClients } from "./schema.ts"
+import { entryText, refLabel } from "./lists.ts"
 import { WORSE } from "./troubles.ts"
 
-/** The address of a new split route before its Create: apart from every stored one's, which can be at any id, "new" too. */
-export const NEW_SPLIT_ROUTE = "/split-route/new"
+/** The address of a new route before its Create: apart from every stored one's, which can be at any id, "new" too. */
+export const NEW_ROUTE = "/route/new"
 
-/** The address of a stored split route. */
-export const splitRouteAt = (id: string) => `/split-routes/${id}`
+/** The address of a stored route. */
+export const routeAt = (id: string) => `/routes/${id}`
+/** The query a route's page opens and scrolls to one rule by: `?rule=<rule id>`. */
+export const RULE_PARAM = "rule"
+/** A route's page opened at one of its rules. */
+export const ruleAt = (route: string, rule: string) => `${routeAt(route)}?${new URLSearchParams({ [RULE_PARAM]: rule })}`
+/** Rulesets, and one ruleset's own page. */
+export const LISTS = "/rulesets"
+export const listAt = (id: string) => `/rulesets/${encodeURIComponent(id)}`
+/** A new route's address that opens on a routing profile's rules: `?fromProfile=<list id>`. */
+export const FROM_PROFILE = "fromProfile"
+export const fromProfileAt = (list: string) => `${NEW_ROUTE}?${new URLSearchParams({ [FROM_PROFILE]: list })}`
 /** The Dashboard's state for a link that names a client: the board brings its tile into view. */
 export const revealing = (slot: string) => ({ revealSlot: slot })
 
@@ -73,10 +84,10 @@ export type Route = Pick<SlotView, "exit" | "status" | "downReason" | "server" |
 export const ruleRoute = (slot: Pick<SlotView, "runtime">, rule: SlotRuleView): Route => ({ ...rule, runtime: slot.runtime })
 
 /** Every route of a slot, its default first. */
-export const routesOf = (slot: SlotView, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Route[] => [defaultRoute(slot, splitRoutes), ...slot.rules.map((rule) => ruleRoute(slot, rule))]
+export const routesOf = (slot: SlotView, routes?: readonly Pick<RouteView, "id" | "default">[]): Route[] => [defaultRoute(slot, routes), ...slot.rules.map((rule) => ruleRoute(slot, rule))]
 
-/** A rule as its slot's PUT sends it. */
-export const toRuleInput = ({ id, list, exit }: Pick<SlotRuleView, "list" | "exit"> & { id?: SlotRuleView["id"] | null }): SlotRuleInput => ({ ...(id && { id }), list, exit })
+/** A stored rule as a route's PUT sends it again: its entries as stored, which the daemon reads as typed. */
+export const toRuleInput = ({ id, inline, refs, exit }: Pick<RouteRuleView, "inline" | "refs" | "exit"> & { id?: RouteRuleView["id"] | null }): RouteRuleInput => ({ ...(id && { id }), inline: [...inline], refs: [...refs], exit })
 
 /** What a failed route says: its reason's words, and Offline while the daemon names none. */
 export const failedReason = (route: Pick<Route, "downReason">): string => (route.downReason ? DOWN_WORDS[route.downReason] : DOWN_WORDS.confirmedDead)
@@ -240,25 +251,25 @@ export function exitServers(servers: Iterable<ServerView>): ServerView[] {
 /** The built-in Exit's name, the same whatever the view holds. */
 export const ALL_SERVERS = "All servers"
 
-/** The effective leaf Exit of a slot's default route: the split route's default when on a split route, else the slot's own Exit. */
-export function slotDefaultExit(slot: Pick<SlotView, "exit">, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Exit {
+/** The effective leaf Exit of a slot's default route: the route's default when on a route, else the slot's own Exit. */
+export function slotDefaultExit(slot: Pick<SlotView, "exit">, routes?: readonly Pick<RouteView, "id" | "default">[]): Exit {
   const { exit } = slot
-  return exit.kind === "split" ? splitRoutes?.find((s) => s.id === exit.split)?.default ?? exit : exit
+  return exit.kind === "route" ? routes?.find((s) => s.id === exit.route)?.default ?? exit : exit
 }
 
 /** A slot's default route with its resolved leaf Exit. */
-export const defaultRoute = (slot: SlotView, splitRoutes?: readonly Pick<SplitRouteView, "id" | "default">[]): Route =>
-  (slot.exit.kind === "split" ? { ...slot, exit: slotDefaultExit(slot, splitRoutes) } : slot)
+export const defaultRoute = (slot: SlotView, routes?: readonly Pick<RouteView, "id" | "default">[]): Route =>
+  (slot.exit.kind === "route" ? { ...slot, exit: slotDefaultExit(slot, routes) } : slot)
 
-/** An Exit in words: the group's, source's or split route's name, or the server's label. */
-export function exitWords(exit: Exit, groups: Pick<GroupView, "id" | "name">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>, splitRoutes?: readonly Pick<SplitRouteView, "id" | "name">[]): string {
+/** An Exit in words: the group's, source's or route's name, or the server's label. */
+export function exitWords(exit: Exit, groups: Pick<GroupView, "id" | "name">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>, routes?: readonly Pick<RouteView, "id" | "name">[]): string {
   switch (exit.kind) {
     case "direct": return "Direct"
     case "block": return "Block"
     case "all": return ALL_SERVERS
     case "group": return groups.find((g) => g.id === exit.group)?.name ?? "Removed group"
     case "source": return sources.find((x) => x.id === exit.source)?.name ?? "Removed source"
-    case "split": return splitRoutes?.find((s) => s.id === exit.split)?.name ?? "Removed split route"
+    case "route": return routes?.find((s) => s.id === exit.route)?.name ?? "Removed route"
     case "server": return servers.get(exit.server)?.label ?? "Unknown server"
   }
 }
@@ -271,7 +282,7 @@ function allows(exit: Exit, id: ServerView["id"], groups: Pick<GroupView, "id" |
     case "group": return groups.find((g) => g.id === exit.group)?.resolved.includes(id) ?? false
     case "source": return (servers.get(id)?.source ?? exit.source) === exit.source
     case "all": return true
-    case "direct": case "block": case "split": return false
+    case "direct": case "block": case "route": return false
   }
 }
 
@@ -321,22 +332,35 @@ export function poolOnline(owner: Pick<Owner["view"], "resolved">, servers: Read
   return { online: owner.resolved.filter((id) => { const s = servers.get(id); return s !== undefined && rate(s).rating === "good" }).length, of: owner.resolved.length }
 }
 
-/** The owner a route's Exit names, or null for a server, split route, Direct, Block, or an owner gone from the view. */
+/** The owner a route's Exit names, or null for a server, route, Direct, Block, or an owner gone from the view. */
 export function ownerOf(exit: Exit, { groups, sources, builtIns }: { groups: readonly GroupView[]; sources: readonly SourceView[]; builtIns: readonly BuiltInExitView[] }): Owner | null {
   switch (exit.kind) {
     case "group": { const view = groups.find((g) => g.id === exit.group); return view ? { exit, view } : null }
     case "source": { const view = sources.find((x) => x.id === exit.source); return view ? { exit, view } : null }
     case "all": { const view = builtIns.find((b) => b.id === "all"); return view ? { exit, view } : null }
-    case "server": case "split": case "direct": case "block": return null
+    case "server": case "route": case "direct": case "block": return null
   }
 }
 
-/** A rule list's name, or what stands for one the view no longer has. */
-export const listName = (id: RuleListId, lists: readonly { readonly id: RuleListId; readonly name: string }[]): string => lists.find((l) => l.id === id)?.name ?? "Removed list"
+/** A rule by its place, "rule 2", as its route numbers it from 1; null for one its route no longer holds. */
+export const ruleNumber = (rules: readonly { readonly id: RuleId }[], rule: RuleId): number | null => {
+  const at = rules.findIndex((r) => r.id === rule)
+  return at < 0 ? null : at + 1
+}
+export const ruleWords = (rules: readonly { readonly id: RuleId }[], rule: RuleId): string => {
+  const n = ruleNumber(rules, rule)
+  return n === null ? "removed rule" : `rule ${n}`
+}
 
-/** A usage by name: its slot's, and a rule's list after it, "Apple TV (US streaming)". */
-export const usageName = ({ slot, rule }: { slot: Pick<SlotView, "name">; rule?: Pick<SlotRuleView, "list"> }, lists: readonly { readonly id: RuleListId; readonly name: string }[]): string =>
-  (rule ? `${slot.name} (${listName(rule.list, lists)})` : slot.name)
+/** A rule in a few words: its first ref or entry, and how many more it holds, "geosite.dat:youtube +4". */
+export function ruleSummary(rule: Pick<RouteRuleView, "inline" | "refs">, lists: readonly MatchSourceView[]): string {
+  const items = [...rule.refs.map((r) => refLabel(r, lists)), ...rule.inline.map(entryText)]
+  return items.length > 1 ? `${items[0]} +${items.length - 1}` : (items[0] ?? "Nothing yet")
+}
+
+/** A usage by name: its slot's, and a rule's place after it, "Apple TV (rule 2)". */
+export const usageName = ({ slot, rule }: { slot: Pick<SlotView, "name" | "rules">; rule?: Pick<SlotRuleView, "id"> }): string =>
+  (rule ? `${slot.name} (${ruleWords(slot.rules, rule.id)})` : slot.name)
 
 /** The slots some routes are of, each once, by name in the routes' order. */
 export const slotNames = (usages: readonly { slot: Pick<SlotView, "name"> }[]): string[] => [...new Set(usages.map((u) => u.slot.name))]
@@ -351,7 +375,7 @@ export const lastKnown = (slot: Route): boolean => slot.appliedServer === null &
 /** The server a route's line draws it on: the one the runtime reports, or its last known one. Go's `drawnRoute.on` is the same. */
 export const drawnServer = (slot: Route): LineageId | null => slot.appliedServer ?? (lastKnown(slot) ? slot.server : null)
 
-/** What stands beside a split route rule's Exit, read-only, at its row's end: nothing, for Direct, Block, an idle route or a changed
+/** What stands beside a route rule's Exit, read-only, at its row's end: nothing, for Direct, Block, an idle route or a changed
  * rule; an owner with no servers, whose page fixes it; a pool with servers and none up; the live pool, the server it is on; or the
  * live single server. */
 export type ExitSegment =
@@ -380,11 +404,11 @@ export function exitSegment(exit: Exit | null, { empty, line }: { empty: boolean
   return { kind: "none" }
 }
 
-/** What a split-routed tile says at its line's end, beside the way to its page: how many rules are offline; Switching or Checking
+/** What a routed tile says at its line's end, beside the way to its page: how many rules are offline; Switching or Checking
  * while any route moves or is checked; or, healthy, how many rules it has. The default's state is the line's start. */
-export type SplitNote = { kind: "offline"; count: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
+export type RouteNote = { kind: "offline"; count: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
 
-export function splitNote(routes: readonly Route[]): SplitNote {
+export function routeNote(routes: readonly Route[]): RouteNote {
   const rules = routes.slice(1)
   const offline = rules.filter((r) => r.status === "failed").length
   if (offline > 0) return { kind: "offline", count: offline }
@@ -393,7 +417,7 @@ export function splitNote(routes: readonly Route[]): SplitNote {
   return { kind: "rules", count: rules.length }
 }
 
-export const splitNoteWords = (note: SplitNote): string => {
+export const routeNoteWords = (note: RouteNote): string => {
   switch (note.kind) {
     case "offline": return `${note.count} offline`
     case "switching": return "Switching…"

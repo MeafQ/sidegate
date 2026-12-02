@@ -1,0 +1,23 @@
+{
+  "kind": "manual",
+  "id": "ads",
+  "revision": 1,
+  "name": "ads",
+  "slices": [
+    {
+      "slice": "",
+      "domains": 1,
+      "ips": 0,
+      "skipped": 0,
+      "updatedAt": "2026-11-04T12:00:00Z",
+      "failure": null
+    }
+  ],
+  "usedBy": [
+    {
+      "kind": "route",
+      "route": "sr-split",
+      "rule": "r-ads"
+    }
+  ]
+}

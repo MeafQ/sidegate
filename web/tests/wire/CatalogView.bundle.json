@@ -1,0 +1,37 @@
+{
+  "revision": 4,
+  "tags": [
+    {
+      "name": "gone",
+      "domains": 1,
+      "ips": 0,
+      "skipped": 2,
+      "loaded": false,
+      "failure": null
+    },
+    {
+      "name": "netflix",
+      "domains": 40,
+      "ips": 0,
+      "skipped": 3,
+      "loaded": true,
+      "failure": null
+    },
+    {
+      "name": "steam",
+      "domains": 12,
+      "ips": 0,
+      "skipped": 0,
+      "loaded": false,
+      "failure": null
+    },
+    {
+      "name": "youtube",
+      "domains": 120,
+      "ips": 0,
+      "skipped": 9,
+      "loaded": true,
+      "failure": "missing_tag"
+    }
+  ]
+}

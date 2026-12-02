@@ -66,7 +66,7 @@ func (e LineError) Error() string {
 }
 
 // Parsed is what a list's text holds.
-type Parsed = domain.RuleListSnapshot
+type Parsed = domain.EntrySet
 
 // Parse reads a list from plain text, Clash/Mihomo YAML, Surge/Shadowrocket, AdGuard, hosts, or a
 // sing-box JSON rule-set, and a remote list from a compiled sing-box .srs or Mihomo .mrs too. Strict
@@ -380,6 +380,61 @@ func finish(domains, ips map[string]bool, skipped int) (Parsed, error) {
 	p := Parsed{Domains: slices.Sorted(maps.Keys(domains)), IPs: slices.Sorted(maps.Keys(ips)), Skipped: skipped}
 	p.Digest = digest(p)
 	return p, nil
+}
+
+// Union is every entry of sets, sorted and once each, with the digest a list of them alone has: one set
+// is itself. Skipped is the sum of theirs.
+func Union(sets ...Parsed) Parsed {
+	switch len(sets) {
+	case 0:
+		return Parsed{}
+	case 1:
+		return sets[0]
+	}
+	domains, ips, skipped := map[string]bool{}, map[string]bool{}, 0
+	for _, s := range sets {
+		for _, d := range s.Domains {
+			domains[d] = true
+		}
+		for _, ip := range s.IPs {
+			ips[ip] = true
+		}
+		skipped += s.Skipped
+	}
+	p := Parsed{Domains: slices.Sorted(maps.Keys(domains)), IPs: slices.Sorted(maps.Keys(ips)), Skipped: skipped}
+	if !p.Empty() {
+		p.Digest = digest(p)
+	}
+	return p
+}
+
+// Entries is the set canonical entries make, as ParseEntry gives them.
+func Entries(entries []string) Parsed {
+	var p Parsed
+	for _, e := range entries {
+		if strings.HasPrefix(e, "domain:") || strings.HasPrefix(e, "full:") {
+			p.Domains = append(p.Domains, e)
+		} else {
+			p.IPs = append(p.IPs, e)
+		}
+	}
+	return Union(p, Parsed{})
+}
+
+// ParseEntry reads one entry a rule holds of its own, as a pasted line is read, into the core's syntax.
+func ParseEntry(raw string) (string, Fault) {
+	entry := strings.TrimSpace(raw)
+	if entry == "" || strings.ContainsAny(entry, "\r\n") {
+		return "", Invalid
+	}
+	at, _, fault := canonical(entry)
+	return at, fault
+}
+
+// Canonical says entry is in the core's syntax, as ParseEntry writes one.
+func Canonical(entry string) bool {
+	at, fault := ParseEntry(entry)
+	return fault == 0 && at == entry
 }
 
 // digest needs no mark between the two kinds, since every domain begins "domain:" or "full:".

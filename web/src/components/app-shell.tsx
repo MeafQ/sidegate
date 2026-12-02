@@ -15,7 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { ActionCard, Fact, type Line } from "@/components/card"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
-import { splitRouteAt } from "@/lib/slots"
+import { listAt, LISTS, routeAt } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
@@ -202,7 +202,7 @@ function useArrivalFocus(at: string, noKey: boolean) {
 /** The API key's field, which Settings' UniFi part holds. */
 const UNIFI_KEY = "unifi-key"
 
-const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/split-routes?\//, "Split route"], [/^\/rule-lists$/, "Rule lists"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
+const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/routes\//, "Route"], [/^\/route\/new$/, "New route"], [/^\/rulesets$/, "Rulesets"], [/^\/rulesets\//, "Ruleset"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
 export function AppShell() {
@@ -231,13 +231,15 @@ export function AppShell() {
   }, [pathname, hash])
   useArrivalFocus(`${pathname}${hash}`, view.data?.unifiTrouble === "noKey")
   const { rows, standings } = useStandings()
-  /* An address that names no source, group or split route the view holds is no page, as an address the page doesn't have. */
-  const named = !view.data || !/^\/(sources|groups|split-routes)\//.test(pathname) || pathname === NEW_GROUP
-    || rows.some((r) => r.to === pathname) || view.data.splitRoutes.some((sr) => splitRouteAt(sr.id) === pathname)
+  /* An address that names no source, group, route or list the view holds is no page, as an address the page doesn't have. */
+  const named = !view.data || !/^\/(sources|groups|routes|rulesets)\//.test(pathname) || pathname === NEW_GROUP
+    || rows.some((r) => r.to === pathname) || view.data.routes.some((sr) => routeAt(sr.id) === pathname) || view.data.lists.some((l) => listAt(l.id) === pathname)
   const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]) || "Not found"
   /* The tab says the page, by the name of what it is of where it is one, after the Dashboard's bare name. */
-  const entity = named ? (rows.find((r) => r.to === pathname)?.name ?? view.data?.splitRoutes.find((sr) => splitRouteAt(sr.id) === pathname)?.name) : undefined
+  const entity = named ? (rows.find((r) => r.to === pathname)?.name ?? view.data?.routes.find((sr) => routeAt(sr.id) === pathname)?.name ?? view.data?.lists.find((l) => listAt(l.id) === pathname)?.name) : undefined
   const tab = pathname === "/" ? APP : `${entity ?? title} · ${APP}`
+  /* A ruleset's page sits under Rulesets, a press away; Sources, Groups and Routes show their kind alone, as their headings hold their name. */
+  const crumb = !named ? null : /^\/rulesets\//.test(pathname) ? { words: "Rulesets", to: LISTS } : null
   useEffect(() => { document.title = tab }, [tab])
   const lists = useListsTrouble()
   const board = useBoardTrouble()
@@ -269,7 +271,7 @@ export function AppShell() {
             if (stayed && menuButton.current && (focusLost() || (at !== null && sheet.current?.contains(at)))) focusBack(menuButton.current, { preventScroll: true })
           }}>
           <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, sources, groups, and split routes</SheetDescription>
+          <SheetDescription className="sr-only">Pages, sources, groups, and routes</SheetDescription>
           {/* Following a link closes the sheet, so the page it opened is in sight. */}
           <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav(worst)}</div>
         </SheetContent>
@@ -283,7 +285,14 @@ export function AppShell() {
             {offered && <span className="bg-background absolute right-0.5 bottom-0.5 flex size-3 items-center justify-center rounded-full"><UpdateMark version={offered.version} className="size-2.5" /></span>}
             {worst && <RatingMark rating={worst} className="absolute top-1 right-1 size-1.5" />}
           </Button>
-          <h1 className="truncate text-base font-semibold">{title}</h1>
+          <h1 className="max-w-lg truncate text-base font-semibold outline-none" title={crumb ? entity ?? title : undefined}>
+            {crumb && (
+              <span className="text-muted-foreground font-normal">
+                {crumb.to ? <Link to={crumb.to} className="hover:text-foreground rounded-sm focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">{crumb.words}</Link> : crumb.words} /{" "}
+              </span>
+            )}
+            {crumb ? entity ?? title : title}
+          </h1>
           <span className="ml-auto flex items-center gap-2">
             <ConnectionMark connection={connection} />
             {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}

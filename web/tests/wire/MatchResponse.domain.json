@@ -1,0 +1,65 @@
+{
+  "kind": "domain",
+  "normalized": "www.video.example",
+  "matchedSlices": [
+    {
+      "source": "streaming",
+      "slice": ""
+    }
+  ],
+  "routes": [
+    {
+      "route": "sr-split",
+      "winner": 0,
+      "shadowed": [],
+      "earlierOtherKind": [],
+      "matchedRefs": [
+        {
+          "ruleIndex": 0,
+          "source": "streaming",
+          "slice": ""
+        }
+      ],
+      "matchedInline": []
+    }
+  ],
+  "draft": {
+    "winner": 0,
+    "shadowed": [],
+    "earlierOtherKind": [],
+    "matchedRefs": [
+      {
+        "ruleIndex": 0,
+        "source": "streaming",
+        "slice": ""
+      }
+    ],
+    "matchedInline": [
+      {
+        "ruleIndex": 0,
+        "entry": "domain:video.example"
+      }
+    ],
+    "unloadedRefs": [
+      {
+        "ruleIndex": 0,
+        "source": "nowhere",
+        "slice": ""
+      }
+    ],
+    "faults": [
+      {
+        "ruleIndex": 0,
+        "entryIndex": 1,
+        "entry": "not an entry",
+        "fault": "invalid"
+      },
+      {
+        "ruleIndex": 0,
+        "entryIndex": 2,
+        "entry": "10.0.0.1",
+        "fault": "private"
+      }
+    ]
+  }
+}

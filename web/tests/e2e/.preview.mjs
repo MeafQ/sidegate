@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
-import { groupView, pickedList, PROFILE, ruleList, ruleSource, ruleView, seedRules, server, slotView, source, splitRouteView, startFakeDaemon } from "./fake-daemon.mjs"
+import { groupView, homeLibrary, PROFILE, ruleView, server, slotView, source, startFakeDaemon } from "./fake-daemon.mjs"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
 const DIST = fileURLToPath(new URL("./.dist-preview/", import.meta.url))
@@ -57,46 +57,18 @@ const SLOTS = [
   placed("guests", 7, { name: "Guests", exit: { kind: "direct" } }, routes(false), { status: "direct", appliedServer: null, server: null, backups: [] }),
 ]
 
-// Rule lists of every kind, each in the state a gateway shows them in: pasted lists, a single URL whose refresh fails, a geosite.dat
-// bundle one of whose tags it no longer has, and a routing profile with a new list and one removed upstream that a rule still holds.
-const entries = (domains, ips = []) => ({ matches: { domains, ips } })
-const STREAMING = ruleList("streaming", "Streaming extras", "youtube.com\nnetflix.com\nnflxvideo.net\ntwitch.tv\n203.0.113.0/24\n")
-const WORK = ruleList("work", "Work tools", "slack.com\nzoom.us\ngithub.com\nfull:vpn.corp.example\n198.51.100.0/24\n")
-const ADS = { source: ruleSource("ads", "Ad feed", { url: "https://raw.githubusercontent.com/org/lists/main/ads.txt", fetch: { outcome: "failed", failures: 4, failureCode: "timeout", checkedAt: H(0.3), updatedAt: H(26), retryAfter: H(-0.2) } }),
-  list: pickedList("ads", "Ad feed", "ads", { kind: "whole" }, { entries: 1240, skipped: 31, state: { updatedAt: H(26) }, ...entries(["domain:doubleclick.net", "domain:ads.example", "domain:adservice.google.com"]) }) }
-const GEOSITE = ruleSource("geosite", "geosite.dat", { url: "https://cdn.example/geosite.dat", holds: { kind: "bundle", bundleKind: "geosite" }, refreshEverySeconds: 86_400, fetch: { outcome: "partial" } })
-const GEOSITE_LISTS = [
-  pickedList("google", "Google", "geosite", { kind: "tags", tags: ["google"] }, { entries: 900, ...entries(["domain:google.com", "domain:googleapis.com", "domain:gstatic.com"]) }),
-  pickedList("video", "Video", "geosite", { kind: "tags", tags: ["anthropic-beta", "netflix", "youtube"] }, { entries: 521, skipped: 4, state: { updatedAt: H(50), failureCode: "missing_tag", missingTags: ["anthropic-beta"] }, ...entries(["domain:netflix.com", "domain:youtube.com", "domain:googlevideo.com"]) }),
-]
-const ROSCOM_URL = "https://routing.example/roscom.json"
-const ROSCOM = ruleSource("roscom", "RoscomVPN", { url: ROSCOM_URL, holds: { kind: "profile", profileName: "RoscomVPN", order: ["block", "proxy", "direct"], defaultExit: "proxy" }, refreshEverySeconds: 86_400 })
-const bucket = (b) => ({ kind: "bucket", bucket: b })
-const ROSCOM_LISTS = [
-  pickedList("rc-block", "RoscomVPN · Block sites", "roscom", bucket("BlockSites"), { entries: 743, skipped: 12, ...entries(["domain:torrent-tracker.example", "domain:malware.example"]) }),
-  pickedList("rc-proxy", "RoscomVPN · Proxy sites", "roscom", bucket("ProxySites"), { entries: 1210, skipped: 3, ...entries(["domain:instagram.com", "domain:x.com", "domain:youtube.com"]) }),
-  pickedList("rc-direct", "RoscomVPN · Direct sites", "roscom", bucket("DirectSites"), { entries: 50_211, skipped: 40, state: { addedAt: H(20) }, ...entries(["domain:yandex.ru", "domain:vk.com"]) }),
-  pickedList("rc-direct-ip", "RoscomVPN · Direct IPs", "roscom", bucket("DirectIp"), { entries: 0, ipCount: 36_912, ...entries([], ["77.88.0.0/18", "87.250.224.0/19"]) }),
-  pickedList("rc-proxy-ip", "RoscomVPN · Proxy IPs", "roscom", bucket("ProxyIp"), { entries: 0, ipCount: 214, state: { updatedAt: H(24 * 4), removedUpstream: true }, ...entries([], ["149.154.160.0/20"]) }),
-]
-const RULES = seedRules(STREAMING, WORK, ADS, { source: GEOSITE, lists: GEOSITE_LISTS }, { source: ROSCOM, lists: ROSCOM_LISTS })
-
-// Split routes: Home with a rule whose exit is offline and one on a list removed upstream, Work & Streaming, and one no client uses.
-const SPLIT_ROUTES = [
-  splitRouteView("home", 4, { name: "Home", default: { kind: "direct" }, rules: [
-    { id: "h1", list: "streaming", exit: { kind: "group", group: "mine" } }, { id: "h2", list: "work", exit: { kind: "server", server: "l-par" } },
-    { id: "h3", list: "rc-proxy", exit: { kind: "server", server: "de" } }, { id: "h4", list: "rc-proxy-ip", exit: { kind: "server", server: "nl" } }, { id: "h5", list: "ads", exit: { kind: "block" } }] }),
-  splitRouteView("work", 2, { name: "Work & Streaming", default: { kind: "source", source: "acme" }, rules: [
-    { id: "w1", list: "work", exit: { kind: "source", source: "acme" } }, { id: "w2", list: "video", exit: { kind: "group", group: "mine" } }, { id: "w3", list: "google", exit: { kind: "direct" } }] }),
-  splitRouteView("guest", 1, { name: "Guest network wifi", default: { kind: "direct" }, rules: [{ id: "g1", list: "ads", exit: { kind: "block" } }] }),
-]
-const onSplit = (id, ordinal, name, split, offline = []) => {
-  const sr = SPLIT_ROUTES.find((r) => r.id === split)
-  const rules = sr.rules.map((r) => (offline.includes(r.id) ? ruleView(r.id, r.list, r.exit, { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null }) : ruleView(r.id, r.list, r.exit, r.exit.kind === "server" ? {} : r.exit.kind === "group" ? { server: "de", appliedServer: "de", applied: { kind: "up", server: "de" } } : r.exit.kind === "source" ? { server: "bg", appliedServer: "bg", applied: { kind: "up", server: "bg" } } : {})))
-  const slot = slotView(id, 3, { name, exit: { kind: "split", split }, default: sr.default, rules })
+// Lists and feeds of every kind, each in the state a gateway shows them in, and the routes over them: Home, the L2 shell's five rules
+// (#2 on a feed whose reads time out, #5 on a tag the bundle lacks and an offline exit), used by two clients, and Work by one.
+const LIBRARY = homeLibrary({ exits: { fast: { kind: "group", group: "mine" }, nl: { kind: "server", server: "nl" }, us: { kind: "server", server: "us" }, offline: { kind: "server", server: "l-par" } } })
+const onRoute = (id, ordinal, name, route, offline = []) => {
+  const stored = LIBRARY.routes.get(route)
+  const up = (server) => ({ server, appliedServer: server, applied: { kind: "up", server } })
+  const rules = stored.rules.map((r) => (offline.includes(r.id) ? ruleView(r.id, r.exit, { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, applied: { kind: "down", reason: "confirmedDead" } })
+    : ruleView(r.id, r.exit, r.exit.kind === "group" ? up("de") : r.exit.kind === "source" ? up("bg") : {})))
+  const slot = slotView(id, 3, { name, exit: { kind: "route", route }, default: stored.default, rules })
   return { ...slot, createdAt: H(1000 - ordinal), unifi: unifi(name, ordinal, []) }
 }
-const SPLIT_SLOTS = [onSplit("appletv", 8, "Apple TV", "home", ["h2"]), onSplit("livingroom", 9, "Living room television", "home", ["h2"]), onSplit("laptop", 10, "Work laptop", "work")]
+const ROUTE_SLOTS = [onRoute("appletv", 8, "Apple TV", "home", ["h5"]), onRoute("livingroom", 9, "Living room television", "home", ["h5"]), onRoute("laptop", 10, "Work laptop", "work")]
 
 const rule = (sources, countries = [], box = null) => ({ sources: { not: false, values: sources }, countries: { not: false, values: countries }, protocols: { not: false, values: [] }, include: "", exclude: "", box })
 const GROUPS = [
@@ -150,12 +122,11 @@ function seed(daemon) {
     catalogue: [...acme, ...aurora],
     sources: new Map([["acme", ACME], ["aurora", AURORA]]),
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
-    slots: new Map([...SLOTS, ...SPLIT_SLOTS].map((s) => [s.id, s])),
+    slots: new Map([...SLOTS, ...ROUTE_SLOTS].map((s) => [s.id, s])),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
-    splitRoutes: new Map(SPLIT_ROUTES.map((sr) => [sr.id, sr])),
-    ...RULES,
-    /* A second profile no source reads yet, to paste into a new list's pane: https://routing.example/happ.json */
-    listProfiles: new Map([[ROSCOM_URL, PROFILE], ["https://routing.example/happ.json", { ...PROFILE, name: "Happ Default" }]]),
+    ...LIBRARY,
+    /* A second profile no feed reads yet, to paste into Add: https://routing.example/happ.json */
+    listProfiles: new Map([["https://routing.example/roscom.json", PROFILE], ["https://routing.example/happ.json", { ...PROFILE, name: "Happ Default" }]]),
     vpnClients: { known: true, limit: 12, foreign: [{ id: "n-office", name: "Office WireGuard", enabled: true }] },
     switches: SWITCHES,
     refreshes: REFRESHES,
@@ -165,9 +136,9 @@ function seed(daemon) {
 
 process.env.BASE_PATH = BASE
 const daemon = await startFakeDaemon({ port: PORT, dist: DIST, base: BASE })
-/* PREVIEW_EMPTY=1 opens on a gateway with no rule lists and no split routes, the first run. */
+/* PREVIEW_EMPTY=1 opens on a gateway with no lists and no routes, the first run. */
 daemon.reset(); seed(daemon)
-if (process.env.PREVIEW_EMPTY) daemon.set({ splitRoutes: new Map(), ruleSources: new Map(), ruleLists: new Map(), slots: new Map(SLOTS.map((s) => [s.id, s])) })
+if (process.env.PREVIEW_EMPTY) daemon.set({ routes: new Map(), lists: new Map(), slots: new Map(SLOTS.map((s) => [s.id, s])) })
 const favicon = await readFile(new URL("../../public/favicon.svg", import.meta.url), "utf8").catch(() => "<svg xmlns='http://www.w3.org/2000/svg'/>")
 const vite = await createServer({
   root: ROOT, base: BASE, clearScreen: false,

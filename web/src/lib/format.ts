@@ -58,14 +58,15 @@ export const FAILURE_WORDS = {
   unknown_format: "Unknown format",
   too_many_entries: "Too many entries",
   no_usable_entries: "No usable servers",
-  missing_tag: "Picked tag missing",
+  missing_tag: "Missing tag",
+  missing_upstream: "Removed upstream",
   budget_exceeded: "Too big for the gateway",
   deeplink_not_supported: "Deeplink, not a profile URL",
   format_changed: "Format changed",
 } as const satisfies Record<FailureCode, string>
 
 const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")
-/** Why a rule list's refresh failed: its entries are no servers. */
+/** Why a list's refresh failed: its entries are no servers. */
 export const listFailureWords = (code: Failure) => (code === "no_usable_entries" ? "No usable entries" : failureWords(code))
 export const failureWords = (code: Failure) => (isHttp(code) ? `HTTP ${code.slice("http_".length)}` : FAILURE_WORDS[code])
 

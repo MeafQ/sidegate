@@ -2,18 +2,18 @@ import { Link } from "react-router"
 import { SplitIcon } from "lucide-react"
 import { LinkWords, TextLink } from "@/components/card"
 import { SlotDot } from "@/components/status"
-import { revealing, sameExit, splitRouteAt, type OwnerExit } from "@/lib/slots"
+import { revealing, routeAt, sameExit, type OwnerExit } from "@/lib/slots"
 import type { ServerView, View } from "@/lib/schema"
 
-/** The line under a pool's heading, a group's, a source's or All servers': what takes it, as a split route's Used by says it. What
- * takes it is every client on it, then every client whose timed switch returns to it, then every split route with a rule or
+/** The line under a pool's heading, a group's, a source's or All servers': what takes it, as a route's Used by says it. What
+ * takes it is every client on it, then every client whose timed switch returns to it, then every route with a rule or
  * Everything else on it, each leading to where it is set. Nothing while none takes it. */
 export function PoolUsage({ exit, view, servers }: { exit: OwnerExit; view: View; servers: Map<ServerView["id"], ServerView> }) {
   const clients = [
     ...view.slots.filter((slot) => sameExit(slot.exit, exit)).map((slot) => ({ slot, reverts: false })),
     ...view.slots.filter((slot) => slot.revert !== null && sameExit(slot.revert.exit, exit)).map((slot) => ({ slot, reverts: true })),
   ]
-  const splits = view.splitRoutes.filter((route) => sameExit(route.default, exit) || route.rules.some((rule) => sameExit(rule.exit, exit)))
+  const splits = view.routes.filter((route) => sameExit(route.default, exit) || route.rules.some((rule) => sameExit(rule.exit, exit)))
   if (clients.length === 0 && splits.length === 0) return null
   /* Each name but the last ends in its dot, so a line that wraps never starts with one. */
   const count = clients.length + splits.length
@@ -37,7 +37,7 @@ export function PoolUsage({ exit, view, servers }: { exit: OwnerExit; view: View
         {splits.map((route, i) => (
           <span key={route.id} className="inline-flex items-center gap-1.5">
             <TextLink asChild className="gap-1.5">
-              <Link to={splitRouteAt(route.id)} state={{ inApp: true }}>
+              <Link to={routeAt(route.id)} state={{ inApp: true }}>
                 <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
                 <LinkWords>{route.name}</LinkWords>
               </Link>

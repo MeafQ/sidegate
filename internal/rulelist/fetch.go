@@ -33,61 +33,63 @@ const FetchTimeout = 45 * time.Second
 // headBytes is how much of a body is read before it is known to be a bundle.
 const headBytes = 256
 
-// Due is when a rule source should next be fetched: never while paused, at once when it never was, and
+// Due is when a feed should next be fetched: never while paused, at once when it never was, and
 // otherwise as fetch.NextFetch says.
-func Due(source domain.RuleSource, state domain.RuleSourceFetchState) time.Time {
+func Due(id domain.MatchSourceID, feed domain.ListFeed, state domain.FeedFetch) time.Time {
 	switch {
-	case source.Paused:
+	case feed.Paused:
 		return fetch.Never
 	case state.CheckedAt.IsZero():
 		return state.RetryAfter
 	}
-	every := source.RefreshEvery
+	every := feed.RefreshEvery
 	if every <= 0 {
 		every = fetch.DefaultRefresh
 	}
 	every = min(max(every, fetch.MinRefresh), fetch.MaxRefresh)
-	return fetch.NextFetch(string(source.ID), state.CheckedAt, every, state.Failures, state.RetryAfter)
+	return fetch.NextFetch(string(id), state.CheckedAt, every, state.Failures, state.RetryAfter)
 }
 
-// SourceBasis is what a read was asked from. The controller drops a read whose source was deleted, or
-// whose revision, lists, or accepted reads moved on, while it was in flight.
+// SourceBasis is what a read was asked from. The controller drops a refresh whose feed was deleted, or
+// whose revision or accepted reads moved on, while it was in flight.
 type SourceBasis struct {
-	Source   domain.RuleSourceID
-	Revision domain.RuleSourceRevision
-	Members  string // The lists, each's revision and what it picked, as the controller wrote them when it asked.
-	FetchGen uint64 // How many reads of the source the controller had committed since it started.
+	Source   domain.MatchSourceID
+	Revision domain.MatchSourceRevision
+	FetchGen uint64 // How many reads of the feed the controller had committed since it started.
 }
 
-// SourceRequest is one read of a rule source: its URL, the shape it holds, and for a bundle the kind it
-// holds, empty for one not made yet, and the tags each of its lists picks. Conditional sends State's
-// validators; a profile is never read on them, since the bundles it names may change while it doesn't.
+// SourceRequest is one read of a feed: its URL, what it holds, empty to read whatever it holds, and for
+// a bundle the kind it holds, empty for one not made yet, and the tags to read of it. Conditional sends
+// State's validators; a profile is never read on them, since the bundles it names may change while it
+// doesn't.
 type SourceRequest struct {
 	Basis       SourceBasis
 	Location    domain.Secret
-	Shape       domain.SourceShape
+	Holds       domain.HoldsKind
 	Bundle      domain.BundleKind
-	Picks       map[domain.RuleListID][]string
-	State       domain.RuleSourceFetchState
+	Tags        []string
+	State       domain.FeedFetch
 	Conditional bool
 }
 
-// SourceRead is created only by Fetcher. Outcome is fetch.Updated when the body was read: a
-// single list's Single, a bundle's Lists, each of which took or failed alone, or a routing profile's
-// Profile. Next is the source's state as the read left it, whatever the controller then makes of the
-// lists.
+// SourceRead is created only by Fetcher. Outcome is fetch.Updated when the body was read: Holds says
+// what it held, a single list's Single, a bundle's kind, its Catalog of every tag and the Tags asked,
+// each of which took or failed alone, or a routing profile's Profile. Next is the feed's state as the
+// read left it, whatever the controller then makes of the slices.
 type SourceRead struct {
 	Basis   SourceBasis
 	Outcome fetch.Outcome
-	Next    domain.RuleSourceFetchState
+	Next    domain.FeedFetch
+	Holds   domain.HoldsKind
 	Single  Parsed
 	Bundle  domain.BundleKind
-	Lists   map[domain.RuleListID]ListRead
+	Catalog []TagInfo
+	Tags    map[string]ListRead
 	Profile *ProfileRead
 }
 
-// ListRead is what one list of a bundle took of a read, or why it took nothing: Failure, and for a
-// picked tag the bundle lacked, Missing.
+// ListRead is what one tag of a bundle took of a read, or why it took nothing: Failure, and for a tag
+// the bundle lacked, Missing.
 type ListRead struct {
 	Snapshot Parsed
 	Failure  fetch.FailureCode
@@ -124,9 +126,9 @@ func (f *Fetcher) decoding(ctx context.Context) (func(), error) {
 	}
 }
 
-// Read reads a rule source once, for every list made of it. A URL that holds another shape than asked
-// fails FailFormatChanged. A 304 is Unchanged only to a conditional read. It never returns the
-// location, a header, or body text in any outcome.
+// Read reads a feed once, for every slice of it. A URL that holds another kind than asked fails
+// FailFormatChanged. A 304 is Unchanged only to a conditional read. It never returns the location, a
+// header, or body text in any outcome.
 func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 	now := f.now()
 	out := SourceRead{Basis: req.Basis}
@@ -141,8 +143,8 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 	}
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
-	var sent domain.RuleSourceFetchState
-	if req.Conditional && req.Shape != domain.ShapeProfile {
+	var sent domain.FeedFetch
+	if req.Conditional && req.Holds != domain.HoldsProfile && req.Holds != "" {
 		sent = req.State
 	}
 	resp, code := f.get(ctx, req.Location, sent)
@@ -158,111 +160,95 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		return out
 	}
 	bound := limits
-	if req.Shape == domain.ShapeProfile {
+	if req.Holds == domain.HoldsProfile {
 		bound = profileLimits
 	}
 	body, isBundle, code := open(resp, bound)
 	if code != "" {
 		return fail(resp, codeError(code))
 	}
-	if isBundle != (req.Shape == domain.ShapeBundle) {
+	if req.Holds != "" && isBundle != (req.Holds == domain.HoldsGeoDat) {
 		return fail(resp, codeError(FailFormatChanged))
 	}
-	switch req.Shape {
-	case domain.ShapeSingle:
-		snapshot, profile, err := f.single(ctx, body)
-		switch {
-		case err != nil:
-			return fail(resp, err)
-		case profile != nil:
-			return fail(resp, codeError(FailFormatChanged))
-		}
-		out.Single = snapshot
-	case domain.ShapeBundle:
-		kind, lists, err := f.readBundle(ctx, body, req.Picks)
+	if isBundle {
+		kind, catalog, tags, err := f.readBundle(ctx, body, req.Tags)
 		switch {
 		case err != nil:
 			return fail(resp, err)
 		case req.Bundle != "" && kind != req.Bundle:
 			return fail(resp, codeError(FailFormatChanged))
 		}
-		out.Bundle, out.Lists = kind, lists
-	case domain.ShapeProfile:
-		p, err := readProfile(body)
+		out.Holds, out.Bundle, out.Catalog, out.Tags = domain.HoldsGeoDat, kind, catalog, tags
+	} else {
+		snapshot, profile, err := f.single(ctx, body)
 		switch {
-		case errors.Is(err, ErrNotProfile):
+		case err != nil:
+			return fail(resp, err)
+		case profile == nil && req.Holds == domain.HoldsProfile, profile != nil && req.Holds == domain.HoldsSingle:
 			return fail(resp, codeError(FailFormatChanged))
-		case err != nil:
-			return fail(resp, err)
+		case profile == nil:
+			out.Holds, out.Single = domain.HoldsSingle, snapshot
+		default:
+			read, nestedResp, err := f.profileRead(ctx, *profile)
+			switch {
+			case err != nil && nestedResp != nil:
+				return fail(nestedResp, err)
+			case err != nil:
+				return fail(resp, err)
+			}
+			out.Holds, out.Profile = domain.HoldsProfile, &read
 		}
-		read, nestedResp, err := f.profileRead(ctx, p)
-		switch {
-		case err != nil && nestedResp != nil:
-			return fail(nestedResp, err)
-		case err != nil:
-			return fail(resp, err)
-		}
-		out.Profile = &read
-	default:
-		return fail(resp, codeError(fetch.FailUnknownFormat))
 	}
 	out.Outcome = fetch.Updated
-	out.Next = domain.RuleSourceFetchState{CheckedAt: now, UpdatedAt: now, RetryAfter: fetch.Floor(req.State.RetryAfter, now), Outcome: domain.OutcomeOK}
-	if req.Shape != domain.ShapeProfile {
+	out.Next = domain.FeedFetch{CheckedAt: now, UpdatedAt: now, RetryAfter: fetch.Floor(req.State.RetryAfter, now), Outcome: domain.OutcomeOK}
+	if out.Holds != domain.HoldsProfile {
 		out.Next.ETag, out.Next.LastModified = fetch.Validators(resp.Header)
 	}
 	return out
 }
 
-// readBundle reads, in one pass through a bundle, the tags each list picks. A list that lacks a tag,
-// takes no entry, or takes too many fails alone, and the rest take theirs; a bundle cut short or framed
-// wrong anywhere fails them all.
-func (f *Fetcher) readBundle(ctx context.Context, body io.Reader, picks map[domain.RuleListID][]string) (domain.BundleKind, map[domain.RuleListID]ListRead, error) {
+// readBundle reads, in one pass through a bundle, its catalog and each tag asked. A tag the bundle lacks,
+// that takes no entry, or takes too many fails alone, and the rest take theirs; a bundle cut short or
+// framed wrong anywhere fails them all.
+func (f *Fetcher) readBundle(ctx context.Context, body io.Reader, tags []string) (domain.BundleKind, []TagInfo, map[string]ListRead, error) {
 	done, err := f.decoding(ctx)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	defer done()
 	shared := &inflight{}
-	collectors := map[domain.RuleListID]*collector{}
-	for id := range picks {
-		collectors[id] = newCollector(ctx).sharing(shared)
+	picks, collectors := map[string][]string{}, map[string]*collector{}
+	for _, tag := range tags {
+		picks[tag], collectors[tag] = []string{tag}, newCollector(ctx).sharing(shared)
 	}
-	format, lacked, broken, err := collectGeoDat(ctx, body, picks, collectors)
+	counts := map[string]*TagInfo{}
+	format, lacked, broken, err := collectGeoDat(ctx, body, picks, collectors, counts)
 	switch {
 	case err != nil:
-		return "", nil, err
+		return "", nil, nil, err
 	case format == "":
-		return "", nil, ErrNoEntries
+		return "", nil, nil, ErrNoEntries
 	}
-	out := map[domain.RuleListID]ListRead{}
-	for id, tags := range picks {
-		var missing []string
-		for _, tag := range tags {
-			if slices.Contains(lacked, TagKey(tag)) {
-				missing = append(missing, TagKey(tag))
-			}
-		}
-		slices.Sort(missing)
-		missing = slices.Compact(missing)
+	out := map[string]ListRead{}
+	for _, tag := range tags {
 		switch {
-		case len(missing) > 0:
-			out[id] = ListRead{Failure: FailMissingTag, Missing: missing}
-		case broken[id] != nil:
-			out[id] = ListRead{Failure: readFailure(broken[id])}
+		case slices.Contains(lacked, TagKey(tag)):
+			out[tag] = ListRead{Failure: FailMissingTag, Missing: []string{TagKey(tag)}}
+		case broken[tag] != nil:
+			out[tag] = ListRead{Failure: readFailure(broken[tag])}
 		default:
-			list, err := collectors[id].finish()
+			list, err := collectors[tag].finish()
 			if err != nil {
-				out[id] = ListRead{Failure: readFailure(err)}
+				out[tag] = ListRead{Failure: readFailure(err)}
 				continue
 			}
-			out[id] = ListRead{Snapshot: list}
+			out[tag] = ListRead{Snapshot: list}
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return domain.BundleKind(format), out, nil
+	return domain.BundleKind(format), catalogOf(counts), out, nil
 }
 
 // Counts is what one list gives.
@@ -285,7 +271,7 @@ const FormatProfile Format = "profile"
 func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspection, fetch.FailureCode) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
-	resp, code := f.get(ctx, location, domain.RuleSourceFetchState{})
+	resp, code := f.get(ctx, location, domain.FeedFetch{})
 	if code != "" {
 		return Inspection{}, code
 	}
@@ -328,7 +314,7 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 
 // get asks for location, with state's validators, and is the answer when it is a 200 or a 304. Its
 // body is the caller's to close.
-func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.RuleSourceFetchState) (*http.Response, fetch.FailureCode) {
+func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.FeedFetch) (*http.Response, fetch.FailureCode) {
 	u, err := url.Parse(location.Reveal())
 	if err != nil || !fetch.SourceURL(u) {
 		return nil, fetch.FailInvalidLocation
@@ -452,6 +438,8 @@ const (
 	// A picked tag the bundle lacks, and lists the whole routing has no room for.
 	FailMissingTag     fetch.FailureCode = "missing_tag"
 	FailBudgetExceeded fetch.FailureCode = "budget_exceeded"
+	// A profile's cell its profile no longer holds, kept frozen while a rule refers to it.
+	FailMissingUpstream fetch.FailureCode = "missing_upstream"
 	// A rule source whose URL now holds another shape than it did: a bundle where one list was, or a
 	// profile where a bundle was. What it held stays until the URL holds that again.
 	FailFormatChanged fetch.FailureCode = "format_changed"
@@ -496,7 +484,7 @@ func parseFailure(err error) fetch.FailureCode {
 	return fetch.FailNoUsableEntries
 }
 
-func failed(prev domain.RuleSourceFetchState, resp *http.Response, code fetch.FailureCode, now time.Time) domain.RuleSourceFetchState {
+func failed(prev domain.FeedFetch, resp *http.Response, code fetch.FailureCode, now time.Time) domain.FeedFetch {
 	next := prev
 	next.CheckedAt, next.Failure, next.Outcome, next.MissingTags = now, string(code), domain.OutcomeFailed, nil
 	next.Failures, next.RetryAfter = fetch.Penalty(resp, prev.Failures, fetch.Floor(prev.RetryAfter, now), now)
@@ -504,7 +492,7 @@ func failed(prev domain.RuleSourceFetchState, resp *http.Response, code fetch.Fa
 }
 
 // unchanged keeps each validator a 304 leaves out.
-func unchanged(prev domain.RuleSourceFetchState, resp *http.Response, now time.Time) domain.RuleSourceFetchState {
+func unchanged(prev domain.FeedFetch, resp *http.Response, now time.Time) domain.FeedFetch {
 	next := prev
 	next.CheckedAt, next.Failure, next.Failures, next.RetryAfter = now, "", 0, fetch.Floor(prev.RetryAfter, now)
 	next.Outcome, next.MissingTags = domain.OutcomeUnchanged, nil

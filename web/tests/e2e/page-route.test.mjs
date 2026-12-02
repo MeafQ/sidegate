@@ -1,0 +1,545 @@
+// A route's page end to end against the fake daemon: its rule rows and their match boxes, a rule's match popover, moves and Exits,
+// what an Exit does now, the one Save of the rules, the name renamed apart from it, a refusal pinned to its rule, the search that
+// finds words and tests a destination inside the rows, and Delete.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
+import { servePage, daemon, open, opened, requests, saveButton, until } from "./page-harness.mjs"
+
+servePage()
+
+const seed = () => daemon.set(homeLibrary())
+const card = (page, n) => page.getByRole("listitem", { name: `Rule ${n}`, exact: true })
+const cards = (page) => page.getByRole("list", { name: "Rules" }).locator(":scope > li")
+/** The press that opens a rule's popover: its box's `+` or `+N` after the chips, or the whole of an empty box. */
+const box = (page, n) => card(page, n).locator("[data-part=matches]")
+/** The chips a rule's box shows, and its press after them, not the hidden copy it measures them in. */
+const chips = (page, n) => card(page, n).locator("[data-slot=chips]")
+/* cmdk's input is a combobox, named by its Command's label. The popover is the page's, outside the card. */
+const smart = (page, n) => page.getByRole("combobox", { name: `Add to rule ${n}`, exact: true })
+/** A row of the popover's one list, by its name. */
+const option = (page, name) => opened(page).locator("[cmdk-item]").filter({ hasText: name })
+/** The popover's Custom group, the rule's entries of its own. */
+const custom = (page) => opened(page).locator("[cmdk-group]").filter({ has: page.locator("[cmdk-group-heading]", { hasText: /^Custom$/ }) })
+const entryRow = (page, entry) => opened(page).locator(`[cmdk-item][data-entry='${entry}']`)
+const search = (page) => page.getByRole("textbox", { name: "Search rules or test a domain or IP" })
+const puts = () => requests("PUT", "api/routes/home")
+const bodyOf = (r) => JSON.parse(r.body)
+/** A key, then two frames, so a drag the keys carry has moved before the next. */
+const press = async (page, key) => {
+  await page.keyboard.press(key)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+}
+const dims = async (locator) => (await locator.getAttribute("class")).split(/\s+/).includes("opacity-45")
+const focusedIs = (page, selector) => page.evaluate((s) => document.activeElement?.matches(s) ?? false, selector)
+
+describe("A route's rules", () => {
+  test("each rule is one row: its number, its matches in a box with the troubled first, its Exit and what it does, and no chevron", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await card(page, 5).waitFor()
+      assert.equal(await cards(page).count(), 5)
+      await page.getByRole("heading", { name: "Home" }).getByRole("button", { name: "Rename Home" }).waitFor()
+      assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Route", "top bar names the kind alone, as Source and Group do")
+      assert.equal(await page.locator("[data-slot=route-heading]").getByText(/first match wins|\d+ rules?/).count(), 0, "no rule count or priority tagline in the heading")
+      assert.match(await chips(page, 2).innerText(), /^Ad feed\s*· Timeout/, "a feed whose reads fail leads, its trouble said")
+      assert.match(await chips(page, 5).innerText(), /^geosite\.dat:anthropic-beta\s*· Missing/, "a missing tag leads")
+      assert.equal(await page.locator("[data-part=expand], [data-part=summary-toggle]").count(), 0, "no rule opens or closes")
+      assert.equal(await page.getByRole("button", { name: /^(Expand|Collapse) rule/ }).count(), 0)
+      assert.equal(await card(page, 4).getByRole("combobox", { name: "Exit of rule 4" }).innerText(), "Direct")
+      assert.match(await card(page, 4).innerText(), /—/, "Direct does nothing to show")
+      assert.equal(await page.getByText(/\/ 64 inline/).count(), 0, "no count of entries")
+      await page.getByRole("region", { name: "Everything else" }).getByRole("combobox", { name: /^Everything else exit/ }).waitFor()
+      assert.equal(await page.getByRole("group", { name: "Unsaved changes" }).count(), 0, "nothing to save at rest")
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone a box displays every chip with a full-height + on the right, no +N overflow button, and its rule's menu edits its matches", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 390, touch: true })
+    try {
+      await card(page, 1).waitFor()
+      const line = await chips(page, 1).evaluate((el) => el.firstElementChild.getBoundingClientRect().height)
+      assert.equal(line, 28, "a chip is 28px tall under a finger")
+      const matchBox = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
+      const plus = await box(page, 1).boundingBox()
+      const chipBox = await chips(page, 1).boundingBox()
+      assert.ok(plus.x >= chipBox.x + chipBox.width - 1, "+ sits on the right edge of the match box")
+      assert.ok(plus.height >= matchBox.height - 3, `+ stretches to the box's full height (${plus.height} vs ${matchBox.height})`)
+      const firstChip = await chips(page, 1).locator("[data-chip]").first().boundingBox()
+      const x = await chips(page, 1).locator("[data-part=remove-match]").first().boundingBox()
+      assert.ok(x.y - firstChip.y >= 2.5 && firstChip.y + firstChip.height - (x.y + x.height) >= 2.5 && firstChip.x + firstChip.width - (x.x + x.width) >= 2.5,
+        `a chip's × sits cleanly inside its borders under a finger: chip=${JSON.stringify(firstChip)} x=${JSON.stringify(x)}`)
+      await card(page, 1).getByRole("button", { name: "More for rule 1" }).click()
+      await page.getByRole("menuitem", { name: "Edit matches" }).click()
+      const input = smart(page, 1)
+      await input.waitFor()
+      await input.fill("a.example\nb.example\nc.example\nd.example\ne.example")
+      await input.press("Enter")
+      await page.keyboard.press("Escape")
+      await until(async () => (await chips(page, 1).locator("[data-chip]").count()) === 10, "every added chip shows")
+      assert.equal(await chips(page, 1).locator("[data-slot=more]").count(), 0, "no +N overflow button")
+      const tallBox = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
+      const tallPlus = await box(page, 1).boundingBox()
+      assert.ok(tallPlus.height >= tallBox.height - 3 && tallPlus.height > 100, `+ grows with the full multi-line box: ${tallPlus.height}px`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a group's Exit shows its first choice's flag beside its ping, a server's its ping, before any client carries the route", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      const pool = card(page, 1).locator("[data-slot=route-segment][data-segment=pool]")
+      await pool.waitFor()
+      await pool.getByRole("img").waitFor()
+      assert.match(await pool.innerText(), /\d+ \/ \d+ ms/, "the flag beside the ping")
+      const single = card(page, 2).locator("[data-slot=route-segment][data-segment=server]")
+      assert.match(await single.innerText(), /\d+ \/ \d+ ms/)
+      const { width, scroll } = await pool.evaluate((el) => ({ width: el.getBoundingClientRect().width, scroll: el.scrollWidth }))
+      assert.ok(scroll <= Math.ceil(width), "the ping is never cut")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a chip's × takes it out on the row, opening nothing, and the keys go to the × in its place, else the one before, else the box", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 1280 })
+    try {
+      await card(page, 1).waitFor()
+      const x = chips(page, 1).getByRole("button", { name: "Remove custom.com", exact: true })
+      const chipBox = await chips(page, 1).locator("[data-chip]", { hasText: "custom.com" }).boundingBox()
+      const size = await x.boundingBox()
+      assert.ok(size.y - chipBox.y >= 2.5 && chipBox.y + chipBox.height - (size.y + size.height) >= 2.5 && chipBox.x + chipBox.width - (size.x + size.width) >= 2.5,
+        `a chip's × sits cleanly inside its borders: chip=${JSON.stringify(chipBox)} x=${JSON.stringify(size)}`)
+      await x.click()
+      await until(async () => !(await chips(page, 1).innerText()).includes("custom.com"), "the entry gone")
+      assert.equal(await opened(page).count(), 0, "a × opens nothing")
+      assert.equal(await focusedIs(page, "[data-part=remove-match]"), true, "the × in its place takes the keys")
+      await page.getByRole("group", { name: "Unsaved changes" }).waitFor()
+      for (let left = 4; left > 0; left--) {
+        await page.keyboard.press("Enter")
+        await until(async () => (await chips(page, 1).locator("[data-chip]").count()) === left - 1, `${left - 1} chips left`)
+      }
+      assert.equal(await focusedIs(page, "[data-part=matches]"), true, "the last gone, the box's press takes the keys")
+      assert.match(await box(page, 1).innerText(), /Add domains, IPs, or rulesets…/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("the box's + opens one list, no strip of the rule's above it: its rulesets, tags and profiles ticked, its entries under Custom", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 1).click()
+      await smart(page, 1).waitFor()
+      assert.equal(await focusedIs(page, "[cmdk-input]"), true, "the popover opens on its search")
+      assert.equal(await opened(page).locator("[data-slot=in-rule]").count(), 0, "no strip of the rule's")
+      assert.equal(await opened(page).getByText("In this rule", { exact: true }).count(), 0)
+      assert.equal(await opened(page).locator("[cmdk-item][data-current]").count(), 5, "three refs and two entries of its own, each ticked once")
+      assert.equal(await custom(page).locator("[cmdk-item]").count(), 2)
+      assert.match(await entryRow(page, "203.0.113.0/24").innerText(), /IP range/)
+      for (const name of ["geosite.dat:youtube", "Work"]) assert.equal(await option(page, name).first().getAttribute("data-current"), "true", `${name} ticked`)
+      await entryRow(page, "custom.com").click()
+      await until(async () => (await entryRow(page, "custom.com").count()) === 0, "the entry ticked out")
+      await entryRow(page, "203.0.113.0/24").click()
+      await until(async () => (await custom(page).count()) === 0, "no entries of its own, no Custom")
+      await option(page, "geosite.dat:youtube").first().click()
+      await until(async () => (await option(page, "geosite.dat:youtube").first().getAttribute("data-current")) === null, "the tag ticked out, still offered")
+      await page.getByRole("group", { name: "Unsaved changes" }).waitFor()
+      await page.keyboard.press("Escape")
+      await until(async () => (await opened(page).count()) === 0, "the popover shut")
+      assert.doesNotMatch(await chips(page, 1).innerText(), /custom\.com|youtube/)
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("A rule's match popover", () => {
+  test("a typed domain is added on Enter, a private range is refused under the search, and nothing counts the entries", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 3).click()
+      const input = smart(page, 3)
+      await input.fill("netflix.com")
+      await opened(page).getByText("Domain · this rule only").waitFor()
+      await input.press("Enter")
+      await entryRow(page, "netflix.com").waitFor()
+      assert.equal(await input.inputValue(), "", "the search empties for the next")
+      await input.fill("10.0.0.0/8")
+      await opened(page).getByText("Private IP range").first().waitFor()
+      await input.press("Enter")
+      await opened(page).getByRole("alert").filter({ hasText: "Private IP range" }).waitFor()
+      assert.equal(await page.getByText(/\/ 64 inline/).count(), 0)
+      await page.getByRole("group", { name: "Unsaved changes" }).waitFor()
+      await page.keyboard.press("Escape")
+      assert.match(await chips(page, 3).innerText(), /netflix\.com/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a paste of many lines adds each as an entry of the rule's own", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 2).click()
+      await smart(page, 2).evaluate((el) => {
+        const data = new DataTransfer()
+        data.setData("text", "one.example\ntwo.example, 198.51.100.7")
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+      })
+      for (const entry of ["one.example", "two.example", "198.51.100.7"]) await entryRow(page, entry).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("a bundle's tag is ticked in, ticked out again, and one another rule holds is not offered", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 3).click()
+      const input = smart(page, 3)
+      const menu = opened(page)
+      await input.fill("youtube")
+      const taken = menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:youtube" })
+      await taken.waitFor()
+      assert.equal(await taken.getAttribute("aria-disabled"), "true", "rule 1 has it")
+      await taken.getByText("In rule 1").waitFor()
+      await input.fill("netflix")
+      const row = menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:netflix" })
+      await row.click()
+      await until(async () => (await row.getAttribute("data-current")) === "true", "ticked in")
+      assert.equal(await opened(page).count(), 1, "the popover stays open for the next")
+      await input.fill("netflix")
+      assert.equal(await row.getAttribute("data-current"), "true", "a tag in the rule is ticked")
+      await row.click()
+      await until(async () => !(await chips(page, 3).innerText()).includes("netflix"), "ticked out again")
+      await input.fill("netflix")
+      assert.equal(await row.getAttribute("data-current"), null, "offered again, unticked")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a list is ticked from Rulesets, and one the route holds already is not", async () => {
+    const lib = homeLibrary()
+    lib.lists.set("misc", manualList("misc", "Misc", "misc.example\n"))
+    daemon.set(lib)
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 5).click()
+      const input = smart(page, 5)
+      const menu = opened(page)
+      await menu.locator("[cmdk-group-heading]").filter({ hasText: "Rulesets" }).waitFor()
+      await input.fill("strea")
+      assert.equal(await menu.locator("[cmdk-item]").filter({ hasText: "Streaming" }).getAttribute("aria-disabled"), "true", "rule 3 holds it")
+      await input.fill("misc")
+      assert.equal(await menu.locator("[cmdk-item][data-value=add]").count(), 0, "a word that names a list is a search, not an entry to add")
+      await menu.locator("[cmdk-item]").filter({ hasText: "Misc" }).click()
+      await until(async () => (await option(page, "Misc").getAttribute("data-current")) === "true", "ticked in")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Saving a route", () => {
+  test("a reorder, an Exit and an entry are one draft, sent as one PUT of the whole route over its revision", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await card(page, 2).waitFor()
+      await card(page, 2).getByRole("button", { name: "Move rule 2", exact: true }).focus()
+      await press(page, "Space")
+      await press(page, "ArrowUp")
+      await press(page, "Space")
+      await until(async () => (await chips(page, 2).innerText()).includes("geosite.dat:youtube"), "rule 2 moved up")
+      await card(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).click()
+      await opened(page).getByRole("option", { name: /^Direct/ }).click()
+      await box(page, 3).click()
+      await smart(page, 3).fill("example.org")
+      await smart(page, 3).press("Enter")
+      await entryRow(page, "example.org").waitFor()
+      await page.keyboard.press("Escape")
+      await saveButton(page).click()
+      await until(() => puts().length === 1 && puts()[0].status === 200, "the route saved")
+      const [put] = puts()
+      assert.equal(put.ifMatch, "\"4\"", "over the revision the draft was made on")
+      const body = bodyOf(put)
+      assert.equal(body.name, "Home")
+      assert.deepEqual(body.rules.map((r) => r.id), ["h2", "h1", "h3", "h4", "h5"])
+      assert.deepEqual(body.rules[2].exit, { kind: "direct" })
+      assert.deepEqual(body.rules[2].inline, ["domain:googlevideo.com", "example.org"])
+      assert.deepEqual(body.default, { kind: "direct" })
+      await until(async () => (await page.getByRole("group", { name: "Unsaved changes" }).count()) === 0, "the bar gone once saved")
+      assert.equal(puts().length, 1, "one write")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rule leads with its grip and its number apart, Add rule spans the rules with no count at rest, and a drag stays among the rules", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 1280 })
+    try {
+      await card(page, 5).waitFor()
+      const grip = card(page, 1).getByRole("button", { name: "Move rule 1", exact: true })
+      assert.equal((await grip.innerText()).trim(), "", "the grip holds no number")
+      const [g, b] = [await grip.boundingBox(), await card(page, 1).locator("[data-slot=match-box]").boundingBox()]
+      assert.ok(g.x + g.width <= b.x, "the grip and the match box press in boxes of their own")
+      const matchBox = card(page, 1).locator("[data-slot=match-box]")
+      assert.equal(await matchBox.evaluate((el) => el.tagName), "DIV", "the box itself is no press")
+      assert.equal(await matchBox.locator("[data-part=matches] button, [data-part=remove-match] button").count(), 0, "no press inside another")
+      const rules = await page.getByRole("list", { name: "Rules" }).boundingBox()
+      const add = page.getByRole("button", { name: "Add rule", exact: true })
+      assert.equal(Math.round((await add.boundingBox()).width), Math.round(rules.width), "Add rule spans the rules")
+      assert.equal(await page.getByText(/of 32/).count(), 0, "no count at rest")
+      assert.equal(await page.getByRole("button", { name: "Apply profile" }).count(), 0, "profiles start a route, never join one")
+      const last = await card(page, 5).boundingBox()
+      await card(page, 5).getByRole("button", { name: "Move rule 5", exact: true }).hover()
+      await page.mouse.down()
+      for (const dy of [10, 200, 600]) await page.mouse.move(last.x + 20 + dy, last.y + last.height / 2 + dy, { steps: 4 })
+      await until(async () => {
+        const at = await card(page, 5).boundingBox()
+        return Math.round(at.y + at.height) <= Math.round(rules.y + rules.height) && Math.round(at.x) === Math.round(last.x)
+      }, "dragged down past the rules, the rule stops at the last place, never sideways")
+      await page.mouse.move(last.x + 20, rules.y - 600, { steps: 8 })
+      await until(async () => Math.round((await card(page, 5).boundingBox()).y) >= Math.round(rules.y), "dragged up past the rules, it stops at the first place")
+      await page.mouse.up()
+      await until(async () => (await chips(page, 1).innerText()).includes("anthropic-beta"), "dropped first")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a stored route's name renames at once, apart from the rules' draft, which saves after it over the new revision", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await card(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).click()
+      await opened(page).getByRole("option", { name: /^Direct/ }).click()
+      await page.getByRole("group", { name: "Unsaved changes" }).waitFor()
+      await page.getByRole("button", { name: "Rename Home" }).click()
+      const field = page.getByRole("textbox", { name: "Name of Home" })
+      assert.equal(await field.getAttribute("maxlength"), "48", "route names are capped at 48 characters")
+      await page.getByRole("button", { name: "Save name" }).waitFor()
+      await page.getByRole("button", { name: "Cancel" }).waitFor()
+      await field.fill("House")
+      await field.press("Enter")
+      await until(() => puts().length === 1 && puts()[0].status === 200, "renamed")
+      const renamed = bodyOf(puts()[0])
+      assert.equal(renamed.name, "House")
+      assert.deepEqual(renamed.rules[2].exit, { kind: "server", server: "l-fra" }, "the rename carries none of the draft")
+      assert.equal(puts()[0].ifMatch, "\"4\"")
+      await page.getByRole("button", { name: "Rename House" }).waitFor()
+      assert.equal(await card(page, 3).getByRole("combobox", { name: "Exit of rule 3" }).innerText(), "Direct", "the draft kept")
+      await saveButton(page).click()
+      await until(() => puts().length === 2 && puts()[1].status === 200, "the rules saved")
+      assert.equal(puts()[1].ifMatch, "\"5\"", "over the rename's revision, no conflict")
+      const saved = bodyOf(puts()[1])
+      assert.equal(saved.name, "House")
+      assert.deepEqual(saved.rules[2].exit, { kind: "direct" })
+      await page.getByRole("button", { name: "Rename House" }).click()
+      await page.getByRole("textbox", { name: "Name of House" }).fill("work")
+      await page.getByText("Name in use").waitFor()
+      await page.keyboard.press("Escape")
+      await page.getByRole("button", { name: "Rename House" }).waitFor()
+      assert.equal(puts().length, 2, "a refused name sends nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a refusal the daemon pins to a rule's entry opens that rule's matches and says it on the entry, the draft kept", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await page.route("**/api/routes/home", (route) => route.fulfill({
+        status: 422, headers: { "Content-Type": "application/json", "Sidegate-Revision": "41" },
+        body: JSON.stringify({ kind: "validation", reason: "badRuleEntry", message: "\"10.0.0.1\" is no domain or public IPv4 range.", ruleIndex: 3, entryIndex: 1, entry: "192.0.2.0/24", fault: "private" }),
+      }))
+      await card(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).click()
+      await opened(page).getByRole("option", { name: /^Direct/ }).click()
+      await saveButton(page).click()
+      const entry = entryRow(page, "192.0.2.0/24")
+      await entry.waitFor()
+      assert.match(await entry.innerText(), /Private IP range/)
+      await card(page, 4).locator("[data-slot=rule-refusal]").filter({ hasText: "Private IP range" }).waitFor()
+      await page.getByRole("group", { name: "Unsaved changes" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("a new route's name joins Create, its rule needs a match and an Exit, and it opens on its own address once made", async () => {
+    seed()
+    const { page, close } = await open("route/new")
+    try {
+      const create = page.getByRole("group", { name: "New route" }).getByRole("button", { name: "Create" })
+      await create.waitFor()
+      const name = page.getByRole("textbox", { name: "Name of New route" })
+      await name.waitFor()
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "a new route's name opens to type over")
+      assert.equal(await page.getByRole("button", { name: "Save name" }).count(), 0, "no ✓ of its own: Create saves it")
+      await name.fill("Streaming")
+      assert.equal(await create.isDisabled(), true)
+      await page.getByText("Add a match to rule 1").click()
+      await smart(page, 1).waitFor()
+      assert.equal(await focusedIs(page, "[cmdk-input]"), true, "Add a match opens the rule's matches on their search")
+      await smart(page, 1).fill("example.net")
+      await smart(page, 1).press("Enter")
+      await page.keyboard.press("Escape")
+      await page.getByText("Pick an exit for rule 1").waitFor()
+      await card(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).click()
+      await opened(page).getByRole("option", { name: /^Block/ }).click()
+      assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("/api/routes/")).length, 0, "nothing written before Create")
+      await create.click()
+      await page.waitForURL(/\/routes\/(?!new)[^/]+$/)
+      const made = daemon.log().find((r) => r.method === "PUT" && r.path.includes("/api/routes/") && r.ifNoneMatch === "*")
+      assert.equal(bodyOf(made).name, "Streaming")
+      assert.deepEqual(bodyOf(made).rules, [{ inline: ["example.net"], refs: [], exit: { kind: "block" } }])
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Opening a route", () => {
+  test("the page opens with no control lit: Add rule takes no keys, nor does a rule the address names", async () => {
+    seed()
+    for (const path of ["routes/home", "routes/home?rule=h5"]) {
+      const { page, close } = await open(path)
+      try {
+        await card(page, 5).waitFor()
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+        assert.equal(await focusedIs(page, "[data-add-rule]"), false, `${path}: Add rule left alone`)
+        assert.equal(await page.locator("main h1, header h1").first().evaluate((el) => getComputedStyle(el).outlineStyle), "none", "the heading the shell focuses draws no ring")
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("Add rule adds a blank rule with its matches open on their search", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await page.getByRole("button", { name: "Add rule", exact: true }).click()
+      await card(page, 6).waitFor()
+      assert.match(await box(page, 6).innerText(), /Add domains, IPs, or rulesets…/)
+      await smart(page, 6).waitFor()
+      assert.equal(await focusedIs(page, "[cmdk-input]"), true)
+      await card(page, 6).getByRole("button", { name: "Remove rule 6" }).click({ force: true })
+      await until(async () => (await cards(page).count()) === 5, "the blank rule gone")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("The route's search", () => {
+  test("words mark the rules that hold them and dim the rest, every row as tall as it was", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await card(page, 5).waitFor()
+      const before = (await card(page, 5).boundingBox()).height
+      await search(page).fill("claude")
+      await until(() => dims(card(page, 1)), "rule 1 dims")
+      assert.equal(await dims(card(page, 5)), false)
+      assert.equal(await chips(page, 5).locator("mark").first().innerText(), "claude")
+      assert.equal((await card(page, 5).boundingBox()).height, before, "a search opens nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a domain is tested against the draft: the winner draws the brand's edge and its lit chip, a shadowed rule its own, in no words and no marks", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await search(page).fill("youtube.com")
+      await search(page).press("Enter")
+      await until(async () => (await card(page, 1).getAttribute("data-match")) === "won", "rule 1 wins")
+      assert.ok((await card(page, 1).getAttribute("class")).includes("border-brand"), "the winner in the brand's ink")
+      assert.equal(await card(page, 1).evaluate((el) => getComputedStyle(el, "::before").content), "none", "no bar beside it")
+      await chips(page, 1).locator("[data-lit=won]").first().waitFor()
+      assert.ok((await chips(page, 1).locator("[data-lit=won]").first().getAttribute("class")).includes("border-brand"), "its chip in the brand's edge")
+      assert.equal(await page.locator("main [data-chip] svg:not([data-part=remove-match] svg), main [data-chip] .rounded-full").count(), 0, "no check or dot on a chip")
+      assert.match(await chips(page, 1).locator("[data-chip]").first().innerText(), /youtube/, "the matched chip comes first")
+      assert.equal(await card(page, 3).getAttribute("data-match"), "shadowed", "Google's tag holds youtube.com too")
+      assert.equal(await dims(card(page, 3)), false, "a shadowed rule stays at full strength")
+      await chips(page, 3).locator("[data-lit=shadowed]").first().waitFor()
+      assert.equal(await dims(card(page, 2)), true, "a rule that misses dims")
+      const def = page.getByRole("region", { name: "Everything else" })
+      assert.equal(await def.getAttribute("data-match"), "missed")
+      assert.equal(await dims(def), true)
+      const words = await page.locator("main").innerText()
+      assert.doesNotMatch(words, /Matched|Shadowed by|\bhas youtube|UDP\/443/, "the verdict is drawn, never said")
+      const match = requests("POST", "api/match").at(-1)
+      assert.equal(bodyOf(match).draft.rules.length, 5, "the draft's rules go with the test")
+      assert.equal(requests("PUT", "api/routes/home").length, 0, "a test writes nothing")
+      await box(page, 1).click()
+      await opened(page).locator("[cmdk-item][data-lit=won]").first().waitFor()
+      assert.doesNotMatch(await opened(page).innerText(), /\bhas /)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a domain no rule holds lights Everything else, and a private address says so beside the field", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await search(page).fill("nothing.example")
+      await search(page).press("Enter")
+      const def = page.getByRole("region", { name: "Everything else" })
+      await until(async () => (await def.getAttribute("data-match")) === "won", "Everything else wins")
+      assert.ok((await def.getAttribute("class")).includes("border-brand"))
+      assert.doesNotMatch(await def.innerText(), /Matched/)
+      await search(page).fill("10.1.2.3")
+      await search(page).press("Enter")
+      await page.locator("[data-slot=test-status]").filter({ hasText: /Private/ }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Deleting a route", () => {
+  test("Delete asks, and a route no slot uses goes, the page with it", async () => {
+    seed()
+    const { page, close } = await open("routes/work")
+    try {
+      await page.getByRole("button", { name: "Delete Work" }).click()
+      const dialog = page.getByRole("alertdialog").or(page.getByRole("dialog"))
+      await dialog.getByRole("button", { name: /^Delete/ }).click()
+      await until(() => requests("DELETE", "api/routes/work").some((r) => r.status >= 200 && r.status < 300), "the route deleted")
+      await page.waitForURL((url) => !url.pathname.endsWith("/routes/work"))
+    } finally {
+      await close()
+    }
+  })
+
+  test("the clients on a route are named, each a link to its tile", async () => {
+    seed()
+    const lib = homeLibrary()
+    daemon.set({ ...lib, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "home" } }, lib.routes)]]) })
+    const { page, close } = await open("routes/home")
+    try {
+      await page.getByRole("link", { name: "Apple TV" }).first().waitFor()
+    } finally {
+      await close()
+    }
+  })
+})

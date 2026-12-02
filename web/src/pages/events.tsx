@@ -65,7 +65,7 @@ export function EventsPage() {
             <Card>
               <CardContent>
                 {shown.length + shownReplaced.length
-                  ? <SwitchTimeline key={`${slot}/${reason}`} events={shown} replaced={shownReplaced} names={{ servers, sources: view.data?.sources ?? [], list }} slots={slots} ruleLists={view.data?.ruleLists ?? []} limit={25} />
+                  ? <SwitchTimeline key={`${slot}/${reason}`} events={shown} replaced={shownReplaced} names={{ servers, sources: view.data?.sources ?? [], list }} slots={slots} limit={25} />
                   : <NoMatch onClear={() => { slotFilter.current?.focus(); setSlot(ALL); setReason(ALL) }} />}
               </CardContent>
             </Card>

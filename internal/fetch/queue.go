@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Queue orders the refresh deadlines of sources, or of rule lists, for the controller, which alone
+// Queue orders the refresh deadlines of sources, or of list feeds, for the controller, which alone
 // uses it. One timer tracks the earliest deadline. A source cannot have overlapping refreshes, and
 // there is no goroutine per source. It holds deadlines only; FetchState stays
 // with the controller's durable state.

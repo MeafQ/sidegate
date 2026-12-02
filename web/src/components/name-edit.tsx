@@ -21,7 +21,7 @@ import type { Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
 /** The reasons the daemon refuses a name for, which its field draws. */
-export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing"])
+export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing", "nameTooLong"])
 
 /** Opens the field from outside it, as a taken name's Rename does. */
 export type NameEditHandle = { readonly open: () => void }
@@ -141,6 +141,7 @@ export type NameEditProps = {
   start?: string
   /** What an empty name stands for; without one an empty name is Required. */
   placeholder?: string
+  maxLength?: number
   refuse?: (text: string) => string | null
   /** The daemon's refusal of the name's write, which opens the field again on what was sent. */
   refusal?: Refusal | null
@@ -167,7 +168,7 @@ export type NameEditProps = {
  * field open, ringed, with the reason under it. One the daemon refuses (`refusal`) opens the field again on what was sent, its
  * reason under it until the next edit, taking the keys only from nothing. Closed from its keys or its buttons, the field gives
  * the focus back to the name, which stays a stop while its rename is out. */
-export function NameEdit({ shown, start, placeholder, refuse, refusal = null, pending = false, waits = false, as = "h2", lines = 1, autoOpen = false, commit = "inline", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
+export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", lines = 1, autoOpen = false, commit = "inline", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
   const opening = start ?? shown
   const { naming, start: begin, type, finish: close } = useNaming(autoOpen ? opening : null)
   const field = useRef<HTMLInputElement>(null)
@@ -256,7 +257,7 @@ export function NameEdit({ shown, start, placeholder, refuse, refusal = null, pe
           e.stopPropagation()
           finish(false, true)
         }}>
-        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className={cn("min-w-32 flex-1 px-1.5", FIELD[as])} value={text} placeholder={placeholder}
+        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className={cn("min-w-32 flex-1 px-1.5", FIELD[as])} value={text} placeholder={placeholder} maxLength={maxLength}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
           onKeyDown={(e) => {

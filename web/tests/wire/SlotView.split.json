@@ -4,8 +4,8 @@
   "version": 1,
   "name": "split",
   "exit": {
-    "kind": "split",
-    "split": "sr-split"
+    "kind": "route",
+    "route": "sr-split"
   },
   "revert": null,
   "status": "checking",
@@ -40,7 +40,6 @@
   "rules": [
     {
       "id": "r-streaming",
-      "list": "streaming",
       "exit": {
         "kind": "group",
         "group": "mine"
@@ -55,11 +54,10 @@
       },
       "leavingBy": null,
       "pending": false,
-      "listPending": false
+      "entriesPending": false
     },
     {
       "id": "r-community",
-      "list": "community",
       "exit": {
         "kind": "server",
         "server": "d"
@@ -74,11 +72,10 @@
       },
       "leavingBy": null,
       "pending": false,
-      "listPending": true
+      "entriesPending": true
     },
     {
       "id": "r-ads",
-      "list": "ads",
       "exit": {
         "kind": "block"
       },
@@ -91,7 +88,7 @@
       },
       "leavingBy": null,
       "pending": false,
-      "listPending": false
+      "entriesPending": false
     }
   ]
 }

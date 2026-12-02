@@ -1,7 +1,0 @@
-{
-  "name": "S",
-  "exit": {
-    "kind": "split",
-    "split": "sr-split"
-  }
-}

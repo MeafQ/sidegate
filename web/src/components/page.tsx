@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils"
 /** The space between blocks on every page. Rows in a list and a toolbar above its table sit closer. */
 export const BLOCK_GAP = "gap-4 md:gap-6"
 
-/** A page heading's stack: its row, then what it says under it, as a group's routes or a split route's Used by. Under a finger the
+/** A page heading's stack: its row, then what it says under it, as a group's routes or a route's facts. Under a finger the
  * heading's controls reach 8px past their line (`tap`), so what is under it stands that far below. */
 export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2"
 

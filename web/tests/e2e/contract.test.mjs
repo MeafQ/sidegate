@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, GroupPreview, GroupView, RefreshEvent, RuleListMatch, RuleListText, RuleListView, RuleSourceCreated, RuleSourceInspection, RuleSourceView, ServerPage, Session, SettingsView, SlotView, SourceView, SplitRouteView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -58,7 +58,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/rule-sources/inspect", "api/rule-lists/match"].includes(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -281,10 +281,10 @@ contract("every route that reads a body answers one of another form as Go does",
   const create = { "If-None-Match": "*" }
   const routes = [
     ["PUT", "api/settings", { "If-Match": '"5"' }], ["PUT", "api/settings/check-for-updates"], ["POST", "api/update/check"], ["POST", "api/update"], ["PUT", "api/unifi/key"],
-    ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/split-routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
+    ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
     ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", `api/groups/${AURORA}/ticked/l-ams`], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
-    ["POST", "api/sources/aurora/refresh"], ["PUT", "api/rule-lists", create], ["PUT", "api/rule-lists/new", { "If-Match": '"1"' }], ["PUT", "api/rule-sources", create],
-    ["PUT", "api/rule-sources/new", { "If-Match": '"1"' }], ["POST", "api/rule-sources/inspect"], ["POST", "api/rule-lists/match"],
+    ["POST", "api/sources/aurora/refresh"], ["PUT", "api/lists", create], ["PUT", "api/lists/new", { "If-Match": '"1"' }],
+    ["POST", "api/lists/inspect"], ["POST", "api/match"],
   ]
   const bodies = [null, {}, [], 5, "x", true, { name: null }, { name: "x", exit: null }, { name: "x", origin: null }, { name: "x", origin: { kind: "manual" } }, { name: "x", origin: { kind: "other" } }, { members: null }, { ticked: null }]
   for (const [method, path, headers = {}] of routes) {
@@ -296,24 +296,39 @@ contract("every route that reads a body answers one of another form as Go does",
   }
 })
 
-contract("a match test names every list a destination is in, and refuses what no list holds", async (step) => {
-  const paste = (key, name, text) => write("api/rule-lists", key, { headers: { "If-None-Match": "*" }, body: { name, origin: { kind: "manual", text } } })
-  const video = await step(paste("m-video", "Video", "youtube.com\n203.0.113.0/24\n"), { status: 200, schema: RuleListView })
-  const exact = await step(paste("m-exact", "Exact", "full:www.youtube.com\n"), { status: 200, schema: RuleListView })
-  const match = (query) => ({ method: "POST", path: "api/rule-lists/match", body: { query } })
-  const ids = (answers, who) => answers.map((a) => a[who].json.id).toSorted()
-  const domain = await step(match(" WWW.YouTube.com. "), { status: 200, schema: RuleListMatch })
-  const ip = await step(match("203.0.113.9"), { status: 200, schema: RuleListMatch })
-  const none = await step(match("nothing.example"), { status: 200, schema: RuleListMatch })
+contract("a match test names every slice and rule a destination is in, a draft's too, and refuses what no list holds", async (step) => {
+  const video = madeIds(await step(makeList("m-video", manual("Video", "youtube.com\n203.0.113.0/24\n")), { status: 200, schema: MatchSourceView }))
+  const exact = madeIds(await step(makeList("m-exact", manual("Exact", "full:www.youtube.com\n")), { status: 200, schema: MatchSourceView }))
+  await step((who) => putRoute("home", "m-route", homeOf([on([ref(video[who])], { kind: "block" }), on([ref(exact[who])], { kind: "direct" }, { inline: ["tracker.example", "198.51.100.0/24"] })]), create), { status: 200, schema: RouteView })
+  const match = (query, draft) => ({ method: "POST", path: "api/match", body: draft === undefined ? { query } : { query, draft } })
+  const domain = await step(match(" WWW.YouTube.com. "), { status: 200, schema: MatchResponse })
+  const ip = await step(match("203.0.113.9"), { status: 200, schema: MatchResponse })
+  const draft = { rules: [{ inline: ["10.0.0.1", "Tracker.Example"], refs: [{ source: "nowhere", slice: "" }] }] }
+  const drafted = await step((who) => match("tracker.example", { rules: [{ ...draft.rules[0], refs: [ref(video[who]), ...draft.rules[0].refs] }] }), { status: 200, schema: MatchResponse })
+  const none = await step(match("nothing.example"), { status: 200, schema: MatchResponse })
+  const verdict = (rest) => ({ winner: null, shadowed: [], earlierOtherKind: [], matchedRefs: [], matchedInline: [], ...rest })
   for (const who of ["fake", "real"]) {
-    assert.deepEqual(domain[who].json, { kind: "domain", normalized: "www.youtube.com", lists: ids([video, exact], who) }, who)
-    assert.deepEqual(ip[who].json, { kind: "ipv4", normalized: "203.0.113.9", lists: ids([video], who) }, who)
-    assert.deepEqual(none[who].json, { kind: "domain", normalized: "nothing.example", lists: [] }, who)
+    const both = [video[who], exact[who]].toSorted().map((source) => ({ source, slice: "" }))
+    assert.deepEqual(domain[who].json, { kind: "domain", normalized: "www.youtube.com", matchedSlices: both, routes: [{ route: "home", ...verdict({ winner: 0, shadowed: [1],
+      matchedRefs: [{ ruleIndex: 0, source: video[who], slice: "" }, { ruleIndex: 1, source: exact[who], slice: "" }] }) }] }, who)
+    assert.deepEqual(ip[who].json, { kind: "ipv4", normalized: "203.0.113.9", matchedSlices: [{ source: video[who], slice: "" }],
+      routes: [{ route: "home", ...verdict({ winner: 0, matchedRefs: [{ ruleIndex: 0, source: video[who], slice: "" }] }) }] }, who)
+    assert.deepEqual(drafted[who].json, {
+      kind: "domain", normalized: "tracker.example", matchedSlices: [],
+      routes: [{ route: "home", ...verdict({ winner: 1, earlierOtherKind: [0], matchedInline: [{ ruleIndex: 1, entry: "domain:tracker.example" }] }) }],
+      draft: { ...verdict({ winner: 0, matchedInline: [{ ruleIndex: 0, entry: "domain:tracker.example" }] }), unloadedRefs: [{ ruleIndex: 0, source: "nowhere", slice: "" }],
+        faults: [{ ruleIndex: 0, entryIndex: 0, entry: "10.0.0.1", fault: "private" }] },
+    }, `${who}: a draft's entries as typed, its faults and what it refers to that holds nothing`)
+    assert.deepEqual(none[who].json.routes, [{ route: "home", ...verdict({ earlierOtherKind: [0, 1] }) }], `${who}: rules that hold IPs may take a name's address first`)
   }
   for (const [query, reason] of [["", "badDestination"], ["not a host", "badDestination"], ["1.2.3", "badDestination"], ["2001:db8::1", "ipv6Destination"], ["192.168.1.1", "privateDestination"]]) {
     const refused = await step(match(query), { status: 422, kind: "validation" })
     assert.equal(refused.real.json.reason, reason, query)
   }
+  for (const odd of [{ rules: null }, { rules: Array.from({ length: 33 }, () => ({ inline: ["a.example"], refs: [] })) }]) {
+    assert.equal((await step(match("a.example", odd), { status: 422, kind: "validation" })).real.json.reason, "malformed")
+  }
+  await step(match("a.example", { rules: [], extra: 1 }), { status: 400, kind: "validation" })
 })
 
 contract("the UniFi key: one line", async (step) => {
@@ -443,16 +458,16 @@ contract("the Exit a timed switch returns to is in use: its delete is refused, t
   await step({ method: "DELETE", path: "api/groups/mine", key: "v-del-mine-2" }, { status: 200 })
 
   const list = madeIds(await step(makeList("v-list"), { status: 200 }))
-  await step((who) => write("api/split-routes/home", "v-home", { body: { name: "Home", default: { kind: "direct" }, rules: [{ list: list[who], exit: { kind: "block" } }] }, headers: { "If-None-Match": "*" } }), { status: 200, schema: SplitRouteView })
-  await step(write("api/slots/eu", "v-split", { body: setExit({ kind: "split", split: "home" }), headers: { "If-Match": '"6"' } }), { status: 200, schema: SlotView })
+  await step((who) => putRoute("home", "v-home", homeOf([on([ref(list[who])], { kind: "block" })]), create), { status: 200, schema: RouteView })
+  await step(write("api/slots/eu", "v-route", { body: setExit({ kind: "route", route: "home" }), headers: { "If-Match": '"6"' } }), { status: 200, schema: SlotView })
   await step(write("api/slots/eu", "v-block", { body: setExit({ kind: "block" }, 3600), headers: { "If-Match": '"7"' } }), { status: 200, schema: SlotView })
   const view = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const [who, { json }] of Object.entries(view)) assert.deepEqual(json.splitRoutes.find((sr) => sr.id === "home").usedBy, [reverting], `${who}: a split route's usedBy is typed`)
-  assert.deepEqual(await refusedFor({ method: "DELETE", path: "api/split-routes/home", key: "v-del-home" }), [reverting])
+  for (const [who, { json }] of Object.entries(view)) assert.deepEqual(json.routes.find((r) => r.id === "home").usedBy, [reverting], `${who}: a route's usedBy is typed`)
+  assert.deepEqual(await refusedFor({ method: "DELETE", path: "api/routes/home", key: "v-del-home" }), [reverting])
   await step(write("api/slots/eu", "v-back", { body: { kind: "revertNow" }, headers: { "If-Match": '"8"' } }), { status: 200, schema: SlotView })
-  assert.deepEqual(await refusedFor({ method: "DELETE", path: "api/split-routes/home", key: "v-del-home-2" }), [{ kind: "slot", slot: "eu" }], "back on it now")
+  assert.deepEqual(await refusedFor({ method: "DELETE", path: "api/routes/home", key: "v-del-home-2" }), [{ kind: "slot", slot: "eu" }], "back on it now")
   await step(write("api/slots/eu", "v-direct", { body: setExit({ kind: "direct" }), headers: { "If-Match": '"9"' } }), { status: 200, schema: SlotView })
-  await step({ method: "DELETE", path: "api/split-routes/home", key: "v-del-home-3" }, { status: 200 })
+  await step({ method: "DELETE", path: "api/routes/home", key: "v-del-home-3" }, { status: 200 })
 })
 
 contract("a slot on a source's server whose timed switch returns to a group the source's delete removes refuses it twice over", async (step) => {
@@ -526,38 +541,52 @@ contract("Direct and Block are Exits, and an ordinary replace", async (step) => 
   await step(write(path, "d-odd", { body: { ...setExit(POOL.exit), direct: true }, headers: { "If-Match": '"3"' } }), { status: 400, kind: "validation" })
 })
 
-const LIST = { name: "Streaming", origin: { kind: "manual", text: "video.example\n1.1.1.1/32\n" } }
 const create = { "If-None-Match": "*" }
-const makeList = (key, body = LIST) => write("api/rule-lists", key, { body, headers: create })
-const makeSource = (key, body) => write("api/rule-sources", key, { body, headers: create })
+const manual = (name, text) => ({ kind: "manual", name, ...(text === undefined ? {} : { text }) })
+const LIST = manual("Streaming", "video.example\n1.1.1.1/32\n")
+const makeList = (key, body = LIST) => write("api/lists", key, { body, headers: create })
 /** What each daemon made of one request: the id it named, which the next requests send to that daemon. */
 const madeIds = (answer, of = (json) => json.id) => ({ fake: of(answer.fake.json), real: of(answer.real.json) })
+/** A list's slices as the view counts them, when aside. */
+const counted = (json) => json.slices.map((s) => [s.slice, s.domains, s.ips, s.skipped, s.failure])
+const putRoute = (id, key, body, headers) => write(`api/routes/${id}`, key, { body, headers })
+const ref = (source, slice = "") => ({ source, slice })
+const on = (refs, exit = { kind: "all" }, rest = {}) => ({ inline: [], refs, exit, ...rest })
+const homeOf = (rules, def = { kind: "direct" }) => ({ name: "Home", default: def, rules })
+/** A refusal's place in a route: its rule, and its entry or its ref. */
+const placeOf = ({ ruleIndex, entryIndex, entry, fault, ref: at }) => ({ ruleIndex, entryIndex, entry, fault, ref: at })
+/** A place as placeOf reads it, with only `at` set. */
+const only = (at) => ({ ruleIndex: undefined, entryIndex: undefined, entry: undefined, fault: undefined, ref: undefined, ...at })
 
-contract("a pasted rule list: made at an id the daemon picks, replaced, its text read, and deleted", async (step) => {
-  await step(write("api/rule-lists", "l-none", { body: LIST }), { status: 428, kind: "validation" })
-  await step(write("api/rule-lists", "l-match", { body: LIST, headers: { "If-Match": '"1"' } }), { status: 428, kind: "validation" })
-  await step(write("api/rule-lists/stream", "l-gone", { body: LIST, headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
-  await step(write("api/rule-lists/stream", "l-create-at", { body: LIST, headers: create }), { status: 428, kind: "validation" })
-  const made = await step(makeList("l-new"), { status: 200, schema: RuleListView })
+contract("a pasted list: made at an id the daemon picks, replaced, its text read, and deleted", async (step) => {
+  await step(write("api/lists", "l-none", { body: LIST }), { status: 428, kind: "validation" })
+  await step(write("api/lists", "l-match", { body: LIST, headers: { "If-Match": '"1"' } }), { status: 428, kind: "validation" })
+  await step(write("api/lists/stream", "l-gone", { body: LIST, headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
+  await step(write("api/lists/stream", "l-create-at", { body: LIST, headers: create }), { status: 428, kind: "validation" })
+  const made = await step(makeList("l-new"), { status: 200, schema: MatchSourceView })
   for (const { json } of [made.fake, made.real]) {
-    assert.deepEqual([json.revision, json.domainCount, json.ipCount, json.skipped, json.usedBy, json.state, json.origin], [1, 1, 1, 0, [], null, { kind: "manual" }])
+    assert.deepEqual([json.kind, json.revision, json.name, counted(json), json.usedBy], ["manual", 1, "Streaming", [["", 1, 1, 0, null]], []])
     assert.match(json.id, /^[a-zA-Z0-9_-]{1,32}$/, "the daemon makes an id")
   }
   const id = madeIds(made)
-  const at = (who, rest = "") => `api/rule-lists/${id[who]}${rest}`
-  const replay = await step(makeList("l-new"), { status: 200, schema: RuleListView })
+  const at = (who, rest = "") => `api/lists/${id[who]}${rest}`
+  const replay = await step(makeList("l-new"), { status: 200, schema: MatchSourceView })
   assert.deepEqual(replay.real.json, made.real.json, "a replay is the first answer, and makes nothing")
-  const taken = await step(makeList("l-taken", { ...LIST, name: " STREAMING " }), { status: 422, kind: "validation" })
-  assert.equal(taken.real.json.reason, "nameTaken")
-  await step(makeList("l-textless", { name: "Other", origin: { kind: "manual", text: null } }), { status: 422, kind: "validation" })
-  const text = await step((who) => ({ path: at(who, "/text") }), { status: 200, schema: RuleListText })
-  assert.deepEqual(text.real.json, { revision: 1, text: LIST.origin.text })
-  const renamed = await step((who) => write(at(who), "l-rename", { body: { name: "Video", origin: { kind: "manual", text: null } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: RuleListView })
-  assert.deepEqual([renamed.real.json.name, renamed.real.json.revision, renamed.real.json.domainCount], ["Video", 2, 1], "a null text keeps what is stored")
+  assert.equal((await step(makeList("l-taken", { ...LIST, name: " STREAMING " }), { status: 422, kind: "validation" })).real.json.reason, "nameTaken")
+  assert.equal((await step(makeList("l-textless", manual("Other")), { status: 422, kind: "validation" })).real.json.reason, "textMissing")
+  assert.equal((await step(makeList("l-nameless", manual(" ", "a.example")), { status: 422, kind: "validation" })).real.json.reason, "nameMissing")
+  assert.equal((await step(makeList("l-longname", manual("a".repeat(49), "a.example")), { status: 422, kind: "validation" })).real.json.reason, "nameTooLong")
+  assert.equal((await step(makeList("l-kind", { kind: "other", name: "X" }), { status: 422, kind: "validation" })).real.json.reason, "malformed")
+  assert.equal((await step(makeList("l-mixed", { ...LIST, url: "https://lists.example/a" }), { status: 422, kind: "validation" })).real.json.reason, "malformed")
+  const text = await step((who) => ({ path: at(who, "/text") }), { status: 200, schema: ListText })
+  assert.deepEqual(text.real.json, { revision: 1, text: LIST.text })
+  const renamed = await step((who) => write(at(who), "l-rename", { body: manual("Video"), headers: { "If-Match": '"1"' } }), { status: 200, schema: MatchSourceView })
+  assert.deepEqual([renamed.real.json.name, renamed.real.json.revision, counted(renamed.real.json)], ["Video", 2, [["", 1, 1, 0, null]]], "a text left out keeps what is stored")
   await step((who) => write(at(who), "l-stale", { body: LIST, headers: { "If-Match": '"1"' } }), { status: 412, kind: "staleRevision" })
-  const fixed = await step((who) => write(at(who), "l-kind", { body: { name: "Video", origin: { kind: "from", sourceId: "nope", pick: { kind: "whole" } } }, headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
+  const fixed = await step((who) => write(at(who), "l-feed", { body: { kind: "feed", name: "Video", url: "https://lists.example/x" }, headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
   assert.equal(fixed.real.json.reason, "originFixed")
-  await step((who) => write(at(who), "l-mixed", { body: { name: "Video", origin: { kind: "manual", text: null, sourceId: "nope" } }, headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
+  for (const part of ["/url", "/catalog"]) await step((who) => ({ path: at(who, part) }), { status: 404, kind: "validation" })
+  await step((who) => ({ method: "POST", path: at(who, "/refresh"), key: "l-refresh" }), { status: 404, kind: "validation" })
   await step((who) => ({ method: "DELETE", path: at(who), key: "l-del-create", headers: create }), { status: 428, kind: "validation" })
   await step((who) => ({ method: "DELETE", path: at(who), key: "l-del-stale", headers: { "If-Match": '"1"' } }), { status: 412, kind: "staleRevision" })
   await step((who) => ({ method: "DELETE", path: at(who), key: "l-del" }), { status: 200 })
@@ -572,147 +601,136 @@ contract("a pasted line that is no entry is refused by its line, and text with n
     ["", "noUsableEntries"], ["# nothing\n// more\n", "noUsableEntries"], ["SRS\x02\x00binary", "unsupportedFormat"], ["#" + "x".repeat(512 * 1024), "tooLarge"],
   ]
   for (const [i, [text, reason, detail]] of refused.entries()) {
-    const answer = await step(makeList(`b-${i}`, { name: "Bad", origin: { kind: "manual", text } }), { status: 422, kind: "validation" })
+    const answer = await step(makeList(`b-${i}`, manual("Bad", text)), { status: 422, kind: "validation" })
     assert.deepEqual([answer.real.json.reason, answer.real.json.detail], [reason, detail], text.slice(0, 40))
   }
-  const taken = await step(makeList("b-good", { name: "Good", origin: { kind: "manual", text: ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\n" } }), { status: 200, schema: RuleListView })
-  for (const { json } of [taken.fake, taken.real]) assert.deepEqual([json.domainCount, json.ipCount], [4, 1], "a name repeated in another form is one")
+  const taken = await step(makeList("b-good", manual("Good", ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
+  for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 4, 1, 0, null]], "a name repeated in another form is one")
 })
 
-const SINGLE = { name: "Community", url: "https://lists.example/s3cr3t", refreshEverySeconds: 21_600, paused: true, initial: { kind: "single" } }
+const FEED = { kind: "feed", name: "Community", url: "https://lists.example/s3cr3t", refreshEverySeconds: 21_600, paused: true }
 
-contract("a single URL is a rule source of one list: refused before it is read, made once, its URL its own read, and deleted with its list", async (step) => {
+contract("a single feed: refused before it is read, made once, its URL its own read, and deleted with its slice", async (step) => {
   const reason = async (request, status = 422) => (await step(request, { status })).real.json?.reason
-  await step(write("api/rule-sources", "s-none", { body: SINGLE }), { status: 428, kind: "validation" })
-  await step(write("api/rule-sources", "s-both", { body: SINGLE, headers: { ...create, "If-Match": '"1"' } }), { status: 428, kind: "validation" })
-  await step(makeSource("s-extra", { ...SINGLE, extra: 1 }), { status: 400, kind: "validation" })
-  assert.equal(await reason(makeSource("s-unnamed", { ...SINGLE, name: " " })), "nameMissing")
-  assert.equal(await reason(makeSource("s-url", { ...SINGLE, url: "" })), "urlMissing")
-  assert.equal(await reason(makeSource("s-http", { ...SINGLE, url: "http://lists.example/a" })), "notHttps")
-  assert.equal(await reason(makeSource("s-user", { ...SINGLE, url: "https://me@lists.example/a" })), "notHttps")
-  assert.equal(await reason(makeSource("s-deeplink", { ...SINGLE, url: "happ://routing/onadd/eyJOYW1lIjoiUiJ9" })), "deeplinkNotSupported")
-  assert.equal(await reason(makeSource("s-fast", { ...SINGLE, refreshEverySeconds: 60 })), "badRefresh")
-  assert.equal(await reason(makeSource("s-shape", { ...SINGLE, initial: { kind: "nope" } })), "malformed")
-  assert.equal(await reason(makeSource("s-named", { ...SINGLE, initial: { kind: "single", listName: "L" } })), "malformed", "only a bundle's first list has a name of its own")
-  assert.equal(await reason(makeSource("s-tagless", { ...SINGLE, initial: { kind: "bundle", listName: "L", tags: [] } })), "badSelection")
-  assert.equal(await reason(makeSource("s-tag", { ...SINGLE, initial: { kind: "bundle", listName: "L", tags: ["a b"] } })), "badSelection")
-  assert.equal(await reason(makeSource("s-listless", { ...SINGLE, initial: { kind: "bundle", tags: ["ads"] } })), "nameMissing")
-  const made = await step(makeSource("s-new", SINGLE), { status: 200, schema: RuleSourceCreated })
+  await step(write("api/lists", "s-none", { body: FEED }), { status: 428, kind: "validation" })
+  await step(write("api/lists", "s-both", { body: FEED, headers: { ...create, "If-Match": '"1"' } }), { status: 428, kind: "validation" })
+  await step(makeList("s-extra", { ...FEED, extra: 1 }), { status: 400, kind: "validation" })
+  assert.equal(await reason(makeList("s-unnamed", { ...FEED, name: " " })), "nameMissing")
+  assert.equal(await reason(makeList("s-url", { ...FEED, url: "" })), "urlMissing")
+  assert.equal(await reason(makeList("s-urlless", { kind: "feed", name: "Community" })), "urlMissing")
+  assert.equal(await reason(makeList("s-http", { ...FEED, url: "http://lists.example/a" })), "notHttps")
+  assert.equal(await reason(makeList("s-user", { ...FEED, url: "https://me@lists.example/a" })), "notHttps")
+  assert.equal(await reason(makeList("s-deeplink", { ...FEED, url: "happ://routing/onadd/eyJOYW1lIjoiUiJ9" })), "deeplinkNotSupported")
+  assert.equal(await reason(makeList("s-fast", { ...FEED, refreshEverySeconds: 60 })), "badRefresh")
+  assert.equal(await reason(makeList("s-text", { ...FEED, text: "a.example" })), "malformed")
+  const made = await step(makeList("s-feed", FEED), { status: 200, schema: MatchSourceView })
   for (const answer of [made.fake, made.real]) {
     assert.ok(!answer.text.includes("s3cr3t"), "no answer carries the URL's path")
-    const { source, lists } = answer.json
-    assert.deepEqual([source.name, source.address, source.hasHidden, source.holds, source.refreshEverySeconds, source.paused, source.revision, source.usedBy], ["Community", "lists.example", true, { kind: "single" }, 21_600, true, 1, []], "its receipt shows the host alone")
-    assert.deepEqual(lists.map((l) => [l.name, l.origin.kind, l.origin.pick, l.origin.sourceId === source.id, l.domainCount, l.ipCount, l.revision]), [["Community", "from", { kind: "whole" }, true, 1, 1, 1]])
+    const { json } = answer
+    assert.deepEqual([json.kind, json.name, json.address, json.hasHidden, json.holds, json.refreshEverySeconds, json.paused, json.revision, json.usedBy, json.fetch.outcome, counted(json)],
+      ["feed", "Community", "lists.example", true, { kind: "single" }, 21_600, true, 1, [], "ok", [["", 1, 1, 0, null]]], "its receipt shows the host alone")
   }
-  const source = madeIds(made, (json) => json.source.id)
-  const list = madeIds(made, (json) => json.lists[0].id)
+  const id = madeIds(made)
+  const at = (who, rest = "") => `api/lists/${id[who]}${rest}`
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const [who, { json }] of Object.entries(state)) {
-    const [shown] = json.ruleSources
+    const shown = json.lists.find((l) => l.id === id[who])
     assert.deepEqual([shown.address, shown.hasHidden], ["lists.example/s3cr3t", false], `${who}: the view shows the path`)
-    assert.equal(json.ruleLists.find((l) => l.id === list[who]).state.removedUpstream, false, who)
   }
-  const url = await step((who) => ({ path: `api/rule-sources/${source[who]}/url` }), { status: 200 })
-  assert.deepEqual(url.real.json, { url: SINGLE.url, revision: 1 })
-  const dup = await step(makeSource("s-dup", { ...SINGLE, name: "Other", url: "https://LISTS.example:443/s3cr3t#part" }), { status: 409, kind: "conflict" })
-  for (const who of ["fake", "real"]) assert.deepEqual([dup[who].json.reason, dup[who].json.existingSourceId, dup[who].json.existingName], ["duplicateUrl", source[who], "Community"], `${who}: one URL however it is written`)
-  assert.equal(await reason(makeSource("s-taken", { ...SINGLE, url: "https://lists.example/other", name: " community " })), "nameTaken", "a single source's list is named as it is")
-  const existing = await step({ method: "POST", path: "api/rule-sources/inspect", body: { url: "https://lists.example/s3cr3t" } }, { status: 200, schema: RuleSourceInspection })
-  for (const who of ["fake", "real"]) assert.deepEqual(existing[who].json, { kind: "existing", existingSourceId: source[who], name: "Community", holds: { kind: "single" } }, `${who}: named without a read`)
-  const at = (who, rest = "") => `api/rule-sources/${source[who]}${rest}`
-  const update = (rest = {}) => ({ name: "Community", url: null, refreshEverySeconds: 3600, paused: false, ...rest })
-  await step((who) => write(at(who), "s-put-none", { body: update() }), { status: 428, kind: "validation" })
-  await step((who) => write(at(who), "s-put-create", { body: update(), headers: create }), { status: 428, kind: "validation" })
-  await step(write("api/rule-sources/gone", "s-put-gone", { body: update(), headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
-  const kept = await step((who) => write(at(who), "s-keep", { body: update(), headers: { "If-Match": '"1"' } }), { status: 200, schema: RuleSourceView })
+  const url = await step((who) => ({ path: at(who, "/url") }), { status: 200, schema: ListUrl })
+  assert.deepEqual(url.real.json, { revision: 1, url: FEED.url })
+  const dup = await step(makeList("s-dup", { ...FEED, name: "Other", url: "https://LISTS.example:443/s3cr3t#part" }), { status: 409, kind: "conflict" })
+  for (const who of ["fake", "real"]) assert.deepEqual([dup[who].json.reason, dup[who].json.existingSourceId, dup[who].json.existingName], ["duplicateUrl", id[who], "Community"], `${who}: one URL however it is written`)
+  assert.equal(await reason(makeList("s-taken", { ...FEED, url: "https://lists.example/other", name: " community " })), "nameTaken")
+  const existing = await step({ method: "POST", path: "api/lists/inspect", body: { url: "https://lists.example/s3cr3t" } }, { status: 200, schema: ListInspection })
+  for (const who of ["fake", "real"]) assert.deepEqual(existing[who].json, { kind: "existing", existingSourceId: id[who], name: "Community", holds: { kind: "single" } }, `${who}: named without a read`)
+  const kept = await step((who) => write(at(who), "s-keep", { body: { kind: "feed", name: "Community", refreshEverySeconds: 3600, paused: false }, headers: { "If-Match": '"1"' } }), { status: 200, schema: MatchSourceView })
   assert.deepEqual([kept.real.json.revision, kept.real.json.refreshEverySeconds, kept.real.json.paused, kept.real.json.address], [2, 3600, false, "lists.example"])
-  await step((who) => write(at(who), "s-stale", { body: update(), headers: { "If-Match": '"1"' } }), { status: 412, kind: "staleRevision" })
-  await step((who) => write(at(who), "s-put-fast", { body: update({ refreshEverySeconds: 60 }), headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
-  const renamed = await step((who) => write(at(who), "s-rename", { body: update({ name: "Feed" }), headers: { "If-Match": '"2"' } }), { status: 200, schema: RuleSourceView })
-  for (const [who, answer] of Object.entries(renamed)) assert.deepEqual(answer.after.ruleLists.find((l) => l.id === list[who]).name, "Feed", `${who}: its list is named as it is`)
+  await step((who) => write(at(who), "s-stale", { body: FEED, headers: { "If-Match": '"1"' } }), { status: 412, kind: "staleRevision" })
+  await step((who) => write(at(who), "s-put-fast", { body: { ...FEED, refreshEverySeconds: 60 }, headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
+  await step(write("api/lists/gone", "s-put-gone", { body: FEED, headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
+  const paused = await step((who) => write(at(who), "s-pause", { body: { kind: "feed", name: "Feed", paused: true }, headers: { "If-Match": '"2"' } }), { status: 200, schema: MatchSourceView })
+  assert.deepEqual([paused.real.json.name, paused.real.json.refreshEverySeconds, paused.real.json.paused], ["Feed", 3600, true], "a schedule left out keeps its own")
+  const moved = await step((who) => write(at(who), "s-move", { body: { kind: "feed", name: "Feed", url: "https://lists.example/other" }, headers: { "If-Match": '"3"' } }), { status: 200, schema: MatchSourceView })
+  assert.equal(moved.real.json.revision, 4)
+  assert.deepEqual((await step((who) => ({ path: at(who, "/url") }), { status: 200 })).real.json, { revision: 4, url: "https://lists.example/other" })
   await step((who) => ({ method: "POST", path: at(who, "/refresh"), key: "s-refresh" }), { status: 202 })
-  await step({ method: "POST", path: "api/rule-sources/gone/refresh", key: "s-refresh-gone" }, { status: 404, kind: "validation" })
-  await step({ path: "api/rule-sources/gone/url" }, { status: 404, kind: "validation" })
-  await step((who) => ({ path: `api/rule-lists/${list[who]}/text` }), { status: 404, kind: "validation" })
-  const missing = await step((who) => ({ method: "DELETE", path: `api/rule-lists/${list[who]}`, key: "s-del-list" }), { status: 428, kind: "validation" })
-  assert.equal(missing.real.json.reason, "sourceRevisionMissing")
-  await step((who) => ({ method: "DELETE", path: `api/rule-lists/${list[who]}?sourceRevision=1`, key: "s-del-stale" }), { status: 412, kind: "staleRevision" })
-  await step((who) => ({ method: "DELETE", path: `api/rule-lists/${list[who]}?sourceRevision=x`, key: "s-del-word" }), { status: 400, kind: "validation" })
-  const gone = await step((who) => ({ method: "DELETE", path: `api/rule-lists/${list[who]}?sourceRevision=3`, key: "s-del" }), { status: 200 })
-  for (const [who, answer] of Object.entries(gone)) assert.deepEqual([answer.after.ruleSources, answer.after.ruleLists], [[], []], `${who}: the source goes with its last list`)
+  await step((who) => ({ method: "POST", path: at(who, "/refresh"), key: "s-refresh-body", body: {} }), { status: 400, kind: "validation" })
+  await step({ method: "POST", path: "api/lists/gone/refresh", key: "s-refresh-gone" }, { status: 404, kind: "validation" })
+  for (const part of ["/text", "/catalog"]) await step((who) => ({ path: at(who, part) }), { status: 404, kind: "validation" })
+  await step({ path: "api/lists/gone/url" }, { status: 404, kind: "validation" })
+  const gone = await step((who) => ({ method: "DELETE", path: at(who), key: "s-del" }), { status: 200 })
+  for (const [who, answer] of Object.entries(gone)) assert.deepEqual(answer.after.lists, [], who)
   await step((who) => ({ path: at(who, "/url") }), { status: 404, kind: "validation" })
 })
 
-contract("a URL on a VPN subscription's host shows its host alone, whichever came first", async (step) => {
-  await step(makeSource("h-new", { ...SINGLE, url: "https://aurora.example/rules/ads.txt" }), { status: 200, schema: RuleSourceCreated })
+contract("a feed on a VPN subscription's host shows its host alone, whichever came first", async (step) => {
+  await step(makeList("h-new", { ...FEED, url: "https://aurora.example/rules/ads.txt" }), { status: 200, schema: MatchSourceView })
   const before = await step({ path: "api/state" }, { status: 200, schema: View })
-  assert.equal(before.real.json.ruleSources[0].address, "aurora.example/rules/ads.txt", "no subscription's host is known yet")
+  assert.equal(before.real.json.lists[0].address, "aurora.example/rules/ads.txt", "no subscription's host is known yet")
   const saved = await step(write("api/sources/aurora", "h-sub", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://aurora.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: SourceView })
   for (const { json } of [saved.fake, saved.real]) assert.equal(json.origin.host, "aurora.example", "a subscription's host, which carries no token")
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const [who, { json }] of Object.entries(state)) assert.deepEqual([json.ruleSources[0].address, json.ruleSources[0].hasHidden], ["aurora.example", true], who)
+  for (const [who, { json }] of Object.entries(state)) assert.deepEqual([json.lists[0].address, json.lists[0].hasHidden], ["aurora.example", true], who)
 })
 
-contract("a bundle is a rule source of lists of its tags, read for each new pick, and deleted with its last list", async (step) => {
-  const BUNDLE = { name: "geosite.dat", url: "https://lists.example/geosite.dat", refreshEverySeconds: 86_400, paused: false, initial: { kind: "bundle", listName: "Streaming", tags: ["Netflix", "youtube", "netflix"] } }
-  const made = await step(makeSource("d-new", BUNDLE), { status: 200, schema: RuleSourceCreated })
-  for (const { json } of [made.fake, made.real]) {
-    assert.deepEqual([json.source.holds, json.source.address, json.source.hasHidden], [{ kind: "bundle", bundleKind: "geosite" }, "lists.example", true])
-    assert.deepEqual(json.lists.map((l) => [l.name, l.origin.pick]), [["Streaming", { kind: "tags", tags: ["netflix", "youtube"] }]], "its tags in lower case, sorted and once each")
-  }
-  const source = madeIds(made, (json) => json.source.id)
-  const first = madeIds(made, (json) => json.lists[0].id)
-  const pick = (who, p) => ({ kind: "from", sourceId: source[who], pick: p })
-  const another = await step((who) => makeList("d-ads", { name: "Ads", origin: pick(who, { kind: "tags", tags: ["category-ads-all"] }) }), { status: 200, schema: RuleListView })
-  const ads = madeIds(another)
-  const notBundle = await step((who) => makeList("d-whole", { name: "Whole", origin: pick(who, { kind: "whole" }) }), { status: 422, kind: "validation" })
-  assert.equal(notBundle.real.json.reason, "notBundle")
-  await step(makeList("d-gone", { name: "Gone", origin: { kind: "from", sourceId: "gone", pick: { kind: "tags", tags: ["ads"] } } }), { status: 404, kind: "validation" })
-  await step((who) => makeList("d-none", { name: "None", origin: pick(who, { kind: "tags", tags: [] }) }), { status: 422, kind: "validation" })
-  await step((who) => makeList("d-odd", { name: "Odd", origin: pick(who, { kind: "tags", tags: ["ads"], bucket: "BlockIp" }) }), { status: 422, kind: "validation" })
-  const changed = await step((who) => write(`api/rule-lists/${first[who]}`, "d-tags", { body: { name: "Streaming", origin: pick(who, { kind: "tags", tags: ["google"] }) }, headers: { "If-Match": '"1"' } }), { status: 200, schema: RuleListView })
-  assert.deepEqual([changed.real.json.revision, changed.real.json.origin.pick], [2, { kind: "tags", tags: ["google"] }])
-  const fixed = await step((who) => write(`api/rule-lists/${first[who]}`, "d-bucket", { body: { name: "Streaming", origin: pick(who, { kind: "bucket", bucket: "BlockIp" }) }, headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
-  assert.equal(fixed.real.json.reason, "originFixed")
-  await step((who) => ({ method: "DELETE", path: `api/rule-lists/${ads[who]}`, key: "d-del-ads" }), { status: 200 })
-  await step((who) => ({ method: "DELETE", path: `api/rule-lists/${first[who]}`, key: "d-del-last" }), { status: 428, kind: "validation" })
-  const gone = await step((who) => ({ method: "DELETE", path: `api/rule-lists/${first[who]}?sourceRevision=1`, key: "d-del" }), { status: 200 })
-  for (const [who, answer] of Object.entries(gone)) assert.deepEqual(answer.after.ruleSources, [], `${who}: a bundle goes with its last list`)
-})
-
-/** The routing profile the Go harness reads at any URL, as the fake is seeded to read it. */
+/** The bundle and the routing profile the Go harness reads: a URL that ends in .dat holds two tags, each of one domain and one range, and
+ * one that names a profile holds Lab's two cells. */
+const LAB_ENTRIES = { domains: ["domain:example.com"], ips: ["192.0.2.0/24"] }
+const LAB_DAT = { format: "geosite", tags: ["lab", "video"].map((name) => ({ name, domains: 1, ips: 1, skipped: 0, entries: LAB_ENTRIES })) }
 const LAB = {
   name: "Lab", defaultExit: "direct", order: ["block", "proxy", "direct"], routeOrder: "block-proxy-direct", domainStrategy: "", fingerprint: "", ignored: [],
-  buckets: [profileBucket("ProxySites", { domains: 1 }), profileBucket("DirectIp", { ips: 1 })],
+  buckets: [profileBucket("ProxySites", { domains: 1, entries: { domains: LAB_ENTRIES.domains, ips: [] } }), profileBucket("DirectIp", { ips: 1, entries: { domains: [], ips: LAB_ENTRIES.ips } })],
 }
 
-contract("a routing profile is a rule source of a list of each bucket, its lists named after it and gone only as their buckets go", async (step) => {
-  const url = "https://lists.example/lab.json"
-  daemons.fake.set({ listProfiles: new Map([[url, LAB]]) })
-  const made = await step(makeSource("p-new", { name: "Lab", url, refreshEverySeconds: 86_400, paused: false, initial: { kind: "profile" } }), { status: 200, schema: RuleSourceCreated })
-  for (const { json } of [made.fake, made.real]) {
-    assert.deepEqual([json.source.holds.kind, json.source.holds.profileName, json.source.holds.defaultExit], ["profile", "Lab", "direct"])
-    assert.deepEqual(json.lists.map((l) => [l.name, l.origin.pick.bucket, l.state.addedAt]).toSorted(), [["Lab · Direct IPs", "DirectIp", null], ["Lab · Proxy sites", "ProxySites", null]])
-  }
-  const source = madeIds(made, (json) => json.source.id)
-  const proxied = madeIds(made, (json) => json.lists.find((l) => l.origin.pick.bucket === "ProxySites").id)
-  const managed = await step((who) => ({ method: "DELETE", path: `api/rule-lists/${proxied[who]}`, key: "p-del-list" }), { status: 422, kind: "validation" })
-  assert.equal(managed.real.json.reason, "profileManaged")
-  const bucket = (who) => ({ kind: "from", sourceId: source[who], pick: { kind: "bucket", bucket: "ProxySites" } })
-  await step((who) => write(`api/rule-lists/${proxied[who]}`, "p-rename", { body: { name: "Work", origin: bucket(who) }, headers: { "If-Match": '"1"' } }), { status: 200, schema: RuleListView })
-  const renamed = await step((who) => write(`api/rule-sources/${source[who]}`, "p-source", { body: { name: "Home", url: null, refreshEverySeconds: 86_400, paused: false }, headers: { "If-Match": '"1"' } }), { status: 200, schema: RuleSourceView })
-  for (const [who, answer] of Object.entries(renamed)) {
-    assert.deepEqual(answer.after.ruleLists.map((l) => l.name).toSorted(), ["Home · Direct IPs", "Work"], `${who}: a list the profile named follows it, and one the owner renamed stays`)
-  }
-  await step((who) => ({ method: "DELETE", path: `api/rule-sources/${source[who]}`, key: "p-del-create", headers: create }), { status: 428, kind: "validation" })
-  await step((who) => ({ method: "DELETE", path: `api/rule-sources/${source[who]}`, key: "p-del-stale", headers: { "If-Match": '"1"' } }), { status: 412, kind: "staleRevision" })
-  const gone = await step((who) => ({ method: "DELETE", path: `api/rule-sources/${source[who]}`, key: "p-del" }), { status: 200 })
-  for (const [who, answer] of Object.entries(gone)) assert.deepEqual([answer.after.ruleSources, answer.after.ruleLists], [[], []], `${who}: its lists go with it`)
-  await step((who) => ({ method: "DELETE", path: `api/rule-sources/${source[who]}`, key: "p-del-2" }), { status: 404, kind: "validation" })
+contract("a bundle is a feed of its catalog: a route's save loads each tag it newly names, and a tag no rule names goes", async (step) => {
+  const url = "https://lists.example/lab.dat"
+  daemons.fake.set({ listBundles: new Map([[url, LAB_DAT]]) })
+  const made = await step(makeList("d-new", { kind: "feed", name: "geosite.dat", url, refreshEverySeconds: 86_400 }), { status: 200, schema: MatchSourceView })
+  for (const { json } of [made.fake, made.real]) assert.deepEqual([json.holds, json.address, json.hasHidden, json.slices], [{ kind: "geodat", format: "geosite", tags: 2 }, "lists.example", true, []])
+  const id = madeIds(made)
+  const catalog = (who) => ({ path: `api/lists/${id[who]}/catalog` })
+  const before = await step(catalog, { status: 200, schema: CatalogView })
+  for (const { json } of [before.fake, before.real]) assert.deepEqual(json, { revision: 1, tags: LAB_DAT.tags.map(({ name }) => ({ name, domains: 1, ips: 1, skipped: 0, loaded: false, failure: null })) })
+  const badTag = await step((who) => putRoute("home", "d-bad-tag", homeOf([on([ref(id[who], "Bad Tag")])]), create), { status: 422, kind: "validation" })
+  for (const who of ["fake", "real"]) assert.deepEqual([badTag[who].json.reason, placeOf(badTag[who].json)], ["badSelection", only({ ruleIndex: 0, ref: ref(id[who], "Bad Tag") })], who)
+  const saved = await step((who) => putRoute("home", "d-route", homeOf([on([ref(id[who], "video")], { kind: "block" }, { id: "r1" })]), create), { status: 200, schema: RouteView })
+  for (const { json } of [saved.fake, saved.real]) assert.deepEqual(json.rules.map((r) => [r.id, r.domains, r.ips]), [["r1", 1, 1]], "the save loaded its tag")
+  const after = await step(catalog, { status: 200, schema: CatalogView })
+  for (const { json } of [after.fake, after.real]) assert.deepEqual(json.tags.map((t) => [t.name, t.loaded]), [["lab", false], ["video", true]])
+  const used = await step((who) => ({ method: "DELETE", path: `api/lists/${id[who]}`, key: "d-del-used" }), { status: 409, kind: "referenced" })
+  for (const who of ["fake", "real"]) assert.deepEqual(used[who].json.usedBy, [{ kind: "route", route: "home", rule: "r1" }], who)
+  await step(putRoute("home", "d-other", homeOf([on([], { kind: "block" }, { id: "r1", inline: ["a.example"] })]), { "If-Match": '"1"' }), { status: 200, schema: RouteView })
+  const state = await step({ path: "api/state" }, { status: 200, schema: View })
+  for (const [who, { json }] of Object.entries(state)) assert.deepEqual(json.lists.find((l) => l.id === id[who]).slices, [], `${who}: a tag no rule names goes with the save`)
+  await step((who) => ({ method: "DELETE", path: `api/lists/${id[who]}`, key: "d-del" }), { status: 200 })
 })
 
-contract("an inspection reads a URL or a stored source's, and refuses one it can't read before fetching it", async (step) => {
-  const inspect = (body, extra = {}) => ({ method: "POST", path: "api/rule-sources/inspect", body, ...extra })
+contract("a routing profile is a feed of its cells: a rule names an action or a cell, never both, and the cells it holds", async (step) => {
+  const url = "https://lists.example/profile.json"
+  daemons.fake.set({ listProfiles: new Map([[url, LAB]]) })
+  const made = await step(makeList("p-new", { kind: "feed", name: "Lab", url, refreshEverySeconds: 86_400 }), { status: 200, schema: MatchSourceView })
+  for (const { json } of [made.fake, made.real]) {
+    assert.deepEqual(json.holds, { kind: "profile", profileName: "Lab", order: ["block", "proxy", "direct"], defaultExit: "direct" })
+    assert.deepEqual(counted(json), [["direct:ips", 0, 1, 0, null], ["proxy:domains", 1, 0, 0, null]])
+  }
+  const id = madeIds(made)
+  const reason = async (request) => {
+    const answer = await step(request, { status: 422, kind: "validation" })
+    assert.deepEqual(placeOf(answer.fake.json).ruleIndex, placeOf(answer.real.json).ruleIndex, "the daemons name the same rule")
+    return [answer.real.json.reason, answer.real.json.ruleIndex]
+  }
+  assert.deepEqual(await reason((who) => putRoute("home", "p-both", homeOf([on([ref(id[who], "proxy")]), on([ref(id[who], "proxy:domains")])]), create)), ["actionAndCell", 1])
+  assert.deepEqual(await reason((who) => putRoute("home", "p-none", homeOf([on([ref(id[who], "block")])]), create)), ["sliceEmpty", 0])
+  assert.deepEqual(await reason((who) => putRoute("home", "p-odd", homeOf([on([ref(id[who], "proxy:everything")])]), create)), ["badSelection", 0])
+  const saved = await step((who) => putRoute("home", "p-save", homeOf([on([ref(id[who], "proxy")], { kind: "block" }), on([ref(id[who], "direct:ips")], { kind: "direct" })]), create), { status: 200, schema: RouteView })
+  for (const { json } of [saved.fake, saved.real]) assert.deepEqual(json.rules.map((r) => [r.domains, r.ips]), [[1, 0], [0, 1]], "an action stands for its cells")
+  const used = await step((who) => ({ method: "DELETE", path: `api/lists/${id[who]}`, key: "p-del" }), { status: 409, kind: "referenced" })
+  assert.equal(used.real.json.usedBy.length, 2)
+})
+
+contract("an inspection reads a URL or a stored feed's, and refuses one it can't read before fetching it", async (step) => {
+  const inspect = (body, extra = {}) => ({ method: "POST", path: "api/lists/inspect", body, ...extra })
   const reason = async (request, status) => {
     const answer = await step(request, { status, kind: "validation" })
     for (const { revision } of [answer.fake, answer.real]) assert.equal(revision, null, "an inspection carries no Sidegate-Revision")
@@ -725,57 +743,78 @@ contract("an inspection reads a URL or a stored source's, and refuses one it can
   for (const url of ["http://lists.example/geosite.dat", "ftp://lists.example/a", "https://", "lists.example/a"]) assert.equal(await reason(inspect({ url }), 422), "notHttps", url)
   await step(inspect({ url: 5 }), { status: 400, kind: "validation" })
   await step(inspect({ url: "https://lists.example/a", extra: 1 }), { status: 400, kind: "validation" })
-  assert.equal(await reason(inspect({ sourceId: "gone" }), 404), "ruleSourceGone")
+  assert.equal(await reason(inspect({ sourceId: "gone" }), 404), "listGone")
+  const text = madeIds(await step(makeList("i-text"), { status: 200 }))
+  assert.equal(await reason((who) => inspect({ sourceId: text[who] }), 404), "listGone", "pasted text has no URL to read")
   await step(inspect({ url: "https://lists.example/a" }, { csrf: null }), { status: 403, kind: "csrf" })
 })
 
-contract("split routes: reusable entity with rules, shared across slots, no nesting, and what they use can't go", async (step) => {
-  const srPut = (id, key, body, headers) => write(`api/split-routes/${id}`, key, { body, headers })
-  const reason = async (request, status = 422) => (await step(request, { status, kind: "validation" })).real.json.reason
-  assert.equal(await reason(srPut("home", "u-none", { name: "Home", default: { kind: "direct" } }, create), 400), "malformed")
-  assert.equal(await reason(srPut("home", "u-null", { name: "Home", default: { kind: "direct" }, rules: null }, create), 400), "malformed")
-  assert.equal(await reason(srPut("home", "u-empty", { name: "Home", default: { kind: "direct" }, rules: [] }, create)), "ruleMissing")
+contract("routes: reusable rules of their own entries and slices of lists, shared across slots, no nesting, and what they use can't go", async (step) => {
+  const reason = async (request, status = 422) => {
+    const answer = await step(request, { status, kind: "validation" })
+    assert.deepEqual(placeOf(answer.fake.json), placeOf(answer.real.json), "the daemons name the same place")
+    return answer.real.json.reason
+  }
+  const place = async (request) => {
+    const answer = await step(request, { status: 422, kind: "validation" })
+    assert.deepEqual(placeOf(answer.fake.json), placeOf(answer.real.json), "the daemons name the same place")
+    return [answer.real.json.reason, placeOf(answer.real.json)]
+  }
+  assert.equal(await reason(putRoute("home", "u-none", { name: "Home", default: { kind: "direct" } }, create), 400), "malformed")
+  assert.equal(await reason(putRoute("home", "u-null", { name: "Home", default: { kind: "direct" }, rules: null }, create), 400), "malformed")
+  assert.equal(await reason(putRoute("home", "u-empty", homeOf([]), create)), "ruleMissing")
+  assert.equal(await reason(putRoute("home", "u-gone", homeOf([on([], { kind: "block" }, { inline: ["a.example"] })]), { "If-Match": '"1"' }), 404), "routeGone")
   const stream = madeIds(await step(makeList("u-list"), { status: 200 }))
-  const ads = madeIds(await step(makeList("u-ads", { name: "Ads", origin: { kind: "manual", text: "ads.example" } }), { status: 200 }))
-  const on = (list, exit = { kind: "all" }, rest = {}) => ({ list, exit, ...rest })
-  const body = (rules, def = { kind: "direct" }) => ({ name: "Home", default: def, rules })
-  const each = (make) => (who) => make(who)
-  assert.equal(await reason(srPut("home", "u-gone", body([on("nothing")]), create)), "ruleListGone")
-  assert.equal(await reason(each((who) => srPut("home", "u-twice", body([on(stream[who]), on(stream[who], { kind: "block" })]), create))), "duplicateRuleList")
-  assert.equal(await reason(srPut("home", "u-many", body(Array.from({ length: 33 }, (_, i) => on(`l${i}`))), create)), "tooManyRules")
-  assert.equal(await reason(each((who) => srPut("home", "u-exit", body([on(stream[who], { kind: "group", group: "nobody" })]), create))), "groupGone")
-  assert.equal(await reason(each((who) => srPut("home", "u-arm", body([on(stream[who], { kind: "all", group: AURORA })]), create))), "malformed")
-  assert.equal(await reason(each((who) => srPut("home", "u-id", body([on(stream[who], { kind: "all" }, { id: "a/b" })]), create))), "badId")
-  assert.equal(await reason(each((who) => srPut("home", "u-id-twice", body([on(stream[who], { kind: "all" }, { id: "r1" }), on(ads[who], { kind: "block" }, { id: "r1" })]), create))), "malformed")
-  assert.equal(await reason(each((who) => srPut("home", "u-nest-def", body([on(stream[who], { kind: "block" })], { kind: "split", split: "other" }), create))), "malformed")
-  assert.equal(await reason(each((who) => srPut("home", "u-nest-rule", body([on(stream[who], { kind: "split", split: "other" })]), create))), "malformed")
-  const saved = await step((who) => srPut("home", "u-save", body([on(stream[who], { kind: "group", group: AURORA }, { id: "r1" }), on(ads[who], { kind: "block" })]), create), { status: 200, schema: SplitRouteView })
+  const ads = madeIds(await step(makeList("u-ads", manual("Ads", "ads.example")), { status: 200 }))
+  assert.deepEqual(await place(putRoute("home", "u-list-gone", homeOf([on([ref("nothing")])]), create)), ["listGone", only({ ruleIndex: 0, ref: ref("nothing") })])
+  assert.deepEqual((await place((who) => putRoute("home", "u-twice", homeOf([on([ref(stream[who])]), on([ref(stream[who])], { kind: "block" })]), create)))[0], "repeatedRef")
+  assert.equal(await reason(putRoute("home", "u-many", homeOf(Array.from({ length: 33 }, (_, i) => on([], { kind: "block" }, { inline: [`a${i}.example`] }))), create)), "tooManyRules")
+  assert.deepEqual(await place((who) => putRoute("home", "u-exit", homeOf([on([ref(stream[who])], { kind: "group", group: "nobody" })]), create)), ["groupGone", only({ ruleIndex: 0 })])
+  assert.equal(await reason((who) => putRoute("home", "u-arm", homeOf([on([ref(stream[who])], { kind: "all", group: AURORA })]), create)), "malformed")
+  assert.equal(await reason((who) => putRoute("home", "u-id", homeOf([on([ref(stream[who])], { kind: "all" }, { id: "a/b" })]), create)), "badId")
+  assert.deepEqual(await place((who) => putRoute("home", "u-id-twice", homeOf([on([ref(stream[who])], { kind: "all" }, { id: "r1" }), on([ref(ads[who])], { kind: "block" }, { id: "r1" })]), create)), ["malformed", only({ ruleIndex: 1 })])
+  assert.equal(await reason((who) => putRoute("home", "u-nest-def", homeOf([on([ref(stream[who])], { kind: "block" })], { kind: "route", route: "other" }), create)), "malformed")
+  assert.deepEqual(await place((who) => putRoute("home", "u-nest-rule", homeOf([on([ref(stream[who])], { kind: "route", route: "other" })]), create)), ["malformed", only({ ruleIndex: 0 })])
+  assert.deepEqual(await place(putRoute("home", "u-rule-empty", homeOf([on([], { kind: "block" }, { inline: ["a.example"] }), on([])]), create)), ["ruleEmpty", only({ ruleIndex: 1 })])
+  assert.deepEqual(await place(putRoute("home", "u-lists", homeOf([{ inline: null, refs: [], exit: { kind: "block" } }]), create)), ["malformed", only({ ruleIndex: 0 })])
+  for (const [entry, fault] of [["not an entry", "invalid"], ["10.0.0.1", "private"], ["2001:db8::/32", "ipv6"], ["localhost", "invalid"]]) {
+    assert.deepEqual(await place(putRoute("home", `u-entry-${fault}-${entry}`, homeOf([on([], { kind: "block" }, { inline: ["ok.example", entry] })]), create)), ["badRuleEntry", only({ ruleIndex: 0, entryIndex: 1, entry, fault })], entry)
+  }
+  assert.deepEqual(await place(putRoute("home", "u-count", homeOf([on([], { kind: "block" }, { inline: Array.from({ length: 65 }, (_, i) => `a${i}.example`) })]), create)), ["tooManyEntries", only({ ruleIndex: 0 })])
+  const long = (i) => `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.x${i}.example`
+  assert.deepEqual(await place(putRoute("home", "u-bytes", homeOf([on([], { kind: "block" }, { inline: Array.from({ length: 25 }, (_, i) => long(i)) })]), create)), ["tooManyEntries", only({ ruleIndex: 0 })])
+  const saved = await step((who) => putRoute("home", "u-save", homeOf([on([ref(stream[who])], { kind: "group", group: AURORA }, { id: "r1", inline: ["Tracker.Example", "198.51.100.7", "tracker.example"] }), on([ref(ads[who])], { kind: "block" })]), create), { status: 200, schema: RouteView })
   for (const [who, { json }] of Object.entries(saved)) {
-    assert.deepEqual(json.rules.map((r) => [r.list, r.exit.kind]), [[stream[who], "group"], [ads[who], "block"]])
+    assert.deepEqual(json.rules.map((r) => [r.inline, r.refs, r.exit.kind, r.domains, r.ips]), [[["domain:tracker.example", "198.51.100.7/32"], [ref(stream[who])], "group", 2, 2], [[], [ref(ads[who])], "block", 1, 0]], `${who}: entries in the core's syntax, once each`)
     assert.equal(json.rules[0].id, "r1", "a client's id stays")
     assert.match(json.rules[1].id, /^[a-zA-Z0-9_-]{1,32}$/, "a rule sent with none is named")
     assert.deepEqual(json.usedBy, [])
   }
-  assert.equal(await reason(each((who) => srPut("dup", "u-dupname", { name: " HOME ", default: { kind: "direct" }, rules: [on(ads[who], { kind: "block" })] }, create))), "nameTaken")
-  await step(write("api/slots/eu", "u-point", { body: setExit({ kind: "split", split: "home" }), headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
+  assert.equal(await reason((who) => putRoute("dup", "u-dupname", { name: " HOME ", default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "nameTaken")
+  assert.equal(await reason((who) => putRoute("long", "u-longname", { name: "a".repeat(49), default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "nameTooLong")
+  assert.equal(await reason(write("api/slots/asia", "u-slot-gone", { body: { name: "Asia", exit: { kind: "route", route: "nowhere" } }, headers: create }), 404), "routeGone")
+  await step(write("api/slots/eu", "u-point", { body: setExit({ kind: "route", route: "home" }), headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const [who, { json }] of Object.entries(state)) {
-    const rule = { kind: "split", split: "home", rule: "r1" }
+    const rule = { kind: "route", route: "home", rule: "r1" }
     assert.deepEqual(json.groups.find((g) => g.id === AURORA).usedBy, [rule], who)
-    assert.deepEqual(json.ruleLists.find((l) => l.id === stream[who]).usedBy, [rule], who)
+    assert.deepEqual(json.lists.find((l) => l.id === stream[who]).usedBy, [rule], who)
     assert.deepEqual(json.sources.find((x) => x.id === "aurora").usedBy, [rule], who)
-    assert.deepEqual(json.splitRoutes.find((sr) => sr.id === "home").usedBy, [{ kind: "slot", slot: "eu" }], who)
-    assert.deepEqual(json.slots.find((s) => s.id === "eu").rules.map((r) => [r.list, r.exit.kind]), [[stream[who], "group"], [ads[who], "block"]], who)
+    assert.deepEqual(json.routes.find((r) => r.id === "home").usedBy, [{ kind: "slot", slot: "eu" }], who)
+    assert.deepEqual(json.slots.find((s) => s.id === "eu").rules.map((r) => [r.exit.kind, r.entriesPending]), [["group", false], ["block", false]], who)
   }
-  await step({ method: "DELETE", path: "api/split-routes/home", key: "u-del-split-busy" }, { status: 409, kind: "referenced" })
-  await step((who) => ({ method: "DELETE", path: `api/rule-lists/${stream[who]}`, key: "u-del-list" }), { status: 409, kind: "referenced" })
+  const busy = await step({ method: "DELETE", path: "api/routes/home", key: "u-del-busy" }, { status: 409, kind: "referenced" })
+  assert.deepEqual(busy.real.json.usedBy, [{ kind: "slot", slot: "eu" }])
+  await step((who) => ({ method: "DELETE", path: `api/lists/${stream[who]}`, key: "u-del-list" }), { status: 409, kind: "referenced" })
   await step({ method: "DELETE", path: `api/groups/${AURORA}`, key: "u-del-group" }, { status: 409, kind: "referenced" })
   await step(write("api/slots/eu", "u-unpoint", { body: setExit({ kind: "direct" }), headers: { "If-Match": '"4"' } }), { status: 200, schema: SlotView })
-  await step(srPut("home", "u-clear", body([]), { "If-Match": '"1"' }), { status: 200, schema: SplitRouteView })
-  await step((who) => ({ method: "DELETE", path: `api/rule-lists/${stream[who]}`, key: "u-del-list-2" }), { status: 200 })
-  await step({ method: "DELETE", path: "api/split-routes/home", key: "u-del-split" }, { status: 200 })
-  await step({ method: "DELETE", path: "api/split-routes/home", key: "u-del-split-2" }, { status: 404, kind: "validation" })
-  const reborn = await step((who) => srPut("home", "u-reborn", body([on(ads[who], { kind: "block" })]), create), { status: 200, schema: SplitRouteView })
+  await step(putRoute("home", "u-clear", homeOf([]), { "If-Match": '"1"' }), { status: 200, schema: RouteView })
+  await step((who) => ({ method: "DELETE", path: `api/lists/${stream[who]}`, key: "u-del-list-2" }), { status: 200 })
+  await step({ method: "DELETE", path: "api/routes/home", key: "u-del-create", headers: create }, { status: 428, kind: "validation" })
+  await step({ method: "DELETE", path: "api/routes/home", key: "u-del-stale", headers: { "If-Match": '"1"' } }, { status: 412, kind: "staleRevision" })
+  await step({ method: "DELETE", path: "api/routes/home", key: "u-del" }, { status: 200 })
+  await step({ method: "DELETE", path: "api/routes/home", key: "u-del-2" }, { status: 404, kind: "validation" })
+  const reborn = await step((who) => putRoute("home", "u-reborn", homeOf([on([ref(ads[who])], { kind: "block" })]), create), { status: 200, schema: RouteView })
   assert.equal(reborn.real.json.revision, 3, "an id's revisions carry on past a delete")
 })
 

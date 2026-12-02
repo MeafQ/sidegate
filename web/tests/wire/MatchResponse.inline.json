@@ -1,0 +1,22 @@
+{
+  "kind": "domain",
+  "normalized": "tracker.example",
+  "matchedSlices": [],
+  "routes": [
+    {
+      "route": "sr-split",
+      "winner": 2,
+      "shadowed": [],
+      "earlierOtherKind": [
+        0
+      ],
+      "matchedRefs": [],
+      "matchedInline": [
+        {
+          "ruleIndex": 2,
+          "entry": "full:tracker.example"
+        }
+      ]
+    }
+  ]
+}

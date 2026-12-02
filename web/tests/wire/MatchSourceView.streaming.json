@@ -1,0 +1,23 @@
+{
+  "kind": "manual",
+  "id": "streaming",
+  "revision": 1,
+  "name": "streaming",
+  "slices": [
+    {
+      "slice": "",
+      "domains": 2,
+      "ips": 1,
+      "skipped": 0,
+      "updatedAt": "2026-11-04T12:00:00Z",
+      "failure": null
+    }
+  ],
+  "usedBy": [
+    {
+      "kind": "route",
+      "route": "sr-split",
+      "rule": "r-streaming"
+    }
+  ]
+}

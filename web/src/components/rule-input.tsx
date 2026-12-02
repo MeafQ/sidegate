@@ -1,0 +1,261 @@
+/* A rule's matches, picked in one popover under its match box: what it matches is typed or pasted in the search, domains and IPv4
+ * ranges of its own, or ticked in the list under it, a list, a bundle's tag or a profile's action or cell, a tick again taking it out.
+ *
+ * Slots: the search at the top, a refused entry's reason under it; one list, [Add <typed>] then the groups Rulesets, Bundle tags,
+ * Profiles and, while the rule has entries of its own, Custom, each row [✓ where the rule holds it, else its icon] [name] [meta],
+ * a tick again taking it out; a footer saying a paste may hold many.
+ * Variant predicate: none of its own; `locked` while the route's Save is out. A destination test edges the rule's matched rows.
+ * Worst-case fit: at least 32rem and the box's width, at most the screen; names cut first, the list grows to the available room and scrolls. */
+import { useRef, useState } from "react"
+import { useQueries } from "@tanstack/react-query"
+import { GlobeIcon, ListIcon, NetworkIcon, PackageIcon, PlusIcon, RssIcon, TagIcon } from "lucide-react"
+import { CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
+import { PopoverContent } from "@/components/ui/popover"
+import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
+import { Quiet, TONE_TEXT } from "@/components/status"
+import { coreEntry, inlineRoom, itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
+import { countWords, entryKind, FAULT_WORDS, isAction, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, splitEntries, typedEntry, type RefKind } from "@/lib/lists"
+import { catalogRead } from "@/lib/queries"
+import { MAX_INLINE_ENTRIES, type MatchSourceView, type SliceRef } from "@/lib/schema"
+import { cn } from "@/lib/utils"
+
+/** Where the daemon pinned a refusal of the Save: an entry of the rule's own, or a ref. */
+export type Pin = { readonly entryIndex?: number; readonly ref?: SliceRef; readonly words: string }
+
+/** How a destination test lights an item: it holds the destination in the winning rule, or in a rule one above shadows. */
+export type Lit = "won" | "shadowed" | null
+
+/** The rule with one of its items taken out. */
+export const withoutItem = (rule: DraftRule, item: Item): Partial<Pick<DraftRule, "inline" | "refs">> =>
+  (item.ref !== null ? { refs: rule.refs.filter((r) => r !== item.ref) } : { inline: rule.inline.filter((_, i) => i !== item.at) })
+
+/** Words with what a text search found in them marked. */
+export function Found({ text, query }: { text: string; query: string }) {
+  const q = query.trim().toLowerCase()
+  const at = q === "" ? -1 : text.toLowerCase().indexOf(q)
+  if (at < 0) return <>{text}</>
+  return <>{text.slice(0, at)}<mark className="bg-primary/15 text-foreground rounded-[3px]">{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>
+}
+
+/** The icon a ref is drawn with, in its row and its menu row. */
+export const REF_ICON: Record<RefKind | "domain" | "ip", typeof TagIcon> = {
+  manual: ListIcon, single: RssIcon, tag: TagIcon, profile: PackageIcon, gone: ListIcon, domain: GlobeIcon, ip: NetworkIcon,
+}
+
+/** The most tags the menu lists at once: a bundle holds thousands, and typing narrows them. */
+const MOST_TAGS = 40
+
+/** An entry of the rule's own, as an item. */
+type Entry = Extract<Item, { ref: null }>
+
+type Row = { value: string; ref: SliceRef; label: string; meta: string; tone: "warn" | "bad" | null; held: Held | null; full: boolean; kind: RefKind; lit: Lit }
+
+/** A matched row: the winning rule's in the brand's edge, a shadowed rule's in a firmer one. */
+const LIT_ROW = { won: "ring-1 ring-inset ring-brand", shadowed: "ring-1 ring-inset ring-foreground/30" } as const
+
+const ALREADY = "Already in this rule"
+
+/** What a row of the list says of a ref the route already holds: in another rule, or overlapping a profile's action or cell. */
+function heldWords(held: Held, lists: readonly MatchSourceView[]): string | null {
+  switch (held.kind) {
+    case "here": return null
+    case "elsewhere": return `In rule ${held.n}`
+    case "clash": return `${isAction(held.with.slice) ? "Covered by" : "Overlaps"} ${refLabel(held.with, lists)}`
+  }
+}
+
+/** What one press adds of typed text: the entries it holds that are entries, and why the rest aren't, or the limit it meets. */
+function adding(text: string, inline: readonly string[]): { add: string[]; refused: string | null } {
+  const entries = splitEntries(text)
+  const have = new Set(inline.map((e) => coreEntry(e) ?? e))
+  const bad = entries.flatMap((e) => { const t = typedEntry(e); return t.kind === "fault" ? [`${e}: ${FAULT_WORDS[t.fault]}`] : [] })
+  const good = entries.filter((e) => typedEntry(e).kind !== "fault" && !have.has(coreEntry(e) ?? e))
+  const room = inlineRoom(inline)
+  if (good.length > room.entries) return { add: [], refused: `At most ${MAX_INLINE_ENTRIES} entries of its own per rule` }
+  if (new TextEncoder().encode([...inline, ...good].join("\n")).length > 4096) return { add: [], refused: "At most 4 KiB of entries of its own per rule" }
+  return { add: good, refused: bad.length > 0 ? bad.join(" · ") : null }
+}
+
+/** A rule's match popover, the content of the Popover its match box opens. */
+export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit, pin, onChange }: {
+  rule: DraftRule; at: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]; locked: boolean
+  /** A text search's words, marked in the rows' names. */
+  words: string
+  verdict: RuleVerdict | null
+  lit: Lit
+  /** Where the daemon pinned a refusal of the Save on this rule. */
+  pin: Pin | null
+  onChange: (patch: Partial<Pick<DraftRule, "inline" | "refs">>) => void
+}) {
+  const n = at + 1
+  const [text, setText] = useState("")
+  const [highlight, setHighlight] = useState("")
+  const [refused, setRefused] = useState<string | null>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const q = text.trim().toLowerCase()
+
+  const bundles = lists.filter((l) => l.kind === "feed" && l.holds.kind === "geodat")
+  /* A bundle's catalog is read once the menu opens, and kept, so `youtube` offers geosite.dat:youtube as it is typed. */
+  const catalogs = useQueries({ queries: bundles.map((l) => catalogRead(l.id, l.revision, true)) })
+  const full = refRoom(rule.refs) <= 0
+  const rowOf = (ref: SliceRef, meta?: string): Row => {
+    const held = refHeld(ref, rules, at)
+    const here = held?.kind === "here"
+    const trouble = refTrouble(ref, lists)
+    const list = listOf(ref, lists)
+    const kind = list === null ? "gone" : kindOf(list)
+    const blocked = held && heldWords(held, lists)
+    const pinned = here && pin?.ref !== undefined && pin.ref.source === ref.source && pin.ref.slice === ref.slice ? pin.words : null
+    const unloaded = here && (verdict?.unloaded.has(refKey(ref)) ?? false)
+    return {
+      value: `ref:${refKey(ref)}`, ref, label: refLabel(ref, lists), kind: kind === "geosite" || kind === "geoip" ? "tag" : kind, held, full: full && !here,
+      meta: pinned ?? (blocked || (trouble ? trouble.words : unloaded ? "Save to test" : meta ?? refMeta(ref, lists))), tone: pinned ? "bad" : blocked ? null : trouble?.tone ?? null,
+      lit: here && verdict !== null && verdict.refs.has(refKey(ref)) ? lit : null,
+    }
+  }
+  const named = (row: Row) => q === "" || row.label.toLowerCase().includes(q)
+  /* Every ref the rule holds has its row, ticked, whatever its list offers now: one whose list is gone among the rulesets. */
+  const held = rule.refs.map((r) => rowOf(r)).filter(named)
+  const withHeld = (rows: Row[], kinds: readonly RefKind[]) => [...rows, ...held.filter((h) => kinds.includes(h.kind) && !rows.some((r) => r.value === h.value))]
+  const plain = withHeld(lists.filter((l) => l.kind === "manual" || l.holds.kind === "single").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["manual", "single", "gone"])
+  const profiles = withHeld(lists.filter((l) => l.kind === "feed" && l.holds.kind === "profile").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["profile"])
+  /* A bundle's tags past the most listed give way, never the rule's own. */
+  const tags = withHeld(bundles.flatMap((list, i) => {
+    const catalog = catalogs[i]?.data
+    const names = catalog ? catalog.tags.map((t) => ({ name: t.name, meta: countWords(t) })) : list.slices.map((s) => ({ name: s.slice, meta: undefined }))
+    return names.filter((t) => q === "" ? list.slices.some((s) => s.slice === t.name) : `${list.name}:${t.name}`.toLowerCase().includes(q))
+      .map((t) => rowOf({ source: list.id, slice: t.name }, t.meta))
+  }).filter((row, i) => i < MOST_TAGS || row.held?.kind === "here"), ["tag"])
+  const custom = itemsOf(rule, lists).filter((item): item is Entry => item.ref === null && (q === "" || item.label.toLowerCase().includes(q)))
+  const loadingTags = q !== "" && catalogs.some((c) => c.isFetching)
+
+  const one = splitEntries(text).length === 1 ? typedEntry(text) : null
+  /* A word that is no entry but names a list or a tag is a search, so Add isn't offered for it. */
+  const searching = one?.kind === "fault" && one.fault === "invalid" && plain.length + tags.length + profiles.length > 0
+  const typed = q === "" || searching ? null : adding(text, rule.inline)
+  /* Typed entries the rule already holds, every one: nothing to add, and the text stays as typed. */
+  const already = typed !== null && typed.add.length === 0 && typed.refused === null
+  const addMeta = one === null ? "this rule only" : one.kind === "fault" ? FAULT_WORDS[one.fault] : `${one.kind === "domain" ? "Domain" : text.includes("/") ? "IP range" : "IP"} · this rule only`
+
+  const type = (next: string) => {
+    setText(next)
+    setRefused(null)
+    setHighlight(next.trim() === "" ? "" : "add")
+  }
+  const addText = (from = text) => {
+    if (locked) return
+    const { add, refused: why } = adding(from, rule.inline)
+    if (add.length === 0 && why === null && splitEntries(from).length > 0) { setRefused(ALREADY); return }
+    if (add.length > 0) onChange({ inline: [...rule.inline, ...add] })
+    const left = splitEntries(from).filter((e) => typedEntry(e).kind === "fault")
+    setText(left.join(", "))
+    setRefused(why)
+    setHighlight(left.length > 0 ? "add" : "")
+  }
+  /* A tick puts a ref in the rule, or takes it out again; the menu stays open for the next. */
+  const pick = (row: Row) => {
+    if (locked) return
+    if (row.held?.kind === "here") onChange({ refs: rule.refs.filter((r) => refKey(r) !== refKey(row.ref)) })
+    else if (row.held === null && !row.full) onChange({ refs: [...rule.refs, row.ref] })
+    else return
+    setText("")
+    setRefused(null)
+    setHighlight(row.value)
+  }
+
+  /* A tick on an entry of the rule's own takes it out; the highlight stays where it was, on the entry after it, else the one before. */
+  const untick = (item: Entry) => {
+    if (locked) return
+    onChange(withoutItem(rule, item))
+    const next = custom.filter((c) => c.at !== item.at)
+    const stay = next.find((c) => c.at > item.at) ?? next.at(-1)
+    setHighlight(stay ? `in:${stay.at > item.at ? stay.at - 1 : stay.at}` : "")
+  }
+
+  const group = (heading: string, rows: Row[]) => rows.length > 0 && (
+    <CommandGroup heading={heading}>
+      {rows.map((row) => {
+        const Icon = REF_ICON[row.kind]
+        const here = row.held?.kind === "here"
+        return (
+          <PickerItem key={row.value} value={row.value} current={here} lead={<Icon aria-hidden className="text-muted-foreground size-3.5" />}
+            data-ref={here ? refKey(row.ref) : undefined} data-lit={row.lit ?? undefined} className={cn(row.lit && LIT_ROW[row.lit])}
+            disabled={locked || (!here && (row.held !== null || row.full))} onSelect={() => pick(row)}
+            aside={<span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>}>
+            <span className={cn("min-w-0 flex-1 truncate", row.kind !== "manual" && row.ref.slice !== "" && "font-mono text-[11.5px] tracking-tight")} title={row.label}>{row.label}</span>
+          </PickerItem>
+        )
+      })}
+    </CommandGroup>
+  )
+  return (
+    <PopoverContent ref={content} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 p-0"
+      onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
+      onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
+      <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={setHighlight} onType={(c) => type(text + c)} className="min-h-0 flex-1">
+        <div data-part="smart-input" className="shrink-0"
+          onKeyDown={(e) => {
+            /* Enter adds what is typed unless the highlight is on a list to tick, so a refused entry says why under the field. */
+            if (e.key === "Enter" && text.trim() !== "" && (highlight === "add" || highlight === "")) { e.preventDefault(); e.stopPropagation(); addText() }
+          }}
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData("text")
+            if (splitEntries(pasted).length < 2) return
+            e.preventDefault()
+            addText(pasted)
+          }}>
+          <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Type or paste domains/IPs, or search rulesets…" />
+        </div>
+        {refused !== null && <p role="alert" className="text-destructive shrink-0 px-2.5 pt-1 text-[11px] leading-tight [overflow-wrap:anywhere]">{refused}</p>}
+        <CommandList label={`Rulesets, tags and profiles for rule ${n}`} className="mt-1 max-h-none min-h-0 flex-1 px-1">
+          {typed !== null && (
+            <CommandItem value="add" disabled={locked || typed.add.length === 0} onSelect={() => addText()}>
+              <PlusIcon aria-hidden className="text-muted-foreground" />
+              {already ? <span className="min-w-0 flex-1 truncate">{ALREADY}</span> : <>
+                <span className="min-w-0 flex-1 truncate">{typed.add.length > 1 ? `Add ${typed.add.length} entries` : <>Add <span className="font-mono text-[11.5px]">{text.trim()}</span></>}</span>
+                <span className={cn("shrink-0 pl-3", one?.kind === "fault" ? TONE_TEXT.bad : "text-muted-foreground")}>{typed.add.length === 0 && typed.refused && one === null ? typed.refused : addMeta}</span>
+              </>}
+            </CommandItem>
+          )}
+          {group("Rulesets", plain)}
+          {group("Bundle tags", tags)}
+          {loadingTags && tags.length === 0 && <Quiet className="block px-2.5 py-1.5">Reading tags…</Quiet>}
+          {group("Profiles", profiles)}
+          {custom.length > 0 && (
+            <CommandGroup heading="Custom">
+              {custom.map((item) => {
+                const entry = rule.inline[item.at] ?? item.label
+                const typedAs = typedEntry(entry)
+                const fault = verdict?.faults.get(item.at) ?? null
+                const bad = pinnedOn(item, pin) ?? (fault ? FAULT_WORDS[fault] : typedAs.kind === "fault" ? FAULT_WORDS[typedAs.fault] : null)
+                const shown = litOf(item, verdict, lit)
+                return (
+                  <PickerItem key={item.key} value={`in:${item.at}`} current data-entry={item.label} data-lit={shown ?? undefined}
+                    className={cn(shown && LIT_ROW[shown], bad && !shown && "ring-destructive/45 ring-1 ring-inset")} disabled={locked} onSelect={() => untick(item)}
+                    aside={<span className={cn("shrink-0 pl-3 tabular-nums", bad ? TONE_TEXT.bad : "text-muted-foreground")}>{bad ?? entryKind(entry)}</span>}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] tracking-tight" title={item.label}><Found text={item.label} query={words} /></span>
+                  </PickerItem>
+                )
+              })}
+            </CommandGroup>
+          )}
+        </CommandList>
+        <Quiet className="mt-1 block shrink-0 truncate border-t px-2.5 py-1.5">Paste domains or IPs one per line, or comma-separated</Quiet>
+      </Menu>
+    </PopoverContent>
+  )
+}
+
+/** How a destination test lit an item of the rule: in the winning rule, or in one a rule above shadows. */
+export function litOf(item: Item, verdict: RuleVerdict | null, lit: Lit): Lit {
+  if (verdict === null || lit === null) return null
+  const on = item.ref !== null ? verdict.refs.has(refKey(item.ref)) : verdict.inline.has(item.at)
+  return on ? lit : null
+}
+
+/** The refusal the daemon pinned to one item of the rule, by its words. */
+export function pinnedOn(item: Item, pin: Pin | null): string | null {
+  if (pin === null) return null
+  if (item.ref !== null) return pin.ref !== undefined && pin.ref.source === item.ref.source && pin.ref.slice === item.ref.slice ? pin.words : null
+  return pin.entryIndex === item.at ? pin.words : null
+}

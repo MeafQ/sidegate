@@ -111,7 +111,7 @@ func ownerOf(row slotRow) (domain.Owner, bool) {
 
 // ownerOf names who decides for a slot's default route.
 func (r *rig) ownerOf(slot domain.SlotID) (domain.Owner, bool) {
-	uses := r.c.state.slots[slot].uses(r.c.world.splits)
+	uses := r.c.state.slots[slot].uses(r.c.world.routes)
 	if len(uses) == 0 {
 		return domain.Owner{}, false
 	}
@@ -261,7 +261,7 @@ func (r *rig) reportApplied(slots ...domain.SlotID) {
 
 // operation is what a slot's report would name: the pending switch, or each route's.
 func (r *rig) operation(slot domain.SlotID) domain.EventID {
-	return r.c.state.operationOf(r.c.state.slots[slot], r.c.world.splits)
+	return r.c.state.operationOf(r.c.state.slots[slot], r.c.world.routes)
 }
 
 func exitIntent(t *testing.T, name string, exit domain.Exit) domain.SlotIntent {

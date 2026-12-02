@@ -70,12 +70,12 @@ func CoreNeeded(ctx context.Context, dataDir string) (bool, error) {
 		return false, err
 	}
 	state, world, err := storedState(ctx, dataDir)
-	if err != nil || len(world.routes) > 0 {
-		return len(world.routes) > 0, err
+	if err != nil || len(world.probes) > 0 {
+		return len(world.probes) > 0, err
 	}
 	syncer, _ := OpenSyncer(b)
 	for _, row := range state.slots {
-		for _, use := range row.uses(world.splits) {
+		for _, use := range row.uses(world.routes) {
 			selection := row.route(use.Rule).Selection
 			ref, serving := selection.Server()
 			l, known := world.catalogue.Lookup(ref.Lineage)

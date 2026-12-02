@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -285,7 +284,7 @@ func TestTwoReturnsDueTogetherShareTheirOwners(t *testing.T) {
 	}
 	r.clock = r.clock.Add(time.Hour)
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20))
-	fs := followings(r.c.state.slots, r.c.world.splits)
+	fs := followings(r.c.state.slots, r.c.world.routes)
 	i := slices.IndexFunc(fs, func(f following) bool { return f.owner == group })
 	if i < 0 || len(fs[i].routes) != 2 {
 		t.Fatalf("followings after both returned: %+v", fs)
@@ -336,22 +335,22 @@ func TestADeleteRefusesWhatATimedSwitchReturnsTo(t *testing.T) {
 			t.Errorf("a group nothing returns to: %v", err)
 		}
 	})
-	t.Run("a split route", func(t *testing.T) {
+	t.Run("a route", func(t *testing.T) {
 		r := newTV(t)
 		r.putSplit("tv", domain.DirectExit(), on("streaming", domain.ServerExit("u2")))
-		sr, _ := r.c.state.slots["tv"].Slot.Intent.Exit().Split()
+		sr, _ := r.c.state.slots["tv"].Slot.Intent.Exit().Route()
 		r.mustEdit("tv", SetSlotExit(domain.BlockExit(), time.Hour))
-		_, err := r.c.accept(ctx, r.c.now(), DeleteSplitRoute{ID: sr})
+		_, err := r.c.accept(ctx, r.c.now(), DeleteRoute{ID: sr})
 		r.wantRefused(err, KindReferenced, RefusedInUse)
 		r.c.publish(r.clock)
-		for _, v := range r.app.Snapshot().SplitRoutes {
+		for _, v := range r.app.Snapshot().Routes {
 			if v.ID == sr && !slices.Equal(v.UsedBy, []UsageRef{{Kind: "slotRevert", Slot: "tv"}}) {
 				t.Errorf("usedBy %+v", v.UsedBy)
 			}
 		}
-		r.mustEdit("tv", SetSlotExit(domain.SplitExit(sr), time.Hour))
+		r.mustEdit("tv", SetSlotExit(domain.RouteExit(sr), time.Hour))
 		r.c.publish(r.clock)
-		for _, v := range r.app.Snapshot().SplitRoutes {
+		for _, v := range r.app.Snapshot().Routes {
 			if v.ID == sr && !slices.Equal(v.UsedBy, []UsageRef{{Kind: "slot", Slot: "tv"}}) {
 				t.Errorf("usedBy back on it %+v", v.UsedBy)
 			}
@@ -703,28 +702,5 @@ func TestAnInUseRefusalListsItsUses(t *testing.T) {
 	}
 	if !strings.Contains(got.body, `"usedBy":[{"kind":"slotRevert","slot":"eu"}]`) {
 		t.Errorf("answered %s", got.body)
-	}
-}
-
-// A receipt a slot write took before edits were arms of SlotEdit replays nothing of what it answered then.
-func TestASlotReceiptFromBeforeEditsReplaysNothing(t *testing.T) {
-	r := newRig(t, t.TempDir())
-	electA(t, r)
-	version := fmt.Sprint(r.c.state.slots["eu"].Slot.Version)
-	body := `{"name":"Old","exit":{"kind":"direct"}}`
-	req := httptest.NewRequest(http.MethodPut, DefaultBasePath+"api/slots/eu", nil)
-	req.Header.Set("If-Match", `"`+version+`"`)
-	first, err := r.c.acceptPage(context.Background(), r.c.now(), pageWrite{Key: "old", Fingerprint: fingerprintWithoutQuery(req, []byte(body)),
-		Decision: runs{EditSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Edit: RenameSlot("Old")}}})
-	if err != nil || first.Answer == nil || first.Answer.Status != http.StatusOK {
-		t.Fatalf("the old write: %+v, %v", first, err)
-	}
-	again := r.putSlotBody("eu", "old", at(version), body)
-	if again.status == first.Answer.Status && again.body == string(first.Answer.Body) {
-		t.Fatalf("the old receipt replayed %d %s", again.status, again.body)
-	}
-	var refusal errorBody
-	if err := json.Unmarshal([]byte(again.body), &refusal); err != nil || refusal.Reason != RefusedKeyReused {
-		t.Errorf("the retry answered %d %s", again.status, again.body)
 	}
 }

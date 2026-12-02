@@ -230,7 +230,7 @@ function freeName(groups: readonly GroupView[], kept: readonly string[] = []) {
  * with no condition set, sets Box is ticked, since a hand-picked group is that condition alone, and no filter's edit moves a tick.
  * Save, once the draft could hold a server, makes the group in one write and opens its page. After no answer it sends the same
  * create while the draft holds what it sent; a draft that holds something else makes a new group at an id of its own, as an edited
- * Add source is a new add, and the last Save's group opens. Its buttons are Create and Cancel, as a new split route's: Cancel
+ * Add source is a new add, and the last Save's group opens. Its buttons are Create and Cancel, as a new route's: Cancel
  * leaves, back where the reader came from in the app or else to All servers. Leaving drops the draft, and asks first once anything
  * was typed or ticked. */
 export function NewGroupDetails({ view, servers, heading, below }: {

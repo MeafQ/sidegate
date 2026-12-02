@@ -14,7 +14,7 @@ test("every kind the daemon's feed sends refreshes only the reads it changes, ne
   assert.deepEqual(Object.keys(STALE_BY_KIND).filter((kind) => !sent.has(kind)), [], "the page names no kind the daemon doesn't send")
 })
 
-test("a split route's change refreshes the state alone, as a rule list's does", () => {
-  assert.deepEqual(STALE_BY_KIND.splitRoute, [keys.state])
-  assert.deepEqual(STALE_BY_KIND.splitRoute, STALE_BY_KIND.ruleList)
+test("a route's change refreshes the state and any destination test, and a list's its catalogs too", () => {
+  assert.deepEqual(STALE_BY_KIND.route, [keys.state, keys.anyMatch])
+  assert.deepEqual(STALE_BY_KIND.list, [keys.state, keys.anyCatalog, keys.anyMatch])
 })

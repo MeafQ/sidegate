@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, GroupView, LeafExit, RuleListId, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, splitNote, splitNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import type { BuiltInExitView, GroupView, LeafExit, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -166,8 +166,8 @@ describe("a settled slot no pass vouches for", () => {
 
 /** A rule of SLOT in one state, its server `on` where it has one. */
 const ruleOf = (status: SlotRuleView["status"], on: string | null = status === "serving" ? "a" : null, patch: Partial<SlotRuleView> = {}): SlotRuleView => ({
-  id: `r-${status}` as SlotRuleView["id"], list: `l-${status}` as RuleListId, exit: { kind: "group", group: "mine" as GroupView["id"] }, status, downReason: status === "failed" ? "noUsableServer" : null,
-  server: on as ServerView["id"], appliedServer: on as ServerView["id"], applied: on === null ? { kind: "down", reason: "unselected" } : { kind: "up", server: on as ServerView["id"] }, leavingBy: null, pending: false, listPending: false, ...patch,
+  id: `r-${status}` as SlotRuleView["id"], exit: { kind: "group", group: "mine" as GroupView["id"] }, status, downReason: status === "failed" ? "noUsableServer" : null,
+  server: on as ServerView["id"], appliedServer: on as ServerView["id"], applied: on === null ? { kind: "down", reason: "unselected" } : { kind: "up", server: on as ServerView["id"] }, leavingBy: null, pending: false, entriesPending: false, ...patch,
 })
 const inState = (status: SlotView["status"], rules: SlotRuleView[] = [], patch: Partial<SlotView> = {}): SlotView => ({
   ...SLOT, status, downReason: status === "failed" ? "noUsableServer" : null, server: status === "serving" ? SLOT.server : null, appliedServer: status === "serving" ? SLOT.appliedServer : null, rules, ...patch,
@@ -324,9 +324,10 @@ describe("a slot's routes", () => {
     assert.equal(slotLine(without(inState("failed", [ruleOf("serving")])), facts).kind, "failed", "the default's own trouble comes first")
     assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" }, unifi: { ...SLOT.unifi, client: "disabled" } })), facts).kind, "clientDisabled")
   })
-  test("a rule as sent is its id, its list and its Exit alone, and a new one leaves its id out", () => {
-    assert.deepEqual(toRuleInput(ruleOf("serving")), { id: "r-serving", list: "l-serving", exit: { kind: "group", group: "mine" } })
-    assert.deepEqual(Object.keys(toRuleInput({ ...ruleOf("serving"), id: null })), ["list", "exit"])
+  test("a rule as sent is its id, its entries, its refs and its Exit alone, and a new one leaves its id out", () => {
+    const stored = { id: "r1" as SlotRuleView["id"], inline: ["domain:a.example"], refs: [{ source: "l1" as never, slice: "" }], exit: { kind: "group" as const, group: "mine" as GroupView["id"] }, domains: 1, ips: 0 }
+    assert.deepEqual(toRuleInput(stored), { id: "r1", inline: ["domain:a.example"], refs: [{ source: "l1", slice: "" }], exit: { kind: "group", group: "mine" } })
+    assert.deepEqual(Object.keys(toRuleInput({ ...stored, id: null })), ["inline", "refs", "exit"])
   })
 })
 
@@ -377,11 +378,11 @@ describe("isNameTaken", () => {
 })
 
 describe("exitWords", () => {
-  test("says a group, subscription or split route is gone and a server unknown, and doesn't claim that while servers are unread", () => {
+  test("says a group, subscription or route is gone and a server unknown, and doesn't claim that while servers are unread", () => {
     const id = "x" as ServerView["id"]
     assert.equal(exitWords({ kind: "group", group: "g" as GroupView["id"] }, [], [], new Map()), "Removed group")
     assert.equal(exitWords({ kind: "source", source: "s" as SourceView["id"] }, [], [], new Map()), "Removed source")
-    assert.equal(exitWords({ kind: "split", split: "sr" as never }, [], [], new Map()), "Removed split route")
+    assert.equal(exitWords({ kind: "route", route: "sr" as never }, [], [], new Map()), "Removed route")
     assert.equal(exitWords({ kind: "server", server: id }, [], [], new Map()), "Unknown server")
   })
   test("names what it finds", () => {
@@ -389,7 +390,7 @@ describe("exitWords", () => {
     assert.equal(exitWords({ kind: "block" }, [], [], new Map()), "Block")
     assert.equal(exitWords({ kind: "all" }, [], [], new Map()), "All servers")
     assert.equal(exitWords({ kind: "source", source: "s" as SourceView["id"] }, [], [{ id: "s" as SourceView["id"], name: "Aurora" }], new Map()), "Aurora")
-    assert.equal(exitWords({ kind: "split", split: "sr" as never }, [], [], new Map(), [{ id: "sr" as never, name: "Home split" }]), "Home split")
+    assert.equal(exitWords({ kind: "route", route: "sr" as never }, [], [], new Map(), [{ id: "sr" as never, name: "Home" }]), "Home")
   })
 })
 
@@ -498,12 +499,11 @@ describe("a route's owner and its names", () => {
     assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
   })
 
-  test("a route is named by its slot, and a rule by its slot and its list, and each slot once by name", () => {
-    const lists = [{ id: "us" as RuleListId, name: "US streaming" }]
-    const rule = (id: string, list: string): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], list: list as RuleListId, exit: FAST })
-    const [tv, home] = [slot("Apple TV", 1), slot("Home", 2)]
-    const usages = [{ slot: tv }, { slot: tv, rule: rule("r1", "us") }, { slot: tv, rule: rule("r2", "gone") }, { slot: home, rule: rule("r4", "us") }]
-    assert.deepEqual(usages.map((u) => usageName(u, lists)), ["Apple TV", "Apple TV (US streaming)", "Apple TV (Removed list)", "Home (US streaming)"])
+  test("a route is named by its slot, and a rule by its slot and its place, and each slot once by name", () => {
+    const rule = (id: string): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], exit: FAST })
+    const [tv, home] = [{ ...slot("Apple TV", 1), rules: [rule("r1"), rule("r2")] }, { ...slot("Home", 2), rules: [rule("r4")] }]
+    const usages = [{ slot: tv }, { slot: tv, rule: rule("r1") }, { slot: tv, rule: rule("r2") }, { slot: tv, rule: rule("gone") }, { slot: home, rule: rule("r4") }]
+    assert.deepEqual(usages.map((u) => usageName(u)), ["Apple TV", "Apple TV (rule 1)", "Apple TV (rule 2)", "Apple TV (removed rule)", "Home (rule 1)"])
     assert.deepEqual(slotNames(usages), ["Apple TV", "Home"])
   })
 
@@ -555,15 +555,15 @@ describe("the segment beside a rule's Exit", () => {
   })
 })
 
-describe("a split-routed tile's note", () => {
-  const note = (slot: SlotView) => splitNoteWords(splitNote(routesOf(slot)))
+describe("a routed tile's note", () => {
+  const note = (slot: SlotView) => routeNoteWords(routeNote(routesOf(slot)))
   test("counts its rules while all is well", () => {
     assert.equal(note(inState("direct")), "0 rules")
     assert.equal(note(inState("direct", [ruleOf("serving")])), "1 rule")
     assert.equal(note(inState("serving", [ruleOf("serving"), ruleOf("block"), ruleOf("direct")])), "3 rules")
   })
   test("says how many rules are offline, briefly, whatever else moves", () => {
-    assert.deepEqual(splitNote(routesOf(inState("serving", [ruleOf("failed"), ruleOf("serving", "a", { pending: true })]))), { kind: "offline", count: 1 })
+    assert.deepEqual(routeNote(routesOf(inState("serving", [ruleOf("failed"), ruleOf("serving", "a", { pending: true })]))), { kind: "offline", count: 1 })
     assert.equal(note(inState("serving", [ruleOf("failed"), { ...ruleOf("failed"), id: "r-2" as SlotRuleView["id"] }])), "2 offline")
   })
   test("is Switching or Checking while a route moves or is checked", () => {
@@ -610,14 +610,14 @@ describe("the Servers table's In use cell", () => {
 
 describe("boardOutages", () => {
   const at = (s: SlotView, name: string, minute: number): SlotView => ({ ...s, id: name as SlotView["id"], name, createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString() })
-  const split = (status: SlotView["status"], rules: SlotRuleView["status"][]) => ({ ...inState(status, rules.map((r) => ruleOf(r))), exit: { kind: "split", split: "sr" } } as SlotView)
+  const split = (status: SlotView["status"], rules: SlotRuleView["status"][]) => ({ ...inState(status, rules.map((r) => ruleOf(r))), exit: { kind: "route", route: "sr" } } as SlotView)
 
   test("a slot whose one route failed is offline, and Direct or Block on purpose never is", () => {
     assert.equal(outageOf(inState("failed")), "offline")
     for (const status of ["serving", "checking", "direct", "block"] as const) assert.equal(outageOf(inState(status)), null, status)
   })
 
-  test("a split route is offline while nothing carries, and degraded while one route failed and another carries or is checked", () => {
+  test("a route is offline while nothing carries, and degraded while one route failed and another carries or is checked", () => {
     assert.equal(outageOf(split("failed", ["failed", "checking"])), "offline", "a rule still checked carries nothing yet")
     assert.equal(outageOf(split("failed", ["serving"])), "degraded")
     assert.equal(outageOf(split("failed", ["block"])), "degraded")

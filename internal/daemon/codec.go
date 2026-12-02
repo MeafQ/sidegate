@@ -355,15 +355,15 @@ func decodeSource(id domain.SourceID, data []byte) (domain.Source, error) {
 	return s, nil
 }
 
-// exitWire holds exactly one of a server, a group, a source, a split route, all servers, Direct or Block, as Exit does.
+// exitWire holds exactly one of a server, a group, a source, a route, all servers, Direct or Block, as Exit does.
 type exitWire struct {
-	Server domain.LineageID    `json:"server,omitempty"`
-	Group  domain.GroupID      `json:"group,omitempty"`
-	Source domain.SourceID     `json:"source,omitempty"`
-	Split  domain.SplitRouteID `json:"split,omitempty"`
-	All    bool                `json:"all,omitempty"`
-	Direct bool                `json:"direct,omitempty"`
-	Block  bool                `json:"block,omitempty"`
+	Server domain.LineageID `json:"server,omitempty"`
+	Group  domain.GroupID   `json:"group,omitempty"`
+	Source domain.SourceID  `json:"source,omitempty"`
+	Route  domain.RouteID   `json:"route,omitempty"`
+	All    bool             `json:"all,omitempty"`
+	Direct bool             `json:"direct,omitempty"`
+	Block  bool             `json:"block,omitempty"`
 }
 
 func exitToWire(e domain.Exit) exitWire {
@@ -371,7 +371,7 @@ func exitToWire(e domain.Exit) exitWire {
 	w.Server, _ = e.Server()
 	w.Group, _ = e.Group()
 	w.Source, _ = e.Source()
-	w.Split, _ = e.Split()
+	w.Route, _ = e.Route()
 	return w
 }
 
@@ -384,7 +384,7 @@ func (w exitWire) exit() domain.Exit {
 		exit domain.Exit
 	}{
 		{w.Server != "", domain.ServerExit(w.Server)}, {w.Group != "", domain.GroupExit(w.Group)}, {w.Source != "", domain.SourceExit(w.Source)},
-		{w.Split != "", domain.SplitExit(w.Split)}, {w.All, domain.AllExit()}, {w.Direct, domain.DirectExit()}, {w.Block, domain.BlockExit()},
+		{w.Route != "", domain.RouteExit(w.Route)}, {w.All, domain.AllExit()}, {w.Direct, domain.DirectExit()}, {w.Block, domain.BlockExit()},
 	} {
 		if arm.set {
 			exit, held = arm.exit, held+1
@@ -402,39 +402,6 @@ func decodeExit(data []byte) (domain.Exit, error) {
 	var w exitWire
 	err := json.Unmarshal(data, &w)
 	return w.exit(), err
-}
-
-// splitRouteWire is a split route's body. ID and revision are columns.
-type splitRouteWire struct {
-	Name    string          `json:"name"`
-	Default exitWire        `json:"default"`
-	Rules   []splitRuleWire `json:"rules,omitempty"`
-}
-
-type splitRuleWire struct {
-	ID   domain.RuleID     `json:"id"`
-	List domain.RuleListID `json:"list"`
-	Exit exitWire          `json:"exit"`
-}
-
-func encodeSplitRoute(sr domain.SplitRoute) ([]byte, error) {
-	w := splitRouteWire{Name: sr.Name, Default: exitToWire(sr.Default)}
-	for _, r := range sr.Rules {
-		w.Rules = append(w.Rules, splitRuleWire{ID: r.ID, List: r.List, Exit: exitToWire(r.Exit)})
-	}
-	return json.Marshal(w)
-}
-
-func decodeSplitRoute(id domain.SplitRouteID, revision domain.SplitRouteRevision, data []byte) (domain.SplitRoute, error) {
-	var w splitRouteWire
-	if err := json.Unmarshal(data, &w); err != nil {
-		return domain.SplitRoute{}, err
-	}
-	rules := make([]domain.SlotRule, 0, len(w.Rules))
-	for _, r := range w.Rules {
-		rules = append(rules, domain.SlotRule{ID: r.ID, List: r.List, Exit: r.Exit.exit()})
-	}
-	return domain.NewSplitRoute(id, revision, w.Name, w.Default.exit(), rules)
 }
 
 // intentWire is a slot's name and Exit, with a timed switch's way back. A row a release before timed

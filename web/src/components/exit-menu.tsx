@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
 import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
-import { splitRouteTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
+import { routeTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Held } from "@/components/card"
@@ -19,8 +19,8 @@ import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, type Trouble } from "@/lib/troubles"
-import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type RuleListView, type ServerExit, type ServerView, type SlotView, type SourceView, type SplitRouteView } from "@/lib/schema"
-import { exitServers, exitWords, listName, sameExit, type OwnerExit } from "@/lib/slots"
+import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
+import { exitServers, exitWords, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
@@ -242,27 +242,27 @@ type ListFailure = { what: string; read: FailedRead }
  * this is drawn whole and filtered by cmdk. */
 const MOST_SERVERS = 80
 
-/** The most rules a split route's hover card lists inside the Exit menu. */
-const MOST_SPLIT_PREVIEW = 6
+/** The most rules a route's hover card lists inside the Exit menu. */
+const MOST_ROUTE_PREVIEW = 6
 
-/** A split route option in the Exit menu, showing its rule count and fallback exit, with its rules breakdown on hover or highlight. */
-function SplitOption({ splitRoute, chosen, trouble, groups, sources, servers, ruleLists, hover, onPick }: {
-  splitRoute: SplitRouteView; chosen: boolean; trouble: Trouble | null; groups: GroupView[]; sources: SourceView[]; servers: Map<ServerView["id"], ServerView>; ruleLists: readonly RuleListView[]
+/** A route option in the Exit menu, showing its rule count and fallback exit, with its rules breakdown on hover or highlight. */
+function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, hover, onPick }: {
+  route: RouteView; chosen: boolean; trouble: Trouble | null; groups: GroupView[]; sources: SourceView[]; servers: Map<ServerView["id"], ServerView>; lists: readonly MatchSourceView[]
   hover: Held; onPick: () => void
 }) {
-  const defaultWords = exitWords(splitRoute.default, groups, sources, servers)
-  const summary = splitRoute.rules.length > 0 ? `${counted(splitRoute.rules.length, "rule")} · ${defaultWords}` : defaultWords
+  const defaultWords = exitWords(route.default, groups, sources, servers)
+  const summary = route.rules.length > 0 ? `${counted(route.rules.length, "rule")} · ${defaultWords}` : defaultWords
   const troubled = trouble !== null
   const lines = () => [
-    ...splitRoute.rules.slice(0, MOST_SPLIT_PREVIEW).map((rule) => {
-      const [list, exit] = [listName(rule.list, ruleLists), exitWords(rule.exit, groups, sources, servers)]
+    ...route.rules.slice(0, MOST_ROUTE_PREVIEW).map((rule) => {
+      const [list, exit] = [ruleSummary(rule, lists), exitWords(rule.exit, groups, sources, servers)]
       return { words: `${list} → ${exit}`, drawn: <span>{list}<Quiet> → </Quiet>{exit}</span> }
     }),
-    ...(splitRoute.rules.length > MOST_SPLIT_PREVIEW ? [{ words: `+ ${splitRoute.rules.length - MOST_SPLIT_PREVIEW} more`, drawn: <Quiet>+ {splitRoute.rules.length - MOST_SPLIT_PREVIEW} more</Quiet> }] : []),
+    ...(route.rules.length > MOST_ROUTE_PREVIEW ? [{ words: `+ ${route.rules.length - MOST_ROUTE_PREVIEW} more`, drawn: <Quiet>+ {route.rules.length - MOST_ROUTE_PREVIEW} more</Quiet> }] : []),
     { words: `Everything else → ${defaultWords}`, drawn: <span><Quiet>Everything else → </Quiet>{defaultWords}</span> },
   ]
   return (
-    <PickerItem current={chosen} value={`split:${splitRoute.id}`} keywords={[splitRoute.name, "split", defaultWords]} onSelect={onPick}
+    <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
       lead={<SplitIcon className={cn("-mx-0.5 size-3.5", troubled ? "text-destructive" : "text-muted-foreground")} aria-hidden />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
@@ -271,22 +271,22 @@ function SplitOption({ splitRoute, chosen, trouble, groups, sources, servers, ru
           <Quiet className="min-w-0 truncate tabular-nums" title={trouble ? `${trouble.words} · ${summary}` : summary}>{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
       )}>
-      <span className="min-w-0 flex-1 truncate">{splitRoute.name}</span>
+      <span className="min-w-0 flex-1 truncate">{route.name}</span>
     </PickerItem>
   )
 }
 
 /** What the Exit menu lists, for as long as it is on screen: a closed menu works out none of it, and one fading out keeps it. Its
  * reads are the menu's, so opening it reads nothing again. */
-function ExitOptions({ value, exclude, pick, close, groups, servers, sources, builtIns, splitRoutes, ruleLists, slots, allowSplit, serverOnly, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "exclude" | "groups" | "servers" | "sources" | "builtIns" | "list"> & {
-  splitRoutes: readonly SplitRouteView[]; ruleLists: readonly RuleListView[]; slots: readonly SlotView[]; allowSplit: boolean; serverOnly: boolean
+function ExitOptions({ value, exclude, pick, close, groups, servers, sources, builtIns, routes, lists, slots, allowRoute, serverOnly, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "exclude" | "groups" | "servers" | "sources" | "builtIns" | "list"> & {
+  routes: readonly RouteView[]; lists: readonly MatchSourceView[]; slots: readonly SlotView[]; allowRoute: boolean; serverOnly: boolean
   pick: (exit: Exit) => void; close: () => void; search: string; cards: OptionCards; exits: Pick<ReturnType<typeof useStandings>, "rows" | "standings">; now: number
 }) {
   const { held, setHighlighted } = cards
   const [showAll, setShowAll] = useState(false)
   const listed = useMemo(() => exitServers(servers.values()), [servers])
   const kept = (exit: Exit) => !exclude?.(exit)
-  const splitRows = allowSplit ? splitRoutes.filter((sr) => kept({ kind: "split", split: sr.id })) : []
+  const splitRows = allowRoute ? routes.filter((sr) => kept({ kind: "route", route: sr.id })) : []
   const sourceRows = rows.flatMap((r) => (r.kind === "source" && sources.some((x) => x.id === r.source.id) && kept({ kind: "source", source: r.source.id }) ? [r] : []))
   const groupRows = rows.flatMap((r) => (r.kind === "group" && groups.some((g) => g.id === r.group.id) && kept({ kind: "group", group: r.group.id }) ? [r] : []))
   const offered = listed.filter((s) => kept({ kind: "server", server: s.id }))
@@ -312,11 +312,11 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
         </PickerItem>
       </CommandGroup>}
       {splitRows.length > 0 && (
-        <CommandGroup heading="Split routes">
+        <CommandGroup heading="Routes">
           {splitRows.map((sr) => (
-            <SplitOption key={sr.id} splitRoute={sr} chosen={value?.kind === "split" && value.split === sr.id}
-              trouble={splitRouteTroubles(sr, { slots, builtIns, groups, sources })[0] ?? null} groups={groups} sources={sources} servers={servers} ruleLists={ruleLists}
-              hover={held(`split:${sr.id}`)} onPick={() => pick({ kind: "split", split: sr.id })} />
+            <RouteOption key={sr.id} route={sr} chosen={value?.kind === "route" && value.route === sr.id}
+              trouble={routeTroubles(sr, { slots, builtIns, groups, sources })[0] ?? null} groups={groups} sources={sources} servers={servers} lists={lists}
+              hover={held(`route:${sr.id}`)} onPick={() => pick({ kind: "route", route: sr.id })} />
           ))}
         </CommandGroup>
       )}
@@ -377,11 +377,11 @@ type ExitMenuProps = {
   servers: Map<ServerView["id"], ServerView>
   sources: SourceView[]
   builtIns: readonly BuiltInExitView[]
-  /** Reusable split routes, shown when `allowSplit` is true (slots only, never inside another split route). */
-  splitRoutes?: readonly SplitRouteView[]
-  /** Rule lists, for split-route hover summaries inside the menu. */
-  ruleLists?: readonly RuleListView[]
-  /** The slots, whose live rules say which split routes have an exit offline, as the sidebar marks them. */
+  /** Reusable routes, shown when `allowRoute` is true (slots only, never inside another route). */
+  routes?: readonly RouteView[]
+  /** Rulesets, for a route's hover summary inside the menu. */
+  lists?: readonly MatchSourceView[]
+  /** The slots, whose live rules say which routes have an exit offline, as the sidebar marks them. */
   slots?: readonly SlotView[]
   /** The server list's read: until it answers its servers are Pending, and once it failed its reason and Retry stand under the search. */
   list: Read<unknown>
@@ -399,12 +399,12 @@ type ExitMenuProps = {
   variant?: "outline" | "ghost"
   className?: string
 } & (
-  /** A slot's menu, which picks a split route too, and on the slot's own tile, for a while too (`timed`). */
-  | { allowSplit: true; serverOnly?: false; onChange: (exit: Exit) => void; timed?: Timed }
-  /** A split route's rule or default, never another split route. */
-  | { allowSplit?: false; serverOnly?: false; onChange: (exit: LeafExit) => void }
-  /** A proxy's Exit: through servers alone, never Direct, Block or a split route. */
-  | { allowSplit?: false; serverOnly: true; onChange: (exit: ServerExit) => void }
+  /** A slot's menu, which picks a route too, and on the slot's own tile, for a while too (`timed`). */
+  | { allowRoute: true; serverOnly?: false; onChange: (exit: Exit) => void; timed?: Timed }
+  /** A route's rule or default, never another route. */
+  | { allowRoute?: false; serverOnly?: false; onChange: (exit: LeafExit) => void }
+  /** A proxy's Exit: through servers alone, never Direct, Block or a route. */
+  | { allowRoute?: false; serverOnly: true; onChange: (exit: ServerExit) => void }
 )
 
 /** A slot tile's switch for a while: the switch that holds now, if one does, and what a pick, Keep and Revert now send. */
@@ -460,22 +460,22 @@ function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string |
 
 const holdName = (hold: Hold) => (hold === "always" ? "Always" : holdWords(hold))
 
-/** Assigns an Exit: a split route (on slots), a group, a source, All servers, one server, Direct or Block, which a proxy's menu leaves out.
+/** Assigns an Exit: a route (on slots), a group, a source, All servers, one server, Direct or Block, which a proxy's menu leaves out.
  * A slot's tile passes `timed`: a footer then offers a pick for a while, and a band over the search, while one holds, Keep and the way
  * back. A pick of the Exit a timed switch returns to goes back now; of the Exit it is on, Always keeps it and a hold starts it again. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, splitRoutes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", className } = props
+  const { value, groups, servers, sources, routes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", className } = props
   const failed = failureOf(list)
   const [opened, setOpened] = useState<Opened>(null)
   const [hold, setHold] = useState<Hold>("always")
-  const words = (exit: Exit) => exitWords(exit, groups, sources, servers, splitRoutes)
+  const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
   return (
     <Picker busy={busy} onOpenChange={(on) => { if (on) setHold("always"); setOpened(null) }}>
       <PickerTrigger variant={variant} label={label} pending={pending} className={className}>
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
-          {value?.kind === "split" && <SplitIcon className="text-muted-foreground" aria-hidden />}
+          {value?.kind === "route" && <SplitIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
@@ -494,19 +494,19 @@ export function ExitMenu(props: ExitMenuProps) {
 function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words }: {
   menu: ExitMenuProps; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
 }) {
-  const { value, groups, servers, sources, builtIns, splitRoutes = [], ruleLists = [], slots = [], allowSplit = false, serverOnly = false, list, exclude, align } = props
+  const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude, align } = props
   const { search, highlighted, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
   const cards = optionCards(highlighted, setHighlighted, opened, setOpened)
   const exits = useStandings()
   const now = useNow()
-  const timed = props.allowSplit ? props.timed : undefined
+  const timed = props.allowRoute ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
   const base = timed?.revert?.exit ?? value
   const close = () => setOpen(false)
   const pick = (exit: Exit) => {
     close()
-    if (props.allowSplit && props.timed) {
+    if (props.allowRoute && props.timed) {
       const { revert, onPickTimed, onKeep, onRevertNow } = props.timed
       if (revert !== null && sameExit(exit, revert.exit)) return onRevertNow()
       if (value !== null && sameExit(exit, value)) {
@@ -516,9 +516,9 @@ function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words 
       return hold === "always" ? props.onChange(exit) : onPickTimed(exit, hold)
     }
     if (value !== null && sameExit(exit, value)) return
-    if (props.allowSplit) props.onChange(exit)
+    if (props.allowRoute) props.onChange(exit)
     else if (props.serverOnly) { if (isServerExit(exit)) props.onChange(exit) }
-    else if (exit.kind !== "split") props.onChange(exit)
+    else if (exit.kind !== "route") props.onChange(exit)
   }
   return (
     <PickerContent floor="32rem" align={align}>
@@ -533,7 +533,7 @@ function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words 
         /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
         empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
         footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
-        <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} splitRoutes={splitRoutes} ruleLists={ruleLists} slots={slots} allowSplit={allowSplit} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
+        <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
       </PickerList>
     </PickerContent>
   )

@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { ruleList, seedRules, server, slotView, source, splitRouteView } from "./fake-daemon.mjs"
+import { library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
   servePage, addSlot, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
   newSlot, open, opened, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
@@ -9,6 +9,11 @@ import {
 } from "./page-harness.mjs"
 
 servePage()
+
+/** Lists US streaming and Ads, pasted, and the route Home at sr-tv with `rules`, Everything else Direct. */
+const US = { source: "us", slice: "" }
+const ADS = { source: "ads", slice: "" }
+const homeOf = (rules) => library([manualList("us", "US streaming"), manualList("ads", "Ads", "ads.example\n")], [routeOf("sr-tv", "Home", { kind: "direct" }, rules)])
 
 const withUnifi = (id, rest = {}) => {
   const slot = daemon.slot(id)
@@ -1443,10 +1448,10 @@ describe("Dashboard", () => {
       await page.locator("header").getByRole("heading", { name: "Not found" }).waitFor()
       await page.locator("[data-slot=empty]").getByRole("link", { name: "Dashboard" }).waitFor()
       assert.equal(page.url(), daemon.url + "slots", "no redirect")
-      for (const gone of ["sources/nothing", "groups/nothing"]) {
+      for (const gone of ["sources/nothing", "groups/nothing", "routes/nothing", "rulesets/nothing"]) {
         await page.goto(daemon.url + gone)
         await page.locator("[data-slot=empty]").getByRole("link", { name: "Dashboard" }).waitFor()
-        assert.equal(await page.locator("header h1").innerText(), "Not found", `${gone}: an address that names no source or group is titled as one the page doesn't have`)
+        assert.equal(await page.locator("header h1").innerText(), "Not found", `${gone}: an address that names no source, group, route or ruleset is titled as one the page doesn't have`)
       }
     } finally {
       await close()
@@ -1934,14 +1939,11 @@ describe("the board at a glance", () => {
     }
   })
 
-  test("17. a split-routed client with a route down but another carrying is degraded, amber under Dashboard and on the Menu's dot", async () => {
-    const US = ruleList("us", "US streaming")
-    daemon.set(seedRules(US))
-    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }]
-    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
-    const tv = slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits)
+  test("17. a routed client with a route down but another carrying is degraded, amber under Dashboard and on the Menu's dot", async () => {
+    const { lists, routes } = homeOf([rule("r1", { kind: "group", group: "all-aurora" }, { refs: [US] })])
+    const tv = slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, routes)
     const down = { ...tv, rules: tv.rules.map((r) => ({ ...r, status: "failed", downReason: "confirmedDead", server: null, appliedServer: null })) }
-    daemon.set({ splitRoutes: splits, slots: new Map([["eu", daemon.slot("eu")], ["tv", down]]) })
+    daemon.set({ lists, routes, slots: new Map([["eu", daemon.slot("eu")], ["tv", down]]) })
     for (const width of [1280, 390]) {
       const { page, close } = await open("", { width })
       try {
@@ -2033,19 +2035,16 @@ describe("the board at a glance", () => {
     }
   })
 
-  test("17. on a 360 px phone a timed switch's end joins its Exit in one button group, as on a wide screen, and a split route's line is as tall as a plain slot's", async () => {
-    const US = ruleList("us", "US streaming")
-    daemon.set(seedRules(US))
-    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }]
-    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
-    const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits), createdAt: new Date(Date.now() + 60_000).toISOString() }
+  test("17. on a 360 px phone a timed switch's end joins its Exit in one button group, as on a wide screen, and a route's line is as tall as a plain slot's", async () => {
+    const { lists, routes } = homeOf([rule("r1", { kind: "group", group: "all-aurora" }, { refs: [US] })])
+    const tv = { ...slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, routes), createdAt: new Date(Date.now() + 60_000).toISOString() }
     const eu = { ...daemon.slot("eu"), revert: { exit: { kind: "direct" }, at: new Date(Date.now() + 3 * 3600e3).toISOString() } }
-    daemon.set({ splitRoutes: splits, slots: new Map([["eu", eu], ["tv", tv]]) })
+    daemon.set({ lists, routes, slots: new Map([["eu", eu], ["tv", tv]]) })
     const { page, close } = await open("", { width: 360, touch: true })
     try {
-      const line = tile(page, "Apple TV").locator("[data-slot=split-state]")
+      const line = tile(page, "Apple TV").locator("[data-slot=route-state]")
       await line.waitFor()
-      assert.equal(Math.round((await line.boundingBox()).height), 28, "the split route's line, as tall as a pool's server line")
+      assert.equal(Math.round((await line.boundingBox()).height), 28, "the route's line, as tall as a pool's server line")
       assert.equal(Math.round((await tile(page, "EU").locator("[data-slot=slot-line]").boundingBox()).height), 28, "a plain slot's server line")
       const timer = tile(page, "EU").locator("[data-slot=timer-segment]")
       await timer.waitFor()
@@ -2077,26 +2076,6 @@ describe("the board at a glance", () => {
       assert.equal(await pencil.getAttribute("aria-disabled"), "true")
       assert.equal(await settled(pencil, "opacity"), await settled(del, "opacity"), "the pencil as dim as Delete")
       release()
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. on a 360 px phone a split route's name field leaves its heading's buttons on its line", async () => {
-    const US = ruleList("us", "US streaming")
-    daemon.set(seedRules(US))
-    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [] }, [])]])
-    daemon.set({ splitRoutes: splits })
-    const { page, close } = await open("split-routes/sr-tv", { width: 360, touch: true })
-    try {
-      const heading = page.locator("[data-slot=split-route-heading]")
-      await heading.getByRole("button", { name: "Rename Home" }).click()
-      const field = heading.getByLabel("Name of Home")
-      await field.waitFor()
-      const del = heading.getByRole("button", { name: "Delete Home" })
-      const [f, d] = [await field.boundingBox(), await del.boundingBox()]
-      assert.ok(Math.abs((f.y + f.height / 2) - (d.y + d.height / 2)) < 2, `the field and Delete on one line: ${JSON.stringify([f, d])}`)
-      assert.ok(f.width >= 128, `the field keeps room to type: ${f.width}`)
     } finally {
       await close()
     }
@@ -2161,18 +2140,15 @@ describe("the board's add box, a tile's rename and a tile on a phone", () => {
   })
 })
 
-describe("a split-routed tile's routes on the board", () => {
-  /** Apple TV on the split route Home: US streaming to All Aurora, Ads to Block, Everything else Direct. */
+describe("a routed tile's routes on the board", () => {
+  /** Apple TV on the route Home: US streaming to All Aurora, Ads to Block, Everything else Direct. */
   const seedHome = () => {
-    daemon.set(seedRules(ruleList("us", "US streaming"), ruleList("ads", "Ads")))
-    const rules = [{ id: "r1", list: "us", exit: { kind: "group", group: "all-aurora" } }, { id: "r2", list: "ads", exit: { kind: "block" } }]
-    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
-    const tv = slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits)
-    daemon.set({ splitRoutes: splits, slots: new Map([["tv", tv]]) })
+    const home = homeOf([rule("r1", { kind: "group", group: "all-aurora" }, { refs: [US] }), rule("r2", { kind: "block" }, { refs: [ADS] })])
+    daemon.set({ ...home, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, home.routes)]]) })
   }
-  const splitLine = (page) => tile(page, "Apple TV").locator("[data-slot=split-state]")
-  const routes = (page) => page.locator("[data-slot=split-routes]")
-  const routeRow = (page, name) => routes(page).locator("[data-slot=split-route-row]").filter({ hasText: name })
+  const splitLine = (page) => tile(page, "Apple TV").locator("[data-slot=route-state]")
+  const routes = (page) => page.locator("[data-slot=route-rows]")
+  const routeRow = (page, name) => routes(page).locator("[data-slot=route-row]").filter({ hasText: name })
 
   test("17. Row 3 is one control ending in the chevron that opens every rule and Everything else with what each does now, every row read-only, in a list the keys scroll", async () => {
     seedHome()
@@ -2183,7 +2159,7 @@ describe("a split-routed tile's routes on the board", () => {
       assert.equal(await splitLine(page).locator("svg.lucide-chevron-down").count(), 1, "ending in the chevron")
       await splitLine(page).click()
       await routes(page).waitFor()
-      const rows = await routes(page).locator("[data-slot=split-route-row]").evaluateAll((all) => all.map((r) => r.textContent.replace(/\s+/g, " ").trim()))
+      const rows = await routes(page).locator("[data-slot=route-row]").evaluateAll((all) => all.map((r) => r.textContent.replace(/\s+/g, " ").trim()))
       assert.deepEqual(rows, ["1US streamingAll Aurora15 ms", "2AdsBlock", "Everything elseDirect"], "every rule by its number, then Everything else, each with its Exit and, on a pool, its ping: Block and Direct say no more")
       assert.equal(await routeRow(page, "US streaming").getAttribute("title"), "US streaming → All Aurora · Amsterdam · 15 ms", "the server a pool is on in the row's title, its flag in the row")
       assert.equal(await routeRow(page, "US streaming").locator("img").getAttribute("alt"), "Netherlands", "its flag in the row")
@@ -2208,11 +2184,9 @@ describe("a split-routed tile's routes on the board", () => {
     }
   })
 
-  test("17. a long split route's routes scroll by the keys within their height", async () => {
-    daemon.set(seedRules(ruleList("us", "US streaming"), ruleList("ads", "Ads")))
-    const rules = Array.from({ length: 32 }, (_, i) => ({ id: `r${i + 1}`, list: i % 2 ? "us" : "ads", exit: { kind: "block" } }))
-    const splits = new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules }, ["tv"])]])
-    daemon.set({ splitRoutes: splits, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "split", split: "sr-tv" }, default: { kind: "direct" }, rules }, splits)]]) })
+  test("17. a long route's routes scroll by the keys within their height", async () => {
+    const home = homeOf(Array.from({ length: 32 }, (_, i) => rule(`r${i + 1}`, { kind: "block" }, { refs: [i % 2 ? US : ADS] })))
+    daemon.set({ ...home, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, home.routes)]]) })
     const { page, close } = await open("")
     try {
       await splitLine(page).click()
@@ -2228,14 +2202,14 @@ describe("a split-routed tile's routes on the board", () => {
     }
   })
 
-  test("17. the routes end in Edit split route, which opens its page", async () => {
+  test("17. the routes end in Edit route, which opens its page", async () => {
     seedHome()
     const { page, close } = await open("")
     try {
       await splitLine(page).click()
       await routes(page).waitFor()
-      await page.getByRole("link", { name: "Edit split route" }).click()
-      await page.waitForURL(/\/split-routes\/sr-tv$/)
+      await page.getByRole("link", { name: "Edit route" }).click()
+      await page.waitForURL(/\/routes\/sr-tv$/)
       await routes(page).waitFor({ state: "detached" })
     } finally {
       await close()

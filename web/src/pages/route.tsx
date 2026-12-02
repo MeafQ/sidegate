@@ -1,0 +1,541 @@
+/* A route's page: its rules and Everything else, one draft saved by one Save under one If-Match, and its name, which a stored route
+ * renames at once apart from that draft. Its search finds words in the rules, and tests a domain or an IPv4 address against the
+ * draft, drawing where it goes on the rows themselves. */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router"
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
+import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
+import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Fact, TextLink } from "@/components/card"
+import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { DeleteDialog } from "@/components/delete-dialog"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
+import { ExitMenu } from "@/components/exit-menu"
+import { DialogDrafts } from "@/components/form-dialog"
+import { ClientLinks, clientsOn } from "@/components/inspector"
+import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
+import { routeTroubles } from "@/components/nav"
+import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
+import { bodyOf, drawnOf, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
+import { RouteSegment, useRouteFacts } from "@/components/route-line"
+import { CARD, CONTROLS, DIM, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
+import type { Pin } from "@/components/rule-input"
+import { SearchField } from "@/components/search-field"
+import { NotFound } from "@/components/slot-board"
+import { DeleteButton } from "@/components/source-heading"
+import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
+import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
+import { counted } from "@/lib/format"
+import { rate } from "@/lib/health"
+import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules } from "@/lib/lists"
+import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
+import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type View } from "@/lib/schema"
+import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
+import { NAME_IN_USE, NAME_TOO_LONG, refusalWords, routeRefusalWords } from "@/lib/troubles"
+import { isPending, useControl, useForm } from "@/lib/use-write"
+import type { Form, Refusal } from "@/lib/write"
+import { cn } from "@/lib/utils"
+
+type Servers = Map<ServerView["id"], ServerView>
+type FormOf = ReturnType<typeof useForm<RouteDraft, RouteInput, RouteView, ItemWay>>
+
+/** Whether another route already holds `name`, in any casing. */
+const nameTaken = (name: string, routes: readonly RouteView[], except?: RouteView["id"]) => {
+  const key = name.trim().toLowerCase()
+  return key !== "" && routes.some((r) => r.id !== except && r.name.trim().toLowerCase() === key)
+}
+
+const blankRule = (): DraftRule => ({ key: newId(), id: null, inline: [], refs: [], exit: null })
+
+/** What a refusal pinned to a rule says by the item it names: an entry of the rule's own by why it is none. */
+const pinWords = (refusal: Refusal) => (refusal.pinned?.fault ? FAULT_WORDS[refusal.pinned.fault] : refusalWords(refusal))
+
+/** What first focuses after a leave is called off: Save or Create, else the name's pencil or field. */
+const firstEnabled = (...at: (HTMLElement | null | undefined)[]) => at.find((el) => el != null && !el.matches(":disabled, [aria-disabled=true]")) ?? null
+
+/** What an Exit would do with no slot carrying the route as the page shows it: a pool's first choice, its flag and ping, as a live
+ * one's segment draws it; one server's ping; No servers or Offline; nothing for Direct and Block, or a server not read yet. */
+function previewSegment(exit: Exit, view: View, servers: Servers): ExitSegment | null {
+  const on = (server: ServerView | undefined) => (server === undefined ? null : { kind: "on" as const, server, lastKnown: false })
+  if (exit.kind === "server") {
+    const server = servers.get(exit.server)
+    if (server === undefined) return null
+    return rate(server).rating === "bad" ? { kind: "offline" } : { kind: "server", line: on(server) as Extract<RouteLine, { kind: "on" }> }
+  }
+  const owner = ownerOf(exit, view)
+  if (owner === null) return null
+  if (owner.view.resolved.length === 0) return { kind: "noServers", exit: owner.exit }
+  const up = owner.view.resolved.some((id) => { const s = servers.get(id); return s !== undefined && rate(s).rating !== "bad" })
+  if (!up && servers.size > 0) return { kind: "offline" }
+  const first = "firstChoice" in owner.view ? (owner.view as { firstChoice: ServerView["id"] | null }).firstChoice : null
+  const line = on(first === null ? undefined : servers.get(first))
+  return line === null ? null : { kind: "pool", line }
+}
+
+/** A segment that says its Exit can carry nothing now. */
+const isDown = (segment: ExitSegment | null) => segment !== null && (segment.kind === "offline" || segment.kind === "noServers"
+  || ((segment.kind === "pool" || segment.kind === "server") && segment.line.kind === "failed"))
+
+/** The stored route's rename: a single control of its own, as a group's is, over the route as stored, carrying none of the draft. */
+type Rename = { shown: string; start: string; pending: boolean; waits: boolean; refusal: Refusal | null; onCommit: (name: string, canDraw: () => boolean) => void }
+
+/** The route's editor, a stored one's and a new one's alike: the heading with its name, the search, the rules and Everything else,
+ * and the bar that saves or discards the draft. A stored route's name renames at once (`rename`); a new one's joins Create. */
+function RouteEditor({ view, servers, list, stored, form, out, saving, rename, onCancel, onDelete }: {
+  view: View; servers: Servers; list: Read<unknown>; stored: RouteView | null; form: FormOf; out: boolean; saving: boolean
+  rename: Rename | null; onCancel: () => void; onDelete: (() => void) | null
+}) {
+  const isNew = stored === null
+  const { name, rules, default: defaultExit } = form.shown
+  const edit = (patch: Partial<RouteDraft>) => form.edit(patch)
+  const setRules = (next: readonly DraftRule[]) => edit({ rules: next })
+  const changeRule = (key: string, patch: Partial<DraftRule>) => setRules(rules.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  /* A rule the address names (`?rule=<id>`, from a list's Used by) is scrolled to as the page opens. */
+  const named = useSearchParams()[0].get(RULE_PARAM)
+  const [linked] = useState(() => (named === null ? null : rules.find((r) => r.id === named) ?? null))
+  /* The rule whose match popover is open, by key: one added opens on its own, as does one Save is missing a match of. */
+  const [editing, setEditing] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const rulesList = useRef<HTMLOListElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLDivElement>(null)
+  /* A new route's name as typed in its open field, null while it is closed: what Create and leaving go by, as a new group's Create
+   * does. A Cancel draws the name afresh. */
+  const [typing, setTyping] = useState<string | null>(null)
+  const typedName = isNew ? typing ?? name : name
+
+  /* The search: words found in the rules at once, and a domain or an address tested against the draft once typing settles or on Enter. */
+  const [search, setSearch] = useState("")
+  const q = search.trim()
+  const settled = useSettled(q, 350)
+  const [entered, setEntered] = useState<string | null>(null)
+  const destination = entered === q ? q : settled === q ? q : ""
+  const testing = destination !== "" && looksLikeDestination(destination)
+  const match = useMatch(testing ? { query: destination, draft: { rules: rules.map((r) => ({ ...(r.id && { id: r.id }), inline: [...r.inline], refs: [...r.refs] })) } } : null)
+  const drawn: Drawn | null = testing && match.data ? drawnOf(match.data, rules) : null
+  const matchError = testing && match.isError ? match.error : null
+  /* A destination still settling or on its way draws nothing: no rule dims and Everything else wins nothing until its answer lands. */
+  const pending = looksLikeDestination(q) && matchError === null && (!testing || match.data === undefined)
+
+  const users = stored ? clientsOn(stored, view.slots) : []
+  const troubles = stored ? routeTroubles(stored, view) : []
+  const present = users.filter((u) => !u.reverts && u.slot.unifi.client === "present").map((u) => u.slot)
+  /* A rule's live state is the first client UniFi has on the route, while the draft holds the rule as stored. */
+  const live = present[0] ?? null
+  const factsOf = useRouteFacts(view, servers, list)
+  /* An owner is empty by its members, whatever its troubles say: a full pool whose servers all failed is Offline, not empty. */
+  const emptyOwner = (exit: Exit) => ownerOf(exit, view)?.view.resolved.length === 0
+  /* What an Exit does now: the live route's segment while a slot carries it as the page shows it, After save for one the draft
+   * changed, else what it would do. */
+  const segmentOf = (exit: Exit | null, route: Route | null, edited: boolean): { node: ReactNode; down: boolean } => {
+    if (exit === null) return { node: <Quiet>—</Quiet>, down: false }
+    if (edited && exit.kind !== "direct" && exit.kind !== "block") return { node: <Quiet>After save</Quiet>, down: false }
+    const now = route && exitSegment(exit, { empty: emptyOwner(exit), line: routeLine(route, factsOf(route)) })
+    const segment = now && now.kind !== "none" ? now : previewSegment(exit, view, servers)
+    return segment === null ? { node: <Quiet>—</Quiet>, down: false } : { node: <RouteSegment segment={segment} view={view} servers={servers} className={SEGMENT} />, down: isDown(segment) }
+  }
+  const segments = rules.map((rule) => {
+    const same = unchanged(rule, stored)
+    const slotRule = same && live ? live.rules.find((r) => r.id === rule.id) : undefined
+    return segmentOf(rule.exit, live && slotRule ? ruleRoute(live, slotRule) : null, !isNew && !same)
+  })
+  const defSame = stored !== null && sameExit(stored.default, defaultExit)
+  const defSegment = segmentOf(defaultExit, live && defSame ? defaultRoute(live, view.routes) : null, !isNew && !defSame)
+
+  /* What the daemon refused of the last Save: a new route's name field says a name's refusal, a rule a refusal it pinned there, the
+   * bar the rest. */
+  const refusal = form.refusal
+  const pinnedAt = refusal?.pinned?.ruleIndex ?? null
+  const nameRefused = isNew && refusal !== null && NAME_REFUSALS.has(refusal.reason) ? refusalWords(refusal) : null
+  /* The name's field draws why it can't be saved; Create only waits for it. */
+  const nameBlocked = isNew && (typedName.trim() === "" || nameTooLong(typedName) || nameTaken(typedName, view.routes) || nameRefused !== null)
+  const barRefusal = refusal !== null && pinnedAt === null && nameRefused === null ? routeRefusalWords(refusal) : null
+  const pinOf = (i: number): Pin | null => {
+    if (refusal === null || pinnedAt !== i) return null
+    const { entryIndex, ref } = refusal.pinned ?? {}
+    return { ...(entryIndex !== undefined && { entryIndex }), ...(ref !== undefined && { ref: ref as Pin["ref"] & object }), words: pinWords(refusal) }
+  }
+  /* A refusal pinned to a rule opens its matches, where it names the item. */
+  const [heard, setHeard] = useState(refusal)
+  if (heard !== refusal) {
+    setHeard(refusal)
+    const at = pinnedAt === null ? undefined : rules[pinnedAt]
+    if (at) setEditing(at.key)
+  }
+
+  const searchOf = (rule: DraftRule, i: number): RuleSearch | null => {
+    if (q === "" || pending) return null
+    const verdict = drawn?.rules[i] ?? null
+    const found = ruleHas(rule, view.lists, q)
+    return { words: q, verdict, dim: verdict ? verdict.state === "missed" : !testing && !found, down: segments[i]?.down ?? false }
+  }
+  /* An address tested may meet a domain rule above its winner first on TCP, which a quiet note beside the search says. */
+  const winner = drawn?.winner ?? null
+  const earlier = drawn?.kind === "ipv4" && winner !== null ? drawn.earlierOtherKind.find((x) => x < winner) : undefined
+  useEffect(() => {
+    if (linked === null) return
+    box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(linked.key)}"]`)?.scrollIntoView({ block: "start" })
+  }, [linked])
+
+  const full = rules.length >= MAX_RULES
+  const addRule = () => {
+    if (out || full) return
+    const rule = blankRule()
+    setEditing(rule.key)
+    setRules([...rules, rule])
+  }
+  const moveRule = (from: number, to: number) => {
+    if (out || to === from || to < 0 || to >= rules.length) return
+    setRules(rules.toSpliced(from, 1).toSpliced(to, 0, rules[from] as DraftRule))
+  }
+  const removeRule = (i: number) => {
+    if (out) return
+    setRules(rules.toSpliced(i, 1))
+  }
+  /* A removed rule's control had the keys: Add rule takes them, so they never drop to the page. Only a removal: the page opening
+   * leaves the keys where the shell puts them. */
+  const ruleCount = useRef(rules.length)
+  useLayoutEffect(() => {
+    const removed = rules.length < ruleCount.current
+    ruleCount.current = rules.length
+    if (removed && document.activeElement === document.body) box.current?.querySelector<HTMLElement>("[data-add-rule]")?.focus({ preventScroll: true })
+  }, [rules.length])
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const at = (id: UniqueIdentifier) => rules.findIndex((r) => r.key === id)
+  const dropped = ({ active, over }: DragEndEvent) => { if (over) moveRule(at(active.id), at(over.id)) }
+  /* A dragged rule moves only up and down, and never past the first rule or the last: not into the search above, nor Add rule below. */
+  const inRules: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+    const bounds = rulesList.current?.getBoundingClientRect() ?? containerNodeRect
+    if (!draggingNodeRect || !bounds) return { ...transform, x: 0 }
+    const y = Math.min(Math.max(transform.y, bounds.top - draggingNodeRect.top), bounds.bottom - draggingNodeRect.bottom)
+    return { ...transform, x: 0, y }
+  }
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up rule ${at(active.id) + 1}.`,
+    onDragOver: ({ active, over }) => (over ? `Rule ${at(active.id) + 1} is over place ${at(over.id) + 1} of ${rules.length}.` : `Rule ${at(active.id) + 1} is over no place.`),
+    onDragEnd: ({ active, over }) => (over ? `Rule ${at(active.id) + 1} dropped at place ${at(over.id) + 1}.` : `Rule ${at(active.id) + 1} dropped.`),
+    onDragCancel: ({ active }) => `Rule ${at(active.id) + 1} put back.`,
+  }
+
+  const missing = missingOf(rules)
+  const nameTyped = typedName !== name
+  const canSave = (isNew || form.dirty) && !out && missing === null && !nameBlocked && rules.length > 0
+  /* Create takes the name as typed in its open field, as Enter would. */
+  const save = () => {
+    if (!canSave) return
+    if (nameTyped) edit({ name: typedName.trim() })
+    if (form.retries) form.retry()
+    else form.press()
+  }
+  const toMissing = () => {
+    if (missing === null) return
+    const rule = rules[missing.at] as DraftRule
+    const card = box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.key)}"]`)
+    card?.scrollIntoView({ block: "nearest" })
+    if (missing.what === "matches") setEditing(rule.key)
+    else card?.querySelector<HTMLElement>("[role=combobox]")?.focus({ preventScroll: true })
+  }
+  const discard = () => {
+    if (isNew) onCancel()
+    else form.discard()
+  }
+
+  const page = useLeaveBlocker({
+    leaves: (current, next) => (isNew ? (form.dirty || nameTyped) && !out : form.dirty || saving) && current.pathname !== next.pathname,
+    exempt: (next) => isNew && form.made !== null && next.pathname === routeAt(form.made),
+  })
+  const asks = page.asks && !saving
+  useLayoutEffect(() => { if (page.asks && saving) page.blocker.reset?.() }, [page.asks, page.blocker, saving])
+
+  const exitMenu = (value: LeafExit | null, label: string, onChange: (exit: LeafExit) => void) => (
+    <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" className="w-full" onChange={onChange} />
+  )
+  const shownName = rename?.shown ?? (name.trim() || "New route")
+  const defState = drawn === null ? null : drawn.winner === null ? "won" : "missed"
+  const showBar = isNew || form.dirty || saving || form.unheard
+  const dimmed = q !== "" && !pending
+
+  return (
+    <DialogDrafts.Provider value={page.drafts}>
+      <div ref={box} className="flex flex-col gap-4" data-control={stored ? actions.route(stored.id).control : undefined}>
+        <div className={HEADING_STACK}>
+          {/* While the name is typed its trouble makes way for it, and on a narrow page Delete too; matches GroupHeader. */}
+          <div ref={heading} data-slot="route-heading" className="group/heading flex min-h-7 min-w-0 items-start gap-2">
+            {troubles.length > 0 && <span className="flex h-7 shrink-0 items-center"><RatingMark rating="bad" label={troubles.map((t) => t.words).join(", ")} /></span>}
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <span className="min-w-0 max-w-[min(100%,24rem)]">
+                {rename !== null ? (
+                  /* A rename saves at once, and carries none of the rules' edits along. */
+                  <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} shown={rename.shown} start={rename.start} pending={rename.pending} waits={rename.waits} refusal={rename.refusal}
+                    refuse={(text) => (nameTooLong(text) ? NAME_TOO_LONG : nameTaken(text, view.routes, stored?.id) ? NAME_IN_USE : null)} onCommit={rename.onCommit} />
+                ) : (
+                  <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} commit="form" autoOpen shown={name} waits={out} refusal={form.refusal}
+                    refuse={(text) => (nameTooLong(text) ? NAME_TOO_LONG : nameTaken(text, view.routes) ? NAME_IN_USE : null)}
+                    onDraft={setTyping} onCommit={(next) => edit({ name: next })} />
+                )}
+              </span>
+              {troubles.length > 0 && (
+                <span className={cn("leading-7 group-has-[[data-editing]]/heading:hidden", TONE_TEXT.bad)}>{troubles.map((t) => t.words).join(", ")}</span>
+              )}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 @max-row/main:group-has-[[data-editing]]/heading:hidden">
+              {onDelete && <DeleteButton name={shownName} disabled={out || (rename?.waits ?? false)} onDelete={onDelete} />}
+            </span>
+          </div>
+          <ClientLinks users={users} servers={servers} />
+        </div>
+
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="w-full max-w-xl min-w-0 flex-1 basis-64" onKeyDown={(e) => { if (e.key === "Enter") setEntered(q) }}>
+            <SearchField value={search} onValueChange={setSearch} label="Search rules or test a domain or IP" placeholder="Search rules or test a domain/IP…"
+              icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
+          </div>
+          {matchError !== null ? (
+            <span role="status" data-slot="test-status" className={cn("text-xs", TONE_TEXT.warn)}>{matchError instanceof ApiError ? errorWords(matchError) : "Couldn't test"}</span>
+          ) : earlier !== undefined && <Quiet className="text-xs">Domain rule {earlier + 1} may match first on TCP</Quiet>}
+        </div>
+
+        <div className={cn("flex flex-col gap-2", showBar && "pb-20")}>
+          {rules.length > 0 && (
+            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[inRules]} onDragEnd={dropped} accessibility={{ announcements }}>
+              <SortableContext items={rules.map((r) => r.key)} strategy={verticalListSortingStrategy}>
+                <ol ref={rulesList} aria-label="Rules" className="flex flex-col gap-2">
+                  {rules.map((rule, i) => (
+                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out}
+                      search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
+                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, (exit) => changeRule(rule.key, { exit }))}
+                      segment={segments[i]?.node}
+                      onChange={(patch) => changeRule(rule.key, patch)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
+                  ))}
+                </ol>
+              </SortableContext>
+            </DndContext>
+          )}
+
+          {full ? (
+            <p data-slot="rule-limit" className={cn("bg-muted/50 text-muted-foreground flex min-h-11 w-full items-center justify-center rounded-lg border border-dashed text-xs transition-opacity", dimmed && DIM)}>
+              {MAX_RULES}-rule limit reached
+            </p>
+          ) : (
+            <button type="button" data-add-rule aria-disabled={out || undefined} onClick={() => { if (!out) addRule() }}
+              className={cn(ADD_RULE, dimmed && DIM)}>
+              <PlusIcon aria-hidden />Add rule
+            </button>
+          )}
+
+          <section aria-label="Everything else" data-match={defState ?? undefined}
+            className={cn(CARD, "bg-muted/50 dark:bg-muted/40", defState === "won" && (defSegment.down ? WON_DOWN : WON), defState === "missed" && DIM)}>
+            <div className={HEADER}>
+              <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
+              <div className="flex min-h-10 min-w-0 items-center px-2">
+                <Fact label="Everything else" lines={[{ words: "Traffic that no rule above matches" }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
+                  <span>Everything else</span>
+                  <InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0" />
+                </Fact>
+              </div>
+              <div className={RIGHT}>
+                <ExitLead />
+                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, (exit) => edit({ default: exit }))}</div>
+                <span className={LATENCY}>{defSegment.node}</span>
+              </div>
+              <span aria-hidden className={CONTROLS} />
+            </div>
+          </section>
+        </div>
+
+        {showBar && (
+          <div data-slot="draft-bar" className="bg-background/90 sticky bottom-0 z-10 -mx-4 mt-auto flex flex-wrap items-center gap-x-2 gap-y-2 border-t px-4 py-2.5 backdrop-blur lg:-mx-6 lg:px-6">
+            <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+              {barRefusal !== null && <p role="alert" className="text-destructive text-xs">{barRefusal}</p>}
+              {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
+              {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
+                <TextLink className="text-warning mr-auto" onClick={toMissing}>
+                  <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
+                </TextLink>
+              ) : isNew && rules.length === 0 ? <Quiet className="text-warning text-xs">Add at least one rule to create</Quiet>
+                : present.length > 0 && !isNew ? <Quiet className="text-xs">Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
+                : !isNew ? <Quiet className="text-xs">Unsaved changes</Quiet> : null}
+            </div>
+            <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save} label={isNew ? "New route" : "Unsaved changes"}
+              {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
+          </div>
+        )}
+
+        <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, heading.current?.querySelector<HTMLElement>("[data-slot=name-edit] input, [data-slot=name-edit] button"))}
+          onDiscard={() => { setTyping(null); form.discard() }} />
+      </div>
+    </DialogDrafts.Provider>
+  )
+}
+
+/** What the Exit does now, in its column: a press of its own, as tall as the Exit beside it. */
+const SEGMENT = "tap rounded-md px-1.5"
+
+/** Add rule: the full width of the rules, a dashed box as the Dashboard's Add box is. */
+const ADD_RULE = "bg-muted/50 text-foreground/70 border-muted-foreground/35 hover:bg-muted/80 focus-visible:ring-ring/50 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs/relaxed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
+
+const listedNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
+
+/** Stored rules keep the page's keys the draft gave them, so a rule added and saved keeps its card, and its open popover, as it lands. */
+function useRuleKeys(route: RouteView, drafted: { readonly current: readonly DraftRule[] }) {
+  const [keys, setKeys] = useState<ReadonlyMap<RuleId, string>>(new Map())
+  const fresh = route.rules.filter((r) => !keys.has(r.id))
+  const unsaved = drafted.current.filter((d) => d.id === null)
+  if (fresh.length > 0 && unsaved.length > 0) {
+    const added = fresh.map((r, i) => [r.id, unsaved[i]?.key ?? r.id] as const)
+    setKeys(new Map([...keys, ...added]))
+  }
+  return (id: RuleId) => keys.get(id) ?? id
+}
+
+function draftOf(route: RouteView, keyOf: (id: RuleId) => string): RouteDraft {
+  return { name: route.name, default: route.default, rules: route.rules.map((r) => ({ key: keyOf(r.id), id: r.id, inline: r.inline, refs: r.refs, exit: r.exit })) }
+}
+
+const print = (view: View, servers: Servers) => (field: keyof RouteDraft, value: RouteDraft[keyof RouteDraft]) => {
+  switch (field) {
+    case "name": return value as string
+    case "default": return `Everything else ${exitWords(value as Exit, view.groups, view.sources, servers, view.routes)}`
+    case "rules": return counted((value as readonly DraftRule[]).length, "rule")
+  }
+}
+
+/** A stored route at /routes/:id. */
+function StoredRoute({ route, view, servers, list }: { route: RouteView; view: View; servers: Servers; list: Read<unknown> }) {
+  const drafted = useRef<readonly DraftRule[]>([])
+  const keyOf = useRuleKeys(route, drafted)
+  const def: Form<RouteDraft, RouteInput, RouteView, ItemWay> = {
+    action: actions.route(route.id),
+    way: "save",
+    what: route.name,
+    blank: draftOf(route, keyOf),
+    stored: (data) => {
+      const now = (data as View | undefined)?.routes.find((r) => r.id === route.id)
+      return now ? { value: draftOf(now, keyOf), revision: now.revision } : null
+    },
+    body: bodyOf,
+    print: print(view, servers),
+    pinRevision: route.revision,
+    shows: () => true,
+    resentWhy: "changed since this Save",
+    ownsNoAnswer: true,
+  }
+  const form = useForm(def)
+  /* What the draft held as it was last drawn, which names the keys of the rules a Save adds. */
+  // oxlint-disable-next-line react-hooks/refs
+  drafted.current = form.shown.rules
+  const out = form.phase === "out"
+  /* The rename is a single control, as a group's is: the name over the route as stored, apart from the draft of its rules, so it
+   * changes no rule and reconnects no client. On a conflict the name goes back to what is stored, and Keep mine renames over the
+   * route as it is then. A landing moves the draft of the rules on to the route as stored then. */
+  const rename = useControl(actions.route(route.id), "rename")
+  const bodyOver = (r: RouteView, name: string): RouteInput => ({ name, default: r.default, rules: r.rules.map(toRuleInput) })
+  const pressRename = (name: string, canDraw: () => boolean) => rename.press(bodyOver(route, name), {
+    what: route.name, precondition: { kind: "replace", revision: route.revision },
+    /* A refused name is its field's to draw while the field can, and otherwise its toast's. */
+    shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
+    conflict: (data) => {
+      const then = (data as View).routes.find((r) => r.id === route.id)
+      if (!then) return null
+      return { kind: "control", theirs: then.name, mine: name, again: { pressed: bodyOver(then, name), precondition: { kind: "replace", revision: then.revision } } }
+    },
+  })
+  const renaming = isPending(rename.phase)
+  const [deleting, setDeleting] = useState(false)
+  return (
+    <>
+      <RouteEditor view={view} servers={servers} list={list} stored={route} form={form} out={out} saving={out && form.way === "save"}
+        rename={{ shown: rename.sent?.name || route.name, start: route.name, pending: renaming && rename.way === "rename", waits: renaming || out, refusal: rename.refusal, onCommit: pressRename }}
+        onCancel={() => form.discard()} onDelete={() => setDeleting(true)} />
+      {deleting && <DeleteDialog doomed={{ kind: "route", route }} view={view} servers={servers} list={list} onClose={() => setDeleting(false)} />}
+    </>
+  )
+}
+
+/** A new route at /route/new, of a routing profile at `?fromProfile=<list id>`: one blank rule to fill, or a rule of each of the
+ * profile's actions in its order, Block and Direct taken and a proxy's Exit the owner's to pick. */
+function NewRoute({ view, servers, list, from }: { view: View; servers: Servers; list: Read<unknown>; from: string | null }) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [opening] = useState(() => newId())
+  const [blank] = useState<RouteDraft>(() => {
+    const profile = from === null ? undefined : view.lists.find((l) => l.id === from)
+    const seeded = profile ? profileRules(profile).slice(0, MAX_RULES).map((r): DraftRule => ({ ...blankRule(), refs: r.refs, exit: r.exit })) : []
+    return {
+      name: freeName(profile?.name ?? "New route", view.routes.map((r) => r.name)),
+      default: profile?.kind === "feed" && profile.holds.kind === "profile" && profile.holds.defaultExit === "block" ? { kind: "block" } : { kind: "direct" },
+      rules: seeded.length > 0 ? seeded : [blankRule()],
+    }
+  })
+  const def: Form<RouteDraft, RouteInput, RouteView> = {
+    action: actions.createRoute(opening),
+    what: blank.name,
+    blank,
+    stored: (data, made) => {
+      const r = (data as View | undefined)?.routes.find((x) => x.id === made)
+      return r ? { value: draftOf(r, (id) => id), revision: r.revision } : null
+    },
+    body: bodyOf,
+    print: () => null,
+    shows: () => true,
+    ownsNoAnswer: true,
+  }
+  const form = useForm(def) as unknown as FormOf
+  const out = form.phase === "out"
+  const made = !out && form.made !== null && view.routes.some((r) => r.id === form.made) ? form.made : undefined
+  useEffect(() => { if (made !== undefined) void navigate(routeAt(made), { replace: true }) }, [made, navigate])
+  const cancel = () => {
+    if (out) return
+    if ((location.state as { inApp?: boolean } | null)?.inApp) void navigate(-1)
+    else void navigate("/")
+  }
+  return <RouteEditor view={view} servers={servers} list={list} stored={null} form={form} out={out} saving={out} rename={null} onCancel={cancel} onDelete={null} />
+}
+
+const RouteWaiting = () => (
+  <div className="flex flex-col gap-4">
+    <Skeleton className="h-8 w-48 rounded-md" />
+    <Skeleton className="h-7 w-full rounded-md" />
+    {[0, 1, 2].map((i) => <Skeleton key={i} className="h-11 w-full rounded-lg" />)}
+  </div>
+)
+
+function RouteBody({ view }: { view: View }): ReactNode {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const servers = useServerIndex()
+  const list = useRead(serversRead)
+  const route = view.routes.find((r) => r.id === id)
+  /* A route that leaves the view, deleted from here or elsewhere, leaves for the Dashboard; an address that never had one is Not found. */
+  const [showed, setShowed] = useState<string | null>(null)
+  if (route && showed !== route.id) setShowed(route.id)
+  const gone = !route && showed === id
+  useEffect(() => { if (gone) void navigate("/") }, [gone, navigate])
+  if (!route) return gone ? null : <NotFound />
+  return <StoredRoute key={route.id} route={route} view={view} servers={servers} list={list} />
+}
+
+/* Each profile it opens of is a draft of its own, so a new one of another profile starts over. */
+function NewRouteBody({ view }: { view: View }) {
+  const servers = useServerIndex()
+  const list = useRead(serversRead)
+  const from = useSearchParams()[0].get(FROM_PROFILE)
+  return <NewRoute key={from ?? ""} view={view} servers={servers} list={list} from={from} />
+}
+
+/** A stored route's page, at /routes/:id. */
+export function RoutePage() {
+  return <Loaded query={stateRead} skeleton={<RouteWaiting />}>{(view) => <RouteBody view={view} />}</Loaded>
+}
+
+/** A new route's page, at /route/new. */
+export function NewRoutePage() {
+  return <Loaded query={stateRead} skeleton={<RouteWaiting />}>{(view) => <NewRouteBody view={view} />}</Loaded>
+}

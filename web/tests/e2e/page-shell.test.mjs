@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, ruleList, seedRules, source, splitRouteView } from "./fake-daemon.mjs"
+import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
   refreshButton, requests, rowOf, rule, seedTroubled, tile, toast, toneOf, until, weekButton,
@@ -1217,13 +1217,12 @@ describe("Delete's dialog and the focus", () => {
   })
 
   test("17. Enter on Remove rule hands the keys on to Close once the rule is removed, never leaving them on the dialog's frame", async () => {
-    daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
-    daemon.set({ splitRoutes: new Map([["sr-tv", splitRouteView("sr-tv", 1, { name: "Home", default: { kind: "direct" }, rules: [{ id: "r1", list: "us", exit: { kind: "block" } }] }, [])]]) })
-    const { page, close } = await open("rule-lists", { width: 1440 })
+    daemon.set(library([manualList("us", "US streaming", "video.example\n")], [routeOf("sr-tv", "Home", { kind: "direct" }, [routeRule("r1", { kind: "block" }, { refs: [{ source: "us", slice: "" }] })])]))
+    const { page, close } = await open("rulesets/us", { width: 1440 })
     try {
-      await page.getByRole("complementary", { name: "List inspector" }).getByRole("button", { name: "Delete US streaming", exact: true }).click()
+      await page.locator("[data-slot=main]").getByRole("button", { name: "Delete US streaming", exact: true }).click()
       const dialog = page.getByRole("alertdialog", { name: "Delete US streaming?" })
-      const remove = dialog.getByRole("button", { name: "Remove rule of Home" })
+      const remove = dialog.getByRole("button", { name: "Remove rule 1 of Home" })
       await remove.focus()
       await page.keyboard.press("Enter")
       await remove.waitFor({ state: "detached" })
@@ -1436,14 +1435,14 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       await apiKey.waitFor()
       assert.ok(parseFloat(await apiKey.evaluate((el) => getComputedStyle(el).fontSize)) >= 16, "phone input font size stays >= 16px")
 
-      // Rule lists toolbar Search and + Add rule list match at 36px on touch.
-      daemon.set(seedRules(ruleList("us", "US streaming", "video.example\n")))
-      await page.goto(daemon.url + "rule-lists")
-      const ruleSearch = page.getByRole("textbox", { name: "Search rule lists" }).locator("..")
-      const addList = page.getByRole("button", { name: "Add rule list" })
+      // Rulesets' toolbar Search and + Add match at 36px on touch.
+      daemon.set(library([manualList("us", "US streaming", "video.example\n")]))
+      await page.goto(daemon.url + "rulesets")
+      const listSearch = page.getByRole("textbox", { name: "Search rulesets, tags, or test a domain or IP" }).locator("..")
+      const addList = page.getByRole("button", { name: "Add ruleset" })
       await addList.waitFor()
-      assert.equal(Math.round((await ruleSearch.boundingBox()).height), 36, "rule-lists Search is 36px on touch")
-      assert.equal(Math.round((await addList.boundingBox()).height), 36, "+ Add rule list matches Search at 36px on touch")
+      assert.equal(Math.round((await listSearch.boundingBox()).height), 36, "Rulesets' Search is 36px on touch")
+      assert.equal(Math.round((await addList.boundingBox()).height), 36, "+ Add matches Search at 36px on touch")
 
       // Dropdown radio items and Select options reach 44px on touch.
       await page.getByRole("button", { name: /^Theme/ }).click()

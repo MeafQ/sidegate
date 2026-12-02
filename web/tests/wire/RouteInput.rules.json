@@ -1,0 +1,57 @@
+{
+  "name": "Home",
+  "default": {
+    "kind": "direct"
+  },
+  "rules": [
+    {
+      "id": "r1",
+      "inline": [],
+      "refs": [
+        {
+          "source": "streaming",
+          "slice": ""
+        }
+      ],
+      "exit": {
+        "kind": "group",
+        "group": "mine"
+      }
+    },
+    {
+      "inline": [
+        "Tracker.Example",
+        "192.0.2.0/24"
+      ],
+      "refs": [
+        {
+          "source": "bundle",
+          "slice": "netflix"
+        },
+        {
+          "source": "bundle",
+          "slice": "youtube"
+        }
+      ],
+      "exit": {
+        "kind": "all"
+      }
+    },
+    {
+      "inline": [],
+      "refs": [
+        {
+          "source": "profile",
+          "slice": "proxy"
+        },
+        {
+          "source": "profile",
+          "slice": "block:ips"
+        }
+      ],
+      "exit": {
+        "kind": "block"
+      }
+    }
+  ]
+}

@@ -152,10 +152,12 @@ function patternCause(p) {
 }
 /** As Go's encoding/json reads `value` into the type `shape` names: null leaves a value its zero and a pointer or a list
  * nil, which is null here; a field it doesn't know or a type that doesn't fit is no request of its form, undefined. A shape is
- * "string", "bool", "int", "float", "*string", a one-item array for a list, or an object of fields. */
+ * "string", "bool", "int", "float", "*string", "*float", "*bool", a one-item array for a list, or an object of fields. */
 const ZERO = { string: "", bool: false, int: 0, float: 0 }
 const goDecode = (shape, value) => {
   if (shape === "*string") return value === null || typeof value === "string" ? value : undefined
+  if (shape === "*float") return value === null || typeof value === "number" ? value : undefined
+  if (shape === "*bool") return value === null || typeof value === "boolean" ? value : undefined
   /* A pointer to an object the caller decodes on its own: here it is null, or left out. */
   if (shape === "null") return value === null ? null : undefined
   /* A pointer to an object: null, or the object decoded. */
@@ -183,7 +185,7 @@ const goDecode = (shape, value) => {
 const AMONG = { not: "bool", values: ["string"] }
 const UNFORMED = { status: 400, kind: "validation", reason: "malformed", message: "That request isn't in the expected form." }
 const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", message: "This build takes no updates." }
-const EXIT = { kind: "string", server: "string", group: "string", source: "string", split: "string" }
+const EXIT = { kind: "string", server: "string", group: "string", source: "string", route: "string" }
 const SLOT = { name: "string", exit: EXIT }
 /** As Go's decodeSlotEdit: each arm of a slot's edit by its keys, spelled exactly. */
 const SLOT_EDIT_FIELDS = { rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"] }
@@ -210,10 +212,9 @@ function decodeSlotEdit(value, raw = "") {
   }
   return { edit: value }
 }
-const SPLIT_ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", list: "string", exit: EXIT }] }
-const PICK = { kind: "string", tags: ["string"], bucket: "string" }
-const RULE_LIST = { name: "string", origin: { kind: "string", text: "*string", sourceId: "*string", pick: { pointer: PICK } } }
-const RULE_SOURCE = { name: "string", url: "string", refreshEverySeconds: "float", paused: "bool", initial: { kind: "string", listName: "*string", tags: ["string"] } }
+const ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", inline: ["string"], refs: [{ source: "string", slice: "string" }], exit: EXIT }] }
+const LIST = { kind: "string", name: "string", text: "*string", url: "*string", refreshEverySeconds: "*float", paused: "*bool" }
+const MATCH = { query: "string", draft: { pointer: { rules: [{ id: "string", inline: ["string"], refs: [{ source: "string", slice: "string" }] }] } } }
 const SOURCE = { name: "string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const MEMBERS = { sources: AMONG, countries: AMONG, protocols: AMONG, include: "string", exclude: "string", box: "*string" }
 /** A rule as Go's decoder leaves it, a nil list as an empty one, or undefined. */
@@ -260,12 +261,6 @@ const isPrivate = ([a, b]) => PRIVATE.some(([net, bits, octets = 1]) => {
   return value >> shift === net >> shift
 })
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
-/** Go's rulelist.Parse of pasted text, for what the checks type: the domains and ranges it accepts, or its refusal. */
-function parseEntries(text) {
-  const read = readEntries(text)
-  return read.refusal ? read : { domainCount: read.domains.size, ipCount: read.ips.size }
-}
-
 /** Go's rulelist.ParseDestination: a host name or a public IPv4 address as a match test types it, or its refusal. */
 function destinationOf(query) {
   const q = query.trim().toLowerCase().replace(/\.$/, "")
@@ -273,7 +268,7 @@ function destinationOf(query) {
   const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(q)
   if (ip && ip.slice(1, 5).every((o) => Number(o) <= 255 && String(Number(o)) === o)) {
     const octets = ip.slice(1, 5).map(Number)
-    if (isPrivate(octets)) return refused("privateDestination", "Private IP addresses aren't matched by rule lists.")
+    if (isPrivate(octets)) return refused("privateDestination", "Private IP addresses aren't matched by lists.")
     return { kind: "ipv4", normalized: octets.join("."), octets }
   }
   if (q.includes(":")) return refused("ipv6Destination", "IPv6 is not supported.")
@@ -328,61 +323,202 @@ function readEntries(text) {
   return { domains, ips }
 }
 
-/** A pasted rule list as Go sends it, and what it stores of it beside. `rest` changes either. */
-export const ruleList = (id, name, text = "video.example\n", rest = {}) => {
-  const { domainCount = 0, ipCount = 0 } = parseEntries(text)
-  return { id, revision: 1, name, origin: { kind: "manual" }, domainCount, ipCount, skipped: 0, state: null, text, ...rest }
+/* ── Lists and routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+ * The fake stores a list as { kind, id, revision, name, …, slices } with its slices beside it, keyed by slice name, and a route as
+ * { id, revision, name, default, rules: [{ id, inline, refs, exit }] }, inline entries in the core's syntax. A slice holds sample
+ * entries in the core's syntax, which a match test reads, and the counts the view shows, which may stand for more than the samples.
+ * A test or the preview seeds them with `daemon.set(library(lists, routes))`; the default seed has none, as Go's has none.
+ *
+ *   slice({ domains, ips, domainCount, ipCount, skipped, updatedAt, failure })   one stored slice
+ *   manualList(id, name, text, rest)                                             pasted text, its whole slice read of the text
+ *   feedList(id, name, { url, holds, catalog, profile, slices, fetch, … })        a feed: holds { kind: "single" } |
+ *                                                                                  { kind: "geodat", format } | { kind: "profile", … }
+ *   routeOf(id, name, default, rules, revision)  and  rule(id, exit, { inline, refs })   a stored route and one of its rules
+ *   library(lists, routes)                                                        what `daemon.set` takes: { lists, routes } maps
+ *   ruleView(id, exit, rest)                                                       one rule of a slot, running on its Exit
+ *   homeLibrary({ exits })                                                        the L2 shell's library over the default catalogue
+ *   GEOSITE, GEOIP, PROFILE, profileBucket                                        what a .dat bundle and a routing profile hold
+ *
+ * homeLibrary's ids: lists "geosite" (geosite.dat, tags youtube, google, netflix, telegram, category-ads-all and anthropic-beta,
+ * the last missing upstream), "geoip" (geoip.dat: ru, telegram, private), "roscom" (RoscomVPN profile: block, proxy and direct
+ * cells), "ads" (Ad feed, a single feed whose reads time out), "work" (Work tools) and "streaming" (Streaming), both pasted;
+ * routes "home" (Home, rules h1–h5, Everything else Direct) and "work" (Work, rules w1–w3). */
+
+/** One stored slice of a list. */
+export const slice = ({ domains = [], ips = [], domainCount, ipCount, skipped = 0, updatedAt = H(1), failure = null } = {}) => ({
+  domains, ips, domainCount: domainCount ?? domains.length, ipCount: ipCount ?? ips.length, skipped, updatedAt, failure,
+})
+
+/** Pasted text, stored with its text and its whole slice as Go reads the text. `rest` changes any of it. */
+export const manualList = (id, name, text = "video.example\n", rest = {}) => {
+  const read = readEntries(text)
+  const entries = read.refusal ? {} : { domains: [...read.domains], ips: [...read.ips] }
+  return { kind: "manual", id, revision: 1, name, text, slices: { "": slice(entries) }, ...rest }
 }
 
-/** A rule source as the fake stores it, its URL beside what its view shows. */
-export const ruleSource = (id, name, { url = `https://lists.example/${id}`, holds = { kind: "single" }, fetch = {}, refreshEverySeconds = 21_600, paused = false, revision = 1 } = {}) => ({
-  id, revision, name, url, holds, refreshEverySeconds, paused, dueAt: H(-5),
+/** A feed as the fake stores it: its URL beside what its view shows, the catalog of a bundle's tags, a profile's buckets as it last read
+ * them, and its slices. */
+export const feedList = (id, name, { url = `https://lists.example/${id}`, holds = { kind: "single" }, catalog = [], profile = null, slices = {}, fetch = {}, refreshEverySeconds = 21_600, paused = false, revision = 1, dueAt = H(-5) } = {}) => ({
+  kind: "feed", id, revision, name, url, holds, catalog, profile, refreshEverySeconds, paused, dueAt, slices,
   fetch: { outcome: "ok", checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, retryAfter: null, missingTags: [], ...fetch },
 })
-/** A list picked of a source, `entries` domains of it accepted. */
-export const pickedList = (id, name, sourceId, pick, { entries = 14, ipCount = 0, skipped = 0, state = {}, revision = 1, ...rest } = {}) => ({
-  id, revision, name, origin: { kind: "from", sourceId, pick }, domainCount: entries, ipCount, skipped,
-  state: { updatedAt: H(1), addedAt: null, failureCode: null, missingTags: [], removedUpstream: false, ...state }, ...rest,
-})
-/** A single URL and its one list, both at `id`, as a test seeds them: `source` changes the source, the rest the list. */
-export const remoteRuleList = (id, name, { source: of = {}, ...list } = {}) => ({ source: ruleSource(id, name, of), list: pickedList(id, name, id, { kind: "whole" }, list) })
-/** What `daemon.set` takes to seed rule lists and sources: each a pasted list, or `{ source, list }` or `{ source, lists }`. */
-export const seedRules = (...items) => {
-  const sources = items.flatMap((i) => (i.source ? [i.source] : []))
-  const lists = items.flatMap((i) => (i.source ? (i.lists ?? [i.list]) : [i]))
-  return { ruleSources: new Map(sources.map((x) => [x.id, x])), ruleLists: new Map(lists.map((l) => [l.id, l])) }
-}
 
-const tagCount = (name, domains, ips = 0, skipped = 0) => ({ name, domains, ips, skipped })
-/** What a geosite.dat and a geoip.dat hold, by their tags in order of name, as Go's inspection gives them. */
-export const GEOSITE = { format: "geosite", tags: [tagCount("category-ads-all", 6200, 0, 12), tagCount("google", 900), tagCount("netflix", 120), tagCount("youtube", 401, 0, 4)] }
-export const GEOIP = { format: "geoip", tags: [tagCount("cn", 0, 7400), tagCount("private", 0, 14), tagCount("telegram", 0, 22)] }
-/** A Happ or INCY routing profile as Go's inspection gives it, its buckets in the order they match. */
-const bucketInfo = (bucket, { domains = 0, ips = 0, skipped = 0, missing = [] } = {}) => ({
-  bucket, action: bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct", kind: bucket.endsWith("Ip") ? "ips" : "domains", domains, ips, skipped, missing,
+/** One rule of a stored route. */
+export const rule = (id, exit, { inline = [], refs = [] } = {}) => ({ id, inline, refs, exit })
+/** A stored route. */
+export const routeOf = (id, name, def, rules, revision = 1) => ({ id, revision, name, default: def, rules })
+/** What `daemon.set` takes to seed lists and routes. */
+export const library = (lists = [], routes = []) => ({ lists: new Map(lists.map((l) => [l.id, l])), routes: new Map(routes.map((r) => [r.id, r])) })
+
+const tagCount = (name, domains, ips = 0, skipped = 0, entries = undefined) => ({ name, domains, ips, skipped, ...(entries ? { entries } : {}) })
+const sites = (...names) => ({ domains: names.map((n) => `domain:${n}`), ips: [] })
+const ranges = (...prefixes) => ({ domains: [], ips: prefixes })
+/** What a geosite.dat and a geoip.dat hold, by their tags in order of name, as Go's inspection gives them, each with sample entries
+ * a rule that loads it matches. */
+export const GEOSITE = { format: "geosite", tags: [
+  tagCount("category-ads-all", 3811, 0, 12, sites("doubleclick.net", "googlesyndication.com", "ads.example")), tagCount("google", 2104, 0, 0, sites("google.com", "googleapis.com", "gstatic.com", "youtube.com")),
+  tagCount("netflix", 86, 0, 0, sites("netflix.com", "nflxvideo.net")), tagCount("telegram", 31, 0, 0, sites("telegram.org", "t.me")),
+  tagCount("youtube", 412, 0, 4, sites("youtube.com", "youtu.be", "ytimg.com", "googlevideo.com")),
+] }
+export const GEOIP = { format: "geoip", tags: [tagCount("private", 0, 14, 0, ranges("203.0.113.0/24")), tagCount("ru", 0, 9340, 0, ranges("77.88.0.0/18", "87.250.224.0/19", "198.51.100.0/24")), tagCount("telegram", 0, 22, 0, ranges("149.154.160.0/20", "91.108.4.0/22"))] }
+/** A Happ or INCY routing profile as Go's inspection gives it, its buckets in the order they match, each with sample entries. */
+const bucketInfo = (bucket, { domains = 0, ips = 0, skipped = 0, missing = [], entries } = {}) => ({
+  bucket, cell: `${bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct"}:${bucket.endsWith("Ip") ? "ips" : "domains"}`,
+  action: bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct", kind: bucket.endsWith("Ip") ? "ips" : "domains", domains, ips, skipped, missing,
+  ...(entries ? { entries } : {}),
 })
+export const profileBucket = bucketInfo
 export const PROFILE = {
   name: "RoscomVPN", defaultExit: "proxy", order: ["block", "proxy", "direct"], routeOrder: "block-proxy-direct", domainStrategy: "IPIfNonMatch", fingerprint: "5f2b0c3a", ignored: ["DnsHosts", "FakeDNS", "UseChunkFiles"],
-  buckets: [bucketInfo("BlockSites", { domains: 743, skipped: 12 }), bucketInfo("ProxySites", { domains: 1210, skipped: 3 }), bucketInfo("DirectSites", { domains: 50_211, skipped: 40 }),
-    bucketInfo("DirectIp", { ips: 36_912 })],
+  buckets: [bucketInfo("BlockSites", { domains: 743, skipped: 12, entries: sites("torrent-tracker.example", "malware.example") }), bucketInfo("ProxySites", { domains: 1906, skipped: 3, entries: sites("instagram.com", "x.com", "youtube.com") }),
+    bucketInfo("DirectSites", { domains: 1120, skipped: 40, entries: sites("yandex.ru", "vk.com", "gosuslugi.ru") }), bucketInfo("DirectIp", { ips: 36_912, entries: ranges("77.88.0.0/18", "87.250.224.0/19") })],
 }
-export const profileBucket = bucketInfo
-const BUCKETS = ["BlockSites", "BlockIp", "ProxySites", "ProxyIp", "DirectSites", "DirectIp"]
-const BUCKET_LABELS = { BlockSites: "Block sites", BlockIp: "Block IPs", ProxySites: "Proxy sites", ProxyIp: "Proxy IPs", DirectSites: "Direct sites", DirectIp: "Direct IPs" }
+/** The view's word of what a feed holds. */
+const holdsOut = (l) => (l.holds.kind === "geodat" ? { kind: "geodat", format: l.holds.format, tags: l.catalog.length } : l.holds)
+/** The slice a profile bucket is stored as, read whole. */
+const cellOf = (b, updatedAt) => slice({ ...(b.entries ?? {}), domainCount: b.domains, ipCount: b.ips, skipped: b.skipped, updatedAt })
+/** The slice a rule loads of a bundle's tag. */
+const tagSlice = (t, updatedAt) => slice({ ...(t.entries ?? {}), domainCount: t.domains, ipCount: t.ips, skipped: t.skipped, updatedAt })
+
+/** The L2 shell's library, over the default catalogue unless `exits` says otherwise: Home's five rules, Work's three. */
+export function homeLibrary({ exits = {} } = {}) {
+  const to = { fast: { kind: "group", group: AURORA_GROUP }, nl: { kind: "server", server: "l-ams" }, us: { kind: "server", server: "l-fra" }, offline: { kind: "server", server: "l-par" }, ...exits }
+  const geosite = feedList("geosite", "geosite.dat", {
+    url: "https://cdn.example/rules/geosite.dat", holds: { kind: "geodat", format: "geosite" }, refreshEverySeconds: 86_400,
+    catalog: GEOSITE.tags,
+    fetch: { outcome: "partial", checkedAt: H(2), updatedAt: H(2) },
+    slices: {
+      youtube: tagSlice(GEOSITE.tags.find((t) => t.name === "youtube"), H(2)), google: tagSlice(GEOSITE.tags.find((t) => t.name === "google"), H(2)),
+      "category-ads-all": tagSlice(GEOSITE.tags.find((t) => t.name === "category-ads-all"), H(2)),
+      "anthropic-beta": slice({ domains: ["domain:anthropic.com"], domainCount: 14, updatedAt: H(50), failure: "missing_tag" }),
+    },
+  })
+  const geoip = feedList("geoip", "geoip.dat", {
+    url: "https://cdn.example/rules/geoip.dat", holds: { kind: "geodat", format: "geoip" }, refreshEverySeconds: 86_400, catalog: GEOIP.tags, fetch: { checkedAt: H(2), updatedAt: H(2) },
+    slices: { ru: tagSlice(GEOIP.tags.find((t) => t.name === "ru"), H(2)) },
+  })
+  const roscom = feedList("roscom", "RoscomVPN", {
+    url: "https://routing.example/roscom.json", holds: { kind: "profile", profileName: "RoscomVPN", order: ["block", "proxy", "direct"], defaultExit: "proxy" }, refreshEverySeconds: 86_400,
+    profile: PROFILE, fetch: { checkedAt: H(0.7), updatedAt: H(0.7) }, slices: Object.fromEntries(PROFILE.buckets.map((b) => [b.cell, cellOf(b, H(0.7))])),
+  })
+  const ads = feedList("ads", "Ad feed", {
+    url: "https://raw.githubusercontent.com/org/lists/main/ads.txt", refreshEverySeconds: 3600,
+    fetch: { outcome: "failed", failures: 4, failureCode: "timeout", checkedAt: H(0.3), updatedAt: H(72), retryAfter: H(-0.2) },
+    slices: { "": slice({ domains: ["domain:doubleclick.net", "domain:adservice.google.com", "domain:ads.example"], domainCount: 48_210, skipped: 31, updatedAt: H(72) }) },
+  })
+  const work = manualList("work", "Work tools", "slack.com\nzoom.us\ngithub.com\nnotion.so\nlinear.app\nfigma.com\natlassian.net\nfull:vpn.corp.example\n198.51.100.0/24\n" +
+    "okta.com\n1password.com\nmiro.com\nloom.com\ndropbox.com\nbox.com\nasana.com\ntrello.com\nmonday.com\n", { updatedAt: H(24 * 6) })
+  const streaming = manualList("streaming", "Streaming", Array.from({ length: 24 }, (_, i) => ["twitch.tv", "hulu.com", "disneyplus.com", "primevideo.com", "hbomax.com", "crunchyroll.com", "vimeo.com", "dazn.com"][i % 8].replace(/^/, i < 8 ? "" : `cdn${Math.floor(i / 8)}.`)).join("\n"))
+  const home = routeOf("home", "Home", { kind: "direct" }, [
+    rule("h1", to.fast, { inline: ["domain:custom.com", "203.0.113.0/24"], refs: [{ source: "geosite", slice: "youtube" }, { source: "roscom", slice: "proxy" }, { source: "work", slice: "" }] }),
+    rule("h2", to.nl, { refs: [{ source: "ads", slice: "" }, { source: "geosite", slice: "category-ads-all" }] }),
+    rule("h3", to.us, { inline: ["domain:googlevideo.com"], refs: [{ source: "geosite", slice: "google" }, { source: "streaming", slice: "" }] }),
+    rule("h4", { kind: "direct" }, { inline: ["198.51.100.0/24", "192.0.2.0/24", "domain:gosuslugi.ru"], refs: [{ source: "geoip", slice: "ru" }, { source: "roscom", slice: "direct" }] }),
+    rule("h5", to.offline, { inline: ["domain:claude.ai", "domain:anthropic.com"], refs: [{ source: "geosite", slice: "anthropic-beta" }] }),
+  ], 4)
+  const workRoute = routeOf("work", "Work", { kind: "all" }, [
+    rule("w1", to.fast, { refs: [{ source: "work", slice: "" }] }),
+    rule("w2", to.nl, { refs: [{ source: "roscom", slice: "block" }] }),
+    rule("w3", { kind: "direct" }, { inline: ["domain:intranet.example"] }),
+  ], 2)
+  return library([geosite, geoip, roscom, ads, work, streaming], [home, workRoute])
+}
+
+const PRIVATE_V4 = [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16], ["224.0.0.0", 4], ["240.0.0.0", 4]]
+const V4 = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
+const v4Value = (addr) => {
+  const m = V4.exec(addr)
+  if (!m || m.slice(1, 5).some((o) => Number(o) > 255)) return null
+  return m.slice(1, 5).reduce((n, o) => n * 256 + Number(o), 0)
+}
+const top = (value, bits) => (bits === 0 ? 0 : Math.floor(value / 2 ** (32 - bits)))
+const overlaps = ([a, x], [b, y]) => top(a, Math.min(x, y)) === top(b, Math.min(x, y))
+const v4Text = (n) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join(".")
+/** Go's netip prefix of an address or a CIDR, or null: [value, bits], or "ipv6" for one of IPv6. */
+const prefixOf = (entry) => {
+  const [addr, bits, ...more] = entry.split("/")
+  if (more.length > 0) return null
+  if (addr.includes(":") && /^[0-9a-f:.]+$/.test(addr) && (bits === undefined || /^(0|[1-9]\d{0,2})$/.test(bits))) return "ipv6"
+  const value = v4Value(addr)
+  if (value === null) return null
+  if (bits === undefined) return [value, 32]
+  if (!/^(0|[1-9]\d?)$/.test(bits) || Number(bits) > 32) return null
+  return [value, Number(bits)]
+}
+const label = (l) => l !== "" && l.length <= 63 && /^[a-z0-9-]+$/.test(l) && !l.startsWith("-") && !l.endsWith("-")
+/** Go's rulelist hostname: lower-case labels, not all digits at the end. */
+const isHostname = (name) => name !== "" && name.length <= 253 && name.split(".").every(label) && !/^\d+$/.test(name.split(".").at(-1))
+const dotted = (name) => isHostname(name) && name.includes(".")
+const named = (prefix, name, ok) => (ok ? { at: prefix + name } : { fault: "invalid" })
+const checkIP = (p) => {
+  if (p === "ipv6") return { fault: "ipv6" }
+  if (PRIVATE_V4.some(([a, bits]) => overlaps(p, [v4Value(a), bits]))) return { fault: "private" }
+  return { at: `${v4Text(p[0] - (p[0] % 2 ** (32 - p[1])))}/${p[1]}` }
+}
+/** Go's rulelist.ParseEntry: one entry as a rule's own is typed, in the core's syntax, or its fault. */
+export function parseEntry(raw) {
+  const entry = raw.trim().toLowerCase()
+  if (entry === "" || /[\r\n]/.test(entry)) return { fault: "invalid" }
+  if (entry.includes(",")) {
+    const [type, rest] = [entry.slice(0, entry.indexOf(",")).trim(), entry.slice(entry.indexOf(",") + 1)]
+    const val = rest.split(",")[0].trim()
+    if (type === "domain-suffix" || type === "host-suffix") return named("domain:", val.replace(/^\./, ""), isHostname(val.replace(/^\./, "")))
+    if (type === "domain" || type === "host") return named("full:", val, dotted(val))
+    if (type === "ip-cidr") { const p = prefixOf(val); return p === null ? { fault: "invalid" } : checkIP(p) }
+    if (type === "ip-cidr6") return { fault: "ipv6" }
+    return { fault: "invalid" }
+  }
+  if (entry.startsWith("||")) {
+    const rest = entry.slice(2)
+    const name = rest.replace(/\^$/, "")
+    return /[$/*]/.test(rest) || name.includes("^") ? { fault: "invalid" } : named("domain:", name, dotted(name))
+  }
+  if (entry.startsWith("domain:")) return named("domain:", entry.slice(7), isHostname(entry.slice(7)))
+  if (entry.startsWith("full:")) return named("full:", entry.slice(5), dotted(entry.slice(5)))
+  const p = prefixOf(entry)
+  if (p !== null) return checkIP(p)
+  if (entry.startsWith("+.")) return named("domain:", entry.slice(2), isHostname(entry.slice(2)))
+  const name = entry.startsWith("*.") ? entry.slice(2) : entry.startsWith(".") ? entry.slice(1) : entry
+  return named("domain:", name, dotted(name))
+}
+const isDomainEntry = (entry) => entry.startsWith("domain:") || entry.startsWith("full:")
+
 /** The bundle at a URL: one a test seeds for it, or a geosite.dat or geoip.dat by its file. Any other holds one list. */
 const bundleAt = (bundles, url) => {
   if (bundles.has(url)) return bundles.get(url)
   const file = URL.canParse(url) ? new URL(url).pathname.toLowerCase() : ""
   return file.endsWith("/geosite.dat") ? GEOSITE : file.endsWith("/geoip.dat") ? GEOIP : null
 }
-/** Go's pickedTags: 1 to 64 valid tags, each in lower case, sorted and once each. */
-function admitTags(tags) {
-  const refuse = (message) => ({ refusal: { status: 422, kind: "validation", reason: "badSelection", message } })
-  const keys = new Set(tags.map((t) => t.trim().toLowerCase()))
-  if ([...keys].some((k) => !/^[a-z0-9_.!-]{1,64}$/.test(k))) return refuse("A tag is letters, digits and - _ . ! only.")
-  if (keys.size === 0 || keys.size > LIMITS.maxSelectedTags) return refuse(`A rule list picks 1 to ${LIMITS.maxSelectedTags} tags.`)
-  return { tags: [...keys].toSorted() }
-}
+/** Go's rulelist.ValidTag. */
+const validTag = (name) => /^[a-z0-9_.!-]{1,64}$/.test(name)
+const CELLS = ["block:domains", "block:ips", "proxy:domains", "proxy:ips", "direct:domains", "direct:ips"]
+const ACTIONS = ["block", "proxy", "direct"]
+/** Go's validSlice: a slice a list can hold, whatever it holds now. */
+const validSlice = (l, name) => (l.kind === "manual" || l.holds.kind === "single" ? name === ""
+  : l.holds.kind === "geodat" ? validTag(name) : CELLS.includes(name) || ACTIONS.includes(name))
+/** Go's expand: the slices a ref stands for, a profile action's cells. */
+const expand = (l, name) => (l?.kind === "feed" && l.holds.kind === "profile" && !name.includes(":") ? [`${name}:domains`, `${name}:ips`] : [name])
+
 /** Go's nameKey: a name as two names are compared. */
 const nameKey = (name) => name.trim().toLowerCase()
 /** Go's CanonicalURL of an https URL with no user info, or null: one URL however it is written. */
@@ -394,16 +530,16 @@ const canonicalUrl = (raw) => {
   return { key: `https://${u.host}${path}${u.search}`, host: u.hostname.replace(/^\[|\]$/g, ""), authority: u.host, address: path === "/" ? u.host : u.host + path, hasQuery: u.search !== "" }
 }
 
-/** Stands in for Go's Exit admission: one arm, and only that arm's field. Split exits are allowed on slots only. */
+/** Stands in for Go's Exit admission: one arm, and only that arm's field. A route is an Exit of a slot only. */
 const LEAF_EXIT_FIELDS = { server: ["server"], group: ["group"], source: ["source"], all: [], direct: [], block: [] }
-const SLOT_EXIT_FIELDS = { ...LEAF_EXIT_FIELDS, split: ["split"] }
-const badExit = (exit, allowSplit = false) => {
-  const fields = allowSplit ? SLOT_EXIT_FIELDS : LEAF_EXIT_FIELDS
+const SLOT_EXIT_FIELDS = { ...LEAF_EXIT_FIELDS, route: ["route"] }
+const badExit = (exit, allowRoute = false) => {
+  const fields = allowRoute ? SLOT_EXIT_FIELDS : LEAF_EXIT_FIELDS
   return !exit || !fields[exit.kind] || Object.keys(exit).some((k) => k !== "kind" && !fields[exit.kind].includes(k)) || fields[exit.kind].some((k) => !exit[k])
 }
 
 /** Whether two Exits are one: the same arm on the same item. */
-const sameExit = (a, b) => a?.kind === b?.kind && a.server === b.server && a.group === b.group && a.source === b.source && a.split === b.split
+const sameExit = (a, b) => a?.kind === b?.kind && a.server === b.server && a.group === b.group && a.source === b.source && a.route === b.route
 
 const running = (exit) => (exit.kind === "direct"
   ? { status: "direct", downReason: null, server: null, appliedServer: null, applied: { kind: "direct" } }
@@ -411,32 +547,29 @@ const running = (exit) => (exit.kind === "direct"
   : { status: "serving", downReason: null, server: exit.server ?? "l-ams", appliedServer: exit.server ?? "l-ams", applied: { kind: "up", server: exit.server ?? "l-ams" } })
 
 /** One rule of a slot as Go sends it, running on its Exit: `rest` changes any of it. */
-export const ruleView = (id, list, exit, rest = {}) => ({ id, list, exit, ...running(exit), leavingBy: null, pending: false, listPending: false, ...rest })
+export const ruleView = (id, exit, rest = {}) => {
+  const { status, downReason, server, appliedServer, applied } = running(exit)
+  return { id, exit, status, downReason, server, appliedServer, applied, leavingBy: null, pending: false, entriesPending: false, ...rest }
+}
 
-/** A split route as Go sends it. */
-export const splitRouteView = (id, revision, input, usedBy = []) => ({
-  id, revision, name: input.name, default: input.default,
-  rules: (input.rules ?? []).map((r) => ({ id: r.id, list: r.list, exit: r.exit })),
-  usedBy,
-})
-
-/** A slot running on what was asked of it. When `exit.kind === "split"`, its default status and rules come from `splitRoutes` (or `input.default`/`input.rules`). */
-export const slotView = (id, version, input, splitRoutes = undefined) => {
-  const sr = input.exit?.kind === "split" ? splitRoutes?.get(input.exit.split) : undefined
-  const leafExit = input.default ?? sr?.default ?? input.exit
+/** A slot running on what was asked of it. On a route (`exit.kind === "route"`) its default and rules are the route's in `routes`, or
+ * `input.default` and `input.rules`, each a stored rule or a rule view. */
+export const slotView = (id, version, input, routes = undefined) => {
+  const route = input.exit?.kind === "route" ? routes?.get(input.exit.route) : undefined
+  const leafExit = input.default ?? route?.default ?? input.exit
   const { applied, ...now } = running(leafExit)
-  const rawRules = input.rules ?? sr?.rules ?? []
-  const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.list, r.exit)))
+  const rawRules = input.rules ?? route?.rules ?? []
+  const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.exit)))
   return {
-    id, version, createdAt: new Date().toISOString(), name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, rules, leavingBy: null, pending: false,
+    createdAt: new Date().toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
-    unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"],
+    unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"], rules,
   }
 }
 
 /** A slot after a change: what UniFi holds for it stays, as it does on the gateway. */
-const revised = (existing, id, version, input, splitRoutes = undefined) => {
-  const next = slotView(id, version, input, splitRoutes)
+const revised = (existing, id, version, input, routes = undefined) => {
+  const next = slotView(id, version, input, routes)
   if (existing) next.createdAt = existing.createdAt
   return existing ? { ...next, runtime: { ...existing.runtime, applied: next.runtime.applied }, unifi: { ...existing.unifi, name: input.name } } : next
 }
@@ -637,8 +770,28 @@ export function unifiLogin(token, req, res) {
   return true
 }
 
+/** Go's fetchFailureDetail. */
+const FETCH_DETAIL = { timeout: "Request timed out", network: "Could not connect", address_blocked: "Private address blocked", redirect_refused: "Redirect to plain HTTP refused",
+  too_many_redirects: "Too many redirects", bad_encoding: "Unsupported content encoding", invalid_location: "Must start with https://" }
+/** As Go's fetchRefusal: a read a write needed that failed, by why, never quoting the URL. `missing` names the tags a bundle lacked. */
+const fetchRefusal = (code, missing = []) => {
+  const invalid = (reason, message, rest = {}) => ({ status: 422, kind: "validation", reason, message, ...rest })
+  switch (code) {
+    case "too_large": return invalid("tooLarge", "The rule list is too large.")
+    case "too_many_entries": return invalid("tooManyEntries", "The rule list has too many entries.")
+    case "no_usable_entries": return invalid("noUsableEntries", "No domains or IPv4 addresses were found.")
+    case "unknown_format": case "malformed": return invalid("unsupportedFormat", "That file isn't a rule list the gateway can read.")
+    case "format_changed": return invalid("formatChanged", "That URL holds something else now. Inspect it again.")
+    case "missing_tag": return invalid("missingTag", "Some tags aren't in the bundle.", missing.length > 0 ? { detail: missing.join(", ") } : {})
+    case "budget_exceeded": return invalid("budgetExceeded", "The routes together would match more than the gateway has room for.")
+    case "deeplink_not_supported": return DEEPLINK
+  }
+  const detail = code.startsWith("http_") ? `HTTP ${code.slice(5)}` : FETCH_DETAIL[code] ?? "Fetch failed"
+  return invalid("fetchFailed", `${detail}.`, { detail })
+}
+
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/rule-sources/inspect", "api/rule-lists/match"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match"]
 
 const RELEASE = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 /** Go's releaseVersion.above. */
@@ -664,24 +817,25 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       catalogue,
       slots: new Map([["eu", slotView("eu", 3, slotInput("EU"))]]),
       groups: new Map([[AURORA_GROUP, auroraGroup(["eu"])]]),
-      splitRoutes: new Map(),
+      /** Routes as stored, inline entries in the core's syntax. */
+      routes: new Map(),
       writes: new Map(),
       deletedAt: new Map(),
       sources: new Map([["aurora", ordered(source(1), catalogue)]]),
       secrets: new Map([["aurora", { url: "https://aurora.example/sub" }]]),
-      /** Rule sources, each with its URL beside what its view shows, and rule lists as their views, a pasted one's text beside. */
-      ruleSources: new Map(),
-      ruleLists: new Map(),
+      /** Lists as stored: pasted text with its text, a feed with its URL, catalog and profile, each with its slices. */
+      lists: new Map(),
       /** All servers' own: its forced moves. */
       builtIn: { moves7d: 0 },
-      /** Whether the slots' rules are more than the core takes, so a slot's write with rules is refused. */
+      /** Why every read of a feed's URL fails, a failure code, or null. */
       listFetchAnswer: null,
-      listFetchCounts: { domainCount: 1, ipCount: 1, skipped: 0 },
+      /** What a URL that holds one list holds, as Go's page daemon reads every such URL. */
+      listFetchEntries: { domains: ["domain:example.com"], ips: ["192.0.2.0/24"], skipped: 0 },
       /** Bundles of tagged lists by URL, beside the geosite.dat and geoip.dat any URL names by its file. */
       listBundles: new Map(),
       /** Routing profiles by URL, as Go's inspection gives each. */
       listProfiles: new Map(),
-      /** How long a fetch of a rule list's URL takes, an inspection's or a write's. */
+      /** How long a read of a feed's URL takes, an inspection's or a write's. */
       listFetchMs: 0,
       settings: { ...SETTINGS, revision: 5 },
       referenced: new Set(),
@@ -727,42 +881,129 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   }
   reset()
 
-  /** The direct slots and split routes whose exits or rules hold, in Go's world.referencing order. */
+  /** The direct slots and routes whose exits or rules hold, in Go's world.referencing order. `holds` is asked of an Exit, and of a
+   * rule too for a route's rule. */
   const usedWhere = (holds) => {
     const out = []
     const slots = [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))
     for (const slot of slots) {
-      if (slot.exit.kind !== "split" && holds({ exit: slot.exit, list: null })) out.push({ kind: "slot", slot: slot.id })
+      if (slot.exit.kind !== "route" && holds({ exit: slot.exit, rule: null })) out.push({ kind: "slot", slot: slot.id })
     }
     /* As Go's world.reverts: where a timed switch returns counts as a use. */
     for (const slot of slots) {
-      if (slot.revert && holds({ exit: slot.revert.exit, list: null })) out.push({ kind: "slotRevert", slot: slot.id })
+      if (slot.revert && holds({ exit: slot.revert.exit, rule: null })) out.push({ kind: "slotRevert", slot: slot.id })
     }
-    for (const sr of [...s.splitRoutes.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
-      if (holds({ exit: sr.default, list: null })) out.push({ kind: "split", split: sr.id, rule: null })
-      for (const r of sr.rules) {
-        if (holds({ exit: r.exit, list: r.list })) out.push({ kind: "split", split: sr.id, rule: r.id })
+    for (const route of [...s.routes.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
+      if (holds({ exit: route.default, rule: null })) out.push({ kind: "route", route: route.id, rule: null })
+      for (const r of route.rules) {
+        if (holds({ exit: r.exit, rule: r })) out.push({ kind: "route", route: route.id, rule: r.id })
       }
     }
     return out
   }
-  /** As Go's splitUsedBy: the slots on the split route, then those whose timed switch returns to it, each in ID order. */
-  const splitUsedBy = (id) => {
+  /** As Go's routeUsedBy: the slots on the route, then those whose timed switch returns to it, each in ID order. */
+  const routeUsedBy = (id) => {
     const slots = [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))
-    const on = (exit) => exit?.kind === "split" && exit.split === id
+    const on = (exit) => exit?.kind === "route" && exit.route === id
     return [...slots.filter((slot) => on(slot.exit)).map((slot) => ({ kind: "slot", slot: slot.id })), ...slots.filter((slot) => on(slot.revert?.exit)).map((slot) => ({ kind: "slotRevert", slot: slot.id }))]
   }
-  const leafExitOf = (exit) => (exit?.kind === "split" ? s.splitRoutes.get(exit.split)?.default ?? { kind: "direct" } : exit)
-  const syncSlotToSplit = (slot, sr) => {
+  /** As Go's listUsedBy: each rule that refers to the list, by its route in ID order. */
+  const listUsedBy = (id) => usedWhere(({ rule: r }) => r !== null && r.refs.some((ref) => ref.source === id)).filter((u) => u.kind === "route")
+  const leafExitOf = (exit) => (exit?.kind === "route" ? s.routes.get(exit.route)?.default ?? { kind: "direct" } : exit)
+  const syncSlotToRoute = (slot, route) => {
     const was = new Map((slot.rules ?? []).map((r) => [r.id, r]))
-    const rules = sr.rules.map((r) => {
+    const rules = route.rules.map((r) => {
       const old = was.get(r.id)
-      if (old && JSON.stringify(old.exit) === JSON.stringify(r.exit)) return { ...old, list: r.list }
-      const next = ruleView(r.id, r.list, r.exit)
+      if (old && JSON.stringify(old.exit) === JSON.stringify(r.exit)) return old
+      const next = ruleView(r.id, r.exit)
       return s.holdReadback ? { ...next, appliedServer: old?.appliedServer ?? null, applied: old?.applied ?? { kind: "down", reason: "unselected" }, pending: true } : next
     })
-    const { applied, ...now } = running(sr.default)
+    const { applied, ...now } = running(route.default)
     return { ...slot, ...now, rules, runtime: { ...slot.runtime, applied } }
+  }
+  /** Every slot on route `id` follows it as it now stands. */
+  const syncSlotsOn = (id) => {
+    const route = s.routes.get(id)
+    for (const [sid, slot] of s.slots) {
+      if (slot.exit.kind === "route" && slot.exit.route === id && route) s.slots.set(sid, syncSlotToRoute(slot, route))
+    }
+  }
+
+  /** Every stored slice, as Go's published slices, by source and slice. */
+  const allSlices = () => [...s.lists.values()].flatMap((l) => Object.entries(l.slices).map(([name, sl]) => ({ source: l.id, slice: name, ...sl })))
+    .toSorted((a, b) => bytewise(a.source, b.source) || bytewise(a.slice, b.slice))
+  /** A stored slice, or one a write is loading in `loaded`, by `source\0slice`. */
+  const sliceAt = (source, name, loaded = undefined) => loaded?.get(`${source}\0${name}`) ?? s.lists.get(source)?.slices[name]
+  /** What a rule matches together: its own entries and every stored slice it refers to, counted as the view counts them. */
+  const unionOf = (r, loaded = undefined) => {
+    const [domains, ips] = [new Set(r.inline.filter(isDomainEntry)), new Set(r.inline.filter((e) => !isDomainEntry(e)))]
+    let [moreDomains, moreIps] = [0, 0]
+    for (const ref of r.refs) {
+      for (const name of expand(s.lists.get(ref.source), ref.slice)) {
+        const sl = sliceAt(ref.source, name, loaded)
+        if (!sl) continue
+        if (sl.domainCount === sl.domains.length) sl.domains.forEach((d) => domains.add(d))
+        else moreDomains += sl.domainCount
+        if (sl.ipCount === sl.ips.length) sl.ips.forEach((d) => ips.add(d))
+        else moreIps += sl.ipCount
+      }
+    }
+    return { domains: domains.size + moreDomains, ips: ips.size + moreIps }
+  }
+  /** As Go's admitRef: why a route can't newly refer to a slice, or null, adding what a read loads of a bundle's tag to `loaded`. A ref
+   * the route had keeps what it stands for. */
+  const admitRef = (ref, had, loaded) => {
+    const l = s.lists.get(ref.source)
+    if (!l) return { status: 422, kind: "validation", reason: "listGone", message: "That list is gone." }
+    if (!validSlice(l, ref.slice)) return { status: 422, kind: "validation", reason: "badSelection", message: "That list holds nothing of that name." }
+    if (had) return null
+    const stored = l.slices[ref.slice]
+    const empty = { status: 422, kind: "validation", reason: "sliceEmpty", message: "That list has no entries loaded yet." }
+    if (l.kind === "feed" && l.holds.kind === "geodat") {
+      if (stored?.updatedAt) return null
+      if (s.listFetchAnswer) return fetchRefusal(s.listFetchAnswer)
+      const tag = l.catalog.find((t) => t.name === ref.slice)
+      if (!tag) return fetchRefusal("missing_tag", [ref.slice])
+      loaded.set(`${ref.source}\0${ref.slice}`, tagSlice(tag, now()))
+      return null
+    }
+    if (l.kind === "feed" && l.holds.kind === "profile") {
+      let cells = 0
+      for (const cell of expand(l, ref.slice)) {
+        const held = l.slices[cell]
+        if (held && held.failure === "missing_upstream" && cell === ref.slice) return { status: 422, kind: "validation", reason: "bucketRemoved", message: "That routing profile no longer holds it." }
+        if (held) cells++
+      }
+      return cells === 0 ? { ...empty, message: "That routing profile holds none of it." } : null
+    }
+    return !stored || stored.domainCount + stored.ipCount === 0 ? empty : null
+  }
+  /** As Go's stageSlices: every slice no rule stands for any more goes, a bundle's tag and a profile's cell its profile dropped. */
+  const collectSlices = () => {
+    const used = new Set([...s.routes.values()].flatMap((r) => r.rules.flatMap((x) => x.refs.flatMap((ref) => expand(s.lists.get(ref.source), ref.slice).map((n) => `${ref.source}\0${n}`)))))
+    for (const l of s.lists.values()) {
+      if (l.kind !== "feed") continue
+      const kept = Object.entries(l.slices).filter(([name, sl]) => used.has(`${l.id}\0${name}`) || !(l.holds.kind === "geodat" || (l.holds.kind === "profile" && sl.failure === "missing_upstream")))
+      if (kept.length !== Object.keys(l.slices).length) s.lists.set(l.id, { ...l, slices: Object.fromEntries(kept) })
+    }
+  }
+  const routeOut = (route) => ({
+    id: route.id, revision: route.revision, name: route.name, default: route.default,
+    rules: route.rules.map((r) => ({ id: r.id, inline: [...r.inline], refs: r.refs.map(({ source, slice: name }) => ({ source, slice: name })), exit: r.exit, ...unionOf(r) })),
+    usedBy: routeUsedBy(route.id),
+  })
+  const sliceOut = (name, sl) => ({ slice: name, domains: sl.domainCount, ips: sl.ipCount, skipped: sl.skipped, updatedAt: sl.updatedAt, failure: sl.failure })
+  /** The hosts VPN subscriptions are fetched from, whose providers write a token in the path. */
+  const subscriptionHosts = () => new Set([...s.sources.values()].flatMap((x) => (x.origin.kind === "remote" && x.origin.host ? [x.origin.host.replace(/^\[|\]$/g, "").toLowerCase()] : [])))
+  /** A list as Go's view has it: a feed's URL as much as it may show. A write's answer, its key's receipt, shows the host alone. */
+  const listOut = (l, receipt = false) => {
+    const head = { kind: l.kind, id: l.id, revision: l.revision, name: l.name }
+    const slices = Object.entries(l.slices).toSorted(([a], [b]) => bytewise(a, b)).map(([name, sl]) => sliceOut(name, sl))
+    if (l.kind === "manual") return { ...head, slices, usedBy: listUsedBy(l.id) }
+    const at = canonicalUrl(l.url)
+    const [address, hasHidden] = at === null ? ["", true] : receipt ? [at.authority, at.address !== at.authority || at.hasQuery]
+      : subscriptionHosts().has(at.host) ? [at.authority, true] : [at.address, at.hasQuery]
+    return { ...head, address, hasHidden, holds: holdsOut(l), refreshEverySeconds: l.refreshEverySeconds, paused: l.paused, dueAt: l.dueAt, fetch: l.fetch, slices, usedBy: listUsedBy(l.id) }
   }
   /** What All servers resolves to, as Go's world has it. */
   const allServers = () => s.catalogue.filter((l) => l.presence === "present" && l.supported && s.sources.has(l.source)).map((l) => l.id)
@@ -786,13 +1027,14 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       || (exit?.kind === "server" && serversGo.includes(exit.server)) || (exit?.kind === "all" && emptiesAll))
     return { serversGo, goes, using }
   }
-  /** Go's refName: a slot's name, or a split route's name with its rule's list. */
+  /** Go's refName: a slot's name, or a route's with its rule's place or Default. */
   const routeNames = (routes) => routes.map((ref) => {
     if (ref.kind === "slot") return s.slots.get(ref.slot)?.name ?? ref.slot
     if (ref.kind === "slotRevert") return `${s.slots.get(ref.slot)?.name ?? ref.slot} (when its timed switch ends)`
-    const sr = s.splitRoutes.get(ref.split)
-    const list = ref.rule && sr?.rules.find((r) => r.id === ref.rule)?.list
-    return list ? `${sr.name} (${s.ruleLists.get(list)?.name ?? ""})` : sr?.name ?? ref.split
+    const route = s.routes.get(ref.route)
+    if (ref.rule === null) return `${route?.name ?? ref.route} (Default)`
+    const at = route?.rules.findIndex((r) => r.id === ref.rule) ?? -1
+    return at >= 0 ? `${route.name} (rule ${at + 1})` : route?.name ?? ref.route
   }).join(", ")
   /** As Go's DeleteSource, for the route and for another writer: refused while a slot uses what it removes, and else the
    * groups it leaves go and its servers' ticks with it. The refusal, or null once it is done. */
@@ -827,7 +1069,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const { goes, using } = deletionOf(sub.id)
     return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id) }
   }
-  const splitOut = (sr) => ({ ...sr, usedBy: splitUsedBy(sr.id) })
   /** Whether a slot on `exit` goes through servers. */
   const onVpn = (exit) => {
     const leaf = leafExitOf(exit)
@@ -840,7 +1081,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   const editSlot = (id, existing, intent) => {
     const exitChanged = !sameExit(intent.exit, existing.exit)
     const version = existing.version + 1
-    const made = exitChanged ? revised(existing, id, version, intent, s.splitRoutes)
+    const made = exitChanged ? revised(existing, id, version, intent, s.routes)
       : { ...existing, name: intent.name, revert: intent.revert, version, unifi: { ...existing.unifi, name: intent.name } }
     const next = s.holdReadback && exitChanged
       ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
@@ -858,18 +1099,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       editSlot(id, slot, { name: slot.name, exit: slot.revert.exit, revert: null })
       emit("slot", { slot: id })
     }
-  }
-  const listOut = ({ text: _text, autoNamed: _auto, matches: _matches, ...list }) => ({ ...list, usedBy: usedWhere((r) => r.list === list.id) })
-  /** The hosts VPN subscriptions are fetched from, whose providers write a token in the path. */
-  const subscriptionHosts = () => new Set([...s.sources.values()].flatMap((x) => (x.origin.kind === "remote" && x.origin.host ? [x.origin.host.replace(/^\[|\]$/g, "").toLowerCase()] : [])))
-  /** A rule source as Go's view has it: what its URL may show, and every rule of its lists. A write's answer, its key's receipt, shows
-   * the host alone. */
-  const ruleSourceOut = ({ url: raw, ...src }, receipt = false) => {
-    const at = canonicalUrl(raw)
-    const [address, hasHidden] = at === null ? ["", true] : receipt ? [at.authority, at.address !== at.authority || at.hasQuery]
-      : subscriptionHosts().has(at.host) ? [at.authority, true] : [at.address, at.hasQuery]
-    const usedBy = [...s.ruleLists.values()].filter((l) => l.origin.kind === "from" && l.origin.sourceId === src.id).toSorted((a, b) => bytewise(a.id, b.id)).flatMap((l) => listOut(l).usedBy)
-    return { ...src, address, hasHidden, usedBy }
   }
   const builtInOut = () => {
     const resolved = allServers()
@@ -891,9 +1120,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
 
   const view = () => ({
     revision: s.revision, generatedAt: now(), slots: [...s.slots.values()], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
-    splitRoutes: [...s.splitRoutes.values()].map(splitOut).toSorted((a, b) => bytewise(a.id, b.id)),
-    ruleSources: [...s.ruleSources.values()].map((src) => ruleSourceOut(src)).toSorted((a, b) => bytewise(a.id, b.id)),
-    ruleLists: [...s.ruleLists.values()].map(listOut).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
+    routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
+    lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
     /* A row a test writes without a trouble has none. */
     vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, ...f })) },
@@ -972,8 +1200,11 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       res.writeHead(code, { "Content-Type": "application/json", ...headers })
       res.end(JSON.stringify(data))
     }
-    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy }) =>
-      revision === undefined ? json(status, { kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }), ...(usedBy?.length && { usedBy }) }) : json(status, { kind, reason, message, revision }, { ETag: `"${revision}"` })
+    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy, ruleIndex, entryIndex, entry, fault, ref }) =>
+      revision === undefined ? json(status, {
+        kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }), ...(usedBy?.length && { usedBy }),
+        ...(ruleIndex !== undefined && { ruleIndex }), ...(entryIndex !== undefined && { entryIndex, entry, fault }), ...(ref && { ref }),
+      }) : json(status, { kind, reason, message, revision }, { ETag: `"${revision}"` })
 
     if (!url.pathname.startsWith(base)) { res.writeHead(404); return res.end() }
     if (s.unifi !== null && !unifiLogin(s.unifi, req, res)) { entry.status = 403; return }
@@ -1108,7 +1339,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       return
     }
     /** As Go's admitExit / admitLeafExit: why a route can't be pointed at an Exit, or null. */
-    const exitRefusal = (exit, allowSplit = false) => {
+    const exitRefusal = (exit, allowRoute = false) => {
       const refused = (reason, message) => ({ status: 422, kind: "validation", reason, message })
       switch (exit.kind) {
         case "group": {
@@ -1117,8 +1348,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         }
         case "source": return !s.sources.has(exit.source) ? refused("sourceGone", "That source is gone.")
           : s.catalogue.some((l) => l.source === exit.source && l.presence === "present") ? null : refused("sourceEmpty", "That source has no servers now.")
-        case "split": return !allowSplit ? refused("malformed", "A split route can't use another split route.")
-          : s.splitRoutes.has(exit.split) ? null : refused("splitRouteGone", "That split route is gone.")
+        case "route": return !allowRoute ? refused("malformed", "A route can't point at another route.")
+          : s.routes.has(exit.route) ? null : { status: 404, kind: "validation", reason: "routeGone", message: "That route is gone." }
         case "all": return allServers().length === 0 ? refused("builtInEmpty", "No source has a server now.") : null
         case "server": return s.catalogue.some((l) => l.id === exit.server) ? null : refused("serverGone", "That server is gone.")
         default: return null
@@ -1133,13 +1364,13 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const { value: input, problem: unread } = parse()
       if (unread) return fail(unread)
       if (!goDecode(SLOT, input)) return fail(UNFORMED)
-      if (badExit(input?.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, split route, all servers, Direct or Block." })
+      if (badExit(input?.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit }, s.splitRoutes)
+      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit }, s.routes)
       s.slots.set(id, next)
       refreshUsedBy()
       emit("slot", { slot: id })
@@ -1156,7 +1387,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const { edit, refusal } = decodeSlotEdit(value, body)
       if (refusal) return fail(refusal)
       if (edit.kind === "rename" && !edit.name.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
-      if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, split route, all servers, Direct or Block." })
+      if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
@@ -1200,68 +1431,113 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       emit("slot", { slot: id })
       return json(200, {})
     }
-    const splitRoute = rel.match(/^api\/split-routes\/([^/]+)$/)
-    if (splitRoute && req.method === "PUT") {
-      const id = decodeURIComponent(splitRoute[1])
-      const existing = s.splitRoutes.get(id)
+    const routeAt = rel.match(/^api\/routes\/([^/]+)$/)
+    const invalid = (reason, message, at = {}) => fail({ status: 422, kind: "validation", reason, message, ...at })
+    if (routeAt && req.method === "PUT") {
+      const id = decodeURIComponent(routeAt[1])
+      const existing = s.routes.get(id)
       const missing = preconditionMissing(req)
       if (missing) return fail(missing)
-      const { value: input, problem: unread } = parse()
+      const { value, problem: unread } = parse()
       if (unread) return fail(unread)
-      if (!goDecode(SPLIT_ROUTE, input)) return fail(UNFORMED)
-      if (!input?.rules) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A split route's rules is a list, [] for none." })
-      if (badExit(input.default, false)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, all servers, Direct or Block." })
-      const ruleIds = new Set()
-      for (const r of input.rules) {
-        if (r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id)) return fail({ status: 422, kind: "validation", reason: "badId", message: "A rule ID is 1 to 32 letters, digits, dashes and underscores." })
-        if (r.id && ruleIds.has(r.id)) return fail({ status: 422, kind: "validation", reason: "malformed", message: `rule "${r.id}" is malformed or repeated` })
-        if (r.id) ruleIds.add(r.id)
-        if (badExit(r.exit, false)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group or source, all servers, Direct or Block." })
-      }
-      const problem = precondition(req, existing, "splitRouteGone")
-      if (problem) return fail(problem)
-      if (!existing && !/^[a-zA-Z0-9_-]{1,32}$/.test(id)) return fail({ status: 422, kind: "validation", reason: "badId", message: "A split route ID is 1 to 32 letters, digits, dashes and underscores." })
-      if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A split route needs a name." })
-      const nameKey = input.name.trim().toLowerCase()
-      if ([...s.splitRoutes.values()].some((sr) => sr.id !== id && sr.name.trim().toLowerCase() === nameKey)) return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "That name is already in use." })
-      if (!existing && input.rules.length === 0) return fail({ status: 422, kind: "validation", reason: "ruleMissing", message: "A new split route needs at least one rule." })
-      if (input.rules.length > MAX_RULES) return fail({ status: 422, kind: "validation", reason: "tooManyRules", message: `A split route takes at most ${MAX_RULES} rules.` })
-      if (input.rules.some((r) => !r.list)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Each rule needs a rule list." })
-      if (new Set(input.rules.map((r) => r.list)).size < input.rules.length) return fail({ status: 422, kind: "validation", reason: "duplicateRuleList", message: "Two rules are on one list." })
-      const defaultChanged = !existing || JSON.stringify(existing.default) !== JSON.stringify(input.default)
-      const refusedDef = defaultChanged ? exitRefusal(input.default, false) : null
-      if (refusedDef) return fail(refusedDef)
-      const was = new Map((existing?.rules ?? []).map((r) => [r.id, r]))
+      if (!goDecode(ROUTE, value)) return fail(UNFORMED)
+      /* What was sent, null read as Go reads it: an empty request. */
+      const input = { name: "", ...value }
+      /* As Go's tryRoute: the default and each rule as the handler reads them, before anything stored is. */
+      if (badExit(input.default)) return invalid("malformed", "An Exit is one server, group or source, all servers, Direct or Block.")
+      if (!Array.isArray(input.rules)) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A route's rules is a list, [] for none." })
       const rules = []
-      for (const r of input.rules) {
-        const on = s.ruleLists.get(r.list)
-        if (!on) return fail({ status: 422, kind: "validation", reason: "ruleListGone", message: "That rule list is gone." })
-        if (on.domainCount + on.ipCount === 0) return fail({ status: 422, kind: "validation", reason: "ruleListEmpty", message: "Rule list has no entries loaded yet." })
-        const rid = r.id || `rule-${++s.cursor}`
-        const refused = JSON.stringify(was.get(rid)?.exit) !== JSON.stringify(r.exit) ? exitRefusal(r.exit, false) : null
-        if (refused) return fail(refused)
-        rules.push({ id: rid, list: r.list, exit: r.exit })
+      for (const [i, sent] of input.rules.entries()) {
+        const r = sent ?? {}
+        if (!Array.isArray(r.inline) || !Array.isArray(r.refs)) return invalid("malformed", "A rule's inline and refs are lists, [] for none.", { ruleIndex: i })
+        const inline = []
+        let bytes = 0
+        for (const [j, entry] of r.inline.entries()) {
+          bytes += Buffer.byteLength(entry) + 1
+          const read = parseEntry(entry)
+          if (read.fault) return invalid("badRuleEntry", `"${entry}" is no domain or public IPv4 range.`, { ruleIndex: i, entryIndex: j, entry, fault: read.fault })
+          if (!inline.includes(read.at)) inline.push(read.at)
+        }
+        if (bytes > LIMITS.maxInlineBytes) return invalid("tooManyEntries", `A rule holds at most ${LIMITS.maxInlineEntries} entries of its own, in ${LIMITS.maxInlineBytes} bytes.`, { ruleIndex: i })
+        if (r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id)) return invalid("badId", "A rule ID is 1 to 32 letters, digits, dashes and underscores.")
+        if (r.exit?.kind === "route" && !badExit(r.exit, true)) return invalid("malformed", "A route can't point at another route.", { ruleIndex: i })
+        if (badExit(r.exit)) return invalid("malformed", "An Exit is one server, group or source, all servers, Direct or Block.")
+        rules.push({ id: r.id || `rule${++s.cursor}`, inline, refs: r.refs.map((x) => ({ source: x?.source ?? "", slice: x?.slice ?? "" })), exit: r.exit })
       }
-      const rev = (existing?.revision ?? s.deletedAt.get(`split/${id}`) ?? 0) + 1
-      const sr = { id, revision: rev, name: stored(input.name), default: input.default, rules }
-      s.splitRoutes.set(id, sr)
-      for (const [sid, slot] of s.slots) {
-        if (slot.exit.kind === "split" && slot.exit.split === id) s.slots.set(sid, syncSlotToSplit(slot, sr))
+      /* As Go's PutRoute.perform. */
+      const problem = precondition(req, existing, "routeGone")
+      if (problem) return fail(problem)
+      if (!existing && !/^[a-zA-Z0-9_-]{1,32}$/.test(id)) return invalid("badId", "A route ID is 1 to 32 letters, digits, dashes and underscores.")
+      if (!input.name.trim()) return invalid("nameMissing", "A route needs a name.")
+      if ([...input.name.trim()].length > LIMITS.maxNameLength) return invalid("nameTooLong", `A name is at most ${LIMITS.maxNameLength} characters.`)
+      if ((!existing || nameKey(existing.name) !== nameKey(input.name)) && [...s.routes.values()].some((r) => r.id !== id && nameKey(r.name) === nameKey(input.name))) return invalid("nameTaken", "That name is already in use.")
+      if (!existing && rules.length === 0) return invalid("ruleMissing", "A new route needs at least one rule.")
+      if (rules.length > MAX_RULES) return invalid("tooManyRules", `A route takes at most ${MAX_RULES} rules.`)
+      const [ids, refs] = [new Set(), new Set()]
+      for (const [i, r] of rules.entries()) {
+        const at = { ruleIndex: i }
+        if (ids.has(r.id)) return invalid("malformed", `rule "${r.id}" is malformed or repeated`, at)
+        if (r.inline.length + r.refs.length === 0) return invalid("ruleEmpty", "A rule matches at least one entry or list.", at)
+        if (r.inline.length > LIMITS.maxInlineEntries) return invalid("tooManyEntries", "A rule holds too many entries of its own.", at)
+        if (r.refs.length > LIMITS.maxRefs) return invalid("tooManyEntries", `A rule matches at most ${LIMITS.maxRefs} lists.`, at)
+        for (const ref of r.refs) {
+          const key = `${ref.source}\0${ref.slice}`
+          if (ref.source === "" || refs.has(key)) return invalid("repeatedRef", "A route matches each list once.", at)
+          refs.add(key)
+        }
+        ids.add(r.id)
       }
+      for (const [i, r] of rules.entries()) {
+        const cellOfAction = r.refs.find((ref) => /^[^:]*:./.test(ref.slice) && refs.has(`${ref.source}\0${ref.slice.split(":")[0]}`))
+        if (cellOfAction) return invalid("actionAndCell", "A route matches a profile's action or that action's own lists, not both.", { ruleIndex: i })
+      }
+      if (!existing || !sameExit(existing.default, input.default)) {
+        const refusedDefault = exitRefusal(input.default)
+        if (refusedDefault) return fail(refusedDefault)
+      }
+      /* As Go's admitRules: each ref, then the rule's Exit unless the rule kept it. */
+      const had = new Set((existing?.rules ?? []).flatMap((r) => r.refs.map((ref) => `${ref.source}\0${ref.slice}`)))
+      const was = new Map((existing?.rules ?? []).map((r) => [r.id, r]))
+      const loaded = new Map()
+      for (const [i, r] of rules.entries()) {
+        for (const ref of r.refs) {
+          const refused = admitRef(ref, had.has(`${ref.source}\0${ref.slice}`), loaded)
+          if (refused) return fail({ ...refused, ruleIndex: i, ref })
+        }
+        if (was.has(r.id) && sameExit(was.get(r.id).exit, r.exit)) continue
+        const refusedExit = exitRefusal(r.exit)
+        if (refusedExit) return fail({ ...refusedExit, ruleIndex: i })
+      }
+      for (const [i, r] of rules.entries()) {
+        const { domains, ips } = unionOf(r, loaded)
+        if (domains + ips === 0) return invalid("sliceEmpty", "That rule matches nothing yet.", { ruleIndex: i })
+      }
+      const route = { id, revision: (existing?.revision ?? s.deletedAt.get(`route/${id}`) ?? 0) + 1, name: input.name.trim(), default: input.default, rules }
+      for (const [key, sl] of loaded) {
+        const [source, name] = key.split("\0")
+        const l = s.lists.get(source)
+        s.lists.set(source, { ...l, slices: { ...l.slices, [name]: sl } })
+      }
+      s.routes.set(id, route)
+      collectSlices()
+      syncSlotsOn(id)
       refreshUsedBy()
-      emit("splitRoute")
-      return json(200, splitOut(sr))
+      emit("route")
+      return json(200, routeOut(route))
     }
-    if (splitRoute && req.method === "DELETE") {
-      const id = decodeURIComponent(splitRoute[1])
-      const existing = s.splitRoutes.get(id)
-      if (!existing) return fail({ status: 404, kind: "validation", reason: "splitRouteGone", message: "That split route is gone." })
-      const used = splitUsedBy(id)
-      if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This split route is used by ${routeNames(used)}. Change their Exit first.`, usedBy: used })
-      s.deletedAt.set(`split/${id}`, existing.revision)
-      s.splitRoutes.delete(id)
+    if (routeAt && req.method === "DELETE") {
+      const id = decodeURIComponent(routeAt[1])
+      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
+      const existing = s.routes.get(id)
+      if (!existing) return fail({ status: 404, kind: "validation", reason: "routeGone", message: "That route is gone." })
+      if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${existing.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision })
+      const used = routeUsedBy(id)
+      if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This route is used by ${routeNames(used)}. Change their Exit first.`, usedBy: used })
+      s.deletedAt.set(`route/${id}`, existing.revision)
+      s.routes.delete(id)
+      collectSlices()
       refreshUsedBy()
-      emit("splitRoute")
+      emit("route")
       return json(200, {})
     }
     const groupRoute = rel.match(/^api\/groups\/([^/]+)$/)
@@ -1423,17 +1699,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const value = id === "l-ams" ? 111 : 222
       return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
     }
-    /* As Go's rule sources: a URL read before the write that needs it, refused by why it failed, and lists picked of what it holds. */
-    const listFetchRefused = (code, missing = []) => {
-      if (missing.length > 0 || code === "missing_tag") return fail({ status: 422, kind: "validation", reason: "missingTag", detail: missing.join(", ") || undefined, message: "Some picked tags aren't in the bundle." })
-      const detail = code.startsWith("http_") ? `HTTP ${code.slice(5)}` : code === "timeout" ? "Request timed out" : code === "network" ? "Connection failed" : undefined
-      const reason = code === "unknown_format" ? "unsupportedFormat"
-        : code === "no_usable_entries" ? "noUsableEntries"
-        : code === "too_large" ? "tooLarge"
-        : code === "format_changed" ? "formatChanged"
-        : code === "too_many_entries" ? "tooManyEntries" : "fetchFailed"
-      return fail({ status: 422, kind: "validation", reason, ...(detail ? { detail } : {}), message: detail ?? "Could not fetch the rule list." })
-    }
+    /* As Go's lists: a feed's URL read before the write that needs it, refused by why it failed, and holding what the read found. */
     /** What a URL holds as the fake reads it: a code a test seeds, a profile, a bundle, or one list. */
     const fetchSource = async (url) => {
       if (s.listFetchMs) await new Promise((r) => setTimeout(r, s.listFetchMs))
@@ -1441,312 +1707,251 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const profile = s.listProfiles.get(url) ?? null
       if (profile) return { shape: "profile", profile }
       const bundle = bundleAt(s.listBundles, url)
-      return bundle ? { shape: "bundle", bundle } : { shape: "single" }
+      return bundle ? { shape: "geodat", bundle } : { shape: "single", entries: s.listFetchEntries }
     }
-    const holdsOf = (read) => (read.shape === "single" ? { kind: "single" }
-      : read.shape === "bundle" ? { kind: "bundle", bundleKind: read.bundle.format }
+    const holdsOfRead = (read) => (read.shape === "single" ? { kind: "single" }
+      : read.shape === "geodat" ? { kind: "geodat", format: read.bundle.format }
       : { kind: "profile", profileName: read.profile.name, order: read.profile.order ?? ["block", "proxy", "direct"], defaultExit: read.profile.defaultExit })
-    /** What a bundle's tags hold together, or the tags it lacks. */
-    const tagsRead = (bundle, tags) => {
-      const missing = tags.filter((t) => !bundle.tags.some((b) => b.name === t))
-      if (missing.length > 0) return { missing }
-      const of = bundle.tags.filter((b) => tags.includes(b.name))
-      return { counts: { domainCount: of.reduce((n, b) => n + b.domains, 0), ipCount: of.reduce((n, b) => n + b.ips, 0), skipped: of.reduce((n, b) => n + b.skipped, 0) } }
-    }
     const synced = () => ({ outcome: "ok", checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null, retryAfter: null, missingTags: [] })
-    const freshState = (addedAt = null) => ({ updatedAt: now(), addedAt, failureCode: null, missingTags: [], removedUpstream: false })
-    const listNamesBut = (except) => new Set([...s.ruleLists.values()].filter((l) => !except.has(l.id)).map((l) => nameKey(l.name)))
-    /** Go's freeName: base, or base with the first number that frees it, and takes it. */
-    const freeListName = (base, taken) => {
-      let name = base
-      for (let n = 2; taken.has(nameKey(name)); n++) name = `${base} (${n})`
-      taken.add(nameKey(name))
-      return name
-    }
-    /** A profile's lists of a read: a list of each bucket with entries, in the order its buckets match, named after the source. */
-    const profileLists = (sourceId, name, profile, taken) => profile.buckets.filter((b) => b.domains + b.ips > 0 && b.missing.length === 0)
-      .map((b) => ({ id: `list-${++s.cursor}`, revision: 1, name: freeListName(`${name.trim()} · ${BUCKET_LABELS[b.bucket]}`, taken), autoNamed: true,
-        origin: { kind: "from", sourceId, pick: { kind: "bucket", bucket: b.bucket } }, domainCount: b.domains, ipCount: b.ips, skipped: b.skipped, state: freshState() }))
-    const urlRefusal = (raw) => (typeof raw !== "string" || raw.trim() === "" ? { status: 422, kind: "validation", reason: "urlMissing", message: "A rule source needs a URL." }
+    const urlRefusal = (raw) => (typeof raw !== "string" || raw.trim() === "" ? { status: 422, kind: "validation", reason: "urlMissing", message: "A feed needs a URL." }
       : isDeeplink(raw) ? DEEPLINK
-      : canonicalUrl(raw) === null ? { status: 422, kind: "validation", reason: "notHttps", message: "The rule source's URL must be an https address." } : null)
-    const sourceAt = (key) => [...s.ruleSources.values()].toSorted((a, b) => bytewise(a.id, b.id)).find((src) => canonicalUrl(src.url)?.key === key)
-    const duplicate = (src) => fail({ status: 409, kind: "conflict", reason: "duplicateUrl", message: `${src.name} already reads that URL.`, existingSourceId: src.id, existingName: src.name })
-    const refuse = (reason, message, status = 422) => fail({ status, kind: "validation", reason, message })
-    const everyOf = (seconds) => (seconds === 0 ? 21_600 : seconds)
-    const refreshFits = (seconds) => seconds === 0 || (seconds >= MIN_REFRESH && seconds <= MAX_REFRESH)
-    const childrenOf = (id) => [...s.ruleLists.values()].filter((l) => l.origin.kind === "from" && l.origin.sourceId === id)
-    const deleteSourceWith = (src) => {
-      for (const l of childrenOf(src.id)) {
-        s.deletedAt.set(`list/${l.id}`, l.revision)
-        s.ruleLists.delete(l.id)
+      : canonicalUrl(raw) === null ? { status: 422, kind: "validation", reason: "notHttps", message: "The feed's URL must be an https address." } : null)
+    const feedAt = (key) => [...s.lists.values()].toSorted((a, b) => bytewise(a.id, b.id)).find((l) => l.kind === "feed" && canonicalUrl(l.url)?.key === key)
+    const duplicate = (l) => fail({ status: 409, kind: "conflict", reason: "duplicateUrl", message: `${l.name} already reads that URL.`, existingSourceId: l.id, existingName: l.name })
+    const listGone = (message = "That list is gone.") => fail({ status: 404, kind: "validation", reason: "listGone", message })
+    const listNameTaken = (id, name) => [...s.lists.values()].some((l) => l.id !== id && nameKey(l.name) === nameKey(name))
+    const stale = (revision) => fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision })
+    /** What every route's rules stand for now, by `source\0slice`. */
+    const standsFor = () => new Set([...s.routes.values()].flatMap((r) => r.rules.flatMap((x) => x.refs.flatMap((ref) => expand(s.lists.get(ref.source), ref.slice).map((n) => `${ref.source}\0${n}`)))))
+    /** A feed's slices after a read of a new URL: each stored slice takes it, and one a rule stands for that the URL lacks refuses it. */
+    const reread = (l, read) => {
+      if (read.shape === "single") return { slices: { "": slice({ ...read.entries, updatedAt: now() }) } }
+      const used = standsFor()
+      const slices = {}
+      if (read.shape === "geodat") {
+        for (const name of Object.keys(l.slices)) {
+          const tag = read.bundle.tags.find((t) => t.name === name)
+          if (tag) slices[name] = tagSlice(tag, now())
+          else if (used.has(`${l.id}\0${name}`)) return { refusal: fetchRefusal("missing_tag", [name]) }
+        }
+        return { slices, catalog: read.bundle.tags }
       }
-      s.deletedAt.set(`rule-source/${src.id}`, src.revision)
-      s.ruleSources.delete(src.id)
+      for (const b of read.profile.buckets) slices[b.cell] = cellOf(b, now())
+      for (const name of Object.keys(l.slices)) {
+        if (!slices[name] && used.has(`${l.id}\0${name}`)) return { refusal: { status: 422, kind: "validation", reason: "bucketRemoved", message: `The new URL's profile has no ${name}, which a route matches.` } }
+      }
+      return { slices, profile: read.profile }
     }
 
-    if (rel === "api/rule-lists/match" && req.method === "POST") {
+    const listAt = rel.match(/^api\/lists(?:\/([^/]+))?$/)
+    if (listAt && req.method === "PUT") {
+      const given = listAt[1] === undefined ? null : decodeURIComponent(listAt[1])
+      const creates = given === null
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      if (creates && (req.headers["if-none-match"] !== "*" || req.headers["if-match"] !== undefined)) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-None-Match: * to create." })
+      if (!creates && req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-Match to change a list." })
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
-      const input = goDecode({ query: "string" }, value)
+      const input = goDecode(LIST, value)
       if (!input) return fail(UNFORMED)
-      const dest = destinationOf(input.query)
-      if (dest.refusal) return fail(dest.refusal)
-      /* A pasted list is read of its text; a fetched one of the entries a seed gives it, `matches`, and matches nothing without. */
-      const entriesOfList = (l) => (l.text !== undefined ? readEntries(l.text) : l.matches ? { domains: new Set(l.matches.domains ?? []), ips: new Set(l.matches.ips ?? []) } : null)
-      const lists = [...s.ruleLists.values()].filter((l) => { const e = entriesOfList(l); return e && !e.refusal && destinationIn(dest, e) }).map((l) => l.id).toSorted(bytewise)
-      return json(200, { kind: dest.kind, normalized: dest.normalized, lists })
+      if (!input.name.trim()) return invalid("nameMissing", "A list needs a name.")
+      if ([...input.name.trim()].length > LIMITS.maxNameLength) return invalid("nameTooLong", `A name is at most ${LIMITS.maxNameLength} characters.`)
+      const id = given ?? `list${++s.cursor}`
+      const existing = s.lists.get(id)
+      const matches = existing !== undefined && req.headers["if-match"] === `"${existing.revision}"`
+      let entries = null
+      let read = null
+      if (input.kind === "manual") {
+        if (input.url !== null || input.refreshEverySeconds !== null || input.paused !== null) return invalid("malformed", "Pasted text has no URL or schedule.")
+        if (input.text !== null) {
+          entries = readEntries(input.text)
+          if (entries.refusal) return fail(entries.refusal)
+        }
+      } else if (input.kind === "feed") {
+        if (input.text !== null) return invalid("malformed", "A feed has no pasted text.")
+        if (input.refreshEverySeconds !== null && !(input.refreshEverySeconds === 0 || (input.refreshEverySeconds >= MIN_REFRESH && input.refreshEverySeconds <= MAX_REFRESH))) return invalid("badRefresh", "A feed refreshes every 15 minutes to 7 days.")
+        if (input.url === null && creates) return invalid("urlMissing", "A feed needs a URL.")
+        if (input.url !== null) {
+          const unfit = urlRefusal(input.url)
+          if (unfit) return fail(unfit)
+          const key = canonicalUrl(input.url).key
+          const rotates = creates || (matches && existing.kind === "feed" && canonicalUrl(existing.url)?.key !== key)
+          if (rotates) {
+            const other = feedAt(key)
+            if (other && other.id !== id) return duplicate(other)
+            if (creates && listNameTaken(id, input.name)) return invalid("nameTaken", "That name is already in use.")
+            read = await fetchSource(input.url)
+            if (read.code) return fail(fetchRefusal(read.code))
+          }
+        }
+      } else return invalid("malformed", "A list is pasted text or a feed.")
+      /* As Go's PutList.perform. */
+      if (!creates && !existing) return listGone()
+      if (!creates && !matches) return stale(existing.revision)
+      if (existing && (existing.kind === "manual") !== (input.kind === "manual")) return invalid("originFixed", "A list can't change between pasted text and a feed.")
+      if ((!existing || nameKey(existing.name) !== nameKey(input.name)) && listNameTaken(id, input.name)) return invalid("nameTaken", "That name is already in use.")
+      const revision = (existing?.revision ?? s.deletedAt.get(`list/${id}`) ?? 0) + 1
+      const name = input.name.trim()
+      let next
+      if (input.kind === "manual") {
+        if (!existing && input.text === null) return invalid("textMissing", "A new list needs text.")
+        next = entries === null ? { ...existing, revision, name }
+          : { kind: "manual", id, revision, name, text: input.text, slices: { "": slice({ domains: [...entries.domains], ips: [...entries.ips], updatedAt: now() }) } }
+      } else {
+        const every = input.refreshEverySeconds === null ? null : input.refreshEverySeconds || 21_600
+        const base = existing ?? feedList(id, name, { url: input.url, dueAt: now() })
+        next = { ...base, revision, name, refreshEverySeconds: every ?? base.refreshEverySeconds, paused: input.paused ?? base.paused }
+        if (read !== null) {
+          if (existing && holdsOfRead(read).kind !== existing.holds.kind) return fail(fetchRefusal("format_changed"))
+          if (existing && read.shape === "geodat" && read.bundle.format !== existing.holds.format) return fail(fetchRefusal("format_changed"))
+          if (!existing && read.shape === "profile") {
+            const lacking = read.profile.buckets.flatMap((b) => b.missing)
+            if (lacking.length > 0) return fail(fetchRefusal("missing_tag", lacking))
+            if (read.profile.buckets.length === 0) return invalid("noUsableEntries", "The routing profile holds no bucket with entries.")
+          }
+          const taken = existing ? reread(existing, read) : reread({ id, slices: {} }, read)
+          if (taken.refusal) return fail(taken.refusal)
+          next = { ...next, url: input.url.trim(), holds: holdsOfRead(read), fetch: synced(), slices: taken.slices, catalog: taken.catalog ?? [], profile: taken.profile ?? null }
+        }
+      }
+      s.lists.set(id, next)
+      emit("list")
+      return json(200, listOut(next, true))
     }
-    if (rel === "api/rule-sources/inspect" && req.method === "POST") {
+    if (listAt?.[1] && req.method === "DELETE") {
+      const id = decodeURIComponent(listAt[1])
+      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
+      const existing = s.lists.get(id)
+      if (!existing) return listGone()
+      if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${existing.revision}"`) return stale(existing.revision)
+      const used = listUsedBy(id)
+      if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This list is used by ${routeNames(used)}. Remove it from their rules first.`, usedBy: used })
+      s.deletedAt.set(`list/${id}`, existing.revision)
+      s.lists.delete(id)
+      emit("list")
+      return json(200, {})
+    }
+    const listPart = rel.match(/^api\/lists\/([^/]+)\/(text|url|catalog|refresh)$/)
+    if (listPart) {
+      const [l, part] = [s.lists.get(decodeURIComponent(listPart[1])), listPart[2]]
+      if (GET && part === "text") return l?.kind === "manual" ? json(200, { revision: l.revision, text: l.text }) : listGone("That list has no pasted text.")
+      if (GET && part === "url") return l?.kind === "feed" ? json(200, { revision: l.revision, url: l.url }) : listGone("That list has no URL.")
+      if (GET && part === "catalog") {
+        if (l?.kind !== "feed" || l.holds.kind !== "geodat") return listGone("That list is no bundle.")
+        const listed = new Set(l.catalog.map((t) => t.name))
+        const tags = [
+          ...l.catalog.map((t) => ({ name: t.name, domains: t.domains, ips: t.ips, skipped: t.skipped, loaded: Boolean(l.slices[t.name]?.updatedAt), failure: l.slices[t.name]?.failure ?? null })),
+          ...Object.entries(l.slices).filter(([name]) => !listed.has(name)).map(([name, sl]) => ({ name, domains: sl.domainCount, ips: sl.ipCount, skipped: sl.skipped, loaded: Boolean(sl.updatedAt), failure: sl.failure })),
+        ].toSorted((a, b) => bytewise(a.name, b.name))
+        return json(200, { revision: l.revision, tags })
+      }
+      if (req.method === "POST" && part === "refresh") {
+        if (body) return fail({ status: 400, kind: "validation", reason: "malformed", message: "A refresh has no body." })
+        if (l?.kind !== "feed") return listGone()
+        /* As Go's: the read runs after the 202, and its outcome lands as the feed's next check. */
+        setTimeout(() => {
+          const now_ = s.lists.get(l.id)
+          if (now_?.kind !== "feed") return
+          const at = now()
+          s.lists.set(l.id, { ...now_, fetch: { ...now_.fetch, checkedAt: at, ...(now_.fetch.outcome !== "failed" && { updatedAt: at }) } })
+          emit("list")
+        }, 250)
+        emit("list")
+        return json(202, {})
+      }
+    }
+    if (rel === "api/lists/inspect" && req.method === "POST") {
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
       const input = goDecode({ url: "*string", sourceId: "*string" }, value)
       if (!input) return fail(UNFORMED)
-      if ((input.url === null) === (input.sourceId === null)) return refuse("malformed", "Inspect a URL or a rule source.")
+      if ((input.url === null) === (input.sourceId === null)) return invalid("malformed", "Inspect a URL or a feed.")
       let url
       let existingSourceId
       if (input.url !== null) {
         const unfit = urlRefusal(input.url)
         if (unfit) return fail(unfit)
-        const existing = sourceAt(canonicalUrl(input.url).key)
-        if (existing) return json(200, { kind: "existing", existingSourceId: existing.id, name: existing.name, holds: existing.holds })
+        const existing = feedAt(canonicalUrl(input.url).key)
+        if (existing) return json(200, { kind: "existing", existingSourceId: existing.id, name: existing.name, holds: holdsOut(existing) })
         url = input.url
       } else {
-        const stored = s.ruleSources.get(input.sourceId)
-        if (!stored) return refuse("ruleSourceGone", "That rule source is gone.", 404)
+        const stored = s.lists.get(input.sourceId)
+        if (stored?.kind !== "feed") return listGone("That feed is gone.")
         url = stored.url
         existingSourceId = stored.id
       }
       const read = await fetchSource(url)
-      if (read.code) return listFetchRefused(read.code)
-      const { domainCount: domains, ipCount: ips, skipped } = s.listFetchCounts
-      const found = read.shape === "profile" ? { format: "profile", profile: { order: ["block", "proxy", "direct"], ...read.profile } }
-        : read.shape === "bundle" ? read.bundle : { format: "single", entries: { domains, ips, skipped } }
+      if (read.code) return fail(fetchRefusal(read.code))
+      const counts = ({ name, domains, ips, skipped }) => ({ name, domains, ips, skipped })
+      const found = read.shape === "profile" ? { format: "profile", profile: { order: ["block", "proxy", "direct"], ...read.profile, buckets: read.profile.buckets.map(({ entries: _entries, ...b }) => b) } }
+        : read.shape === "geodat" ? { format: read.bundle.format, tags: read.bundle.tags.map(counts) }
+        : { format: "single", entries: { domains: read.entries.domains.length, ips: read.entries.ips.length, skipped: read.entries.skipped } }
       return json(200, { kind: "inspection", ...(existingSourceId ? { existingSourceId } : {}), ...found })
     }
-    if (rel === "api/rule-sources" && req.method === "PUT") {
-      if (req.headers["if-none-match"] !== "*" || req.headers["if-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-None-Match: * to create." })
+    if (rel === "api/match" && req.method === "POST") {
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
-      const input = goDecode(RULE_SOURCE, value)
-      if (!input) return fail(UNFORMED)
-      const { initial } = input
-      if (!input.name.trim()) return refuse("nameMissing", "A rule source needs a name.")
-      const unfit = urlRefusal(input.url)
-      if (unfit) return fail(unfit)
-      if (!refreshFits(input.refreshEverySeconds)) return refuse("badRefresh", "A rule source refreshes every 15 minutes to 7 days.")
-      let listName = initial.listName ?? ""
-      let tags = null
-      if (initial.kind === "single" || initial.kind === "profile") {
-        if (initial.listName !== null || initial.tags !== null) return refuse("malformed", "Only a bundle's first list has a name and tags of its own.")
-        listName = input.name
-      } else if (initial.kind === "bundle") {
-        const picked = admitTags(initial.tags ?? [])
-        if (picked.refusal) return fail(picked.refusal)
-        tags = picked.tags
-        if (!listName.trim()) return refuse("nameMissing", "A rule list needs a name.")
-      } else return refuse("malformed", "A rule source holds one list, a bundle, or a routing profile.")
-      const key = canonicalUrl(input.url).key
-      const existing = sourceAt(key)
-      if (existing) return duplicate(existing)
-      if (initial.kind !== "profile" && listNamesBut(new Set()).has(nameKey(listName))) return refuse("nameTaken", "That name is already in use.")
-      const read = await fetchSource(input.url)
-      if (read.code) return listFetchRefused(read.code)
-      if (read.shape !== initial.kind) return listFetchRefused("format_changed")
-      const id = `src-${++s.cursor}`
-      const src = { id, revision: (s.deletedAt.get(`rule-source/${id}`) ?? 0) + 1, name: input.name.trim(), url: input.url.trim(), holds: holdsOf(read),
-        refreshEverySeconds: everyOf(input.refreshEverySeconds), paused: input.paused, dueAt: now(), fetch: synced() }
-      let lists
-      if (read.shape === "single") {
-        const { domainCount, ipCount, skipped } = s.listFetchCounts
-        lists = [{ id: `list-${++s.cursor}`, revision: 1, name: src.name, origin: { kind: "from", sourceId: id, pick: { kind: "whole" } }, domainCount, ipCount, skipped, state: freshState() }]
-      } else if (read.shape === "bundle") {
-        const got = tagsRead(read.bundle, tags)
-        if (got.missing) return listFetchRefused("missing_tag", got.missing)
-        lists = [{ id: `list-${++s.cursor}`, revision: 1, name: listName.trim(), origin: { kind: "from", sourceId: id, pick: { kind: "tags", tags } }, ...got.counts, state: freshState() }]
-      } else {
-        const missing = read.profile.buckets.flatMap((b) => b.missing)
-        if (missing.length > 0) return listFetchRefused("missing_tag", missing)
-        lists = profileLists(id, src.name, read.profile, listNamesBut(new Set()))
-        if (lists.length === 0) return refuse("noUsableEntries", "The routing profile holds no bucket with entries.")
+      if (!goDecode(MATCH, value)) return fail(UNFORMED)
+      const dest = destinationOf(value?.query ?? "")
+      if (dest.refusal) return fail(dest.refusal)
+      const draft = value?.draft ?? null
+      if (draft !== null && (!Array.isArray(draft.rules) || draft.rules.length > MAX_RULES)) return invalid("malformed", "A draft's rules is a list of at most 32.")
+      /* As Go's verdictOf: each rule's entries, then what it refers to, the first to match winning. */
+      const verdictOf = (rules) => {
+        const v = { winner: null, shadowed: [], earlierOtherKind: [], matchedRefs: [], matchedInline: [] }
+        rules.forEach((r, i) => {
+          let [matched, other] = [false, false]
+          for (const entry of r.inline) {
+            const set = isDomainEntry(entry) ? { domains: [entry], ips: [] } : { domains: [], ips: [entry] }
+            if (destinationIn(dest, set)) {
+              matched = true
+              v.matchedInline.push({ ruleIndex: i, entry })
+            }
+            other ||= dest.kind === "domain" ? set.ips.length > 0 : set.domains.length > 0
+          }
+          for (const ref of r.refs) {
+            let hit = false
+            for (const name of expand(s.lists.get(ref.source), ref.slice)) {
+              const sl = sliceAt(ref.source, name)
+              if (!sl) continue
+              hit ||= destinationIn(dest, sl)
+              other ||= dest.kind === "domain" ? sl.ipCount > 0 : sl.domainCount > 0
+            }
+            if (hit) {
+              matched = true
+              v.matchedRefs.push({ ruleIndex: i, source: ref.source, slice: ref.slice })
+            }
+          }
+          if (matched && v.winner === null) v.winner = i
+          else if (matched) v.shadowed.push(i)
+          if (other && v.winner === null) v.earlierOtherKind.push(i)
+        })
+        return v
       }
-      s.ruleSources.set(id, src)
-      for (const l of lists) s.ruleLists.set(l.id, l)
-      emit("ruleList")
-      return json(200, { source: ruleSourceOut(src, true), lists: lists.map(listOut) })
-    }
-    const sourceRoute = rel.match(/^api\/rule-sources\/([^/]+)$/)
-    if (sourceRoute && req.method === "PUT") {
-      const id = decodeURIComponent(sourceRoute[1])
-      if (req.headers["if-match"] === undefined || req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-Match to change a rule source." })
-      const { value, problem: unread } = parse()
-      if (unread) return fail(unread)
-      const input = goDecode({ name: "string", url: "*string", refreshEverySeconds: "float", paused: "bool" }, value)
-      if (!input) return fail(UNFORMED)
-      if (!refreshFits(input.refreshEverySeconds)) return refuse("badRefresh", "A rule source refreshes every 15 minutes to 7 days.")
-      if (!input.name.trim()) return refuse("nameMissing", "A rule source needs a name.")
-      if (input.url !== null) {
-        const unfit = urlRefusal(input.url)
-        if (unfit) return fail(unfit)
+      const out = {
+        kind: dest.kind, normalized: dest.normalized,
+        matchedSlices: allSlices().filter((sl) => destinationIn(dest, sl)).map(({ source, slice: name }) => ({ source, slice: name })),
+        routes: [...s.routes.values()].toSorted((a, b) => bytewise(a.id, b.id)).map((r) => ({ route: r.id, ...verdictOf(r.rules) })),
       }
-      const src = s.ruleSources.get(id)
-      if (!src) return refuse("ruleSourceGone", "That rule source is gone.", 404)
-      if (req.headers["if-match"] !== `"${src.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: src.revision })
-      const children = childrenOf(id)
-      const next = { ...src, revision: src.revision + 1, name: input.name.trim(), refreshEverySeconds: everyOf(input.refreshEverySeconds), paused: input.paused }
-      const lists = new Map(children.map((l) => [l.id, l]))
-      if (input.url !== null && canonicalUrl(input.url).key !== canonicalUrl(src.url).key) {
-        const other = sourceAt(canonicalUrl(input.url).key)
-        if (other && other.id !== id) return duplicate(other)
-        const read = await fetchSource(input.url)
-        if (read.code) return listFetchRefused(read.code)
-        if (read.shape !== src.holds.kind) return listFetchRefused("format_changed")
-        for (const l of children) {
-          if (read.shape === "bundle") {
-            const got = tagsRead(read.bundle, l.origin.pick.tags)
-            if (got.missing) return listFetchRefused("missing_tag", got.missing)
-            lists.set(l.id, { ...l, ...got.counts, state: freshState(l.state?.addedAt ?? null) })
-          } else if (read.shape === "single") lists.set(l.id, { ...l, ...s.listFetchCounts, state: freshState() })
+      if (draft === null) return json(200, out)
+      const [unloadedRefs, faults] = [[], []]
+      const rules = draft.rules.map((sent, i) => {
+        const r = sent ?? {}
+        const inline = []
+        for (const [j, raw] of (r.inline ?? []).entries()) {
+          const read = parseEntry(raw)
+          if (read.fault) faults.push({ ruleIndex: i, entryIndex: j, entry: raw, fault: read.fault })
+          else inline.push(read.at)
         }
-        next.url = input.url.trim()
-        next.holds = holdsOf(read)
-        next.fetch = synced()
-      }
-      if (next.name !== src.name) {
-        const renaming = new Set(children.filter((l) => l.origin.pick.kind === "whole" || (src.holds.kind === "profile" && l.autoNamed)).map((l) => l.id))
-        const taken = listNamesBut(renaming)
-        for (const l of children.filter((c) => renaming.has(c.id))) {
-          const named = l.origin.pick.kind === "whole" ? next.name : freeListName(`${next.name} · ${BUCKET_LABELS[l.origin.pick.bucket]}`, taken)
-          if (l.origin.pick.kind === "whole" && nameKey(named) !== nameKey(l.name) && taken.has(nameKey(named))) return refuse("nameTaken", "That name is already in use.")
-          if (named !== l.name) lists.set(l.id, { ...lists.get(l.id), name: named, revision: l.revision + 1 })
+        const refs = (r.refs ?? []).map((x) => ({ source: x?.source ?? "", slice: x?.slice ?? "" }))
+        for (const ref of refs) {
+          const l = s.lists.get(ref.source)
+          if (!l || !validSlice(l, ref.slice) || !expand(l, ref.slice).some((n) => l.slices[n])) unloadedRefs.push({ ruleIndex: i, ...ref })
         }
-      }
-      s.ruleSources.set(id, next)
-      for (const [lid, l] of lists) s.ruleLists.set(lid, l)
-      emit("ruleList")
-      return json(200, ruleSourceOut(next, true))
-    }
-    if (sourceRoute && req.method === "DELETE") {
-      const id = decodeURIComponent(sourceRoute[1])
-      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
-      const src = s.ruleSources.get(id)
-      if (!src) return refuse("ruleSourceGone", "That rule source is gone.", 404)
-      if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${src.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: src.revision })
-      const usedBy = childrenOf(id).flatMap((l) => listOut(l).usedBy)
-      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule source's lists are used by ${routeNames(usedBy)}. Remove their rules first.`, usedBy })
-      deleteSourceWith(src)
-      emit("ruleList")
-      return json(200, {})
-    }
-    const sourcePart = rel.match(/^api\/rule-sources\/([^/]+)\/(url|refresh)$/)
-    if (sourcePart) {
-      const [id, part] = [decodeURIComponent(sourcePart[1]), sourcePart[2]]
-      const src = s.ruleSources.get(id)
-      if (!src) return refuse("ruleSourceGone", "That rule source is gone.", 404)
-      if (GET && part === "url") return json(200, { url: src.url, revision: src.revision })
-      if (req.method === "POST" && part === "refresh") {
-        emit("ruleList")
-        return json(202, {})
-      }
-    }
-    const listRoute = rel.match(/^api\/rule-lists(?:\/([^/]+))?$/)
-    if (listRoute && req.method === "PUT") {
-      const given = listRoute[1] === undefined ? null : decodeURIComponent(listRoute[1])
-      const creates = given === null
-      if (creates && (req.headers["if-none-match"] !== "*" || req.headers["if-match"] !== undefined)) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-None-Match: * to create." })
-      if (!creates && (req.headers["if-match"] === undefined || req.headers["if-none-match"] !== undefined)) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-Match to change a rule list." })
-      const { value, problem: unread } = parse()
-      if (unread) return fail(unread)
-      const input = goDecode(RULE_LIST, value)
-      if (!input) return fail(UNFORMED)
-      if (!input.name.trim()) return refuse("nameMissing", "A rule list needs a name.")
-      const { origin } = input
-      let parsed = null
-      let tags = null
-      if (origin.kind === "manual") {
-        if (origin.sourceId !== null || origin.pick !== null) return refuse("malformed", "Pasted text has no rule source.")
-        if (origin.text !== null) {
-          parsed = parseEntries(origin.text)
-          if (parsed.refusal) return fail(parsed.refusal)
-        }
-      } else if (origin.kind === "from") {
-        if (origin.text !== null || origin.sourceId === null || origin.pick === null) return refuse("malformed", "A picked list names its rule source and what it picks.")
-        const pick = origin.pick
-        if (pick.kind === "tags" && pick.bucket === "") {
-          const picked = admitTags(pick.tags ?? [])
-          if (picked.refusal) return fail(picked.refusal)
-          tags = picked.tags
-        } else if (!(pick.kind === "whole" && pick.tags === null && pick.bucket === "") && !(pick.kind === "bucket" && pick.tags === null && BUCKETS.includes(pick.bucket))) {
-          return refuse("badSelection", "A rule list picks a source whole, tags of a bundle, or a bucket of a routing profile.")
-        }
-      } else return refuse("malformed", "A rule list is pasted text or picked of a rule source.")
-      const id = given ?? `list-${++s.cursor}`
-      const existing = s.ruleLists.get(id)
-      if (!creates && !existing) return refuse("ruleListGone", "That rule list is gone.", 404)
-      if (existing && req.headers["if-match"] !== `"${existing.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision })
-      if (existing && (existing.origin.kind === "manual") !== (origin.kind === "manual")) return refuse("originFixed", "A rule list can't change between pasted text and a rule source.")
-      const name = input.name.trim()
-      if ((!existing || nameKey(existing.name) !== nameKey(name)) && listNamesBut(new Set([id])).has(nameKey(name))) return refuse("nameTaken", "That name is already in use.")
-      const revision = (existing?.revision ?? s.deletedAt.get(`list/${id}`) ?? 0) + 1
-      let next
-      if (origin.kind === "manual") {
-        if (!existing && origin.text === null) return refuse("textMissing", "A new rule list needs text.")
-        next = { ...(existing ?? { skipped: 0 }), ...(parsed ?? {}), id, revision, name, origin: { kind: "manual" }, state: null, text: origin.text ?? existing.text }
-      } else {
-        const src = s.ruleSources.get(origin.sourceId)
-        if (!src) return refuse("ruleSourceGone", "That rule source is gone.", 404)
-        const was = existing?.origin
-        const pick = tags ? { kind: "tags", tags } : origin.pick.kind === "whole" ? { kind: "whole" } : { kind: "bucket", bucket: origin.pick.bucket }
-        if (existing && (was.sourceId !== origin.sourceId || was.pick.kind !== pick.kind || (pick.kind === "bucket" && was.pick.bucket !== pick.bucket))) return refuse("originFixed", "A rule list keeps its rule source, and what kind of thing it picks of it.")
-        if (!existing && (src.holds.kind !== "bundle" || pick.kind !== "tags")) return refuse("notBundle", "Only a bundle's tags make a list of their own.")
-        next = { ...(existing ?? {}), id, revision, name, origin: { kind: "from", sourceId: src.id, pick }, state: existing?.state ?? freshState() }
-        if (pick.kind === "tags" && JSON.stringify(pick.tags) !== JSON.stringify(was?.pick.tags)) {
-          const read = await fetchSource(src.url)
-          if (read.code) return listFetchRefused(read.code)
-          if (read.shape !== "bundle") return listFetchRefused("format_changed")
-          const got = tagsRead(read.bundle, pick.tags)
-          if (got.missing) return listFetchRefused("missing_tag", got.missing)
-          Object.assign(next, got.counts, { state: freshState() })
-        }
-        if (pick.kind === "whole" && src.name !== name) s.ruleSources.set(src.id, { ...src, name, revision: src.revision + 1 })
-        if (next.name !== existing?.name) delete next.autoNamed
-      }
-      s.ruleLists.set(id, next)
-      emit("ruleList")
-      return json(200, listOut(next))
-    }
-    if (listRoute?.[1] && req.method === "DELETE") {
-      const id = decodeURIComponent(listRoute[1])
-      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
-      const raw = url.searchParams.getAll("sourceRevision")
-      if (raw.length > 1 || (raw.length === 1 && !/^\d+$/.test(raw[0]))) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "sourceRevision is the rule source's revision." })
-      const sourceRevision = raw.length === 1 ? Number(raw[0]) : null
-      const existing = s.ruleLists.get(id)
-      if (!existing) return refuse("ruleListGone", "That rule list is gone.", 404)
-      if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${existing.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision })
-      const { usedBy } = listOut(existing)
-      if (usedBy.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This rule list is used by ${routeNames(usedBy)}. Remove its rules first.`, usedBy })
-      if (existing.origin.kind === "from") {
-        const src = s.ruleSources.get(existing.origin.sourceId)
-        const { pick } = existing.origin
-        if (pick.kind === "bucket" && !existing.state?.removedUpstream) return refuse("profileManaged", "A routing profile's list goes when its bucket does. Delete the rule source instead.")
-        if (pick.kind === "whole" || (pick.kind === "tags" && childrenOf(src.id).length === 1)) {
-          if (sourceRevision === null) return fail({ status: 428, kind: "validation", reason: "sourceRevisionMissing", message: "This list is its rule source's last, so deleting it deletes the source. Send ?sourceRevision." })
-          if (sourceRevision !== src.revision) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: src.revision })
-          deleteSourceWith(src)
-          emit("ruleList")
-          return json(200, {})
-        }
-      }
-      s.deletedAt.set(`list/${id}`, existing.revision)
-      s.ruleLists.delete(id)
-      emit("ruleList")
-      return json(200, {})
-    }
-    const listText = rel.match(/^api\/rule-lists\/([^/]+)\/text$/)
-    if (GET && listText) {
-      const list = s.ruleLists.get(decodeURIComponent(listText[1]))
-      return list?.origin.kind === "manual" ? json(200, { revision: list.revision, text: list.text }) : fail({ status: 404, kind: "validation", reason: "ruleListGone", message: "That rule list has no pasted text." })
+        return { inline, refs }
+      })
+      return json(200, { ...out, draft: { ...verdictOf(rules), unloadedRefs, faults } })
     }
     if (rel.startsWith("api/")) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
 
@@ -1793,26 +1998,23 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** Another writer renames a slot. */
       renameSlot(id, name) {
         const current = s.slots.get(id)
-        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, revert: current.revert, rules: current.rules }, s.splitRoutes))
+        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, revert: current.revert, rules: current.rules }, s.routes))
         emit("slot", { slot: id })
       },
-      splitRoute: (id) => s.splitRoutes.get(id),
-      splitRoutes: () => [...s.splitRoutes.values()],
-      /** Another writer changes a split route, or deletes it with `null`. `announce` false is a change the page hasn't heard of yet. */
-      changeSplitRoute(id, patch, { announce = true } = {}) {
-        const current = s.splitRoutes.get(id)
+      route: (id) => s.routes.get(id),
+      routes: () => [...s.routes.values()],
+      /** Another writer changes a route, or deletes it with `null`. `announce` false is a change the page hasn't heard of yet. */
+      changeRoute(id, patch, { announce = true } = {}) {
+        const current = s.routes.get(id)
         if (patch === null) {
-          s.deletedAt.set(`split/${id}`, current.revision)
-          s.splitRoutes.delete(id)
+          s.deletedAt.set(`route/${id}`, current.revision)
+          s.routes.delete(id)
         } else {
-          const next = { ...current, ...patch, revision: current.revision + 1 }
-          s.splitRoutes.set(id, next)
-          for (const [sid, slot] of s.slots) {
-            if (slot.exit.kind === "split" && slot.exit.split === id) s.slots.set(sid, syncSlotToSplit(slot, next))
-          }
+          s.routes.set(id, { ...current, ...patch, revision: current.revision + 1 })
+          syncSlotsOn(id)
         }
         refreshUsedBy()
-        if (announce) emit("splitRoute")
+        if (announce) emit("route")
         else s.revision++
       },
       /** Another writer deletes a slot. Its id's revisions carry on if it is ever created again. */
@@ -1834,33 +2036,26 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         s.groups.delete(id)
         emit("group")
       },
-      ruleList: (id) => s.ruleLists.get(id),
-      ruleLists: () => [...s.ruleLists.values()],
-      /** Another writer changes a rule list, or deletes it with `null`. */
-      changeRuleList(id, patch) {
-        const current = s.ruleLists.get(id)
+      list: (id) => s.lists.get(id),
+      lists: () => [...s.lists.values()],
+      /** Another writer changes a list, or deletes it with `null`. */
+      changeList(id, patch) {
+        const current = s.lists.get(id)
         if (patch === null) {
           s.deletedAt.set(`list/${id}`, current.revision)
-          s.ruleLists.delete(id)
-        } else s.ruleLists.set(id, { ...current, ...patch, revision: current.revision + 1 })
-        emit("ruleList")
+          s.lists.delete(id)
+        } else s.lists.set(id, { ...current, ...patch, revision: current.revision + 1 })
+        emit("list")
       },
-      ruleSource: (id) => s.ruleSources.get(id),
-      /** Another writer changes a rule source. */
-      changeRuleSource(id, patch) {
-        const current = s.ruleSources.get(id)
-        s.ruleSources.set(id, { ...current, ...patch, revision: current.revision + 1 })
-        emit("ruleList")
-      },
-      /** A read of a source ends: it worked, bringing `lists` (patches by list id), or failed for `failureCode`. No revision moves. */
-      fetchedSource(id, { failureCode = null, missingTags = [], lists = {} } = {}) {
-        const current = s.ruleSources.get(id)
+      /** A read of a feed ends: it worked, bringing `slices` (patches by slice name), or failed for `failureCode`. No revision moves. */
+      fetchedList(id, { failureCode = null, missingTags = [], slices = {} } = {}) {
+        const current = s.lists.get(id)
         const { fetch } = current
         const next = failureCode ? { ...fetch, outcome: "failed", checkedAt: now(), failures: fetch.failures + 1, failureCode, missingTags }
           : { ...fetch, outcome: "ok", checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null, retryAfter: null, missingTags: [] }
-        s.ruleSources.set(id, { ...current, fetch: next })
-        for (const [lid, patch] of Object.entries(lists)) s.ruleLists.set(lid, { ...s.ruleLists.get(lid), ...patch })
-        announce("ruleList")
+        const patched = Object.fromEntries(Object.entries(slices).map(([name, patch]) => [name, { ...current.slices[name], ...patch }]))
+        s.lists.set(id, { ...current, fetch: next, slices: { ...current.slices, ...patched } })
+        announce("list")
       },
       /** The daemon's word of one rule of a slot changes: `patch` over it as it stands. */
       changeRule(slotId, ruleId, patch) {

@@ -4,12 +4,17 @@
     14400,
     86400
   ],
+  "maxInlineBytes": 4096,
+  "maxInlineEntries": 64,
   "maxManualRuleBytes": 524288,
+  "maxNameLength": 48,
   "maxRefreshSeconds": 604800,
+  "maxRefs": 64,
   "maxRetentionDays": 365,
   "maxRuleEntries": 250000,
   "maxRules": 32,
-  "maxSelectedTags": 64,
+  "maxTotalRuleBytes": 33554432,
+  "maxTotalRuleEntries": 500000,
   "minRefreshSeconds": 900,
   "minRetentionDays": 1
 }

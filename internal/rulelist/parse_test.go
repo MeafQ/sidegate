@@ -3,6 +3,7 @@ package rulelist
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -359,5 +360,48 @@ func TestTheCaps(t *testing.T) {
 		if _, err := Parse(padded(c.n), c.strict); (err == nil) != c.ok || !c.ok && !errors.Is(err, ErrTooLarge) {
 			t.Errorf("%d bytes, strict %v: %v", c.n, c.strict, err)
 		}
+	}
+}
+
+// A union of one set is the set, digest and all, so a rule of one list routes on the list's own pair.
+// A union of several is each entry once, sorted, with the digest a list of them alone has.
+func TestAUnionKeepsTheDigestOfOneList(t *testing.T) {
+	a, err := Parse("a.example\n203.0.113.0/24", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Union(a); !reflect.DeepEqual(got, a) {
+		t.Errorf("union of one = %+v", got)
+	}
+	b, err := Parse("b.example\na.example", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both, err := Parse("a.example\nb.example\n203.0.113.0/24", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Union(a, b); got.Digest != both.Digest || !slices.Equal(got.Domains, both.Domains) || !slices.Equal(got.IPs, both.IPs) {
+		t.Errorf("union = %+v, want %+v", got, both)
+	}
+	if got := Union(a, Entries([]string{"full:c.example", "198.51.100.0/24"})); len(got.Domains) != 2 || len(got.IPs) != 2 {
+		t.Errorf("with entries of a rule's own: %+v", got)
+	}
+}
+
+func TestAnEntryReadsAsAPastedLine(t *testing.T) {
+	for raw, want := range map[string]string{"Example.COM": "domain:example.com", " full:a.example ": "full:a.example", "DOMAIN-SUFFIX,b.example": "domain:b.example",
+		"203.0.113.7": "203.0.113.7/32", "||ads.example^": "domain:ads.example"} {
+		if got, fault := ParseEntry(raw); fault != 0 || got != want || !Canonical(got) {
+			t.Errorf("%q = %q, %v", raw, got, fault)
+		}
+	}
+	for raw, want := range map[string]Fault{"": Invalid, "10.0.0.1": Private, "2001:db8::1": IPv6, "a\nb.example": Invalid, "nodot": Invalid} {
+		if _, fault := ParseEntry(raw); fault != want {
+			t.Errorf("%q faults %v, want %v", raw, fault, want)
+		}
+	}
+	if Canonical("example.com") {
+		t.Error("a bare name is no canonical entry")
 	}
 }

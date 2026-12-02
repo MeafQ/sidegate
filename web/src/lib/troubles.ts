@@ -1,8 +1,8 @@
 import { counted, DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { DEEPLINK_WORDS } from "./rule-text.ts"
-import type { AnalyticsBucket, AnalyticsQuery, ClientTrouble, Failure, GroupView, LineageId, Quota, RefreshEvent, RuleListView, RuleSourceView, ServerView, SourceView, UnifiTrouble } from "./schema.ts"
-import { listTrouble, sourceOf, sourceTrouble } from "./rule-sources.ts"
+import { MAX_NAME_LENGTH, type AnalyticsBucket, type AnalyticsQuery, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SourceView, type UnifiTrouble } from "./schema.ts"
+import { listsAttention } from "./lists.ts"
 
 /** Amber or red. */
 export type Tone = "warn" | "bad"
@@ -60,13 +60,16 @@ export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_WARN ? "
 export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
 
 /** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. `lists` is
- * Rule lists' own, a list's trouble in the sidebar, and `clients` the Dashboard's, its clients that are down. */
+ * Rulesets' own, a list's trouble in the sidebar, and `clients` the Dashboard's, its clients that are down. */
 export type Trouble = { kind: (typeof TROUBLES)[number]["kind"] | "lists" | "clients"; tone: Tone; words: string }
 
 const NO_SERVERS = "No servers"
 
 /** What a field says of a name another one already has, whether the page or the daemon finds it. */
 export const NAME_IN_USE = "Name in use"
+
+/** What a field says of a route or ruleset name past MAX_NAME_LENGTH characters. */
+export const NAME_TOO_LONG = `At most ${MAX_NAME_LENGTH} characters`
 
 /** What a field says while it is empty and must not be, whether the page or the daemon finds it. */
 export const REQUIRED = "Required"
@@ -160,28 +163,26 @@ export const REFUSAL_WORDS = {
   groupEmpty: NO_SERVERS,
   sourceEmpty: NO_SERVERS,
   builtInEmpty: NO_SERVERS,
-  splitRouteGone: "Split route gone",
-  ruleListGone: "Rule list gone",
-  ruleListEmpty: "Rule list not loaded yet",
-  duplicateRuleList: "List already used in this route",
+  routeGone: "Route gone",
+  listGone: "List gone",
+  sliceEmpty: "Holds nothing",
+  repeatedRef: "Already in this route",
+  actionAndCell: "Profile action and its cell",
+  ruleEmpty: "Rule matches nothing",
   tooManyRules: "At most 32 rules per route",
   tooManyEntries: "At most 250,000 entries",
   noUsableEntries: "No domains or IPs",
   badRuleEntry: "Invalid entry",
-  unsupportedFormat: "Not a readable rule list",
+  unsupportedFormat: "Not a readable list",
   fetchFailed: "Fetch failed",
   badSelection: "Invalid tag selection",
   missingTag: "Tag not in the bundle",
-  notBundle: "Not a bundle",
   duplicateUrl: "URL already added",
   formatChanged: "URL format changed",
-  ruleSourceGone: "Rule list gone",
-  profileManaged: "Managed by its profile",
   bucketRemoved: "Removed upstream",
-  sourceRevisionMissing: "Out of date",
   badDestination: "Enter a domain or IPv4 address",
   ipv6Destination: "IPv6 is not supported",
-  privateDestination: "Private IPs never match rule lists",
+  privateDestination: "Private IPs never match lists",
   budgetExceeded: "Lists too big for the gateway",
   deeplinkNotSupported: DEEPLINK_WORDS,
   inUse: "In use",
@@ -196,6 +197,7 @@ export const REFUSAL_WORDS = {
   offerChanged: "Release changed",
   lifecycleRunning: "Busy",
   nameMissing: REQUIRED,
+  nameTooLong: NAME_TOO_LONG,
   nameTaken: NAME_IN_USE,
   urlMissing: REQUIRED,
   textMissing: REQUIRED,
@@ -220,24 +222,17 @@ export function refusalWords(refusal: { readonly reason: string; readonly detail
   return Object.hasOwn(REFUSAL_WORDS, refusal.reason) ? REFUSAL_WORDS[refusal.reason as keyof typeof REFUSAL_WORDS] : refusal.message
 }
 
-/** What a split route's refusal says: a split route has no filter or servers, so a missing rule asks for a rule. */
-export const splitRouteRefusalWords = (refusal: Parameters<typeof refusalWords>[0]): string =>
+/** What a route's refusal says: a route has no filter or servers, so a missing rule asks for a rule. */
+export const routeRefusalWords = (refusal: Parameters<typeof refusalWords>[0]): string =>
   (refusal.reason === "ruleMissing" ? "Add at least one rule" : refusalWords(refusal))
 
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */
 export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
 
-/** Rule lists' trouble, as their entry in the sidebar says it: the worst of every list's and every source's, red before amber and,
- * at one tone, a list's own trouble, or a paused profile's missing tags, before a source's failing refresh. A source whose reads
- * fail with no list picked of it yet still fails. */
-export function listsTrouble(sources: readonly RuleSourceView[], lists: readonly RuleListView[]): Trouble[] {
-  const found = [
-    ...lists.flatMap((l) => { const t = listTrouble(l, sourceOf(l, sources)); return t ? [t] : [] }),
-    ...sources.flatMap((s) => { const t = sourceTrouble(s); return t === null ? [] : [t.kind === "failing" ? { kind: "failing", tone: "warn", words: REFRESH_FAILING } as const : t] }),
-  ]
-  const rank = (t: (typeof found)[number]) => (t.tone === "bad" ? 0 : 2) + (t.kind === "failing" ? 1 : 0)
-  const worst = found.toSorted((a, b) => rank(a) - rank(b))[0]
-  return worst ? [{ kind: worst.kind === "failing" ? "refresh" : "lists", tone: worst.tone, words: worst.words }] : []
+/** Rulesets' trouble, as its entry in the sidebar says it: how many lists need attention, at the worst tone among them. */
+export function listsTrouble(lists: readonly MatchSourceView[]): Trouble[] {
+  const attention = listsAttention(lists)
+  return attention === null ? [] : [{ kind: "lists", tone: attention.tone, words: `${attention.count} need${attention.count === 1 ? "s" : ""} attention` }]
 }
 
 /** The trouble of a kind, for the heading to draw where that fact stands. */
