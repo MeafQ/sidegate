@@ -106,20 +106,14 @@ export const ruleHas = (rule: DraftRule, lists: readonly MatchSourceView[], quer
   return q !== "" && itemsOf(rule, lists).some((i) => i.label.toLowerCase().includes(q))
 }
 
-/** Where a ref already stands in the route, as rule `at`'s menu reads it: in that rule, which a pick takes out again; in another
- * rule, by its number; or beside a profile's action or cell of its own in some rule, `with`, which it overlaps. */
-export type Held = { readonly kind: "here" } | { readonly kind: "elsewhere"; readonly n: number } | { readonly kind: "clash"; readonly with: SliceRef }
+/** Where a ref already stands in the route, as rule `at`'s menu reads it: in that rule, which a pick takes out again, or in another
+ * rule, by its number. */
+export type Held = { readonly kind: "here" } | { readonly kind: "elsewhere"; readonly n: number }
 
 export function refHeld(ref: SliceRef, rules: readonly DraftRule[], at: number): Held | null {
   if (rules[at]?.refs.some((r) => sameRef(r, ref))) return { kind: "here" }
-  for (const [i, rule] of rules.entries()) {
-    for (const taken of rule.refs) {
-      const conflict = refConflict(ref, [taken])
-      if (conflict === "inRoute") return { kind: "elsewhere", n: i + 1 }
-      if (conflict === "actionAndCell") return { kind: "clash", with: taken }
-    }
-  }
-  return null
+  const i = rules.findIndex((rule) => refConflict(ref, rule.refs) === "inRoute")
+  return i < 0 ? null : { kind: "elsewhere", n: i + 1 }
 }
 
 /** Whether a rule is as stored: the same entries, refs and Exit, so its live status stands for it. */

@@ -57,7 +57,7 @@ func (cmd PutRoute) answer(c *controller, s *stage) (int, any) {
 	for _, ref := range s.tx.DeletedSlices {
 		delete(all, ref)
 	}
-	return http.StatusOK, viewOfRoute(s.next.routes[cmd.ID], c.state.lists, all, c.matcher, s.next)
+	return http.StatusOK, viewOfRoute(s.next.routes[cmd.ID], all, c.matcher, s.next)
 }
 
 func (cmd DeleteRoute) answer(*controller, *stage) (int, any) { return answered() }
@@ -123,11 +123,11 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 	all := maps.Clone(c.state.slices)
 	maps.Copy(all, loaded)
 	for i, rule := range route.Rules {
-		if c.matcher.matches(rule, c.state.lists, all).Empty() {
+		if c.matcher.matches(rule, all).Empty() {
 			return &CommandError{Kind: KindValidation, Reason: RefusedSliceEmpty, Message: "That rule matches nothing yet.", Rule: &RuleFault{Index: i}}
 		}
 	}
-	if !c.withinBudget(nextRoutes, c.state.lists, all) {
+	if !c.withinBudget(nextRoutes, all) {
 		return overBudget()
 	}
 	s.tx.Routes = append(s.tx.Routes, route)
@@ -166,7 +166,7 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 func (c *controller) stageSlices(s *stage, loaded map[domain.SliceRef]domain.Slice, routes map[domain.RouteID]domain.Route) {
 	all := maps.Clone(c.state.slices)
 	maps.Copy(all, loaded)
-	gone := collectable(all, c.state.lists, referenced(routes, c.state.lists))
+	gone := collectable(all, c.state.lists, referenced(routes))
 	if len(loaded) == 0 && len(gone) == 0 {
 		return
 	}
@@ -205,8 +205,6 @@ func routeRefused(err error) error {
 		return refusal(RefusedTooManyRules)
 	case errors.Is(err, domain.ErrRepeatedRef):
 		return refusal(RefusedRepeatedRef)
-	case errors.Is(err, domain.ErrActionAndCell):
-		return refusal(RefusedActionAndCell)
 	case errors.Is(err, domain.ErrEmptyRule):
 		return refusal(RefusedRuleEmpty)
 	case errors.Is(err, domain.ErrTooManyInline), errors.Is(err, domain.ErrTooManyRefs):
@@ -295,17 +293,10 @@ func (c *controller) admitRef(ref domain.SliceRef, had bool, reads map[domain.Ma
 		loaded[ref] = domain.Slice{Entries: got.Snapshot, UpdatedAt: now}
 		return nil
 	case domain.HoldsProfile:
-		cells := 0
-		for _, cell := range domain.CellsOf(ref.Slice) {
-			s, held := c.state.slices[domain.SliceRef{Source: ref.Source, Slice: cell}]
-			switch {
-			case held && s.Failure == string(rulelist.FailMissingUpstream):
-				return refuse(KindValidation, RefusedBucketRemoved, "That routing profile no longer holds it.")
-			case held:
-				cells++
-			}
-		}
-		if cells == 0 {
+		switch {
+		case ok && stored.Failure == string(rulelist.FailMissingUpstream):
+			return refuse(KindValidation, RefusedBucketRemoved, "That routing profile no longer holds it.")
+		case !ok:
 			return refuse(KindValidation, RefusedSliceEmpty, "That routing profile holds none of it.")
 		}
 		return nil
@@ -319,7 +310,7 @@ func (c *controller) admitRef(ref domain.SliceRef, had bool, reads map[domain.Ma
 // sameMatches says two routes' rules match the same unions in the same order, whatever their Exits are.
 func (c *controller) sameMatches(a, b domain.Route, all map[domain.SliceRef]domain.Slice) bool {
 	return slices.EqualFunc(a.Rules, b.Rules, func(x, y domain.RouteRule) bool {
-		return x.ID == y.ID && c.matcher.matches(x, c.state.lists, c.state.slices).Digest == c.matcher.matches(y, c.state.lists, all).Digest
+		return x.ID == y.ID && c.matcher.matches(x, c.state.slices).Digest == c.matcher.matches(y, all).Digest
 	})
 }
 
@@ -346,7 +337,7 @@ func (cmd DeleteRoute) perform(c *controller, s *stage) error {
 }
 
 // SliceRefDTO is schema.ts's SliceRef: a list, and "" for the whole of it, a bundle's tag, or a routing
-// profile's action ("proxy") or cell ("proxy:domains").
+// profile's cell ("proxy:domains").
 type SliceRefDTO struct {
 	Source domain.MatchSourceID `json:"source"`
 	Slice  string               `json:"slice"`
@@ -381,10 +372,10 @@ type RouteView struct {
 	UsedBy   []UsageRef           `json:"usedBy"`
 }
 
-func viewOfRoute(route domain.Route, lists map[domain.MatchSourceID]listState, all map[domain.SliceRef]domain.Slice, m *matcher, w world) RouteView {
+func viewOfRoute(route domain.Route, all map[domain.SliceRef]domain.Slice, m *matcher, w world) RouteView {
 	rules := make([]RouteRuleView, 0, len(route.Rules))
 	for _, r := range route.Rules {
-		set := m.matches(r, lists, all)
+		set := m.matches(r, all)
 		rules = append(rules, RouteRuleView{ID: r.ID, Inline: append([]string{}, r.Inline...), Refs: sliceRefDTOs(r.Refs), Exit: exitDTO(r.Exit),
 			Domains: len(set.Domains), IPs: len(set.IPs)})
 	}

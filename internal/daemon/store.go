@@ -22,7 +22,7 @@ import (
 	"sidegate/internal/fetch"
 )
 
-const stateSchemaVersion = 18
+const stateSchemaVersion = 19
 
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
@@ -598,7 +598,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 				return fmt.Errorf("slot %s names route %s, which is gone", id, rid)
 			}
 			for _, rule := range route.Rules {
-				if !row.Deleting && newMatcher().matches(rule, state.lists, state.slices).Empty() {
+				if !row.Deleting && newMatcher().matches(rule, state.slices).Empty() {
 					return fmt.Errorf("slot %s rule %s matches nothing", id, rule.ID)
 				}
 			}

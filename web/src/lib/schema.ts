@@ -88,8 +88,8 @@ export const UsageRef = z.discriminatedUnion("kind", [
 ])
 export type UsageRef = z.infer<typeof UsageRef>
 
-/** One slice of a list a rule refers to: `""` for the whole of pasted text or a single feed, a bundle's tag (`netflix`), a profile's
- * action (`proxy`), which stands for its cells as they come and go, or one of its cells (`proxy:domains`). */
+/** One slice of a list a rule refers to: `""` for the whole of pasted text or a single feed, a bundle's tag (`netflix`), or one of a
+ * profile's lists (`proxy:domains`). */
 export const SliceRef = z.strictObject({ source: ListId, slice: z.string() })
 export type SliceRef = z.infer<typeof SliceRef>
 

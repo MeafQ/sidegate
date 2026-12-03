@@ -3,7 +3,6 @@ package domain
 import (
 	"crypto/sha256"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -156,7 +155,7 @@ func (s MatchSource) WithText(text string) MatchSource {
 }
 
 // ValidSlice says slice names something s can hold, whatever it holds now: "" of a pasted list or a
-// single feed, a tag of a bundle (validTag says which are), a profile's action or one of its cells.
+// single feed, a tag of a bundle (validTag says which are), one of a profile's cells.
 func (s MatchSource) ValidSlice(slice string, validTag func(string) bool) bool {
 	f, isFeed := s.Feed()
 	switch {
@@ -166,7 +165,7 @@ func (s MatchSource) ValidSlice(slice string, validTag func(string) bool) bool {
 		return validTag(slice)
 	}
 	_, isCell := BucketOfCell(slice)
-	return isCell || slices.Contains(ProfileActions, ProfileAction(slice))
+	return isCell
 }
 
 // FetchOutcome is how a feed's last fetch ended.
@@ -217,9 +216,6 @@ const (
 	ActionDirect ProfileAction = "direct"
 )
 
-// ProfileActions is every action, as a ref names it.
-var ProfileActions = []ProfileAction{ActionBlock, ActionProxy, ActionDirect}
-
 // BucketKind is what a bucket's entries are: names, or IPv4 ranges.
 type BucketKind string
 
@@ -265,13 +261,4 @@ func BucketOfCell(cell string) (ProfileBucket, bool) {
 		}
 	}
 	return "", false
-}
-
-// CellsOf is the cells of a profile's action ref, its domains and then its IPs, and the cell alone for a
-// cell ref.
-func CellsOf(slice string) []string {
-	if strings.Contains(slice, ":") {
-		return []string{slice}
-	}
-	return []string{slice + ":" + string(BucketDomains), slice + ":" + string(BucketIPs)}
 }

@@ -38,8 +38,7 @@ func TestRouteAdmission(t *testing.T) {
 		{"one too many", many(MaxRules + 1), false, ErrTooManyRules},
 		{"one ref twice in a route", []RouteRule{{ID: "a", Refs: []SliceRef{ref("l1", "")}, Exit: DirectExit()}, {ID: "b", Refs: []SliceRef{ref("l1", "")}, Exit: BlockExit()}}, false, ErrRepeatedRef},
 		{"two tags of one bundle", []RouteRule{{ID: "a", Refs: []SliceRef{ref("geo", "netflix"), ref("geo", "youtube")}, Exit: DirectExit()}}, true, nil},
-		{"an action beside its own cell", []RouteRule{{ID: "a", Refs: []SliceRef{ref("p", "proxy")}, Exit: DirectExit()}, {ID: "b", Refs: []SliceRef{ref("p", "proxy:ips")}, Exit: BlockExit()}}, false, ErrActionAndCell},
-		{"an action beside another's cell", []RouteRule{{ID: "a", Refs: []SliceRef{ref("p", "proxy"), ref("p", "block:ips")}, Exit: DirectExit()}}, true, nil},
+		{"two cells of one profile", []RouteRule{{ID: "a", Refs: []SliceRef{ref("p", "proxy:domains")}, Exit: DirectExit()}, {ID: "b", Refs: []SliceRef{ref("p", "proxy:ips"), ref("p", "block:ips")}, Exit: BlockExit()}}, true, nil},
 		{"one ID twice", []RouteRule{{ID: "a", Refs: []SliceRef{ref("l1", "")}, Exit: DirectExit()}, {ID: "a", Refs: []SliceRef{ref("l2", "")}, Exit: BlockExit()}}, false, nil},
 		{"no ID", []RouteRule{{Refs: []SliceRef{ref("l1", "")}, Exit: DirectExit()}}, false, nil},
 		{"an ID no owner key can hold", []RouteRule{{ID: "a/b", Refs: []SliceRef{ref("l1", "")}, Exit: DirectExit()}}, false, nil},
@@ -142,7 +141,7 @@ func TestWhatASliceNames(t *testing.T) {
 	}{
 		{manual, "", true}, {manual, "x", false}, {single, "", true}, {single, "x", false},
 		{bundle, "netflix", true}, {bundle, "", false}, {bundle, "proxy:ips", false},
-		{profile, "proxy", true}, {profile, "block:domains", true}, {profile, "proxy:hosts", false}, {profile, "", false}, {profile, "netflix", false},
+		{profile, "proxy", false}, {profile, "block", false}, {profile, "block:domains", true}, {profile, "proxy:hosts", false}, {profile, "", false}, {profile, "netflix", false},
 	} {
 		if got := c.source.ValidSlice(c.slice, validTag); got != c.want {
 			t.Errorf("%s holds %q: %v", c.source.ID, c.slice, got)
@@ -150,8 +149,5 @@ func TestWhatASliceNames(t *testing.T) {
 	}
 	if b, ok := BucketOfCell("direct:ips"); !ok || b != DirectIP || b.Cell() != "direct:ips" {
 		t.Errorf("direct:ips is %s, %v", b, ok)
-	}
-	if got := CellsOf("block"); !slices.Equal(got, []string{"block:domains", "block:ips"}) {
-		t.Errorf("block's cells = %v", got)
 	}
 }

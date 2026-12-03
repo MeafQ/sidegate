@@ -167,7 +167,6 @@ export const REFUSAL_WORDS = {
   listGone: "List gone",
   sliceEmpty: "Holds nothing",
   repeatedRef: "Already in this route",
-  actionAndCell: "Profile action and its cell",
   ruleEmpty: "Rule matches nothing",
   tooManyRules: "At most 32 rules per route",
   tooManyEntries: "At most 250,000 entries",

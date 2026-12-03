@@ -1,11 +1,11 @@
-/* What Rulesets' table and its Sheet draw alike: a list's kind as an icon, a feed's address, a trouble's line, and the
+/* What Rulesets' rows and their expanded detail draw alike: a list's kind as an icon, a feed's address, a trouble's line, and the
  * slices and routes a destination test found in a list. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import { AlertTriangleIcon, ListIcon, PackageIcon, RssIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { LinkWords, TextLink } from "@/components/card"
 import { Quiet, Toned } from "@/components/status"
-import { ACTION_WORDS, addressParts, countWords, kindOf, type ListKind } from "@/lib/lists"
+import { addressParts, bucketLabel, countWords, kindOf, type ListKind } from "@/lib/lists"
 import type { FeedView, MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
 import { routeAt, ruleAt } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -23,7 +23,7 @@ export function Address({ feed }: { feed: Pick<FeedView, "address" | "hasHidden"
   return <span className="flex min-w-0 font-mono" title={`https://${feed.address}`}><span className="truncate">{dir}</span><span className="shrink-0">{file}</span></span>
 }
 
-/** A trouble at the top of a list's Sheet: what it is in its colour, what it means, and the press that fixes it at its end. */
+/** A trouble at the top of a list's expanded detail: what it is in its colour, what it means, and the press that fixes it at its end. */
 export function TroubleBanner({ tone, words, children, fix }: { tone: "warn" | "bad"; words: string; children?: ReactNode; fix?: ReactNode }) {
   return (
     <div role="alert" data-slot="trouble" data-tone={tone}
@@ -63,18 +63,13 @@ export function RouteLinks({ uses }: { uses: readonly RouteUse[] }) {
   )
 }
 
-/** A small red mark beside a tag, a cell or a route: Missing, Removed upstream. */
+/** A small red mark beside a tag, a profile's list or a route: Missing, Removed upstream. */
 export const Flag = ({ className, children }: { className?: string; children: ReactNode }) => (
   <span className={cn("bg-destructive/15 text-destructive inline-flex h-5 shrink-0 items-center rounded-sm px-1.5 text-[11px] font-medium", className)}>{children}</span>
 )
 
-/** A slice by its own name: a tag, a profile's action or cell in words, or the whole list. */
-export function sliceWords(slice: string): string {
-  if (slice === "") return "whole list"
-  const [action, kind] = slice.split(":")
-  if (action === "block" || action === "proxy" || action === "direct") return kind === undefined ? ACTION_WORDS[action] : `${ACTION_WORDS[action]} ${kind === "ips" ? "IPs" : "sites"}`
-  return slice
-}
+/** A slice by its own name: a tag, a profile's list in words, or the whole list. */
+export const sliceWords = (slice: string): string => (slice === "" ? "whole list" : bucketLabel(slice) ?? slice)
 
 /** One matched slice of a list, with its count, and whether a route's winning rule takes the destination through it. */
 export type FoundSlice = { readonly slice: string; readonly count: string | null; readonly wins: boolean }
@@ -85,7 +80,6 @@ export type FoundUse = { readonly route: RouteView; readonly wins: boolean; read
 export function foundIn(list: MatchSourceView, found: MatchResponse, view: Pick<View, "routes">): { slices: FoundSlice[]; uses: FoundUse[] } | null {
   const mine = found.matchedSlices.filter((s) => s.source === list.id)
   if (mine.length === 0) return null
-  const actionOf = (slice: string) => slice.split(":")[0] ?? ""
   const uses: FoundUse[] = found.routes.flatMap((r) => {
     const route = view.routes.find((x) => x.id === r.route)
     if (route === undefined) return []
@@ -94,7 +88,7 @@ export function foundIn(list: MatchSourceView, found: MatchResponse, view: Pick<
     const wins = r.winner !== null && rules.includes(r.winner)
     return [{ route, wins, rule: route.rules[wins ? (r.winner as number) : Math.min(...rules)] ?? null }]
   })
-  const wins = (slice: string) => found.routes.some((r) => r.matchedRefs.some((m) => m.source === list.id && m.ruleIndex === r.winner && (m.slice === slice || m.slice === actionOf(slice))))
+  const wins = (slice: string) => found.routes.some((r) => r.matchedRefs.some((m) => m.source === list.id && m.ruleIndex === r.winner && m.slice === slice))
   const slices = mine.map(({ slice }): FoundSlice => {
     const stored = list.slices.find((s) => s.slice === slice)
     return { slice, count: stored ? countWords(stored) : null, wins: wins(slice) }

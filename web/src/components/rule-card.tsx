@@ -7,7 +7,8 @@
  * first. A chip is the name of a ref or an entry, a trouble's word after it; lit by a destination
  * test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
- * where the winning Exit is offline; `still` while the grip moves nothing; `locked` while the route's Save is out.
+ * where the winning Exit is offline; `still` while the grip moves nothing; `locked` while the route's Save is out. Held by a drag, a rule
+ * lifts on the brand's edge and ring with a deep shadow, its grip lit, and the others quiet to 60% while it is held (`sorting`).
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
@@ -55,14 +56,20 @@ export const WON = "border-brand bg-[color-mix(in_oklab,var(--brand)_5%,var(--ca
 export const WON_DOWN = "border-destructive bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]"
 export const SHADOWED = "border-foreground/30"
 export const DIM = "opacity-45"
+/** The rule a drag holds, lifted over the rest, and the rules beside it while it is held. */
+const HELD = "relative z-20 border-brand ring-2 ring-brand shadow-[0_14px_28px_-8px_rgb(0_0_0_/_0.22)] dark:shadow-[0_16px_32px_-8px_rgb(0_0_0_/_0.7)]"
+const HELD_ASIDE = "opacity-75"
 
 /** What a search draws on a rule: the words to mark, a destination's verdict, whether the rule misses (`dim`), and whether the
  * winning rule's Exit is offline (`down`). */
 export type RuleSearch = { readonly words: string; readonly verdict: RuleVerdict | null; readonly dim: boolean; readonly down: boolean }
 
-export function RuleCard({ rule, n, total, rules, lists, still, locked, search, exit, segment, pin, editing, onEditing, onChange, onRemove, onMove }: {
+export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting, search, exit, segment, pin, editing, onEditing, onChange, onRemove, onMove }: {
   rule: DraftRule; n: number; total: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]
-  still: boolean; locked: boolean; search: RuleSearch | null
+  still: boolean; locked: boolean
+  /** Some rule is held by a drag. */
+  sorting: boolean
+  search: RuleSearch | null
   /** The rule's Exit picker, an ExitMenu. */
   exit: ReactNode
   /** What the Exit does now, a RouteSegment, or what stands in for one. */
@@ -82,14 +89,15 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, search, 
   const lit: Lit = state === "won" ? "won" : state === "shadowed" ? "shadowed" : null
   /* A refusal pinned to the rule as a whole, or to an item of it, said under its row too, so it shows with the popover shut. */
   return (
-    <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} aria-label={`Rule ${n}`}
+    <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={`Rule ${n}`}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn(CARD, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim && DIM, isDragging && "relative z-10 shadow-md")}>
+      className={cn(CARD, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
+        isDragging && HELD)}>
       <div className={HEADER}>
         <span className={LEAD}>
           <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"}
             aria-disabled={still || undefined}
-            className={cn("text-muted-foreground tap-none size-8 min-h-10", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+            className={cn("text-muted-foreground tap-none size-8 min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
             <GripVerticalIcon aria-hidden />
           </Button>
           <span aria-hidden className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[0.71875rem] font-medium tabular-nums">{n}</span>

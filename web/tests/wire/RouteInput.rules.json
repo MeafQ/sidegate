@@ -42,7 +42,7 @@
       "refs": [
         {
           "source": "profile",
-          "slice": "proxy"
+          "slice": "proxy:domains"
         },
         {
           "source": "profile",

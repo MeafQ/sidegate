@@ -466,7 +466,7 @@ func TestListsRoundTripThroughTheStore(t *testing.T) {
 	tags := map[domain.MatchSourceID]rulelist.SourceRead{"bundle": r.bundleRead(nil, map[string]rulelist.ListRead{"netflix": r.took("netflix.example"), "youtube": r.took("youtube.example")})}
 	tags["bundle"] = withBasis(tags["bundle"], "bundle", r.c.state.lists["bundle"].Revision)
 	if err := r.saveRoute("home", "Home", domain.DirectExit(), tags, domain.RouteRule{ID: "r1", Inline: []string{"full:own.example"},
-		Refs: []domain.SliceRef{{Source: "bundle", Slice: "netflix"}, {Source: "bundle", Slice: "youtube"}, {Source: "profile", Slice: "block"}}, Exit: domain.BlockExit()}); err != nil {
+		Refs: []domain.SliceRef{{Source: "bundle", Slice: "netflix"}, {Source: "bundle", Slice: "youtube"}, {Source: "profile", Slice: "block:domains"}}, Exit: domain.BlockExit()}); err != nil {
 		t.Fatal(err)
 	}
 	r.clock = r.clock.Add(time.Hour)

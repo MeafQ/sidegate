@@ -17,26 +17,25 @@ const lists: MatchSourceView[] = [bundle, profile, single, ads]
 const ref = (source: string, slice: string): SliceRef => ({ source: source as ListId, slice })
 
 describe("a ref", () => {
-  test("is named by its list, a tag after a bundle's name, and a profile's action or cell in words", () => {
+  test("is named by its list, a tag after a bundle's name, and a profile's list in words", () => {
     assert.equal(refLabel(ref("ads", ""), lists), "ads")
     assert.equal(refLabel(ref("bundle", "netflix"), lists), "geosite.dat:netflix")
-    assert.equal(refLabel(ref("profile", "proxy"), lists), "Roscom:Proxy")
     assert.equal(refLabel(ref("profile", "block:domains"), lists), "Roscom:Block sites")
     assert.equal(refLabel(ref("profile", "proxy:ips"), lists), "Roscom:Proxy IPs")
     assert.equal(refLabel(ref("nowhere", ""), lists), "Removed list")
   })
 
-  test("counts what its slices hold, a profile's action its cells together, and nothing before it is loaded", () => {
-    assert.deepEqual(refCounts(ref("profile", "proxy"), lists), { domains: 0, ips: 1 })
+  test("counts what its slice holds, and nothing before it is loaded", () => {
+    assert.deepEqual(refCounts(ref("profile", "proxy:ips"), lists), { domains: 0, ips: 1 })
     assert.deepEqual(refCounts(ref("bundle", "netflix"), lists), { domains: 1, ips: 0 })
     assert.equal(refCounts(ref("bundle", "gone"), lists), null, "a tag no save loaded yet")
     assert.equal(refLoaded(ref("bundle", "gone"), lists), false)
-    assert.equal(refMeta(ref("profile", "block"), lists), "Profile · 2")
+    assert.equal(refMeta(ref("profile", "block:domains"), lists), "Profile · 2")
     assert.equal(refMeta(ref("ads", ""), lists), "List · 1")
     assert.equal(refMeta(ref("single", ""), lists), "Feed · 1 + 1 range")
   })
 
-  test("says a missing tag, a cell gone upstream, a failing feed and a gone list", () => {
+  test("says a missing tag, a profile's list gone upstream, a failing feed and a gone list", () => {
     assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "bad", words: "Missing" })
     assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "bad", words: "Removed upstream" })
     assert.deepEqual(refTrouble(ref("profile", "block:domains"), lists), { tone: "warn", words: "Missing tag: geosite:twitch-ads" })
@@ -44,16 +43,21 @@ describe("a ref", () => {
     assert.equal(refTrouble(ref("bundle", "netflix"), lists), null)
   })
 
-  test("can't join a route twice, nor a profile's action beside one of its own cells", () => {
+  test("can't join a route twice, and two lists of one profile can", () => {
     assert.equal(refConflict(ref("bundle", "netflix"), [ref("bundle", "netflix")]), "inRoute")
-    assert.equal(refConflict(ref("profile", "proxy:ips"), [ref("profile", "proxy")]), "actionAndCell")
-    assert.equal(refConflict(ref("profile", "proxy"), [ref("profile", "proxy:ips")]), "actionAndCell")
-    assert.equal(refConflict(ref("profile", "block"), [ref("profile", "proxy:ips")]), null)
+    assert.equal(refConflict(ref("profile", "proxy:ips"), [ref("profile", "proxy:domains")]), null)
   })
 
-  test("a profile offers its actions in its order, then its cells, and becomes a rule each, Block and Direct taken", () => {
-    assert.deepEqual(pickable(profile).map((r) => r.slice), ["block", "proxy", "block:domains", "proxy:ips"])
-    assert.deepEqual(profileRules(profile).map((r) => [r.refs[0]?.slice, r.exit]), [["block", { kind: "block" }], ["proxy", null]])
+  test("a profile offers its lists, sites before IPs, and becomes a rule a list that holds entries upstream, Block and Direct taken", () => {
+    const both: FeedView = { ...profile, holds: { ...profile.holds, order: ["direct", "block", "proxy"] } as FeedView["holds"], slices: [
+      { slice: "proxy:ips", domains: 0, ips: 4, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "direct:domains", domains: 3, ips: 0, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "block:domains", domains: 0, ips: 0, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "direct:ips", domains: 0, ips: 2, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+    ] }
+    assert.deepEqual(pickable(both).map((r) => r.slice), ["direct:domains", "block:domains", "direct:ips", "proxy:ips"])
+    assert.deepEqual(profileRules(both).map((r) => [r.refs[0]?.slice, r.exit]), [["direct:domains", { kind: "direct" }], ["direct:ips", { kind: "direct" }], ["proxy:ips", null]])
+    assert.deepEqual(profileRules(profile).map((r) => [r.refs[0]?.slice, r.exit]), [["block:domains", { kind: "block" }]], "a list removed upstream makes no rule")
     assert.deepEqual(pickable(ads).map((r) => r.slice), [""])
   })
 })
@@ -93,7 +97,7 @@ describe("a list", () => {
 
   test("says its worst trouble, a missing tag before a failing read", () => {
     assert.equal(listTrouble(bundle)?.words, "Missing tag: youtube")
-    assert.equal(listTrouble(profile)?.words, "Removed upstream: proxy:ips")
+    assert.equal(listTrouble(profile)?.words, "Removed upstream: Proxy IPs")
     assert.equal(listTrouble(single), null)
     assert.deepEqual(listsAttention(lists), { count: 2, tone: "bad" })
   })

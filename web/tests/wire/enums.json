@@ -49,7 +49,6 @@
     "unknown_format"
   ],
   "RefusalReason": [
-    "actionAndCell",
     "badDestination",
     "badId",
     "badPattern",

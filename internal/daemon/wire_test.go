@@ -286,7 +286,7 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["RouteInput.rules"] = RouteInputDTO{Name: "Home", Default: ExitDTO{Kind: "direct"}, Rules: []RouteRuleInputDTO{
 		{ID: "r1", Inline: []string{}, Refs: []SliceRefDTO{{Source: "streaming"}}, Exit: ExitDTO{Kind: "group", Group: "mine"}},
 		{Inline: []string{"Tracker.Example", "192.0.2.0/24"}, Refs: []SliceRefDTO{{Source: "bundle", Slice: "netflix"}, {Source: "bundle", Slice: "youtube"}}, Exit: ExitDTO{Kind: "all"}},
-		{Inline: []string{}, Refs: []SliceRefDTO{{Source: "profile", Slice: "proxy"}, {Source: "profile", Slice: "block:ips"}}, Exit: ExitDTO{Kind: "block"}}}}
+		{Inline: []string{}, Refs: []SliceRefDTO{{Source: "profile", Slice: "proxy:domains"}, {Source: "profile", Slice: "block:ips"}}, Exit: ExitDTO{Kind: "block"}}}}
 	text, newURL, every, paused := "video.example\n", "https://lists.example/ads.txt", 21600.0, true
 	samples["MatchSourceInput.manual"] = MatchSourceInputDTO{Kind: "manual", Name: "L", Text: &text}
 	samples["MatchSourceInput.keepText"] = MatchSourceInputDTO{Kind: "manual", Name: "L"}

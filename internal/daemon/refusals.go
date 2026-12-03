@@ -50,13 +50,12 @@ const (
 	RefusedSourcesGone Reason = "sourcesGone"
 
 	// A route and the lists its rules refer to.
-	RefusedBuiltInEmpty       Reason = "builtInEmpty"  // An Exit on All servers while no source has one.
-	RefusedRouteGone          Reason = "routeGone"     // A slot or write names a route that isn't there.
-	RefusedListGone           Reason = "listGone"      // A rule, or a write, names a list that isn't there.
-	RefusedSliceEmpty         Reason = "sliceEmpty"    // A rule newly on a slice nothing is loaded of, or that matches nothing.
-	RefusedRepeatedRef        Reason = "repeatedRef"   // One slice twice in one route.
-	RefusedActionAndCell      Reason = "actionAndCell" // A profile's action beside one of its own cells in one route.
-	RefusedRuleEmpty          Reason = "ruleEmpty"     // A rule with no entry and no ref.
+	RefusedBuiltInEmpty       Reason = "builtInEmpty" // An Exit on All servers while no source has one.
+	RefusedRouteGone          Reason = "routeGone"    // A slot or write names a route that isn't there.
+	RefusedListGone           Reason = "listGone"     // A rule, or a write, names a list that isn't there.
+	RefusedSliceEmpty         Reason = "sliceEmpty"   // A rule newly on a slice nothing is loaded of, or that matches nothing.
+	RefusedRepeatedRef        Reason = "repeatedRef"  // One slice twice in one route.
+	RefusedRuleEmpty          Reason = "ruleEmpty"    // A rule with no entry and no ref.
 	RefusedTooManyRules       Reason = "tooManyRules"
 	RefusedTooManyEntries     Reason = "tooManyEntries"
 	RefusedNoEntries          Reason = "noUsableEntries"

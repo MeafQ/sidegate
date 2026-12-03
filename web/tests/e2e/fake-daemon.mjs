@@ -430,15 +430,15 @@ export function homeLibrary({ exits = {} } = {}) {
     "okta.com\n1password.com\nmiro.com\nloom.com\ndropbox.com\nbox.com\nasana.com\ntrello.com\nmonday.com\n", { updatedAt: H(24 * 6) })
   const streaming = manualList("streaming", "Streaming", Array.from({ length: 24 }, (_, i) => ["twitch.tv", "hulu.com", "disneyplus.com", "primevideo.com", "hbomax.com", "crunchyroll.com", "vimeo.com", "dazn.com"][i % 8].replace(/^/, i < 8 ? "" : `cdn${Math.floor(i / 8)}.`)).join("\n"))
   const home = routeOf("home", "Home", { kind: "direct" }, [
-    rule("h1", to.fast, { inline: ["domain:custom.com", "203.0.113.0/24"], refs: [{ source: "geosite", slice: "youtube" }, { source: "roscom", slice: "proxy" }, { source: "work", slice: "" }] }),
+    rule("h1", to.fast, { inline: ["domain:custom.com", "203.0.113.0/24"], refs: [{ source: "geosite", slice: "youtube" }, { source: "roscom", slice: "proxy:domains" }, { source: "work", slice: "" }] }),
     rule("h2", to.nl, { refs: [{ source: "ads", slice: "" }, { source: "geosite", slice: "category-ads-all" }] }),
     rule("h3", to.us, { inline: ["domain:googlevideo.com"], refs: [{ source: "geosite", slice: "google" }, { source: "streaming", slice: "" }] }),
-    rule("h4", { kind: "direct" }, { inline: ["198.51.100.0/24", "192.0.2.0/24", "domain:gosuslugi.ru"], refs: [{ source: "geoip", slice: "ru" }, { source: "roscom", slice: "direct" }] }),
+    rule("h4", { kind: "direct" }, { inline: ["198.51.100.0/24", "192.0.2.0/24", "domain:gosuslugi.ru"], refs: [{ source: "geoip", slice: "ru" }, { source: "roscom", slice: "direct:domains" }, { source: "roscom", slice: "direct:ips" }] }),
     rule("h5", to.offline, { inline: ["domain:claude.ai", "domain:anthropic.com"], refs: [{ source: "geosite", slice: "anthropic-beta" }] }),
   ], 4)
   const workRoute = routeOf("work", "Work", { kind: "all" }, [
     rule("w1", to.fast, { refs: [{ source: "work", slice: "" }] }),
-    rule("w2", to.nl, { refs: [{ source: "roscom", slice: "block" }] }),
+    rule("w2", to.nl, { refs: [{ source: "roscom", slice: "block:domains" }] }),
     rule("w3", { kind: "direct" }, { inline: ["domain:intranet.example"] }),
   ], 2)
   return library([geosite, geoip, roscom, ads, work, streaming], [home, workRoute])
@@ -512,12 +512,9 @@ const bundleAt = (bundles, url) => {
 /** Go's rulelist.ValidTag. */
 const validTag = (name) => /^[a-z0-9_.!-]{1,64}$/.test(name)
 const CELLS = ["block:domains", "block:ips", "proxy:domains", "proxy:ips", "direct:domains", "direct:ips"]
-const ACTIONS = ["block", "proxy", "direct"]
 /** Go's validSlice: a slice a list can hold, whatever it holds now. */
 const validSlice = (l, name) => (l.kind === "manual" || l.holds.kind === "single" ? name === ""
-  : l.holds.kind === "geodat" ? validTag(name) : CELLS.includes(name) || ACTIONS.includes(name))
-/** Go's expand: the slices a ref stands for, a profile action's cells. */
-const expand = (l, name) => (l?.kind === "feed" && l.holds.kind === "profile" && !name.includes(":") ? [`${name}:domains`, `${name}:ips`] : [name])
+  : l.holds.kind === "geodat" ? validTag(name) : CELLS.includes(name))
 
 /** Go's nameKey: a name as two names are compared. */
 const nameKey = (name) => name.trim().toLowerCase()
@@ -939,14 +936,12 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const [domains, ips] = [new Set(r.inline.filter(isDomainEntry)), new Set(r.inline.filter((e) => !isDomainEntry(e)))]
     let [moreDomains, moreIps] = [0, 0]
     for (const ref of r.refs) {
-      for (const name of expand(s.lists.get(ref.source), ref.slice)) {
-        const sl = sliceAt(ref.source, name, loaded)
-        if (!sl) continue
-        if (sl.domainCount === sl.domains.length) sl.domains.forEach((d) => domains.add(d))
-        else moreDomains += sl.domainCount
-        if (sl.ipCount === sl.ips.length) sl.ips.forEach((d) => ips.add(d))
-        else moreIps += sl.ipCount
-      }
+      const sl = sliceAt(ref.source, ref.slice, loaded)
+      if (!sl) continue
+      if (sl.domainCount === sl.domains.length) sl.domains.forEach((d) => domains.add(d))
+      else moreDomains += sl.domainCount
+      if (sl.ipCount === sl.ips.length) sl.ips.forEach((d) => ips.add(d))
+      else moreIps += sl.ipCount
     }
     return { domains: domains.size + moreDomains, ips: ips.size + moreIps }
   }
@@ -968,19 +963,14 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       return null
     }
     if (l.kind === "feed" && l.holds.kind === "profile") {
-      let cells = 0
-      for (const cell of expand(l, ref.slice)) {
-        const held = l.slices[cell]
-        if (held && held.failure === "missing_upstream" && cell === ref.slice) return { status: 422, kind: "validation", reason: "bucketRemoved", message: "That routing profile no longer holds it." }
-        if (held) cells++
-      }
-      return cells === 0 ? { ...empty, message: "That routing profile holds none of it." } : null
+      if (stored?.failure === "missing_upstream") return { status: 422, kind: "validation", reason: "bucketRemoved", message: "That routing profile no longer holds it." }
+      return stored ? null : { ...empty, message: "That routing profile holds none of it." }
     }
     return !stored || stored.domainCount + stored.ipCount === 0 ? empty : null
   }
   /** As Go's stageSlices: every slice no rule stands for any more goes, a bundle's tag and a profile's cell its profile dropped. */
   const collectSlices = () => {
-    const used = new Set([...s.routes.values()].flatMap((r) => r.rules.flatMap((x) => x.refs.flatMap((ref) => expand(s.lists.get(ref.source), ref.slice).map((n) => `${ref.source}\0${n}`)))))
+    const used = new Set([...s.routes.values()].flatMap((r) => r.rules.flatMap((x) => x.refs.map((ref) => `${ref.source}\0${ref.slice}`))))
     for (const l of s.lists.values()) {
       if (l.kind !== "feed") continue
       const kept = Object.entries(l.slices).filter(([name, sl]) => used.has(`${l.id}\0${name}`) || !(l.holds.kind === "geodat" || (l.holds.kind === "profile" && sl.failure === "missing_upstream")))
@@ -1487,10 +1477,6 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         }
         ids.add(r.id)
       }
-      for (const [i, r] of rules.entries()) {
-        const cellOfAction = r.refs.find((ref) => /^[^:]*:./.test(ref.slice) && refs.has(`${ref.source}\0${ref.slice.split(":")[0]}`))
-        if (cellOfAction) return invalid("actionAndCell", "A route matches a profile's action or that action's own lists, not both.", { ruleIndex: i })
-      }
       if (!existing || !sameExit(existing.default, input.default)) {
         const refusedDefault = exitRefusal(input.default)
         if (refusedDefault) return fail(refusedDefault)
@@ -1722,7 +1708,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const listNameTaken = (id, name) => [...s.lists.values()].some((l) => l.id !== id && nameKey(l.name) === nameKey(name))
     const stale = (revision) => fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision })
     /** What every route's rules stand for now, by `source\0slice`. */
-    const standsFor = () => new Set([...s.routes.values()].flatMap((r) => r.rules.flatMap((x) => x.refs.flatMap((ref) => expand(s.lists.get(ref.source), ref.slice).map((n) => `${ref.source}\0${n}`)))))
+    const standsFor = () => new Set([...s.routes.values()].flatMap((r) => r.rules.flatMap((x) => x.refs.map((ref) => `${ref.source}\0${ref.slice}`))))
     /** A feed's slices after a read of a new URL: each stored slice takes it, and one a rule stands for that the URL lacks refuses it. */
     const reread = (l, read) => {
       if (read.shape === "single") return { slices: { "": slice({ ...read.entries, updatedAt: now() }) } }
@@ -1911,14 +1897,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
             other ||= dest.kind === "domain" ? set.ips.length > 0 : set.domains.length > 0
           }
           for (const ref of r.refs) {
-            let hit = false
-            for (const name of expand(s.lists.get(ref.source), ref.slice)) {
-              const sl = sliceAt(ref.source, name)
-              if (!sl) continue
-              hit ||= destinationIn(dest, sl)
-              other ||= dest.kind === "domain" ? sl.ipCount > 0 : sl.domainCount > 0
-            }
-            if (hit) {
+            const sl = sliceAt(ref.source, ref.slice)
+            if (!sl) continue
+            other ||= dest.kind === "domain" ? sl.ipCount > 0 : sl.domainCount > 0
+            if (destinationIn(dest, sl)) {
               matched = true
               v.matchedRefs.push({ ruleIndex: i, source: ref.source, slice: ref.slice })
             }
@@ -1947,7 +1929,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         const refs = (r.refs ?? []).map((x) => ({ source: x?.source ?? "", slice: x?.slice ?? "" }))
         for (const ref of refs) {
           const l = s.lists.get(ref.source)
-          if (!l || !validSlice(l, ref.slice) || !expand(l, ref.slice).some((n) => l.slices[n])) unloadedRefs.push({ ruleIndex: i, ...ref })
+          if (!l || !validSlice(l, ref.slice) || !l.slices[ref.slice]) unloadedRefs.push({ ruleIndex: i, ...ref })
         }
         return { inline, refs }
       })

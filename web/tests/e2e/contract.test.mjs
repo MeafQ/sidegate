@@ -706,7 +706,7 @@ contract("a bundle is a feed of its catalog: a route's save loads each tag it ne
   await step((who) => ({ method: "DELETE", path: `api/lists/${id[who]}`, key: "d-del" }), { status: 200 })
 })
 
-contract("a routing profile is a feed of its cells: a rule names an action or a cell, never both, and the cells it holds", async (step) => {
+contract("a routing profile is a feed of its lists: a rule names one list it holds, never an action", async (step) => {
   const url = "https://lists.example/profile.json"
   daemons.fake.set({ listProfiles: new Map([[url, LAB]]) })
   const made = await step(makeList("p-new", { kind: "feed", name: "Lab", url, refreshEverySeconds: 86_400 }), { status: 200, schema: MatchSourceView })
@@ -720,11 +720,11 @@ contract("a routing profile is a feed of its cells: a rule names an action or a 
     assert.deepEqual(placeOf(answer.fake.json).ruleIndex, placeOf(answer.real.json).ruleIndex, "the daemons name the same rule")
     return [answer.real.json.reason, answer.real.json.ruleIndex]
   }
-  assert.deepEqual(await reason((who) => putRoute("home", "p-both", homeOf([on([ref(id[who], "proxy")]), on([ref(id[who], "proxy:domains")])]), create)), ["actionAndCell", 1])
-  assert.deepEqual(await reason((who) => putRoute("home", "p-none", homeOf([on([ref(id[who], "block")])]), create)), ["sliceEmpty", 0])
+  assert.deepEqual(await reason((who) => putRoute("home", "p-action", homeOf([on([ref(id[who], "proxy")])]), create)), ["badSelection", 0])
+  assert.deepEqual(await reason((who) => putRoute("home", "p-none", homeOf([on([ref(id[who], "block:domains")])]), create)), ["sliceEmpty", 0])
   assert.deepEqual(await reason((who) => putRoute("home", "p-odd", homeOf([on([ref(id[who], "proxy:everything")])]), create)), ["badSelection", 0])
-  const saved = await step((who) => putRoute("home", "p-save", homeOf([on([ref(id[who], "proxy")], { kind: "block" }), on([ref(id[who], "direct:ips")], { kind: "direct" })]), create), { status: 200, schema: RouteView })
-  for (const { json } of [saved.fake, saved.real]) assert.deepEqual(json.rules.map((r) => [r.domains, r.ips]), [[1, 0], [0, 1]], "an action stands for its cells")
+  const saved = await step((who) => putRoute("home", "p-save", homeOf([on([ref(id[who], "proxy:domains")], { kind: "block" }), on([ref(id[who], "direct:ips")], { kind: "direct" })]), create), { status: 200, schema: RouteView })
+  for (const { json } of [saved.fake, saved.real]) assert.deepEqual(json.rules.map((r) => [r.domains, r.ips]), [[1, 0], [0, 1]], "each list matches what it holds")
   const used = await step((who) => ({ method: "DELETE", path: `api/lists/${id[who]}`, key: "p-del" }), { status: 409, kind: "referenced" })
   assert.equal(used.real.json.usedBy.length, 2)
 })

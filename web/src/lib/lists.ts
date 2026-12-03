@@ -2,10 +2,9 @@ import { ago, listFailureWords } from "./format.ts"
 import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
 
 /* Rulesets as the page names, counts and rates them, and the slices of them a route's rules refer to. A list is pasted text or a
- * feed; a feed holds one list, a bundle of tagged lists (`geosite.dat`, `geoip.dat`) or a routing profile's cells. */
+ * feed; a feed holds one list, a bundle of tagged lists (`geosite.dat`, `geoip.dat`) or a routing profile's lists, one a bucket. */
 
 const n = (count: number) => count.toLocaleString("en-US")
-const cap = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 
 /** What a list is, as its row and its page say it. */
 export type ListKind = "manual" | "single" | "geosite" | "geoip" | "profile"
@@ -16,19 +15,28 @@ export const kindOf = (list: MatchSourceView): ListKind =>
 const KIND_WORDS: Record<ListKind, string> = { manual: "Manual", single: "Feed · single list", geosite: "Feed · bundle", geoip: "Feed · bundle", profile: "Feed · profile" }
 export const kindWords = (list: MatchSourceView) => KIND_WORDS[kindOf(list)]
 
-/** "sites" or "IPs": a profile cell's kind in words. */
-const CELL_KINDS: Record<string, string> = { domains: "sites", ips: "IPs" }
-export const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
-/** "Block → Proxy → Direct": the order a profile's actions match in, block-proxy-direct where it says none. */
-export const actionOrder = (order: readonly ProfileAction[]): readonly ProfileAction[] => (order.length > 0 ? order : ["block", "proxy", "direct"])
-export const orderWords = (order: readonly ProfileAction[]) => actionOrder(order).map((a) => ACTION_WORDS[a]).join(" → ")
+const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
+/** The order a profile's actions match in, block-proxy-direct where it says none. */
+const actionOrder = (order: readonly ProfileAction[]): readonly ProfileAction[] => (order.length > 0 ? order : ["block", "proxy", "direct"])
 
-/** A profile cell's action, `proxy` of `proxy:domains`, or null for anything else. */
-const actionOfCell = (slice: string): ProfileAction | null => {
-  const [action] = slice.split(":")
-  return action === "block" || action === "proxy" || action === "direct" ? action : null
+/** A profile's list by its slice, `proxy:domains`, in words: "Proxy sites". Null for a slice no profile holds. */
+export function bucketLabel(slice: string): string | null {
+  const [action, kind] = slice.split(":")
+  if ((action !== "block" && action !== "proxy" && action !== "direct") || (kind !== "domains" && kind !== "ips")) return null
+  return `${ACTION_WORDS[action]} ${kind === "ips" ? "IPs" : "sites"}`
 }
-export const isAction = (slice: string): slice is ProfileAction => slice === "block" || slice === "proxy" || slice === "direct"
+
+/** A profile's lists in the order its rules match them: its sites in its actions' order, then its IPs in that order. */
+export function profileBuckets(order: readonly ProfileAction[]): string[] {
+  const actions = actionOrder(order)
+  return [...actions.map((a) => `${a}:domains`), ...actions.map((a) => `${a}:ips`)]
+}
+
+/** A profile's stored lists, in `profileBuckets` order. */
+export function bucketsOf(list: MatchSourceView): SliceView[] {
+  if (list.kind !== "feed" || list.holds.kind !== "profile") return []
+  return profileBuckets(list.holds.order).flatMap((slice) => list.slices.filter((s) => s.slice === slice))
+}
 
 /** How a ref is drawn: its icon's kind. */
 export type RefKind = "manual" | "single" | "tag" | "profile" | "gone"
@@ -42,29 +50,22 @@ export function refKind(ref: SliceRef, lists: readonly MatchSourceView[]): RefKi
   return kind === "geosite" || kind === "geoip" ? "tag" : kind
 }
 
-/** A ref as the page names it: the list's own name for its whole, `geosite.dat:youtube` for a tag, `RoscomVPN:Proxy` for a profile's
- * action and `RoscomVPN:Proxy sites` for one of its cells. */
+/** A ref as the page names it: the list's own name for its whole, `geosite.dat:youtube` for a tag, `RoscomVPN:Proxy sites` for one
+ * of a profile's lists. */
 export function refLabel(ref: SliceRef, lists: readonly MatchSourceView[]): string {
   const list = listOf(ref, lists)
   if (list === null) return ref.slice === "" ? "Removed list" : `Removed list:${ref.slice}`
   if (ref.slice === "") return list.name
-  if (list.kind === "feed" && list.holds.kind === "profile") {
-    if (isAction(ref.slice)) return `${list.name}:${ACTION_WORDS[ref.slice]}`
-    const [action, kind] = ref.slice.split(":")
-    return `${list.name}:${cap(action ?? "")} ${CELL_KINDS[kind ?? ""] ?? kind}`
-  }
+  if (list.kind === "feed" && list.holds.kind === "profile") return `${list.name}:${bucketLabel(ref.slice) ?? ref.slice}`
   return `${list.name}:${ref.slice}`
 }
 
 export const refKey = (ref: SliceRef) => `${ref.source}\u0000${ref.slice}`
 export const sameRef = (a: SliceRef, b: SliceRef) => a.source === b.source && a.slice === b.slice
 
-/** The slices a ref stands for as stored: its own, or each cell of a profile's action. None while not loaded yet. */
-export function slicesOf(ref: SliceRef, lists: readonly MatchSourceView[]): SliceView[] {
-  const list = listOf(ref, lists)
-  if (list === null) return []
-  if (list.kind === "feed" && list.holds.kind === "profile" && isAction(ref.slice)) return list.slices.filter((s) => actionOfCell(s.slice) === ref.slice)
-  return list.slices.filter((s) => s.slice === ref.slice)
+/** The slice a ref names as stored, none while not loaded yet. */
+function slicesOf(ref: SliceRef, lists: readonly MatchSourceView[]): SliceView[] {
+  return listOf(ref, lists)?.slices.filter((s) => s.slice === ref.slice) ?? []
 }
 
 /** What a ref holds: its slices' entries, null while none is stored. */
@@ -88,7 +89,7 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
   return lead === null ? count : `${lead} · ${count}`
 }
 
-/** Why a ref matches less than it says: its list is gone, its tag or cell is missing upstream, or its feed's reads fail and it keeps
+/** Why a ref matches less than it says: its list is gone, its tag or a profile's list is missing upstream, or its feed's reads fail and it keeps
  * what it last read. Null while all is well, and for one not loaded yet, which a save loads. */
 export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string }
 
@@ -98,7 +99,6 @@ export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): Re
   const slices = slicesOf(ref, lists)
   if (slices.some((s) => s.failure === "missing_tag")) return { tone: "bad", words: "Missing" }
   if (slices.some((s) => s.failure === "missing_upstream")) return { tone: "bad", words: "Removed upstream" }
-  if (list.kind === "feed" && list.holds.kind === "profile" && isAction(ref.slice) && slices.length === 0) return { tone: "bad", words: "Empty" }
   if (list.kind === "feed" && refreshTroubled(list)) return { tone: "warn", words: whyFailed(list) }
   return null
 }
@@ -106,32 +106,29 @@ export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): Re
 /** Whether a ref's slice is stored: a tag no rule loaded yet holds nothing until a save reads it. */
 export const refLoaded = (ref: SliceRef, lists: readonly MatchSourceView[]) => slicesOf(ref, lists).some((s) => s.updatedAt !== null)
 
-/** Every ref one could pick of a list, in the order its page lists them: its whole, a profile's actions in its order and then its cells,
+/** Every ref one could pick of a list, in the order its page lists them: its whole, a profile's stored lists in `profileBuckets` order,
  * or a bundle's stored tags (its catalog, read apart, names the rest). */
 export function pickable(list: MatchSourceView): SliceRef[] {
   const ref = (slice: string): SliceRef => ({ source: list.id, slice })
   if (list.kind === "manual" || list.holds.kind === "single") return [ref("")]
   if (list.holds.kind === "geodat") return list.slices.map((s) => ref(s.slice))
-  const actions = actionOrder(list.holds.order).filter((a) => list.slices.some((s) => actionOfCell(s.slice) === a))
-  return [...actions.map(ref), ...list.slices.map((s) => ref(s.slice))]
+  return bucketsOf(list).map((s) => ref(s.slice))
 }
 
-/** Why a ref can't join a route that holds `taken` already: it is there, or it is a profile's action beside one of its own cells, or a
- * cell beside its action. */
-export function refConflict(ref: SliceRef, taken: readonly SliceRef[]): "inRoute" | "actionAndCell" | null {
-  if (taken.some((t) => sameRef(t, ref))) return "inRoute"
-  const clash = taken.some((t) => t.source === ref.source && ((isAction(ref.slice) && actionOfCell(t.slice) === ref.slice && t.slice !== ref.slice)
-    || (isAction(t.slice) && actionOfCell(ref.slice) === t.slice && t.slice !== ref.slice)))
-  return clash ? "actionAndCell" : null
+/** Why a ref can't join a route that holds `taken` already: it is there. */
+export function refConflict(ref: SliceRef, taken: readonly SliceRef[]): "inRoute" | null {
+  return taken.some((t) => sameRef(t, ref)) ? "inRoute" : null
 }
 
-/** The rules a profile becomes in a route's draft, in the order its actions match: one rule each, Block and Direct taken, a proxy's
- * Exit the owner's to pick. */
+/** The rules a profile becomes in a route's draft: one a list that holds entries and is still upstream, in `profileBuckets` order, Block
+ * and Direct taken, a proxy's Exit the owner's to pick. */
 export function profileRules(list: MatchSourceView): { refs: SliceRef[]; exit: LeafExit | null }[] {
-  if (list.kind !== "feed" || list.holds.kind !== "profile") return []
-  return actionOrder(list.holds.order)
-    .filter((a) => list.slices.some((s) => actionOfCell(s.slice) === a))
-    .map((action) => ({ refs: [{ source: list.id, slice: action }], exit: action === "block" ? { kind: "block" } : action === "direct" ? { kind: "direct" } : null }))
+  return bucketsOf(list)
+    .filter((s) => s.domains + s.ips > 0 && s.failure !== "missing_upstream")
+    .map((s) => {
+      const action = s.slice.split(":")[0]
+      return { refs: [{ source: list.id, slice: s.slice }], exit: action === "block" ? { kind: "block" } : action === "direct" ? { kind: "direct" } : null }
+    })
 }
 
 /* ── A rule's own entries ── */
@@ -214,7 +211,7 @@ export function whyFailed({ fetch: { failureCode, missingTags } }: FeedView): st
   return failureCode ? listFailureWords(failureCode) : "Failed"
 }
 
-/** What is wrong with a list, worst first: a tag or cell a rule refers to is missing, it holds nothing, its reads fail, or a paused
+/** What is wrong with a list, worst first: a tag or a profile's list a rule refers to is missing, it holds nothing, its reads fail, or a paused
  * profile's last read lacked tags. `fix` says what fixes it: a Retry, or the route a missing slice is used in. */
 export type ListTrouble = { readonly kind: "missing" | "removed" | "empty" | "failing"; readonly tone: "bad" | "warn"; readonly words: string; readonly slices: readonly string[] }
 
@@ -222,7 +219,7 @@ export function listTrouble(list: MatchSourceView): ListTrouble | null {
   const missing = list.slices.filter((s) => s.failure === "missing_tag").map((s) => s.slice)
   if (missing.length > 0) return { kind: "missing", tone: "bad", slices: missing, words: missing.length === 1 ? `Missing tag: ${missing[0]}` : `${missing.length} tags missing` }
   const removed = list.slices.filter((s) => s.failure === "missing_upstream").map((s) => s.slice)
-  if (removed.length > 0) return { kind: "removed", tone: "bad", slices: removed, words: `Removed upstream: ${removed.join(", ")}` }
+  if (removed.length > 0) return { kind: "removed", tone: "bad", slices: removed, words: `Removed upstream: ${removed.map((r) => bucketLabel(r) ?? r).join(", ")}` }
   const loaded = list.slices.filter((s) => s.updatedAt !== null)
   const read = list.kind === "manual" || list.fetch.updatedAt !== null
   if (read && list.slices.length > 0 && loaded.length > 0 && loaded.every((s) => s.domains + s.ips === 0)) return { kind: "empty", tone: "bad", slices: [], words: "No entries" }
@@ -261,7 +258,7 @@ export function usesByRoute(usedBy: readonly UsageRef[], routes: readonly RouteV
 /** The rules of `routes` that refer to `ref`, by route. */
 export function refUses(ref: SliceRef, routes: readonly RouteView[]): { route: RouteView; rules: number[] }[] {
   return routes.flatMap((route) => {
-    const rules = route.rules.flatMap((r, i) => (r.refs.some((x) => sameRef(x, ref) || (x.source === ref.source && actionOfCell(ref.slice) === x.slice)) ? [i + 1] : []))
+    const rules = route.rules.flatMap((r, i) => (r.refs.some((x) => sameRef(x, ref)) ? [i + 1] : []))
     return rules.length > 0 ? [{ route, rules }] : []
   })
 }

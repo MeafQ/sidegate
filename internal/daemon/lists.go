@@ -83,33 +83,19 @@ func slicesOf(all map[domain.SliceRef]domain.Slice, id domain.MatchSourceID) []d
 	return out
 }
 
-// expand is the stored slices a ref stands for: a profile's action its cells, any other ref itself.
-func expand(lists map[domain.MatchSourceID]listState, ref domain.SliceRef) []domain.SliceRef {
-	if lists[ref.Source].holds() != domain.HoldsProfile {
-		return []domain.SliceRef{ref}
-	}
-	var out []domain.SliceRef
-	for _, cell := range domain.CellsOf(ref.Slice) {
-		out = append(out, domain.SliceRef{Source: ref.Source, Slice: cell})
-	}
-	return out
-}
-
 // matchKey names what a rule matches as its parts stand, so one union is made once for every slot.
-func matchKey(rule domain.RouteRule, lists map[domain.MatchSourceID]listState, all map[domain.SliceRef]domain.Slice) string {
+func matchKey(rule domain.RouteRule, all map[domain.SliceRef]domain.Slice) string {
 	var b strings.Builder
 	b.WriteString(strings.Join(rule.Inline, "\n"))
 	for _, ref := range rule.Refs {
-		for _, r := range expand(lists, ref) {
-			if s, ok := all[r]; ok {
-				fmt.Fprintf(&b, "|%s:%d", s.Entries.Digest, s.Entries.Skipped)
-			}
+		if s, ok := all[ref]; ok {
+			fmt.Fprintf(&b, "|%s:%d", s.Entries.Digest, s.Entries.Skipped)
 		}
 	}
 	return b.String()
 }
 
-// matcher compiles what each rule matches: its own entries and every stored slice its refs stand for,
+// matcher compiles what each rule matches: its own entries and every stored slice it refers to,
 // as one canonical union. A rule of one slice alone matches the slice itself, digest and all.
 type matcher struct {
 	held, used map[string]domain.EntrySet
@@ -119,8 +105,8 @@ func newMatcher() *matcher {
 	return &matcher{held: map[string]domain.EntrySet{}, used: map[string]domain.EntrySet{}}
 }
 
-func (m *matcher) matches(rule domain.RouteRule, lists map[domain.MatchSourceID]listState, all map[domain.SliceRef]domain.Slice) domain.EntrySet {
-	key := matchKey(rule, lists, all)
+func (m *matcher) matches(rule domain.RouteRule, all map[domain.SliceRef]domain.Slice) domain.EntrySet {
+	key := matchKey(rule, all)
 	if set, ok := m.used[key]; ok {
 		return set
 	}
@@ -131,10 +117,8 @@ func (m *matcher) matches(rule domain.RouteRule, lists map[domain.MatchSourceID]
 			sets = append(sets, rulelist.Entries(rule.Inline))
 		}
 		for _, ref := range rule.Refs {
-			for _, r := range expand(lists, ref) {
-				if s, ok := all[r]; ok {
-					sets = append(sets, s.Entries)
-				}
+			if s, ok := all[ref]; ok {
+				sets = append(sets, s.Entries)
 			}
 		}
 		set = rulelist.Union(sets...)
@@ -148,7 +132,7 @@ func (m *matcher) forget() { m.held, m.used = m.used, map[string]domain.EntrySet
 
 // matches is what rule matches, as the controller's lists and slices stand.
 func (c *controller) matches(rule domain.RouteRule) domain.EntrySet {
-	return c.matcher.matches(rule, c.state.lists, c.state.slices)
+	return c.matcher.matches(rule, c.state.slices)
 }
 
 // The room the routing has for every saved route's rules together, each distinct union once: entries,
@@ -159,12 +143,12 @@ const (
 )
 
 // withinBudget says the routes, matching lists and slices as given, stay within the room they share.
-func (c *controller) withinBudget(routes map[domain.RouteID]domain.Route, lists map[domain.MatchSourceID]listState, all map[domain.SliceRef]domain.Slice) bool {
+func (c *controller) withinBudget(routes map[domain.RouteID]domain.Route, all map[domain.SliceRef]domain.Slice) bool {
 	seen := map[string]bool{}
 	entries, bytes := 0, 0
 	for _, route := range routes {
 		for _, rule := range route.Rules {
-			set := c.matcher.matches(rule, lists, all)
+			set := c.matcher.matches(rule, all)
 			if seen[set.Digest] {
 				continue
 			}
@@ -191,14 +175,12 @@ func overBudget() error {
 	return refuse(KindValidation, RefusedBudgetExceeded, "The routes together would match more than the gateway has room for.")
 }
 
-// referenced is every stored slice some rule of routes stands for, a profile action's cells too.
-func referenced(routes map[domain.RouteID]domain.Route, lists map[domain.MatchSourceID]listState) map[domain.SliceRef]bool {
+// referenced is every stored slice some rule of routes refers to.
+func referenced(routes map[domain.RouteID]domain.Route) map[domain.SliceRef]bool {
 	out := map[domain.SliceRef]bool{}
 	for _, route := range routes {
 		for _, ref := range route.Refs() {
-			for _, r := range expand(lists, ref) {
-				out[r] = true
-			}
+			out[ref] = true
 		}
 	}
 	return out
@@ -437,7 +419,7 @@ func (c *controller) reroute(s *stage, slots []domain.SlotID) {
 func (c *controller) admitsChange(ch listChange) bool {
 	lists := maps.Clone(c.state.lists)
 	lists[ch.list.ID] = ch.list
-	return c.withinBudget(c.world.routes, lists, ch.after(c.state.slices))
+	return c.withinBudget(c.world.routes, ch.after(c.state.slices))
 }
 
 // listJob is one read the list worker makes, and whether the owner pressed for it, which a paused feed
@@ -511,7 +493,7 @@ func (c *controller) applyListRead(ctx context.Context, res listResult) error {
 		}
 		return nil
 	}
-	ch := c.readInto(l, res.read, referenced(c.world.routes, c.state.lists), readUse{now: now})
+	ch := c.readInto(l, res.read, referenced(c.world.routes), readUse{now: now})
 	if !c.admitsChange(ch) {
 		ch = unchangedList(l)
 		ch.list.Fetch = failedFetch(l.Fetch, rulelist.FailBudgetExceeded, now)
@@ -694,7 +676,7 @@ func (c *controller) putFeed(s *stage, cmd PutList, current listState, exists bo
 		}
 	}
 	l := listState{MatchSource: domain.FeedSource(cmd.ID, revision, name, next), Fetch: current.Fetch}
-	used := referenced(c.world.routes, c.state.lists)
+	used := referenced(c.world.routes)
 	ch := c.readInto(l, *read, used, readUse{now: s.now, forced: exists})
 	if exists {
 		if kind, _, ok := was.Holds.GeoDat(); ok {

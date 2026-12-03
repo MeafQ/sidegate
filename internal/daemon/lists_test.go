@@ -149,9 +149,9 @@ func TestABundlesTagsTakeAReadEachAlone(t *testing.T) {
 	}
 }
 
-// A profile is one list of cells. An action stands for its cells as they come and go; a cell the
-// profile drops stays, frozen, while a rule stands for it, and goes with the save of its last rule's
-// change. No rule newly refers to a frozen cell.
+// A profile is one list of cells, and a rule refers to each cell on its own. A cell the profile drops
+// stays, frozen, while a rule refers to it, and goes with the save of its last rule's change. No rule
+// newly refers to a frozen cell.
 func TestAProfilesCellsFollowItsBuckets(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	if err := r.makeFeed("roscom", "Roscom", "https://profiles.example/roscom.json",
@@ -168,25 +168,25 @@ func TestAProfilesCellsFollowItsBuckets(t *testing.T) {
 	if got := cells(); !slices.Equal(got, []string{"block:domains", "direct:ips", "proxy:domains"}) {
 		t.Fatalf("cells %v", got)
 	}
-	proxy, block := domain.SliceRef{Source: "roscom", Slice: "proxy"}, domain.SliceRef{Source: "roscom", Slice: "block:domains"}
+	proxy, block := domain.SliceRef{Source: "roscom", Slice: "proxy:domains"}, domain.SliceRef{Source: "roscom", Slice: "block:domains"}
 	r.putSplit("tv", domain.DirectExit(), onRefs("r-proxy", domain.BlockExit(), proxy), onRefs("r-block", domain.BlockExit(), block))
 	if got := r.ruleTarget("tv", "r-proxy"); !slices.Equal(got.Domains, []string{"domain:proxied.example"}) || len(got.IPs) != 0 {
-		t.Errorf("the action matches %+v", got)
+		t.Errorf("the cell matches %+v", got)
 	}
 	r.clock = r.clock.Add(time.Hour)
 	r.applyRead("roscom", r.profileRead(map[domain.ProfileBucket]string{domain.ProxySites: "proxied.example", domain.ProxyIP: "198.51.100.0/24"}))
 	if got := cells(); !slices.Equal(got, []string{"block:domains", "proxy:domains", "proxy:ips"}) {
 		t.Errorf("after the profile moved, cells %v", got)
 	}
-	if got := r.ruleTarget("tv", "r-proxy"); !slices.Equal(got.IPs, []string{"198.51.100.0/24"}) {
-		t.Errorf("the action doesn't stand for its new cell: %+v", got)
+	if got := r.ruleTarget("tv", "r-proxy"); !slices.Equal(got.Domains, []string{"domain:proxied.example"}) || len(got.IPs) != 0 {
+		t.Errorf("a cell took in its sibling: %+v", got)
 	}
 	if s, _ := r.slice("roscom", "block:domains"); s.Failure != string(rulelist.FailMissingUpstream) || len(s.Entries.Domains) != 1 {
 		t.Errorf("the dropped cell a rule refers to is %+v", s)
 	}
 	wantRefusal(t, "a new ref to a frozen cell", r.saveRoute("other", "Other", domain.DirectExit(), nil, onRefs("r-block", domain.BlockExit(), block)), KindValidation, RefusedBucketRemoved)
-	wantRefusal(t, "an action beside its cell", r.split("tv", domain.DirectExit(), onRefs("r-proxy", domain.BlockExit(), proxy),
-		onRefs("r-cell", domain.BlockExit(), domain.SliceRef{Source: "roscom", Slice: "proxy:ips"})), KindValidation, RefusedActionAndCell)
+	wantRefusal(t, "a profile's action", r.saveRoute("other", "Other", domain.DirectExit(), nil,
+		onRefs("r-proxy", domain.BlockExit(), domain.SliceRef{Source: "roscom", Slice: "proxy"})), KindValidation, RefusedBadSelection)
 	r.putSplit("tv", domain.DirectExit(), onRefs("r-proxy", domain.BlockExit(), proxy))
 	if got := cells(); !slices.Equal(got, []string{"proxy:domains", "proxy:ips"}) {
 		t.Errorf("the frozen cell outlived its last rule: %v", got)

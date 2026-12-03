@@ -1654,7 +1654,7 @@ func (c *controller) publish(now time.Time) {
 		view.Groups = append(view.Groups, groupView(c.world.groups[id], c.world, c.facts(domain.GroupOwner(id), domain.GroupExit(id), c.world, now)))
 	}
 	for _, id := range slices.Sorted(mapKeys(c.world.routes)) {
-		view.Routes = append(view.Routes, viewOfRoute(c.world.routes[id], c.state.lists, c.state.slices, c.matcher, c.world))
+		view.Routes = append(view.Routes, viewOfRoute(c.world.routes[id], c.state.slices, c.matcher, c.world))
 	}
 	hosts := subscriptionHosts(c.state.sources)
 	for _, id := range slices.Sorted(mapKeys(c.state.lists)) {

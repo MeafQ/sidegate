@@ -309,6 +309,12 @@ describe("Saving a route", () => {
       await card(page, 5).getByRole("button", { name: "Move rule 5", exact: true }).hover()
       await page.mouse.down()
       for (const dy of [10, 200, 600]) await page.mouse.move(last.x + 20 + dy, last.y + last.height / 2 + dy, { steps: 4 })
+      /* Held, the rule lifts on the brand's ring, its grip lit, and the others quiet. */
+      await until(async () => (await card(page, 5).getAttribute("data-dragging")) !== null, "the held rule marked")
+      assert.match(await card(page, 5).getAttribute("class"), /ring-brand/)
+      assert.match(await card(page, 5).getByRole("button", { name: "Move rule 5", exact: true }).getAttribute("class"), /bg-muted text-foreground/)
+      assert.equal(await card(page, 1).getAttribute("data-dragging"), null)
+      assert.match(await card(page, 1).getAttribute("class"), /opacity-75/, "the rest quiet while it is held")
       await until(async () => {
         const at = await card(page, 5).boundingBox()
         return Math.round(at.y + at.height) <= Math.round(rules.y + rules.height) && Math.round(at.x) === Math.round(last.x)
@@ -317,6 +323,8 @@ describe("Saving a route", () => {
       await until(async () => Math.round((await card(page, 5).boundingBox()).y) >= Math.round(rules.y), "dragged up past the rules, it stops at the first place")
       await page.mouse.up()
       await until(async () => (await chips(page, 1).innerText()).includes("anthropic-beta"), "dropped first")
+      assert.equal(await page.locator("[data-dragging]").count(), 0, "dropped, nothing held")
+      assert.doesNotMatch(await card(page, 2).getAttribute("class"), /opacity-75/, "and nothing quiet")
     } finally {
       await close()
     }

@@ -1,5 +1,5 @@
 /* A rule's matches, picked in one popover under its match box: what it matches is typed or pasted in the search, domains and IPv4
- * ranges of its own, or ticked in the list under it, a list, a bundle's tag or a profile's action or cell, a tick again taking it out.
+ * ranges of its own, or ticked in the list under it, a list, a bundle's tag or one of a profile's lists, a tick again taking it out.
  *
  * Slots: the search at the top, a refused entry's reason under it; one list, [Add <typed>] then the groups Rulesets, Bundle tags,
  * Profiles and, while the rule has entries of its own, Custom, each row [✓ where the rule holds it, else its icon] [name] [meta],
@@ -14,7 +14,7 @@ import { PopoverContent } from "@/components/ui/popover"
 import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { coreEntry, inlineRoom, itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
-import { countWords, entryKind, FAULT_WORDS, isAction, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, splitEntries, typedEntry, type RefKind } from "@/lib/lists"
+import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, splitEntries, typedEntry, type RefKind } from "@/lib/lists"
 import { catalogRead } from "@/lib/queries"
 import { MAX_INLINE_ENTRIES, type MatchSourceView, type SliceRef } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -55,14 +55,8 @@ const LIT_ROW = { won: "ring-1 ring-inset ring-brand", shadowed: "ring-1 ring-in
 
 const ALREADY = "Already in this rule"
 
-/** What a row of the list says of a ref the route already holds: in another rule, or overlapping a profile's action or cell. */
-function heldWords(held: Held, lists: readonly MatchSourceView[]): string | null {
-  switch (held.kind) {
-    case "here": return null
-    case "elsewhere": return `In rule ${held.n}`
-    case "clash": return `${isAction(held.with.slice) ? "Covered by" : "Overlaps"} ${refLabel(held.with, lists)}`
-  }
-}
+/** What a row of the list says of a ref the route already holds in another rule. */
+const heldWords = (held: Held): string | null => (held.kind === "elsewhere" ? `In rule ${held.n}` : null)
 
 /** What one press adds of typed text: the entries it holds that are entries, and why the rest aren't, or the limit it meets. */
 function adding(text: string, inline: readonly string[]): { add: string[]; refused: string | null } {
@@ -104,7 +98,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     const trouble = refTrouble(ref, lists)
     const list = listOf(ref, lists)
     const kind = list === null ? "gone" : kindOf(list)
-    const blocked = held && heldWords(held, lists)
+    const blocked = held && heldWords(held)
     const pinned = here && pin?.ref !== undefined && pin.ref.source === ref.source && pin.ref.slice === ref.slice ? pin.words : null
     const unloaded = here && (verdict?.unloaded.has(refKey(ref)) ?? false)
     return {

@@ -209,7 +209,12 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
   const at = (id: UniqueIdentifier) => rules.findIndex((r) => r.key === id)
-  const dropped = ({ active, over }: DragEndEvent) => { if (over) moveRule(at(active.id), at(over.id)) }
+  /* The rule held by a drag, which lifts it and quiets the rest. */
+  const [dragging, setDragging] = useState<UniqueIdentifier | null>(null)
+  const dropped = ({ active, over }: DragEndEvent) => {
+    setDragging(null)
+    if (over) moveRule(at(active.id), at(over.id))
+  }
   /* A dragged rule moves only up and down, and never past the first rule or the last: not into the search above, nor Add rule below. */
   const inRules: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
     const bounds = rulesList.current?.getBoundingClientRect() ?? containerNodeRect
@@ -304,11 +309,12 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className={cn("flex flex-col gap-2", showBar && "pb-20")}>
           {rules.length > 0 && (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[inRules]} onDragEnd={dropped} accessibility={{ announcements }}>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[inRules]} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
+              onDragCancel={() => setDragging(null)} accessibility={{ announcements }}>
               <SortableContext items={rules.map((r) => r.key)} strategy={verticalListSortingStrategy}>
                 <ol ref={rulesList} aria-label="Rules" className="flex flex-col gap-2">
                   {rules.map((rule, i) => (
-                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out}
+                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} sorting={dragging !== null}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
                       exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, (exit) => changeRule(rule.key, { exit }))}
                       segment={segments[i]?.node}

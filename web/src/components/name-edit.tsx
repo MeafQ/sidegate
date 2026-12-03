@@ -223,7 +223,11 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     if (back) refocus.current = true
     setAnswered(refusal)
     const kept = close(keep)
-    if (kept === undefined) return
+    /* A daemon's refusal drawn with nothing typed over it is no naming to close, yet its Cancel ends it for the page too. */
+    if (kept === undefined) {
+      if (served !== null) onOpenChange?.(false)
+      return
+    }
     const trimmed = kept?.trim()
     if (trimmed !== undefined && trimmed !== opening.trim()) {
       setSent(trimmed)

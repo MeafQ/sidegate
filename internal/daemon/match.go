@@ -121,7 +121,7 @@ func matchOf(dest rulelist.Destination, draft *MatchDraftDTO, lists map[domain.M
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(routes)) {
-		out.Routes = append(out.Routes, RouteMatchView{Route: id, RuleVerdict: verdictOf(dest, routes[id].Rules, lists, all)})
+		out.Routes = append(out.Routes, RouteMatchView{Route: id, RuleVerdict: verdictOf(dest, routes[id].Rules, all)})
 	}
 	if draft == nil {
 		return out
@@ -142,20 +142,20 @@ func matchOf(dest rulelist.Destination, draft *MatchDraftDTO, lists map[domain.M
 			ref := domain.SliceRef{Source: r.Source, Slice: r.Slice}
 			rule.Refs = append(rule.Refs, ref)
 			l, known := lists[ref.Source]
-			stored := slices.ContainsFunc(expand(lists, ref), func(r domain.SliceRef) bool { _, ok := all[r]; return ok })
+			_, stored := all[ref]
 			if !known || !validSlice(l, ref.Slice) || !stored {
 				d.UnloadedRefs = append(d.UnloadedRefs, MatchedRefDTO{RuleIndex: i, Source: ref.Source, Slice: ref.Slice})
 			}
 		}
 		rules = append(rules, rule)
 	}
-	d.RuleVerdict = verdictOf(dest, rules, lists, all)
+	d.RuleVerdict = verdictOf(dest, rules, all)
 	out.Draft = d
 	return out
 }
 
 // verdictOf is how rules take dest, matching what is stored of each.
-func verdictOf(dest rulelist.Destination, rules []domain.RouteRule, lists map[domain.MatchSourceID]listState, all map[domain.SliceRef]domain.Slice) RuleVerdict {
+func verdictOf(dest rulelist.Destination, rules []domain.RouteRule, all map[domain.SliceRef]domain.Slice) RuleVerdict {
 	v := RuleVerdict{Shadowed: []int{}, EarlierOtherKind: []int{}, MatchedRefs: []MatchedRefDTO{}, MatchedInline: []MatchedEntryDTO{}}
 	for i, rule := range rules {
 		matched, otherKind := false, false
@@ -168,16 +168,12 @@ func verdictOf(dest rulelist.Destination, rules []domain.RouteRule, lists map[do
 			otherKind = otherKind || holdsOther(dest, set)
 		}
 		for _, ref := range rule.Refs {
-			hit := false
-			for _, r := range expand(lists, ref) {
-				s, ok := all[r]
-				if !ok {
-					continue
-				}
-				hit = hit || dest.MatchedBy(s.Entries.Domains, s.Entries.IPs)
-				otherKind = otherKind || holdsOther(dest, s.Entries)
+			s, ok := all[ref]
+			if !ok {
+				continue
 			}
-			if hit {
+			otherKind = otherKind || holdsOther(dest, s.Entries)
+			if dest.MatchedBy(s.Entries.Domains, s.Entries.IPs) {
 				matched = true
 				v.MatchedRefs = append(v.MatchedRefs, MatchedRefDTO{RuleIndex: i, Source: ref.Source, Slice: ref.Slice})
 			}

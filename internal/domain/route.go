@@ -33,21 +33,13 @@ var (
 	ErrRepeatedEntry = errors.New("a rule holds each entry of its own once")
 	ErrTooManyRefs   = fmt.Errorf("a rule matches at most %d lists", MaxRefs)
 	ErrRepeatedRef   = errors.New("a route matches each list once")
-	ErrActionAndCell = errors.New("a route matches a profile's action or that action's own lists, not both")
 )
 
 // SliceRef names one slice of a list: the whole of a pasted list or a single feed (Slice ""), a tag of a
-// .dat bundle, or a routing profile's action ("proxy") or one cell of it ("proxy:domains").
+// .dat bundle, or one cell of a routing profile ("proxy:domains").
 type SliceRef struct {
 	Source MatchSourceID
 	Slice  string
-}
-
-// action is the profile action a cell ref is one of, and false for any other ref. A tag holds no colon,
-// so only a profile's cell reads as one.
-func (r SliceRef) action() (string, bool) {
-	action, kind, cell := strings.Cut(r.Slice, ":")
-	return action, cell && kind != ""
 }
 
 // RouteRule sends what it matches to an Exit of its own: its entries, and the slices it refers to. Its
@@ -127,13 +119,6 @@ func NewRoute(id RouteID, revision RouteRevision, name string, def Exit, rules [
 		}
 		ids[r.ID] = true
 		out = append(out, RouteRule{ID: r.ID, Inline: slices.Clone(r.Inline), Refs: slices.Clone(r.Refs), Exit: r.Exit})
-	}
-	for i, r := range out {
-		for _, ref := range r.Refs {
-			if action, ok := ref.action(); ok && refs[SliceRef{Source: ref.Source, Slice: action}] {
-				return Route{}, RuleError{Index: i, Err: ErrActionAndCell}
-			}
-		}
 	}
 	return Route{ID: id, Revision: revision, Name: strings.TrimSpace(name), Default: def, Rules: out}, nil
 }
