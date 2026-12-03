@@ -35,7 +35,7 @@ async function addCreated(page) {
 }
 
 /** The board's boxes: its tiles, never a group inside one, as a tile's Exit and its timer. */
-const boxes = (page) => board(page).locator(":scope > [role=group]")
+const boxes = (page) => board(page).locator(":scope > li > [role=group]")
 
 describe("the board", () => {
   test("17. a tile per VPN Client: foreign ones first, read-only with real names, then our slots oldest first, then Add", async () => {
@@ -2028,7 +2028,7 @@ describe("the board at a glance", () => {
     try {
       const show = page.locator("[data-slot=offline-summary]").getByRole("button", { name: "Show TV" })
       await show.waitFor()
-      assert.equal(await show.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el }), true, "its middle takes its own press")
+      assert.equal(await show.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }), true, "its middle takes its own press")
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, "nothing scrolls sideways")
     } finally {
       await close()

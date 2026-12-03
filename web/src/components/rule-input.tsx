@@ -204,7 +204,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             e.preventDefault()
             addText(pasted)
           }}>
-          <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Type or paste domains/IPs, or search rulesets…" />
+          <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Domains, IPs, or search rulesets…" />
         </div>
         {refused !== null && <p role="alert" className="text-destructive shrink-0 px-2.5 pt-1 text-[11px] leading-tight [overflow-wrap:anywhere]">{refused}</p>}
         <CommandList label={`Rulesets, tags and profiles for rule ${n}`} className="mt-1 max-h-none min-h-0 flex-1 px-1">

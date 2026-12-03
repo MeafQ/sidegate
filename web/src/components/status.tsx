@@ -83,7 +83,7 @@ export function Pending({ words, value, className }: { words: string; value?: Re
 }
 
 /** A muted sign that carries a quantity's kind: the refill's calendar, a reading's age, the next try's clock. */
-export const Sign = ({ icon: Icon }: { icon: LucideIcon }) => <Icon aria-hidden className="text-muted-foreground size-3 shrink-0" />
+export const Sign = ({ icon: Icon, className }: { icon: LucideIcon; className?: string }) => <Icon aria-hidden className={cn("text-muted-foreground size-3 shrink-0", className)} />
 
 /** A sign and its plain value. */
 export function Signed({ icon, children, className }: { icon: LucideIcon; children?: ReactNode; className?: string }) {

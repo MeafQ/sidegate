@@ -19,7 +19,7 @@ import { showTile } from "@/components/nav"
 import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, Fact, type Line } from "@/components/card"
+import { ActionCard, Fact, LinkWords, TextLink, type Line } from "@/components/card"
 import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -311,7 +311,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
         <span className="truncate font-medium">{name}</span>
       </div>
       <div data-slot="route-rows" role="list" aria-label={`Routes of ${slot.name}`} tabIndex={0}
-        className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">
+        className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">
         {rows.map((row, i) => {
           const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.routes)
           const fallback = i === rows.length - 1
@@ -384,11 +384,14 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" data-slot="route-state"
           aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Everything else offline" : defExitWords}, ${words}`}
-          className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/50">
-          <span className="flex min-w-0 flex-1">
-            <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
+          className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
+          {/* Its label says where Everything else goes and the rules' note, so what it draws is not heard. */}
+          <span aria-hidden className="contents">
+            <span className="flex min-w-0 flex-1">
+              <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
+            </span>
+            {note.kind === "offline" ? <Toned tone="bad" className="shrink-0">{words}</Toned> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
           </span>
-          {note.kind === "offline" ? <Toned tone="bad" className="shrink-0">{words}</Toned> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
           <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </Button>
       </PopoverTrigger>
@@ -504,7 +507,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className="ml-auto flex shrink-0">
           <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
-            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
+            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings (opens in new tab)" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
           </Button>
         </span>
       </div>
@@ -521,7 +524,7 @@ const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inlin
 function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const trouble = view.unifiTrouble
   if (trouble === "noKey") {
-    return <Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/50 transition-colors outline-none focus-visible:ring-2")}><KeyRoundIcon />Add API key</Link>
+    return <Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none focus-visible:ring-2")}><KeyRoundIcon />Add API key</Link>
   }
   if (trouble) {
     return (
@@ -574,7 +577,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
   if (adding === null) {
     const offered = nextSlotName(view.slots, view.vpnClients)
     return (
-      <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/50 transition-colors outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50")}
+      <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
         onClick={() => { if (creating) return; const start = startExit(view, servers); setAdding({ offered, name: offered, start, exit: start, pressedAt: null }) }}>
         {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add client
@@ -629,6 +632,8 @@ function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, creat
 /** The board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the chevron end uncut: three at 1280px,
  * one on a phone. */
 const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
+/** A box's item in the board's list: the box fills its cell, as tall as the tallest in its row. */
+const BOARD_ITEM = "flex min-w-0 *:min-w-0 *:flex-1"
 
 /** Above the board while any slot is offline, only where the list folds away into the Menu, so it is seen before any tile there: how
  * many, and each by its name, whose press shows its tile. Beside the list its Dashboard entry says the same and shows the first, so
@@ -640,8 +645,9 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">
-          <button type="button" aria-label={`Show ${slot.name}`} className="decoration-current/50 hover:decoration-current inline-flex min-h-6 min-w-0 items-center truncate rounded-sm font-medium underline underline-offset-2 transition-colors"
-            onClick={() => showTile(slot.id)}>{slot.name}</button>
+          <TextLink aria-label={`Show ${slot.name}`} className="text-current font-medium" onClick={() => showTile(slot.id)}>
+            <LinkWords className="decoration-current/50 group-hover/link:decoration-current truncate">{slot.name}</LinkWords>
+          </TextLink>
           {i < failed.length - 1 && <span aria-hidden>,</span>}
         </span>
       ))}
@@ -669,12 +675,12 @@ export function Board({ data }: { data: View }) {
   return (
     <>
       {offline.length > 0 && <OfflineSummary failed={offline} />}
-      <div className={BOARD_GRID} role="list" aria-label="VPN Clients">
+      <ul className={BOARD_GRID} aria-label="VPN Clients">
         {board.boxes.map((box) => box.kind === "slot"
-          ? <SlotTile key={box.slot.id} slot={box.slot} view={data} servers={servers} list={list} />
-          : box.kind === "foreign" ? <OccupiedTile key={box.id} name={box.name} trouble={box.trouble} /> : null)}
-        {(!known || board.free > 0) && <AddBox view={data} servers={servers} list={list} />}
-      </div>
+          ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
+          : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}
+        {(!known || board.free > 0) && <li className={BOARD_ITEM}><AddBox view={data} servers={servers} list={list} /></li>}
+      </ul>
       {full && <p data-slot="client-limit" className="text-muted-foreground">UniFi VPN Client limit reached ({board.used} of {limit}).</p>}
     </>
   )

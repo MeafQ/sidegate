@@ -106,7 +106,7 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
       <TrafficBar share={traffic.share} tone={trafficTone(traffic)} />
       <span className={leftInk(traffic, trouble)}>{leftAmount(traffic)}</span>
       <span className="sr-only">left</span>
-      {traffic.refill && <span className="flex items-center gap-1"><Sign icon={CalendarPlusIcon} /><span className="sr-only">resets in </span><span>{spanWords(traffic.refill)}</span></span>}
+      {traffic.refill && <span className="flex items-center gap-1"><Sign icon={CalendarPlusIcon} className="size-3.5" /><span className="sr-only">resets in </span><span>{spanWords(traffic.refill)}</span></span>}
     </Fact>
   )
 }
@@ -199,7 +199,8 @@ function WeekCard({ week, children }: { week: Week; children: ReactNode }) {
     ),
   }]
   const held = { open, onOpenChange: (on: boolean) => { setOpen(on); if (!on) setPlace(null) } }
-  return <Fact label={weekSpoken(week)} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}>{children}</Fact>
+  /* Its label says the week, so the strip and the count it draws are not heard. */
+  return <Fact label={weekSpoken(week)} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
 /** "7d" muted, the week's 100px strip, then from 7 failovers their count in the trouble's colour. Its card is the week's readout
@@ -369,8 +370,9 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
     /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
     <BusyButton variant="outline" size={shown ? "default" : "icon"} className={cn(amber && "text-warning", showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")} aria-label={heard}
       icon={<RefreshCwIcon />} busy={turning} spinning={first || spinning} onClick={onClick}>
-      {shown && <span className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
-      {showReduced && <span className="hidden motion-reduce:inline">Refreshing…</span>}
+      {/* Its label says what its words do, and more. */}
+      {shown && <span aria-hidden className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
+      {showReduced && <span aria-hidden className="hidden motion-reduce:inline">Refreshing…</span>}
     </BusyButton>
   )
   const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
@@ -433,7 +435,7 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { sour
   )
 }
 
-/** The provider's announcement in one line, three on a phone. Only a line cut short opens its card, in full. */
+/** The provider's announcement in one line, three on a narrow page. Only a line cut short opens its card, in full. */
 function Announcement({ text }: { text: string }) {
   const [cut, setCut] = useState(false)
   const measured = useRef<ResizeObserver>(null)
@@ -443,7 +445,7 @@ function Announcement({ text }: { text: string }) {
     measured.current = new ResizeObserver(() => setCut(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1))
     measured.current.observe(el)
   }
-  const line = <span ref={measure} className="text-muted-foreground line-clamp-1 whitespace-pre-line max-sm:line-clamp-3">{text}</span>
+  const line = <span ref={measure} className="text-muted-foreground line-clamp-1 whitespace-pre-line @max-row/main:line-clamp-3">{text}</span>
   if (!cut) return <p data-slot="announcement" className="w-fit max-w-full">{line}</p>
   return <Fact lines={[{ words: text }]} label={text} className="w-fit max-w-full">{line}</Fact>
 }
@@ -453,8 +455,9 @@ function Announcement({ text }: { text: string }) {
  * don't all fit beside the name they go under it together, on a centre line of their own; on a phone they run under the actions
  * too. A subscription no refresh has worked for yet shows its dot, name, Refresh and the actions alone, unless a refresh read its
  * quota, whose expiry and traffic it then shows, and the provider's announcement, without the week. `servers` is null until the
- * server list is read. A source that lists none says so in the table's place, so its heading doesn't. Its Delete waits while
- * another write of the source is out (`deleteWaits`). */
+ * server list is read. A source that lists none says so in the table's place, so its heading doesn't. Under a finger its lines
+ * stand 44px apart, so no fact's hit area reaches the one above or under it. Its Delete waits while another write of the source is
+ * out (`deleteWaits`). */
 export function SourceHeading({ source, servers, refresh: r, name, openSettings, onDelete, deleteWaits = false, usage }: {
   source: SourceView; servers: readonly ServerView[] | null; refresh: Refreshing | null; name: ReactNode; openSettings: () => void; onDelete: () => void; deleteWaits?: boolean
   /** What takes the source as its Exit and its switch, under the heading. */
@@ -470,15 +473,15 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   return (
     <div data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control}`} className="group/source-heading flex flex-col gap-1">
-      <div className="flex items-start gap-x-4 @max-[30rem]/main:grid @max-[30rem]/main:grid-cols-[minmax(0,1fr)_auto] @max-[30rem]/main:gap-y-1">
-        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 @max-[30rem]/main:contents">
+      <div className="flex items-start gap-x-4 @max-[30rem]/main:grid @max-[30rem]/main:grid-cols-[minmax(0,1fr)_auto] @max-[30rem]/main:gap-y-1 @max-[30rem]/main:pointer-coarse:gap-y-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-[30rem]/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
           <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2">
             <SourceDot dot={dot} />
             {name}
           </span>
           {facts && (
-            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 @max-[30rem]/main:col-span-2 @max-[30rem]/main:row-start-2">
+            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-[30rem]/main:col-span-2 @max-[30rem]/main:row-start-2">
               {servedTrouble && <span className={ON_LINE}><Toned tone={servedTrouble.tone}>{servedTrouble.words}</Toned></span>}
               {expiry && <ExpiryFact expiry={expiry} trouble={troubleOf(troubles, "expiry")} />}
               {traffic && <TrafficFact traffic={traffic} trouble={troubleOf(troubles, "traffic")} />}
@@ -491,7 +494,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>
-      {usage}
+      {usage && <div className="pointer-coarse:pt-1.5">{usage}</div>}
       {remote?.provider.announcement && <Announcement text={remote.provider.announcement} />}
     </div>
   )

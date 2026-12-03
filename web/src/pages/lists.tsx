@@ -75,7 +75,7 @@ function InspectChip({ feed, open, onInspect }: { feed: FeedView; open: boolean;
   return (
     <button type="button" data-inspect={feed.id} aria-haspopup="dialog" aria-expanded={open} aria-label={`Inspect ${feed.name} (${count})`} onClick={(e) => onInspect(e.currentTarget)}
       className="tap border-input bg-muted/60 text-foreground hover:bg-muted focus-visible:ring-ring -my-0.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-normal tabular-nums transition-colors focus-visible:ring-2 focus-visible:outline-none">
-      {count}<ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5" />
+      <span aria-hidden>{count}</span><ChevronRightIcon aria-hidden className="text-muted-foreground size-3.5" />
     </button>
   )
 }
@@ -112,7 +112,7 @@ function UsedBy({ row, view, test }: { row: Row; view: View; test: MatchResponse
 
 /** A feed's age as its Refresh, `[↻ 2h ago]`, amber or red while its reads fail; its hover says when it next runs, or why it
  * failed. Paused, Auto-refresh off stands beside a Refresh of its sign alone. */
-function FeedFreshness({ feed }: { feed: FeedView }) {
+function FeedFreshness({ feed, flush }: { feed: FeedView; flush: boolean }) {
   const now = useNow()
   const refresh = useListRefresh(feed)
   const { updatedAt } = feed.fetch
@@ -133,16 +133,17 @@ function FeedFreshness({ feed }: { feed: FeedView }) {
   const tone = failing ? (updatedAt === null ? "text-destructive" : "text-warning") : "text-muted-foreground hover:text-foreground"
   return (
     <Tip lines={[{ words: "Refresh" }, ...(failing ? [{ name: "Error", words: whyFailed(feed) }] : [{ name: "Next", words: due <= 0 ? "due now" : `in ${span(due)}` }]), { name: "Every", words: interval }]}>
-      <BusyButton variant="ghost" size={shown !== null ? "sm" : "icon"} className={cn("font-normal tabular-nums", tone)} aria-label={`Refresh ${feed.name}`}
-        icon={<RefreshCwIcon />} busy={refresh.running} disabled={firstReadRuns(feed)} onClick={refresh.go}>{shown}</BusyButton>
+      <BusyButton variant="ghost" size={shown !== null ? "sm" : "icon"} className={cn("font-normal tabular-nums", flush && shown !== null && "-ml-2", tone)} aria-label={`Refresh ${feed.name}`}
+        icon={<RefreshCwIcon />} busy={refresh.running} disabled={firstReadRuns(feed)} onClick={refresh.go}>{shown !== null && <span aria-hidden>{shown}</span>}</BusyButton>
     </Tip>
   )
 }
 
-/** When a list was last read or edited: a feed's Refresh, or a pasted list's quiet age. */
-function RowFreshness({ list }: { list: MatchSourceView }) {
+/** When a list was last read or edited: a feed's Refresh, or a pasted list's quiet age. `flush`: it starts a card's line, so its
+ * sign lines up with the card's other words. */
+function RowFreshness({ list, flush = false }: { list: MatchSourceView; flush?: boolean }) {
   const now = useNow()
-  if (list.kind === "feed") return <FeedFreshness feed={list} />
+  if (list.kind === "feed") return <FeedFreshness feed={list} flush={flush} />
   return <Quiet className="whitespace-nowrap">{freshness(list, now)}</Quiet>
 }
 
@@ -175,7 +176,15 @@ function RowButtons({ list, onOpen }: { list: MatchSourceView; onOpen: Opens["on
 
 /** A list a destination test found the destination in: the brand's edge and a tint of it, the rest dimmed. */
 const ROW = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] data-[hit]:border-brand/50 data-[dim]:[&>td]:opacity-45"
+const ROW_TROUBLE = {
+  bad: "bg-destructive/[0.04] hover:bg-destructive/[0.07] dark:bg-destructive/[0.08] dark:hover:bg-destructive/[0.12]",
+  warn: "bg-warning/[0.05] hover:bg-warning/[0.08] dark:bg-warning/[0.08] dark:hover:bg-warning/[0.12]",
+} as const
 const CARD = "data-[hit]:border-brand data-[hit]:bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))] data-[dim]:*:opacity-45"
+const CARD_TROUBLE = {
+  bad: "border-destructive/30 bg-destructive/[0.04] dark:bg-destructive/[0.08]",
+  warn: "border-warning/35 bg-warning/[0.05] dark:bg-warning/[0.08]",
+} as const
 
 /** The table, from 40rem of the page's width: one row a list, each the same height at rest, its cells centred. */
 function ListTable({ rows, view, test, opens }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens }) {
@@ -190,15 +199,18 @@ function ListTable({ rows, view, test, opens }: { rows: readonly Row[]; view: Vi
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} className={cn("h-14 align-middle", ROW)}>
-              <TableCell className="overflow-hidden"><NameCell row={row} opens={opens} /></TableCell>
-              <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy row={row} view={view} test={test} /></TableCell>
-              <TableCell className="text-right">
-                <span className="inline-flex items-center justify-end gap-1.5"><RowFreshness list={row.list} /><RowButtons list={row.list} onOpen={opens.onOpen} /></span>
-              </TableCell>
-            </TableRow>
-          ))}
+          {rows.map((row) => {
+            const trouble = row.found === null ? listTrouble(row.list) : null
+            return (
+              <TableRow key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} className={cn("h-14 align-middle", trouble && ROW_TROUBLE[trouble.tone], ROW)}>
+                <TableCell className="overflow-hidden"><NameCell row={row} opens={opens} /></TableCell>
+                <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy row={row} view={view} test={test} /></TableCell>
+                <TableCell className="text-right">
+                  <span className="inline-flex items-center justify-end gap-1.5"><RowFreshness list={row.list} /><RowButtons list={row.list} onOpen={opens.onOpen} /></span>
+                </TableCell>
+              </TableRow>
+            )
+          })}
         </TableBody>
       </Table>
     </div>
@@ -209,16 +221,19 @@ function ListTable({ rows, view, test, opens }: { rows: readonly Row[]; view: Vi
 function ListCards({ rows, view, test, opens }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens }) {
   return (
     <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2 @row/main:hidden">
-      {rows.map((row) => (
-        <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} className={cn("flex flex-col gap-2 rounded-lg border p-3", CARD)}>
-          <NameCell row={row} opens={opens} />
-          <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2"><Quiet>Used by</Quiet><UsedBy row={row} view={view} test={test} /></div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-            <RowFreshness list={row.list} />
-            <RowButtons list={row.list} onOpen={opens.onOpen} />
-          </div>
-        </li>
-      ))}
+      {rows.map((row) => {
+        const trouble = row.found === null ? listTrouble(row.list) : null
+        return (
+          <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} className={cn("flex flex-col gap-2 rounded-lg border p-3", trouble && CARD_TROUBLE[trouble.tone], CARD)}>
+            <NameCell row={row} opens={opens} />
+            <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2"><Quiet>Used by</Quiet><UsedBy row={row} view={view} test={test} /></div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+              <RowFreshness list={row.list} flush />
+              <RowButtons list={row.list} onOpen={opens.onOpen} />
+            </div>
+          </li>
+        )
+      })}
     </ul>
   )
 }

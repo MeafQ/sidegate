@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
-import { useBlocker, useLocation, useNavigate } from "react-router"
+import { useLocation, useNavigate } from "react-router"
 import { DraftActions } from "@/components/commit"
-import { LeaveDialog } from "@/components/discard-dialog"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { Quiet } from "@/components/status"
@@ -131,7 +131,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
   const placed = usePlaced(group)
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
   /* Leaving with the rule's filters edited asks first. A tick saves at once, so it leaves nothing to ask about. */
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => otherEdits && !out && nextLocation.pathname !== currentLocation.pathname)
+  const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => otherEdits && !out && next.pathname !== current.pathname })
   const box = useRef<HTMLDivElement>(null)
   const saveButton = () => box.current?.querySelector<HTMLElement>("[role=group][aria-label='Unsaved changes'] button:last-child") ?? null
   return (
@@ -147,7 +147,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
         fields: ruleFields(draft, set, refused),
         end: <RuleEnd open={otherEdits} busy={out} spinning={form.way === "save"} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
       })}
-      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={saveButton} onDiscard={form.discard} />
+      <LeaveDialog open={asks} blocker={blocker} back={saveButton} onDiscard={form.discard} />
     </div>
   )
 }
@@ -279,8 +279,10 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   /* Leaving asks while the name differs from the one the page opened with, or a filter or a tick is set. */
   const typed = edited || typedName !== free
   /* A landed Save leaves without asking. */
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    typed && !out && nextLocation.pathname !== currentLocation.pathname && nextLocation.pathname !== `/groups/${form.made}`)
+  const { blocker, asks } = useLeaveBlocker({
+    leaves: (current, next) => typed && !out && next.pathname !== current.pathname,
+    exempt: (next) => next.pathname === `/groups/${form.made}`,
+  })
   /* Cancel leaves as Back would. A leave of an edited draft asks first; one that asks nothing still takes a Retry with it. */
   const cancel = () => {
     if (out) return
@@ -311,7 +313,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
           waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
           saveLabel="Create" discardLabel="Cancel" onSave={create} />,
       })}
-      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={() => null} onDiscard={form.discard} />
+      <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={form.discard} />
     </div>
   )
 }

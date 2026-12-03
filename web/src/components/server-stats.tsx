@@ -255,7 +255,7 @@ function WeekPlot({ points, card }: { points: ServerPoint[]; card: boolean }) {
       <ServerReadout points={points} place={place} seen="all" />
       {/* Recharts draws each mark, the axes' too, in a focusable layer over the plot's area, so the pointer passes through all it
         * draws: a press on a dot would take focus from the chart and count as off the plot. */}
-      <ChartContainer config={PING} className="focus-visible:ring-ring/50 aspect-auto h-32 w-full rounded-md outline-none focus-visible:ring-2 [&_svg]:pointer-events-none" {...keys}>
+      <ChartContainer config={PING} className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aspect-auto h-32 w-full rounded-md outline-none focus-visible:ring-2 [&_svg]:pointer-events-none" {...keys}>
         <LineChart data={points} margin={{ left: 0, right: 4, top: 8 }} accessibilityLayer={false}>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="start" {...AXIS} tickFormatter={dayLetter} scale="band" tick={<DayTick days={new Map(days.map((d) => [d.start, d]))} />} ticks={days.map((d) => d.start)} interval={0} />

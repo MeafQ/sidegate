@@ -7,7 +7,8 @@ import type { ServerView, View } from "@/lib/schema"
 
 /** The line under a pool's heading, a group's, a source's or All servers': what takes it, as a route's Used by says it. What
  * takes it is every client on it, then every client whose timed switch returns to it, then every route with a rule or
- * Everything else on it, each leading to where it is set. Nothing while none takes it. */
+ * Everything else on it, each leading to where it is set. Nothing while none takes it. Under a finger its lines stand 44px apart,
+ * and it stands clear of the heading's own hit areas above it, as a route's does (`ClientLinks`). */
 export function PoolUsage({ exit, view, servers }: { exit: OwnerExit; view: View; servers: Map<ServerView["id"], ServerView> }) {
   const clients = [
     ...view.slots.filter((slot) => sameExit(slot.exit, exit)).map((slot) => ({ slot, reverts: false })),
@@ -20,7 +21,7 @@ export function PoolUsage({ exit, view, servers }: { exit: OwnerExit; view: View
   const dot = (i: number) => i < count - 1 && <span aria-hidden>·</span>
   return (
     <div data-slot="pool-usage" className="flex min-w-0">
-      <div data-slot="used-by" className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <div data-slot="used-by" className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs pointer-coarse:gap-y-5">
         <span>Used by</span>
         {clients.map(({ slot, reverts }, i) => (
           <span key={`${slot.id}:${reverts}`} className="inline-flex items-center gap-1.5">

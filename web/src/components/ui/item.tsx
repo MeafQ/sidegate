@@ -47,7 +47,7 @@ function ItemSeparator({
 /* A row that is its own press (a button, a link, a label) lights under the pointer; one holding `ItemPress` lights while that is
  * hovered or focused, not while its actions are. */
 const itemVariants = cva(
-  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer has-data-[slot=item-press]:relative has-[[data-slot=item-press]:hover]:bg-muted/60 has-[[data-slot=item-press]:focus-visible]:ring-2 has-[[data-slot=item-press]:focus-visible]:ring-inset has-[[data-slot=item-press]:focus-visible]:ring-ring/50 data-disabled:cursor-not-allowed data-disabled:opacity-60",
+  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer has-data-[slot=item-press]:relative has-[[data-slot=item-press]:hover]:bg-muted/60 has-[[data-slot=item-press]:focus-visible]:ring-2 has-[[data-slot=item-press]:focus-visible]:ring-inset has-[[data-slot=item-press]:focus-visible]:ring-ring/60 dark:has-[[data-slot=item-press]:focus-visible]:ring-ring/80 data-disabled:cursor-not-allowed data-disabled:opacity-60",
   {
     variants: {
       variant: {

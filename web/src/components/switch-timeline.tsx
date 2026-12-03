@@ -99,14 +99,15 @@ function Result({ signal, hidden }: { signal: Signal; hidden: readonly Optional[
 /** When an event happened, "5m ago", bare at rest as every fact's words with more to them are (`FACT_CUE`), whose card says the
  * exact time, for the keys and a tap as for a pointer. Its words are muted. Its card opens with its focus, and Enter or Space opens it too and never shuts it, so a key's press
  * always shows the time. On a wide screen the card stands to its left, so it covers no time of the row under it. It stands over a
- * row's own press, and keeps the row's line height. */
+ * row's own press, and keeps the row's line height: its hit area is its own box, under a finger too, so it never takes the row's
+ * second line from the row's press. */
 function When({ at }: { at: string }) {
   const said = ago(at)
   const [open, setOpen] = useState(false)
   return (
     <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }} side="left"
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
-      className="text-muted-foreground relative -mx-1 -my-1 min-h-0 shrink-0 justify-center px-1 py-1 tabular-nums">
+      className="text-muted-foreground tap-none relative z-10 -my-1 min-h-0 shrink-0 justify-center px-0.5 py-1 tabular-nums">
       <span data-slot="when-words">{said}</span>
     </Fact>
   )
@@ -177,7 +178,7 @@ const CARD = "relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-
 const LINES = "col-span-2 col-start-1 row-start-1 grid grid-cols-subgrid gap-y-0.5 text-left"
 const FIRST = "col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2"
 const SECOND = "col-span-2 row-start-2 min-w-0"
-const END = "col-start-2 row-start-1 flex items-start gap-3"
+const END = "col-start-2 row-start-1 flex items-start gap-1.5"
 
 /** A switch, naming every slot it moved. One with signals opens on a press anywhere on its row, its words the trigger; it rests on a faint ground with its chevron in a pill, apart from a row with nothing to open. The time sits
  * above the row's press, so a press on it opens its own card, and the chevron under it, so a press there opens the row. While the
@@ -213,7 +214,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
         <div className={cn(CARD,
-          opens && "bg-muted/25 hover:bg-muted dark:hover:bg-muted/55 has-[[data-slot=row-press]:focus-visible]:outline-ring cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:outline-2 has-[[data-slot=row-press]:focus-visible]:outline-offset-2 has-[[data-slot=row-press]:focus-visible]:outline-solid")}>
+          opens && "bg-muted/25 hover:bg-muted dark:hover:bg-muted/55 cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:ring-2 has-[[data-slot=row-press]:focus-visible]:ring-inset has-[[data-slot=row-press]:focus-visible]:ring-ring")}>
           {opens && !nests ? (
             <CollapsibleTrigger asChild>
               <button type="button" data-slot="row-press" className={cn(lines, PRESS)}>{words}</button>
@@ -222,7 +223,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
           <span className={END}>
             <When at={event.requestedAt} />
             {opens && (
-              <span aria-hidden className="bg-muted text-muted-foreground pointer-events-none mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full">
+              <span aria-hidden className="bg-muted text-muted-foreground pointer-events-none mt-0.5 flex size-[20px] shrink-0 items-center justify-center rounded-full">
                 <ChevronDownIcon className={cn("size-3.5 transition-transform", open && "rotate-180")} />
               </span>
             )}

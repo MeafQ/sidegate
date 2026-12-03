@@ -35,8 +35,9 @@ const FIELD: Record<Size, string> = {
   h2: "h-7 font-semibold not-pointer-coarse:text-sm not-pointer-coarse:md:text-sm pointer-coarse:text-base",
   span: "h-6 pointer-coarse:h-7 font-medium not-pointer-coarse:text-xs/relaxed not-pointer-coarse:md:text-xs/relaxed pointer-coarse:text-base",
 }
-/** The name's button: while another write is out it dims as a disabled button does, and while its own rename is out it spins. */
-const TRIGGER = "group/name tap rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
+/** The name's button: the muted ground under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
+ * another write is out it dims as a disabled button does, and while its own rename is out it spins. */
+const TRIGGER = "group/name tap rounded-md px-1 text-left transition-colors outline-none not-aria-disabled:hover:bg-muted/60 dark:not-aria-disabled:hover:bg-muted/50 focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
 const MARK = "text-muted-foreground size-3.5 shrink-0"
 const PENCIL = "group-hover/name:text-foreground group-aria-disabled/name:group-hover/name:text-muted-foreground transition-colors"
 
@@ -236,7 +237,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
   if (!editing) {
     const props = { shown, pending, waits, onOpen: open }
     return (
-      <Root data-slot="name-edit" aria-label={as === "h2" ? shown : undefined} className={cn("min-w-0 max-w-full", ROOT[as])}>
+      <Root data-slot="name-edit" aria-label={as === "h2" ? shown : undefined} className={cn("-mx-1 min-w-0 max-w-[calc(100%+0.5rem)]", ROOT[as])}>
         {lines > 1 ? <LongName {...props} button={trigger} lines={lines} line={LINE[as]} /> : (
           <button ref={trigger} {...triggerProps(props)} className={cn(TRIGGER, LINE[as], "inline-flex max-w-full min-w-0 items-center gap-1.5")}>
             <span className="min-w-0 truncate">{shown}</span>

@@ -115,7 +115,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
           <>
             {state.lastKnown ? <LastActive label={label} /> : <span className="flex-1" />}
             {reading}
-            <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 sm:h-7 sm:min-h-7" />
+            <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 @row/main:h-7 @row/main:min-h-7" />
           </>
         )
       }
@@ -127,9 +127,10 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
 
 /** A read-only segment's own look; the row it stands in sets its height, edges and padding. */
 const SEGMENT = "flex h-7 shrink-0 items-center justify-end gap-1.5 text-xs leading-none font-normal tabular-nums whitespace-nowrap pointer-coarse:h-9"
-/** A segment's ping: the typical and tail figures, the tail left out on a phone, on the flag's centre line. */
+/** A segment's ping: the typical and tail figures, the tail left out on a narrow page, on the flag's centre line. Its button's label
+ * says both, so the figures it draws are not heard. */
 const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
-  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate leading-none"><PingFigures p50={p50} p95={p95} p95ClassName="max-sm:hidden" /></span>)
+  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate leading-none"><PingFigures p50={p50} p95={p95} p95ClassName="@max-row/main:hidden" /></span>)
 
 /** The segment `exitSegment` names, at the end of a rule's Exit, read-only: the daemon picks a pool's server. A live pool's is the
  * flag and ping of the server it is on, whose card names the server and says its ping and stability; Switching while it moves; or
@@ -160,7 +161,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
       return (
         <Fact asChild lines={lines} label={`${server.label}: ${pingPair(server.health)}. ${stability.heard}`} side="left">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
-            {ping(server.health)}
+            <span aria-hidden className="contents">{ping(server.health)}</span>
           </button>
         </Fact>
       )
@@ -184,7 +185,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
         <Fact asChild lines={lines} label={`${line.lastKnown ? LAST_KNOWN : "Server"}: ${server.label}. Ping ${pingPair(server.health)}. ${stability.heard}`} side="left">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
             <Flag code={server.country.code} />
-            {ping(server.health)}
+            <span aria-hidden className="contents">{ping(server.health)}</span>
           </button>
         </Fact>
       )
@@ -193,7 +194,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
 }
 
 /** A segment that opens a card: no ground at rest, the muted one under the pointer, and the focus ring inside its cell. */
-const FACT_CELL = "outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+const FACT_CELL = "outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset"
 
 /** A button whose write is out: the spinner over its word, and no press, though it keeps the keys. Once its write lands it is gone
  * with the trouble it fixed, and the keys it had go to its card's Exit, where that card is still on the page. */

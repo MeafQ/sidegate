@@ -242,7 +242,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
     if (url !== null && inspection.kind === "running") return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner aria-hidden />Reading the URL…</span>
     if (existing !== null) return <Toned tone="warn" className={line}><span className="truncate">Already added as {existing.name}</span></Toned>
     const words = read !== null ? readWords(read) : typed.kind === "pasted" ? `Pasted · ${counted(typed.entries, "entry", "entries")}` : "Paste an HTTPS URL, or one domain or IPv4 CIDR per line"
-    return <span role="status" className={cn(line, "text-muted-foreground")}><span className="truncate">{words}</span></span>
+    return <span role="status" className={cn(line, "text-muted-foreground")}><span>{words}</span></span>
   })()
 
   return (

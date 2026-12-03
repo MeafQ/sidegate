@@ -21,13 +21,14 @@ import { carryCell, carryExit, carryName, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The In use cell: the slots in ink, wrapped rather than cut, then one muted qualifier, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the keyboard's focus.
- * The slots wrap between names, never inside one, as "Apple TV", unless one alone is wider than the cell. */
+ * Short multi-word slot names (like "Apple TV") stay together with non-breaking spaces so wrapping happens between names; long names (like "Living room television") wrap at word boundaries rather than mid-character. */
 function InUseCell({ carries }: { carries: readonly Carry[] }) {
-  const cell = carryCell(carries.map((c) => ({ ...c, slot: c.slot.replaceAll(" ", "\u00a0") })))
+  const cell = carryCell(carries.map((c) => ({ ...c, slot: c.slot.length <= 14 ? c.slot.replaceAll(" ", "\u00a0") : c.slot })))
   if (!cell) return <Quiet>—</Quiet>
-  if (cell.complete) return <span className="block min-w-0 whitespace-normal [overflow-wrap:anywhere]">{cell.lead}</span>
+  if (cell.complete) return <span className="block min-w-0 whitespace-normal break-words">{cell.lead}</span>
+  /* Its label says every route, so the words it draws are not heard. */
   const words = (
-    <span className="block min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+    <span aria-hidden className="block min-w-0 whitespace-normal break-words">
       <span>{cell.lead}</span>
       {/* The space before the dot can't break, so the dot ends the slots' line and a qualifier that wraps starts its own bare. */}
       {cell.qualifier !== null && <><Quiet className="whitespace-nowrap"> ·</Quiet> <Quiet className="inline-block max-w-full truncate align-bottom">{cell.qualifier}</Quiet></>}
@@ -233,7 +234,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className="group-hover/row:text-foreground hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30 -mx-1 inline-flex max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline">
+          className="group-hover/row:text-foreground hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline">
           <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
@@ -263,10 +264,11 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
 }
 
 /** A compact column's header stands 4px in from its neighbours, and 12px from the table's edge as the table's first column: its 14px
- * icon on a phone, and from 640px its 28px button, the icon and the chevron every filter header has. Its widths are one on every
- * tab, so Status is as wide where the box comes first as where it does, while Name keeps its minimum width on the group tab. */
+ * icon on a narrow page, and from a 30rem page its 28px icon button, the icon and the chevron every filter header has (`FilterHeader`).
+ * Its widths are one on every tab, so Status is as wide where the box comes first as where it does, while Name keeps its minimum
+ * width on the group tab. */
 const COMPACT_HEAD = "px-1"
-const FIRST_COMPACT = "w-8 sm:w-10"
+const FIRST_COMPACT = "w-8 @min-[30rem]/main:w-10"
 
 export const COLUMNS: Column[] = [
   { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
@@ -276,7 +278,7 @@ export const COLUMNS: Column[] = [
   { key: "status", label: "Status", filters: [STATUS], compact: { icon: CircleDotIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 sm:w-9", head: COMPACT_HEAD, cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 @min-[30rem]/main:w-9", head: COMPACT_HEAD, cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",
@@ -292,7 +294,7 @@ export const COLUMNS: Column[] = [
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
   { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
     render: (_, r) => <InUseCell carries={r.uses} /> },
-  { key: "test", label: "Test", hide: "@max-[30.125rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "test", label: "Test", hide: "@max-[31.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
 ]
 export const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
 
@@ -335,13 +337,15 @@ export function ServerTable({ columns, header, line, foot, children }: { columns
       <Table aria-label="Servers" className="table-fixed">
         <TableHeader>
           <TableRow>
-            {columns.map((col) => <TableHead key={col.key} className={cn(col.width, col.head, col.hide)}>{header(col)}</TableHead>)}
+            {/* As tall as a finger's press, so a header's press never reaches into the first row. */}
+            {columns.map((col) => <TableHead key={col.key} className={cn("pointer-coarse:h-[42px]", col.width, col.head, col.hide)}>{header(col)}</TableHead>)}
           </TableRow>
         </TableHeader>
         {children}
       </Table>
-      {line && <div data-slot="table-line" className="flex min-h-10 items-center border-t px-2 py-1.5">{line}</div>}
-      {foot && <div data-slot="table-foot" className="border-t px-2 py-1.5">{foot}</div>}
+      {/* Under a finger a press in them stays clear of the last row. */}
+      {line && <div data-slot="table-line" className="flex min-h-10 items-center border-t px-2 py-1.5 pointer-coarse:py-2">{line}</div>}
+      {foot && <div data-slot="table-foot" className="border-t px-2 py-1.5 pointer-coarse:py-2">{foot}</div>}
     </div>
   )
 }

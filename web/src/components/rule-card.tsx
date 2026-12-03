@@ -2,8 +2,9 @@
  * else is a card of the same row, its Exit where every rule's is.
  *
  * Slots: [grip] [n] [match box: every chip wrapping freely, each with its ×, then full-height `+` on the right opening the popover] |
- * [→ Exit, 176px] [what its Exit does now, 112px] [× on a wide page, ⋯ on a phone]. On a phone the Exit and what it does take a line
- * of their own under the rest, after a ↳. A chip is the name of a ref or an entry, a trouble's word after it; lit by a destination
+ * [→ Exit, 176px] [what its Exit does now, 112px] [× on a wide page, ⋯ on a phone]. On a phone the matches take the row's width,
+ * and the Exit and what it does a line of their own under them, after a ↳, with the ⋯ at its end: what reads first takes the keys
+ * first. A chip is the name of a ref or an entry, a trouble's word after it; lit by a destination
  * test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
  * where the winning Exit is offline; `still` while the grip moves nothing; `locked` while the route's Save is out.
@@ -22,13 +23,16 @@ import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/comp
 import type { MatchSourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
-/** The row's grid: grip, matches and the controls on a phone, the Exit and what it does on a line of their own under them; wider,
- * the Exit and what it does sit before the controls, in a column every card shares. */
-export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 pr-2 pl-1 @row/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+/** The row's grid, its parts in reading order: grip and matches on a phone, then the Exit and what it does on a line of their own
+ * with the controls at its end; wider, one line, the Exit and what it does before the controls, in a column every card shares. */
+export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @row/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
 /** The leading track: the grip and the rule's number, 54px; Everything else's ↳ takes the same, so every match box starts in one line. */
 export const LEAD = "flex w-13.5 shrink-0 items-center gap-0.5"
-/** The Exit and what it does: a line of their own on a phone, after a ↳; wider, a column the matches point into with an →. */
-export const RIGHT = "order-last col-span-3 flex min-w-0 items-center gap-2 px-2 pt-2.5 @row/main:order-none @row/main:col-span-1 @row/main:px-0 @row/main:pt-0"
+/** The matches' track: the row's width beside the grip on a phone; wider, the column before the Exit. */
+export const MATCHES = "col-span-2 @row/main:col-span-1"
+/** The Exit and what it does: a line of their own on a phone, after a ↳, the controls beside them; wider, a column the matches point
+ * into with an →. */
+export const RIGHT = "col-span-2 flex min-w-0 items-center gap-2 px-2 @row/main:col-span-1 @row/main:px-0"
 export const EXIT_WIDTH = "min-w-0 flex-1 @row/main:w-44 @row/main:flex-none"
 /** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. */
 export const LATENCY = "flex min-w-26 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
@@ -88,11 +92,11 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, search, 
             className={cn("text-muted-foreground tap-none size-8 min-h-10", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
             <GripVerticalIcon aria-hidden />
           </Button>
-          <span aria-hidden className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[11.5px] font-medium tabular-nums">{n}</span>
+          <span aria-hidden className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[0.71875rem] font-medium tabular-nums">{n}</span>
         </span>
         <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
           <PopoverAnchor asChild>
-            <MatchBox rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
+            <MatchBox className={MATCHES} rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
               onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
           </PopoverAnchor>
           {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
@@ -109,13 +113,13 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, search, 
           <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
         </span>
       </div>
-      {pin !== null && <p role="alert" data-slot="rule-refusal" className="text-destructive px-3 pb-2 text-[11px] leading-tight [overflow-wrap:anywhere]">{pin.words}</p>}
+      {pin !== null && <p role="alert" data-slot="rule-refusal" className="text-destructive px-3 pb-2 text-[0.6875rem] leading-tight [overflow-wrap:anywhere]">{pin.words}</p>}
     </li>
   )
 }
 
 /** Chips and their × remove button: 24px tall on a pointer, 28px under a finger, capped at 18rem wide, the × inset 2px from every border with an expanded hit area. */
-const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-transparent bg-muted pl-2 pr-0.5 text-[11px] font-medium pointer-coarse:h-7"
+const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-transparent bg-muted pl-2 pr-0.5 text-[0.6875rem] font-medium pointer-coarse:h-7"
 const CHIP_LIT = { won: "border-brand bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-foreground", shadowed: "border-foreground/45 bg-transparent text-foreground" } as const
 const CHIP_TROUBLE = { bad: "border-destructive/30 bg-destructive/15 text-destructive", warn: "border-warning/30 bg-warning/15 text-warning" } as const
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-[22px]"
@@ -131,7 +135,7 @@ function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; wo
       <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} title="Remove" disabled={locked} onClick={onRemove}
         className={cn(REMOVE,
           troubled ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
-          "focus-visible:ring-ring/60 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
+          "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
         <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
       </button>
     </span>
@@ -140,7 +144,7 @@ function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; wo
 
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
  * to the right edge that stretches as the box grows. The box itself is no press: it anchors the popover. */
-function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, ref, ...anchor }: {
+function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, ref, className, ...anchor }: {
   rule: DraftRule; n: number; lists: readonly MatchSourceView[]; words: string; verdict: RuleVerdict | null; lit: Lit; locked: boolean
   onRemoveItem: (item: Item) => void
   ref?: Ref<HTMLDivElement>
@@ -168,11 +172,11 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, r
   }
   return (
     <div ref={(el) => { root.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el }} {...anchor} data-slot="match-box"
-      className="bg-background/50 border-border focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors">
+      className={cn("bg-background/50 border-border focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", className)}>
       {sorted.length === 0 ? (
         <PopoverTrigger asChild>
           <button type="button" data-part="matches" aria-label={`Matches of rule ${n}`} aria-disabled={locked || undefined}
-            className="tap-none text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 flex min-h-10 w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
+            className="tap-none text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex min-h-10 w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
             <span className="truncate">Add domains, IPs, or rulesets…</span>
             <PlusIcon aria-hidden className="size-3.5 shrink-0" />
           </button>
@@ -187,7 +191,7 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, r
           <PopoverTrigger asChild>
             <button type="button" data-part="matches" aria-label={`Add match to rule ${n}`}
               title="Add match" aria-disabled={locked || undefined}
-              className="tap-none border-border/60 text-muted-foreground hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
+              className="tap-none border-border/60 text-muted-foreground hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
               <PlusIcon aria-hidden className="size-4" />
             </button>
           </PopoverTrigger>

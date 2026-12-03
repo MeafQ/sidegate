@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { useBlocker } from "react-router"
 import { ExternalLinkIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -7,7 +6,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { Fact } from "@/components/card"
 import { DraftActions, NoAnswerRetry, StillSaving, TickBox } from "@/components/commit"
-import { LeaveDialog } from "@/components/discard-dialog"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { FailedMark, ReadFailed, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
@@ -363,15 +362,14 @@ export function SettingsPage() {
   const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
-  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    (drafts.current.key !== null || drafts.current.retention !== null) && nextLocation.pathname !== currentLocation.pathname)
+  const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => (drafts.current.key !== null || drafts.current.retention !== null) && next.pathname !== current.pathname })
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
   return (
     <>
       <UnifiPart state={state} onDraft={onKey} />
       <Analytics onDraft={onRetention} />
       <About state={state} />
-      <LeaveDialog open={blocker.state === "blocked"} blocker={blocker} back={saves} onDiscard={() => { drafts.current.key?.(); drafts.current.retention?.() }} />
+      <LeaveDialog open={asks} blocker={blocker} back={saves} onDiscard={() => { drafts.current.key?.(); drafts.current.retention?.() }} />
     </>
   )
 }

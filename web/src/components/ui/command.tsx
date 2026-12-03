@@ -68,10 +68,12 @@ function CommandGroup({
 function CommandSeparator({
   className,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.Separator>) {
+}: React.ComponentProps<"div">) {
   return (
-    <CommandPrimitive.Separator
+    <div
       data-slot="command-separator"
+      role="presentation"
+      aria-hidden
       className={cn("-mx-1 my-1 h-px bg-border/50", className)}
       {...props}
     />

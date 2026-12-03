@@ -20,7 +20,7 @@ import { routeTroubles } from "@/components/nav"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { bodyOf, drawnOf, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
-import { CARD, CONTROLS, DIM, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
+import { CARD, CONTROLS, DIM, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
 import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
@@ -334,10 +334,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             className={cn(CARD, "bg-muted/50 dark:bg-muted/40", defState === "won" && (defSegment.down ? WON_DOWN : WON), defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
-              <div className="flex min-h-10 min-w-0 items-center px-2">
+              <div className={cn(MATCHES, "flex min-h-10 min-w-0 items-center px-2")}>
                 <Fact label="Everything else" lines={[{ words: "Traffic that no rule above matches" }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
                   <span>Everything else</span>
-                  <InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0" />
+                  <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
                 </Fact>
               </div>
               <div className={RIGHT}>
@@ -379,7 +379,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 const SEGMENT = "tap rounded-md px-1.5"
 
 /** Add rule: the full width of the rules, a dashed box as the Dashboard's Add box is. */
-const ADD_RULE = "bg-muted/50 text-foreground/70 border-muted-foreground/35 hover:bg-muted/80 focus-visible:ring-ring/50 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs/relaxed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
+const ADD_RULE = "bg-muted/50 text-foreground/70 border-muted-foreground/35 hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs/relaxed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
 
 const listedNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 

@@ -153,9 +153,10 @@ function Editors({ fields, search, setSearch }: { fields: FilterField[] } & Sear
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 pt-2.5">
       {fields.length > 1 && (
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} className="mx-2.5 shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
-          {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. */}
-          {fields.map((f) => <ToggleGroupItem key={f.key} className="relative" value={f.key}>{f.label}{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} className="mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
+          {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. Where they don't, as
+            * under large text, each word gives way and is cut, so no tab stands past the popover's edge. */}
+          {fields.map((f) => <ToggleGroupItem key={f.key} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
       {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />}
@@ -174,7 +175,7 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   return (
     <Popover open={open} onOpenChange={(on) => { if (!on) setSearch(""); onOpenChange?.(on) }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent ref={content} align="start" className="w-80 gap-0 p-0 max-sm:w-[calc(100vw-2rem)]" onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
+      <PopoverContent ref={content} align="start" className="w-80 gap-0 overflow-hidden p-0 max-sm:w-[calc(100vw-2rem)]" onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
         onKeyDown={menuKeyHandOff(search, setSearch)} {...CLOSING_TAKES_NOTHING}>
         <Editors fields={fields} search={search} setSearch={setSearch} />
       </PopoverContent>
@@ -182,23 +183,24 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   )
 }
 
-/** A column's header that opens its filters: its label, or over a narrow column `icon`, then the chevron every filter header has,
- * and the label as its title. A set filter draws the header in the ink, its chip above the table saying what it is. On a phone
- * a narrow column's header is its icon and opens nothing: the chip line's Filter, a full-size button over the table, opens it. */
+/** A column's header that opens its filters: its label, cut inside its column, or over a narrow column `icon`, then the chevron every
+ * filter header has, and the label as its title. A set filter draws the header in the ink, its chip above the table saying what it
+ * is. On a page under 30rem a narrow column's header is its icon and opens nothing: the chip line's Filter, a full-size button over
+ * the table, opens it. */
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
   const Mark = Icon ?? ChevronDownIcon
   const button = (
-    <Button variant="ghost" size={Icon ? "icon" : "default"} className={cn(Icon ? "gap-0 max-sm:hidden" : "-ml-2", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" size={Icon ? "icon" : "default"} className={cn(Icon ? "gap-0 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
-      {!Icon && label}<Mark className={cn(!on && "text-muted-foreground")} />
+      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(!on && "text-muted-foreground")} />
       {Icon && <ChevronDownIcon aria-hidden className={cn("size-3", !on && "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */
   const control = fields.length === 0 ? button : <EditorPopover fields={fields}>{button}</EditorPopover>
   if (!Icon) return control
-  return <>{control}<span aria-hidden data-slot="header-mark" className="flex h-7 w-3.5 items-center sm:hidden"><Icon className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} /></span></>
+  return <>{control}<span aria-hidden data-slot="header-mark" className="flex h-7 w-3.5 items-center @min-[30rem]/main:hidden"><Icon className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} /></span></>
 }
 
 const oneDrawing = (field: Extract<FilterField, { kind: "one" }>): Drawing => {
@@ -256,7 +258,7 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
   return (
     <div ref={line} className="flex min-w-0 flex-1 flex-wrap items-center gap-2" onFocusCapture={() => { keyed.current = null }}>
       {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. Filter is a toolbar's
-       * field, as tall as its search under a finger. */}
+       * field, as tall as its search under a finger, and so is each chip with its ×. */}
       <div className={cn("flex min-w-0 flex-auto flex-wrap items-center gap-2", TOOLBAR_FIELDS)}>
         {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
           <EditorPopover fields={fields}>
@@ -270,12 +272,12 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
             return (
               <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
                 <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-                  <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
+                  <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
                     <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
                   </Button>
                 </EditorPopover>
                 {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
-                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:after:inset-x-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
               </ButtonGroup>
             )
           })}

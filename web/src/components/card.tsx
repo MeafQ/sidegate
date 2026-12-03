@@ -222,7 +222,7 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, clas
   return (
     <P.Portal {...scope}>
       <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
-        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
+        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
         {lines.map((line, i) => line.name !== undefined
@@ -273,7 +273,7 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
   return (
     <>
       {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
-        <button type="button" {...own} className={cn("flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30 tap", FACT_CUE[cue], className)}>
+        <button type="button" {...own} className={cn("flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap", FACT_CUE[cue], className)}>
           {children}
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
@@ -336,7 +336,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
   return (
     <>
       <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
-        className={cn("tap flex min-h-7 rounded-md outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30", className)}>{children}</button>
+        className={cn("tap flex min-h-7 rounded-md outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className)}>{children}</button>
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
@@ -362,7 +362,7 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
  * on the page, as a list's source moves the inspector; with `asChild` the router's `Link` it holds. Its words underline in
  * `LinkWords`, so a mark or a muted word beside them in it stays plain. */
 export function TextLink({ asChild = false, className, ...props }: ComponentProps<"button"> & { asChild?: boolean }) {
-  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/30", className), ...props }
+  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className), ...props }
   return asChild ? <Slot.Root {...own} /> : <button type="button" {...own} />
 }
 
