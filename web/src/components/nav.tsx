@@ -217,7 +217,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
   const groups = rows.filter((r) => r.kind === "group")
   const routes = view.data?.routes ?? []
   const draftActive = pathname === NEW_GROUP || pathname === NEW_ROUTE
-  const listsAt = pathname === LISTS || pathname.startsWith(`${LISTS}/`)
+  const listsAt = pathname === LISTS
   const section = (title: string, list: Exitable[]) => list.length > 0 && (
     <div className="flex flex-col gap-0.5">
       <Quiet className="px-2 pb-1">{title}</Quiet>

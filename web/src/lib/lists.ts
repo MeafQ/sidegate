@@ -250,15 +250,6 @@ export function freshness(list: MatchSourceView, now: number): string {
   return sourceFailing(list) ? "No snapshot yet" : "Fetching…"
 }
 
-/** What a list holds, in its table's Entries / Slices cell: its entries, a bundle's tags and the entries loaded, or a profile's cells. */
-export function holdsWords(list: MatchSourceView): string {
-  const total = list.slices.reduce((a, s) => ({ domains: a.domains + s.domains, ips: a.ips + s.ips }), { domains: 0, ips: 0 })
-  if (list.kind === "manual" || list.holds.kind === "single") return countWords(total)
-  if (list.holds.kind === "geodat") return `${n(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"} · ${n(list.slices.length)} loaded`
-  const actions = actionOrder(list.holds.order).filter((a) => list.slices.some((s) => actionOfCell(s.slice) === a))
-  return `${list.slices.length} ${list.slices.length === 1 ? "cell" : "cells"} · ${actions.map((a) => ACTION_WORDS[a]).join(", ")}`
-}
-
 /** A list's usages by route, in the view's route order: each route once, with the numbers of its rules that refer to it. */
 export function usesByRoute(usedBy: readonly UsageRef[], routes: readonly RouteView[]): { route: RouteView; rules: number[] }[] {
   return routes.flatMap((route) => {

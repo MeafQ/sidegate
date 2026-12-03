@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
-  entryKind, entryText, fitName, freeName, freshness, holdsWords, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
+  entryKind, entryText, fitName, freeName, freshness, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
   refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
 } from "./lists.ts"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
@@ -85,13 +85,10 @@ describe("an entry of a rule's own", () => {
 })
 
 describe("a list", () => {
-  test("names its kind and what it holds", () => {
+  test("names its kind", () => {
     assert.equal(kindWords(bundle), "Feed · bundle")
     assert.equal(kindWords(profile), "Feed · profile")
     assert.equal(kindWords(ads), "Manual")
-    assert.equal(holdsWords(bundle), "3 tags · 3 loaded")
-    assert.equal(holdsWords(profile), "2 cells · Block, Proxy")
-    assert.equal(holdsWords(single), "1 + 1 range")
   })
 
   test("says its worst trouble, a missing tag before a failing read", () => {

@@ -1,14 +1,12 @@
 // The page end to end against the fake daemon: `NameEdit`, the one name renamed in place, on every page that has one: a VPN
-// Client's tile, a group, a source and a list's page. Its press, its width, what it hides beside it on
+// Client's tile, a group and a source. Its press, its width, what it hides beside it on
 // a phone, a refusal's field, and its presses under a finger.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { library, manualList } from "./fake-daemon.mjs"
-import { daemon, draftGroup, headingOf, open, requests, saveBar, seedTroubled, servePage, tile, toast, until } from "./page-harness.mjs"
+import { daemon, draftGroup, headingOf, open, requests, saveBar, seedTroubled, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
 
-const US = manualList("us", "US streaming", "video.example\n1.1.1.1/32\n")
 const main = (page) => page.locator("[data-slot=main]")
 const createButton = (page) => saveBar(page).getByRole("button", { name: "Create", exact: true })
 
@@ -18,7 +16,6 @@ const PLACES = [
   { what: "a group", path: "groups/all-aurora", name: "All Aurora", row: (page) => main(page).locator("[data-slot=group-heading]"), seed: () => {} },
   /* Pasted, so an empty name is refused, as a subscription's isn't. */
   { what: "a source", path: "sources/pasted", name: "Pasted", row: (page) => headingOf(page).locator("> div").first(), seed: seedTroubled },
-  { what: "a list's page", path: "rulesets/us", name: "US streaming", row: (page) => main(page).locator("[data-slot=list-heading]"), seed: () => daemon.set(library([US])) },
 ]
 
 /** The presses on a row: each one's own box, and its hit area under a finger, its `tap` square where it has one; and those that
@@ -149,31 +146,6 @@ describe("a name renamed in place", () => {
       await field.press("Escape")
       await heading.getByRole("button", { name: "Rename Pasted" }).waitFor()
       assert.equal(requests("PUT", "api/sources/pasted").length, 0, "nothing sent")
-    } finally {
-      await close()
-    }
-  })
-
-  test("a list's rename the daemon refuses as taken opens the field again on what was sent, Name in use under it and no toast, until the next edit, which saves", async () => {
-    daemon.set(library([US]))
-    const { page, close } = await open("rulesets/us", { width: 1280 })
-    try {
-      const heading = main(page).locator("[data-slot=list-heading]")
-      await page.route("**/api/lists/us", (r) => (r.request().method() !== "PUT" ? r.continue()
-        : r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "That name is already in use." }) })), { times: 1 })
-      await heading.getByRole("button", { name: "Rename US streaming" }).click()
-      const field = heading.getByRole("textbox", { name: "Name of US streaming" })
-      await field.fill("Office")
-      await field.press("Enter")
-      const error = heading.getByRole("alert")
-      await error.waitFor()
-      assert.deepEqual([await error.innerText(), await field.inputValue(), await field.getAttribute("aria-invalid")], ["Name in use", "Office", "true"])
-      assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the field")
-      assert.equal(await toast(page, "name in use").count(), 0)
-      await field.fill("Office 2")
-      assert.equal(await error.count(), 0, "the next edit ends it")
-      await field.press("Enter")
-      await until(() => daemon.list("us").name === "Office 2", "the rename lands")
     } finally {
       await close()
     }

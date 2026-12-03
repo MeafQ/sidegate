@@ -13,9 +13,8 @@ export const routeAt = (id: string) => `/routes/${id}`
 export const RULE_PARAM = "rule"
 /** A route's page opened at one of its rules. */
 export const ruleAt = (route: string, rule: string) => `${routeAt(route)}?${new URLSearchParams({ [RULE_PARAM]: rule })}`
-/** Rulesets, and one ruleset's own page. */
+/** Rulesets. */
 export const LISTS = "/rulesets"
-export const listAt = (id: string) => `/rulesets/${encodeURIComponent(id)}`
 /** A new route's address that opens on a routing profile's rules: `?fromProfile=<list id>`. */
 export const FROM_PROFILE = "fromProfile"
 export const fromProfileAt = (list: string) => `${NEW_ROUTE}?${new URLSearchParams({ [FROM_PROFILE]: list })}`

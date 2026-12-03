@@ -3,7 +3,7 @@ import { actions } from "@/lib/api"
 import { refLabel } from "@/lib/lists"
 import { useView } from "@/lib/queries"
 import type { Exit, LeafExit, ListId, RouteInput, RouteView, RuleId, ServerView, View } from "@/lib/schema"
-import { exitWords, listAt, ruleWords, toRuleInput } from "@/lib/slots"
+import { exitWords, LISTS, ruleWords, toRuleInput } from "@/lib/slots"
 import { isPending, useControl } from "@/lib/use-write"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -42,7 +42,7 @@ export function useRouteRepoint(route: RouteView, servers: Servers) {
       what: route.name,
       precondition: { kind: "replace", revision: route.revision },
       refused: (refusal) => {
-        if (edit.kind === "unref") return { what: refLabel({ source: edit.list, slice: "" }, view?.lists ?? []), open: listAt(edit.list) }
+        if (edit.kind === "unref") return { what: refLabel({ source: edit.list, slice: "" }, view?.lists ?? []), open: LISTS }
         const exit = edit.kind === "default" ? input.default : ruleOf(input)?.exit
         return exit && EXIT_REFUSALS.has(refusal.reason) ? { what: exitWords(exit, view?.groups ?? [], view?.sources ?? [], servers), open: routeOf(exit) } : undefined
       },

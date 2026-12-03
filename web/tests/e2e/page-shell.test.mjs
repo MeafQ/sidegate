@@ -1218,7 +1218,7 @@ describe("Delete's dialog and the focus", () => {
 
   test("17. Enter on Remove rule hands the keys on to Close once the rule is removed, never leaving them on the dialog's frame", async () => {
     daemon.set(library([manualList("us", "US streaming", "video.example\n")], [routeOf("sr-tv", "Home", { kind: "direct" }, [routeRule("r1", { kind: "block" }, { refs: [{ source: "us", slice: "" }] })])]))
-    const { page, close } = await open("rulesets/us", { width: 1440 })
+    const { page, close } = await open("rulesets", { width: 1440 })
     try {
       await page.locator("[data-slot=main]").getByRole("button", { name: "Delete US streaming", exact: true }).click()
       const dialog = page.getByRole("alertdialog", { name: "Delete US streaming?" })

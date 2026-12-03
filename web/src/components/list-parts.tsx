@@ -1,4 +1,4 @@
-/* What Rulesets' table and a list's own page draw alike: a list's kind as an icon, a feed's address, a trouble's line, and the
+/* What Rulesets' table and its Sheet draw alike: a list's kind as an icon, a feed's address, a trouble's line, and the
  * slices and routes a destination test found in a list. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
@@ -23,7 +23,7 @@ export function Address({ feed }: { feed: Pick<FeedView, "address" | "hasHidden"
   return <span className="flex min-w-0 font-mono" title={`https://${feed.address}`}><span className="truncate">{dir}</span><span className="shrink-0">{file}</span></span>
 }
 
-/** A trouble at the top of a list's page: what it is in its colour, what it means, and the press that fixes it at its end. */
+/** A trouble at the top of a list's Sheet: what it is in its colour, what it means, and the press that fixes it at its end. */
 export function TroubleBanner({ tone, words, children, fix }: { tone: "warn" | "bad"; words: string; children?: ReactNode; fix?: ReactNode }) {
   return (
     <div role="alert" data-slot="trouble" data-tone={tone}

@@ -1,5 +1,5 @@
-/* Rulesets' dialogs and the writes its pages share: Add (pasted text, or a feed's URL read before it is added), a pasted list's
- * text, a feed's URL and schedule, a list's rename, and a feed's Refresh. Each dialog is one opening of a `FormDialog`: its draft stays
+/* Rulesets' dialogs and the writes it shares: Add (pasted text, or a feed's URL read before it is added), a pasted list's Edit
+ * (its name and text), a feed's Settings (its name, URL and schedule), and a feed's Refresh. Each dialog is one opening of a `FormDialog`: its draft stays
  * in it, its Save closes it as it lands.
  *
  * Slots: the fields; the status line under the one box of Add, which says what it read; the Save's no answer with its Retry; the foot:
@@ -8,8 +8,7 @@
  * URL another feed reads already offers to open it.
  * Worst-case fit: 2xl wide at most and the screen less 2rem tall; a status line's failure wraps; on a phone the foot's buttons go under
  * its facts. */
-import { useEffect, useId, useRef, useState } from "react"
-import { useNavigate } from "react-router"
+import { useEffect, useId, useRef, useState, type Ref } from "react"
 import { ChevronRightIcon, InfoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -31,7 +30,6 @@ import { fitName, listNameTaken, maskedUrl, nameTooLong, subscriptionHosts, urlN
 import { listTextRead, useListUrl } from "@/lib/queries"
 import { countEntries, DEEPLINK_WORDS, isDeeplink, pastedName, readRuleText } from "@/lib/rule-text"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type ListInspection, type ListRead, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
-import { listAt } from "@/lib/slots"
 import { NAME_IN_USE, NAME_TOO_LONG, REQUIRED, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useControls, useForm } from "@/lib/use-write"
 import type { Action, Form } from "@/lib/write"
@@ -47,9 +45,12 @@ const saveOf = (form: { retries: boolean; retry: () => void; press: () => void }
   else form.press()
 }
 
-/** Formats and limits, as Add and a pasted list's editor say them. */
-export const Limits = () => (
-  <Fact label="Formats & limits" lines={[
+/** Formats and limits, as Add says them; a pasted list's editor, `manual`, says only what pasted entries take. */
+const Limits = ({ manual = false }: { manual?: boolean }) => (
+  <Fact label="Formats & limits" lines={manual ? [
+    { name: "Limit", words: "250,000 entries per list" },
+    { name: "Format", words: "One domain (matches subdomains) or IPv4 CIDR per line" },
+  ] : [
     { name: "Limit", words: "250,000 entries per list" },
     { name: "Formats", words: "Plain, Clash/Mihomo YAML or .mrs, Surge, AdGuard, hosts, sing-box JSON or .srs" },
     { name: "Bundles", words: "geosite.dat, geoip.dat: one feed; a route loads each tag it refers to" },
@@ -60,20 +61,22 @@ export const Limits = () => (
   </Fact>
 )
 
-function NameField({ id, value, disabled, error, onChange }: { id: string; value: string; disabled: boolean; error: string | null; onChange: (name: string) => void }) {
+function NameField({ id, value, disabled, error, onChange, inputRef }: {
+  id: string; value: string; disabled: boolean; error: string | null; onChange: (name: string) => void; inputRef?: Ref<HTMLInputElement>
+}) {
   return (
     <Field>
       <FieldLabel htmlFor={id}>Name</FieldLabel>
-      <Input id={id} className="read-only:text-muted-foreground" maxLength={MAX_NAME_LENGTH} value={value} readOnly={disabled} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? `${id}-error` : undefined}
+      <Input ref={inputRef} id={id} className="read-only:text-muted-foreground" maxLength={MAX_NAME_LENGTH} value={value} readOnly={disabled} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? `${id}-error` : undefined}
         onChange={(e) => onChange(e.target.value)} />
       {error !== null && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
   )
 }
 
-/* ───── a feed's refresh and a list's rename ───── */
+/* ───── a feed's refresh ───── */
 
-/** A feed's Refresh, shared by its row, its page's Source card and its trouble's Retry now, so every one shows the one write: running
+/** A feed's Refresh, shared by its row, its inspector's header and its trouble's Retry now, so every one shows the one write: running
  * from the press until the daemon has read it since. */
 export function useListRefresh(feed: FeedView) {
   const controls = useControls()
@@ -83,32 +86,6 @@ export function useListRefresh(feed: FeedView) {
   const next = asked(note, { ...write, way: null }, feed.fetch.checkedAt)
   if (next !== note) setNote(next)
   return { running: isPending(write.phase) || next?.kind === "ran", go: () => controls.press(action, undefined, { what: feed.name }) }
-}
-
-/** A rename's body: the name over the list as stored, its text, URL and schedule left out so the daemon keeps them and reads nothing. */
-const renamed = (list: MatchSourceView, name: string): MatchSourceInput => ({ kind: list.kind, name })
-
-/** A list's heading rename, a single control that saves at once. A rename over a name that changed since the field opened is a
- * conflict, whose Keep mine renames over what is stored then; a refused name opens the field again while it can. */
-export function useListRename(list: MatchSourceView) {
-  const rename = useControl(actions.list(list.id), "rename")
-  const [from, setFrom] = useState<{ name: string; revision: number } | null>(null)
-  const out = isPending(rename.phase)
-  return {
-    shown: (rename.sent as { name?: string } | null)?.name || list.name,
-    pending: out && rename.way === "rename",
-    waits: out,
-    refusal: rename.refusal,
-    onOpenChange: (open: boolean) => setFrom(open ? { name: list.name, revision: list.revision } : null),
-    onCommit: (name: string, canDraw: () => boolean) => rename.press(renamed(list, name), {
-      what: list.name, precondition: { kind: "replace", revision: from !== null && from.name !== list.name ? from.revision : list.revision },
-      shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
-      conflict: (data) => {
-        const stored = (data as View).lists.find((l) => l.id === list.id)
-        return stored === undefined ? null : { kind: "control", theirs: stored.name, mine: name, again: { pressed: renamed(stored, name), precondition: { kind: "replace", revision: stored.revision } } }
-      },
-    }),
-  }
 }
 
 /* ───── what a URL holds ───── */
@@ -180,9 +157,11 @@ const ADD_FIELDS: Partial<Record<keyof typeof REFUSAL_WORDS, keyof AddDraft>> = 
 }
 
 /** Add ruleset: one box takes a URL or pasted entries, read as it is typed. Pasted text is a list of its own; a URL is one feed,
- * whatever it holds: one list, a `.dat` bundle or a routing profile. Once its add lands, the dialog closes onto the list's page. */
-export function AddListDialog({ opening, view, onClose }: { opening: string; view: View; onClose: () => void }) {
-  const navigate = useNavigate()
+ * whatever it holds: one list, a `.dat` bundle or a routing profile. Once its add lands, the dialog closes and `onAdded` hears what it
+ * made; a URL another feed reads already offers that feed, which `onOpenExisting` opens. */
+export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting }: {
+  opening: string; view: View; onClose: () => void; onAdded: (made: MatchSourceView) => void; onOpenExisting: (id: ListId) => void
+}) {
   const action = actions.addList(opening)
   const adding = useControl(action)
   /* What the toast names the add by, the name as typed, read at the press. */
@@ -220,7 +199,7 @@ export function AddListDialog({ opening, view, onClose }: { opening: string; vie
     const made = adding.answer
     form.discard()
     onClose()
-    if (made !== null) void navigate(listAt(made.id))
+    if (made !== null) onAdded(made)
   })
 
   const refusedAt = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? refusalWords(form.refusal) : null)
@@ -232,6 +211,14 @@ export function AddListDialog({ opening, view, onClose }: { opening: string; vie
   const unanswered = noAnswer(form.phase)
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
+  /* A refusal takes Add's keys to the field it is about, as Add stops taking presses. */
+  const nameInput = useRef<HTMLInputElement>(null)
+  const refusal = form.refusal
+  useEffect(() => {
+    if (refusal === null) return
+    const at = refusal.field === "name" ? nameInput.current : field.current
+    at?.focus()
+  }, [refusal])
   const f = `add-list-${opening}`
   const press = () => {
     if (!can) return
@@ -274,12 +261,12 @@ export function AddListDialog({ opening, view, onClose }: { opening: string; vie
             {status}
           </Field>
           {existing !== null ? (
-            <Button size="sm" variant="outline" className="w-fit" onClick={() => { form.discard(); onClose(); void navigate(listAt(existing.existingSourceId)) }}>
+            <Button size="sm" variant="outline" className="w-fit" onClick={() => { form.discard(); onClose(); onOpenExisting(existing.existingSourceId) }}>
               Open {existing.name}<ChevronRightIcon />
             </Button>
           ) : (
             <>
-              <NameField id={`${f}-name`} value={name} disabled={out} error={nameError} onChange={(next) => form.edit({ name: next })} />
+              <NameField id={`${f}-name`} inputRef={nameInput} value={name} disabled={out} error={nameError} onChange={(next) => form.edit({ name: next })} />
               {url !== null && <RefreshField id={`${f}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refusedAt("refresh")} onChange={(refresh) => form.edit({ refresh: everyOf(refresh) })} />}
             </>
           )}
@@ -297,7 +284,7 @@ export function AddListDialog({ opening, view, onClose }: { opening: string; vie
 /* ───── a pasted list's text ───── */
 
 /** Pasted text as last read, which stands while a newer one is read, so a conflict's read empties no field. */
-export function useListText(list: MatchSourceView) {
+function useListText(list: MatchSourceView) {
   const read = useRead(listTextRead(list.id, list.revision, list.kind === "manual"))
   const fresh = read.state === "read" ? read.data : undefined
   const [text, setText] = useState(fresh)
@@ -305,60 +292,75 @@ export function useListText(list: MatchSourceView) {
   return { text, failed: failureOf(read) }
 }
 
-type TextDraft = { text: string | null }
+/** A pasted list's draft: its name, and its text, null until it is read. */
+type TextDraft = { name: string; text: string | null }
+
+/** What a name field says is wrong before a save: empty, too long, or another list's; then what the daemon refused of it. */
+function nameErrorOf(name: string, view: View, id: ListId, refused: string | null): string | null {
+  if (name.trim() === "") return REQUIRED
+  if (nameTooLong(name)) return NAME_TOO_LONG
+  if (listNameTaken(name, view.lists, id)) return NAME_IN_USE
+  return refused
+}
 
 function textForm(list: MatchSourceView, text: { text: string; revision: number } | undefined): Form<TextDraft, MatchSourceInput, MatchSourceView, ItemWay> {
   return {
     action: actions.list(list.id),
     way: "save",
     what: list.name,
-    blank: { text: text?.text ?? null },
+    blank: { name: list.name, text: text?.text ?? null },
     stored: (data) => {
       const stored = (data as View | undefined)?.lists.find((l) => l.id === list.id)
-      return stored ? { value: { text: text?.text ?? null }, revision: stored.revision } : null
+      return stored ? { value: { name: stored.name, text: text?.text ?? null }, revision: stored.revision } : null
     },
     pinRevision: text?.revision ?? list.revision,
-    body: (shown) => (shown.text === null || shown.text === text?.text ? { kind: "manual", name: list.name } : { kind: "manual", name: list.name, text: shown.text }),
-    print: () => null,
+    /* A text as stored is left out, so a rename alone sends its name and the daemon keeps the text it has. */
+    body: (shown) => (shown.text === null || shown.text === text?.text ? { kind: "manual", name: shown.name.trim() } : { kind: "manual", name: shown.name.trim(), text: shown.text }),
+    print: (field, value) => (field === "name" ? `Name ${String(value)}` : null),
     shows: () => true,
-    fieldOf: () => "text",
+    fieldOf: (reason) => (NAME_REFUSALS.has(reason) ? "name" : "text"),
     resentWhy: "changed since this Save",
     ownsNoAnswer: true,
   }
 }
 
-/** A pasted list's entries, edited whole: one domain or IPv4 CIDR a line, counted as typed. */
-export function EditTextDialog({ list, onClose }: { list: MatchSourceView; onClose: () => void }) {
+/** A pasted list's name and entries, edited whole: one domain or IPv4 CIDR a line, counted as typed. */
+export function EditTextDialog({ list, view, onClose }: { list: MatchSourceView; view: View; onClose: () => void }) {
   const id = useId()
   const { text, failed } = useListText(list)
   const form = useForm(textForm(list, text))
   const out = form.phase === "out"
   const draft = form.shown
   const entries = draft.text === null ? null : countEntries(draft.text)
-  const refused = form.refusal !== null ? refusalWords(form.refusal) : null
-  const can = form.dirty && !out && form.refusal === null && entries !== 0
+  const refusedAt = (field: keyof TextDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
+  const nameError = nameErrorOf(draft.name, view, list.id, refusedAt("name"))
+  const refused = refusedAt("text")
+  const can = form.dirty && !out && form.refusal === null && entries !== 0 && nameError === null
   return (
-    <FormDialog title="Edit entries" description={list.name} described held={out && form.sending} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title="Edit" description={list.name} described held={out && form.sending} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4" data-control={actions.list(list.id).control}>
-        <Field>
-          <div className="flex items-baseline justify-between gap-2">
-            <FieldLabel htmlFor={`${id}-text`}>Entries</FieldLabel>
-            {entries !== null && <Quiet className="text-xs tabular-nums">{counted(entries, "entry", "entries")}</Quiet>}
-          </div>
-          {failed && <ReadFailed {...failed} place="row" />}
-          {draft.text === null ? (!failed && <span role="status" aria-label="Loading entries…"><Skeleton className="h-48 w-full rounded-md" /></span>) : (
-            <InputGroup>
-              <InputGroupTextarea id={`${id}-text`} className="read-only:text-muted-foreground max-h-96 min-h-48 font-mono" value={draft.text} spellCheck={false} readOnly={out}
-                aria-invalid={refused !== null || entries === 0 || undefined} aria-describedby={refused !== null || entries === 0 ? `${id}-text-error` : undefined}
-                onChange={(e) => form.edit({ text: e.target.value })} />
-            </InputGroup>
-          )}
-          {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? "A list needs at least one entry"}</FieldError>
-            : <Quiet className="text-[11px]">One domain (matches subdomains) or IPv4 CIDR per line</Quiet>}
-        </Field>
+        <FieldGroup className="gap-4">
+          <NameField id={`${id}-name`} value={draft.name} disabled={out} error={nameError} onChange={(name) => form.edit({ name })} />
+          <Field>
+            <div className="flex items-baseline justify-between gap-2">
+              <FieldLabel htmlFor={`${id}-text`}>Entries</FieldLabel>
+              {entries !== null && <Quiet className="text-xs tabular-nums">{counted(entries, "entry", "entries")}</Quiet>}
+            </div>
+            {failed && <ReadFailed {...failed} place="row" />}
+            {draft.text === null ? (!failed && <span role="status" aria-label="Loading entries…"><Skeleton className="h-48 w-full rounded-md" /></span>) : (
+              <InputGroup>
+                <InputGroupTextarea id={`${id}-text`} className="read-only:text-muted-foreground max-h-96 min-h-48 font-mono" value={draft.text} spellCheck={false} readOnly={out}
+                  aria-invalid={refused !== null || entries === 0 || undefined} aria-describedby={refused !== null || entries === 0 ? `${id}-text-error` : undefined}
+                  onChange={(e) => form.edit({ text: e.target.value })} />
+              </InputGroup>
+            )}
+            {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? "A list needs at least one entry"}</FieldError>
+              : <Quiet className="text-[11px]">One domain (matches subdomains) or IPv4 CIDR per line</Quiet>}
+          </Field>
+        </FieldGroup>
         {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-          <span className="mr-auto"><Limits /></span>
+          <span className="mr-auto"><Limits manual /></span>
           <DraftActions closes busy={out} slow={form.slow} canSave={can} discardLabel="Cancel" saveLabel="Save" onSave={saveOf(form, can)} />
         </div>
       </div>
@@ -368,9 +370,9 @@ export function EditTextDialog({ list, onClose }: { list: MatchSourceView; onClo
 
 /* ───── a feed's URL and schedule ───── */
 
-/** A feed's settings: its URL, null while it keeps what is stored, unseen, and how often it is read. Its name is the heading's. */
-type FeedDraft = { url: string | null; refresh: Refresh }
-const feedDraft = (feed: FeedView): FeedDraft => ({ url: null, refresh: { seconds: feed.refreshEverySeconds, paused: feed.paused } })
+/** A feed's settings: its name, its URL, null while it keeps what is stored, unseen, and how often it is read. */
+type FeedDraft = { name: string; url: string | null; refresh: Refresh }
+const feedDraft = (feed: FeedView): FeedDraft => ({ name: feed.name, url: null, refresh: { seconds: feed.refreshEverySeconds, paused: feed.paused } })
 
 function feedForm(feed: FeedView): Form<FeedDraft, MatchSourceInput, MatchSourceView, ItemWay> {
   return {
@@ -383,17 +385,19 @@ function feedForm(feed: FeedView): Form<FeedDraft, MatchSourceInput, MatchSource
       return stored?.kind === "feed" ? { value: feedDraft(stored), revision: stored.revision } : null
     },
     pinRevision: feed.revision,
+    /* A URL kept as stored is left out, so a rename or a schedule alone reads nothing. */
     body: (shown) => {
       const url = checkUrl(shown.url ?? "")
-      return { kind: "feed", name: feed.name, ...(url.kind === "ok" ? { url: url.url } : {}), refreshEverySeconds: shown.refresh.seconds, paused: shown.refresh.paused }
+      return { kind: "feed", name: shown.name.trim(), ...(url.kind === "ok" ? { url: url.url } : {}), refreshEverySeconds: shown.refresh.seconds, paused: shown.refresh.paused }
     },
     print: (field, value) => {
+      if (field === "name") return `Name ${String(value)}`
       if (field !== "refresh") return null
       const { seconds, paused } = value as Refresh
       return `Refresh ${paused ? "off" : refreshWords(seconds)}`
     },
     shows: () => true,
-    fieldOf: (reason, changed) => (reason === "badRefresh" ? "refresh" : changed.has("url") ? "url" : changed.size === 1 ? [...changed][0] : "url"),
+    fieldOf: (reason) => (NAME_REFUSALS.has(reason) ? "name" : reason === "badRefresh" ? "refresh" : "url"),
     resentWhy: "changed since this Save",
     ownsNoAnswer: true,
   }
@@ -434,8 +438,8 @@ function FeedUrlField({ id, feed, value, disabled, refused, onType, onKeep }: {
   )
 }
 
-/** A feed's URL and how often it is read. A new URL is read before it lands; a schedule alone reads nothing. */
-export function FeedSettingsDialog({ feed, onClose }: { feed: FeedView; onClose: () => void }) {
+/** A feed's name, URL and how often it is read. A new URL is read before it lands; a name or a schedule alone reads nothing. */
+export function FeedSettingsDialog({ feed, view, onClose }: { feed: FeedView; view: View; onClose: () => void }) {
   const id = useId()
   const form = useForm(feedForm(feed))
   const out = form.phase === "out"
@@ -443,11 +447,13 @@ export function FeedSettingsDialog({ feed, onClose }: { feed: FeedView; onClose:
   const refusedAt = (field: keyof FeedDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
   const url = checkUrl(draft.url ?? "")
   const urlBad = draft.url !== null && (url.kind === "invalid" || isDeeplink(draft.url) || (url.kind === "empty" && !feed.hasHidden))
-  const can = form.dirty && !out && form.refusal === null && !urlBad
+  const nameError = nameErrorOf(draft.name, view, feed.id, refusedAt("name"))
+  const can = form.dirty && !out && form.refusal === null && !urlBad && nameError === null
   return (
     <FormDialog title="Settings" description={feed.name} described held={out && form.sending} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4" data-control={actions.list(feed.id).control}>
         <FieldGroup className="gap-4">
+          <NameField id={`${id}-name`} value={draft.name} disabled={out} error={nameError} onChange={(name) => form.edit({ name })} />
           <FeedUrlField id={id} feed={feed} value={draft.url} disabled={out} refused={refusedAt("url")} onType={(next) => form.edit({ url: next })} onKeep={() => form.edit({}, ["url"])} />
           <RefreshField id={`${id}-refresh`} value={draft.refresh} provider={null} disabled={out} refused={refusedAt("refresh")} onChange={(refresh) => form.edit({ refresh: everyOf(refresh) })} />
           {form.refusal?.field === null && <FieldError>{refusalWords(form.refusal)}</FieldError>}
@@ -461,11 +467,11 @@ export function FeedSettingsDialog({ feed, onClose }: { feed: FeedView; onClose:
   )
 }
 
-/** Which dialog a list's row or page has open, and its control's saves then: an opening a Save has landed for is drawn no more, so it
+/** Which dialog a list's row or inspector has open, and its control's saves then: an opening a Save has landed for is drawn no more, so it
  * closes in the render that sees the landing. */
-export type ListOpening = { readonly kind: "text" | "settings"; readonly id: ListId; readonly saved: number } | { readonly kind: "delete"; readonly id: ListId }
+export type ListOpening = { readonly kind: "edit" | "settings"; readonly id: ListId; readonly saved: number } | { readonly kind: "delete"; readonly id: ListId }
 
-/** The opening of a list's dialogs, kept by a row or a page, with what draws it. */
+/** The opening of a list's dialogs, kept by the page, with what draws it. */
 export function useListDialogs() {
   const controls = useControls()
   const [opening, setOpening] = useState<ListOpening | null>(null)
@@ -473,7 +479,7 @@ export function useListDialogs() {
   const drawn = opening !== null && (opening.kind === "delete" || savedOf(opening.id) === opening.saved) ? opening : null
   return {
     drawn,
-    open: (kind: "text" | "settings" | "delete", id: ListId) => setOpening(kind === "delete" ? { kind, id } : { kind, id, saved: savedOf(id) }),
+    open: (kind: "edit" | "settings" | "delete", id: ListId) => setOpening(kind === "delete" ? { kind, id } : { kind, id, saved: savedOf(id) }),
     close: () => setOpening(null),
   }
 }
