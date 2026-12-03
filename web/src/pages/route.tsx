@@ -121,6 +121,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
   const users = stored ? clientsOn(stored, view.slots) : []
   const troubles = stored ? routeTroubles(stored, view) : []
+  const troubleTone = troubles.some((t) => t.tone === "bad") ? "bad" : "warn"
   const present = users.filter((u) => !u.reverts && u.slot.unifi.client === "present").map((u) => u.slot)
   /* A rule's live state is the first client UniFi has on the route, while the draft holds the rule as stored. */
   const live = present[0] ?? null
@@ -273,7 +274,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
         <div className={HEADING_STACK}>
           {/* While the name is typed its trouble makes way for it, and on a narrow page Delete too; matches GroupHeader. */}
           <div ref={heading} data-slot="route-heading" className="group/heading flex min-h-7 min-w-0 items-start gap-2">
-            {troubles.length > 0 && <span className="flex h-7 shrink-0 items-center"><RatingMark rating="bad" label={troubles.map((t) => t.words).join(", ")} /></span>}
+            {troubles.length > 0 && <span className="flex h-7 shrink-0 items-center"><RatingMark rating={troubleTone === "bad" ? "bad" : "unstable"} label={troubles.map((t) => t.words).join(", ")} /></span>}
             <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span className="min-w-0 max-w-[min(100%,24rem)]">
                 {rename !== null ? (
@@ -287,7 +288,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 )}
               </span>
               {troubles.length > 0 && (
-                <span className={cn("leading-7 group-has-[[data-editing]]/heading:hidden", TONE_TEXT.bad)}>{troubles.map((t) => t.words).join(", ")}</span>
+                <span className={cn("leading-7 group-has-[[data-editing]]/heading:hidden", TONE_TEXT[troubleTone])}>{troubles.map((t) => t.words).join(", ")}</span>
               )}
             </span>
             <span className="flex shrink-0 items-center gap-1.5 @max-row/main:group-has-[[data-editing]]/heading:hidden">

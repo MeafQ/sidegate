@@ -178,7 +178,7 @@ export const REFUSAL_WORDS = {
   missingTag: "Tag not in the bundle",
   duplicateUrl: "URL already added",
   formatChanged: "URL format changed",
-  bucketRemoved: "Removed upstream",
+  bucketRemoved: "Not in profile",
   badDestination: "Enter a domain or IPv4 address",
   ipv6Destination: "IPv6 is not supported",
   privateDestination: "Private IPs never match lists",

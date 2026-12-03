@@ -18,13 +18,13 @@ const cell = (page, id, n) => row(page, id).locator("td").nth(n)
 const shownIds = (page) => table(page).locator("tbody tr[data-list]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-list")))
 const search = (page) => page.getByRole("searchbox", { name: "Search rulesets, tags, or test a domain or IP" }).or(page.getByRole("textbox", { name: "Search rulesets, tags, or test a domain or IP" }))
 const tagSearch = (scope) => scope.getByRole("searchbox", { name: "Search tags" }).or(scope.getByRole("textbox", { name: "Search tags" }))
-/** The expanded row's detail in the table. */
-const detailOf = (page) => table(page).locator("[data-slot=list-detail-row] [data-slot=list-detail]")
+/** An expanded row's detail in the table, or the sole expanded detail when `id` is omitted. */
+const detailOf = (page, id = null) => table(page).locator(id ? `[data-slot=list-detail-row] [data-slot=list-detail][data-list="${id}"]` : "[data-slot=list-detail-row] [data-slot=list-detail]")
 /** A row's name, the press that expands it. */
 const nameOf = (page, id, name) => cell(page, id, 0).getByRole("button", { name, exact: true })
 const expand = async (page, id, name) => {
   await nameOf(page, id, name).click()
-  await detailOf(page).waitFor()
+  await detailOf(page, id).waitFor()
 }
 const bodyOf = (r) => JSON.parse(r.body)
 const noSideScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
@@ -46,9 +46,8 @@ describe("Rulesets", () => {
       assert.deepEqual(await page.locator("[data-slot=lists-table] th").evaluateAll((ths) => ths.map((th) => th.textContent)), ["Name", "Used by", "Actions"])
       assert.equal(await cell(page, "geosite", 0).locator(".sr-only").textContent(), "Feed · bundle", "a kind is heard beside its name")
       assert.equal(await cell(page, "work", 0).locator(".sr-only").textContent(), "Manual")
-      assert.equal(await cell(page, "geosite", 0).locator("[data-slot=row-trouble]").innerText(), "Missing tag: anthropic-beta", "a trouble under its Name")
-      assert.equal(await cell(page, "ads", 0).locator("[data-slot=row-trouble]").innerText(), "Timeout")
-      assert.equal(await cell(page, "streaming", 0).locator("[data-slot=row-trouble]").count(), 0, "a sound list says nothing under its Name")
+      /* Single-line rows: no trouble sublines under Name; fetch failures live behind the amber/red Refresh button, as in Sources. */
+      assert.equal(await table(page).locator("[data-slot=row-trouble]").count(), 0)
       /* What each list holds, quiet beside its name. */
       for (const [id, words] of [["geosite", "5 tags"], ["roscom", "4 lists"], ["work", "18 entries"], ["ads", "48.2k domains"]]) {
         assert.match(await cell(page, id, 0).innerText(), new RegExp(`${words}`), `${id}: ${words}`)
@@ -56,11 +55,13 @@ describe("Rulesets", () => {
       assert.doesNotMatch(await cell(page, "roscom", 0).innerText(), /cells?\b/, "no cells said")
       assert.equal(await cell(page, "geosite", 1).innerText(), "Home", "a route by its name alone")
       assert.match(await cell(page, "work", 1).innerText(), /^Home\s+Work$/)
-      /* A feed's age is its outlined Refresh, whose name says the age it shows; a pasted list's is quiet words. */
+      /* A feed's age is its outlined Refresh, matching Sources; a failing feed's Refresh is amber with its age, and a pasted list's is quiet words. */
       const refresh = row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, 2h ago" })
       assert.match(await refresh.innerText(), /2h ago$/)
-      assert.equal(await refresh.getAttribute("aria-label"), null, "its name is its words, the shown age among them")
       assert.match(await refresh.getAttribute("class"), /\bborder\b/, "outlined")
+      const failingRefresh = row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" })
+      assert.match(await failingRefresh.getAttribute("class"), /text-warning/, "failing feed Refresh tinted amber as in Sources")
+      assert.match(await failingRefresh.innerText(), /3d ago$/)
       assert.match(await cell(page, "work", 2).innerText(), /^Edited .+ ago$/)
       const labels = (id) => cell(page, id, 2).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent))
       assert.deepEqual(await labels("roscom"), ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
@@ -82,32 +83,42 @@ describe("Rulesets", () => {
     }
   })
 
-  test("a row expands in place, one at a time, from its name or its ground, and the address names it", async () => {
+  test("multiple rows expand in place with zero height shift or background flip, and ?inspect= records them", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
       const name = nameOf(page, "geosite", "geosite.dat")
+      const beforeHeight = (await row(page, "geosite").boundingBox()).height
+      const beforeBg = await row(page, "geosite").evaluate((el) => getComputedStyle(el).backgroundColor)
       await name.click()
-      await detailOf(page).waitFor()
+      await detailOf(page, "geosite").waitFor()
       assert.equal(await name.getAttribute("aria-expanded"), "true")
       assert.match(page.url(), /\?inspect=geosite$/)
       assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 1)
-      /* Its ground expands another, and the first folds. */
+      /* Zero 1px layout shift and zero background color flip on expand. */
+      await page.mouse.move(0, 0)
+      assert.equal((await row(page, "geosite").boundingBox()).height, beforeHeight, "row height unchanged on expand")
+      assert.equal(await row(page, "geosite").evaluate((el) => getComputedStyle(el).backgroundColor), beforeBg, "row background unchanged on expand")
+      /* Expanding a second row keeps the first row open too. */
       await cell(page, "roscom", 1).click({ position: { x: 4, y: 4 } })
-      await detailOf(page).locator("[data-slot=profile]").waitFor()
-      assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 1, "one at a time")
-      assert.equal(await name.getAttribute("aria-expanded"), "false")
-      /* A press of a link or a button in the row leaves it be. */
+      await detailOf(page, "roscom").locator("[data-slot=profile]").waitFor()
+      assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 2, "multiple rows open simultaneously")
+      assert.equal(await name.getAttribute("aria-expanded"), "true")
+      assert.match(page.url(), /\?inspect=geosite%2Croscom$|\?inspect=geosite,roscom$/)
+      /* A press of a link or a button in the row leaves expanded rows untouched. */
       await row(page, "roscom").getByRole("button", { name: /^Refresh RoscomVPN/ }).click()
+      assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 2)
+      /* Collapsing one leaves the other open; collapsing the last clears ?inspect=. */
+      await name.click()
+      await detailOf(page, "geosite").waitFor({ state: "detached" })
+      assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 1)
       assert.match(page.url(), /\?inspect=roscom$/)
+      const detail = detailOf(page, "roscom")
+      assert.equal(await detail.getByRole("button", { name: /Refresh|Create route|Delete|Settings/ }).count(), 0)
+      assert.doesNotMatch(await detail.innerText(), /Order|Everything else|Feed settings/)
       await nameOf(page, "roscom", "RoscomVPN").click()
       await table(page).locator("[data-slot=list-detail-row]").waitFor({ state: "detached" })
       assert.match(page.url(), /\/rulesets$/)
-      /* Nothing repeats the row's own actions, and nothing asks about an order or what else. */
-      await expand(page, "roscom", "RoscomVPN")
-      const detail = detailOf(page)
-      assert.equal(await detail.getByRole("button", { name: /Refresh|Create route|Delete|Settings/ }).count(), 0)
-      assert.doesNotMatch(await detail.innerText(), /Order|Everything else|Feed settings/)
     } finally {
       await close()
     }
@@ -125,13 +136,13 @@ describe("Rulesets", () => {
     }
   })
 
-  test("Needs attention keeps the lists in trouble, and a text search filters by name, kind and tag, a tag it found under the Name", async () => {
+  test("Needs attention keeps only fetch-failing lists (leaving frozen slices to Routes), and a text search filters by name, kind and tag", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
-      const attention = page.getByRole("button", { name: /^Needs attention \(2\)$/ })
+      const attention = page.getByRole("button", { name: /^Needs attention \(1\)$/ })
       await attention.click()
-      await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["ads", "geosite"]), "only the troubled lists")
+      await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["ads"]), "only the fetch-failing feed")
       await attention.click()
       await search(page).fill("stream")
       await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["streaming"]), "Streaming by its name")
@@ -186,7 +197,7 @@ describe("Rulesets", () => {
       const detail = detailOf(page)
       await detail.locator("tr[data-tag]").first().waitFor()
       const order = await detail.locator("tr[data-tag]").evaluateAll((rows) => rows.map((r) => [r.getAttribute("data-tag"), r.hasAttribute("data-hit")]))
-      assert.deepEqual(order.slice(0, 3), [["youtube", true], ["google", true], ["anthropic-beta", false]], "the tags that hold it pinned first, then the missing one")
+      assert.deepEqual(order.slice(0, 3), [["youtube", true], ["google", true], ["anthropic-beta", false]], "the tags that hold it pinned first, then loaded tags")
       assert.equal(await tagSearch(detail).inputValue(), "", "a destination never fills the tag search")
       assert.equal(await detail.locator("[data-slot=detail-test-note]").innerText(), "Pinned matches for youtube.com", "the tint captioned")
 
@@ -202,45 +213,47 @@ describe("Rulesets", () => {
     }
   })
 
-  test("a bundle's detail lists its tags in a bounded frame, missing ones first, each with the rules that use it; its trouble opens the route", async () => {
+  test("a bundle's detail lists its tags in a bounded frame with a neutral flag on frozen tags, hiding search count until typed", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
       await expand(page, "geosite", "geosite.dat")
-      const detail = detailOf(page)
+      const detail = detailOf(page, "geosite")
       const rows = detail.locator("tr[data-tag]")
       await rows.first().waitFor()
+      assert.equal(await detail.locator("[data-slot=trouble]").count(), 0, "no redundant trouble banner")
       assert.equal(await rows.first().getAttribute("data-tag"), "anthropic-beta")
-      assert.match(await rows.first().innerText(), /Missing/)
+      assert.match(await rows.first().innerText(), /Not in bundle\s+14\s+Home\b/)
       assert.match(await detail.locator('tr[data-tag="youtube"]').innerText(), /412\s+Home\b/)
       assert.equal(await detail.locator("[data-slot=tags-frame]").evaluate((el) => getComputedStyle(el).overflowY), "auto", "the tags scroll in their own frame")
-      await detail.getByText("5 tags · 1 missing", { exact: true }).waitFor()
+      assert.equal(await detail.getByText(/tags/).count(), 0, "no duplicate tag count when search is empty")
       await tagSearch(detail).fill("net")
       await until(async () => (await rows.count()) === 1, "netflix alone")
-      const banner = detail.locator("[data-slot=trouble]")
-      assert.match(await banner.innerText(), /Missing tag: anthropic-beta/)
-      assert.match(await banner.innerText(), /Used by Home\b/)
-      await banner.getByRole("link", { name: /Open Home/ }).click()
+      await detail.getByText("1 of 6 tags", { exact: true }).waitFor()
+      await tagSearch(detail).fill("")
+      await detail.locator('tr[data-tag="anthropic-beta"]').getByRole("link", { name: "Home", exact: true }).click()
       await page.waitForURL(/\/routes\/home\?rule=h5$/)
     } finally {
       await close()
     }
   })
 
-  test("a feed's Refresh reads it now from its row, and a failing feed's detail offers Retry now", async () => {
+  test("a healthy feed's Refresh fires immediately; a failing feed's Refresh opens the Sources-style failure popover with Retry", async () => {
     seed()
-    daemon.changeList("geoip", { fetch: { ...daemon.list("geoip").fetch, outcome: "failed", failures: 2, failureCode: "timeout" } })
     const { page, close } = await open("rulesets")
     try {
-      await row(page, "ads").getByRole("button", { name: /^Refresh Ad feed/ }).click()
-      await until(() => requests("POST", "api/lists/ads/refresh").length === 1, "a refresh of the feed")
+      await row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, 2h ago" }).click()
+      await until(() => requests("POST", "api/lists/geoip/refresh").length === 1, "a healthy feed refreshes immediately")
+      await row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" }).click()
+      const card = page.locator("[data-slot=popover-content]")
+      await card.getByText("Timeout", { exact: true }).waitFor()
+      await card.getByText("Last worked", { exact: true }).waitFor()
+      assert.equal(requests("POST", "api/lists/ads/refresh").length, 0, "clicking failing Refresh opens its card first")
+      await card.getByRole("button", { name: "Retry", exact: true }).click()
+      await until(() => requests("POST", "api/lists/ads/refresh").length === 1, "Retry inside popover triggers refresh")
       await expand(page, "ads", "Ad feed")
-      assert.match(await detailOf(page).locator("[data-slot=skipped]").innerText(), /^31 skipped lines$/)
-      await expand(page, "geoip", "geoip.dat")
-      const banner = detailOf(page).locator("[data-slot=trouble]")
-      await banner.getByText(/Refresh failing: Timeout/).waitFor()
-      await banner.getByRole("button", { name: "Retry now" }).click()
-      await until(() => requests("POST", "api/lists/geoip/refresh").length === 1, "a refresh")
+      assert.equal(await detailOf(page, "ads").locator("[data-slot=trouble]").count(), 0, "no failing banner inside expanded detail")
+      assert.match(await detailOf(page, "ads").locator("[data-slot=skipped]").innerText(), /^31 skipped lines$/)
     } finally {
       await close()
     }
@@ -291,7 +304,7 @@ describe("Rulesets", () => {
       await dialog.waitFor({ state: "detached" })
       const body = bodyOf(requests("PUT", "api/lists").at(-1))
       assert.deepEqual([body.kind, body.url, body.name], ["feed", "https://mirror.example/geo/geoip.dat", "Mirror geoip"])
-      await until(async () => (await table(page).locator("tr[data-expanded]").innerText()).includes("Mirror geoip"), "the bundle added opens expanded")
+      await until(async () => (await table(page).locator("tr[data-expanded]").allInnerTexts()).some((t) => t.includes("Mirror geoip")), "the bundle added opens expanded")
     } finally {
       await close()
     }
@@ -390,23 +403,25 @@ describe("a profile's detail", () => {
 })
 
 describe("edits in place", () => {
-  test("a pasted list's entries hold a draft until Save, which sends its name as stored and the text", async () => {
+  test("a pasted list's entries hold a draft until Save (Model A: Discard and Save appear only once edited)", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
       await expand(page, "work", "Work tools")
-      const detail = detailOf(page)
+      const detail = detailOf(page, "work")
       const field = detail.getByLabel("Entries", { exact: true })
       await until(async () => (await field.inputValue()).includes("slack.com"), "the stored text")
-      assert.equal(await detail.getByRole("button", { name: "Save", exact: true }).isEnabled(), false, "nothing to save yet")
+      assert.equal(await detail.getByRole("button", { name: "Save", exact: true }).count(), 0, "no Save at rest")
+      assert.equal(await detail.getByRole("button", { name: "Discard", exact: true }).count(), 0, "no Discard at rest")
       await field.fill("slack.com\nzoom.us\n")
       await detail.getByText("2 entries").waitFor()
+      await detail.getByRole("button", { name: "Discard", exact: true }).waitFor()
       await detail.getByRole("button", { name: "Save", exact: true }).click()
       await until(() => requests("PUT", "api/lists/work").length === 1, "a save")
       const put = requests("PUT", "api/lists/work")[0]
       assert.deepEqual(bodyOf(put), { kind: "manual", name: "Work tools", text: "slack.com\nzoom.us\n" })
       assert.match(put.ifMatch ?? "", /^"\d+"$/)
-      await until(async () => (await detail.getByRole("button", { name: "Discard", exact: true }).count()) === 0 || !(await detail.getByRole("button", { name: "Discard", exact: true }).isVisible()), "the draft landed")
+      await until(async () => (await detail.getByRole("button", { name: "Save", exact: true }).count()) === 0, "the draft landed")
     } finally {
       await close()
     }
@@ -479,22 +494,27 @@ describe("edits in place", () => {
     }
   })
 
-  test("collapsing or switching rows over a draft asks first; leaving the page asks too", async () => {
+  test("expanding another row keeps a dirty draft intact; collapsing a dirty row or leaving asks first", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
       await expand(page, "work", "Work tools")
-      const field = detailOf(page).getByLabel("Entries", { exact: true })
+      const field = detailOf(page, "work").getByLabel("Entries", { exact: true })
       await until(async () => (await field.inputValue()).includes("slack.com"), "the stored text")
       await field.fill("slack.com\n")
+      /* Expanding another row keeps Work tools open with its draft intact (no prompt). */
       await nameOf(page, "streaming", "Streaming").click()
-      const ask = page.getByRole("alertdialog", { name: "Discard changes to Work tools?" })
-      await ask.waitFor()
-      await ask.getByRole("button", { name: "Keep editing" }).click()
-      await ask.waitFor({ state: "detached" })
+      await detailOf(page, "streaming").waitFor()
+      assert.equal(await page.getByRole("alertdialog").count(), 0)
+      assert.equal(await field.inputValue(), "slack.com\n", "draft kept while another row expands")
+
+      /* Collapsing the clean row leaves Work tools' draft open. */
+      await nameOf(page, "streaming", "Streaming").click()
+      await detailOf(page, "streaming").waitFor({ state: "detached" })
       assert.match(page.url(), /\?inspect=work$/, "kept")
       assert.equal(await field.inputValue(), "slack.com\n")
 
+      const ask = page.getByRole("alertdialog", { name: "Discard changes to Work tools?" })
       await page.getByRole("link", { name: "Events" }).first().click()
       const leave = page.getByRole("alertdialog")
       await leave.waitFor()

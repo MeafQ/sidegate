@@ -293,13 +293,17 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
   "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
-  "missing_tag", "missing_upstream", "budget_exceeded", "deeplink_not_supported", "format_changed",
+  "missing_tag", "budget_exceeded", "deeplink_not_supported", "format_changed",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
 export type HttpFailure = z.infer<typeof HttpFailure>
 const Failure = z.union([FailureCode, HttpFailure])
 export type Failure = z.infer<typeof Failure>
+
+/** Why a stored slice stayed frozen on its last snapshot: tag gone from bundle, bucket dropped from profile, or unusable/oversized. */
+export const SliceFailureCode = z.enum(["missing_tag", "missing_upstream", "no_usable_entries", "too_many_entries"])
+export type SliceFailureCode = z.infer<typeof SliceFailureCode>
 
 export const Diagnostic = z.strictObject({ entry: Count, code: DiagnosticCode, field: z.string() })
 export type Diagnostic = z.infer<typeof Diagnostic>
@@ -404,8 +408,8 @@ export type ProfileBucket = z.infer<typeof ProfileBucket>
 export const ProfileAction = z.enum(["block", "proxy", "direct"])
 export type ProfileAction = z.infer<typeof ProfileAction>
 
-/** How a feed's last read ended: `partial` when some tags of a bundle took it and some didn't. */
-export const FetchOutcome = z.enum(["never", "ok", "unchanged", "partial", "failed"])
+/** How a feed's last read ended. */
+export const FetchOutcome = z.enum(["never", "ok", "unchanged", "failed"])
 export type FetchOutcome = z.infer<typeof FetchOutcome>
 
 /** What a feed's URL holds, as it last said: one list, an Xray `geosite.dat` or `geoip.dat` of tagged lists counting its catalog, or a
@@ -419,7 +423,7 @@ export type Holds = z.infer<typeof Holds>
 
 /** One slice stored of a list: the whole (`""`) of pasted text or a single feed, a bundle's tag a rule loaded, or a profile's cell.
  * `updatedAt` is null for one not loaded yet, and `failure` why its last read kept what it held. */
-export const SliceView = z.strictObject({ slice: z.string(), domains: Count, ips: Count, skipped: Count, updatedAt: Time.nullable(), failure: Failure.nullable() })
+export const SliceView = z.strictObject({ slice: z.string(), domains: Count, ips: Count, skipped: Count, updatedAt: Time.nullable(), failure: SliceFailureCode.nullable() })
 export type SliceView = z.infer<typeof SliceView>
 
 const ManualList = z.strictObject({ kind: z.literal("manual"), id: ListId, revision: Count, name: z.string(), slices: z.array(SliceView), usedBy: z.array(UsageRef) })
@@ -428,7 +432,7 @@ const FeedList = z.strictObject({
   kind: z.literal("feed"), id: ListId, revision: Count, name: z.string(), address: z.string(), hasHidden: z.boolean(), holds: Holds,
   refreshEverySeconds: Seconds, paused: z.boolean(), dueAt: Time,
   fetch: z.strictObject({
-    outcome: FetchOutcome, checkedAt: Time.nullable(), updatedAt: Time.nullable(), failures: Count, failureCode: Failure.nullable(), retryAfter: Time.nullable(),
+    outcome: FetchOutcome, checkedAt: Time.nullable(), workedAt: Time.nullable(), updatedAt: Time.nullable(), failures: Count, failureCode: Failure.nullable(), retryAfter: Time.nullable(),
     /** The qualified tags a profile's bundles lacked, `geosite:twitch-ads`. */
     missingTags: z.array(z.string()),
   }),
@@ -481,7 +485,7 @@ export type ListInspection = z.infer<typeof ListInspection>
 export type ListRead = z.infer<typeof Read>
 
 /** GET /api/lists/{id}/catalog: a bundle's tags as its last read counted them, with each tag a rule loaded that it no longer holds. */
-export const CatalogTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count, loaded: z.boolean(), failure: Failure.nullable() })
+export const CatalogTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count, loaded: z.boolean(), failure: SliceFailureCode.nullable() })
 export type CatalogTag = z.infer<typeof CatalogTag>
 export const CatalogView = z.strictObject({ revision: Count, tags: z.array(CatalogTag) })
 export type CatalogView = z.infer<typeof CatalogView>

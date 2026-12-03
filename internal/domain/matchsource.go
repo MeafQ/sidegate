@@ -175,21 +175,21 @@ const (
 	OutcomeNever     FetchOutcome = "never"
 	OutcomeOK        FetchOutcome = "ok"        // Read, and something changed.
 	OutcomeUnchanged FetchOutcome = "unchanged" // A 304, or a read that changed nothing.
-	OutcomePartial   FetchOutcome = "partial"   // A bundle's read some tags took and some didn't.
 	OutcomeFailed    FetchOutcome = "failed"
 )
 
-// FeedFetch is the memory of one feed's fetches. The zero value was never fetched. Failure is the last
-// one's code, empty after a success, and MissingTags the qualified tags a profile's bundles lacked when
-// that failed it, sorted and once each.
+// FeedFetch is the memory of one feed's fetches. The zero value was never fetched. WorkedAt is the
+// last fetch that succeeded (200 or 304), UpdatedAt the last whose contents changed, Failure the last
+// failure's code (empty after a success), and MissingTags the qualified tags a profile's bundles
+// lacked when that failed it, sorted and once each.
 type FeedFetch struct {
-	ETag, LastModified   string
-	CheckedAt, UpdatedAt time.Time
-	Failures             uint32
-	Failure              string
-	RetryAfter           time.Time
-	Outcome              FetchOutcome
-	MissingTags          []string
+	ETag, LastModified             string
+	CheckedAt, WorkedAt, UpdatedAt time.Time
+	Failures                       uint32
+	Failure                        string
+	RetryAfter                     time.Time
+	Outcome                        FetchOutcome
+	MissingTags                    []string
 }
 
 // ProfileBucket is one of a Happ or INCY routing profile's six lists, by the field that holds it.

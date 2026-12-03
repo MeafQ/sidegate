@@ -1,10 +1,10 @@
-/* What Rulesets' rows and their expanded detail draw alike: a list's kind as an icon, a feed's address, a trouble's line, and the
- * slices and routes a destination test found in a list. */
+/* What Rulesets' rows and their expanded detail draw alike: a list's kind as an icon, a feed's address, and the slices and routes a
+ * destination test found in a list. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { AlertTriangleIcon, ListIcon, PackageIcon, RssIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ListIcon, PackageIcon, RssIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { LinkWords, TextLink } from "@/components/card"
-import { Quiet, Toned } from "@/components/status"
+import { Quiet } from "@/components/status"
 import { addressParts, bucketLabel, countWords, kindOf, type ListKind } from "@/lib/lists"
 import type { FeedView, MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
 import { routeAt, ruleAt } from "@/lib/slots"
@@ -21,20 +21,6 @@ export function KindIcon({ list, className }: { list: MatchSourceView; className
 export function Address({ feed }: { feed: Pick<FeedView, "address" | "hasHidden"> }) {
   const { dir, file } = addressParts(feed)
   return <span className="flex min-w-0 font-mono" title={`https://${feed.address}`}><span className="truncate">{dir}</span><span className="shrink-0">{file}</span></span>
-}
-
-/** A trouble at the top of a list's expanded detail: what it is in its colour, what it means, and the press that fixes it at its end. */
-export function TroubleBanner({ tone, words, children, fix }: { tone: "warn" | "bad"; words: string; children?: ReactNode; fix?: ReactNode }) {
-  return (
-    <div role="alert" data-slot="trouble" data-tone={tone}
-      className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2", tone === "bad" ? "border-destructive/40 bg-destructive/10" : "border-warning/40 bg-warning/10")}>
-      <span className="flex min-w-0 flex-1 basis-56 items-start gap-2">
-        <AlertTriangleIcon aria-hidden className={cn("mt-0.5 size-3.5 shrink-0", tone === "bad" ? "text-destructive" : "text-warning")} />
-        <span className="min-w-0 flex-1 break-words"><Toned tone={tone} className="font-semibold">{words}</Toned>{children && <> · {children}</>}</span>
-      </span>
-      {fix && <span className="flex max-w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-2">{fix}</span>}
-    </div>
-  )
 }
 
 /** The rules of one route that use a list, by their numbers from 1. */
@@ -63,9 +49,9 @@ export function RouteLinks({ uses }: { uses: readonly RouteUse[] }) {
   )
 }
 
-/** A small red mark beside a tag, a profile's list or a route: Missing, Removed upstream. */
+/** A quiet neutral mark beside a frozen tag or profile bucket inside Rulesets' expanded tables: Not in bundle, Not in profile. */
 export const Flag = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <span className={cn("bg-destructive/15 text-destructive inline-flex h-5 shrink-0 items-center rounded-sm px-1.5 text-[11px] font-medium", className)}>{children}</span>
+  <span className={cn("bg-muted text-muted-foreground border-border inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", className)}>{children}</span>
 )
 
 /** A slice by its own name: a tag, a profile's list in words, or the whole list. */

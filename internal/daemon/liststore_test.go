@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
-	"sidegate/internal/fetch"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 )
@@ -157,13 +156,13 @@ func TestAStoreOfSplitRoutesUpgradesToLists(t *testing.T) {
 		source  domain.MatchSourceID
 		slice   string
 		loaded  bool
-		failure fetch.FailureCode
+		failure string
 	}{
 		{"streaming", "", true, ""}, {"community", "", true, ""}, {"ads", "", true, ""},
-		{"geo", "netflix", false, ""}, {"geo", "youtube", false, ""}, {"geo", "steam", true, ""}, {"geo", "epic", false, ""}, {"geo", "oldtag", true, rulelist.FailMissingTag},
-		{"roscom", "proxy:domains", true, ""}, {"roscom", "block:domains", true, ""}, {"roscom", "direct:ips", true, rulelist.FailMissingUpstream},
+		{"geo", "netflix", false, ""}, {"geo", "youtube", false, ""}, {"geo", "steam", true, ""}, {"geo", "epic", false, ""}, {"geo", "oldtag", true, string(rulelist.FailMissingTag)},
+		{"roscom", "proxy:domains", true, ""}, {"roscom", "block:domains", true, ""}, {"roscom", "direct:ips", true, string(rulelist.FailMissingUpstream)},
 	} {
-		if s := slice(c.source, c.slice); s.Loaded() != c.loaded || s.Failure != string(c.failure) || s.Entries.Empty() {
+		if s := slice(c.source, c.slice); s.Loaded() != c.loaded || s.Failure != c.failure || s.Entries.Empty() {
 			t.Errorf("%s %q is %+v", c.source, c.slice, s)
 		}
 	}

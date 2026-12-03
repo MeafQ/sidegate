@@ -1,44 +1,46 @@
 /* Rulesets: every list and feed in one full-width table, its search finding them by name, kind or tag, or testing a domain or an
- * IPv4 address, whose answer is drawn in the rows themselves. A row expands in place to what its list holds and what of it is edited.
+ * IPv4 address, whose answer is drawn in the rows themselves. Any number of rows expand in place to what their list holds and what
+ * of it is edited.
  *
  * Slots: [Search · Needs attention (N) · + Add ruleset]; the table: Name | Used by | Actions; below 40rem of the page's width each
  * row is a card: its Name, its Used by, and a bar of its freshness and actions. A Name is [chevron · kind icon · name] [pencil]
- * [count], its trouble a toned line under it. Actions, outlined as a source heading's: a feed's age is its Refresh, `[↻ 2h ago]`,
- * then Create route for a profile, and Delete; a pasted list's quiet age, then Delete. One row is expanded at a time, under it
- * (`?inspect=`): its `ListDetail`.
+ * [count]. Actions, outlined as a source heading's: a feed's Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing and
+ * opening the failure card), then Create route for a profile, and Delete; a pasted list's quiet age, then Delete. Expanded rows are
+ * stored in `?inspect=` (comma-separated when several are open).
  * Variant predicate: a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
- * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the search. Text filters the rows, and
- * the stored tags or lists it found of a bundle or a profile stand under its Name, its detail opening on that search.
+ * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
+ * search. Text filters the rows, and the stored tags or lists it found of a bundle or a profile stand under its Name, its detail
+ * opening on that search.
  * Worst-case fit: names and addresses truncate inside their cell, the count never; on a phone a card's lines wrap and its actions
  * keep their row. */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertTriangleIcon, ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon, RefreshCwIcon, SplitIcon, Trash2Icon } from "lucide-react"
+import { AlertTriangleIcon, ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Toggle } from "@/components/ui/toggle"
 import { Tip } from "@/components/card"
-import { BusyButton } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
-import { ListDetail } from "@/components/list-detail"
+import { ListDetail, type HoldDraft } from "@/components/list-detail"
 import { foundIn, KindIcon, RouteLinks, SliceChip, UseLines, type FoundSlice, type FoundUse } from "@/components/list-parts"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
+import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
-import { Quiet, Toned } from "@/components/status"
+import { Quiet, TONE_TEXT } from "@/components/status"
 import { actions, ApiError, errorWords, newId } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { ago, compact, counted, DEFAULT_REFRESH, refreshWords, span } from "@/lib/format"
-import { bucketsOf, countWords, firstReadRuns, freshness, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, refreshTroubled, usesByRoute, whyFailed } from "@/lib/lists"
+import { ago, compact, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
+import { bucketsOf, countWords, firstReadRuns, freshness, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt } from "@/lib/slots"
 import { focusLost } from "@/lib/focus"
-import { NAME_IN_USE } from "@/lib/troubles"
+import { NAME_IN_USE, workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
 
@@ -52,8 +54,8 @@ const SHOWN_HITS = 4
  * than of its own words, and whether the test leaves it dim. */
 type Row = { readonly list: MatchSourceView; readonly found: { slices: FoundSlice[]; uses: FoundUse[] } | null; readonly hits: readonly FoundSlice[]; readonly dim: boolean }
 
-/** What a row does with the page: toggles its detail, asks to delete its list, and whether it is the one expanded. */
-type Opens = { readonly onToggle: (row: Row) => void; readonly onDelete: (list: MatchSourceView) => void; readonly expanded: ListId | null }
+/** What a row does with the page: toggles its detail, asks to delete its list, and which rows are expanded. */
+type Opens = { readonly onToggle: (row: Row) => void; readonly onDelete: (list: MatchSourceView) => void; readonly expanded: ReadonlySet<ListId> }
 
 /** What in a row has a press of its own, which a press on the row leaves alone: a control, or the expanded detail. */
 const OWN_PRESS = "button, a, input, label, select, textarea, [role=checkbox], [role=button], [data-slot=list-detail]"
@@ -69,7 +71,7 @@ function holdsWords(list: MatchSourceView): string | null {
     const s = list.slices[0]
     return s ? counted(s.domains + s.ips, "entry", "entries") : null
   }
-  if (list.fetch.updatedAt === null) return null
+  if (list.fetch.workedAt === null) return null
   if (list.holds.kind === "geodat") return `${n(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"}`
   if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "list")
   const s = list.slices[0]
@@ -160,22 +162,16 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
 
 function NameCell({ row, view, opens, detailPrefix }: { row: Row; view: View; opens: Opens; detailPrefix: string }) {
   const { list } = row
-  const trouble = listTrouble(list)
+  const empty = listTrouble(list)?.kind === "empty"
   const count = holdsWords(list)
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      {/* The name's 24px controls stand on its 20px line, so a trouble under it keeps the row's height. */}
       <span className="-my-0.5 flex min-w-0 items-center gap-2">
-        <ListName list={list} view={view} open={opens.expanded === list.id} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
-        {count !== null && <Quiet className="shrink-0 text-xs whitespace-nowrap tabular-nums">{count}</Quiet>}
+        <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
+        {count !== null && (empty
+          ? <span className={cn("shrink-0 text-xs whitespace-nowrap tabular-nums", TONE_TEXT.bad)}>{count}</span>
+          : <Quiet className="shrink-0 text-xs whitespace-nowrap tabular-nums">{count}</Quiet>)}
       </span>
-      {trouble !== null && (
-        <span data-slot="row-trouble" className="-mt-0.5 pl-10 text-xs">
-          <Toned tone={trouble.tone} className="whitespace-normal [overflow-wrap:anywhere]">
-            {trouble.words}{trouble.kind === "failing" && list.kind === "feed" && list.fetch.updatedAt === null ? " · No snapshot yet" : ""}
-          </Toned>
-        </span>
-      )}
       <Found row={row} />
     </span>
   )
@@ -189,35 +185,52 @@ function UsedBy({ row, view, test }: { row: Row; view: View; test: MatchResponse
   return tested !== null ? <UseLines uses={tested} /> : <RouteLinks uses={usesByRoute(row.list.usedBy, view.routes)} />
 }
 
-/** A feed's age as its outlined Refresh, `[↻ 2h ago]`, amber or red while its reads fail; its hover says when it next runs, or why
- * it failed. Its name says what it does and then the age it shows. Paused, Auto-refresh off stands beside a Refresh of its sign
- * alone. */
+/** A feed's Refresh control, matching Sources: healthy `[↻ 2h ago]`, paused `Auto-refresh off [↻]`, and failing amber `[↻ 3d ago]`
+ * (or red `[↻]` before any snapshot) opening the failure card with reason, Last worked, Next, and Retry. */
 function FeedRefresh({ feed }: { feed: FeedView }) {
   const now = useNow()
   const refresh = useListRefresh(feed)
-  const { updatedAt } = feed.fetch
-  const interval = refreshWords(feed.refreshEverySeconds || DEFAULT_REFRESH)
-  if (feed.paused) {
-    return (
-      <span className="inline-flex items-center gap-1.5">
-        <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
-        <Tip lines={[{ words: "Refresh" }, { name: "Auto-refresh", words: "Off" }, ...(updatedAt !== null ? [{ name: "Refreshed", words: ago(updatedAt, now) }] : [])]}>
-          <BusyButton size="icon" variant="outline" aria-label={`Refresh ${feed.name}`} icon={<RefreshCwIcon />} busy={refresh.running} onClick={refresh.go} />
-        </Tip>
-      </span>
-    )
-  }
-  const failing = refreshTroubled(feed)
-  const due = Date.parse(feed.dueAt) - now
-  const shown = updatedAt !== null ? ago(updatedAt, now) : null
-  const tone = failing ? (updatedAt === null ? "text-destructive" : "text-warning") : undefined
+  const { workedAt } = feed.fetch
+  const hasSnapshot = workedAt !== null
+  const failing = sourceFailing(feed)
+  const autoOff = feed.paused && (hasSnapshot || !failing)
+  const first = firstReadRuns(feed)
+  const tone = failing && !autoOff ? (hasSnapshot ? "warn" : "bad") : null
+  const shown = autoOff || first || workedAt === null ? null : ago(workedAt, now)
+  const heard = tone !== null ? (shown !== null ? `Refresh ${feed.name}, ${shown}, failing` : `Refresh ${feed.name}, failing`)
+    : refresh.running || first ? `Refreshing ${feed.name}…`
+    : autoOff ? (failing ? `Refresh ${feed.name}, auto-refresh off, last refresh failed` : `Refresh ${feed.name}, auto-refresh off`)
+    : shown !== null ? `Refresh ${feed.name}, ${shown}`
+    : `Refresh ${feed.name}`
+  const worked = workedMark(workedAt !== null ? { kind: "at", at: Date.parse(workedAt) } : { kind: "never" }, now)
+  const nextIn = spanOf(Math.max(0, Date.parse(feed.dueAt) - now))
   return (
-    <Tip lines={[{ words: "Refresh" }, ...(failing ? [{ name: "Error", words: whyFailed(feed) }] : [{ name: "Next", words: due <= 0 ? "due now" : `in ${span(due)}` }]), { name: "Every", words: interval }]}>
-      <BusyButton variant="outline" size={shown !== null ? "default" : "icon"} className={cn("font-normal tabular-nums", tone)} aria-label={shown === null ? `Refresh ${feed.name}` : undefined}
-        icon={<RefreshCwIcon />} busy={refresh.running} disabled={firstReadRuns(feed)} onClick={refresh.go}>
-        {shown !== null && <><span className="sr-only">Refresh {feed.name}, </span><span>{shown}</span></>}
-      </BusyButton>
-    </Tip>
+    <span className="inline-flex items-center gap-1.5">
+      <RefreshControl
+        shown={shown}
+        heard={heard}
+        tone={tone}
+        autoOff={autoOff}
+        paused={feed.paused}
+        turning={refresh.running || first}
+        spinning={refresh.running || first}
+        showReduced={refresh.running || first}
+        nextIn={nextIn}
+        intervalSeconds={feed.refreshEverySeconds || DEFAULT_REFRESH}
+        onRefresh={refresh.go}
+        failureCard={failing ? (
+          <RefreshFailureCard
+            reason={whyFailed(feed)}
+            worked={worked}
+            nextIn={nextIn}
+            paused={feed.paused}
+            pending={refresh.running}
+            spinning={refresh.running}
+            onRetry={refresh.go}
+          />
+        ) : null}
+      />
+    </span>
   )
 }
 
@@ -257,32 +270,28 @@ function RowButtons({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
 
 /** A list a destination test found the destination in: the brand's edge and a tint of it, the rest dimmed. */
 const ROW = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] data-[hit]:border-brand/50 data-[dim]:[&>td]:opacity-45"
-const ROW_TROUBLE = {
-  bad: "bg-destructive/[0.04] hover:bg-destructive/[0.07] dark:bg-destructive/[0.08] dark:hover:bg-destructive/[0.12]",
-  warn: "bg-warning/[0.05] hover:bg-warning/[0.08] dark:bg-warning/[0.08] dark:hover:bg-warning/[0.12]",
-} as const
-/** The expanded row and its detail under it, one tinted surface with the primary's edge. */
-const OPEN = "bg-muted/25 hover:bg-muted/25 dark:bg-muted/15 dark:hover:bg-muted/15 [&>td:first-child]:shadow-[inset_3px_0_0_0_var(--color-primary)]"
 const CARD = "data-[hit]:border-brand data-[hit]:bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))] data-[dim]:*:opacity-45"
-const CARD_TROUBLE = {
-  bad: "border-destructive/30 bg-destructive/[0.04] dark:bg-destructive/[0.08]",
-  warn: "border-warning/35 bg-warning/[0.05] dark:bg-warning/[0.08]",
-} as const
 
 /** What an expanded row draws under it, the same in the table and in a card. */
-type Detail = { readonly view: View; readonly test: MatchResponse | null; readonly tagQuery: string; readonly opening: number; readonly hold: (discard: (() => void) | null) => void }
+type Detail = {
+  readonly view: View
+  readonly test: MatchResponse | null
+  readonly tagQueries: Readonly<Record<ListId, string>>
+  readonly openings: Readonly<Record<ListId, number>>
+  readonly hold: HoldDraft
+}
 
 function RowDetail({ row, detail, idPrefix }: { row: Row; detail: Detail; idPrefix: string }) {
   return (
     <div id={`${idPrefix}-${row.list.id}`}>
-      <ListDetail key={detail.opening} list={row.list} view={detail.view} found={row.found?.slices ?? null} testedHost={detail.test?.normalized ?? null}
-        tagQuery={detail.tagQuery} hold={detail.hold} />
+      <ListDetail key={detail.openings[row.list.id] ?? 0} list={row.list} view={detail.view} found={row.found?.slices ?? null}
+        testedHost={detail.test?.normalized ?? null} tagQuery={detail.tagQueries[row.list.id] ?? ""} hold={detail.hold} />
     </div>
   )
 }
 
-/** The table, from 40rem of the page's width: one row a list, each the same height at rest, its cells centred; the expanded one's
- * detail a row under it across every column. */
+/** The table, from 40rem of the page's width: one row a list, each the same height at rest, its cells centred; any expanded row's
+ * detail sits directly under it with no background flip, left bar, or 1px border jump. */
 function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <div data-slot="lists-table" className="overflow-hidden rounded-lg border">
@@ -296,19 +305,18 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
         </TableHeader>
         <TableBody>
           {rows.map((row) => {
-            const trouble = row.found === null ? listTrouble(row.list) : null
-            const open = opens.expanded === row.list.id
+            const open = opens.expanded.has(row.list.id)
             return (
               <Fragment key={row.list.id}>
                 <TableRow data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-                  className={cn("h-14 cursor-pointer align-middle", trouble && ROW_TROUBLE[trouble.tone], open && ["border-b-0", OPEN], ROW)}>
+                  className={cn("h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && "border-b-transparent", ROW)}>
                   <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" /></TableCell>
                   <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy row={row} view={view} test={test} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
-                  <TableRow data-slot="list-detail-row" className={OPEN}>
+                  <TableRow data-slot="list-detail-row" className="hover:bg-transparent">
                     <TableCell colSpan={3} className="pt-1 pr-3 pb-4 pl-9 whitespace-normal"><RowDetail row={row} detail={detail} idPrefix="list-detail" /></TableCell>
                   </TableRow>
                 )}
@@ -327,13 +335,12 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
   return (
     <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2">
       {rows.map((row) => {
-        const trouble = row.found === null ? listTrouble(row.list) : null
-        const open = opens.expanded === row.list.id
+        const open = opens.expanded.has(row.list.id)
         const used = testedUses(row, test) !== null || usesByRoute(row.list.usedBy, view.routes).length > 0
         return (
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-            className={cn("flex cursor-pointer flex-col gap-3 rounded-lg border p-3", trouble && CARD_TROUBLE[trouble.tone], CARD)}>
+            className={cn("flex cursor-pointer flex-col gap-3 rounded-lg border p-3", CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
             {used && <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2 pt-1"><Quiet>Used by</Quiet><UsedBy row={row} view={view} test={test} /></div>}
@@ -387,8 +394,17 @@ function TestNote({ host, matched }: { host: string; matched: number }) {
   )
 }
 
-/** A move of the expanded row the page asked about before it drops a draft: the row to expand, null to collapse. */
-type Move = { readonly to: ListId | null; readonly tagQuery: string; readonly reveal: boolean }
+/** The expanded row IDs encoded in `?inspect=`, filtered to lists currently in the view. */
+function inspectIds(raw: string | null, lists: readonly MatchSourceView[]): Set<ListId> {
+  if (!raw) return new Set()
+  const byId = new Map<string, ListId>(lists.map((l) => [l.id, l.id]))
+  const out = new Set<ListId>()
+  for (const part of raw.split(",")) {
+    const id = byId.get(part)
+    if (id !== undefined) out.add(id)
+  }
+  return out
+}
 
 function Lists({ view }: { view: View }) {
   const servers = useServerIndex()
@@ -399,50 +415,66 @@ function Lists({ view }: { view: View }) {
   const [adding, setAdding] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<ListId | null>(null)
 
-  /* The expanded row is the address's, `?inspect=`, so a link opens it. */
+  /* Expanded rows live in `?inspect=` (comma-separated when several are open), so deep links open and multiple rows stay open. */
   const [params, setParams] = useSearchParams()
   const inspect = params.get("inspect")
-  const expanded = inspect === null ? null : view.lists.find((l) => l.id === inspect)?.id ?? null
-  const [opened, setOpened] = useState<{ tagQuery: string; opening: number }>({ tagQuery: "", opening: 0 })
-  /* The row a move asked to be scrolled into view, the address's own on arrival. */
-  const reveal = useRef<string | null>(inspect)
-  /* The expanded detail's draft, as it holds one: how to drop it. */
-  const draft = useRef<(() => void) | null>(null)
-  /* The same, drawn: a held row stays in the rows whatever filters them, so a filter never drops its draft. */
-  const [hasDraft, setHasDraft] = useState(false)
-  const hold = useCallback((discard: (() => void) | null) => {
-    draft.current = discard
-    setHasDraft(discard !== null)
+  const expanded = inspectIds(inspect, view.lists)
+  const [tagQueries, setTagQueries] = useState<Record<ListId, string>>({})
+  const [openings, setOpenings] = useState<Record<ListId, number>>({})
+  /* The row a link or Add asked to scroll into view. */
+  const reveal = useRef<ListId | null>([...expanded][0] ?? null)
+  /* Dirty drafts across every expanded row: how to drop each one. */
+  const drafts = useRef<Map<ListId, () => void>>(new Map())
+  /* Drawn copy of dirty IDs: a row holding a draft stays in the table whatever filters it, so filtering never drops its draft. */
+  const [dirtyIds, setDirtyIds] = useState<ReadonlySet<ListId>>(() => new Set())
+  const hold: HoldDraft = useCallback((id, discard) => {
+    const had = drafts.current.has(id)
+    if (discard === null) {
+      if (!had) return
+      drafts.current.delete(id)
+    } else {
+      drafts.current.set(id, discard)
+      if (had) return
+    }
+    setDirtyIds(new Set(drafts.current.keys()))
   }, [])
   const wide = useWideRow()
-  const [asking, setAsking] = useState<Move | null>(null)
+  /* Row awaiting Discard confirmation before collapsing. */
+  const [asking, setAsking] = useState<ListId | null>(null)
 
-  const move = ({ to, tagQuery, reveal: shows }: Move) => {
-    setOpened((was) => ({ tagQuery, opening: was.opening + 1 }))
-    if (shows) reveal.current = to
+  const setInspect = (nextIds: Iterable<ListId>) => {
+    const list = [...new Set(nextIds)]
     setParams((p) => {
       const next = new URLSearchParams(p)
-      if (to === null) next.delete("inspect")
-      else next.set("inspect", to)
+      if (list.length === 0) next.delete("inspect")
+      else next.set("inspect", list.join(","))
       return next
     }, { replace: true })
   }
-  /* A move away from a draft asks first. */
-  const ask = (m: Move) => {
-    if (m.to === expanded) return
-    if (draft.current !== null) setAsking(m)
-    else move(m)
+  const openRow = (id: ListId, tagQuery: string, shows: boolean) => {
+    setTagQueries((was) => ({ ...was, [id]: tagQuery }))
+    setOpenings((was) => ({ ...was, [id]: (was[id] ?? 0) + 1 }))
+    if (shows) reveal.current = id
+    setInspect([...expanded, id])
+  }
+  const closeRow = (id: ListId) => {
+    setInspect([...expanded].filter((x) => x !== id))
   }
   useEffect(() => {
     const id = reveal.current
-    if (id === null || expanded !== id) return
+    if (id === null || !expanded.has(id)) return
     reveal.current = null
     const el = [...document.querySelectorAll<HTMLElement>(`tr[data-list="${id}"], li[data-list="${id}"]`)].find((e) => e.getClientRects().length > 0)
     el?.scrollIntoView({ block: "nearest" })
   })
   const { blocker, asks } = useLeaveBlocker({
-    /* Away from the page, or to another row of it, as the sidebar's Rulesets or a link's `?inspect=` goes. */
-    leaves: (current, next) => draft.current !== null && (next.pathname !== current.pathname || new URLSearchParams(next.search).get("inspect") !== expanded),
+    /* Away from the page, or a URL move that drops an expanded row holding a draft (such as clicking Rulesets in the sidebar). */
+    leaves: (current, next) => {
+      if (drafts.current.size === 0) return false
+      if (next.pathname !== current.pathname) return true
+      const nextOpen = new Set((new URLSearchParams(next.search).get("inspect") ?? "").split(",").filter(Boolean))
+      return [...drafts.current.keys()].some((id) => !nextOpen.has(id))
+    },
   })
 
   const typed = search.trim()
@@ -464,7 +496,7 @@ function Lists({ view }: { view: View }) {
   const hitsOf = (list: MatchSourceView): FoundSlice[] =>
     (text === "" || ownWords(list).some(has) ? [] : list.slices.filter((s) => has(s.slice)).map((s) => ({ slice: s.slice, count: countWords(s), wins: false })))
   const textHit = (list: MatchSourceView) => text === "" || ownWords(list).some(has) || list.slices.some((s) => has(s.slice))
-  const held = (l: MatchSourceView) => hasDraft && l.id === expanded
+  const held = (l: MatchSourceView) => dirtyIds.has(l.id)
   const rows: Row[] = view.lists
     .filter((l) => held(l) || !attention || listTrouble(l) !== null)
     .filter((l) => held(l) || destination || textHit(l))
@@ -477,31 +509,43 @@ function Lists({ view }: { view: View }) {
   /* How many lists hold the answer, said over the rows. */
   const matched = test === null ? null : rows.filter((r) => r.found !== null).length
 
-  /* A bundle opens on the text whose tags put it in the rows. */
-  const onToggle = (row: Row) => ask(expanded === row.list.id ? { to: null, tagQuery: "", reveal: false }
-    : { to: row.list.id, tagQuery: row.list.kind === "feed" && row.list.holds.kind === "geodat" && row.hits.length > 0 ? typed : "", reveal: false })
-  /* What Add opens: the list's row, expanded and in view. */
-  const openList = (id: ListId) => ask({ to: id, tagQuery: "", reveal: true })
+  /* A bundle opens on the text whose tags put it in the rows; collapsing a dirty row asks first. */
+  const onToggle = (row: Row) => {
+    if (expanded.has(row.list.id)) {
+      if (drafts.current.has(row.list.id)) setAsking(row.list.id)
+      else closeRow(row.list.id)
+      return
+    }
+    const query = row.list.kind === "feed" && row.list.holds.kind === "geodat" && row.hits.length > 0 ? typed : ""
+    openRow(row.list.id, query, false)
+  }
+  /* What Add opens: the list's row, expanded and in view without dropping other open rows. */
+  const openList = (id: ListId) => openRow(id, "", true)
   const opens: Opens = { onToggle, onDelete: (list) => setDeleting(list.id), expanded }
-  const detail: Detail = { view, test, tagQuery: opened.tagQuery, opening: opened.opening, hold }
+  const detail: Detail = { view, test, tagQueries, openings, hold }
 
   const add = () => setAdding(newId())
   const doomed = deleting === null ? undefined : view.lists.find((l) => l.id === deleting)
+  const soleDirtyName = dirtyIds.size === 1 ? view.lists.find((l) => dirtyIds.has(l.id))?.name : undefined
   const dialogsDrawn = (
     <>
       {adding !== null && (
         <AddListDialog key={adding} opening={adding} view={view} onClose={() => setAdding(null)} onAdded={(made) => openList(made.id)} onOpenExisting={openList} />
       )}
       {doomed && <DeleteDialog doomed={{ kind: "list", list: doomed }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(null)} />}
-      <DiscardDialog open={asking !== null} name={view.lists.find((l) => l.id === expanded)?.name} onOpenChange={(on) => { if (!on) setAsking(null) }}
+      <DiscardDialog open={asking !== null} name={asking !== null ? view.lists.find((l) => l.id === asking)?.name : undefined}
+        onOpenChange={(on) => { if (!on) setAsking(null) }}
         onCloseAutoFocus={() => {}} onDiscard={() => {
-          draft.current?.()
-          hold(null)
-          if (asking !== null) move(asking)
+          if (asking !== null) {
+            drafts.current.get(asking)?.()
+            hold(asking, null)
+            closeRow(asking)
+          }
           setAsking(null)
         }} />
-      <LeaveDialog open={asks} name={view.lists.find((l) => l.id === expanded)?.name} blocker={blocker}
-        back={() => [...document.querySelectorAll<HTMLElement>("[data-slot=list-detail] textarea, [data-slot=list-detail] input")].find((e) => e.getClientRects().length > 0) ?? null} onDiscard={() => draft.current?.()} />
+      <LeaveDialog open={asks} name={soleDirtyName} blocker={blocker}
+        back={() => [...document.querySelectorAll<HTMLElement>("[data-slot=list-detail] textarea, [data-slot=list-detail] input")].find((e) => e.getClientRects().length > 0) ?? null}
+        onDiscard={() => { for (const discard of [...drafts.current.values()]) discard() }} />
     </>
   )
 

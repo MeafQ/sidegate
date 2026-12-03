@@ -35,10 +35,10 @@ describe("a ref", () => {
     assert.equal(refMeta(ref("single", ""), lists), "Feed · 1 + 1 range")
   })
 
-  test("says a missing tag, a profile's list gone upstream, a failing feed and a gone list", () => {
-    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "bad", words: "Missing" })
-    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "bad", words: "Removed upstream" })
-    assert.deepEqual(refTrouble(ref("profile", "block:domains"), lists), { tone: "warn", words: "Missing tag: geosite:twitch-ads" })
+  test("says a frozen tag or profile bucket at warn while cached, a gone list at bad, and leaves feed fetch failures to Rulesets", () => {
+    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Not in bundle" })
+    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Not in profile" })
+    assert.equal(refTrouble(ref("profile", "block:domains"), lists), null, "feed refresh failure belongs to Rulesets, not route chips")
     assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Gone" })
     assert.equal(refTrouble(ref("bundle", "netflix"), lists), null)
   })
@@ -95,17 +95,17 @@ describe("a list", () => {
     assert.equal(kindWords(ads), "Manual")
   })
 
-  test("says its worst trouble, a missing tag before a failing read", () => {
-    assert.equal(listTrouble(bundle)?.words, "Missing tag: youtube")
-    assert.equal(listTrouble(profile)?.words, "Removed upstream: Proxy IPs")
+  test("reports only fetch failures and empty lists on Rulesets, leaving frozen slices to Routes", () => {
+    assert.equal(listTrouble(bundle), null)
+    assert.deepEqual(listTrouble(profile), { kind: "failing", tone: "warn", words: "Missing tag: geosite:twitch-ads" })
     assert.equal(listTrouble(single), null)
-    assert.deepEqual(listsAttention(lists), { count: 2, tone: "bad" })
+    assert.deepEqual(listsAttention(lists), { count: 1, tone: "warn" })
   })
 
-  test("says its freshness", () => {
+  test("says its freshness from when it last worked", () => {
     const now = Date.parse("2026-11-04T13:00:00Z")
-    assert.equal(freshness(single, now), "Refreshed 2h ago")
-    assert.equal(freshness({ ...single, paused: true }, now), "Auto-refresh off · Refreshed 2h ago")
+    assert.equal(freshness(single, now), "Refreshed 1h ago")
+    assert.equal(freshness({ ...single, paused: true }, now), "Auto-refresh off · Refreshed 1h ago")
     assert.equal(freshness(ads, now), "Edited 1h ago")
   })
 

@@ -1,21 +1,20 @@
 import { useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, ListXIcon, RefreshCwIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, ListXIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
-import { ActionCard, Fact, Rows, Tip, type Line } from "@/components/card"
-import { BusyButton, RetryButton } from "@/components/commit"
+import { ActionCard, Fact, Tip, type Line } from "@/components/card"
 import { FailedMark, failureOf, useRead } from "@/components/page"
+import { RefreshControl as SharedRefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, refreshWords, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
+import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
 import { analyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
@@ -242,25 +241,22 @@ function FailureCard({ remote, refresh, worked, nextIn, pending, spinning, sent,
   const [draft, setDraft] = useState<string | null>(null)
   const agent = (pending ? sent : draft) ?? remote.userAgent
   const agents = AGENT_REFUSALS.includes(refresh.code ?? "timeout") ? [...new Set([remote.userAgent, ...USER_AGENTS, agent])] : null
-  const last = <><span aria-hidden>{worked.shown}</span><span className="sr-only">{worked.heard}</span></>
-  const rows: Line[] = [
-    { name: "Last worked", words: worked.heard, drawn: worked.shown === "—" ? <Quiet>{last}</Quiet> : last },
-    remote.paused ? { name: "Refresh", words: "Off" } : { name: "Next", words: `in ${spanWords(nextIn)}` },
-  ]
   return (
-    <>
-      <Quiet>{refresh.code ? failureWords(refresh.code) : "Failed"}</Quiet>
-      <Rows lines={rows} />
-      <div className="flex items-center gap-2">
-        {agents && (
-          <Select value={agent} onValueChange={setDraft} disabled={pending}>
-            <SelectTrigger size="sm" aria-label="User-Agent" className="min-w-0 flex-1 font-mono"><SelectValue /></SelectTrigger>
-            <SelectContent>{agents.map((ua) => <SelectItem key={ua} value={ua} className="font-mono">{ua}</SelectItem>)}</SelectContent>
-          </Select>
-        )}
-        <RetryButton busy={pending} spinning={spinning} onClick={() => { setDraft(null); retry(agents ? agent : undefined) }} />
-      </div>
-    </>
+    <RefreshFailureCard
+      reason={refresh.code ? failureWords(refresh.code) : "Failed"}
+      worked={worked}
+      nextIn={nextIn}
+      paused={remote.paused}
+      pending={pending}
+      spinning={spinning}
+      extra={agents && (
+        <Select value={agent} onValueChange={setDraft} disabled={pending}>
+          <SelectTrigger size="sm" aria-label="User-Agent" className="min-w-0 flex-1 font-mono"><SelectValue /></SelectTrigger>
+          <SelectContent>{agents.map((ua) => <SelectItem key={ua} value={ua} className="font-mono">{ua}</SelectItem>)}</SelectContent>
+        </Select>
+      )}
+      onRetry={() => { setDraft(null); retry(agents ? agent : undefined) }}
+    />
   )
 }
 
@@ -354,8 +350,6 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
   /* Where motion is reduced a spin is still, so a refresh of its own or a first one says Refreshing… in words. */
   const showReduced = first || spinning
   const interval = remote.refreshEverySeconds || remote.provider.suggestedRefreshSeconds || DEFAULT_REFRESH
-  const next: Line[] = remote.paused ? [{ name: "Refresh", words: "Off" }]
-    : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(interval)}` }]
   /* Until its refreshes are read, a failing button's age would be only a bound, so it waits with its sign alone. */
   const shown = autoOff ? null
     : worked ? r.refreshesRead && worked.shown !== "—" && <>{worked.shown}</>
@@ -366,27 +360,21 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
     : autoOff ? (failing ? "Refresh, auto-refresh off, last refresh failed" : "Refresh, auto-refresh off")
     : worked ? `Refresh, last worked ${worked.heard}`
     : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
-  const button = (onClick?: () => void) => (
-    /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
-    <BusyButton variant="outline" size={shown ? "default" : "icon"} className={cn(amber && "text-warning", showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")} aria-label={heard}
-      icon={<RefreshCwIcon />} busy={turning} spinning={first || spinning} onClick={onClick}>
-      {/* Its label says what its words do, and more. */}
-      {shown && <span aria-hidden className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
-      {showReduced && <span aria-hidden className="hidden motion-reduce:inline">Refreshing…</span>}
-    </BusyButton>
-  )
-  const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
-  if (!worked || !failing || listsNone) return <>{off}<Tip lines={next}>{button(() => r.go("heading"))}</Tip></>
   return (
-    <>
-      {off}
-      <Popover>
-        <PopoverTrigger asChild>{button()}</PopoverTrigger>
-        <PopoverContent align="end" className="w-72 gap-3 text-xs/relaxed">
-          <RefreshFailure r={r} way="card" />
-        </PopoverContent>
-      </Popover>
-    </>
+    <SharedRefreshControl
+      shown={shown}
+      heard={heard}
+      tone={amber ? "warn" : null}
+      autoOff={autoOff}
+      paused={remote.paused}
+      turning={turning}
+      spinning={first || spinning}
+      showReduced={showReduced}
+      nextIn={nextIn}
+      intervalSeconds={interval}
+      onRefresh={() => r.go("heading")}
+      failureCard={!worked || !failing || listsNone ? null : <RefreshFailure r={r} way="card" />}
+    />
   )
 }
 

@@ -64,8 +64,7 @@ function NameField({ id, value, disabled, error, onChange, inputRef }: {
 
 /* ───── a feed's refresh ───── */
 
-/** A feed's Refresh, shared by its row and its trouble's Retry now, so every one shows the one write: running
- * from the press until the daemon has read it since. */
+/** A feed's Refresh write: running from the press until the daemon has checked it since. */
 export function useListRefresh(feed: FeedView) {
   const controls = useControls()
   const action = actions.refreshList(feed.id)

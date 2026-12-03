@@ -111,7 +111,8 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   /* Every ref the rule holds has its row, ticked, whatever its list offers now: one whose list is gone among the rulesets. */
   const held = rule.refs.map((r) => rowOf(r)).filter(named)
   const withHeld = (rows: Row[], kinds: readonly RefKind[]) => [...rows, ...held.filter((h) => kinds.includes(h.kind) && !rows.some((r) => r.value === h.value))]
-  const plain = withHeld(lists.filter((l) => l.kind === "manual" || l.holds.kind === "single").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["manual", "single", "gone"])
+  const usableFirst = (a: Row, b: Row) => Number(a.tone === "bad" && a.held === null) - Number(b.tone === "bad" && b.held === null)
+  const plain = withHeld(lists.filter((l) => l.kind === "manual" || l.holds.kind === "single").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["manual", "single", "gone"]).toSorted(usableFirst)
   const profiles = withHeld(lists.filter((l) => l.kind === "feed" && l.holds.kind === "profile").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["profile"])
   /* A bundle's tags past the most listed give way, never the rule's own. */
   const tags = withHeld(bundles.flatMap((list, i) => {

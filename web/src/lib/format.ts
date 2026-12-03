@@ -1,4 +1,4 @@
-import type { DiagnosticCode, Failure, FailureCode, HttpFailure, Protocol, SignalKind, SwitchReason, Transport } from "./schema.ts"
+import type { DiagnosticCode, Failure, FailureCode, HttpFailure, Protocol, SignalKind, SliceFailureCode, SwitchReason, Transport } from "./schema.ts"
 
 export const PROTOCOL_WORDS = {
   vless: "VLESS", vmess: "VMess", trojan: "Trojan", shadowsocks: "Shadowsocks", socks: "SOCKS", http: "HTTP", hysteria2: "Hysteria2",
@@ -59,15 +59,22 @@ export const FAILURE_WORDS = {
   too_many_entries: "Too many entries",
   no_usable_entries: "No usable servers",
   missing_tag: "Missing tag",
-  missing_upstream: "Removed upstream",
   budget_exceeded: "Too big for the gateway",
   deeplink_not_supported: "Deeplink, not a profile URL",
   format_changed: "Format changed",
 } as const satisfies Record<FailureCode, string>
 
+export const SLICE_FAILURE_WORDS = {
+  missing_tag: "Not in bundle",
+  missing_upstream: "Not in profile",
+  no_usable_entries: "No usable entries",
+  too_many_entries: "Too many entries",
+} as const satisfies Record<SliceFailureCode, string>
+
 const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")
 /** Why a list's refresh failed: its entries are no servers. */
 export const listFailureWords = (code: Failure) => (code === "no_usable_entries" ? "No usable entries" : failureWords(code))
+export const sliceFailureWords = (code: SliceFailureCode) => SLICE_FAILURE_WORDS[code]
 export const failureWords = (code: Failure) => (isHttp(code) ? `HTTP ${code.slice("http_".length)}` : FAILURE_WORDS[code])
 
 /** "18:04" today, "Nov 1, 18:04" another day. */

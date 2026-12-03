@@ -3,10 +3,10 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, UDPState,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
   SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
-import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords } from "./format.ts"
+import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
 
 /* internal/daemon's TestWireSamples writes these from the real view functions, so a Go change without new samples fails
@@ -89,7 +89,7 @@ test("every union arm has a sample", () => {
   arms(within("SlotEdit."), "kind", ["rename", "setExit", "keep", "revertNow"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
   arms(within("MatchSourceView."), "kind", ["manual", "feed", "single", "geodat", "profile", "route"])
-  arms(within("MatchSourceView."), "outcome", ["ok", "unchanged", "partial", "failed"])
+  arms(within("MatchSourceView."), "outcome", ["ok", "unchanged", "failed"])
   arms(within("MatchSourceInput."), "kind", ["manual", "feed"])
   arms(within("ListInspection."), "kind", ["existing", "inspection"])
   arms(within("ListInspection."), "format", ["single", "geosite", "geoip", "profile"])
@@ -119,7 +119,7 @@ test("a slot's edit is one arm with exactly its fields, and a timed switch holds
 
 test("every Go enum equals the schema's", () => {
   const enums = read("enums.json") as Record<string, string[]>
-  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, FailureCode, DiagnosticCode, UpdateOutcome, UpdateReason, CheckFailure }
+  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, FailureCode, SliceFailureCode, DiagnosticCode, UpdateOutcome, UpdateReason, CheckFailure }
   assert.deepEqual(Object.keys(enums).filter((name) => name !== "RefusalReason").toSorted(), Object.keys(ours).toSorted())
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)
@@ -142,7 +142,7 @@ test("the page's caps and their words are Go's", () => {
 
 test("every code Go sends has words of its own, and the page has none for a code Go doesn't send", () => {
   const enums = read("enums.json") as Record<string, string[]>
-  for (const [name, words] of [["FailureCode", FAILURE_WORDS], ["DiagnosticCode", DIAGNOSTIC_WORDS]] as const) {
+  for (const [name, words] of [["FailureCode", FAILURE_WORDS], ["SliceFailureCode", SLICE_FAILURE_WORDS], ["DiagnosticCode", DIAGNOSTIC_WORDS]] as const) {
     assert.deepEqual(Object.keys(words).toSorted(), enums[name], `${name}: the page's words and Go's codes differ`)
     assert.equal(new Set(Object.values(words)).size, Object.keys(words).length, `${name}: two codes share words`)
   }

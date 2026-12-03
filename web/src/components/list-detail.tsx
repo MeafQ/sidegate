@@ -1,39 +1,35 @@
 /* A list's contents, expanded in place under its row on Rulesets: what it holds and what of it is edited, with no buttons its row
- * already has. An edit holds a draft until its own Discard and Save; the page asks before a collapse or a leave drops it.
+ * already has. An edit holds a draft until its own Discard and Save, which appear only once dirty; the page asks before a collapse or
+ * a leave drops it.
  *
- * Slots: a feed's trouble banner with the press that fixes it; then a pasted list's [Entries textarea] [Formats & limits · Discard ·
- * Save]; a single feed's skipped lines; a bundle's tags [search · count] [Tag | Entries | Used by]; a profile's lists [List | Entries |
- * Used by]; and every feed's source bar [URL · Refresh 1h..Off · Discard · Save].
+ * Slots: a pasted list's [Entries textarea] [Formats & limits · Discard · Save]; a single feed's skipped lines; a bundle's tags
+ * [search · match count while typing] [Tag | Entries | Used by]; a profile's lists [List | Entries | Used by]; and every feed's
+ * source bar [URL · Refresh 1h..Off · Discard · Save].
  * Variant predicate: a destination test pins the tags that hold it at the top and tints them, a profile's lists that hold it too; a
  * text search that found tags opens with it in the tag search.
- * Worst-case fit: the tags scroll inside a frame 20rem tall; names truncate in their cells, a Missing or Removed upstream flag wraps
- * under its name; the source bar wraps the refresh choices under the URL, then its Discard and Save. */
+ * Worst-case fit: the tags scroll inside a frame 20rem tall; names truncate in their cells, a neutral slice flag wraps under its
+ * name; the source bar wraps the refresh choices under the URL, then its Discard and Save. */
 import { useEffect, useId, useMemo, useState } from "react"
-import { Link } from "react-router"
-import { RotateCcwIcon } from "lucide-react"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { LinkWords, TextLink } from "@/components/card"
-import { BusyButton, DraftActions, NoAnswerRetry } from "@/components/commit"
-import { everyOf, Limits, useListRefresh } from "@/components/list-dialogs"
-import { Flag, openingAt, RouteLinks, TroubleBanner, type FoundSlice, type RouteUse } from "@/components/list-parts"
+import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { everyOf, Limits } from "@/components/list-dialogs"
+import { Flag, RouteLinks, type FoundSlice } from "@/components/list-parts"
 import { failureOf, NoMatch, ReadFailed, useRead } from "@/components/page"
 import { checkUrl, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
 import { SearchField } from "@/components/search-field"
 import { Quiet } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
-import { useNow } from "@/lib/clock"
-import { ago, counted, refreshWords } from "@/lib/format"
-import { bucketLabel, bucketsOf, countWords, listTrouble, maskedUrl, refUses } from "@/lib/lists"
+import { counted, refreshWords, sliceFailureWords } from "@/lib/format"
+import { bucketLabel, bucketsOf, countWords, maskedUrl, refUses } from "@/lib/lists"
 import { catalogRead, listTextRead, useListUrl } from "@/lib/queries"
 import { countEntries, DEEPLINK_WORDS, isDeeplink } from "@/lib/rule-text"
-import type { CatalogTag, FeedView, MatchSourceInput, MatchSourceView, SliceView, View } from "@/lib/schema"
+import type { CatalogTag, FeedView, ListId, MatchSourceInput, MatchSourceView, SliceView, View } from "@/lib/schema"
 import { REQUIRED, refusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
-import { cn } from "@/lib/utils"
 
 const n = (count: number) => count.toLocaleString("en-US")
 const many = (count: number, one: string) => `${n(count)} ${count === 1 ? one : `${one}s`}`
@@ -45,13 +41,13 @@ const HIT = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_8%,transparent)]"
 type Hit = ReadonlyMap<string, boolean>
 
 /** What the page hears of an expanded list's draft: how to drop it while it holds one, else null. */
-export type HoldDraft = (discard: (() => void) | null) => void
+export type HoldDraft = (id: ListId, discard: (() => void) | null) => void
 
 /** A form's draft as the page hears it, each render: held while dirty, released once clean or gone. */
-function useHeld(form: { dirty: boolean; discard: () => void }, saving: boolean, hold: HoldDraft) {
+function useHeld(id: ListId, form: { dirty: boolean; discard: () => void }, saving: boolean, hold: HoldDraft) {
   /* A draft whose Save is out is the write's now, not the draft's to drop; a rename or a delete out leaves it the reader's. */
-  useEffect(() => { hold(form.dirty && !saving ? form.discard : null) })
-  useEffect(() => () => hold(null), [hold])
+  useEffect(() => { hold(id, form.dirty && !saving ? form.discard : null) })
+  useEffect(() => () => hold(id, null), [id, hold])
 }
 
 /* ───── a pasted list's entries ───── */
@@ -94,7 +90,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
   const form = useForm(textForm(list, text))
   /* Its own Save out, not the control's rename or delete. */
   const saving = form.phase === "out" && form.way === "save"
-  useHeld(form, saving, hold)
+  useHeld(list.id, form, saving, hold)
   const draft = form.shown.text
   const entries = draft === null ? null : countEntries(draft)
   const refused = form.refusal !== null ? refusalWords(form.refusal) : null
@@ -126,7 +122,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
       {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
       <div data-slot="entries-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <span className="mr-auto"><Limits manual /></span>
-        <DraftActions busy={saving} slow={form.slow} canSave={can} onDiscard={form.dirty ? form.discard : undefined} onSave={save} />
+        {(form.dirty || saving) && <DraftActions busy={saving} slow={form.slow} canSave={can} onDiscard={form.discard} onSave={save} />}
       </div>
     </div>
   )
@@ -207,7 +203,7 @@ function FeedSource({ feed, hold }: { feed: FeedView; hold: HoldDraft }) {
   const form = useForm(feedForm(feed))
   /* Its own Save out, not the control's rename or delete. */
   const saving = form.phase === "out" && form.way === "save"
-  useHeld(form, saving, hold)
+  useHeld(feed.id, form, saving, hold)
   const draft = form.shown
   const refusedAt = (field: keyof FeedDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
   const url = checkUrl(draft.url ?? "")
@@ -240,9 +236,9 @@ function FeedSource({ feed, hold }: { feed: FeedView; hold: HoldDraft }) {
 /** The most tags the table draws at once: a search narrows a bundle of thousands. */
 const SHOWN_TAGS = 200
 
-/** The destination's tags first, those a winning rule takes it through before the rest; then missing ones, then those a rule loaded,
- * then the rest, each by name. */
-const tagRank = (t: CatalogTag, hit: Hit) => (hit.has(t.name) ? (hit.get(t.name) ? 0 : 1) : t.failure !== null ? 2 : t.loaded ? 3 : 4)
+/** The destination's tags first, those a winning rule takes it through before the rest; then those a rule loaded, then the rest,
+ * each by name. */
+const tagRank = (t: CatalogTag, hit: Hit) => (hit.has(t.name) ? (hit.get(t.name) ? 0 : 1) : t.loaded ? 2 : 3)
 
 /** A destination test's caption over what it tinted. */
 function TestNote({ host, children }: { host: string; children: string }) {
@@ -256,15 +252,12 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
   const text = search.trim().toLowerCase()
   const found = tags.filter((t) => t.name.toLowerCase().includes(text))
   const shown = found.slice(0, SHOWN_TAGS)
-  /* A tag the catalog no longer has stays a row, so the count says the live tags and the missing ones apart. */
-  const live = catalog.state === "read" ? tags.filter((t) => t.failure === null).length : list.holds.kind === "geodat" ? list.holds.tags : 0
-  const missing = catalog.state === "read" ? tags.length - live : 0
   return (
     <div data-slot="tags" className="flex min-w-0 flex-col gap-2">
       {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>Pinned matches for</TestNote>}
       <div className="flex min-w-0 items-center gap-2">
         <SearchField value={search} onValueChange={setSearch} label="Search tags" placeholder="Search tags…" className="min-w-0 flex-1" />
-        <Quiet className="shrink-0 tabular-nums">{text === "" ? `${many(live, "tag")}${missing > 0 ? ` · ${n(missing)} missing` : ""}` : `${n(found.length)} of ${many(tags.length, "tag")}`}</Quiet>
+        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{n(found.length)} of {many(tags.length, "tag")}</Quiet>}
       </div>
       {catalog.state === "failed" ? <ReadFailed {...catalog} place="row" />
         : catalog.state === "waiting" ? <span role="status" aria-label="Loading tags…"><Skeleton className="h-40 w-full rounded-lg" /></span>
@@ -280,14 +273,12 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
                   <TableRow key={t.name} data-tag={t.name} data-hit={hit.has(t.name) || undefined} className={HIT}>
                     <TableCell className="whitespace-normal">
                       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className={cn("min-w-0 truncate font-mono", t.failure !== null && "text-destructive")} title={t.name}>{t.name}</span>
-                        {t.failure === "missing_tag" && <Flag>Missing</Flag>}
+                        <span className="min-w-0 truncate font-mono" title={t.name}>{t.name}</span>
+                        {t.failure !== null && <Flag>{sliceFailureWords(t.failure)}</Flag>}
                       </span>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {t.failure !== "missing_tag" ? countWords(t)
-                        : t.domains + t.ips > 0 ? <Quiet className="inline-flex flex-col items-end leading-tight"><span>{countWords(t)}</span><span className="text-[10px]">cached</span></Quiet>
-                        : <Quiet>—</Quiet>}
+                      {t.domains + t.ips > 0 ? countWords(t) : <Quiet>—</Quiet>}
                     </TableCell>
                     <TableCell className="overflow-hidden whitespace-normal"><RouteLinks uses={refUses({ source: list.id, slice: t.name }, view.routes)} /></TableCell>
                   </TableRow>
@@ -326,7 +317,7 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
                   <TableCell className="whitespace-normal">
                     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{bucketLabel(b.slice) ?? b.slice}</span>
-                      {b.failure === "missing_upstream" && <Flag>Removed upstream</Flag>}
+                      {b.failure !== null && <Flag>{sliceFailureWords(b.failure)}</Flag>}
                     </span>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{bucketWords(b)}</TableCell>
@@ -338,48 +329,6 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
         </div>
       )}
     </div>
-  )
-}
-
-/* ───── its trouble ───── */
-
-/** A feed's trouble and the press that fixes it: a failing feed's Retry now; a missing tag or a list removed upstream, the route rule
- * that refers to it. */
-function Trouble({ list, view }: { list: FeedView; view: View }) {
-  const trouble = listTrouble(list)
-  if (trouble === null) return null
-  if (trouble.kind === "missing" || trouble.kind === "removed") {
-    /* One use a route: its rules of every troubled slice together, each route with its own Open. */
-    const byRoute = new Map<string, RouteUse>()
-    for (const u of trouble.slices.flatMap((slice) => refUses({ source: list.id, slice }, view.routes))) {
-      const had = byRoute.get(u.route.id)?.rules ?? []
-      byRoute.set(u.route.id, { route: u.route, rules: [...new Set([...had, ...u.rules])].toSorted((x, y) => x - y) })
-    }
-    const uses = [...byRoute.values()]
-    /* A missing tag that still holds what was read before keeps matching it. */
-    const cached = trouble.kind === "missing" && list.slices.some((s) => trouble.slices.includes(s.slice) && s.domains + s.ips > 0)
-    return (
-      <TroubleBanner tone={trouble.tone} words={trouble.words}
-        fix={uses.length > 0 && uses.map((u) => (
-          <TextLink key={u.route.id} asChild className="max-w-44"><Link to={openingAt(u)} title={`Open ${u.route.name}`}><LinkWords className="min-w-0 truncate">Open {u.route.name} →</LinkWords></Link></TextLink>
-        ))}>
-        {uses.length > 0 ? <>Used by {uses.map((u) => u.route.name).join(" · ")}{cached ? " · Keeping cached entries" : ""}</> : list.fetch.missingTags.length > 0 ? "Its lists keep what was read before" : "No route uses it"}
-      </TroubleBanner>
-    )
-  }
-  if (trouble.kind === "failing") return <FailingBanner feed={list} words={trouble.words} tone={trouble.tone} />
-  return <TroubleBanner tone={trouble.tone} words={trouble.words}>It matches nothing</TroubleBanner>
-}
-
-function FailingBanner({ feed, words, tone }: { feed: FeedView; words: string; tone: "warn" | "bad" }) {
-  const now = useNow()
-  const refresh = useListRefresh(feed)
-  const kept = feed.fetch.updatedAt
-  return (
-    <TroubleBanner tone={tone} words={`Refresh failing: ${words}`}
-      fix={<BusyButton variant="outline" icon={<RotateCcwIcon />} busy={refresh.running} onClick={refresh.go}>Retry now</BusyButton>}>
-      {kept === null ? "Nothing read yet" : `Matching what it read ${ago(kept, now)}`}
-    </TroubleBanner>
   )
 }
 
@@ -397,7 +346,6 @@ export function ListDetail({ list, view, found, testedHost, tagQuery, hold }: {
   const skipped = list.holds.kind === "single" ? (list.slices[0]?.skipped ?? 0) : 0
   return (
     <div data-slot="list-detail" data-list={list.id} className="flex min-w-0 flex-col gap-3">
-      <Trouble list={list} view={view} />
       {skipped > 0 && <p data-slot="skipped" className="text-muted-foreground text-xs tabular-nums">{many(skipped, "skipped line")}</p>}
       {list.holds.kind === "geodat" && <Tags list={list} view={view} query={tagQuery} hit={hit} testedHost={testedHost} />}
       {list.holds.kind === "profile" && <Profile list={list} view={view} hit={hit} testedHost={testedHost} />}

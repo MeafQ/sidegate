@@ -37,7 +37,6 @@
     "invalid_location",
     "malformed",
     "missing_tag",
-    "missing_upstream",
     "network",
     "no_usable_entries",
     "redirect_refused",
@@ -133,6 +132,12 @@
     "outboundCounters",
     "tcpInfo",
     "wanBaseline"
+  ],
+  "SliceFailureCode": [
+    "missing_tag",
+    "missing_upstream",
+    "no_usable_entries",
+    "too_many_entries"
   ],
   "SwitchReason": [
     "exitChanged",

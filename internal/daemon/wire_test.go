@@ -131,13 +131,13 @@ func wireSamples(t *testing.T) map[string]any {
 
 	hosts := map[string]bool{fetch.HostKey("Sub.Provider.example"): true}
 	single := listState{MatchSource: domain.FeedSource("single", 2, "Ads", domain.ListFeed{Location: "ref", RefreshEvery: 6 * time.Hour, Holds: domain.SingleHolds()}),
-		Fetch: domain.FeedFetch{ETag: "e", CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
+		Fetch: domain.FeedFetch{ETag: "e", CheckedAt: at, WorkedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
 	catalog := []domain.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "steam", Domains: 12}, {Name: "youtube", Domains: 120, Skipped: 9}}
 	bundle := listState{MatchSource: domain.FeedSource("bundle", 4, "geosite.dat", domain.ListFeed{Location: "ref", RefreshEvery: 24 * time.Hour, Holds: domain.GeoDatHolds(domain.BundleGeoSite, catalog)}),
-		Fetch: domain.FeedFetch{CheckedAt: at, UpdatedAt: at, Outcome: domain.OutcomePartial}}
+		Fetch: domain.FeedFetch{CheckedAt: at, WorkedAt: at, UpdatedAt: at, Outcome: domain.OutcomeOK}}
 	profile := listState{MatchSource: domain.FeedSource("profile", 1, "Roscom", domain.ListFeed{Location: "ref", RefreshEvery: 24 * time.Hour,
 		Holds: domain.ProfileHeld(domain.ProfileHolds{Name: "RoscomVPN", Order: [3]domain.ProfileAction{domain.ActionBlock, domain.ActionProxy, domain.ActionDirect}, Default: domain.ActionProxy})}),
-		Fetch: domain.FeedFetch{CheckedAt: at, UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(rulelist.FailMissingTag), RetryAfter: at.Add(time.Hour),
+		Fetch: domain.FeedFetch{CheckedAt: at, WorkedAt: at.Add(-time.Hour), UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(rulelist.FailMissingTag), RetryAfter: at.Add(time.Hour),
 			Outcome: domain.OutcomeFailed, MissingTags: []string{"geosite:twitch-ads"}}}
 	entries := func(digest string, domains ...string) domain.EntrySet {
 		return domain.EntrySet{Digest: digest, Domains: domains, Skipped: 2}
@@ -388,9 +388,11 @@ func typeOf(e ast.Expr) string {
 func wireEnums(t *testing.T) map[string][]string {
 	failures := append(constsOf(t, "../fetch", "FailureCode"), constsOf(t, "../rulelist", "fetch.FailureCode")...)
 	slices.Sort(failures)
+	sliceFailures := []string{string(rulelist.FailMissingTag), string(rulelist.FailMissingUpstream), string(fetch.FailNoUsableEntries), string(fetch.FailTooManyEntries)}
+	slices.Sort(sliceFailures)
 	return map[string][]string{"DownReason": names(downNames), "SwitchReason": names(reasonNames), "SignalKind": names(kindNames),
 		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames),
-		"FailureCode": failures, "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
+		"FailureCode": failures, "SliceFailureCode": sliceFailures, "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
 		"RefusalReason": constsOf(t, ".", "Reason"),
 		"UpdateOutcome": constsOf(t, ".", "UpdateOutcome"), "UpdateReason": constsOf(t, ".", "UpdateReason"), "CheckFailure": constsOf(t, ".", "CheckFailure")}
 }

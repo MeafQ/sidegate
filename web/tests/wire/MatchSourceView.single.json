@@ -14,6 +14,7 @@
   "fetch": {
     "outcome": "unchanged",
     "checkedAt": "2026-11-04T12:00:00Z",
+    "workedAt": "2026-11-04T12:00:00Z",
     "updatedAt": "2026-11-04T11:00:00Z",
     "failures": 0,
     "failureCode": null,

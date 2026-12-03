@@ -56,7 +56,7 @@ func TestAFetchedListIsParsedAndItsValidatorsKept(t *testing.T) {
 	if !slices.Equal(got.Single.Domains, []string{"domain:example.com"}) || !slices.Equal(got.Single.IPs, []string{"1.1.1.1/32"}) || got.Single.Skipped != 2 {
 		t.Errorf("snapshot %+v", got.Single)
 	}
-	want := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0, UpdatedAt: t0, Outcome: domain.OutcomeOK}
+	want := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0, WorkedAt: t0, UpdatedAt: t0, Outcome: domain.OutcomeOK}
 	if !reflect.DeepEqual(got.Next, want) {
 		t.Errorf("state %+v", got.Next)
 	}
@@ -72,10 +72,10 @@ func TestA304KeepsTheSnapshotAndTheValidatorsItLeavesOut(t *testing.T) {
 		w.Header().Set("ETag", `"v2"`)
 		w.WriteHeader(http.StatusNotModified)
 	})
-	was := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour), Failures: 1, Failure: "timeout"}
+	was := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0.Add(-time.Hour), WorkedAt: t0.Add(-time.Hour), UpdatedAt: t0.Add(-time.Hour), Failures: 1, Failure: "timeout"}
 	got := readSingle(f, srv.URL, was)
 	want := was
-	want.ETag, want.CheckedAt, want.Failures, want.Failure, want.Outcome = `"v2"`, t0, 0, "", domain.OutcomeUnchanged
+	want.ETag, want.CheckedAt, want.WorkedAt, want.Failures, want.Failure, want.Outcome = `"v2"`, t0, t0, 0, "", domain.OutcomeUnchanged
 	if got.Outcome != fetch.Unchanged || !reflect.DeepEqual(got.Next, want) || !got.Single.Empty() {
 		t.Errorf("%+v", got)
 	}

@@ -384,8 +384,18 @@ func readV17Sources(ctx context.Context, tx *sql.Tx) (map[string]v17Source, erro
 			if err != nil {
 				return fmt.Errorf("rule source %s missing tags: %w", id, err)
 			}
-			l.Fetch = domain.FeedFetch{ETag: etag.String, LastModified: lastModified.String, CheckedAt: timeOfMs(checked), UpdatedAt: timeOfMs(updated),
-				Failures: uint32(failures.Int64), Failure: failure.String, RetryAfter: timeOfMs(retry), Outcome: domain.FetchOutcome(outcome.String), MissingTags: tags}
+			outOutcome := domain.FetchOutcome(outcome.String)
+			if outOutcome == "partial" {
+				outOutcome = domain.OutcomeOK
+			}
+			worked := timeOfMs(updated)
+			if outOutcome == domain.OutcomeOK || outOutcome == domain.OutcomeUnchanged {
+				if c := timeOfMs(checked); !c.IsZero() {
+					worked = c
+				}
+			}
+			l.Fetch = domain.FeedFetch{ETag: etag.String, LastModified: lastModified.String, CheckedAt: timeOfMs(checked), WorkedAt: worked, UpdatedAt: timeOfMs(updated),
+				Failures: uint32(failures.Int64), Failure: failure.String, RetryAfter: timeOfMs(retry), Outcome: outOutcome, MissingTags: tags}
 		}
 		out[id] = v17Source{listState: l}
 		return nil

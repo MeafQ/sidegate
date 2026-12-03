@@ -28,8 +28,8 @@ CREATE TABLE match_sources(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name 
 	CHECK((kind='feed') = (location IS NOT NULL AND url_digest IS NOT NULL AND refresh_seconds IS NOT NULL AND paused IS NOT NULL AND holds IS NOT NULL)),
 	CHECK((holds IS 'geodat') = (bundle_kind IS NOT NULL)), CHECK((holds IS 'profile') = (profile_meta IS NOT NULL))) WITHOUT ROWID;
 CREATE TABLE match_source_fetches(source_id TEXT PRIMARY KEY REFERENCES match_sources(id) ON DELETE CASCADE, etag TEXT NOT NULL,
-	last_modified TEXT NOT NULL, checked_at INTEGER, updated_at INTEGER, failures INTEGER NOT NULL, failure TEXT NOT NULL,
-	retry_after INTEGER, outcome TEXT NOT NULL CHECK(outcome IN ('never','ok','unchanged','partial','failed')), missing_tags BLOB) WITHOUT ROWID;
+	last_modified TEXT NOT NULL, checked_at INTEGER, worked_at INTEGER, updated_at INTEGER, failures INTEGER NOT NULL, failure TEXT NOT NULL,
+	retry_after INTEGER, outcome TEXT NOT NULL CHECK(outcome IN ('never','ok','unchanged','failed')), missing_tags BLOB) WITHOUT ROWID;
 CREATE TABLE match_slices(source_id TEXT NOT NULL REFERENCES match_sources(id) ON DELETE CASCADE, slice TEXT NOT NULL, digest TEXT NOT NULL,
 	domains BLOB, ips BLOB, skipped INTEGER NOT NULL, updated_at INTEGER, failure TEXT NOT NULL, PRIMARY KEY(source_id, slice)) WITHOUT ROWID;
 `
@@ -84,11 +84,11 @@ func scanList(r *sql.Rows) (listState, error) {
 	var id, name, kind string
 	var revision int64
 	var text, location, holds, bundle, etag, lastModified, failure, outcome sql.NullString
-	var refresh, checked, updated, retry, failures sql.NullInt64
+	var refresh, checked, worked, updated, retry, failures sql.NullInt64
 	var paused sql.NullBool
 	var digest, catalog, meta, missing []byte
 	if err := r.Scan(&id, &revision, &name, &kind, &text, &location, &digest, &refresh, &paused, &holds, &bundle, &catalog, &meta,
-		&etag, &lastModified, &checked, &updated, &failures, &failure, &retry, &outcome, &missing); err != nil {
+		&etag, &lastModified, &checked, &worked, &updated, &failures, &failure, &retry, &outcome, &missing); err != nil {
 		return listState{}, err
 	}
 	if kind == "manual" {
@@ -127,7 +127,7 @@ func scanList(r *sql.Rows) (listState, error) {
 		if err != nil {
 			return l, fmt.Errorf("list %s missing tags: %w", id, err)
 		}
-		l.Fetch = domain.FeedFetch{ETag: etag.String, LastModified: lastModified.String, CheckedAt: timeOfMs(checked), UpdatedAt: timeOfMs(updated),
+		l.Fetch = domain.FeedFetch{ETag: etag.String, LastModified: lastModified.String, CheckedAt: timeOfMs(checked), WorkedAt: timeOfMs(worked), UpdatedAt: timeOfMs(updated),
 			Failures: uint32(failures.Int64), Failure: failure.String, RetryAfter: timeOfMs(retry), Outcome: domain.FetchOutcome(outcome.String), MissingTags: tags}
 	}
 	return l, nil
@@ -136,7 +136,7 @@ func scanList(r *sql.Rows) (listState, error) {
 // loadLists reads each list with its fetches, and each slice.
 func (s *store) loadLists(ctx context.Context, state *durableState) error {
 	if err := scanAll(ctx, s.writer, `SELECT m.id, m.revision, m.name, m.kind, m.manual_text, m.location, m.url_digest, m.refresh_seconds, m.paused,
-		m.holds, m.bundle_kind, m.catalog, m.profile_meta, f.etag, f.last_modified, f.checked_at, f.updated_at, f.failures, f.failure, f.retry_after,
+		m.holds, m.bundle_kind, m.catalog, m.profile_meta, f.etag, f.last_modified, f.checked_at, f.worked_at, f.updated_at, f.failures, f.failure, f.retry_after,
 		f.outcome, f.missing_tags FROM match_sources m LEFT JOIN match_source_fetches f ON f.source_id=m.id`, func(r *sql.Rows) error {
 		l, err := scanList(r)
 		state.lists[l.ID] = l
@@ -239,10 +239,10 @@ func writeList(l listState, exec func(string, ...any)) error {
 	if outcome == "" {
 		outcome = domain.OutcomeNever
 	}
-	exec(`INSERT INTO match_source_fetches VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET etag=excluded.etag,
-		last_modified=excluded.last_modified, checked_at=excluded.checked_at, updated_at=excluded.updated_at, failures=excluded.failures,
+	exec(`INSERT INTO match_source_fetches VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET etag=excluded.etag,
+		last_modified=excluded.last_modified, checked_at=excluded.checked_at, worked_at=excluded.worked_at, updated_at=excluded.updated_at, failures=excluded.failures,
 		failure=excluded.failure, retry_after=excluded.retry_after, outcome=excluded.outcome, missing_tags=excluded.missing_tags`,
-		string(l.ID), ft.ETag, ft.LastModified, msOrNull(ft.CheckedAt), msOrNull(ft.UpdatedAt), int64(ft.Failures), ft.Failure, msOrNull(ft.RetryAfter), string(outcome), missing)
+		string(l.ID), ft.ETag, ft.LastModified, msOrNull(ft.CheckedAt), msOrNull(ft.WorkedAt), msOrNull(ft.UpdatedAt), int64(ft.Failures), ft.Failure, msOrNull(ft.RetryAfter), string(outcome), missing)
 	return nil
 }
 

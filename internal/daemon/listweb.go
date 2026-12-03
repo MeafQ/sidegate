@@ -64,6 +64,7 @@ type ProfileHoldsDTO struct {
 type FeedFetchDTO struct {
 	Outcome     domain.FetchOutcome `json:"outcome"`
 	CheckedAt   *time.Time          `json:"checkedAt"`
+	WorkedAt    *time.Time          `json:"workedAt"`
 	UpdatedAt   *time.Time          `json:"updatedAt"`
 	Failures    uint32              `json:"failures"`
 	FailureCode *fetch.FailureCode  `json:"failureCode"`
@@ -130,7 +131,7 @@ func listView(l listState, location domain.Secret, hosts map[string]bool, all ma
 	if outcome == "" {
 		outcome = domain.OutcomeNever
 	}
-	fv.Fetch = FeedFetchDTO{Outcome: outcome, CheckedAt: timeDTO(ft.CheckedAt), UpdatedAt: timeDTO(ft.UpdatedAt), Failures: ft.Failures,
+	fv.Fetch = FeedFetchDTO{Outcome: outcome, CheckedAt: timeDTO(ft.CheckedAt), WorkedAt: timeDTO(ft.WorkedAt), UpdatedAt: timeDTO(ft.UpdatedAt), Failures: ft.Failures,
 		FailureCode: failureDTO(ft.Failure), RetryAfter: timeDTO(ft.RetryAfter), MissingTags: append([]string{}, ft.MissingTags...)}
 	view.FeedView = fv
 	return view

@@ -58,7 +58,7 @@ func (r *rig) paste(id domain.MatchSourceID, text string) {
 
 // readOK is a read that took the body, with validators.
 func (r *rig) readOK(etag string) rulelist.SourceRead {
-	return rulelist.SourceRead{Outcome: fetch.Updated, Next: domain.FeedFetch{ETag: etag, CheckedAt: r.clock, UpdatedAt: r.clock, Outcome: domain.OutcomeOK}}
+	return rulelist.SourceRead{Outcome: fetch.Updated, Next: domain.FeedFetch{ETag: etag, CheckedAt: r.clock, WorkedAt: r.clock, UpdatedAt: r.clock, Outcome: domain.OutcomeOK}}
 }
 
 // singleRead is a read of one list's text.

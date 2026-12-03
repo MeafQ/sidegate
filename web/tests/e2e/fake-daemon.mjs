@@ -358,10 +358,14 @@ export const manualList = (id, name, text = "video.example\n", rest = {}) => {
 
 /** A feed as the fake stores it: its URL beside what its view shows, the catalog of a bundle's tags, a profile's buckets as it last read
  * them, and its slices. */
-export const feedList = (id, name, { url = `https://lists.example/${id}`, holds = { kind: "single" }, catalog = [], profile = null, slices = {}, fetch = {}, refreshEverySeconds = 21_600, paused = false, revision = 1, dueAt = H(-5) } = {}) => ({
-  kind: "feed", id, revision, name, url, holds, catalog, profile, refreshEverySeconds, paused, dueAt, slices,
-  fetch: { outcome: "ok", checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, retryAfter: null, missingTags: [], ...fetch },
-})
+export const feedList = (id, name, { url = `https://lists.example/${id}`, holds = { kind: "single" }, catalog = [], profile = null, slices = {}, fetch = {}, refreshEverySeconds = 21_600, paused = false, revision = 1, dueAt = H(-5) } = {}) => {
+  const base = { outcome: "ok", checkedAt: H(1), updatedAt: H(1), failures: 0, failureCode: null, retryAfter: null, missingTags: [], ...fetch }
+  const workedAt = "workedAt" in fetch ? fetch.workedAt : base.outcome === "failed" || base.outcome === "never" ? base.updatedAt : (base.checkedAt ?? base.updatedAt)
+  return {
+    kind: "feed", id, revision, name, url, holds, catalog, profile, refreshEverySeconds, paused, dueAt, slices,
+    fetch: { outcome: base.outcome, checkedAt: base.checkedAt, workedAt, updatedAt: base.updatedAt, failures: base.failures, failureCode: base.failureCode, retryAfter: base.retryAfter, missingTags: base.missingTags },
+  }
+}
 
 /** One rule of a stored route. */
 export const rule = (id, exit, { inline = [], refs = [] } = {}) => ({ id, inline, refs, exit })
@@ -406,7 +410,7 @@ export function homeLibrary({ exits = {} } = {}) {
   const geosite = feedList("geosite", "geosite.dat", {
     url: "https://cdn.example/rules/geosite.dat", holds: { kind: "geodat", format: "geosite" }, refreshEverySeconds: 86_400,
     catalog: GEOSITE.tags,
-    fetch: { outcome: "partial", checkedAt: H(2), updatedAt: H(2) },
+    fetch: { outcome: "ok", checkedAt: H(2), workedAt: H(2), updatedAt: H(2) },
     slices: {
       youtube: tagSlice(GEOSITE.tags.find((t) => t.name === "youtube"), H(2)), google: tagSlice(GEOSITE.tags.find((t) => t.name === "google"), H(2)),
       "category-ads-all": tagSlice(GEOSITE.tags.find((t) => t.name === "category-ads-all"), H(2)),
@@ -1698,7 +1702,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const holdsOfRead = (read) => (read.shape === "single" ? { kind: "single" }
       : read.shape === "geodat" ? { kind: "geodat", format: read.bundle.format }
       : { kind: "profile", profileName: read.profile.name, order: read.profile.order ?? ["block", "proxy", "direct"], defaultExit: read.profile.defaultExit })
-    const synced = () => ({ outcome: "ok", checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null, retryAfter: null, missingTags: [] })
+    const synced = () => ({ outcome: "ok", checkedAt: now(), workedAt: now(), updatedAt: now(), failures: 0, failureCode: null, retryAfter: null, missingTags: [] })
     const urlRefusal = (raw) => (typeof raw !== "string" || raw.trim() === "" ? { status: 422, kind: "validation", reason: "urlMissing", message: "A feed needs a URL." }
       : isDeeplink(raw) ? DEEPLINK
       : canonicalUrl(raw) === null ? { status: 422, kind: "validation", reason: "notHttps", message: "The feed's URL must be an https address." } : null)
@@ -2034,7 +2038,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         const current = s.lists.get(id)
         const { fetch } = current
         const next = failureCode ? { ...fetch, outcome: "failed", checkedAt: now(), failures: fetch.failures + 1, failureCode, missingTags }
-          : { ...fetch, outcome: "ok", checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null, retryAfter: null, missingTags: [] }
+          : { ...fetch, outcome: "ok", checkedAt: now(), workedAt: now(), updatedAt: now(), failures: 0, failureCode: null, retryAfter: null, missingTags: [] }
         const patched = Object.fromEntries(Object.entries(slices).map(([name, patch]) => [name, { ...current.slices[name], ...patch }]))
         s.lists.set(id, { ...current, fetch: next, slices: { ...current.slices, ...patched } })
         announce("list")

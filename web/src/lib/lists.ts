@@ -1,4 +1,4 @@
-import { ago, listFailureWords } from "./format.ts"
+import { ago, listFailureWords, sliceFailureWords } from "./format.ts"
 import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
 
 /* Rulesets as the page names, counts and rates them, and the slices of them a route's rules refer to. A list is pasted text or a
@@ -89,17 +89,21 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
   return lead === null ? count : `${lead} · ${count}`
 }
 
-/** Why a ref matches less than it says: its list is gone, its tag or a profile's list is missing upstream, or its feed's reads fail and it keeps
- * what it last read. Null while all is well, and for one not loaded yet, which a save loads. */
+/** Why a ref needs attention on a route: its list is gone, its slice is frozen on a cached snapshot (warn while it holds entries, bad
+ * when empty), or a single feed has never loaded a snapshot yet. Failing refreshes of feeds with a snapshot belong to Rulesets. */
 export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string }
 
 export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): RefTrouble | null {
   const list = listOf(ref, lists)
   if (list === null) return { tone: "bad", words: "Gone" }
   const slices = slicesOf(ref, lists)
-  if (slices.some((s) => s.failure === "missing_tag")) return { tone: "bad", words: "Missing" }
-  if (slices.some((s) => s.failure === "missing_upstream")) return { tone: "bad", words: "Removed upstream" }
-  if (list.kind === "feed" && refreshTroubled(list)) return { tone: "warn", words: whyFailed(list) }
+  const failed = slices.find((s) => s.failure !== null)
+  if (failed?.failure) {
+    return { tone: slices.some((s) => s.domains + s.ips > 0) ? "warn" : "bad", words: sliceFailureWords(failed.failure) }
+  }
+  if (list.kind === "feed" && list.holds.kind === "single" && list.fetch.workedAt === null && refreshTroubled(list)) {
+    return { tone: "bad", words: `${whyFailed(list)} · No snapshot yet` }
+  }
   return null
 }
 
@@ -200,10 +204,10 @@ export function looksLikeDestination(query: string): boolean {
 /** Whether a feed's last read failed. */
 export const sourceFailing = (feed: FeedView) => feed.fetch.failures > 0 || feed.fetch.outcome === "failed"
 /** Whether a feed is paused on what it cached: no refresh runs until the owner asks, so a failed read is no trouble. */
-export const autoOff = (feed: FeedView) => feed.paused && feed.fetch.updatedAt !== null
+export const autoOff = (feed: FeedView) => feed.paused && feed.fetch.workedAt !== null
 export const refreshTroubled = (feed: FeedView) => sourceFailing(feed) && !autoOff(feed)
-/** Whether a feed's first read is out: never read, not failing, not paused. */
-export const firstReadRuns = (feed: FeedView) => feed.fetch.updatedAt === null && !sourceFailing(feed) && !feed.paused
+/** Whether a feed's first read is out: never worked, not failing, not paused. */
+export const firstReadRuns = (feed: FeedView) => feed.fetch.workedAt === null && !sourceFailing(feed) && !feed.paused
 
 /** Why a feed's last read failed, in words: a profile's missing tags by name. */
 export function whyFailed({ fetch: { failureCode, missingTags } }: FeedView): string {
@@ -211,20 +215,14 @@ export function whyFailed({ fetch: { failureCode, missingTags } }: FeedView): st
   return failureCode ? listFailureWords(failureCode) : "Failed"
 }
 
-/** What is wrong with a list, worst first: a tag or a profile's list a rule refers to is missing, it holds nothing, its reads fail, or a paused
- * profile's last read lacked tags. `fix` says what fixes it: a Retry, or the route a missing slice is used in. */
-export type ListTrouble = { readonly kind: "missing" | "removed" | "empty" | "failing"; readonly tone: "bad" | "warn"; readonly words: string; readonly slices: readonly string[] }
+/** What is wrong with a list on Rulesets: it holds nothing, or its feed's reads fail. Frozen slices belong to the routes that use them. */
+export type ListTrouble = { readonly kind: "empty" | "failing"; readonly tone: "bad" | "warn"; readonly words: string }
 
 export function listTrouble(list: MatchSourceView): ListTrouble | null {
-  const missing = list.slices.filter((s) => s.failure === "missing_tag").map((s) => s.slice)
-  if (missing.length > 0) return { kind: "missing", tone: "bad", slices: missing, words: missing.length === 1 ? `Missing tag: ${missing[0]}` : `${missing.length} tags missing` }
-  const removed = list.slices.filter((s) => s.failure === "missing_upstream").map((s) => s.slice)
-  if (removed.length > 0) return { kind: "removed", tone: "bad", slices: removed, words: `Removed upstream: ${removed.map((r) => bucketLabel(r) ?? r).join(", ")}` }
   const loaded = list.slices.filter((s) => s.updatedAt !== null)
-  const read = list.kind === "manual" || list.fetch.updatedAt !== null
-  if (read && list.slices.length > 0 && loaded.length > 0 && loaded.every((s) => s.domains + s.ips === 0)) return { kind: "empty", tone: "bad", slices: [], words: "No entries" }
-  if (list.kind === "feed" && refreshTroubled(list)) return { kind: "failing", tone: list.fetch.updatedAt === null ? "bad" : "warn", slices: [], words: whyFailed(list) }
-  if (list.kind === "feed" && list.fetch.missingTags.length > 0) return { kind: "missing", tone: "warn", slices: [], words: whyFailed(list) }
+  const read = list.kind === "manual" || list.fetch.workedAt !== null
+  if (read && list.slices.length > 0 && loaded.length > 0 && loaded.every((s) => s.domains + s.ips === 0)) return { kind: "empty", tone: "bad", words: "No entries" }
+  if (list.kind === "feed" && refreshTroubled(list)) return { kind: "failing", tone: list.fetch.workedAt === null ? "bad" : "warn", words: whyFailed(list) }
   return null
 }
 
@@ -241,9 +239,9 @@ export function freshness(list: MatchSourceView, now: number): string {
     const at = list.slices[0]?.updatedAt
     return at ? `Edited ${ago(at, now)}` : "Pasted"
   }
-  const { updatedAt } = list.fetch
-  if (list.paused) return updatedAt === null ? "Auto-refresh off · no snapshot yet" : `Auto-refresh off · Refreshed ${ago(updatedAt, now)}`
-  if (updatedAt !== null) return `Refreshed ${ago(updatedAt, now)}`
+  const { workedAt } = list.fetch
+  if (list.paused) return workedAt === null ? "Auto-refresh off · no snapshot yet" : `Auto-refresh off · Refreshed ${ago(workedAt, now)}`
+  if (workedAt !== null) return `Refreshed ${ago(workedAt, now)}`
   return sourceFailing(list) ? "No snapshot yet" : "Fetching…"
 }
 

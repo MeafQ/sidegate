@@ -111,8 +111,8 @@ func TestABundlesTagsTakeAReadEachAlone(t *testing.T) {
 	check := func(r *rig) {
 		t.Helper()
 		geo := r.c.state.lists["geo"]
-		if geo.Fetch.Outcome != domain.OutcomePartial || geo.Fetch.ETag != "" || geo.Fetch.Failure != "" || !geo.Fetch.UpdatedAt.Equal(r.clock) {
-			t.Errorf("the bundle after a partial read: %+v", geo.Fetch)
+		if geo.Fetch.Outcome != domain.OutcomeOK || geo.Fetch.ETag != `"bundle"` || geo.Fetch.Failure != "" || !geo.Fetch.WorkedAt.Equal(r.clock) || !geo.Fetch.UpdatedAt.Equal(r.clock) {
+			t.Errorf("the bundle after a read missing one tag: %+v", geo.Fetch)
 		}
 		if _, catalog, _ := geo.feedHolds().GeoDat(); len(catalog) != 2 {
 			t.Errorf("the catalog is %v", catalog)
@@ -337,4 +337,33 @@ func TestAFeedsNewURLKeepsWhatRulesStandFor(t *testing.T) {
 		t.Errorf("a new URL kept validators %+v", f)
 	}
 	_ = fetch.Updated
+}
+
+// Even when every used tag of a bundle disappears upstream, the 200 read stays successful, preserves
+// validators, and marks the slices frozen; a never-loaded slice carrying a failure still allows a
+// conditional next read instead of re-downloading the whole bundle forever.
+func TestAMissingSoleTagKeepsFetchHealthyAndValidators(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.geo()
+	r.loadTV()
+	frozen, _ := r.slice("geo", "netflix")
+	r.clock = r.clock.Add(2 * time.Hour)
+	job, due := r.listJob()
+	if !due {
+		t.Fatal("geo not due")
+	}
+	r.answer(job, r.bundleRead([]string{"youtube"}, map[string]rulelist.ListRead{"netflix": lacked("netflix")}))
+	geo := r.c.state.lists["geo"]
+	if geo.Fetch.Outcome != domain.OutcomeOK || geo.Fetch.Failures != 0 || geo.Fetch.Failure != "" || geo.Fetch.ETag != `"bundle"` || !geo.Fetch.WorkedAt.Equal(r.clock) {
+		t.Fatalf("fetch after sole used tag went missing: %+v", geo.Fetch)
+	}
+	if s, _ := r.slice("geo", "netflix"); s.Failure != string(rulelist.FailMissingTag) || s.Entries.Digest != frozen.Entries.Digest {
+		t.Fatalf("sole tag slice: %+v", s)
+	}
+	req := feedRequest(geo, 1, domain.NewSecret("https://lists.example/geosite.dat"), map[domain.SliceRef]domain.Slice{
+		{Source: "geo", Slice: "never"}: {Failure: string(rulelist.FailMissingTag)},
+	}, false)
+	if !req.Conditional {
+		t.Error("never-loaded slice with a body-decided failure disabled conditional requests")
+	}
 }

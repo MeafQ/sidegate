@@ -358,6 +358,9 @@ type bucketList struct {
 // one profile change together or not at all. A failure comes with the answer of the bundle that failed
 // it, if one did, whose Retry-After the source's next read waits for.
 func (f *Fetcher) profileRead(ctx context.Context, p Profile) (ProfileRead, *http.Response, error) {
+	if len(p.Buckets) == 0 {
+		return ProfileRead{}, nil, ErrNoEntries
+	}
 	lists, resp, err := f.resolve(ctx, p, p.Order(), true)
 	if err != nil {
 		return ProfileRead{}, resp, err
@@ -574,6 +577,9 @@ type BucketInfo struct {
 
 func (f *Fetcher) inspectProfile(ctx context.Context, p Profile) (ProfileInspection, error) {
 	order := p.Order()
+	if len(order) == 0 {
+		return ProfileInspection{}, ErrNoEntries
+	}
 	lists, _, err := f.resolve(ctx, p, order, false)
 	if err != nil {
 		return ProfileInspection{}, err

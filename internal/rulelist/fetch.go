@@ -200,7 +200,7 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
 		}
 	}
 	out.Outcome = fetch.Updated
-	out.Next = domain.FeedFetch{CheckedAt: now, UpdatedAt: now, RetryAfter: fetch.Floor(req.State.RetryAfter, now), Outcome: domain.OutcomeOK}
+	out.Next = domain.FeedFetch{CheckedAt: now, WorkedAt: now, UpdatedAt: now, RetryAfter: fetch.Floor(req.State.RetryAfter, now), Outcome: domain.OutcomeOK}
 	if out.Holds != domain.HoldsProfile {
 		out.Next.ETag, out.Next.LastModified = fetch.Validators(resp.Header)
 	}
@@ -433,19 +433,24 @@ func (f *Fetcher) heavily(ctx context.Context, decode func() (Parsed, error)) (P
 	return p, nil
 }
 
-// A rule source's own failure codes, beside the ones every fetch has.
+// A rule source's own fetch failure codes, beside the ones every fetch has.
 const (
 	// A picked tag the bundle lacks, and lists the whole routing has no room for.
 	FailMissingTag     fetch.FailureCode = "missing_tag"
 	FailBudgetExceeded fetch.FailureCode = "budget_exceeded"
-	// A profile's cell its profile no longer holds, kept frozen while a rule refers to it.
-	FailMissingUpstream fetch.FailureCode = "missing_upstream"
 	// A rule source whose URL now holds another shape than it did: a bundle where one list was, or a
 	// profile where a bundle was. What it held stays until the URL holds that again.
 	FailFormatChanged fetch.FailureCode = "format_changed"
 	// A Happ or INCY deeplink, whose lists are pinned, where a routing profile's URL belongs.
 	FailDeeplinkNotSupported fetch.FailureCode = "deeplink_not_supported"
 )
+
+// SliceFailure is why a stored slice stayed frozen on its last snapshot, beside fetch codes a tag
+// read can return (missing_tag, no_usable_entries, too_many_entries).
+type SliceFailure string
+
+// A profile's cell its profile no longer holds, kept frozen while a rule refers to it.
+const FailMissingUpstream SliceFailure = "missing_upstream"
 
 // readFailure is the code for a body that wasn't read into a list: one the list's reader refused, or
 // the stream's own failure.
@@ -494,7 +499,7 @@ func failed(prev domain.FeedFetch, resp *http.Response, code fetch.FailureCode, 
 // unchanged keeps each validator a 304 leaves out.
 func unchanged(prev domain.FeedFetch, resp *http.Response, now time.Time) domain.FeedFetch {
 	next := prev
-	next.CheckedAt, next.Failure, next.Failures, next.RetryAfter = now, "", 0, fetch.Floor(prev.RetryAfter, now)
+	next.CheckedAt, next.WorkedAt, next.Failure, next.Failures, next.RetryAfter = now, now, "", 0, fetch.Floor(prev.RetryAfter, now)
 	next.Outcome, next.MissingTags = domain.OutcomeUnchanged, nil
 	etag, lastModified := fetch.Validators(resp.Header)
 	if etag != "" {

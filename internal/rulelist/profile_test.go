@@ -461,7 +461,7 @@ func TestAProfileFailsWholeForOneBucket(t *testing.T) {
 		t.Errorf("no bundle URL: %+v", l)
 	}
 	ps.set("/profile", []byte(`{"BlockSites":[],"ProxySites":null}`))
-	if l := ps.read(f, "/profile"); l.Outcome != fetch.Updated || len(l.Profile.Buckets) != 0 {
+	if l := ps.read(f, "/profile"); l.Outcome != fetch.FetchFailed || l.Next.Failure != string(fetch.FailNoUsableEntries) {
 		t.Errorf("a profile that holds no bucket now: %+v", l)
 	}
 }
@@ -734,5 +734,18 @@ func TestABundlesRetryAfterHoldsItsProfile(t *testing.T) {
 	got := ps.read(f, "/profile")
 	if got.Outcome != fetch.FetchFailed || got.Next.Failure != "http_429" || got.Next.RetryAfter.Before(t0.Add(2*time.Hour)) {
 		t.Errorf("a profile whose bundle answered 429: %+v", got.Next)
+	}
+}
+
+// A profile whose every bucket is empty fails both Read and Inspect with no_usable_entries, keeping
+// any stored snapshot instead of wiping unused buckets.
+func TestAnAllEmptyProfileFailsReadAndInspect(t *testing.T) {
+	f, ps := newProfileServer(t)
+	ps.set("/empty", ps.profile(`"BlockSites":[],"ProxySites":[]`))
+	if got := ps.read(f, "/empty"); got.Outcome != fetch.FetchFailed || got.Next.Failure != string(fetch.FailNoUsableEntries) {
+		t.Errorf("read all-empty profile: %+v", got.Next)
+	}
+	if _, code := f.Inspect(context.Background(), domain.NewSecret(ps.srv.URL+"/empty")); code != fetch.FailNoUsableEntries {
+		t.Errorf("inspect all-empty profile: %s", code)
 	}
 }

@@ -260,9 +260,9 @@ func (ch *listChange) take(ref domain.SliceRef, was domain.Slice, had bool, entr
 }
 
 // freeze keeps ref's entries, saying why the read gave it nothing.
-func (ch *listChange) freeze(ref domain.SliceRef, was domain.Slice, failure fetch.FailureCode) {
+func (ch *listChange) freeze(ref domain.SliceRef, was domain.Slice, failure string) {
 	next := was
-	next.Failure = string(failure)
+	next.Failure = failure
 	if !sameSlice(next, was) {
 		ch.slices[ref] = next
 	}
@@ -282,10 +282,11 @@ type readUse struct {
 
 // readInto is what read makes of feed l. A failed read and a 304 move its fetch state alone. A single
 // feed's slice takes the body. Each tag a bundle holds of it takes its entries or keeps what it held,
-// saying why: the feed then reads partial, or failed when none took, and keeps no validator, so the next
-// read is of the body. A tag the read wasn't asked for is left as it is. A profile's cells each take
-// their bucket, a new one is added, and one gone goes, but a cell some rule stands for stays as it was,
-// frozen, until the bucket is back or its last rule goes.
+// saying why, while the feed's own fetch stays successful and keeps its validators (every per-tag
+// failure is decided by the body, so a 304 on the same body would say the same). A tag the read wasn't
+// asked for is left as it is. A profile's cells each take their bucket, a new one is added, and one
+// gone goes, but a cell some rule stands for stays as it was, frozen, until the bucket is back or its
+// last rule goes.
 func (c *controller) readInto(l listState, read rulelist.SourceRead, used map[domain.SliceRef]bool, use readUse) listChange {
 	ch := unchangedList(l)
 	if read.Outcome != fetch.Updated {
@@ -295,7 +296,6 @@ func (c *controller) readInto(l listState, read rulelist.SourceRead, used map[do
 	feed, _ := l.Feed()
 	next := read.Next
 	refs := slicesOf(c.state.slices, l.ID)
-	failed, asked := []fetch.FailureCode{}, 0
 	switch feed.Holds.Kind() {
 	case domain.HoldsSingle:
 		ref := domain.SliceRef{Source: l.ID}
@@ -308,11 +308,9 @@ func (c *controller) readInto(l listState, read rulelist.SourceRead, used map[do
 			if !ok {
 				continue
 			}
-			asked++
 			was := c.state.slices[ref]
 			if got.Failure != "" {
-				failed = append(failed, got.Failure)
-				ch.freeze(ref, was, got.Failure)
+				ch.freeze(ref, was, string(got.Failure))
 				continue
 			}
 			ch.take(ref, was, true, got.Snapshot, use.now)
@@ -327,7 +325,7 @@ func (c *controller) readInto(l listState, read rulelist.SourceRead, used map[do
 			case held:
 				ch.take(ref, was, had, entries, use.now)
 			case had && used[ref]:
-				ch.freeze(ref, was, rulelist.FailMissingUpstream)
+				ch.freeze(ref, was, string(rulelist.FailMissingUpstream))
 			case had:
 				ch.deleted, ch.moved = append(ch.deleted, ref), true
 			}
@@ -335,15 +333,10 @@ func (c *controller) readInto(l listState, read rulelist.SourceRead, used map[do
 	}
 	changed := ch.moved || !feed.Holds.Equal(l.feedHolds())
 	ch.list.MatchSource = ch.list.WithFeed(feed)
-	switch {
-	case len(failed) > 0 && len(failed) == asked:
-		next = failedFetch(l.Fetch, failed[0], use.now)
-	case len(failed) > 0:
-		next.Outcome, next.ETag, next.LastModified = domain.OutcomePartial, "", ""
-	case use.forced:
+	if use.forced {
 		next.ETag, next.LastModified = "", ""
 	}
-	if !changed && next.Outcome != domain.OutcomeFailed {
+	if !changed {
 		next.UpdatedAt = l.Fetch.UpdatedAt
 		if next.Outcome == domain.OutcomeOK {
 			next.Outcome = domain.OutcomeUnchanged
@@ -363,8 +356,8 @@ func failedFetch(prev domain.FeedFetch, code fetch.FailureCode, now time.Time) d
 }
 
 // feedRequest is a refresh of l after gen of its commits: its bundle's every stored tag. One made for
-// the body sends no validator, and neither does one while a slice of it isn't loaded: a 304 would say
-// nothing of it.
+// the body sends no validator, and neither does one while a slice of it hasn't been answered yet: a
+// 304 would say nothing of it. A slice that carries a failure was answered by the last body.
 func feedRequest(l listState, gen uint64, location domain.Secret, all map[domain.SliceRef]domain.Slice, forced bool) rulelist.SourceRequest {
 	feed, _ := l.Feed()
 	req := rulelist.SourceRequest{Basis: rulelist.SourceBasis{Source: l.ID, Revision: l.Revision, FetchGen: gen}, Location: location, Holds: feed.Holds.Kind(), State: l.Fetch}
@@ -375,7 +368,7 @@ func feedRequest(l listState, gen uint64, location domain.Secret, all map[domain
 			req.Tags = append(req.Tags, ref.Slice)
 		}
 	}
-	unloaded := slices.ContainsFunc(refs, func(ref domain.SliceRef) bool { return !all[ref].Loaded() })
+	unloaded := slices.ContainsFunc(refs, func(ref domain.SliceRef) bool { s := all[ref]; return !s.Loaded() && s.Failure == "" })
 	req.Conditional = !forced && !unloaded && l.Fetch.ETag+l.Fetch.LastModified != ""
 	return req
 }
