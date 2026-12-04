@@ -1460,7 +1460,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       daemon.set(library([manualList("us", "US streaming", "video.example\n")]))
       await page.goto(daemon.url + "rulesets")
       const listSearch = page.getByRole("textbox", { name: "Search rulesets, tags, or test a domain or IP" }).locator("..")
-      const addList = page.getByRole("button", { name: "Add ruleset" })
+      const addList = page.getByRole("main").getByRole("button", { name: "Add", exact: true })
       await addList.waitFor()
       assert.equal(Math.round((await listSearch.boundingBox()).height), 36, "Rulesets' Search is 36px on touch")
       assert.equal(Math.round((await addList.boundingBox()).height), 36, "+ Add matches Search at 36px on touch")

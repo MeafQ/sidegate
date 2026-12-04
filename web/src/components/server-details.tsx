@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
-import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
+import { ageLine, PoolMark, Quiet, RatingMark, Signed } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
@@ -17,7 +17,7 @@ import { ago, countryName, ms, msPair, protocolWords } from "@/lib/format"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
-import type { ServerView, ProbeResult } from "@/lib/schema"
+import type { ServerView, ProbeResult, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
@@ -82,9 +82,15 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** A server's details, what is known of it and its Test. Closed, by Esc or ×, they give the keys back to `from`, the control they
- * were opened from, while it stands. */
-export function ServerDetails({ server, source, from, onClose }: { server: ServerView; source: string; from?: HTMLElement | null; onClose: () => void }) {
+/** A server's details, what is known of it and its Test, its source named after its mark. Closed, by Esc or ×, they give the keys
+ * back to `from`, the control they were opened from, while it stands. */
+export function ServerDetails({ server, source, from, onClose }: {
+  server: ServerView
+  /** Its source's name, and where its servers come from, null for a source no longer listed. */
+  source: { name: string; origin: SourceView["origin"]["kind"] | null }
+  from?: HTMLElement | null
+  onClose: () => void
+}) {
   const h = server.health
   const now = useNow()
   const [opening, setOpening] = useState(0)
@@ -104,7 +110,7 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
           <DialogTitle>{server.label}</DialogTitle>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <DialogDescription className="flex flex-wrap items-center gap-x-2">
-              <span>{source} · {protocolWords(server.protocol, server.transport)}</span>
+              <span className="inline-flex min-w-0 items-center gap-1">{source.origin !== null && <PoolMark kind={source.origin} className="size-3" />}{source.name} · {protocolWords(server.protocol, server.transport)}</span>
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
             {serverStanding(server) === "usable" && <ServerTest server={server} worded />}

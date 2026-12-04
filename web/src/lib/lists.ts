@@ -89,10 +89,15 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
   return lead === null ? count : `${lead} · ${count}`
 }
 
+/** "14 domains", "1 IP range", "1,906 domains, 12 IP ranges": what a frozen slice still holds, every count with its unit. */
+const heldWords = ({ domains, ips }: { domains: number; ips: number }) =>
+  [domains > 0 ? `${n(domains)} ${domains === 1 ? "domain" : "domains"}` : null, ips > 0 ? `${n(ips)} ${ips === 1 ? "IP range" : "IP ranges"}` : null]
+    .filter((w) => w !== null).join(", ")
+
 /** Why a ref needs attention on a route: its list is gone, its slice is frozen on a cached snapshot (warn while it holds entries, bad
  * when empty), or a single feed has never loaded a snapshot yet. Failing refreshes of feeds with a snapshot belong to Rulesets.
  * `words` is the sidebar's and the heading's, `reason` a chip's card's, `meta` the match picker's row's; `count` what a frozen
- * slice still holds, null when it holds nothing. */
+ * slice still holds in its units, null when it holds nothing. */
 export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string; readonly reason: string; readonly meta: string; readonly count: string | null }
 
 /** A tag a bundle dropped, or a list a profile dropped: frozen on what was cached. */
@@ -108,10 +113,10 @@ export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): Re
   const failed = slices.find((s) => s.failure !== null)
   if (failed?.failure) {
     const held = { domains: slices.reduce((a, s) => a + s.domains, 0), ips: slices.reduce((a, s) => a + s.ips, 0) }
-    const count = held.domains + held.ips > 0 ? countWords(held) : null
+    const count = held.domains + held.ips > 0 ? heldWords(held) : null
     const tone = count === null ? "bad" : "warn"
     const removed = REMOVED[failed.failure]
-    if (removed) return { tone, ...removed, meta: count === null ? "Removed" : `Removed · ${count}`, count }
+    if (removed) return { tone, ...removed, meta: count === null ? "Removed" : `Removed · ${count} cached`, count }
     const words = sliceFailureWords(failed.failure)
     return { tone, words, reason: words, meta: words, count }
   }

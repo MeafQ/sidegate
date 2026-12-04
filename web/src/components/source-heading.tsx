@@ -519,6 +519,6 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
   if (!fix) return <Fact lines={lines} label={label} className={cn(quiet, "justify-center")}>{words}</Fact>
   const action = fix.kind === "support"
     ? <Button asChild size="sm" variant="outline" className="self-start"><a href={fix.href} target="_blank" rel="noreferrer"><LifeBuoyIcon />Support<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
-    : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
+    : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
   return <ActionCard lines={lines} label={label} peek className={cn(quiet, "hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

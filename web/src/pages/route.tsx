@@ -121,7 +121,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const pending = looksLikeDestination(q) && matchError === null && (!testing || match.data === undefined)
 
   const users = stored ? clientsOn(stored, view.slots) : []
-  const troubles = stored ? routeTroubles(stored, view) : []
+  /* A ruleset's trouble is told on its own chip, tinted with a warning sign; the heading keeps only what the Exit does wrong. The list
+   * beside the page still tells them all, so a route with one shows before it is opened. */
+  const troubles = stored ? routeTroubles(stored, view).filter((t) => t.kind !== "lists") : []
   const troubleTone = troubles.some((t) => t.tone === "bad") ? "bad" : "warn"
   const present = users.filter((u) => !u.reverts && u.slot.unifi.client === "present").map((u) => u.slot)
   /* A rule's live state is the first client UniFi has on the route, while the draft holds the rule as stored. */
@@ -342,7 +344,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           )}
 
           <section aria-label="Everything else" data-match={defState ?? undefined}
-            className={cn(CARD, "bg-muted/50 dark:bg-muted/40", defState === "won" && (defSegment.down ? WON_DOWN : WON), defState === "missed" && DIM)}>
+            className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : FALLBACK, defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
               <div className={cn(MATCHES, "flex min-h-10 min-w-0 items-center px-2")}>
@@ -389,8 +391,11 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 /** What the Exit does now, in its column: a press of its own, as tall as the Exit beside it. */
 const SEGMENT = "tap rounded-md px-1.5"
 
+/** Everything else: recessed under the raised rule cards, a grey ground in a light theme; its won tint replaces it whole. */
+const FALLBACK = "bg-muted/75 border-border/80 shadow-none dark:bg-muted/40 dark:border-border"
+
 /** Add rule: the full width of the rules, a dashed box as the Dashboard's Add box is. */
-const ADD_RULE = "bg-muted/50 text-foreground/70 border-muted-foreground/35 hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
+const ADD_RULE = "bg-transparent text-foreground/70 border-border hover:bg-muted/60 dark:bg-muted/50 dark:border-muted-foreground/35 dark:hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
 
 const listedNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 

@@ -1,4 +1,4 @@
-import { entryText, refConflict, refKey, refLabel, refTrouble, sameRef, typedEntry } from "@/lib/lists"
+import { entryText, refConflict, refKey, refKind, refLabel, refTrouble, sameRef, typedEntry, type RefKind } from "@/lib/lists"
 import type { DraftMatch, LeafExit, MatchResponse, MatchSourceView, RouteInput, RouteRuleInput, RouteView, RuleId, SliceRef } from "@/lib/schema"
 import { MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_REFS } from "@/lib/schema"
 import { sameExit } from "@/lib/slots"
@@ -88,16 +88,17 @@ export function drawnOf(response: MatchResponse, rules: readonly DraftRule[]): D
 }
 
 /** A rule's items in words, for its match box and for text search: its refs, troubled first, then its own entries. `ref` names a
- * ref's slice, `at` an entry's place among the rule's own. */
-export type Item = { readonly key: string; readonly label: string; readonly mono: boolean; readonly trouble: ReturnType<typeof refTrouble> } & ({ readonly ref: SliceRef; readonly at: null } | { readonly ref: null; readonly at: number })
+ * ref's slice and `kind` what its ruleset is, `at` an entry's place among the rule's own. */
+export type Item = { readonly key: string; readonly label: string; readonly mono: boolean; readonly trouble: ReturnType<typeof refTrouble> }
+  & ({ readonly ref: SliceRef; readonly kind: RefKind; readonly at: null } | { readonly ref: null; readonly kind: null; readonly at: number })
 
 export function itemsOf(rule: DraftRule, lists: readonly MatchSourceView[]): Item[] {
   const refs = rule.refs.map((ref): Item => {
     const list = lists.find((l) => l.id === ref.source)
-    return { key: `ref:${refKey(ref)}`, label: refLabel(ref, lists), mono: list?.kind !== "manual" && ref.slice !== "", trouble: refTrouble(ref, lists), ref, at: null }
+    return { key: `ref:${refKey(ref)}`, label: refLabel(ref, lists), mono: list?.kind !== "manual" && ref.slice !== "", trouble: refTrouble(ref, lists), ref, kind: refKind(ref, lists), at: null }
   })
   const rank = (i: Item) => (i.trouble?.tone === "bad" ? 0 : i.trouble ? 1 : 2)
-  return [...refs.toSorted((a, b) => rank(a) - rank(b)), ...rule.inline.map((e, at): Item => ({ key: `in:${at}`, label: entryText(e), mono: true, trouble: null, ref: null, at }))]
+  return [...refs.toSorted((a, b) => rank(a) - rank(b)), ...rule.inline.map((e, at): Item => ({ key: `in:${at}`, label: entryText(e), mono: true, trouble: null, ref: null, kind: null, at }))]
 }
 
 /** Whether a rule holds `query` in its words, for text search. */

@@ -49,12 +49,16 @@ describe("A route's rules", () => {
       assert.match(await frozen.innerText(), /^geosite\.dat:anthropic-beta/, "a frozen tag leads on the route")
       assert.equal(await frozen.getAttribute("data-trouble"), "warn")
       assert.equal(await frozen.locator("svg.lucide-triangle-alert").count(), 1, "its warning sign")
+      assert.equal(await frozen.locator("[data-part=kind]").count(), 0, "its warning sign stands in its kind's place")
+      assert.ok(await page.locator("main [data-chip]:not([data-trouble]) [data-part=kind]").count() > 0, "a ruleset's chip leads with its kind")
       assert.equal(await frozen.locator(":not(.sr-only)").getByText(/Removed|Not in/).count(), 0, "no trouble words drawn in the chip")
       const remove = frozen.getByRole("button", { name: "Remove geosite.dat:anthropic-beta", exact: true })
-      assert.equal(await page.evaluate((id) => document.getElementById(id)?.textContent, await remove.getAttribute("aria-describedby")), "Removed from bundle · still matching 14 saved", "its × heard with why")
+      assert.equal(await page.evaluate((id) => document.getElementById(id)?.textContent, await remove.getAttribute("aria-describedby")), "Removed from bundle · using cached snapshot (14 domains)", "its × heard with why")
       await frozen.hover()
       const why = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Removed from bundle" })
-      assert.match(await why.innerText(), /geosite\.dat:anthropic-beta\s+Removed from bundle · still matching 14 saved/)
+      assert.match(await why.innerText(), /geosite\.dat:anthropic-beta\s+Removed from bundle · using cached snapshot \(14 domains\)/)
+      assert.equal(await page.locator("[data-slot=route-heading]").getByText(/Removed from ruleset|rulesets? need attention/).count(), 0, "the heading leaves a ruleset's trouble to its chip")
+      assert.match(await page.locator('a[href$="routes/home"] [data-slot=troubles]').innerText(), /Removed from ruleset/, "the sidebar still tells it before the route is opened")
       assert.equal(await page.locator("[data-part=expand], [data-part=summary-toggle]").count(), 0, "no rule opens or closes")
       assert.equal(await page.getByRole("button", { name: /^(Expand|Collapse) rule/ }).count(), 0)
       assert.equal(await card(page, 4).getByRole("combobox", { name: "Exit of rule 4" }).innerText(), "Direct")
@@ -67,13 +71,39 @@ describe("A route's rules", () => {
     }
   })
 
+  test("the grip stands over the rule's number on a narrow page and beside it on a wide one, and Everything else's box lines up with the rules' at both", async () => {
+    seed()
+    for (const [width, touch] of [[390, true], [1280, false]]) {
+      const { page, close } = await open("routes/home", { width, touch })
+      try {
+        await card(page, 1).waitFor()
+        const grip = await card(page, 1).locator("[data-part=drag]").boundingBox()
+        const n = await card(page, 1).locator("[data-part=n]").boundingBox()
+        const middle = (b, axis) => (axis === "x" ? b.x + b.width / 2 : b.y + b.height / 2)
+        if (width < 640) {
+          assert.ok(n.y >= grip.y + grip.height - 0.5, `${width} px: the number under the grip, ${n.y} and ${grip.y + grip.height}`)
+          assert.ok(Math.abs(middle(n, "x") - middle(grip, "x")) <= 1, `${width} px: the number centred under the grip`)
+          assert.ok(grip.width <= 32.5, `${width} px: the leading track stays 32px`)
+        } else {
+          assert.ok(n.x >= grip.x + grip.width - 0.5, `${width} px: the number right of the grip, ${n.x} and ${grip.x + grip.width}`)
+          assert.ok(Math.abs(middle(n, "y") - middle(grip, "y")) <= 1, `${width} px: the number level with the grip`)
+        }
+        const rule = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
+        const rest = await page.getByRole("region", { name: "Everything else" }).locator(":scope > div > :nth-child(2)").boundingBox()
+        assert.ok(Math.abs(rule.x - rest.x) <= 0.5, `${width} px: Everything else starts where the rules' boxes do, ${rest.x} and ${rule.x}`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("on a phone a box displays every chip with a full-height + on the right, no +N overflow button, and its rule's menu edits its matches", async () => {
     seed()
     const { page, close } = await open("routes/home", { width: 390, touch: true })
     try {
       await card(page, 1).waitFor()
       const line = await chips(page, 1).evaluate((el) => el.firstElementChild.getBoundingClientRect().height)
-      assert.equal(line, 28, "a chip is 28px tall under a finger")
+      assert.equal(line, 30, "a chip is 30px tall under a finger")
       const matchBox = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
       const plus = await box(page, 1).boundingBox()
       const chipBox = await chips(page, 1).boundingBox()
@@ -552,7 +582,7 @@ describe("The route's search", () => {
       assert.equal(await card(page, 1).evaluate((el) => getComputedStyle(el, "::before").content), "none", "no bar beside it")
       await chips(page, 1).locator("[data-lit=won]").first().waitFor()
       assert.ok((await chips(page, 1).locator("[data-lit=won]").first().getAttribute("class")).includes("border-brand"), "its chip in the brand's edge")
-      assert.equal(await page.locator("main [data-chip]:not([data-trouble]) svg:not([data-part=remove-match] svg), main [data-chip] .rounded-full").count(), 0, "no check or dot on a chip")
+      assert.equal(await page.locator("main [data-chip]:not([data-trouble]) svg:not([data-part=remove-match] svg):not([data-part=kind]), main [data-chip] .rounded-full").count(), 0, "no check or dot on a chip, only a ruleset's kind")
       assert.match(await chips(page, 1).locator("[data-chip]").first().innerText(), /youtube/, "the matched chip comes first")
       assert.equal(await card(page, 3).getAttribute("data-match"), "shadowed", "Google's tag holds youtube.com too")
       assert.equal(await dims(card(page, 3)), false, "a shadowed rule stays at full strength")

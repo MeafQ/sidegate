@@ -13,6 +13,8 @@ const seed = (extra = []) => {
   daemon.set(library([...home.lists.values(), ...extra], [...home.routes.values()]))
 }
 const table = (page) => page.locator("[data-slot=lists-table]")
+/** The page's own + Add, apart from the sidebar's Add menu. */
+const addButton = (page) => page.getByRole("main").getByRole("button", { name: "Add", exact: true })
 const row = (page, id) => table(page).locator(`tr[data-list="${id}"]`)
 const cell = (page, id, n) => row(page, id).locator("td").nth(n)
 const shownIds = (page) => table(page).locator("tbody tr[data-list]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-list")))
@@ -285,7 +287,7 @@ describe("Rulesets", () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
-      await page.getByRole("button", { name: "Add ruleset", exact: true }).click()
+      await addButton(page).click()
       const dialog = page.getByRole("dialog", { name: "Add ruleset" })
       await dialog.getByLabel("URL or entries").fill("a.example\nb.example")
       await dialog.getByText("Pasted · 2 entries").waitFor()
@@ -307,7 +309,7 @@ describe("Rulesets", () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
-      await page.getByRole("button", { name: "Add ruleset", exact: true }).click()
+      await addButton(page).click()
       const dialog = page.getByRole("dialog", { name: "Add ruleset" })
       await dialog.getByLabel("URL or entries").fill("https://cdn.example/rules/geosite.dat")
       await dialog.getByText("Already added as geosite.dat").waitFor()
@@ -315,7 +317,7 @@ describe("Rulesets", () => {
       await detailOf(page).locator("[data-slot=tags]").waitFor()
       assert.match(page.url(), /\?inspect=geosite$/)
 
-      await page.getByRole("button", { name: "Add ruleset", exact: true }).click()
+      await addButton(page).click()
       await dialog.getByLabel("URL or entries").fill("https://lists.example/more-ads.txt")
       await dialog.getByText(/^Single ruleset · /).waitFor()
       assert.equal(await dialog.getByLabel("Name").inputValue(), "more-ads.txt")
@@ -336,7 +338,7 @@ describe("Rulesets", () => {
     const { page, close } = await open("rulesets")
     try {
       await page.getByText("No rulesets").waitFor()
-      await page.getByRole("button", { name: "Add ruleset" }).click()
+      await addButton(page).click()
       await page.getByRole("dialog", { name: "Add ruleset" }).waitFor()
     } finally {
       await close()

@@ -36,8 +36,8 @@ describe("a ref", () => {
   })
 
   test("says a frozen tag or profile bucket at warn while cached, a gone list at bad, and leaves feed fetch failures to Rulesets", () => {
-    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from bundle", meta: "Removed · 1", count: "1" })
-    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from profile", meta: "Removed · 1 range", count: "1 range" })
+    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from bundle", meta: "Removed · 1 domain cached", count: "1 domain" })
+    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from profile", meta: "Removed · 1 IP range cached", count: "1 IP range" })
     assert.equal(refTrouble(ref("profile", "block:domains"), lists), null, "feed refresh failure belongs to Rulesets, not route chips")
     assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Gone", reason: "Ruleset deleted", meta: "Gone", count: null })
     assert.equal(refTrouble(ref("bundle", "netflix"), lists), null)

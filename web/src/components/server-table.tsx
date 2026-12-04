@@ -1,5 +1,5 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SplitIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -12,35 +12,66 @@ import { countryDrawing } from "@/components/flag"
 import { STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { ageLine, PingFigures, Quiet, RatingMark } from "@/components/status"
+import { ageLine, DotMark, PingFigures, PoolMark, Quiet, RatingMark } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
-import { carryCell, carryExit, carryName, type Carry } from "@/lib/slots"
+import { carryCell, carryExit, carryName, type Carry, type CarryCell } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** The In use cell: the slots in ink, wrapped rather than cut, then one muted qualifier, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the keyboard's focus.
- * Short multi-word slot names (like "Apple TV") stay together with non-breaking spaces so wrapping happens between names; long names (like "Living room television") wrap at word boundaries rather than mid-character. */
-function InUseCell({ carries }: { carries: readonly Carry[] }) {
+/** The Used by cell: the slots in ink, each after its dot, wrapped rather than cut, then one muted qualifier after what it is, a rule's
+ * route mark or its pool's, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the
+ * keyboard's focus. Short multi-word slot names (like "Apple TV") stay together with non-breaking spaces so wrapping happens between
+ * names; long names (like "Living room television") wrap at word boundaries rather than mid-character, a dot never parted from the
+ * name's first word. Each dot is decoration: the slot's state is its tile's to say, and a card's label says the routes. */
+function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   const cell = carryCell(carries.map((c) => ({ ...c, slot: c.slot.length <= 14 ? c.slot.replaceAll(" ", "\u00a0") : c.slot })))
   if (!cell) return <Quiet>—</Quiet>
-  if (cell.complete) return <span className="block min-w-0 whitespace-normal break-words">{cell.lead}</span>
+  if (cell.complete) return <span className="block min-w-0 whitespace-normal break-words"><Lead cell={cell} /></span>
   /* Its label says every route, so the words it draws are not heard. */
   const words = (
     <span aria-hidden className="block min-w-0 whitespace-normal break-words">
-      <span>{cell.lead}</span>
+      <Lead cell={cell} />
       {/* The space before the dot can't break, so the dot ends the slots' line and a qualifier that wraps starts its own bare. */}
-      {cell.qualifier !== null && <><Quiet className="whitespace-nowrap"> ·</Quiet> <Quiet className="inline-block max-w-full truncate align-bottom">{cell.qualifier}</Quiet></>}
+      {cell.qualifier !== null && (
+        <>
+          <Quiet className="whitespace-nowrap"> ·</Quiet>{" "}
+          <Quiet className="inline-block max-w-full truncate align-bottom">
+            {cell.qualifier.mark === "rule" ? <SplitIcon aria-hidden className={INLINE_MARK} /> : cell.qualifier.mark !== null && <PoolMark kind={cell.qualifier.mark} className={INLINE_MARK} />}
+            {cell.qualifier.words}
+          </Quiet>
+        </>
+      )}
       {cell.more > 0 && <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>}
     </span>
   )
-  const lines = carries.map((c) => ({ name: carryName(c), words: carryExit(c) }))
-  return <Fact lines={lines} label={`In use: ${carries.map((c) => `${carryName(c)}, ${carryExit(c)}`).join("; ")}`} side="left" className="-my-1.5 min-w-0 flex-row items-center">{words}</Fact>
+  const lines: Line[] = carries.map((c) => ({
+    name: carryName(c), mark: <DotMark look={c.dot} decorative />,
+    words: carryExit(c), drawn: <span className="inline-flex items-center gap-1.5">{c.pool !== null && <PoolMark kind={c.pool} className="size-3" />}{carryExit(c)}</span>,
+  }))
+  return <Fact lines={lines} label={`Used by: ${carries.map((c) => `${carryName(c)}, ${carryExit(c)}`).join("; ")}`} side="left" className="-my-1.5 min-w-0 flex-row items-center">{words}</Fact>
 }
 
-/** What a table has beyond its dot, Country, Name, Protocol, Ping, Stability, In use and Test. A source's own table has no Source,
+/** A 12px mark inline before words that wrap or cut, as the text sits. */
+const INLINE_MARK = "text-muted-foreground mr-1 inline size-3 align-[-0.125em]"
+
+/** The cell's slots, a `, ` between them, each led by its dot, kept on the line with the name's first word. */
+function Lead({ cell }: { cell: CarryCell }) {
+  return cell.lead.map(({ slot, dot }, i) => {
+    const cut = slot.indexOf(" ")
+    const [first, rest] = cut < 0 ? [slot, ""] : [slot.slice(0, cut), slot.slice(cut)]
+    return (
+      <span key={`${i}:${slot}`}>
+        {i > 0 && ", "}
+        <span className="whitespace-nowrap"><span className="mr-1 inline-flex align-middle"><DotMark look={dot} decorative /></span>{first}</span>{rest}
+      </span>
+    )
+  })
+}
+
+/** What a table has beyond its dot, Country, Name, Protocol, Ping, Stability, Used by and Test. A source's own table has no Source,
  * only a group's has boxes, and only a pasted source's has each server's Edit. */
 type Shape = { ofSource: boolean; ofGroup: boolean; ofManual: boolean }
 
@@ -108,7 +139,10 @@ const COUNTRY: Facet = { key: "country", label: "Country", values: {
 } }
 const SOURCE: Facet = { key: "source", label: "Source", values: {
   of: (s) => [s.source],
-  draw: (id, n) => ({ words: sourceName(n.sources, id) }),
+  draw: (id, n) => {
+    const origin = n.sources.find((x) => x.id === id)?.origin.kind
+    return { words: sourceName(n.sources, id), ...(origin && { mark: <PoolMark kind={origin} /> }) }
+  },
   /* Every source, so a group's rule can name one that has no server now. */
   offered: (_, n) => n.sources.map((x) => x.id as string),
 } }
@@ -156,7 +190,7 @@ export function passes(field: FieldValue, s: ServerView, named: ReadonlySet<stri
   return values.length === 0 || has.some((v) => values.includes(v)) !== not
 }
 
-type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" | "ping" | "stability" | "inUse" | "test" | "edit"
+type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" | "ping" | "stability" | "usedBy" | "test" | "edit"
 
 /** One column: whether a table has it, which filters its header opens, and the width below which it hides. No header sorts:
  * each tab has one order, `Order`. A hidden column's filters stay in the chip line's Filter button. A `compact` column's
@@ -304,8 +338,8 @@ export const COLUMNS: Column[] = [
   { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-22 @max-[51.5rem]/main:w-16", head: "text-right",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
-    render: (_, r) => <InUseCell carries={r.uses} /> },
+  { key: "usedBy", label: "Used by", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[66rem]/main:w-40", head: "pl-4", cell: "pl-4",
+    render: (_, r) => <UsedByCell carries={r.uses} /> },
   { key: "test", label: "Test", hide: "@max-[31.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
   { key: "edit", label: "Edit", has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },

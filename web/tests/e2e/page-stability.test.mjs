@@ -90,7 +90,7 @@ describe("the Stability column", () => {
           assert.equal(await rowOf(page, label).getByRole("button", { name: heard(label) }).count(), 1, `${theme}: a screen reader hears ${label}'s cell as its level and its card`)
         }
         assert.ok(Math.abs((await right(rowOf(page, "Germany · proxy").locator("td").nth(5))) - pingRight) <= 1, `${theme}: Ping ends at its header's right edge`)
-        assert.deepEqual(await dashTones(rowOf(page, "Estonia · proxy")), ["muted", "muted", "muted"], `${theme}: Ping's and In use's empty dashes are muted, and Stability's`)
+        assert.deepEqual(await dashTones(rowOf(page, "Estonia · proxy")), ["muted", "muted", "muted"], `${theme}: Ping's and Used by's empty dashes are muted, and Stability's`)
 
         const list = await openMenu(page)
         const heading = list.locator("[cmdk-group-heading]").filter({ hasText: "Single servers" })
@@ -554,8 +554,8 @@ describe("the reference feed", () => {
     const among = (values) => ({ not: false, values })
     daemon.set({ groups: new Map([["lw", groupView("lw", 1, { name: "Acme", members: { sources: among(["acme"]), countries: among([]), protocols: among([]), include: ".", exclude: "", box: null } }, [], daemon.catalogue())]]) })
     const TABS = { "servers": "Amsterdam", "groups/lw": "USA · proxy", "sources/acme": "USA · proxy", "sources/aurora": "Amsterdam" }
-    const SAME = ["Status", "Country", "Source", "Protocol", "Ping", "Stability", "In use", "Test"]
-    const HIDES = ["Source", "Protocol", "In use", "Test"]
+    const SAME = ["Status", "Country", "Source", "Protocol", "Ping", "Stability", "Used by", "Test"]
+    const HIDES = ["Source", "Protocol", "Used by", "Test"]
     const WIDTHS = Array.from({ length: 125 }, (_, i) => 360 + i * 10)
     const headers = () => [...document.querySelectorAll("thead th")].filter((th) => th.offsetWidth > 0).map((th) => {
       const column = th.getBoundingClientRect()

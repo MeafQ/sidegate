@@ -15,9 +15,10 @@ import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, counted } from "@/lib/for
 import { skippedOf, skippedWords } from "@/lib/feed"
 import { RATING_WORDS, STANDING_WORDS, rate, serverStanding } from "@/lib/health"
 import { feedOrder } from "@/lib/outbound"
+import { useServerIndex } from "@/lib/queries"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, ServerView, SlotView, SourceView, View } from "@/lib/schema"
-import { carryExit, carryName, defaultRoute, exitWords, routesOf, ruleWords, type Carry } from "@/lib/slots"
+import { carryExit, carryName, defaultRoute, exitWords, poolKind, routesOf, ruleWords, slotDot, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Whether an Exit is this source or group. */
@@ -28,16 +29,20 @@ const isExit = (row: Exitable, exit: Exit) =>
 const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) =>
   new Set(slots.flatMap((slot) => routesOf(slot, routes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
-/** Which routes a server carries, and through what: a slot by its name, a rule by its slot's and its place, and the pool a
- * route goes through. Group or source membership alone isn't use. On `here`'s own tab, a route whose Exit is `here` names no pool. */
-function carrying(server: ServerView, slots: SlotView[], view: View, here?: Exitable): Carry[] {
-  return slots.flatMap((slot) => [{ ...defaultRoute(slot, view.routes), slot: slot.name, rule: null }, ...slot.rules.map((rule) => ({ ...rule, slot: slot.name, rule: ruleWords(slot.rules, rule.id) }))]).flatMap(({ exit, appliedServer, slot, rule }): Carry[] => {
+/** Which routes a server carries, and through what: a slot by its name and its dot, a rule by its slot's and its place, and the pool a
+ * route goes through with its kind. Group or source membership alone isn't use. On `here`'s own tab, a route whose Exit is `here`
+ * names no pool. */
+function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>, here?: Exitable): Carry[] {
+  return slots.flatMap((slot) => {
+    const named = { slot: slot.name, dot: slotDot(slot, index) }
+    return [{ ...defaultRoute(slot, view.routes), ...named, rule: null }, ...slot.rules.map((rule) => ({ ...rule, ...named, rule: ruleWords(slot.rules, rule.id) }))]
+  }).flatMap(({ exit, appliedServer, slot, dot, rule }): Carry[] => {
     const words = exitWords(exit, view.groups, view.sources, new Map(), view.routes)
-    if (exit.kind === "server") return exit.server === server.id ? [{ slot, rule, via: null, exit: null }] : []
+    if (exit.kind === "server") return exit.server === server.id ? [{ slot, dot, rule, via: null, exit: null, pool: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
     const named = !(gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit)))
-    return [{ slot, rule, via: named ? words : null, exit: words }]
+    return [{ slot, dot, rule, via: named ? words : null, exit: words, pool: poolKind(exit, view.sources) }]
   })
 }
 
@@ -184,7 +189,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
    * screen hides stays in reach. */
   const lineFields = columns.flatMap(fieldsOf)
 
-  const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, here)])), [pool, view, here]))
+  const index = useServerIndex()
+  const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, index, here)])), [pool, view, index, here]))
   const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
     /* Each word narrows further. */
@@ -295,7 +301,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sourceName(sources, detailed.source)} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={{ name: sourceName(sources, detailed.source), origin: sources.find((x) => x.id === detailed.source)?.origin.kind ?? null }} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
       {source && editing && edited && <EditServer key={edited.id} source={source} server={edited} from={editing.from} onClose={() => setEditing(null)} />}
     </>
   )

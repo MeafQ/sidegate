@@ -2,7 +2,7 @@
  * IPv4 address, whose answer is drawn in the rows themselves. Any number of rows expand in place to what their list holds and what
  * of it is edited.
  *
- * Slots: [Search · + Add ruleset]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
+ * Slots: [Search · + Add]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
  * Name, its Used by, and a bar of its count and its actions. A Name is [chevron · kind icon · name] [pencil] [count], the count in a
  * card's bar instead, a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row,
  * or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions, outlined as a source heading's: a feed's
@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Dotted, Fact, Tip, type Line } from "@/components/card"
+import { Dotted, Fact, Tip, UsedByLabel, type Line } from "@/components/card"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
@@ -350,7 +350,7 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3", open && [OPEN_EDGE, row.found === null && "bg-muted/25 dark:bg-muted/20 border-foreground/20"], CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount={false} />
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
-            {used && <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 pt-1"><Quiet className="shrink-0">Used by</Quiet><UsedBy row={row} view={view} test={test} className="flex-1" /></div>}
+            {used && <div className="flex min-w-0 items-start gap-x-2 pt-1"><UsedByLabel className="text-muted-foreground" /><UsedBy row={row} view={view} test={test} className="min-w-0 flex-1" /></div>}
             {/* Every card's bar: its count at the start, its actions at the end. */}
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
               <span className="mr-auto flex items-center"><ListCount list={row.list} /></span>
@@ -556,7 +556,7 @@ function Lists({ view }: { view: View }) {
     return (
       <div className="min-w-0">
         <EmptyState icon={<ListTreeIcon />} title="No rulesets">
-          <Button onClick={add}><PlusIcon />Add ruleset</Button>
+          <Button onClick={add}><PlusIcon />Add</Button>
         </EmptyState>
         {dialogsDrawn}
       </div>
@@ -569,7 +569,7 @@ function Lists({ view }: { view: View }) {
         <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rulesets, tags, or test a domain or IP" placeholder="Search rulesets, tags, or test a domain/IP…"
           className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
         <Button className="shrink-0" onClick={add}>
-          <PlusIcon />Add ruleset
+          <PlusIcon />Add
         </Button>
         {refused !== null && <Quiet className="basis-full" aria-label={`${typed}: ${refused}`}><span role="status">{refused}</span></Quiet>}
       </Toolbar>

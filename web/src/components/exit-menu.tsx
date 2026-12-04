@@ -12,7 +12,7 @@ import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/co
 import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { routeTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
-import { ageLine, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
+import { ageLine, PingFigures, PoolMark, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Held } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
@@ -20,7 +20,7 @@ import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
-import { exitServers, exitWords, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
+import { exitServers, exitWords, poolKind, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
@@ -469,6 +469,7 @@ export function ExitMenu(props: ExitMenuProps) {
   const [opened, setOpened] = useState<Opened>(null)
   const [hold, setHold] = useState<Hold>("always")
   const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
+  const pool = value === null ? null : poolKind(value, sources)
   return (
     <Picker busy={busy} onOpenChange={(on) => { if (on) setHold("always"); setOpened(null) }}>
       <PickerTrigger variant={variant} label={label} pending={pending} className={className}>
@@ -476,6 +477,7 @@ export function ExitMenu(props: ExitMenuProps) {
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "route" && <SplitIcon className="text-muted-foreground" aria-hidden />}
+          {pool !== null && <PoolMark kind={pool} />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />

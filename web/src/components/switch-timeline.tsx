@@ -8,11 +8,11 @@ import { failureOf, type Read } from "@/components/page"
 import { ServerName, ServerNameWaiting } from "@/components/server"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
+import { MarkIcon, PoolMark, Quiet, RatingMark, SlotDot, type Mark } from "@/components/status"
 import { REASON_WORDS, REPLACED_WORDS, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
 import type { LineageId, ReplacedEvent, ServerView, Selection, SlotView, SourceView, SwitchEvent, SwitchReason, Verdict } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
-import { listed, pastDownWords, usageName } from "@/lib/slots"
+import { pastDownWords, usageName } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 const REASON_MARK: Record<SwitchReason, Mark> = {
@@ -30,7 +30,7 @@ const RESULT: Record<Verdict, { rating: ServerRating; words: string }> = {
 }
 
 /** What names a server: the server list, the sources, and the list's read. */
-type Names = { servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; list: Read<unknown> }
+type Names = { servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name" | "origin">[]; list: Read<unknown> }
 
 /** A side of a move. A server's name keeps its room and its source's name after it gives way first, so a narrow line cuts
  * "· Acme" before "Netherlands". */
@@ -184,7 +184,7 @@ const END = "col-start-2 row-start-1 flex items-start gap-1.5"
  * above the row's press, so a press on it opens its own card, and the chevron under it, so a press there opens the row. While the
  * server list's read has failed, a server's name is a control of its own, so the trigger is the reason alone, its press still
  * stretched over the row. */
-function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; moved: string; last: boolean }) {
+function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; moved: Moved; last: boolean }) {
   const [open, setOpen] = useState(false)
   const opens = event.evidence.length > 0
   const nests = failureOf(names.list) !== null
@@ -197,7 +197,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
     <>
       <span className={FIRST}>
         {reason}
-        {moved && <span className="text-muted-foreground">{moved}</span>}
+        {moved.length > 0 && <span className="text-muted-foreground"><MovedNames moved={moved} servers={names.servers} /></span>}
       </span>
       {twoLines && (
         <span className={SECOND}><Moved from={<SelectionWords selection={event.from} names={names} />} to={<SelectionWords selection={event.to} names={names} />} /></span>
@@ -237,6 +237,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
 
 function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Names; last: boolean }) {
   const twoLines = event.previousLabel !== event.label
+  const source = names.sources.find((s) => s.id === event.source)
   return (
     <li className="relative flex gap-3">
       <div className="flex flex-col items-center pt-2.5">
@@ -247,7 +248,7 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
         <div className={cn(LINES, "row-span-2 grid-rows-subgrid")}>
           <div className={FIRST}>
             <span className="font-medium">{REPLACED_WORDS}</span>
-            <span className="text-muted-foreground">{names.sources.find((s) => s.id === event.source)?.name}</span>
+            {source && <span className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5"><PoolMark kind={source.origin.kind} className="size-3" />{source.name}</span>}
           </div>
           <span className={SECOND}>{twoLines ? <Moved from={<span className="min-w-0">{event.previousLabel}</span>} to={<span>{event.label}</span>} /> : <span>{event.label}</span>}</span>
         </div>
@@ -257,13 +258,26 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
   )
 }
 
-/** What a switch moved, by name: a rule, as its slot and its list, or every slot that has a route on what moved. */
-function movedWords({ owner, slots: moved }: SwitchEvent, slots: readonly Pick<SlotView, "id" | "name" | "rules">[]): string {
-  if (owner.kind !== "rule") return listed(slots.filter((s) => moved.includes(s.id)).map((s) => s.name))
+/** What a switch moved: a rule, named by its slot and its list, or every slot that has a route on what moved, by its name. */
+type Moved = readonly { readonly slot: SlotView; readonly name: string }[]
+
+function movedOf({ owner, slots: moved }: SwitchEvent, slots: readonly SlotView[]): Moved {
+  if (owner.kind !== "rule") return slots.filter((s) => moved.includes(s.id)).map((slot) => ({ slot, name: slot.name }))
   const slot = slots.find((s) => s.id === owner.slot)
-  if (!slot) return ""
+  if (!slot) return []
   const rule = slot.rules.find((r) => r.id === owner.rule)
-  return rule ? usageName({ slot, rule }) : `${slot.name} (Removed rule)`
+  return [{ slot, name: rule ? usageName({ slot, rule }) : `${slot.name} (Removed rule)` }]
+}
+
+/** "Home, Desk and Apple TV", each after its slot's dot as it stands now. The dot is decoration: the row says what moved, not how
+ * each slot is now. */
+function MovedNames({ moved, servers }: { moved: Moved; servers: Names["servers"] }) {
+  return moved.map(({ slot, name }, i) => (
+    <Fragment key={slot.id}>
+      {i > 0 && (i === moved.length - 1 ? " and " : ", ")}
+      <span className="inline-flex items-center gap-1.5"><SlotDot slot={slot} servers={servers} decorative />{name}</span>
+    </Fragment>
+  ))
 }
 
 type Entry = { at: number; key: string } & ({ event: SwitchEvent } | { replaced: ReplacedEvent })
@@ -280,7 +294,7 @@ export function SwitchTimeline({ events, replaced = [], names, slots, limit }: {
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col">
         {visible.map((e, i) => "event" in e
-          ? <Row key={e.key} event={e.event} names={names} moved={movedWords(e.event, slots)} last={i === visible.length - 1} />
+          ? <Row key={e.key} event={e.event} names={names} moved={movedOf(e.event, slots)} last={i === visible.length - 1} />
           : <ReplacedRow key={e.key} event={e.replaced} names={names} last={i === visible.length - 1} />)}
       </ol>
       {shown < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setShown(entries.length)}>Show all {entries.length}</Button>}

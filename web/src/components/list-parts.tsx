@@ -2,7 +2,7 @@
  * destination test found in a list. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { ListIcon, PackageIcon, RssIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ListIcon, PackageIcon, RssIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
 import { Quiet } from "@/components/status"
 import { addressParts, bucketLabel, countWords, kindOf, type ListKind } from "@/lib/lists"
@@ -32,7 +32,7 @@ export const openingAt = ({ route, rules }: RouteUse) => {
   return rule ? ruleAt(route.id, rule.id) : routeAt(route.id)
 }
 
-/** "Home · Work": a route by its name, each a link to it at the first rule that uses the list, wrapping inline with no dot at a
+/** "Home · Work": a route by its name after a route's mark, each a link to it at the first rule that uses the list, wrapping inline with no dot at a
  * line's start or end (`InlineLinks`). A long name truncates, and the name is its title. */
 export function RouteLinks({ uses, className }: { uses: readonly RouteUse[]; className?: string }) {
   if (uses.length === 0) return <Quiet>—</Quiet>
@@ -40,8 +40,9 @@ export function RouteLinks({ uses, className }: { uses: readonly RouteUse[]; cla
     <InlineLinks slot="route-links" className={className}>
       {uses.map((u) => (
         <InlineItem key={u.route.id}>
-          <TextLink asChild className="max-w-full min-w-0">
+          <TextLink asChild className="max-w-full min-w-0 gap-1.5">
             <Link to={openingAt(u)} title={u.route.name} className="inline-flex max-w-full min-w-0 items-center">
+              <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
               <LinkWords className="min-w-0 truncate">{u.route.name}</LinkWords>
             </Link>
           </TextLink>
@@ -101,8 +102,9 @@ export function SliceChip({ slice }: { slice: FoundSlice }) {
 function UseLine({ use }: { use: FoundUse }) {
   const to = use.rule ? ruleAt(use.route.id, use.rule.id) : routeAt(use.route.id)
   return (
-    <TextLink asChild data-wins={use.wins || undefined} className={cn("max-w-full min-w-0", use.wins ? "text-foreground font-medium" : "text-muted-foreground")}>
+    <TextLink asChild data-wins={use.wins || undefined} className={cn("max-w-full min-w-0 gap-1.5", use.wins ? "text-foreground font-medium" : "text-muted-foreground")}>
       <Link to={to} title={use.route.name}>
+        <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
         <LinkWords className="min-w-0 truncate">{use.route.name}</LinkWords>
       </Link>
     </TextLink>

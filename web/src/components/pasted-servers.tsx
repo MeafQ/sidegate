@@ -106,7 +106,7 @@ export function useServerAdding(source: SourceView) {
   const [opening, setOpening] = useState<number | null>(null)
   const open = () => setOpening(added.landings)
   const dialog = opening !== null && opening === added.landings && <AddServers source={source} onClose={() => setOpening(null)} />
-  const button = <Button variant="outline" className="shrink-0" onClick={open}><PlusIcon />Add</Button>
+  const button = <Button className="shrink-0" onClick={open}><PlusIcon />Add</Button>
   return { open, button, dialog }
 }
 

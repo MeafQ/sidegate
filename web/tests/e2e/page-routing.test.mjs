@@ -147,8 +147,8 @@ describe("routes on the board, in deletes and in Events", () => {
       await page.goto(`${daemon.url}events`)
       for (const words of ["Apple TV (rule 1)", "Apple TV (Removed rule)", "EU and Apple TV"]) await page.getByText(words, { exact: true }).waitFor()
       await page.goto(`${daemon.url}servers`)
-      const carries = rowOf(page, "Frankfurt").locator('[aria-label^="In use: "]').filter({ hasText: "Apple TV" })
-      await until(async () => (await carries.getAttribute("aria-label").catch(() => "")) === "In use: Apple TV (rule 1), Single server", "the server says which rule it carries, a single server's never Direct")
+      const carries = rowOf(page, "Frankfurt").locator('[aria-label^="Used by: "]').filter({ hasText: "Apple TV" })
+      await until(async () => (await carries.getAttribute("aria-label").catch(() => "")) === "Used by: Apple TV (rule 1), Single server", "the server says which rule it carries, a single server's never Direct")
       assert.equal(await shownWords(carries), "Apple TV · rule 1", "the slot, then the rule's place")
     } finally {
       await close()

@@ -8,7 +8,7 @@
  * The row the inspector shows, in the page beside it, takes `shownRow`: its tint and its left edge in the primary ink. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
+import { InlineItem, InlineLinks, LinkWords, TextLink, UsedByLabel } from "@/components/card"
 import { SlotDot } from "@/components/status"
 import { revealing } from "@/lib/slots"
 import type { MatchSourceView, RouteView, ServerView, SlotView, View } from "@/lib/schema"
@@ -105,7 +105,7 @@ export function ClientLinks({ users, servers }: { users: readonly { slot: SlotVi
   if (users.length === 0) return null
   return (
     <div data-slot="used-by" className="text-muted-foreground flex min-w-0 items-start gap-x-2 pointer-coarse:pt-3">
-      <span className="flex min-h-6 shrink-0 items-center">Used by</span>
+      <UsedByLabel />
       <InlineLinks className="flex-1">
         {users.map(({ slot, reverts }) => (
           <InlineItem key={`${slot.id}:${reverts}`}>

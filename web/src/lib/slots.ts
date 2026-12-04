@@ -101,7 +101,9 @@ export type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating
 /** A slot's dot: its fill, its words, and whether it pulses. Every state of a slot's routes is one row below, the first that holds, so a
  * slot with rules is never drawn as its default alone. While it serves on a server not rated good, the server's reasons are in its
  * words. It pulses while any route moves or is checked, whatever its row, so a move never hides what still carries. */
-export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>): { fill: SlotDotFill; words: string; pulse: boolean } {
+export type SlotDotLook = { readonly fill: SlotDotFill; readonly words: string; readonly pulse: boolean }
+
+export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>): SlotDotLook {
   if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: dotWords(slot), pulse: false }
   const routes = routesOf(slot)
   const rules = routes.slice(1)
@@ -437,12 +439,27 @@ export const routeNoteWords = (note: RouteNote): string => {
   }
 }
 
+/** A pool as its mark draws it: a group, a source by where its servers come from, or All servers. */
+export type PoolKind = "group" | "remote" | "manual" | "all"
+
+/** The pool an Exit reaches its servers through, null for a server, Direct, Block, a route, or a source no longer listed. */
+export function poolKind(exit: Exit, sources: readonly Pick<SourceView, "id" | "origin">[]): PoolKind | null {
+  switch (exit.kind) {
+    case "group": return "group"
+    case "all": return "all"
+    case "source": return sources.find((s) => s.id === exit.source)?.origin.kind ?? null
+    default: return null
+  }
+}
+
 /** What a route straight on one server says its Exit is in the Servers table: never Direct, which is the Exit to the WAN. */
 export const SINGLE_SERVER = "Single server"
 
-/** One route a server carries: its slot's name, its rule's list when it is a rule, the pool it goes through when that says more
- * than the server, and its Exit in words, null when the route is straight on the server. */
-export type Carry = { readonly slot: string; readonly rule: string | null; readonly via: string | null; readonly exit: string | null }
+/** One route a server carries: its slot's name and dot, its rule's list when it is a rule, the pool it goes through when that says
+ * more than the server, and its Exit in words with its pool's kind, both null when the route is straight on the server. */
+export type Carry = {
+  readonly slot: string; readonly dot: SlotDotLook; readonly rule: string | null; readonly via: string | null; readonly exit: string | null; readonly pool: PoolKind | null
+}
 
 /** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
 export const carryExit = ({ exit }: Pick<Carry, "exit">): string => exit ?? SINGLE_SERVER
@@ -450,14 +467,25 @@ export const carryExit = ({ exit }: Pick<Carry, "exit">): string => exit ?? SING
 /** A carry by name: its slot's, and a rule's list after it. */
 export const carryName = ({ slot, rule }: Pick<Carry, "slot" | "rule">): string => (rule ? `${slot} (${rule})` : slot)
 
-/** The Servers table's In use cell: the slots in ink, one muted qualifier, a rule's list or else the pool, or how many more routes
- * past the two slots it names, and whether it says all there is: every route a slot's default straight on this server, each slot
- * named. Whatever it leaves out, its card says. */
-export function carryCell(carries: readonly Carry[]): { lead: string; qualifier: string | null; more: number; complete: boolean } | null {
+/** The Servers table's Used by cell: the slots in ink, each after its dot, one muted qualifier, a rule's list or else the pool, after
+ * what it is, or how many more routes past the two slots it names, and whether it says all there is: every route a slot's default
+ * straight on this server, each slot named. Whatever it leaves out, its card says. */
+export type CarryCell = {
+  readonly lead: readonly { readonly slot: string; readonly dot: SlotDotLook }[]
+  readonly qualifier: { readonly words: string; readonly mark: "rule" | PoolKind | null } | null
+  readonly more: number
+  readonly complete: boolean
+}
+
+export function carryCell(carries: readonly Carry[]): CarryCell | null {
   if (carries.length === 0) return null
   const plain = carries.every((c) => c.rule === null && c.exit === null)
-  if (carries.length === 1) return { lead: carries[0].slot, qualifier: carries[0].rule ?? carries[0].via, more: 0, complete: plain }
-  const names = [...new Set(carries.map((c) => c.slot))].slice(0, 2)
-  const more = carries.length - names.length
-  return { lead: names.join(", "), qualifier: null, more, complete: plain && more === 0 }
+  if (carries.length === 1) {
+    const [c] = carries
+    const qualifier = c.rule !== null ? { words: c.rule, mark: "rule" as const } : c.via !== null ? { words: c.via, mark: c.pool } : null
+    return { lead: [{ slot: c.slot, dot: c.dot }], qualifier, more: 0, complete: plain }
+  }
+  const lead = [...new Map(carries.map((c) => [c.slot, { slot: c.slot, dot: c.dot }])).values()].slice(0, 2)
+  const more = carries.length - lead.length
+  return { lead, qualifier: null, more, complete: plain && more === 0 }
 }

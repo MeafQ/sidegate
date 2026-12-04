@@ -114,12 +114,12 @@ describe("the Servers table", () => {
   const H = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
   const names = (page) => page.locator("tbody tr td:nth-child(3)").allInnerTexts()
 
-  test("17. Status, Country, Name, Source, Protocol, Ping, Stability and In use, with no Score, best first", async () => {
+  test("17. Status, Country, Name, Source, Protocol, Ping, Stability and Used by, with no Score, best first", async () => {
     const { page, close } = await open("servers")
     try {
       await rowOf(page, "Frankfurt").waitFor()
       const headers = (await page.locator("thead th").allInnerTexts()).map((h) => h.replace(/\s+/g, " ").trim())
-      assert.deepEqual(headers.slice(0, 8), ["Status", "Country", "Name", "Source", "Protocol", "Ping p50 / p95", "Stability", "In use"], "Source shows with one source")
+      assert.deepEqual(headers.slice(0, 8), ["Status", "Country", "Name", "Source", "Protocol", "Ping p50 / p95", "Stability", "Used by"], "Source shows with one source")
       assert.ok(!headers.some((x) => /Score|Up 7d/.test(x)), "All servers has no Score")
       assert.match(await rowOf(page, "Frankfurt").innerText(), /VLESS · TCP/)
       assert.equal(await page.getByRole("button", { name: "Group by config" }).count(), 0)
@@ -748,14 +748,14 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. at 360 px the row a group is on is marked and tinted, though it isn't the first row and In use is hidden, its name flush with the others'", async () => {
+  test("17. at 360 px the row a group is on is marked and tinted, though it isn't the first row and Used by is hidden, its name flush with the others'", async () => {
     const { page, close } = await open("groups/all-aurora", { width: 360 })
     try {
       await rowOf(page, "Paris").waitFor()
       assert.deepEqual((await page.locator("tbody tr td:nth-child(4)").allInnerTexts()).map((x) => x.trim()), ["Frankfurt", "Amsterdam", "Paris"], "the daemon's order puts the server in use second")
-      assert.equal(await page.locator("thead th", { hasText: "In use" }).isVisible(), false, "In use is hidden")
+      assert.equal(await page.locator("thead th", { hasText: "Used by" }).isVisible(), false, "Used by is hidden")
       assert.deepEqual(await page.locator("tbody tr").evaluateAll((trs) => trs.map((tr) => tr.getAttribute("data-in-use"))), [null, "true", null], "only the row in use is marked")
-      assert.equal(await page.locator("tbody").getByRole("img", { name: /^In use: / }).count(), 0, "no second dot beside the name")
+      assert.equal(await page.locator("tbody").getByRole("img", { name: /^Used by: / }).count(), 0, "no second dot beside the name")
       const looks = await page.locator("tbody tr").evaluateAll((trs) => trs.map((tr) => getComputedStyle(tr).backgroundColor))
       assert.ok(looks[1] !== looks[0] && looks[0] === looks[2], `only the row in use is tinted: ${looks}`)
       const lefts = await page.locator("tbody tr td:nth-child(4) [data-slot=server-name]").evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().left)))
@@ -1135,19 +1135,19 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. In use wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
+  test("17. Used by wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
     owners()
     daemon.set({ slots: new Map(["eu", "home", "lab", "office", "kids"].map((id) => daemon.slot(id)).map((slot) => [slot.id, { ...slot, name: { eu: "Home", home: "Apple TV" }[slot.id] ?? slot.name }])) })
     let wrapped = 0
     for (const width of [900, 1024, 1100, 1280]) {
       const { page, close } = await open("servers", { width })
       try {
-        const cell = rowOf(page, "Amsterdam").locator("td[data-col=inUse]")
+        const cell = rowOf(page, "Amsterdam").locator("td[data-col=usedBy]")
         await cell.getByText(/Apple/).waitFor()
         const [lines, apple] = await cell.evaluate((td) => {
           const text = [...td.querySelectorAll("*")].flatMap((el) => [...el.childNodes]).find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.includes("Apple"))
           const all = document.createRange()
-          all.selectNodeContents(text)
+          all.selectNodeContents(td)
           const at = text.textContent.indexOf("Apple")
           const name = document.createRange()
           name.setStart(text, at)

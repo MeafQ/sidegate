@@ -20,7 +20,7 @@ import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, Fact, LinkWords, TextLink, type Line } from "@/components/card"
-import { Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
+import { Pending, PoolMark, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
@@ -30,7 +30,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, nextSlotName, outageOf, ownerOf, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -262,7 +262,18 @@ function RouteExit({ route, view, servers }: { route: Route; view: View; servers
     return <span className="text-muted-foreground flex min-w-0 items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? "Block" : "Direct"}</span></span>
   }
   if (exit.kind === "server") return <span className="flex min-w-0"><ServerName id={exit.server} servers={servers} sources={view.sources} withProvider={false} /></span>
-  return <span className="text-foreground min-w-0 truncate">{exitWords(exit, view.groups, view.sources, servers)}</span>
+  return <PoolWords exit={exit} view={view} servers={servers} className="text-foreground" />
+}
+
+/** A pool as an Exit, its mark before its name: a group's, a source's, All servers'. */
+function PoolWords({ exit, view, servers, className }: { exit: Exit; view: View; servers: Map<ServerView["id"], ServerView>; className?: string }) {
+  const kind = poolKind(exit, view.sources)
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
+      {kind !== null && <PoolMark kind={kind} />}
+      <span className="truncate">{exitWords(exit, view.groups, view.sources, servers)}</span>
+    </span>
+  )
 }
 
 /** Where a route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
@@ -273,7 +284,7 @@ function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Ro
   if (route.exit.kind === "block") return <span className="flex min-w-0 items-center gap-1.5"><BanIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Block</span></span>
   const on = drawnServer(route)
   if (on && servers.has(on)) return <span className="flex min-w-0"><ServerName id={on} servers={servers} sources={view.sources} withProvider={false} /></span>
-  return <Quiet className="min-w-0 truncate">{exitWords(route.exit, view.groups, view.sources, servers)}</Quiet>
+  return <PoolWords exit={route.exit} view={view} servers={servers} className="text-muted-foreground" />
 }
 
 /** One route of a routed slot as its tile's routes name it: a rule by what it matches, or Everything else, with its Exit. */

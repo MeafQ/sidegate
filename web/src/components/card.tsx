@@ -366,11 +366,11 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
   )
 }
 
-/** A link of words alone: in ink, 24px tall at least and 44px under a finger, its focus ring its own. A button that moves something
+/** A link of words alone: in ink, 24px tall at least, 28px under a finger with a 44px hit area, its focus ring its own. A button that moves something
  * on the page, as a list's source moves the inspector; with `asChild` the router's `Link` it holds. Its words underline in
  * `LinkWords`, so a mark or a muted word beside them in it stays plain. */
 export function TextLink({ asChild = false, className, ...props }: ComponentProps<"button"> & { asChild?: boolean }) {
-  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 min-w-0 items-center rounded-sm text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className), ...props }
+  const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 pointer-coarse:min-h-7 min-w-0 items-center rounded-sm text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className), ...props }
   return asChild ? <Slot.Root {...own} /> : <button type="button" {...own} />
 }
 
@@ -381,14 +381,18 @@ export const LinkWords = ({ className, children }: { className?: string; childre
 /** Links that wrap inline, a `·` between two that share a line and none at a line's start or end, as a route's Used by runs: "Home ·
  * Work". Each `InlineItem` draws its dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for
  * a focus ring, so the dot that would start a line is always cut, at any text size. It clips sideways only, so a link's 44px hit
- * area under a finger stays whole above and below it, and wrapped lines stand 44px apart under a finger. */
+ * area under a finger stays whole above and below it. Under a finger wrapped lines stand 10px apart: a 28px link's hit area reaches 8px
+ * past it, short of the next line's link, so no press lands on a neighbour. */
 export function InlineLinks({ slot, className, children }: { slot?: string; className?: string; children: ReactNode }) {
   return (
     <span data-slot={slot} data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", className)}>
-      <span className="-ml-4 flex flex-wrap items-center gap-y-1 pointer-coarse:gap-y-5">{children}</span>
+      <span className="-ml-4 flex flex-wrap items-center gap-y-1 pointer-coarse:gap-y-2.5">{children}</span>
     </span>
   )
 }
+
+/** "Used by" before a run of `InlineLinks`, as tall as a `TextLink` so it stands level with the run's first line. */
+export const UsedByLabel = ({ className }: { className?: string }) => <span className={cn("flex min-h-6 shrink-0 items-center pointer-coarse:min-h-7", className)}>Used by</span>
 
 /** One of `InlineLinks`' items: its dot, then what it holds, kept on one line, its link cut where the run is narrower. The dot is
  * drawn, not text, so a copy, a find on the page and a screen reader meet the names alone. */
