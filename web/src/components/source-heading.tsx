@@ -198,8 +198,8 @@ function WeekCard({ week, children }: { week: Week; children: ReactNode }) {
     ),
   }]
   const held = { open, onOpenChange: (on: boolean) => { setOpen(on); if (!on) setPlace(null) } }
-  /* Its label says the week, so the strip and the count it draws are not heard. */
-  return <Fact label={weekSpoken(week)} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
+  /* Its label starts with "7d" (and the trouble count when drawn) so visible text stands in the accessible name. */
+  return <Fact label={`7d: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
 /** "7d" muted, the week's 100px strip, then from 7 failovers their count in the trouble's colour. Its card is the week's readout
@@ -224,7 +224,7 @@ function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnTy
       <svg data-slot="week-strip" aria-hidden width={STRIP_WIDTH} height={10} viewBox={`0 0 ${STRIP_WIDTH} 10`} className="shrink-0 overflow-visible">
         <WeekLine week={week} width={STRIP_WIDTH} gap={STRIP_GAP} height={10} />
       </svg>
-      {trouble && <Toned tone={trouble.tone}>{week.failovers}</Toned>}
+      {trouble && <>{" "}<Toned tone={trouble.tone}>{week.failovers}</Toned></>}
     </>
   )
   return <WeekCard week={week}>{strip}</WeekCard>

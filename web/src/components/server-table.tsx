@@ -16,7 +16,8 @@ import { ageLine, DotMark, PingFigures, PoolMark, Quiet, RatingMark } from "@/co
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { stabilityOf } from "@/lib/failures"
-import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
+import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
+import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
 import { carryCell, carryExit, carryName, type Carry, type CarryCell } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -51,7 +52,24 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
     name: carryName(c), mark: <DotMark look={c.dot} decorative />,
     words: carryExit(c), drawn: <span className="inline-flex items-center gap-1.5">{c.pool !== null && <PoolMark kind={c.pool} className="size-3" />}{carryExit(c)}</span>,
   }))
-  return <Fact lines={lines} label={`Used by: ${carries.map((c) => `${carryName(c)}, ${carryExit(c)}`).join("; ")}`} side="left" className="-my-1.5 min-w-0 flex-row items-center">{words}</Fact>
+  return <Fact lines={lines} label={usedByLabel(carries, cell)} side="left" className="-my-1.5 min-w-0 flex-row items-center">{words}</Fact>
+}
+
+/** A server's Used by accessible name, keeping the visible summary verbatim inside the label while still naming every route and its Exit. */
+function usedByLabel(carries: readonly Carry[], cell: CarryCell): string {
+  if (carries.length === 1) {
+    const [c] = carries
+    if (cell.qualifier?.mark === "rule") return `Used by: ${c.slot} · ${cell.qualifier.words}, ${carryExit(c)}`
+    if (cell.qualifier !== null) {
+      const exit = carryExit(c)
+      return exit === cell.qualifier.words ? `Used by: ${c.slot} · ${exit}` : `Used by: ${c.slot} · ${cell.qualifier.words}, ${exit}`
+    }
+    return `Used by: ${c.slot}, ${carryExit(c)}`
+  }
+  const lead = cell.lead.map((l) => l.slot.replaceAll("\u00a0", " ")).join(", ")
+  const shown = cell.more > 0 ? `${lead} +${cell.more}` : lead
+  const detail = carries.map((c) => `${carryName(c)}, ${carryExit(c)}`).join("; ")
+  return `Used by: ${shown} — ${detail}`
 }
 
 /** A 12px mark inline before words that wrap or cut, as the text sits. */
@@ -300,13 +318,14 @@ const PING_WIDE = "@max-[49.5rem]/main:hidden"
 /** "25 / 35 ms", and the typical ping alone on a phone, against the column's right edge. A ping over a day old is muted, and its
  * card says how old. */
 function PingCell({ health, offline }: { health: ServerView["health"]; offline: boolean }) {
+  const wide = useMainWide(49.5)
   const age = pingAge(health)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
-  const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={PING_WIDE} />
+  const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
   /* An offline server's last ping is struck through: it says nothing of a server that answers no check now. */
   if (offline) return <span title={`${pingPair(health)}, before it went offline`} className="text-muted-foreground line-through">{words}</span>
   if (!age) return <span title={pingPair(health)}>{words}</span>
-  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingPair(health)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span>{words}</span></Fact>
+  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span aria-hidden className="contents">{words}</span></Fact>
 }
 
 /** A compact column's header stands 4px in from its neighbours, and 12px from the table's edge as the table's first column: its 14px

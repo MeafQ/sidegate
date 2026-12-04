@@ -13,7 +13,8 @@ import { useNow } from "@/lib/clock"
 import { focusLost } from "@/lib/focus"
 import { stabilityOf } from "@/lib/failures"
 import { clock, ms } from "@/lib/format"
-import { pingPair } from "@/lib/health"
+import { pingPair, pingSpoken } from "@/lib/health"
+import { useMainWide } from "@/lib/main-width"
 import type { Exit, ServerView, View } from "@/lib/schema"
 import { exitWords, ownerOf, poolOnline, type ExitSegment, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -128,9 +129,9 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
 /** A read-only segment's own look; the row it stands in sets its height, edges and padding. */
 const SEGMENT = "flex h-7 shrink-0 items-center justify-end gap-1.5 text-xs pointer-coarse:text-sm leading-none font-normal tabular-nums whitespace-nowrap pointer-coarse:h-9"
 /** A segment's ping: the typical and tail figures, the tail left out on a narrow page, on the flag's centre line. Its button's label
- * says both, so the figures it draws are not heard. */
-const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
-  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate leading-none"><PingFigures p50={p50} p95={p95} p95ClassName="@max-row/main:hidden" /></span>)
+ * matches what is drawn so visible text stays part of the accessible name at every width. */
+const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], wide: boolean) =>
+  (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate leading-none"><PingFigures p50={p50} p95={p95} p95ClassName={wide ? undefined : "hidden"} /></span>)
 
 /** The segment `exitSegment` names, at the end of a rule's Exit, read-only: the daemon picks a pool's server. A live pool's is the
  * flag and ping of the server it is on, whose card names the server and says its ping and stability; Switching while it moves; or
@@ -138,6 +139,7 @@ const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"]) =>
  * server's is its ping alone, its card the same as a pool's, so every segment's ping ends in one column; or Offline. `className` places it in its row. */
 export function RouteSegment({ segment, servers, view, className }: { segment: ExitSegment; view: View; servers: Servers; className?: string }) {
   const now = useNow()
+  const wide = useMainWide(40)
   const at = cn(SEGMENT, className)
   switch (segment.kind) {
     case "none": return null
@@ -159,9 +161,9 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
       const stability = stabilityOf(server.health, now)
       const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
       return (
-        <Fact asChild lines={lines} label={`${server.label}: ${pingPair(server.health)}. ${stability.heard}`} side="left">
+        <Fact asChild lines={lines} label={`${server.label}: ${pingSpoken(server.health, wide)}. ${stability.heard}`} side="left">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
-            <span aria-hidden className="contents">{ping(server.health)}</span>
+            <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
         </Fact>
       )
@@ -182,10 +184,10 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
       const stability = stabilityOf(server.health, now)
       const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
       return (
-        <Fact asChild lines={lines} label={`${line.lastKnown ? LAST_KNOWN : "Server"}: ${server.label}. Ping ${pingPair(server.health)}. ${stability.heard}`} side="left">
+        <Fact asChild lines={lines} label={`${line.lastKnown ? LAST_KNOWN : "Server"}: ${server.label}. Ping ${pingSpoken(server.health, wide)}. ${stability.heard}`} side="left">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
             <Flag code={server.country.code} />
-            <span aria-hidden className="contents">{ping(server.health)}</span>
+            <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
         </Fact>
       )

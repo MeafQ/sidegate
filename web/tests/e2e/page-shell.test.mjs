@@ -1496,4 +1496,87 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       await close()
     }
   })
+
+  test("sidebar Item focus-visible ring meets >= 3:1 contrast against --sidebar and --sidebar-accent in light and dark mode", async () => {
+    const measureContrast = (page) => page.evaluate(() => {
+      const el = document.activeElement
+      if (!el) throw new Error("no activeElement")
+      const shadow = getComputedStyle(el).boxShadow
+      const splitTop = (s) => {
+        const out = []
+        let depth = 0, start = 0
+        for (let i = 0; i < s.length; i++) {
+          if (s[i] === "(") depth++
+          else if (s[i] === ")") depth--
+          else if (s[i] === "," && depth === 0) { out.push(s.slice(start, i).trim()); start = i + 1 }
+        }
+        if (start < s.length) out.push(s.slice(start).trim())
+        return out
+      }
+      const activeLayer = splitTop(shadow).find((layer) => /\b[1-9]\d*(?:\.\d+)?px\b/.test(layer))
+      const colorMatch = activeLayer?.match(/((?:rgba?|oklab|oklch|color)\([^)]+\))/)
+      if (!colorMatch) throw new Error(`no visible ring layer in box-shadow: ${shadow}`)
+      const ringCss = colorMatch[1]
+      const opaqueAncestor = (node) => {
+        for (let cur = node.parentElement; cur; cur = cur.parentElement) {
+          const bg = getComputedStyle(cur).backgroundColor
+          if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg
+        }
+        return getComputedStyle(document.body).backgroundColor
+      }
+      const sidebarBg = opaqueAncestor(el)
+      const itemBg = getComputedStyle(el).backgroundColor
+
+      // Composite via 2D canvas so Chromium resolves oklab/oklch/rgba identically to rendered pixels.
+      const sample = (bg, fg) => {
+        const c = document.createElement("canvas")
+        c.width = c.height = 1
+        const ctx = c.getContext("2d")
+        ctx.fillStyle = bg
+        ctx.fillRect(0, 0, 1, 1)
+        if (fg) {
+          ctx.fillStyle = fg
+          ctx.fillRect(0, 0, 1, 1)
+        }
+        return [...ctx.getImageData(0, 0, 1, 1).data]
+      }
+      const lum = ([r, g, b]) => [r, g, b].map((v) => {
+        const s = v / 255
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }).reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0)
+      const ratio = (a, b) => {
+        const [la, lb] = [lum(a), lum(b)]
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+      }
+      const backdrop = itemBg === "rgba(0, 0, 0, 0)" ? sample(sidebarBg) : sample(sidebarBg, itemBg)
+      const backdropCss = `rgb(${backdrop[0]}, ${backdrop[1]}, ${backdrop[2]})`
+      const ring = sample(backdropCss, ringCss)
+      return { ratio: ratio(ring, backdrop), ringCss, backdropCss, shadow }
+    })
+
+    for (const theme of ["light", "dark"]) {
+      const { page, close } = await open("servers", { width: 1280, theme })
+      try {
+        await nav(page).getByRole("link", { name: "Dashboard" }).waitFor()
+        // Focus via keyboard Tab so :focus-visible matches.
+        await page.locator("body").click({ position: { x: 1, y: 1 } })
+        await page.keyboard.press("Tab") // Skip to content
+        await page.keyboard.press("Tab") // Dashboard (inactive, on --sidebar)
+        const inactive = await measureContrast(page)
+        assert.ok(inactive.ratio >= 3, `${theme} inactive sidebar Item ring contrast ${inactive.ratio.toFixed(2)}:1 < 3:1 (${inactive.ringCss} on ${inactive.backdropCss})`)
+
+        // Tab until we reach the active current-page link ("All servers", on --sidebar-accent).
+        for (let i = 0; i < 10; i++) {
+          const isCurrent = await page.evaluate(() => document.activeElement?.getAttribute("aria-current") === "page")
+          if (isCurrent) break
+          await page.keyboard.press("Tab")
+        }
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-current")), "page", `${theme}: reached active sidebar Item`)
+        const active = await measureContrast(page)
+        assert.ok(active.ratio >= 3, `${theme} active sidebar Item ring contrast ${active.ratio.toFixed(2)}:1 < 3:1 (${active.ringCss} on ${active.backdropCss})`)
+      } finally {
+        await close()
+      }
+    }
+  })
 })

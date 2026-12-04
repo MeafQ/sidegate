@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the Servers table, a server's week and its details.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { acme, groupView, server, slotView } from "./fake-daemon.mjs"
+import { acme, groupView, library, routeOf, rule as routeRule, ruleView, server, slotView } from "./fake-daemon.mjs"
 import {
   servePage, auroraWithDown, BASE, browser, card, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
   rowsOf, shownWords, showOthers, tableOf, toast, toneOf, until, weekButton, weekPlace,
@@ -864,13 +864,13 @@ describe("the Servers table", () => {
     const { page, close } = await open("sources/aurora")
     try {
       const week = weekButton(page)
-      assert.match(await week.getAttribute("aria-label"), /^2 failovers in the last 7 days, in use on [12] of them$/)
+      assert.match(await week.getAttribute("aria-label"), /^7d: 2 failovers in the last 7 days, in use on [12] of them$/)
       await week.hover()
       assert.match(await weekPlace(page, { failover: 0 }), /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 2 In use 15m$/, "its six hours with failovers, and the quarter hour in use")
       assert.doesNotMatch(await card(page).innerText(), /%|Probe| h in use/)
       daemon.set({ analytics: () => [] })
       await page.reload()
-      await until(async () => (await weekButton(page).getAttribute("aria-label").catch(() => "")) === "No failovers in the last 7 days, not in use", "nothing used it")
+      await until(async () => (await weekButton(page).getAttribute("aria-label").catch(() => "")) === "7d: No failovers in the last 7 days, not in use", "nothing used it")
     } finally {
       await close()
     }
@@ -1453,6 +1453,88 @@ describe("a pasted source's servers one at a time", () => {
       await rowOf(page, "Alpha").getByRole("button", { name: "Alpha", exact: true }).click()
       await details(page, "Alpha").getByRole("button", { name: "Test" }).waitFor()
       assert.equal(await details(page, "Alpha").getByRole("button", { name: /Edit/ }).count(), 0, "a pasted server's details are its diagnostics and Test alone")
+    } finally {
+      await close()
+    }
+  })
+
+  test("UsedByCell accessible names include visible text for rule, pool, and +N summaries (WCAG 2.5.3)", async () => {
+    const wcagNorm = (s) => s.replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,\-./:;<=>?@[\]^_`{|}~]/g, "").replace(/\s+/g, " ").trim().toLowerCase()
+    const exits = Array.from({ length: 5 }, (_, i) => (i === 4 ? { kind: "server", server: "l-fra" } : { kind: "direct" }))
+    const lib = library([], [routeOf("home", "Home", { kind: "direct" }, exits.map((exit, i) => routeRule(`r${i + 1}`, exit, { inline: [`d${i + 1}.example`] })))])
+    const tv = slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "home" }, rules: exits.map((exit, i) => ruleView(`r${i + 1}`, exit)) }, lib.routes)
+    const poolSlot = (id, name, serverId) => ({
+      ...slotView(id, 2, { name, exit: { kind: "group", group: AURORA } }),
+      server: serverId, appliedServer: serverId,
+      runtime: { ...slotView(id, 2, { name, exit: { kind: "group", group: AURORA } }).runtime, applied: { kind: "up", server: serverId } },
+    })
+    daemon.set({
+      ...lib,
+      slots: new Map([
+        ["tv", tv],
+        ["eu", poolSlot("eu", "EU", "l-ams")],
+        ["s1", poolSlot("s1", "NL only", "l-par")],
+        ["s2", poolSlot("s2", "Work", "l-par")],
+        ["s3", poolSlot("s3", "Lab", "l-par")],
+      ]),
+    })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      for (const [serverLabel, wantShown] of [
+        ["Frankfurt", "Apple TV · rule 5"],
+        ["Amsterdam", "EU · All Aurora"],
+        ["Paris", "NL only, Work +1"],
+      ]) {
+        const btn = rowOf(page, serverLabel).locator('[aria-label^="Used by: "]')
+        await btn.waitFor()
+        const shown = await btn.evaluate((el) => el.textContent.replace(/\s+/g, " ").trim())
+        const name = await btn.getAttribute("aria-label")
+        assert.equal(shown, wantShown, `${serverLabel} visible text`)
+        assert.ok(wcagNorm(name).includes(wcagNorm(shown)), `${serverLabel}: "${name}" must include visible "${shown}"`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("ServerDetails without a Test button focuses Close instead of Country and pops no tooltip over Health", async () => {
+    daemon.set({
+      catalogue: daemon.catalogue().map((l) => (
+        l.id === "l-fra" ? { ...l, presence: "missing", missingSince: new Date(Date.now() - 3600e3).toISOString() }
+          : l.id === "l-par" ? { ...l, supported: false }
+            : l
+      )),
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, members: { ...g.members, box: "ticked" }, ticked: [...new Set([...g.ticked, "l-fra"])] }])),
+    })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      for (const [label, country] of [["Frankfurt", "Germany"], ["Paris", "France"]]) {
+        await rowOf(page, label).getByRole("button", { name: label, exact: true }).click()
+        const dialog = details(page, label)
+        await dialog.waitFor()
+        assert.equal(await dialog.getByRole("button", { name: /^Test/ }).count(), 0, `${label}: no Test button`)
+        const active = await page.evaluate(() => ({
+          slot: document.activeElement?.getAttribute("data-slot"),
+          label: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim(),
+        }))
+        assert.equal(active.slot, "dialog-close", `${label}: opening details without Test focuses Close, not ${active.label}`)
+        assert.equal(await page.locator("[role=tooltip]").count(), 0, `${label}: no Country tooltip pops over Health on open`)
+        // Keyboard users can still Tab to the Country Fact and intentionally open its tooltip card.
+        await page.keyboard.press("Tab")
+        const countryBtn = dialog.getByRole("button", { name: new RegExp(`^${country}:`) })
+        assert.equal(await countryBtn.evaluate((el) => document.activeElement === el), true, `${label}: Tab reaches Country Fact`)
+        await page.locator("[role=tooltip]").waitFor()
+        await page.keyboard.press("Escape")
+        await until(async () => (await page.locator("[role=tooltip]").count()) === 0, `${label}: first Esc closes tooltip`)
+        await page.keyboard.press("Escape")
+        await dialog.waitFor({ state: "detached" })
+      }
+      // Usable server still auto-focuses Test with no tooltip open.
+      await rowOf(page, "Amsterdam").getByRole("button", { name: "Amsterdam", exact: true }).click()
+      const usableDialog = details(page, "Amsterdam")
+      await usableDialog.getByRole("button", { name: "Test" }).waitFor()
+      assert.equal(await usableDialog.getByRole("button", { name: "Test" }).evaluate((el) => document.activeElement === el), true, "usable server still focuses Test")
+      assert.equal(await page.locator("[role=tooltip]").count(), 0, "usable server opens with no tooltip")
     } finally {
       await close()
     }

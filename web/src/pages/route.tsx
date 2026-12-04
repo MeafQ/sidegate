@@ -346,7 +346,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           <section aria-label="Everything else" data-match={defState ?? undefined}
             className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : FALLBACK, defState === "missed" && DIM)}>
             <div className={HEADER}>
-              <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground size-3.5" /></span>
+              <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @row/main:block" /></span>
               <div className={cn(MATCHES, "flex min-h-10 min-w-0 items-center px-2")}>
                 <Fact label="Everything else" lines={[{ words: "Traffic that no rule above matches" }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
                   <span>Everything else</span>

@@ -105,7 +105,16 @@ export function ServerDetails({ server, source, from, onClose }: {
   return (
     /* It opens at once. The week's block waits in its own frame, so the read that lands doesn't resize it. */
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); focusBack(from) } }}>
+      <DialogContent
+        onOpenAutoFocus={(e) => {
+          if (serverStanding(server) === "usable") return
+          const close = (e.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-slot=dialog-close]")
+          if (!close) return
+          e.preventDefault()
+          close.focus({ preventScroll: true })
+        }}
+        onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); focusBack(from) } }}
+      >
         <DialogHeader>
           <DialogTitle>{server.label}</DialogTitle>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">

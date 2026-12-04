@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readFileSync } from "node:fs"
-import { pingAge, rate, serverStanding, type ServerRating } from "./health.ts"
+import { pingAge, pingSpoken, rate, serverStanding, type ServerRating } from "./health.ts"
 import type { LineageId, ServerView, SlotView } from "./schema.ts"
 import { slotDot } from "./slots.ts"
 
@@ -70,6 +70,11 @@ describe("a ping", () => {
   })
   test("a heartbeat since doesn't make an old ping new", () => {
     assert.equal(pingAge({ ...health, checkedAt: H(0.01), pingAt: H(72) }), "3d ago")
+  })
+  test("pingSpoken matches both figures when wide and starts with the visible p50 ms when narrow", () => {
+    assert.equal(pingSpoken(health, true), "80 / 110 ms")
+    assert.equal(pingSpoken(health, false), "80 ms, p95 110 ms")
+    assert.equal(pingSpoken({ ...health, pingP50Ms: null, pingP95Ms: null }, false), "—")
   })
 })
 

@@ -260,7 +260,7 @@ export const toneOf = (locator) => locator.evaluate((el) => {
 export const card = (page) => page.locator("[data-radix-popper-content-wrapper]").last()
 
 /** A source's week, whose name is its sentence: a button. */
-export const weekButton = (page) => headingOf(page).getByLabel(/^(No failovers|\d+ failovers?) (today|in the last)/)
+export const weekButton = (page) => headingOf(page).getByLabel(/^7d: (No failovers|\d+ failovers?) (today|in the last)/)
 
 /** A chart's readout in `scope` as it reads: its window, then each key's words that are seen. */
 export const readoutOf = async (scope) => (await scope.locator("[data-slot=chart-readout]").innerText()).replace(/\s+/g, " ").trim()

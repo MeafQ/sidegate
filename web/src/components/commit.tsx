@@ -13,7 +13,7 @@
  * truncates still truncates. The action row never wraps inside itself (`shrink-0`, `whitespace-nowrap`); a line too narrow takes
  * it whole to a line of its own. A no answer's words wrap beside Retry. A TickBox's 44px coarse hit area fits the 44px row it
  * stands in. */
-import { useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DialogClose } from "@/components/ui/dialog"
@@ -85,20 +85,40 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
   )
 }
 
+/** Breathing room above a sticky `DraftBar` when the browser scrolls a focused control into view. */
+const DRAFT_BAR_CLEAR = 8
+
 /** A page's one draft and its commit, stuck to the bottom of the page under everything it edits: its `status` words, then its
  * `actions`. It stands last in the page's flow, so scrolled to the end nothing it edits stays under it, and on a short page it
  * keeps to the bottom. Its negative margins take the page's gutters, so it spans the content's width and sits on `<main>`'s
  * bottom edge. While a toast is shown it stands clear above the toasts' room (`--toast-room`, which then is the page's bottom
- * padding), so no toast covers its Save or Retry. */
-export const DraftBar = ({ status, actions, className }: { status: ReactNode; actions: ReactNode; className?: string }) => (
-  <div data-slot="draft-bar" className={cn(
-    "bg-background/90 sticky bottom-[var(--toast-room,0px)] z-10 -mx-4 mt-auto mb-[min(0px,calc(var(--toast-room,0px)_-_1rem))] flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t px-4 py-2.5 backdrop-blur md:mb-[min(0px,calc(var(--toast-room,0px)_-_1.5rem))] lg:-mx-6 lg:px-6",
-    className,
-  )}>
-    <div className="flex min-w-0 flex-1 basis-36 flex-col gap-1">{status}</div>
-    {actions}
-  </div>
-)
+ * padding), so no toast covers its Save or Retry. It reports its rendered height to `[data-scroller]` (`--draft-bar-room`) so
+ * `#main-content`'s `scroll-padding-bottom` keeps keyboard focus clear above the bar at every width and text scale. */
+export function DraftBar({ status, actions, className }: { status: ReactNode; actions: ReactNode; className?: string }) {
+  const bar = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = bar.current
+    const scroller = el?.closest<HTMLElement>("[data-scroller]")
+    if (!el || !scroller) return
+    const measure = () => scroller.style.setProperty("--draft-bar-room", `${Math.ceil(el.getBoundingClientRect().height) + DRAFT_BAR_CLEAR}px`)
+    measure()
+    const resized = new ResizeObserver(measure)
+    resized.observe(el)
+    return () => {
+      resized.disconnect()
+      scroller.style.removeProperty("--draft-bar-room")
+    }
+  }, [])
+  return (
+    <div ref={bar} data-slot="draft-bar" className={cn(
+      "bg-background/90 sticky bottom-[var(--toast-room,0px)] z-10 -mx-4 mt-auto mb-[min(0px,calc(var(--toast-room,0px)_-_1rem))] flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t px-4 py-2.5 backdrop-blur md:mb-[min(0px,calc(var(--toast-room,0px)_-_1.5rem))] lg:-mx-6 lg:px-6",
+      className,
+    )}>
+      <div className="flex min-w-0 flex-1 basis-36 flex-col gap-1">{status}</div>
+      {actions}
+    </div>
+  )
+}
 
 /** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words, which name the
  * server error its attempts last came back with, `status`, where one did. `id` is what the field's `aria-describedby` names. */

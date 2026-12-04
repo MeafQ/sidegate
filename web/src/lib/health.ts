@@ -1,4 +1,4 @@
-import { ago, DAY, msPair } from "./format.ts"
+import { ago, DAY, ms, msPair } from "./format.ts"
 import type { ProbeResult, ServerView } from "./schema.ts"
 
 /** A server is never Unstable: that is a group's or source's trouble, its failovers. */
@@ -36,6 +36,11 @@ export const STANDING_WORDS = { unsupported: "Unsupported", missing: "Missing", 
 
 /** "50 / 90 ms": typical and bad-case ping. */
 export const pingPair = ({ pingP50Ms, pingP95Ms }: ServerView["health"]): string => msPair(pingP50Ms, pingP95Ms)
+
+/** Ping as a screen reader hears it: "50 / 90 ms" when both figures show, or "50 ms, p95 90 ms" when p95 is hidden so the visible
+ * "50 ms" stays part of the accessible name. */
+export const pingSpoken = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], wide: boolean): string =>
+  (p50 === null || p95 === null ? "—" : wide ? msPair(p50, p95) : `${ms(p50)}, p95 ${ms(p95)}`)
 
 /** "12d ago" when the record's pings are over a day old, since a dormant server's ping is a memory. */
 export const pingAge = ({ pingP50Ms, pingAt }: ServerView["health"], now = Date.now()): string | null =>

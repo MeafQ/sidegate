@@ -357,7 +357,7 @@ describe("a source's heading", () => {
     try {
       const heading = headingOf(wide.page)
       await heading.getByRole("link", { name: "Account" }).waitFor()
-      const shown = (await actions(wide.page)).filter((n) => !/^(Rename|Expires|80\.0|2 failovers|Maintenance)/.test(n))
+      const shown = (await actions(wide.page)).filter((n) => !/^(Rename|Expires|80\.0|7d: 2 failovers|Maintenance)/.test(n))
       assert.deepEqual(shown, ["Refresh, last worked 24 minutes ago", "Settings for Steady", "Account (opens in new tab)", "Support (opens in new tab)", "Delete Steady"])
       assert.equal(await heading.getByRole("link", { name: "Account" }).getAttribute("href"), "https://panel.example/me")
       const look = (control) => control.evaluate((el) => { const { color, backgroundColor, borderColor } = getComputedStyle(el); return { color, backgroundColor, borderColor } })
@@ -404,7 +404,7 @@ describe("a source's heading", () => {
         if (i === 1) assert.match(await card(page).innerText(), /^[A-Z][a-z]{2} \d{1,2}, \d\d:\d\d$/, "focus opens the expiry's card, its date and time, with no year inside 12 months")
         await page.keyboard.press("Tab")
       }
-      const want = ["Rename Steady", "Expires in 40d", "80.0 GB", "2 failovers in the last 7 days, in use on 5 of them", "Refresh, last worked 24 minutes ago", "Settings for Steady", "Account (opens in new tab)", "Support (opens in new tab)", "Delete Steady"]
+      const want = ["Rename Steady", "Expires in 40d", "80.0 GB", "7d: 2 failovers in the last 7 days, in use on 5 of them", "Refresh, last worked 24 minutes ago", "Settings for Steady", "Account (opens in new tab)", "Support (opens in new tab)", "Delete Steady"]
       assert.ok(order.every((w, i) => w.startsWith(want[i])), `focus moves ${order.join(" | ")}`)
       await page.mouse.move(0, 0)
       await heading.getByRole("button", { name: /^80\.0 GB left/ }).hover()
@@ -859,8 +859,9 @@ describe("a source's heading", () => {
       const heading = headingOf(page)
       const week = weekButton(page)
       await week.waitFor()
-      assert.equal(await week.getAttribute("aria-label"), "7 failovers in the last 7 days, in use on 5 of them")
+      assert.equal(await week.getAttribute("aria-label"), "7d: 7 failovers in the last 7 days, in use on 5 of them")
       assert.equal(await shownWords(week), "7d 7", "the count follows the strip")
+      assert.ok((await week.getAttribute("aria-label")).replace(/[:.,]/g, "").toLowerCase().includes((await shownWords(week)).toLowerCase()), "troubled 7d label contains its visible text")
       assert.equal(await toneOf(week.getByText("7", { exact: true })), "warn")
       assert.equal(await toneOf(week.getByText("7d", { exact: true })), "muted")
       await heading.getByRole("img", { name: "7 failovers in 7d", exact: true }).waitFor()
@@ -903,9 +904,10 @@ describe("a source's heading", () => {
     const { page, close } = await open("sources/steady", { width: 1280, clock: true })
     try {
       const week = weekButton(page)
-      assert.equal(await week.getAttribute("aria-label"), "No failovers in the last 7 days, not in use")
+      assert.equal(await week.getAttribute("aria-label"), "7d: No failovers in the last 7 days, not in use")
+      assert.ok((await week.getAttribute("aria-label")).toLowerCase().includes((await shownWords(week)).toLowerCase()), "7d label contains its visible text")
       await page.clock.fastForward(next + 3600e3 - (await page.evaluate(() => Date.now())))
-      await until(async () => (await week.getAttribute("aria-label").catch(() => "")) === "No failovers in the last 7 days, in use on 1 of them", "the cell the clock passed, with no reload")
+      await until(async () => (await week.getAttribute("aria-label").catch(() => "")) === "7d: No failovers in the last 7 days, in use on 1 of them", "the cell the clock passed, with no reload")
     } finally {
       await close()
     }

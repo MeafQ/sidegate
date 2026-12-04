@@ -60,12 +60,12 @@ describe("a group's page", () => {
         await close()
       }
     }
-    assert.deepEqual(await inUse("servers"), ["EU · All Aurora", "Used by: EU, All Aurora"], "All servers")
-    assert.deepEqual(await inUse("groups/mine"), ["EU · All Aurora", "Used by: EU, All Aurora"], "another group's tab")
-    assert.deepEqual(await inUse("sources/aurora"), ["EU · All Aurora", "Used by: EU, All Aurora"], "the source the group reaches it through")
+    assert.deepEqual(await inUse("servers"), ["EU · All Aurora", "Used by: EU · All Aurora"], "All servers")
+    assert.deepEqual(await inUse("groups/mine"), ["EU · All Aurora", "Used by: EU · All Aurora"], "another group's tab")
+    assert.deepEqual(await inUse("sources/aurora"), ["EU · All Aurora", "Used by: EU · All Aurora"], "the source the group reaches it through")
     assert.deepEqual(await inUse("groups/all-aurora"), ["EU", "Used by: EU, All Aurora"], "the group's own tab names no pool, and its card still says the Exit")
     assert.deepEqual(await inUse("sources/aurora", { kind: "source", source: "aurora" }), ["EU", "Used by: EU, Aurora"], "the source's own tab")
-    assert.deepEqual(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), ["EU · Aurora", "Used by: EU, Aurora"], "a group's tab, for a slot on a source")
+    assert.deepEqual(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), ["EU · Aurora", "Used by: EU · Aurora"], "a group's tab, for a slot on a source")
     assert.deepEqual(await inUse("servers", { kind: "server", server: "l-ams" }), ["EU", null], "a slot straight on the server says all there is, with no card")
   })
 
@@ -90,7 +90,7 @@ describe("a group's page", () => {
         await carries.waitFor()
         const lead = row(page, "Amsterdam").getByText(long, { exact: true })
         assert.equal(await lead.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); const td = el.closest("td"); return range.getBoundingClientRect().right <= td.getBoundingClientRect().right - parseFloat(getComputedStyle(td).paddingRight) + 0.5 }), true, `at ${width} px the pool's slot name wraps, never cut`)
-        assert.equal(await carries.getAttribute("aria-label"), `Used by: ${long}, All Aurora`, `at ${width} px its card names the slot whole, and its pool`)
+        assert.equal(await carries.getAttribute("aria-label"), `Used by: ${long} · All Aurora`, `at ${width} px its card names the slot whole, and its pool`)
       } finally {
         await close()
       }

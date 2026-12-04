@@ -89,8 +89,14 @@ describe("A route's rules", () => {
           assert.ok(Math.abs(middle(n, "y") - middle(grip, "y")) <= 1, `${width} px: the number level with the grip`)
         }
         const rule = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
-        const rest = await page.getByRole("region", { name: "Everything else" }).locator(":scope > div > :nth-child(2)").boundingBox()
+        const def = page.getByRole("region", { name: "Everything else" })
+        const rest = await def.locator(":scope > div > :nth-child(2)").boundingBox()
         assert.ok(Math.abs(rule.x - rest.x) <= 0.5, `${width} px: Everything else starts where the rules' boxes do, ${rest.x} and ${rule.x}`)
+        const visibleArrows = await def.locator("svg.lucide-corner-down-right").evaluateAll((els) => els.filter((el) => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== "none"
+        }).length)
+        assert.equal(visibleArrows, 1, `${width} px: Everything else renders exactly one visible ↳ icon`)
         if (width < 640) {
           const arrow = await card(page, 1).locator("[data-part=exit-lead]").boundingBox()
           const exit = await card(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).boundingBox()
@@ -653,6 +659,100 @@ describe("Deleting a route", () => {
       await page.getByRole("link", { name: "Apple TV" }).first().waitFor()
     } finally {
       await close()
+    }
+  })
+
+  test("narrow and wide RouteSegment accessible names include their visible ping text at 390px, 1280px, and 150% text scale", async () => {
+    const wcagNorm = (s) => s.replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,\-./:;<=>?@[\]^_`{|}~]/g, "").replace(/\s+/g, " ").trim().toLowerCase()
+    const visibleText = (loc) => loc.evaluate((el) => {
+      const walk = (n) => {
+        if (n.nodeType === Node.TEXT_NODE) return n.nodeValue ?? ""
+        if (n.nodeType !== Node.ELEMENT_NODE) return ""
+        const cs = getComputedStyle(n)
+        if (cs.display === "none" || cs.visibility === "hidden") return ""
+        return [...n.childNodes].map(walk).join("")
+      }
+      return walk(el).replace(/\s+/g, " ").trim()
+    })
+    seed()
+    for (const [width, scale, wantVisible] of [[390, "100%", /^\d+ ms$/], [1280, "100%", /^\d+ \/ \d+ ms$/], [700, "150%", /^\d+ ms$/]]) {
+      const { page, close } = await open("routes/home", { width, touch: width < 640 })
+      try {
+        if (scale !== "100%") await page.evaluate((s) => { document.documentElement.style.fontSize = s }, scale)
+        for (const [n, seg] of [[1, "pool"], [2, "server"]]) {
+          const btn = card(page, n).locator(`button[data-slot=route-segment][data-segment=${seg}]`)
+          await btn.waitFor()
+          await until(async () => wantVisible.test(await visibleText(btn)), `${width}px ${scale} ${seg} visible ping`)
+          const vis = await visibleText(btn)
+          const name = await btn.getAttribute("aria-label")
+          assert.ok(wcagNorm(name).includes(wcagNorm(vis)), `${width}px ${scale} ${seg}: "${name}" must include visible "${vis}"`)
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("sticky DraftBar sets scroll-padding-bottom on #main-content so keyboard focus clears the bar at desktop, 390px, and 150% text scale", async () => {
+    const lib = homeLibrary()
+    const base = lib.routes.get("home")
+    const manyRules = Array.from({ length: 12 }, (_, i) => ({
+      id: `r${i + 1}`,
+      inline: [`rule-${i + 1}.example`],
+      refs: [],
+      exit: { kind: "direct" },
+    }))
+    daemon.set({ ...lib, routes: new Map([...lib.routes, ["home", { ...base, rules: manyRules }]]) })
+    for (const { width, height, scale } of [
+      { width: 1280, height: 600, scale: "100%" },
+      { width: 390, height: 640, scale: "100%" },
+      { width: 390, height: 640, scale: "150%" },
+    ]) {
+      const { page, close } = await open("routes/home", { width, height, touch: width < 640 })
+      try {
+        if (scale !== "100%") await page.evaluate((s) => { document.documentElement.style.fontSize = s }, scale)
+        await card(page, 12).waitFor()
+        // Dirty the draft so the sticky DraftBar mounts.
+        await page.locator("[data-add-rule]").click()
+        const bar = page.locator("[data-slot=draft-bar]")
+        await bar.waitFor()
+        const main = page.locator("#main-content")
+        const barBox = await bar.boundingBox()
+        const pad = await main.evaluate((el) => parseFloat(getComputedStyle(el).scrollPaddingBottom))
+        assert.ok(pad >= barBox.height, `${width}x${height} @ ${scale}: scroll-padding-bottom (${pad}) >= DraftBar height (${barBox.height})`)
+
+        // Scroll back to top and tab down through rules: every focused element outside DraftBar must clear DraftBar.top.
+        await main.evaluate((el) => { el.scrollTop = 0 })
+        await card(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).focus()
+        let checked = 0
+        for (let step = 0; step < 90; step++) {
+          await page.keyboard.press("Tab")
+          const info = await page.evaluate(() => {
+            const el = document.activeElement
+            const barEl = document.querySelector("[data-slot=draft-bar]")
+            const scroller = document.getElementById("main-content")
+            if (!el || !barEl || !scroller || !scroller.contains(el)) return { stop: true }
+            if (barEl.contains(el)) return { inBar: true }
+            const r = el.getBoundingClientRect()
+            const b = barEl.getBoundingClientRect()
+            return { inBar: false, bottom: r.bottom, top: r.top, barTop: b.top, scrollTop: scroller.scrollTop, tag: el.tagName, label: el.getAttribute("aria-label") || el.textContent?.trim() }
+          })
+          if (info.stop || info.inBar) break
+          if (info.scrollTop > 0) {
+            checked++
+            assert.ok(info.bottom <= info.barTop + 1, `${width}x${height} @ ${scale}: focused "${info.label}" bottom (${info.bottom}) must clear DraftBar top (${info.barTop})`)
+          }
+        }
+        assert.ok(checked > 0, `${width}x${height} @ ${scale}: exercised keyboard focus scrolling past the fold`)
+
+        // Discarding removes DraftBar and clears scroll-padding-bottom back to 0.
+        await bar.getByRole("button", { name: "Discard", exact: true }).click()
+        await bar.waitFor({ state: "detached" })
+        const cleared = await main.evaluate((el) => parseFloat(getComputedStyle(el).scrollPaddingBottom))
+        assert.equal(cleared, 0, `${width}x${height} @ ${scale}: scroll-padding-bottom clears when DraftBar unmounts`)
+      } finally {
+        await close()
+      }
     }
   })
 })
