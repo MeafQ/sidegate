@@ -338,7 +338,6 @@ describe("a group's page", () => {
       await page.getByRole("dialog").getByRole("option", { name: /Acme/ }).click()
       await page.keyboard.press("Escape")
       await page.getByRole("dialog").waitFor({ state: "detached" })
-      await page.getByRole("button", { name: "Search", exact: true }).click()
       await page.getByPlaceholder("Search").fill("proxy")
       const count = page.getByText(/^\d+ servers?$/)
       for (const width of [320, 360, 390]) {
@@ -682,7 +681,6 @@ describe("a group's page", () => {
       await others.click()
       await shows(["+Frankfurt"], "hidden again")
 
-      await page.getByRole("button", { name: "Search", exact: true }).click()
       await page.getByPlaceholder("Search").fill("par")
       await shows(["-Paris"], "a search finds one outside")
       assert.equal(await others.count(), 0)
@@ -1062,7 +1060,7 @@ describe("a group's page", () => {
   })
 
   for (const width of [1280, 390]) {
-    test(`17. at ${width} px a group's tab counts its members at its filter line's end, with nothing to save too, and Discard and Save stand beside the count while there is`, async () => {
+    test(`17. at ${width} px a group's tab counts its members alone at its filter line's end, and an edit's Discard and Save stand in the draft bar at the page's bottom, the filter line unmoved`, async () => {
       seedGroups()
       const { page, close } = await open("groups/all-aurora", { width })
       try {
@@ -1070,6 +1068,7 @@ describe("a group's page", () => {
         const count = page.getByText(/^\d+ servers?$/)
         await page.getByText("3 servers", { exact: true }).waitFor()
         assert.equal(await saveBar(page).count(), 0, "with no Save")
+        assert.equal(await page.locator("[data-slot=draft-bar]").count(), 0, "and no draft bar")
         const filter = page.getByRole("button", { name: "Filter", exact: true })
         const middle = async (el) => { const b = await el.boundingBox(); return b.y + b.height / 2 }
         assert.ok(Math.abs(await middle(count) - await middle(filter)) < 2, "on Filter's own line")
@@ -1077,14 +1076,26 @@ describe("a group's page", () => {
         const table = await page.getByRole("table", { name: "Servers" }).boundingBox()
         assert.ok(Math.abs(await end() - table.x - table.width) < 2, "at its end")
         const at = await end()
+        const filterAt = await filter.boundingBox()
         const dialog = await openFilter(page, "Country")
         await dialog.getByRole("option", { name: /France/ }).click()
         await page.keyboard.press("Escape")
         await page.getByText("1 server", { exact: true }).waitFor()
-        assert.ok(Math.abs(await middle(count) - await middle(saveButton(page))) < 2, "Save beside the count")
+        await saveBar(page).waitFor()
+        assert.deepEqual(await filter.boundingBox(), filterAt, "Filter stays where it stood")
+        /* At 390 px the edit's second chip takes a row of its own, and the count the next, still at its end. */
+        if (width === 1280) assert.ok(Math.abs(await middle(count) - await middle(filter)) < 2, "the count still on Filter's line")
         assert.equal(await end(), at, "which keeps its end")
+        const bar = page.locator("[data-slot=draft-bar]")
+        assert.equal(await bar.getByRole("group", { name: "Unsaved changes" }).count(), 1, "Discard and Save in the draft bar")
+        await bar.getByText("Unsaved changes", { exact: true }).waitFor()
+        const [barAt, main, rows] = await Promise.all([bar.boundingBox(), page.locator("[data-slot=main]").boundingBox(), page.getByRole("table", { name: "Servers" }).boundingBox()])
+        assert.ok(Math.abs(barAt.y + barAt.height - (main.y + main.height)) < 2, `the bar at the page's bottom: ${barAt.y + barAt.height} of ${main.y + main.height}`)
+        assert.ok(barAt.y >= rows.y + rows.height, "below the table, over none of its rows")
+        assert.ok(barAt.x <= main.x + 1 && barAt.x + barAt.width >= main.x + main.width - 1, "across the page's width")
         await discardOf(page).click()
         await saveBar(page).waitFor({ state: "hidden" })
+        assert.equal(await bar.count(), 0, "the bar goes with the edit")
         await page.getByText("3 servers", { exact: true }).waitFor()
       } finally {
         await close()

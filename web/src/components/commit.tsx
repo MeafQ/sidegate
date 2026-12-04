@@ -1,7 +1,8 @@
 /* Committing an edit, pressing a button whose write is out, and recovering a write that had no answer: the one grammar every editor,
  * dialog, action and instant-save box uses.
  *
- * Slots: `DraftActions` is [Still saving…] [Discard | Cancel] [Save | Create | Add], at its row's end; `BusyButton` is a `Button`
+ * Slots: `DraftActions` is [Still saving…] [Discard | Cancel] [Save | Create | Add], at its row's end; `DraftBar` is a page draft's
+ * [status: what the draft waits for, or what Save does] [DraftActions], stuck to the bottom of the page; `BusyButton` is a `Button`
  * whose [icon] or word gives its place to the spinner while its press is out; `RetryButton` is [↺ Retry]; `NoAnswerRetry` is
  * [mark + "Request timed out" | "Server error (HTTP N)"] [Retry]; `TickBox` is a 16px box saved at once.
  * Variant predicate: `busy`, a write the button sends is out, keeps its keys and takes no press (`aria-disabled`, never `disabled`),
@@ -83,6 +84,21 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
     </span>
   )
 }
+
+/** A page's one draft and its commit, stuck to the bottom of the page under everything it edits: its `status` words, then its
+ * `actions`. It stands last in the page's flow, so scrolled to the end nothing it edits stays under it, and on a short page it
+ * keeps to the bottom. Its negative margins take the page's gutters, so it spans the content's width and sits on `<main>`'s
+ * bottom edge. While a toast is shown it stands clear above the toasts' room (`--toast-room`, which then is the page's bottom
+ * padding), so no toast covers its Save or Retry. */
+export const DraftBar = ({ status, actions, className }: { status: ReactNode; actions: ReactNode; className?: string }) => (
+  <div data-slot="draft-bar" className={cn(
+    "bg-background/90 sticky bottom-[var(--toast-room,0px)] z-10 -mx-4 mt-auto mb-[min(0px,calc(var(--toast-room,0px)_-_1rem))] flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t px-4 py-2.5 backdrop-blur md:mb-[min(0px,calc(var(--toast-room,0px)_-_1.5rem))] lg:-mx-6 lg:px-6",
+    className,
+  )}>
+    <div className="flex min-w-0 flex-1 basis-36 flex-col gap-1">{status}</div>
+    {actions}
+  </div>
+)
 
 /** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words, which name the
  * server error its attempts last came back with, `status`, where one did. `id` is what the field's `aria-describedby` names. */

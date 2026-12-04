@@ -418,7 +418,7 @@ function Lists({ view }: { view: View }) {
   const servers = useServerIndex()
   const serverList = useRead(serversRead)
   const [search, setSearch] = useState("")
-  const searchControl = useRef<HTMLElement>(null)
+  const searchControl = useRef<HTMLInputElement>(null)
   const [adding, setAdding] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<ListId | null>(null)
 

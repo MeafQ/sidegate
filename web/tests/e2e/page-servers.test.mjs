@@ -191,7 +191,6 @@ describe("the Servers table", () => {
       const line = page.locator("[data-slot=table-line]")
       await line.getByText("No match", { exact: true }).waitFor()
       await line.getByRole("button", { name: "Clear filters", exact: true }).waitFor()
-      await page.getByRole("button", { name: "Search", exact: true }).click()
       const search = page.getByRole("textbox", { name: "Search servers" })
       await search.fill("paris")
       await line.getByRole("button", { name: "Clear filters", exact: true }).waitFor()
@@ -653,7 +652,6 @@ describe("the Servers table", () => {
     const { page, close } = await open("servers")
     try {
       await rowOf(page, "Paris").waitFor()
-      await page.getByRole("button", { name: "Search", exact: true }).click()
       await page.getByPlaceholder("Search").fill("false")
       await page.getByText("No match").waitFor()
       await page.getByPlaceholder("Search").fill("france")
@@ -908,7 +906,6 @@ describe("the Servers table at rest", () => {
   test("Servers search and filters persist in the URL across reload without stealing focus, keep synced on sidebar re-click, and ignore bogus params", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
-      await page.getByRole("button", { name: "Search", exact: true }).click()
       const search = page.getByRole("textbox", { name: "Search servers" })
       await search.fill("frank")
       await until(async () => new URL(page.url()).searchParams.get("q") === "frank", "search written to URL")
@@ -1192,11 +1189,11 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       await rowOf(page, "Paris").waitFor()
       const clear = (label) => page.locator("[data-slot=table-line]").getByRole("button", { name: label, exact: true })
       const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent.trim())
-      await page.getByRole("button", { name: "Search", exact: true }).click()
+      await page.getByRole("textbox", { name: "Search servers" }).click()
       await page.keyboard.type("zzzz")
       await clear("Clear search").click()
       await rowOf(page, "Paris").waitFor()
-      assert.equal(await focused(), "Search", "Clear search gives the keys to Search")
+      assert.equal(await focused(), "Search servers", "Clear search gives the keys to Search")
       const dialog = await openFilter(page, "Status")
       await dialog.getByRole("checkbox", { name: /Unchecked/ }).click()
       await page.keyboard.press("Escape")

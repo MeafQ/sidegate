@@ -232,22 +232,21 @@ function cleared({ field, side }: Chip) {
   else field.onChange({ ...field.value, [side as Side]: "" })
 }
 
-/** The tab's filters behind one Filter button at the line's start, then those that are set as chips, each removable and opening its
- * editor. A chip stays while its editor is open, so emptying one doesn't drop it mid-edit. The chips wrap: where they don't fit
- * beside Filter they take a row of their own, and a chip wider than the screen is cut before its ×, so every × is in reach. A tab
- * whose filters are its saved rule puts what saves it at the line's end, as `end`. `filterRef` is Filter's button, which takes the
- * keys when what held them goes. */
-/** What ends a chip line, at its right: what acts on the filters, as Save as group or a rule's Discard and Save, then how many
- * servers they hold or show, which keeps its place there. `full` takes a narrow line's whole width, for buttons that need it. */
-export function LineEnd({ count, full = false, children }: { count: string | null; full?: boolean; children?: ReactNode }) {
+/** What ends a chip line, at its right: what acts on the filters, as Save as group, then how many servers they hold or show,
+ * which keeps its place there. Wrapped, they stay together at the right. */
+export function LineEnd({ count, children }: { count: string | null; children?: ReactNode }) {
   return (
-    <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", full && "@max-row/main:basis-full")}>
+    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
       {children}
-      {count !== null && <Quiet className="ml-auto shrink-0 tabular-nums">{count}</Quiet>}
+      {count !== null && <Quiet className="shrink-0 tabular-nums">{count}</Quiet>}
     </div>
   )
 }
 
+/** The tab's filters behind one Filter button at the line's start, then those that are set as chips, each removable and opening its
+ * editor. A chip stays while its editor is open, so emptying one doesn't drop it mid-edit. The chips wrap: where they don't fit
+ * beside Filter they take a row of their own, and a chip wider than the screen is cut before its ×, so every × is in reach. `end`,
+ * a `LineEnd`, ends the line. `filterRef` is Filter's button, which takes the keys when what held them goes. */
 export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement> }) {
   const [editing, setEditing] = useState<string | null>(null)
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)

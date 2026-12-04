@@ -88,7 +88,7 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
     if (!anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null) return null
     const why = matches === 0 ? "No servers match" : anySet(fields.filter((f) => f.key === "status")) ? "Status isn't saved" : null
     return (
-      <span className="ml-auto flex items-center gap-2">
+      <span className="flex items-center gap-2">
         {why !== null && <span id={whyId} className="text-muted-foreground">{why}</span>}
         <BusyButton variant="outline" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</BusyButton>
       </span>
@@ -152,8 +152,8 @@ function ServersWaiting({ tab }: { tab: Tab }) {
   const frame = (
     <>
       <Toolbar>
-        <SearchField collapsible={filtered} disabled value="" onValueChange={() => {}} label="Search servers" placeholder="Search"
-          className={filtered ? "w-44 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
+        <SearchField disabled value="" onValueChange={() => {}} label="Search servers" placeholder="Search"
+          className={filtered ? "w-56 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
         {filtered && <FilterLine fields={[]} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, filtered ? null : [])}><PendingRows columns={columns} /></ServerTable>

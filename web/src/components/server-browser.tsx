@@ -139,8 +139,6 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /** A pasted source's Add, at the toolbar's end after its server count. */
   add?: ReactNode
 }) {
-  /* Beside a chip line, search starts as a button, so the line has room for a chip at every width. */
-  const compactSearch = filters !== undefined
   /* All servers holds its search with its filters, where the address keeps them; a tab's own is its own. */
   const own = useState("")
   const [search, setSearch] = filters?.kind === "view" ? [filters.search.value, filters.search.onChange] : own
@@ -159,7 +157,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   if (editing !== null && edited === undefined) setEditing(null)
   const [showOthers, setShowOthers] = useState(false)
   /* An empty table's Clear goes with what it cleared, so the keys go to the control that brings it back: Search, or Filter. */
-  const searchControl = useRef<HTMLElement>(null)
+  const searchControl = useRef<HTMLInputElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
   const [refocus, setRefocus] = useState<{ to: "search" | "filter" } | null>(null)
   useLayoutEffect(() => {
@@ -256,8 +254,9 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   return (
     <>
       <Toolbar>
-        <SearchField ref={searchControl} collapsible={compactSearch} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search"
-          className={compactSearch ? "w-44 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
+        {/* Beside a chip line, a narrow page gives search a row of its own, so Filter and its first chip fit whole on the next. */}
+        <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search"
+          className={filters !== undefined ? "w-56 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
         {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
           <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}>
             {filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}

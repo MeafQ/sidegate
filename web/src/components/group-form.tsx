@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { DraftActions } from "@/components/commit"
+import { DraftActions, DraftBar } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
 import { LineEnd, NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
@@ -59,7 +59,7 @@ export type Busy = { readonly slow: boolean }
  * it is ticked, whether its box is busy, what a click on its box does, and where its rows stand. */
 export type GroupShown = {
   fields: FieldValue<RuleKey>[]
-  /** Save and Discard while the draft differs, and how many servers are in. */
+  /** How many servers are in, at the chip line's end. */
   end: ReactNode
   /** Outside the group, once anything is chosen: a new group's draft with no condition and no tick dims none. */
   dimmed: (id: ServerView["id"]) => boolean
@@ -148,8 +148,15 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
         {below({
           dimmed: (id) => !isIn(id), isTicked, busy, tick, placed, control: (id) => actions.tick(group.id, id).control,
           fields: ruleFields(draft, set, refused),
-          end: <RuleEnd open={otherEdits} busy={out} spinning={form.way === "save"} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
+          end: <LineEnd count={refused === null && servers !== null ? counted(heldCount(servers, isIn), "server") : null} />,
         })}
+        {/* The rule's Discard and Save stand in the page's draft bar, so the chip line above the rows never moves as they come. */}
+        {(otherEdits || out) && (
+          <DraftBar status={<Quiet>Unsaved changes</Quiet>} actions={(
+            <DraftActions label="Unsaved changes" busy={out} spinning={form.way === "save"} slow={form.slow} canSave={canSave} onDiscard={form.discard} onSave={save}
+              control={actions.group(group.id).control} />
+          )} />
+        )}
         <LeaveDialog open={asks} blocker={blocker} back={saveButton} onDiscard={form.discard} />
       </div>
     </DialogDrafts.Provider>
@@ -181,20 +188,6 @@ const ruleFields = (draft: GroupDraft, set: (patch: Partial<GroupDraft>) => void
 
 /** How many servers the rule holds now, none gone. */
 const heldCount = (servers: ServerView[], isIn: (id: ServerView["id"]) => boolean) => servers.filter((s) => s.presence !== "tombstone" && isIn(s.id)).length
-
-/** What ends a rule's chip line: how many servers the rule holds, which a refused pattern leaves out, and before it, while there is
- * something to save, Discard while there is something to put back, and Save, or a new group's Cancel and Create, after what Create
- * waits for while it can't act (`waiting`). The count alone stays on the line. */
-function RuleEnd({ open, count, waiting = null, ...buttons }: ComponentProps<typeof DraftActions> & { open: boolean; count: number | null; waiting?: string | null }) {
-  if (!open && count === null) return null
-  return (
-    <LineEnd full={open} count={count === null ? null : counted(count, "server")}>
-      {/* A narrow line has no room for it beside the buttons, and the rows under the finger mustn't move as it goes. */}
-      {waiting !== null && <Quiet className="min-w-0 @max-row/main:hidden">{waiting}</Quiet>}
-      {open && <DraftActions label="Unsaved changes" className="ml-auto gap-1.5" {...buttons} />}
-    </LineEnd>
-  )
-}
 
 /** The address of a new group before its Save. */
 export const NEW_GROUP = "/groups/new"
@@ -313,10 +306,12 @@ export function NewGroupDetails({ view, servers, heading, below }: {
           dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
           control: () => actions.createGroup(opening).control,
           fields: ruleFields(draft, edit, refused, out),
-          end: <RuleEnd open busy={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
-            waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
-            saveLabel="Create" discardLabel="Cancel" onSave={create} />,
+          end: <LineEnd count={refused === null ? counted(heldCount(servers, isIn), "server") : null} />,
         })}
+        <DraftBar status={!out && bare(members, ticked.size) ? <Quiet className="text-warning">{REFUSAL_WORDS.ruleMissing}</Quiet> : null} actions={(
+          <DraftActions label="Unsaved changes" busy={out} slow={form.slow} canSave={canSave} discardLabel="Cancel" saveLabel="Create" onDiscard={cancel} onSave={create}
+            control={actions.createGroup(opening).control} />
+        )} />
         <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={form.discard} />
       </div>
     </DialogDrafts.Provider>

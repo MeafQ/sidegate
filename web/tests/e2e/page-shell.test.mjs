@@ -322,7 +322,7 @@ describe("waiting, a failed read and an empty list", () => {
         const pending = page.locator("[data-slot=pending-row]")
         await pending.first().waitFor()
         const frame = () => ({
-          search: page.getByRole("button", { name: "Search", exact: true }), filter: page.getByRole("button", { name: "Filter", exact: true }),
+          search: page.getByRole("textbox", { name: "Search servers" }), filter: page.getByRole("button", { name: "Filter", exact: true }),
           ...Object.fromEntries(["Name", "Source", "Protocol", "Stability"].map((name) => [name, page.locator("thead th").filter({ hasText: name })])),
         })
         const before = await boxesOf(frame())
@@ -491,7 +491,6 @@ describe("waiting, a failed read and an empty list", () => {
       const filter = await openFilter(page, "Country")
       await filter.getByRole("option", { name: /Germany/ }).click()
       await page.keyboard.press("Escape")
-      await page.getByRole("button", { name: "Search", exact: true }).click()
       await page.getByRole("textbox", { name: "Search servers" }).fill("zzzz")
       const line = page.locator("[data-slot=table-line]")
       await line.getByText("No match", { exact: true }).waitFor()
@@ -1430,7 +1429,6 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         assert.equal(await size(page.locator("#main-content > div")), body, `${at}: the page's words`)
         assert.equal(await size(page.locator("table").first()), body, `${at}: a table's`)
         assert.equal(await size(page.locator("[data-slot=main]").getByRole("button", { name: "Filter", exact: true })), body, `${at}: a button's`)
-        await page.getByRole("button", { name: "Search", exact: true }).click()
         assert.equal(await size(page.getByPlaceholder("Search")), field, `${at}: a field's, which a phone never zooms into`)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${at}: nothing past the screen's edge`)
       } finally {

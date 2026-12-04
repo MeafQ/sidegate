@@ -36,22 +36,22 @@ const hitArea = (clear, within) => clear.evaluate((el, holder) => {
 }, within)
 
 describe("a search field", () => {
-  test("collapsible on All servers: Escape empties it and keeps the keys in it, Escape again folds it into Search with the keys on Search", async () => {
+  test("always a field on All servers: Escape empties it and keeps the keys in it, and on an empty field leaves them there", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       await rowOf(page, "Frankfurt").waitFor()
-      const button = page.getByRole("button", { name: "Search", exact: true })
-      await button.click()
+      assert.equal(await page.getByRole("button", { name: "Search", exact: true }).count(), 0, "no Search button stands for it")
       const search = page.getByRole("textbox", { name: "Search servers" })
-      assert.ok(await focused(search), "Search opens the field with the keys in it")
+      assert.equal(await search.evaluate((el) => Math.round(el.closest("[data-slot=input-group]").getBoundingClientRect().width)), 224, "as wide as a source's, 14rem")
+      await search.click()
       await page.keyboard.type("zz")
       await page.getByText("No match", { exact: true }).waitFor()
       await page.keyboard.press("Escape")
       assert.equal(await search.inputValue(), "", "Escape empties it")
-      assert.ok(await focused(search), "and keeps the keys in it, open")
+      assert.ok(await focused(search), "and keeps the keys in it")
       await page.keyboard.press("Escape")
-      await until(() => focused(button), "Escape on the empty field folds it into Search, with the keys on it")
-      assert.equal(await search.count(), 0)
+      assert.ok(await focused(search), "Escape on the empty field leaves the keys in it")
+      assert.equal(await search.count(), 1, "the field stays")
     } finally {
       await close()
     }
@@ -139,17 +139,19 @@ describe("a search field", () => {
     }
   })
 
-  test("on a coarse pointer All servers' Search, its field, its × and Filter stand 36px, the × reaching 44px short of its neighbours", async () => {
+  test("on a coarse pointer All servers' search field, its × and Filter stand 36px, the field its own row, the × reaching 44px short of its neighbours", async () => {
     const { page, close } = await open("servers", { width: 390, height: 844, touch: true })
     try {
       await coarse(page)
       await rowOf(page, "Frankfurt").waitFor()
-      const button = page.getByRole("button", { name: "Search", exact: true })
-      assert.equal(await heightOf(button), 36, "Search 36px")
-      assert.equal(await heightOf(page.getByRole("button", { name: "Filter", exact: true })), 36, "Filter 36px, as tall as Search")
-      await button.click()
+      const field = page.locator("[data-slot=main] [data-slot=input-group]")
+      assert.equal(await heightOf(field), 36, "the field 36px")
+      const filter = page.getByRole("button", { name: "Filter", exact: true })
+      assert.equal(await heightOf(filter), 36, "Filter 36px, as tall as the field")
+      const [f, b, main] = await Promise.all([field.boundingBox(), filter.boundingBox(), page.locator("[data-slot=main]").boundingBox()])
+      assert.ok(b.y >= f.y + f.height, "Filter on the line under the field")
+      assert.ok(f.width >= main.width - 32 - 1, `the field takes the narrow line's whole width: ${f.width} of ${main.width}`)
       await page.getByRole("textbox", { name: "Search servers" }).fill("fr")
-      assert.equal(await heightOf(page.locator("[data-slot=main] [data-slot=input-group]")), 36, "the field 36px")
       const area = await hitArea(page.getByRole("button", { name: "Clear search", exact: true }), "[data-slot=main]")
       assert.ok(area.width >= 44 && area.height >= 44, `the × reaches 44px: ${area.width}×${area.height}`)
       assert.ok(area.resolves && area.inside, "every corner of it presses the ×")

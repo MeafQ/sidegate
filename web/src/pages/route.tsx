@@ -9,7 +9,7 @@ import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, TextLink } from "@/components/card"
-import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ExitMenu } from "@/components/exit-menu"
@@ -276,7 +276,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
   return (
     <DialogDrafts.Provider value={page.drafts}>
-      <div ref={box} className="flex flex-col gap-4" data-control={stored ? actions.route(stored.id).control : undefined}>
+      <div ref={box} className="flex flex-1 flex-col gap-4" data-control={stored ? actions.route(stored.id).control : undefined}>
         <div className={HEADING_STACK}>
           {/* While the name is typed its trouble makes way for it, and on a narrow page Delete too; matches GroupHeader. */}
           <div ref={heading} data-slot="route-heading" className="group/heading flex min-h-7 min-w-0 items-start gap-2">
@@ -314,7 +314,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           ) : earlier !== undefined && <Quiet>Domain rule {earlier + 1} may match first on TCP</Quiet>}
         </div>
 
-        <div className={cn("flex flex-col gap-2", showBar && "pb-20")}>
+        <div className="flex flex-col gap-2">
           {rules.length > 0 && (
             <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[inRules]} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
               onDragCancel={() => setDragging(null)} accessibility={{ announcements }}>
@@ -365,21 +365,24 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
         </div>
 
         {showBar && (
-          <div data-slot="draft-bar" className="bg-background/90 sticky bottom-0 z-10 -mx-4 mt-auto flex flex-wrap items-center gap-x-2 gap-y-2 border-t px-4 py-2.5 backdrop-blur lg:-mx-6 lg:px-6">
-            <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
-              {barRefusal !== null && <p role="alert" className="text-destructive">{barRefusal}</p>}
-              {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
-              {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
-                <TextLink className="text-warning mr-auto" onClick={toMissing}>
-                  <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
-                </TextLink>
-              ) : isNew && rules.length === 0 ? <Quiet className="text-warning">Add at least one rule to create</Quiet>
-                : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
-                : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
-            </div>
-            <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save} label={isNew ? "New route" : "Unsaved changes"}
-              {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
-          </div>
+          <DraftBar
+            status={(
+              <>
+                {barRefusal !== null && <p role="alert" className="text-destructive">{barRefusal}</p>}
+                {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
+                {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
+                  <TextLink className="text-warning mr-auto" onClick={toMissing}>
+                    <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
+                  </TextLink>
+                ) : isNew && rules.length === 0 ? <Quiet className="text-warning">Add at least one rule to create</Quiet>
+                  : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
+                  : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
+              </>
+            )}
+            actions={(
+              <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save} label={isNew ? "New route" : "Unsaved changes"}
+                {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
+            )} />
         )}
 
         <LeaveDialog open={asks} name={shownName} blocker={page.blocker} back={() => firstEnabled(saveButton.current, heading.current?.querySelector<HTMLElement>("[data-slot=name-edit] input, [data-slot=name-edit] button"))}

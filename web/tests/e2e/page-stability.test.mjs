@@ -768,7 +768,6 @@ describe("the reference feed", () => {
         await openFilter(all.page, "Country")
         await all.page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
         await all.page.keyboard.press("Escape")
-        await all.page.getByRole("button", { name: "Search" }).click()
         await all.page.getByRole("textbox", { name: "Search servers" }).fill("zzzz")
         await all.page.getByText("No match", { exact: true }).waitFor()
         await inReach(all.page, `Country beside an open search at ${width} px`)
