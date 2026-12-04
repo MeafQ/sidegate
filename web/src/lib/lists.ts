@@ -1,10 +1,9 @@
-import { listFailureWords, sliceFailureWords } from "./format.ts"
+import { count, listFailureWords, sliceFailureWords } from "./format.ts"
 import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
 
 /* Rulesets as the page names, counts and rates them, and the slices of them a route's rules refer to. A list is pasted text or a
  * feed; a feed holds one list, a bundle of tagged lists (`geosite.dat`, `geoip.dat`) or a routing profile's lists, one a bucket. */
 
-const n = (count: number) => count.toLocaleString("en-US")
 
 /** What a list is, as its row and its page say it. */
 export type ListKind = "manual" | "single" | "geosite" | "geoip" | "profile"
@@ -27,7 +26,7 @@ export function bucketLabel(slice: string): string | null {
 }
 
 /** A profile's lists in the order its rules match them: its sites in its actions' order, then its IPs in that order. */
-export function profileBuckets(order: readonly ProfileAction[]): string[] {
+function profileBuckets(order: readonly ProfileAction[]): string[] {
   const actions = actionOrder(order)
   return [...actions.map((a) => `${a}:domains`), ...actions.map((a) => `${a}:ips`)]
 }
@@ -77,7 +76,7 @@ export function refCounts(ref: SliceRef, lists: readonly MatchSourceView[]): { d
 
 /** "412", "9,340 ranges", "1,906 + 12 ranges": entries in their own units. */
 export const countWords = ({ domains, ips }: { domains: number; ips: number }) =>
-  (ips === 0 ? n(domains) : domains === 0 ? `${n(ips)} ${ips === 1 ? "range" : "ranges"}` : `${n(domains)} + ${n(ips)} ${ips === 1 ? "range" : "ranges"}`)
+  (ips === 0 ? count(domains) : domains === 0 ? `${count(ips)} ${ips === 1 ? "range" : "ranges"}` : `${count(domains)} + ${count(ips)} ${ips === 1 ? "range" : "ranges"}`)
 
 /** A ref's kind in words, as a rule's chip's card says it. */
 const REF_KIND_WORDS = { manual: "Manual", single: "Feed", tag: "Bundle tag", profile: "Profile", gone: "Removed ruleset" } as const satisfies Record<RefKind, string>
@@ -101,14 +100,14 @@ export function refKindCount(ref: SliceRef, lists: readonly MatchSourceView[]): 
 
 /** "14 domains", "1 IP range", "1,906 domains, 12 IP ranges": what a frozen slice still holds, every count with its unit. */
 const heldWords = ({ domains, ips }: { domains: number; ips: number }) =>
-  [domains > 0 ? `${n(domains)} ${domains === 1 ? "domain" : "domains"}` : null, ips > 0 ? `${n(ips)} ${ips === 1 ? "IP range" : "IP ranges"}` : null]
+  [domains > 0 ? `${count(domains)} ${domains === 1 ? "domain" : "domains"}` : null, ips > 0 ? `${count(ips)} ${ips === 1 ? "IP range" : "IP ranges"}` : null]
     .filter((w) => w !== null).join(", ")
 
 /** Why a ref needs attention on a route: its list is gone, its slice is frozen on a cached snapshot (warn while it holds entries, bad
  * when empty), or a single feed has never loaded a snapshot yet. Failing refreshes of feeds with a snapshot belong to Rulesets.
  * `words` is the sidebar's and the heading's, `reason` a chip's card's, `meta` the match picker's row's; `count` what a frozen
  * slice still holds in its units, null when it holds nothing. */
-export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string; readonly reason: string; readonly meta: string; readonly count: string | null }
+type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string; readonly reason: string; readonly meta: string; readonly count: string | null }
 
 /** A tag a bundle dropped, or a list a profile dropped: frozen on what was cached. */
 const REMOVED: Partial<Record<SliceFailureCode, { words: string; reason: string }>> = {
@@ -236,7 +235,7 @@ export function looksLikeDestination(query: string): boolean {
 export const sourceFailing = (feed: FeedView) => feed.fetch.failures > 0 || feed.fetch.outcome === "failed"
 /** Whether a feed is paused on what it cached: no refresh runs until the owner asks, so a failed read is no trouble. */
 export const autoOff = (feed: FeedView) => feed.paused && feed.fetch.workedAt !== null
-export const refreshTroubled = (feed: FeedView) => sourceFailing(feed) && !autoOff(feed)
+const refreshTroubled = (feed: FeedView) => sourceFailing(feed) && !autoOff(feed)
 /** Whether a feed's first read is out: never worked, not failing, not paused. */
 export const firstReadRuns = (feed: FeedView) => feed.fetch.workedAt === null && !sourceFailing(feed) && !feed.paused
 
@@ -247,7 +246,7 @@ export function whyFailed({ fetch: { failureCode, missingTags } }: FeedView): st
 }
 
 /** What is wrong with a list on Rulesets: it holds nothing, or its feed's reads fail. Frozen slices belong to the routes that use them. */
-export type ListTrouble = { readonly kind: "empty" | "failing"; readonly tone: "bad" | "warn"; readonly words: string }
+type ListTrouble = { readonly kind: "empty" | "failing"; readonly tone: "bad" | "warn"; readonly words: string }
 
 export function listTrouble(list: MatchSourceView): ListTrouble | null {
   const loaded = list.slices.filter((s) => s.updatedAt !== null)
@@ -282,14 +281,6 @@ export function refUses(ref: SliceRef, routes: readonly RouteView[]): { route: R
 
 /* ── URLs ── */
 
-/** A feed's address, in two spans so a narrow row cuts its middle: the host and folders, and the file with what is hidden after it. */
-export function addressParts({ address, hasHidden }: Pick<FeedView, "address" | "hasHidden">): { dir: string; file: string } {
-  const slash = address.indexOf("/")
-  if (slash < 0) return { dir: address, file: hasHidden ? "/•••" : "" }
-  const last = address.lastIndexOf("/")
-  return { dir: address.slice(0, last), file: `${address.slice(last)}${hasHidden ? "?•••" : ""}` }
-}
-
 /** The URL a feed's editor shows in place of what it hides, never a value it sends. */
 export const maskedUrl = ({ address }: Pick<FeedView, "address">) => `https://${address}${address.includes("/") ? "?•••" : "/•••"}`
 
@@ -306,7 +297,7 @@ export const subscriptionHosts = (sources: readonly Pick<SourceView, "origin">[]
   new Set(sources.flatMap((s) => (s.origin.kind === "remote" && s.origin.host !== "" ? [hostKey(s.origin.host)] : [])))
 
 /** A URL's host, and the last segment of its path, decoded where it can be: none on a host a VPN subscription is fetched from. */
-export function urlParts(url: string, hosts: ReadonlySet<string>): { host: string; file: string; hidden: boolean } | null {
+function urlParts(url: string, hosts: ReadonlySet<string>): { host: string; file: string; hidden: boolean } | null {
   if (!URL.canParse(url)) return null
   const parsed = new URL(url)
   const host = parsed.hostname.replace(/^\[|\]$/g, "")

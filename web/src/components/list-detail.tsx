@@ -23,7 +23,7 @@ import { checkUrl, RefreshField, UrlReveal, type Refresh } from "@/components/so
 import { SearchField } from "@/components/search-field"
 import { Quiet } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
-import { counted, refreshWords, sliceFailureWords } from "@/lib/format"
+import { count, counted, refreshWords, sliceFailureWords } from "@/lib/format"
 import { bucketLabel, bucketsOf, countWords, maskedUrl, refUses } from "@/lib/lists"
 import { catalogRead, listTextRead, useListUrl } from "@/lib/queries"
 import { countEntries, DEEPLINK_WORDS, isDeeplink } from "@/lib/rule-text"
@@ -32,11 +32,10 @@ import { REQUIRED, refusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 
-const n = (count: number) => count.toLocaleString("en-US")
-const many = (count: number, one: string) => `${n(count)} ${count === 1 ? one : `${one}s`}`
+const many = (k: number, one: string) => `${count(k)} ${k === 1 ? one : `${one}s`}`
 
 /** A destination test's hit: the brand's tint, as its row's. */
-const HIT = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_8%,transparent)]"
+const HIT = "data-[hit]:bg-brand/8"
 
 /** The slices a destination test found, each with whether a winning rule takes the destination through it. */
 type Hit = ReadonlyMap<string, boolean>
@@ -118,7 +117,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
           </InputGroup>
         )}
         {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? "A ruleset needs at least one entry"}</FieldError>
-          : <p id={`${id}-text-hint`} className="text-muted-foreground text-[11px] pointer-coarse:text-xs">One domain (matches subdomains) or IPv4 CIDR per line</p>}
+          : <p id={`${id}-text-hint`} className="text-muted-foreground text-2xs pointer-coarse:text-xs">One domain (matches subdomains) or IPv4 CIDR per line</p>}
       </Field>
       {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
       <div data-slot="entries-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -258,7 +257,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
       {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>Pinned matches for</TestNote>}
       <div className="flex min-w-0 items-center gap-2">
         <SearchField value={search} onValueChange={setSearch} label="Search tags" placeholder="Search tags…" className="min-w-0 flex-1" />
-        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{n(found.length)} of {many(tags.length, "tag")}</Quiet>}
+        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{count(found.length)} of {many(tags.length, "tag")}</Quiet>}
       </div>
       {catalog.state === "failed" ? <ReadFailed {...catalog} place="row" />
         : catalog.state === "waiting" ? <span role="status" aria-label="Loading tags…"><Skeleton className="h-40 w-full rounded-lg" /></span>
@@ -288,7 +287,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
             </Table>
           </div>
         )}
-      {found.length > SHOWN_TAGS && <Quiet className="text-[11px] pointer-coarse:text-xs">Showing {SHOWN_TAGS} of {n(found.length)} · search to narrow</Quiet>}
+      {found.length > SHOWN_TAGS && <Quiet className="text-2xs pointer-coarse:text-xs">Showing {SHOWN_TAGS} of {count(found.length)} · search to narrow</Quiet>}
     </div>
   )
 }
@@ -298,7 +297,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
 /** "743 domains", "36,912 IPs", "12 domains · 3 IPs", "0": a list's entries in their own units. */
 function bucketWords({ domains, ips }: Pick<SliceView, "domains" | "ips">): string {
   if (domains === 0 && ips === 0) return "0"
-  const words = [domains > 0 && many(domains, "domain"), ips > 0 && `${n(ips)} ${ips === 1 ? "IP" : "IPs"}`].filter(Boolean)
+  const words = [domains > 0 && many(domains, "domain"), ips > 0 && `${count(ips)} ${ips === 1 ? "IP" : "IPs"}`].filter(Boolean)
   return words.join(" · ")
 }
 

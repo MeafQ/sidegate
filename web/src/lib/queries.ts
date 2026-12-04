@@ -92,7 +92,6 @@ export const useSwitches = () => useQuery(switchesRead)
 export const useReplaced = () => useQuery({ ...READ, queryKey: keys.replaced, queryFn: ({ signal }) => read(z.array(ReplacedEvent), "api/replaced", signal) })
 export const useRefreshes = (id: SourceId, enabled = true) =>
   useQuery({ ...READ, queryKey: keys.refreshes(id), queryFn: ({ signal }) => read(z.array(RefreshEvent), `api/sources/${id}/refreshes`, signal), enabled })
-export const useSettings = () => useQuery(settingsRead)
 /** The release offered over the one that runs, for the marks that lead to it. */
 export const useOffered = () => useQuery(updateRead).data?.offered ?? null
 const StoredUrl = z.strictObject({ url: z.string() })
@@ -115,7 +114,6 @@ export const listTextRead = (id: ListId, revision: number, enabled: boolean) =>
 /** A bundle's catalog at the list's revision, read when something asks for its tags: its page, or a rule's picker searching them. */
 export const catalogRead = (id: ListId, revision: number, enabled = true) =>
   queryOptions({ ...READ, queryKey: keys.catalog(id, revision), queryFn: ({ signal }) => read(CatalogView, `api/lists/${id}/catalog`, signal), enabled, staleTime: Infinity })
-export const useCatalog = (id: ListId, revision: number, enabled = true) => useQuery(catalogRead(id, revision, enabled))
 /** Where a destination goes, against what the daemon last published and a draft's rules when one is sent. Null input asks nothing. */
 export const useMatch = (input: MatchInput | null) =>
   useQuery({ ...READ, queryKey: keys.match(input ?? { query: "" }), queryFn: ({ signal }) => api.match(input as MatchInput, signal), enabled: input !== null, gcTime: 30_000 })

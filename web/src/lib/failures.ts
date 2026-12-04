@@ -1,4 +1,4 @@
-import { DAY, counted, day, span, spanOf, spanSpoken, time } from "./format.ts"
+import { DAY, count, day, span, spanOf, spanSpoken, time, weekday } from "./format.ts"
 import type { ServerView } from "./schema.ts"
 
 const HOUR = DAY / 24
@@ -47,7 +47,7 @@ export function failedAt(iso: string, now: number): string {
   const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   const days = Math.round((midnight(new Date(now)) - midnight(at)) / DAY)
   if (days === 0) return `today ${time(iso)}`
-  if (days > 0 && days < 7) return `${at.toLocaleDateString("en-US", { weekday: "short" })} ${time(iso)}`
+  if (days > 0 && days < 7) return `${weekday(at)} ${time(iso)}`
   return `${day(iso, now)}, ${time(iso)}`
 }
 
@@ -83,9 +83,9 @@ function linesOf(health: ServerView["health"] | null, confidence: Confidence, no
     return [line("Failures", "—", `Stability not checked ${never ? "yet" : "in the last 7 days"}`), line("Seen working", "—", ""), ...last]
   }
   const { seenWorking7dMs: worked, incidents7d: n } = health
-  const failures = n === 0 ? "No failure" : counted(n, "failure").replace(/^\d+/, n.toLocaleString("en-US"))
+  const failures = n === 0 ? "No failure" : `${count(n)} ${n === 1 ? "failure" : "failures"}`
   return [
-    line("Failures", n.toLocaleString("en-US"), `${failures} in the last 7 days`),
+    line("Failures", count(n), `${failures} in the last 7 days`),
     worked === null ? line("Seen working", "—", "Time seen working not known")
       : worked === 0 ? line("Seen working", "0m", "Not seen working in the last 7 days")
       : line("Seen working", span(worked), `Seen working ${spanSpoken(spanOf(worked))}`),

@@ -1671,7 +1671,7 @@ describe("a source's heading", () => {
 })
 
 describe("a source's Used by", () => {
-  const usage = (page) => page.locator("[data-slot=pool-usage]")
+  const usage = (page) => page.locator("main [data-slot=used-by]")
 
   test("17. a source no route takes as its Exit has none; one a client is on has Used by under the heading, read-only, with no switch of its servers", async () => {
     const { page, close } = await open("sources/aurora")
@@ -1681,7 +1681,7 @@ describe("a source's Used by", () => {
       assert.equal(await usage(page).count(), 0, "EU is on a group of the source, not on the source")
       daemon.changeSlot("eu", { exit: { kind: "source", source: "aurora" } })
       await usage(page).waitFor()
-      assert.equal(await shownWords(usage(page).locator("[data-slot=used-by]")), "Used by EU")
+      assert.equal(await shownWords(usage(page)), "Used by EU")
       const [heading, under] = await Promise.all([page.locator("[data-slot=source-heading] > div").first().boundingBox(), usage(page).boundingBox()])
       assert.ok(under.y >= heading.y + heading.height - 0.5, "under the heading's line")
       assert.equal(await usage(page).locator("button, [role=combobox]").count(), 0, "read-only")

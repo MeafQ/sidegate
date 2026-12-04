@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { ExternalLinkIcon, RouterIcon } from "lucide-react"
+import { RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
-import { Fact } from "@/components/card"
+import { ExternalLink, Fact } from "@/components/card"
 import { DraftActions, NoAnswerRetry, StillSaving, TickBox } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { FailedMark, ReadFailed, firstControl, useRead, useRecovered, type Read } from "@/components/page"
@@ -58,7 +58,7 @@ function UnifiHeading({ state }: { state: Read<View> }) {
       {/* The green router says it in words too, so the state never rests on colour alone. */}
       {standing?.kind === "answered" && <span className="text-success">Connected</span>}
       <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
-        <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings (opens in new tab)" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
+        <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
       </Button>
     </div>
   )

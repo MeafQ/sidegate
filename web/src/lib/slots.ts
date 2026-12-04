@@ -101,14 +101,14 @@ export const routesOf = (slot: SlotView, routes?: readonly Pick<RouteView, "id" 
 export const toRuleInput = ({ id, inline, refs, exit }: Pick<RouteRuleView, "inline" | "refs" | "exit"> & { id?: RouteRuleView["id"] | null }): RouteRuleInput => ({ ...(id && { id }), inline: [...inline], refs: [...refs], exit })
 
 /** What a failed route says: its reason's words, and Offline while the daemon names none. */
-export const failedReason = (route: Pick<Route, "downReason">): string => (route.downReason ? DOWN_WORDS[route.downReason] : DOWN_WORDS.confirmedDead)
+const failedReason = (route: Pick<Route, "downReason">): string => (route.downReason ? DOWN_WORDS[route.downReason] : DOWN_WORDS.confirmedDead)
 
 /** A slot's default route's status, as its dot begins. */
 export const dotWords = (slot: Pick<SlotView, "status">): string => STATUS_WORDS[slot.status]
 
 /** What a slot's dot is drawn from: faint while UniFi has no client of it present; the worst server its routes serve on, so the box
  * and the server's row never disagree, or amber where a rule is down while the rest carries; else a status's colour. */
-export type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { kind: "status"; status: SlotView["status"] }
+type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { kind: "status"; status: SlotView["status"] }
 
 /** A slot's dot: its fill, its words, and whether it pulses. Every state of a slot's routes is one row below, the first that holds, so a
  * slot with rules is never drawn as its default alone. While it serves on a server not rated good, the server's reasons are in its
@@ -182,7 +182,7 @@ export type RouteLine =
 
 /** What a slot's line says of its VPN Client: disabled or deleted in UniFi, with its fix; what else UniFi couldn't do for it; or none
  * yet, being made while UniFi can make one. */
-export type ClientLine =
+type ClientLine =
   | { kind: "clientDisabled" }
   | { kind: "clientDeleted" }
   | { kind: "clientTrouble"; trouble: ClientTrouble }
@@ -191,7 +191,7 @@ export type ClientLine =
 
 /** A slot's tile's last line: its default route's, but its VPN Client's after a pick out, and a tunnel that carries a route with no
  * handshake, connecting and then not connected, in place of where its default settled. */
-export type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind: "notConnected" }
+type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind: "notConnected" }
 
 /** What a route's line reads beside the route: whether an Exit pick of it is out, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
  * last over what it shows included), and how many servers the source, group or All servers its Exit is resolves to, null when its
@@ -262,7 +262,7 @@ export function exitServers(servers: Iterable<ServerView>): ServerView[] {
 }
 
 /** The built-in Exit's name, the same whatever the view holds. */
-export const ALL_SERVERS = "All servers"
+const ALL_SERVERS = "All servers"
 
 /** The effective leaf Exit of a slot's default route: the route's default when on a route, else the slot's own Exit. */
 export function slotDefaultExit(slot: Pick<SlotView, "exit">, routes?: readonly Pick<RouteView, "id" | "default">[]): Exit {
@@ -347,10 +347,10 @@ export const sameExit = (a: Exit, b: Exit): boolean => JSON.stringify(a) === JSO
 /** An Exit that is a group, a source or All servers: a pool of servers its routes fail over between. */
 export type OwnerExit = Extract<Exit, { kind: "group" | "source" | "all" }>
 
-export const isOwner = (exit: Exit): exit is OwnerExit => exit.kind === "group" || exit.kind === "source" || exit.kind === "all"
+const isOwner = (exit: Exit): exit is OwnerExit => exit.kind === "group" || exit.kind === "source" || exit.kind === "all"
 
 /** An owner as a route's line reads it: its name and the servers it resolves to. */
-export type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "resolved"> }
+type Owner = { exit: OwnerExit; view: Pick<GroupView | SourceView | BuiltInExitView, "name" | "resolved"> }
 
 /** How many of an owner's servers are online, rated good, of how many it resolves to. */
 export function poolOnline(owner: Pick<Owner["view"], "resolved">, servers: ReadonlyMap<LineageId, ServerView>): { online: number; of: number } {
@@ -382,9 +382,6 @@ export function ruleSummary(rule: Pick<RouteRuleView, "inline" | "refs">, lists:
   const items = [...rule.refs.map((r) => refLabel(r, lists)), ...rule.inline.map(entryText)]
   return items.length > 1 ? `${items[0]} +${items.length - 1}` : (items[0] ?? "Nothing yet")
 }
-
-/** "EU", "EU and Home", "EU, Home and Lab". */
-export const listed = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 
 /** Whether a route's line draws its server from the daemon's word alone: the runtime's last pass could vouch for no server, and
  * no move is pending, so the route is where its last landing showed it. */
@@ -424,7 +421,7 @@ export function exitSegment(exit: Exit | null, { empty, line }: { empty: boolean
 
 /** What a routed tile says at its line's end, beside the way to its page: how many rules are offline; Switching or Checking
  * while any route moves or is checked; or, healthy, how many rules it has. The default's state is the line's start. */
-export type RouteNote = { kind: "offline"; count: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
+type RouteNote = { kind: "offline"; count: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
 
 export function routeNote(routes: readonly Route[]): RouteNote {
   const rules = routes.slice(1)
@@ -517,7 +514,7 @@ export function routeTroubles(sr: RouteView, view: RouteReading): Trouble[] {
 export const routeTone = (route: RouteView, view: RouteReading): Tone | null => worstTrouble(routeTroubles(route, view))?.tone ?? null
 
 /** A route's rule a reference names, by its place from 1, null for one its route no longer holds. */
-export type UsedRule = { readonly id: RuleId; readonly n: number | null }
+type UsedRule = { readonly id: RuleId; readonly n: number | null }
 
 /** A used rule in words: "rule 2", or "removed rule". */
 export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? "removed rule" : `rule ${n}`)

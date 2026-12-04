@@ -82,8 +82,8 @@ export function FaultIcon({ tone, muted = false, className }: { tone: Tone; mute
 /** A trouble's chip ground, the rule card's and Rulesets' slice flags alike: its tint mixed into the page's ground, so its words keep
  * their contrast in either theme. */
 export const TONE_CHIP = {
-  bad: "border-destructive/35 bg-[color-mix(in_oklab,var(--destructive)_12%,var(--background))] text-destructive shadow-none dark:border-destructive/30 dark:bg-destructive/15",
-  warn: "border-warning/35 bg-[color-mix(in_oklab,var(--warning)_14%,var(--background))] text-warning shadow-none dark:border-warning/30 dark:bg-warning/15",
+  bad: "border-destructive/35 bg-destructive-tint text-destructive shadow-none dark:border-destructive/30 dark:bg-destructive/15",
+  warn: "border-warning/35 bg-warning-tint text-warning shadow-none dark:border-warning/30 dark:bg-warning/15",
 } as const satisfies Record<Tone, string>
 
 /** A trouble's words in its colour, with no mark beside them: where a dot or a mark beside it already carries its tone. */

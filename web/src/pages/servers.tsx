@@ -1,14 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { ArrowUpRightIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, ServerIcon, UserIcon } from "lucide-react"
+import { LifeBuoyIcon, PlusIcon, RefreshCwIcon, UserIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAdd, useNewGroup } from "@/components/app-shell"
 import { BusyButton } from "@/components/commit"
+import { ExternalLink } from "@/components/card"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
-import { UsedBy } from "@/components/entity"
+import { EntityIcon, UsedBy } from "@/components/entity"
 import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
@@ -183,10 +184,10 @@ function NoServers({ source, refresh: r, add }: { source: SourceView; refresh: R
   if (r && isExpired(source, r.now)) {
     const { profileUrl, supportUrl } = r.remote.provider
     const link = (href: string, label: string, Icon: typeof UserIcon) => (
-      <Button asChild variant="outline"><a href={href} target="_blank" rel="noreferrer"><Icon />{label}<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
+      <Button asChild variant="outline"><ExternalLink href={href}><Icon />{label}</ExternalLink></Button>
     )
     return (
-      <EmptyState icon={<ServerIcon />} title="Renew the subscription, then refresh." className="flex-row flex-wrap justify-center">
+      <EmptyState icon={<EntityIcon kind="all" />} title="Renew the subscription, then refresh." className="flex-row flex-wrap justify-center">
         {refreshButton}
         {profileUrl && link(profileUrl, "Account", UserIcon)}
         {supportUrl && link(supportUrl, "Support", LifeBuoyIcon)}
@@ -203,7 +204,7 @@ function NoServers({ source, refresh: r, add }: { source: SourceView; refresh: R
     )
   }
   return (
-    <EmptyState icon={<ServerIcon />} title="No servers">
+    <EmptyState icon={<EntityIcon kind="all" />} title="No servers">
       {refreshButton || add}
     </EmptyState>
   )
@@ -325,8 +326,8 @@ export function ServersPage() {
           if (pathname === NEW_GROUP) return <NewGroupTab all={all} list={list} view={data} />
           if (pathname !== "/servers" && !selected) return <NotFound />
           if (!selected) {
-            if (rows.length === 0) return <EmptyState icon={<RssIcon />} title="No sources"><Button onClick={add}><PlusIcon />Add source</Button></EmptyState>
-            if (list.state === "read" && all.length === 0) return <EmptyState icon={<ServerIcon />} title="No servers" />
+            if (rows.length === 0) return <EmptyState icon={<EntityIcon kind="remote" />} title="No sources"><Button onClick={add}><PlusIcon />Add source</Button></EmptyState>
+            if (list.state === "read" && all.length === 0) return <EmptyState icon={<EntityIcon kind="all" />} title="No servers" />
             return <DialogsHeld><AllServers servers={all} list={list} view={data} index={index} /></DialogsHeld>
           }
           if (selected.kind === "source") return <DialogsHeld key={selected.id}><SourceTab here={selected} all={all} list={list} index={index} view={data} /></DialogsHeld>

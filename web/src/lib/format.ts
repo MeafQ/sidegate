@@ -104,12 +104,24 @@ export function day(iso: string, now = Date.now()): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(yearAway(d, now) && { year: "numeric" }) })
 }
 
+/** A count with its thousands grouped: "48,213". */
+export const count = (n: number) => n.toLocaleString("en-US")
+
+/** "EU", "EU and Home", "EU, Home and Lab". */
+export const listed = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
+
+/** A local day's short name: "Thu". */
+export const weekday = (at: number | string | Date) => new Date(at).toLocaleDateString("en-US", { weekday: "short" })
+
+/** A day by its month in full and its date: "November 28". */
+export const monthDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric" })
+
 /** "14:05", in local time. */
 export const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
 
 /** A stretch of hours by its local day and its ends, "Mon 06:00–12:00", as a week chart's tooltip names the place it is on. */
 export const hoursWords = (start: number, end: number) =>
-  `${new Date(start).toLocaleDateString("en-US", { weekday: "short" })} ${time(new Date(start).toISOString())}–${time(new Date(end).toISOString())}`
+  `${weekday(start)} ${time(new Date(start).toISOString())}–${time(new Date(end).toISOString())}`
 
 /** How long something was in use, rounded down as `spanUnder` does, so it never says more than passed: "22h", "6d", "0m". */
 export const inUseWords = (ms: number) => spanWords(spanUnder(ms) ?? { n: 0, unit: "m" })
@@ -131,7 +143,7 @@ const MINUTE = 60_000
 const HOUR = 3_600_000
 /** A day's two letters, "Tu", the one name a week's picture gives a day, the week's card and the charts' day axis alike. Two
  * tell every day of a week apart, where one letter gives two days T and two S. */
-export const dayLetter = (at: number | string) => new Date(at).toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2)
+export const dayLetter = (at: number | string) => weekday(at).slice(0, 2)
 
 export const DAY = 86_400_000
 const YEAR = 365.25 * DAY
@@ -268,7 +280,6 @@ export const msPair = (p50: number | null, p95: number | null) => (p50 === null 
 /** A chart's place's p50 and p95, "76 / 104 ms", with the dash for the figure it lacks, "76 / — ms", or nothing where it has neither. */
 export const placePair = (p50: number | null, p95: number | null) =>
   (p50 === null && p95 === null ? "" : `${p50 === null ? "—" : msFigure(p50)} / ${p95 === null ? "—" : msFigure(p95)} ms`)
-export const percent = (v: number | null, digits = 1) => (v === null ? "—" : `${(v * 100).toFixed(digits)}%`)
 
 const REGION = new Intl.DisplayNames(["en"], { type: "region" })
 export const countryName = (code: string | null) => (code ? REGION.of(code) ?? code : "Unknown")

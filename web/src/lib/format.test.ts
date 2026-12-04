@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { ago, clock, cutToLines, day, moment, ms, msPair, placePair, refreshWords, size, span, spanUnder, wearsOff } from "./format.ts"
+import { ago, clock, count, cutToLines, day, listed, moment, monthDay, ms, msPair, placePair, refreshWords, size, span, spanUnder, wearsOff, weekday } from "./format.ts"
 
 const S = 1000
 const H = 3600 * S
@@ -112,6 +112,23 @@ describe("a date", () => {
     assert.equal(clock("2026-11-13T00:20:00Z", NOW), "09:20", "today is the time alone")
     assert.equal(clock("2026-11-01T09:04:00Z", NOW), "Nov 1, 18:04")
     assert.equal(clock("2024-11-01T09:04:00Z", NOW), "Nov 1, 2024, 18:04")
+  })
+})
+
+describe("words for a count and a run of names", () => {
+  test("a count groups its thousands", () => {
+    assert.equal(count(7), "7")
+    assert.equal(count(48213), "48,213")
+  })
+  test("names are listed in words", () => {
+    assert.equal(listed([]), "")
+    assert.equal(listed(["EU"]), "EU")
+    assert.equal(listed(["EU", "Home"]), "EU and Home")
+    assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
+  })
+  test("a day is named by its weekday, or its month in full and its date", () => {
+    assert.equal(weekday("2026-11-26T03:00:00Z"), "Thu")
+    assert.equal(monthDay("2026-11-28T03:00:00Z"), "November 28")
   })
 })
 

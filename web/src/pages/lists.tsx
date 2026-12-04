@@ -15,15 +15,15 @@
  * bundle or a profile stand under its Name, its detail opening on that search.
  * Worst-case fit: names and addresses truncate inside their cell, the count never; on a phone a card's lines wrap and its count and
  * actions keep their bar. */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Dotted, Fact, Tip, type Line } from "@/components/card"
-import { UsedBy } from "@/components/entity"
+import { EntityIcon, UsedBy } from "@/components/entity"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
@@ -33,15 +33,17 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
+import { DeleteButton } from "@/components/source-heading"
 import { Quiet, RatingMark, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { ago, compact, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
+import { ago, compact, count, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
 import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt, type Use } from "@/lib/slots"
 import { focusLost } from "@/lib/focus"
+import { useMainWide } from "@/lib/main-width"
 import { NAME_IN_USE, workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
@@ -65,8 +67,6 @@ const OWN_PRESS = "button, a, input, label, select, textarea, [role=checkbox], [
 const pressesRow = (e: MouseEvent<HTMLElement>) =>
   e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
 
-const n = (count: number) => count.toLocaleString("en-US")
-
 /** What a list holds, beside its name: "18 entries", "6 tags", "4 rulesets", "48.2k domains"; none before a feed's first snapshot. */
 function holdsWords(list: MatchSourceView): string | null {
   if (list.kind === "manual") {
@@ -74,7 +74,7 @@ function holdsWords(list: MatchSourceView): string | null {
     return s ? counted(s.domains + s.ips, "entry", "entries") : null
   }
   if (list.fetch.workedAt === null) return null
-  if (list.holds.kind === "geodat") return `${n(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"}`
+  if (list.holds.kind === "geodat") return `${count(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"}`
   if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "ruleset")
   const s = list.slices[0]
   if (!s) return null
@@ -91,7 +91,7 @@ function Found({ row }: { row: Row }) {
     return (
       <span data-slot="found" className="flex min-w-0 flex-col items-start gap-1 pl-10">
         {found.slices.map((s) => <SliceChip key={s.slice} slice={s} />)}
-        {tags !== null && <Quiet className="tabular-nums">{found.slices.length} of {tags.toLocaleString("en-US")} tags have it</Quiet>}
+        {tags !== null && <Quiet className="tabular-nums">{found.slices.length} of {count(tags)} tags have it</Quiet>}
       </span>
     )
   }
@@ -178,24 +178,24 @@ function TroubledKind({ list }: { list: MatchSourceView }) {
 
 /** A list's muted count, in the row's own size. A single feed that skipped lines underlines it in dots, and its card says its exact
  * counts and the skipped. */
-function HoldsCount({ list, count }: { list: MatchSourceView; count: string }) {
+function HoldsCount({ list, holds }: { list: MatchSourceView; holds: string }) {
   const s = list.kind === "feed" && list.holds.kind === "single" ? list.slices[0] : undefined
   const quiet = "shrink-0 whitespace-nowrap tabular-nums"
-  if (s === undefined || s.skipped === 0) return <Quiet className={quiet}>{count}</Quiet>
+  if (s === undefined || s.skipped === 0) return <Quiet className={quiet}>{holds}</Quiet>
   const lines: Line[] = [
-    { name: "Domains", words: n(s.domains) },
-    ...(s.ips > 0 ? [{ name: "IPs", words: n(s.ips) }] : []),
-    { name: "Skipped", words: `${n(s.skipped)} ${s.skipped === 1 ? "line" : "lines"}` },
+    { name: "Domains", words: count(s.domains) },
+    ...(s.ips > 0 ? [{ name: "IPs", words: count(s.ips) }] : []),
+    { name: "Skipped", words: `${count(s.skipped)} ${s.skipped === 1 ? "line" : "lines"}` },
   ]
-  return <Fact lines={lines} className={cn("text-muted-foreground justify-center", quiet)}><Dotted>{count}</Dotted></Fact>
+  return <Fact lines={lines} className={cn("text-muted-foreground justify-center", quiet)}><Dotted>{holds}</Dotted></Fact>
 }
 
 /** What a list holds, in red with its mark where none of it is usable; nothing before a feed's first snapshot. */
 function ListCount({ list }: { list: MatchSourceView }) {
-  const count = holdsWords(list)
-  if (count === null) return null
-  if (listTrouble(list)?.kind === "empty") return <ToneNote tone="bad" className="shrink-0 gap-1 whitespace-nowrap tabular-nums">{count}</ToneNote>
-  return <HoldsCount list={list} count={count} />
+  const holds = holdsWords(list)
+  if (holds === null) return null
+  if (listTrouble(list)?.kind === "empty") return <ToneNote tone="bad" className="shrink-0 gap-1 whitespace-nowrap tabular-nums">{holds}</ToneNote>
+  return <HoldsCount list={list} holds={holds} />
 }
 
 /** A row's Name: its name, its count beside it in the table (`withCount`), a card's in its bar, and what a search found under it. */
@@ -270,22 +270,20 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
       {list.kind === "feed" && list.holds.kind === "profile" && (
         <Tip lines={[{ words: "Create route" }]}>
           <Button size="icon" variant="outline" aria-label={`Create route from ${list.name}`} disabled={profileRules(list).length === 0}
-            onClick={() => void navigate(fromProfileAt(list.id), { state: { inApp: true } })}><SplitIcon /></Button>
+            onClick={() => void navigate(fromProfileAt(list.id), { state: { inApp: true } })}><EntityIcon kind="route" /></Button>
         </Tip>
       )}
-      <Tip lines={[{ words: "Delete" }]}>
-        <Button size="icon" variant="outline" aria-label={`Delete ${list.name}`} onClick={() => onDelete(list)}><Trash2Icon /></Button>
-      </Tip>
+      <DeleteButton name={list.name} onDelete={() => onDelete(list)} />
     </span>
   )
 }
 
 /** A list a destination test found the destination in: the brand's edge and a tint of it, the rest dimmed. */
-const HIT_ROW = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] data-[hit]:border-brand/50"
+const HIT_ROW = "data-[hit]:bg-brand/6 data-[hit]:border-brand/50"
 const ROW = `${HIT_ROW} data-[dim]:[&>td]:opacity-45`
-const CARD = "data-[hit]:border-brand data-[hit]:bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))] data-[dim]:*:opacity-45"
+const CARD = "data-[hit]:border-brand data-[hit]:bg-brand-wash data-[dim]:*:opacity-45"
 /** An expanded list's 2px edge down its left, inset so nothing moves as it opens. */
-const OPEN_EDGE = "shadow-[inset_2px_0_0_color-mix(in_oklab,var(--foreground)_28%,transparent)]"
+const OPEN_EDGE = "shadow-[inset_2px_0_0_var(--color-open-edge)]"
 /** An expanded row's ground, its header's and its detail's as one; a row a test found keeps the brand's tint instead. The header's
  * button is `aria-expanded`, and its detail may hold one, so the ground stands over the table's own for such rows. */
 const OPEN_GROUND = "bg-muted/30 has-aria-expanded:bg-muted/30 dark:bg-muted/20 dark:has-aria-expanded:bg-muted/20"
@@ -361,7 +359,7 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3", open && [OPEN_EDGE, row.found === null && "bg-muted/25 dark:bg-muted/20 border-foreground/20"], CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount={false} />
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
-            <UsedBy labelled uses={usesOf(row, view, test)} className="pt-1 pointer-coarse:pt-1" />
+            <UsedBy labelled uses={usesOf(row, view, test)} className="pt-1" />
             {/* Every card's bar: its count at the start, its actions at the end. */}
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
               <span className="mr-auto flex items-center"><ListCount list={row.list} /></span>
@@ -373,25 +371,6 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
       })}
     </ul>
   )
-}
-
-/** Whether the page's content is 40rem wide or more, as `@row/main` reads it: the table then, else the cards, only one drawn. */
-function useWideRow(): boolean {
-  const rowAt = () => 40 * parseFloat(getComputedStyle(document.documentElement).fontSize)
-  const [wide, setWide] = useState(() => {
-    const main = document.getElementById("main-content")
-    return main !== null ? main.clientWidth >= rowAt() : window.matchMedia("(min-width: 40rem)").matches
-  })
-  useLayoutEffect(() => {
-    const main = document.getElementById("main-content")
-    if (main === null) return
-    const measure = () => setWide(main.clientWidth >= rowAt())
-    measure()
-    const resized = new ResizeObserver(measure)
-    resized.observe(main)
-    return () => resized.disconnect()
-  }, [])
-  return wide
 }
 
 const ListsWaiting = () => (
@@ -456,7 +435,7 @@ function Lists({ view }: { view: View }) {
     }
     setDirtyIds(new Set(drafts.current.keys()))
   }, [])
-  const wide = useWideRow()
+  const wide = useMainWide(40)
   /* Row awaiting Discard confirmation before collapsing. */
   const [asking, setAsking] = useState<ListId | null>(null)
 

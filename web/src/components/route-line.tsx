@@ -59,14 +59,14 @@ export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>)
 }
 
 /** When a running handover closes, or the server's ping: a move in progress is what matters then, and a narrow line has room for one. */
-export const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? `Switching by ${clock(route.leavingBy)}` : pingPair(server.health))
+const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? `Switching by ${clock(route.leavingBy)}` : pingPair(server.health))
 
 /** Descriptive tooltip for a server's typical (p50) and tail (p95) latency. */
-export const pingTitle = (server: ServerView) =>
+const pingTitle = (server: ServerView) =>
   server.health.pingP50Ms !== null && server.health.pingP95Ms !== null ? `Ping: ${ms(server.health.pingP50Ms)} typical (p50) · ${ms(server.health.pingP95Ms)} p95` : undefined
 
 /** A server no pass vouches for now, named by its card. */
-export const LastActive = ({ label }: { label: string }) => (
+const LastActive = ({ label }: { label: string }) => (
   <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 flex-row items-center"><Quiet>Last active</Quiet></Fact>
 )
 

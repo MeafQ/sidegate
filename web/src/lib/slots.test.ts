@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryUses, poolKind, type Carry, type PoolKind, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryCell, carryUses, poolKind, type Carry, type PoolKind, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -516,12 +516,6 @@ describe("a subscription's expiry, as the list and the source's heading say it",
 
 describe("a route's owner and its names", () => {
   const FAST = { kind: "group", group: "fast" } as LeafExit
-
-  test("names are listed in words", () => {
-    assert.equal(listed(["EU"]), "EU")
-    assert.equal(listed(["EU", "Home"]), "EU and Home")
-    assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
-  })
 
   test("a reference is named by its name, a route's rule after it, and a client a timed switch returns by (reverts)", () => {
     const dot = { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false } as const

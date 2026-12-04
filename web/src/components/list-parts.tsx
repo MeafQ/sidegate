@@ -3,20 +3,14 @@
 import type { ReactNode } from "react"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP } from "@/components/status"
-import { addressParts, bucketLabel, countWords, kindOf } from "@/lib/lists"
-import type { FeedView, MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
+import { bucketLabel, countWords, kindOf } from "@/lib/lists"
+import type { MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
 import { routeAt, routeUse, ruleAt, type RouteReading, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 /** A list's kind as its mark: pasted, a single feed, a bundle or a profile. */
 export const ListMark = ({ list, className }: { list: MatchSourceView; className?: string }) => <EntityMark kind={rulesetKind(kindOf(list))} className={className} />
-
-/** A feed's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
-export function Address({ feed }: { feed: Pick<FeedView, "address" | "hasHidden"> }) {
-  const { dir, file } = addressParts(feed)
-  return <span className="flex min-w-0 font-mono" title={`https://${feed.address}`}><span className="truncate">{dir}</span><span className="shrink-0">{file}</span></span>
-}
 
 /** The rules of one route that use a list, by their numbers from 1. */
 export type RouteUse = { readonly route: RouteView; readonly rules: readonly number[] }
@@ -33,7 +27,7 @@ export const ruleUses = (uses: readonly RouteUse[], view: RouteReading): Use[] =
 /** A failing tag's or profile bucket's mark inside Rulesets' expanded tables, Removed or No usable entries, tinted and marked as a
  * troubled chip in a route's rule is: amber while it still holds a snapshot, red once it holds nothing. */
 export const Flag = ({ tone, className, children }: { tone: Tone; className?: string; children: ReactNode }) => (
-  <span data-slot="slice-flag" data-trouble={tone} className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[11px] font-medium pointer-coarse:text-xs", TONE_CHIP[tone], className)}>
+  <span data-slot="slice-flag" data-trouble={tone} className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs font-medium pointer-coarse:text-xs", TONE_CHIP[tone], className)}>
     <FaultIcon tone={tone} className="size-3" />{children}
   </span>
 )
@@ -42,7 +36,7 @@ export const Flag = ({ tone, className, children }: { tone: Tone; className?: st
 export const sliceTone = ({ domains, ips }: { domains: number; ips: number }): Tone => (domains + ips > 0 ? "warn" : "bad")
 
 /** A slice by its own name: a tag, a profile's list in words, or the whole ruleset. */
-export const sliceWords = (slice: string): string => (slice === "" ? "whole ruleset" : bucketLabel(slice) ?? slice)
+const sliceWords = (slice: string): string => (slice === "" ? "whole ruleset" : bucketLabel(slice) ?? slice)
 
 /** One matched slice of a list, with its count, and whether a route's winning rule takes the destination through it. */
 export type FoundSlice = { readonly slice: string; readonly count: string | null; readonly wins: boolean }
@@ -75,7 +69,7 @@ export function SliceChip({ slice }: { slice: FoundSlice }) {
   return (
     <span data-slot="matched-slice" data-wins={slice.wins || undefined}
       className={cn("inline-flex h-5 max-w-full min-w-0 items-center gap-1.5 rounded-sm border px-1.5 font-mono",
-        slice.wins ? "border-brand bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-foreground font-medium" : "border-foreground/35 text-muted-foreground")}>
+        slice.wins ? "border-brand bg-brand/12 text-foreground font-medium" : "border-foreground/35 text-muted-foreground")}>
       <span className="truncate">{sliceWords(slice.slice)}</span>
       {slice.count !== null && <span className="shrink-0 tabular-nums">· {slice.count}</span>}
     </span>

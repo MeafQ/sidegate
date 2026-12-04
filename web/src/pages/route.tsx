@@ -27,7 +27,7 @@ import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
 import { FaultIcon, Quiet, RatingMark, TONE_TEXT, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
-import { counted } from "@/lib/format"
+import { counted, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules } from "@/lib/lists"
@@ -376,7 +376,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                     <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
                   </TextLink>
                 ) : isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
-                  : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
+                  : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>
                   : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
               </>
             )}
@@ -401,8 +401,6 @@ const FALLBACK = "bg-muted/75 border-border/80 shadow-none dark:bg-muted/40 dark
 
 /** Add rule: the full width of the rules, a dashed box as the Dashboard's Add box is. */
 const ADD_RULE = "bg-transparent text-foreground/70 border-border hover:bg-muted/60 dark:bg-muted/50 dark:border-muted-foreground/35 dark:hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
-
-const listedNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 
 /** Stored rules keep the page's keys the draft gave them, so a rule added and saved keeps its card, and its open popover, as it lands. */
 function useRuleKeys(route: RouteView, drafted: { readonly current: readonly DraftRule[] }) {

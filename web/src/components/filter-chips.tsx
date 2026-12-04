@@ -20,8 +20,6 @@ export const NOT_SET: Among = { not: false, values: [] }
 /** What a name must match and what it must not. An empty side isn't set. */
 export type Pattern = { include: string; exclude: string }
 
-/** A condition as compared with another: order doesn't matter. */
-export const sameness = <T,>({ not, values }: { not: boolean; values: T[] }) => ({ not, values: values.toSorted() })
 const conditionSet = ({ not, values }: { not: boolean; values: unknown[] }) => not || values.length > 0
 
 /** An editor's search, held by its popover, which empties it as it closes and as its tab changes. */

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react"
-import { ArrowRightIcon, CircleArrowUpIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react"
+import { ArrowRightIcon, CircleArrowUpIcon, RefreshCwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Fact } from "@/components/card"
+import { ExternalLink, Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { Cross, FailedMark, firstControl, useRead, useRecovered } from "@/components/page"
 import { FaultIcon, Quiet, ageLine } from "@/components/status"
@@ -58,7 +58,7 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
  * card is the words, with the fix there is: Retry, which asks again, or the guide to the recovery over SSH. */
 function EndedMark({ ended, guide, onRetry }: { ended: Ended; guide: string | null; onRetry: (() => void) | null }) {
   const action = ended.kind === "recovery" && guide !== null
-    ? <Button asChild size="sm" variant="outline" className="shrink-0"><a href={guide} target="_blank" rel="noreferrer" aria-label="Open recovery guide (opens in new tab)" title="Open recovery guide">Recovery guide<ExternalLinkIcon aria-hidden /></a></Button>
+    ? <Button asChild size="sm" variant="outline" className="shrink-0"><ExternalLink href={guide} label="Open recovery guide">Recovery guide</ExternalLink></Button>
     : onRetry && <RetryButton onClick={onRetry} />
   return <Cross what="Update" words={ended.words} action={action ?? undefined} tone={ended.kind === "interrupted" ? "warn" : ended.kind === "recovery" ? "bad" : undefined} className="min-w-7 justify-center" />
 }
@@ -120,7 +120,7 @@ function UpdateLine({ standing }: { standing: Standing }) {
         {to ? <VersionLine running={version} next={to.version} heard=", newer " /> : <span className="tabular-nums">{version}</span>}
         {to?.notes && (
           <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
-            <a href={to.notes} target="_blank" rel="noreferrer" aria-label={`Notes for ${to.version} (opens in new tab)`} title={`Notes for ${to.version}`}><ExternalLinkIcon aria-hidden /></a>
+            <ExternalLink href={to.notes} label={`Notes for ${to.version}`} />
           </Button>
         )}
       </span>

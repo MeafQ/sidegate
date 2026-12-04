@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { ActivityIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, ServerIcon, SettingsIcon, SplitIcon } from "lucide-react"
+import { ActivityIcon, ChevronDownIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -13,6 +13,7 @@ import { boardOutages, LISTS, NEW_ROUTE, referencedServers, routeAt, routeTroubl
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
+import { EntityIcon } from "@/components/entity"
 import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
@@ -172,7 +173,7 @@ const CountSpinner = () => <Spinner role={undefined} aria-label={undefined} aria
 function ListWaiting({ failed }: { failed: boolean }) {
   return (
     <>
-      <ListItem to="/servers" at={false} label="All servers" count={failed ? "failed" : "pending"} media={<ServerIcon />} />
+      <ListItem to="/servers" at={false} label="All servers" count={failed ? "failed" : "pending"} media={<EntityIcon kind="all" />} />
       {!failed && (
         <div className="flex flex-col gap-0.5">
           <Quiet className="px-2 pb-1">Sources</Quiet>
@@ -246,7 +247,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
           {!view.data ? <ListWaiting failed={viewFailed} /> : (
             <>
               {/* The server list's failed read stands on All servers too, since a phone's sheet covers the page that says it. */}
-              <ListItem to="/servers" at={pathname === "/servers"} label="All servers" count={listed(all.length)} media={<ServerIcon />}
+              <ListItem to="/servers" at={pathname === "/servers"} label="All servers" count={listed(all.length)} media={<EntityIcon kind="all" />}
                 aside={listFailed && <FailedMark failed={listFailed} what="All servers" className="px-1.5" />} />
               {section("Sources", sources)}
               {section("Groups", groups)}
@@ -256,7 +257,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
                   {routes.map((sr) => {
                     const to = routeAt(sr.id)
                     const troubles = routeTroubles(sr, view.data)
-                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<SplitIcon className={troubleTint(troubles)} />} troubles={troubles} rating={troubleRating(troubles)} />
+                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<EntityIcon kind="route" className={troubleTint(troubles)} />} troubles={troubles} rating={troubleRating(troubles)} />
                   })}
                 </div>
               )}
@@ -272,8 +273,8 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftTo.current) { e.preventDefault(); navigate(draftTo.current, { state: { inApp: true } }) } draftTo.current = null }}>
           <DropdownMenuItem onSelect={onAdd}><PlusIcon />Source</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><LayersIcon />Group</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_ROUTE }}><SplitIcon />Route</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><EntityIcon kind="group" />Group</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_ROUTE }}><EntityIcon kind="route" />Route</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="flex flex-col gap-0.5">

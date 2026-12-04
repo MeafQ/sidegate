@@ -62,8 +62,8 @@ export function ExitLead() {
 /** A card: a destination test draws the winning one with the brand's edge and a tint of it, red where its Exit is offline, a
  * shadowed one with a firmer edge, and dims the rest. */
 export const CARD = "bg-card text-card-foreground min-w-0 rounded-lg border shadow-[0_1px_2px_rgb(0_0_0_/_0.04)] dark:shadow-none transition-opacity"
-export const WON = "border-brand bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))]"
-export const WON_DOWN = "border-destructive bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]"
+export const WON = "border-brand bg-brand-wash"
+export const WON_DOWN = "border-destructive bg-destructive-wash"
 export const SHADOWED = "border-foreground/30"
 /** A card whose Exit can carry nothing now, Offline or No servers: a faint red edge, beside the segment that says so with its mark. */
 export const DOWN = "border-destructive/40"
@@ -114,7 +114,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
             className={cn("text-muted-foreground tap-none size-8 @row/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
             <GripVerticalIcon aria-hidden />
           </Button>
-          <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[0.71875rem] leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
+          <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
         </span>
         <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
           <PopoverAnchor asChild>
@@ -136,7 +136,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
         </span>
       </div>
-      {pin !== null && <FieldError data-slot="rule-refusal" className="px-3 pb-2 text-[0.6875rem] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</FieldError>}
+      {pin !== null && <FieldError data-slot="rule-refusal" className="px-3 pb-2 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</FieldError>}
     </li>
   )
 }
@@ -144,9 +144,9 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
 /** Chips and their × remove button: 24px tall on a pointer, 30px under a finger (holding a 24px × inset 3px from every border, with an
  * expanded hit area), capped at 18rem wide. In a light theme a chip is a white pill raised in the box's grey well; in a dark one, a muted fill. A lit or
  * troubled chip mixes its tint into the page's ground, so its words keep their contrast in either theme. */
-const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-[0.6875rem] pointer-coarse:text-xs font-medium pointer-coarse:h-7.5 dark:border-transparent dark:bg-muted dark:shadow-none"
+const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-2xs pointer-coarse:text-xs font-medium pointer-coarse:h-7.5 dark:border-transparent dark:bg-muted dark:shadow-none"
 const CHIP_LIT = {
-  won: "border-brand bg-[color-mix(in_oklab,var(--brand)_12%,var(--background))] text-foreground shadow-none dark:border-brand dark:bg-[color-mix(in_oklab,var(--brand)_12%,transparent)]",
+  won: "border-brand bg-brand-tint text-foreground shadow-none dark:border-brand dark:bg-brand/12",
   shadowed: "border-foreground/45 bg-background text-foreground shadow-none dark:border-foreground/45 dark:bg-transparent",
 } as const
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6"

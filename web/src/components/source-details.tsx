@@ -39,7 +39,7 @@ const DefaultMark = () => <span className="size-1.5 rounded-full bg-current" ari
  * read. */
 export function TextMark({ kind, label, count = null }: { kind: "url" | "pasted"; label: string; count?: number | null }) {
   return (
-    <span role="img" aria-label={label} title={label} className="text-muted-foreground absolute right-2.5 bottom-2 flex items-center gap-1 text-[0.625rem] tabular-nums [&_svg]:size-3.5">
+    <span role="img" aria-label={label} title={label} className="text-muted-foreground absolute right-2.5 bottom-2 flex items-center gap-1 text-2xs tabular-nums [&_svg]:size-3.5">
       {kind === "url" ? <LinkIcon aria-hidden /> : <><ListIcon aria-hidden />{count}</>}
     </span>
   )

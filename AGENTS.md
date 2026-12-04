@@ -9,10 +9,12 @@
 | A read's waiting, failed and stale states | `web/src/components/page.tsx`: `useRead`, `Loaded`, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross` |
 | Empty list, no match, toolbar, page spacing | `web/src/components/page.tsx`: `EmptyState`, `NoMatch`, `Toolbar`, `BLOCK_GAP`, `HEADING_STACK` |
 | Search and filter input; a searchable picker popover, its trigger, list and rows, and its cmdk search | `web/src/components/search-field.tsx`: `SearchField`; `web/src/components/pickers.tsx`: `Picker`, `PickerTrigger`, `PickerContent`, `PickerList`, `PickerItem`, `ListSearch` |
-| A fact's card, a control's card, a card holding a fix, a text link | `web/src/components/card.tsx`: `Fact`, `Tip`, `OptionFact`, `ActionCard`, `Rows`, `TextLink` |
+| A fact's card, a control's card, a card holding a fix, a text link; a link out of the app, its mark, new tab and cue | `web/src/components/card.tsx`: `Fact`, `Tip`, `OptionFact`, `ActionCard`, `Rows`, `TextLink`, `ExternalLink` |
+| A fault's mark, a trouble's toned note or words and their tints; a status's dot, rating, muted words and Pending | `web/src/components/status.tsx`: `FaultIcon`, `ToneNote`, `Toned`, `TONE_TEXT`, `TONE_CHIP`, `MarkIcon`, `RatingMark`, `DotMark`, `SlotDot`, `Quiet`, `Pending` |
+| A pool's, a route's, a ruleset's or a client's mark, its icon on a control, its link to its page, and what takes it (Used by) | `web/src/components/entity.tsx`: `EntityMark`, `EntityIcon`, `rulesetKind`, `UseLink`, `UseRun`, `UsedBy` |
 | A feed's outlined Refresh, its hover Tip, and while it fails its hover peek and its failure Popover card: Sources' and Rulesets' alike | `web/src/components/refresh-control.tsx`: `RefreshControl`, `RefreshFailureCard` |
-| A pressed row in a list and the row the inspector shows | `web/src/components/ui/item.tsx`: `Item`, `ItemGroup`, `ItemPress`; `web/src/components/inspector.tsx`: `shownRow` |
-| Shell, sidebar and content container; the inspector beside a page, or a page's outline beside its inspector, and their columns for a skeleton | `web/src/components/app-shell.tsx`; `web/src/components/inspector.tsx`: `InspectorLayout`, `ListDetailLayout`, `ListInspector`, `DOCK_GRID`, `LIST_DETAIL_GRID` |
+| A pressed row in a list | `web/src/components/ui/item.tsx`: `Item`, `ItemMedia`, `ItemContent`, `ItemTitle` |
+| Shell, sidebar and content container | `web/src/components/app-shell.tsx` |
 
 Commits: an edit holds a draft until `DraftActions` saves it; a busy button keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.
 Widths: page content lays out on `@container/main` (`@row` 40rem, `@dock` 60rem), a pane on `@container/pane`; only the shell reads the viewport (`md:`).

@@ -1,7 +1,7 @@
-/* A row in a list: a press, a link or a tick, or a header whose press is stretched under its own action.
+/* A row in a list: a press, a link or a tick.
  *
  * Slots: `ItemMedia` (0..1, a mark or a box) → `ItemContent` (1: `ItemTitle` + 0..3 `ItemDescription`) → a figure `ItemContent`
- * (0..1, end-aligned `tabular-nums`) → `ItemActions` (0..1, above `ItemPress`). `ItemGroup` frames flush rows with hairlines.
+ * (0..1, end-aligned `tabular-nums`) → `ItemActions` (0..1).
  * Every slot is a span, so `Item asChild` makes a `<button>`, an `<a>` or a `<label>` row with valid HTML.
  * Variant predicate: one line everywhere; an `Item` holding `ItemActions` in a container narrower than `@row` (40rem) takes them to
  * a start-aligned line of their own under its words.
@@ -13,22 +13,6 @@ import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
 
 import { Separator } from "@/components/ui/separator"
-
-/** Flush rows parted by hairlines: a `<ul>` of `<li>`s holding `Item`s (`asChild`), or `Item`s themselves, as a `role="group"`. */
-function ItemGroup({ className, asChild = false, ...props }: React.ComponentProps<"div"> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : "div"
-  return (
-    <Comp
-      role={asChild ? undefined : "list"}
-      data-slot="item-group"
-      className={cn(
-        "group/item-group flex w-full min-w-0 flex-col divide-y divide-border/60 **:data-[slot=item]:rounded-none",
-        className
-      )}
-      {...props}
-    />
-  )
-}
 
 function ItemSeparator({
   className,
@@ -44,10 +28,9 @@ function ItemSeparator({
   )
 }
 
-/* A row that is its own press (a button, a link, a label) lights under the pointer; one holding `ItemPress` lights while that is
- * hovered or focused, not while its actions are. */
+/* A row that is its own press (a button, a link, a label) lights under the pointer. */
 const itemVariants = cva(
-  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed pointer-coarse:text-sm/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-muted-foreground/85 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer has-data-[slot=item-press]:relative has-[[data-slot=item-press]:hover]:bg-muted/60 has-[[data-slot=item-press]:focus-visible]:ring-2 has-[[data-slot=item-press]:focus-visible]:ring-inset has-[[data-slot=item-press]:focus-visible]:ring-muted-foreground/85 dark:has-[[data-slot=item-press]:focus-visible]:ring-ring/80 data-disabled:cursor-not-allowed data-disabled:opacity-60",
+  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed pointer-coarse:text-sm/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-muted-foreground/85 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer data-disabled:cursor-not-allowed data-disabled:opacity-60",
   {
     variants: {
       variant: {
@@ -83,19 +66,6 @@ function Item({
       data-variant={variant}
       data-size={size}
       className={cn(itemVariants({ variant, size, className }))}
-      {...props}
-    />
-  )
-}
-
-/** A header row's press, stretched over the whole `Item` under its actions: the words it holds name it. */
-function ItemPress({ asChild = false, className, ...props }: React.ComponentProps<"button"> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : "button"
-  return (
-    <Comp
-      data-slot="item-press"
-      type={asChild ? undefined : "button"}
-      className={cn("min-w-0 truncate text-left outline-none after:absolute after:inset-0", className)}
       {...props}
     />
   )
@@ -215,11 +185,9 @@ export {
   ItemMedia,
   ItemContent,
   ItemActions,
-  ItemGroup,
   ItemSeparator,
   ItemTitle,
   ItemDescription,
-  ItemPress,
   ItemHeader,
   ItemFooter,
 }

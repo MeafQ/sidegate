@@ -26,8 +26,8 @@ import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
-import { counted, timeLeft } from "@/lib/format"
-import { exitWords, listed, routeTone, ruleWords, sameExit } from "@/lib/slots"
+import { counted, listed, timeLeft } from "@/lib/format"
+import { exitWords, routeTone, ruleWords, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** What a delete is of: a source, a group, a route or a list, as the view has it now. */

@@ -1,20 +1,20 @@
 import { useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
-import { ActionCard, Dotted, Fact, Tip, type Line } from "@/components/card"
+import { ActionCard, Dotted, ExternalLink, Fact, Tip, type Line } from "@/components/card"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
-import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
+import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
 import { analyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
@@ -90,7 +90,7 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
   if (traffic.kind === "unknown") {
     const due = day(traffic.due)
     return (
-      <Fact label={`Traffic unknown: reset was due ${new Date(traffic.due).toLocaleDateString("en-US", { month: "long", day: "numeric" })}`}
+      <Fact label={`Traffic unknown: reset was due ${monthDay(traffic.due)}`}
         lines={[{
           words: `Reset was due ${due}, read ${spanWords(traffic.read)} ago`,
           drawn: <span className="flex items-center gap-3"><Signed icon={CalendarPlusIcon}><Quiet>{due}</Quiet></Signed><Signed icon={HistoryIcon}>{spanWords(traffic.read)} ago</Signed></span>,
@@ -387,13 +387,13 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
 
 type Link = { label: string; href: string; icon: LucideIcon }
 
-/** Wide: Settings, then Account and Support, then Delete. Narrow: a menu of them. A pasted source has Settings and
- * Delete at every width. */
 /** A heading's Delete, a source's and a group's alike: the plain outlined icon button, which is not red, whose card names it. */
-export function DeleteButton({ name, disabled, onDelete }: { name: string; disabled: boolean; onDelete: () => void }) {
+export function DeleteButton({ name, disabled = false, onDelete }: { name: string; disabled?: boolean; onDelete: () => void }) {
   return <Tip lines={[{ words: "Delete" }]}><Button size="icon" variant="outline" aria-label={`Delete ${name}`} disabled={disabled} onClick={onDelete}><Trash2Icon /></Button></Tip>
 }
 
+/** Wide: Settings, then Account and Support, then Delete. Narrow: a menu of them. A pasted source has Settings and
+ * Delete at every width. */
 function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { source: SourceView; remote: Remote | null; openSettings: () => void; onDelete: () => void; deleteWaits: boolean }) {
   const settings = <Tip lines={[{ words: "Settings" }]}><Button size="icon" variant="outline" aria-label={`Settings for ${source.name}`} onClick={openSettings}><Settings2Icon /></Button></Tip>
   const remove = <DeleteButton name={source.name} disabled={deleteWaits} onDelete={onDelete} />
@@ -409,7 +409,7 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { sour
         {settings}
         {links.map(({ label, href, icon: Icon }) => (
           <Tip key={label} lines={[{ words: label }]}>
-            <Button asChild size="icon" variant="outline"><a href={href} target="_blank" rel="noreferrer" aria-label={`${label} (opens in new tab)`}><Icon /></a></Button>
+            <Button asChild size="icon" variant="outline"><ExternalLink href={href} label={label} icon={<Icon />} /></Button>
           </Tip>
         ))}
         {remove}
@@ -421,9 +421,9 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { sour
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={openSettings}><Settings2Icon />Settings</DropdownMenuItem>
           {links.map(({ label, href, icon: Icon }) => (
-            <DropdownMenuItem key={label} asChild><a href={href} target="_blank" rel="noreferrer"><Icon />{label}<ArrowUpRightIcon className="text-muted-foreground ml-auto" aria-label="Opens in new tab" /></a></DropdownMenuItem>
+            <DropdownMenuItem key={label} asChild><ExternalLink href={href}><Icon />{label}</ExternalLink></DropdownMenuItem>
           ))}
-          <DropdownMenuItem disabled={deleteWaits} onSelect={onDelete}><Trash2Icon />Delete</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" disabled={deleteWaits} onSelect={onDelete}><Trash2Icon />Delete</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -518,7 +518,7 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
   /* A fact stacks its words, so they centre on its 28px line down it; an action card's trigger lays them along it. */
   if (!fix) return <Fact lines={lines} label={label} className={cn(quiet, "justify-center")}>{words}</Fact>
   const action = fix.kind === "support"
-    ? <Button asChild size="sm" variant="outline" className="self-start"><a href={fix.href} target="_blank" rel="noreferrer"><LifeBuoyIcon />Support<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
+    ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />Support</ExternalLink></Button>
     : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
   return <ActionCard lines={lines} label={label} peek className={cn(quiet, "hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

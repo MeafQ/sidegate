@@ -175,7 +175,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             data-ref={here ? refKey(row.ref) : undefined} data-lit={row.lit ?? undefined} className={cn(row.lit && LIT_ROW[row.lit])}
             disabled={locked || (!here && (row.held !== null || row.full))} onSelect={() => pick(row)}
             aside={<span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>}>
-            <span className={cn("min-w-0 flex-1 truncate", row.kind !== "manual" && row.ref.slice !== "" && "font-mono text-[11.5px] tracking-tight")} title={row.label}>{row.label}</span>
+            <span className={cn("min-w-0 flex-1 truncate", row.kind !== "manual" && row.ref.slice !== "" && "font-mono text-2xs tracking-tight")} title={row.label}>{row.label}</span>
           </PickerItem>
         )
       })}
@@ -199,13 +199,13 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           }}>
           <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Domains, IPs, or search rulesets…" />
         </div>
-        {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-[11px] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
+        {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
         <CommandList label={`Rulesets, tags and profiles for rule ${n}`} className="mt-1 max-h-none min-h-0 flex-1 px-1">
           {typed !== null && (
             <CommandItem value="add" disabled={locked || typed.add.length === 0} onSelect={() => addText()}>
               <PlusIcon aria-hidden className="text-muted-foreground" />
               {already ? <span className="min-w-0 flex-1 truncate">{ALREADY}</span> : <>
-                <span className="min-w-0 flex-1 truncate">{typed.add.length > 1 ? `Add ${typed.add.length} entries` : <>Add <span className="font-mono text-[11.5px]">{text.trim()}</span></>}</span>
+                <span className="min-w-0 flex-1 truncate">{typed.add.length > 1 ? `Add ${typed.add.length} entries` : <>Add <span className="font-mono text-2xs">{text.trim()}</span></>}</span>
                 <span className={cn("shrink-0 pl-3", one?.kind === "fault" ? TONE_TEXT.bad : "text-muted-foreground")}>{typed.add.length === 0 && typed.refused && one === null ? typed.refused : addMeta}</span>
               </>}
             </CommandItem>
@@ -226,7 +226,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
                   <PickerItem key={item.key} value={`in:${item.at}`} current data-entry={item.label} data-lit={shown ?? undefined}
                     className={cn(shown && LIT_ROW[shown], bad && !shown && "ring-destructive/45 ring-1 ring-inset")} disabled={locked} onSelect={() => untick(item)}
                     aside={<span className={cn("shrink-0 pl-3 tabular-nums", bad ? TONE_TEXT.bad : "text-muted-foreground")}>{bad ?? entryKind(entry)}</span>}>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] tracking-tight" title={item.label}><Found text={item.label} query={words} /></span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-2xs tracking-tight" title={item.label}><Found text={item.label} query={words} /></span>
                   </PickerItem>
                 )
               })}

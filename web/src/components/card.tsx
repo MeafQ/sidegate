@@ -3,12 +3,13 @@
  * Slots: `Fact` [words | mark | box] opening a card of lines; `Tip` a card on a control with its own action; `OptionFact` a fact in
  * a list's option; `ActionCard` a trigger whose card holds one fix, its lines peeking on hover with `peek`; `Dotted` a count in a fact or an action card's trigger whose card
  * says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words
- * that move the page, their underline `LinkWords`.
+ * that move the page, their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
  * Variant predicate: how a card opens (`Opens`: fact, button, hover, option); `cue`, how a fact is drawn at rest; `level`, a card
  * beside its trigger on a phone too. On a phone every other card opens under its trigger, 16px in from the screen's edge.
  * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
  * action card's hit area is 44px tall under a finger (`tap`). */
 import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
+import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
 import { focusCameBack } from "@/lib/focus"
 import { cn } from "@/lib/utils"
@@ -372,6 +373,25 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
 export function TextLink({ asChild = false, className, ...props }: ComponentProps<"button"> & { asChild?: boolean }) {
   const own = { "data-slot": "text-link", className: cn("group/link tap text-foreground inline-flex min-h-6 pointer-coarse:min-h-7 min-w-0 items-center rounded-sm text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className), ...props }
   return asChild ? <Slot.Root {...own} /> : <button type="button" {...own} />
+}
+
+/** A link out of the app, the app's one: it opens in a new tab with no referrer, and is heard so. With words, its words then the
+ * external mark, muted, at their end, the mark heard as "(opens in new tab)" after them; without, a mark alone, `icon` or the
+ * external mark, `label` its name and title. `label` also names a link whose words say less than it opens. A `Button` or a menu's
+ * item draws it with `asChild`, which sizes its marks. */
+export function ExternalLink({ href, label, icon, children, ...props }: Omit<ComponentProps<"a">, "href" | "target" | "rel" | "title" | "aria-label"> & { href: string; label?: string; icon?: ReactNode }) {
+  return (
+    <a {...props} href={href} target="_blank" rel="noreferrer" aria-label={label === undefined ? undefined : `${label} (opens in new tab)`} title={label}>
+      {children === undefined ? icon ?? <ExternalLinkIcon aria-hidden /> : (
+        <>
+          {children}
+          {label === undefined
+            ? <ExternalLinkIcon role="img" aria-label="(opens in new tab)" data-slot="external-mark" className="text-muted-foreground ml-auto" />
+            : <ExternalLinkIcon aria-hidden data-slot="external-mark" className="text-muted-foreground ml-auto" />}
+        </>
+      )}
+    </a>
+  )
 }
 
 /** A text link's words, underlined faintly at rest and in ink under the pointer. */

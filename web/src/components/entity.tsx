@@ -1,7 +1,7 @@
 /* Every reference to another thing the app keeps, drawn one way: a pool, a route, a ruleset or a client, by the one mark each has,
  * leading to its own page; and what takes a pool, a route, a ruleset or a server, its Used by run.
  *
- * Slots: `EntityMark` [mark]; a reference's link [mark · name · rule N] [(reverts)]; `UsedBy` ["Used by"] [link · link · link].
+ * Slots: `EntityMark` [mark]; `EntityIcon` a kind's icon on a control; a reference's link [mark · name · rule N] [(reverts)]; `UsedBy` ["Used by"] [link · link · link].
  * Variant predicate: a route's mark takes its worst trouble's colour; a destination test's route takes the ink where its rule wins,
  * and stays muted where a rule before it does; a run with no label and nothing in it is a muted dash, as a table's empty cell.
  * Worst-case fit: a run wraps between its links, never inside one, a `·` between two on a line and none at a line's start or end; a
@@ -27,6 +27,13 @@ type EntityKind = keyof typeof ICON
 /** A ruleset's mark by its kind, or by the kind a rule's ref to it has: pasted, a single feed, a bundle's tag or a profile. */
 const RULESET = { manual: "list", single: "feed", geosite: "tag", geoip: "tag", tag: "tag", profile: "profile", gone: "list" } as const satisfies Record<ListKind | RefKind, EntityKind>
 export const rulesetKind = (kind: ListKind | RefKind): EntityKind => RULESET[kind]
+
+/** A kind's icon where a control or a sign draws it, sized and inked by what holds it: a sidebar's entry, a menu's item, a button, an
+ * empty page's sign. Its words say what it is, so it is not heard. */
+export function EntityIcon({ kind, className }: { kind: EntityKind; className?: string }) {
+  const Icon = ICON[kind]
+  return <Icon aria-hidden className={className} />
+}
 
 /** A thing's mark before its name, muted, or in its trouble's colour where it has one. Its name says what it is, so it is not heard. */
 export function EntityMark({ kind, tone = null, className }: { kind: EntityKind; tone?: Tone | null; className?: string }) {

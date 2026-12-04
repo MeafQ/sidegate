@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -19,7 +19,7 @@ import { showTile } from "@/components/nav"
 import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, Fact, LinkWords, TextLink, type Line } from "@/components/card"
+import { ActionCard, ExternalLink, Fact, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark } from "@/components/entity"
 import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
@@ -204,9 +204,11 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   }
   return (
     <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
-      <AlertDialogTrigger asChild>
-        <Button size="icon" variant="ghost" className={TILE_ICON} aria-label={`Delete ${slot.name}`} title="Delete" disabled={out !== null || held}><Trash2Icon /></Button>
-      </AlertDialogTrigger>
+      <Tip lines={[{ words: "Delete" }]}>
+        <AlertDialogTrigger asChild>
+          <Button size="icon" variant="ghost" className={TILE_ICON} aria-label={`Delete ${slot.name}`} disabled={out !== null || held}><Trash2Icon /></Button>
+        </AlertDialogTrigger>
+      </Tip>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
@@ -303,11 +305,11 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
   ]
 }
 
-/** The rows of the tile's routes share one set of columns on a wide screen, as the route's page lines its rules up: the rule's
- * number, its list, the arrow, its Exit and what it does now. On a phone a route on Block or Direct keeps one line, and any other
- * takes two, its Exit under its list as the page's are. */
-const ROUTE_COLUMNS = "sm:grid sm:min-h-9 sm:grid-cols-[1.25rem_minmax(0,0.85fr)_auto_minmax(0,1fr)_minmax(8.75rem,max-content)] sm:items-center sm:gap-x-2 sm:px-3 sm:py-2"
-const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 sm:size-3.5"
+/** The rows of the tile's routes share one set of columns in a popover 30rem wide (`@container/menu`), as the route's page lines its
+ * rules up: the rule's number, its list, the arrow, its Exit and what it does now. Narrower, a route on Block or Direct keeps one
+ * line, and any other takes two, its Exit under its list as the page's are. */
+const ROUTE_COLUMNS = "@min-[30rem]/menu:grid @min-[30rem]/menu:min-h-9 @min-[30rem]/menu:grid-cols-[1.25rem_minmax(0,0.85fr)_auto_minmax(0,1fr)_minmax(8.75rem,max-content)] @min-[30rem]/menu:items-center @min-[30rem]/menu:gap-x-2 @min-[30rem]/menu:px-3 @min-[30rem]/menu:py-2"
+const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:size-3.5"
 
 /** The tile's routes, in the popover its last line opens: the route's name, then every rule and Everything else as its
  * page lists them, each with its Exit and what it does now, read-only. The list scrolls by the keys too. The way to the split
@@ -331,22 +333,22 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           const flat = row.route.exit.kind === "block" || row.route.exit.kind === "direct"
           const status = routeNow(row.route, servers)
           const mark = fallback
-            ? <span className="flex w-4 shrink-0 sm:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
-            : <span className="text-muted-foreground w-4 shrink-0 text-[11px] pointer-coarse:text-xs font-medium tabular-nums sm:w-auto">{i + 1}</span>
+            ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
+            : <span className="text-muted-foreground w-4 shrink-0 text-2xs pointer-coarse:text-xs font-medium tabular-nums @min-[30rem]/menu:w-auto">{i + 1}</span>
           const list = <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")} title={row.name}>{row.name}</span>
-          const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 sm:ml-0 sm:justify-end">{status}</span>
+          const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 @min-[30rem]/menu:ml-0 @min-[30rem]/menu:justify-end">{status}</span>
           const body = flat ? (
             <>
               {mark}{list}<ArrowRightIcon aria-hidden className={ROUTE_ARROW} />
-              <span className="flex shrink-0 sm:min-w-0"><RouteExit route={row.route} view={view} servers={servers} /></span>
+              <span className="flex shrink-0 @min-[30rem]/menu:min-w-0"><RouteExit route={row.route} view={view} servers={servers} /></span>
               {end}
             </>
           ) : (
             <>
-              <span className="flex min-w-0 items-center gap-2 sm:contents">{mark}{list}</span>
-              <span className="flex min-w-0 items-center gap-2 sm:contents">
-                <CornerDownRightIcon className="text-muted-foreground/60 ml-1 size-3.5 shrink-0 sm:hidden" aria-hidden />
-                <ArrowRightIcon aria-hidden className={cn(ROUTE_ARROW, "max-sm:hidden")} />
+              <span className="flex min-w-0 items-center gap-2 @min-[30rem]/menu:contents">{mark}{list}</span>
+              <span className="flex min-w-0 items-center gap-2 @min-[30rem]/menu:contents">
+                <CornerDownRightIcon className="text-muted-foreground/60 ml-1 size-3.5 shrink-0 @min-[30rem]/menu:hidden" aria-hidden />
+                <ArrowRightIcon aria-hidden className={cn(ROUTE_ARROW, "@max-[30rem]/menu:hidden")} />
                 <span className="flex min-w-0 flex-1"><RouteExit route={row.route} view={view} servers={servers} /></span>
                 {end}
               </span>
@@ -520,7 +522,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className="ml-auto flex shrink-0">
           <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
-            <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings (opens in new tab)" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
+            <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
           </Button>
         </span>
       </div>
@@ -654,7 +656,7 @@ const BOARD_ITEM = "flex min-w-0 *:min-w-0 *:flex-1"
  * order. Its red, the destructive token drawn a quarter of the way to the ink, reads 6:1 on its tint in both themes. */
 function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   return (
-    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-[color-mix(in_oklab,var(--destructive)_75%,var(--foreground))] flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed @row/main:hidden">
+    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-destructive-strong flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed @row/main:hidden">
       <FaultIcon tone="bad" />
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
