@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
-import { groupView, homeLibrary, PROFILE, ruleView, server, slotView, source, startFakeDaemon } from "./fake-daemon.mjs"
+import { groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source, startFakeDaemon } from "./fake-daemon.mjs"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
 const DIST = fileURLToPath(new URL("./.dist-preview/", import.meta.url))
@@ -28,6 +28,20 @@ const aurora = [
   server("l-fra", "Frankfurt", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(9, 14), checkedAt: H(72), current: false } }),
   server("l-par", "Paris", null, 19, { protocol: "hysteria2", transport: "hysteria", country: NO_COUNTRY, health: { ...health(19, 45), verdict: "failed", incidents7d: 4 } }),
 ]
+const MANUAL_LINKS = [
+  ["m-hel", "FI", "vless", "tcp", health(28, 42), "vless://11111111-1111-1111-1111-111111111111@hel.lab.example:443?security=reality#Helsinki"],
+  ["m-zur", "CH", "trojan", "tcp", health(41, 64), "trojan://secret-zur@zur.lab.example:443#Zurich"],
+  ["m-tok", "JP", "hysteria2", "hysteria", { ...health(185, 240), verdict: "failed", incidents7d: 3 }, "hysteria2://secret-tok@tok.lab.example:8443#Tokyo"],
+]
+const manualItems = MANUAL_LINKS.map(([id, , , , , text]) => ({ id, entry: pastedServers(text)[0], text }))
+const manual = MANUAL_LINKS.map(([id, code, protocol, transport, h], i) => {
+  const { label } = manualItems[i].entry
+  return server(id, label, code, h.pingP50Ms, {
+    source: "manual", protocol, transport, health: h,
+    name: { remarks: label, tag: null }, home: null,
+    seen: [{ config: label, configKey: id, tag: "", position: 1 }],
+  })
+})
 
 const ACME = {
   ...source(2), id: "acme", name: "Acme", nameSet: false, firstChoice: "bg", order: ["bg", "de", "nl", "se", "us", "ro"], moves7d: 3, stored: 12,
@@ -42,6 +56,11 @@ const ACME = {
   },
 }
 const AURORA = { ...source(1), name: "aurora.example", nameSet: false, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"], feed: { configs: [config("l-ams", "Amsterdam", 1, 1), config("l-fra", "Frankfurt", 2, 1), config("l-par", "Paris", 3, 1)] }, origin: { ...source(1).origin, provider: { ...source(1).origin.provider, title: "" }, fetch: { checkedAt: H(0.2), updatedAt: H(40), failures: 3, failureCode: "http_503" } } }
+const MANUAL = {
+  ...source(1), id: "manual", name: "Self-hosted", nameSet: true, origin: { kind: "manual" },
+  firstChoice: "m-hel", order: ["m-hel", "m-zur", "m-tok"], moves7d: 1, stored: manual.length, addedAt: H(24 * 14),
+  feed: { configs: manualItems.map((item, i) => config(item.id, item.entry.label, i + 1, 1)) },
+}
 
 const routes = (...kills) => kills.map((blocks, i) => ({ id: `r${i}`, name: ["Work laptop", "Apple TV", "Guests"][i], matches: ["MacBook · all traffic", "12 domains · any device", "Guests network"][i], enabled: true, killSwitch: blocks }))
 const unifi = (name, ordinal, _list, rest = {}) => ({ name, interface: `pxa${ordinal}`, known: true, client: "present", trouble: null, ...rest })
@@ -85,12 +104,12 @@ const SWITCHES = [
 ]
 
 // Each server's own ping and reliability, a daily rhythm, noise that repeats for a given bucket, and Paris dying 3 days ago.
-const FAKE = { de: [24, 0.99, 900], nl: [31, 0.985, 400], bg: [50, 0.97, 250], se: [100, 0.98, 120], us: [215, 0.985, 60], ro: [90, 0.8, 10], "l-ams": [15, 0.96, 60], "l-fra": [9, 0.98, 90], "l-par": [19, 0.9, 30] }
+const FAKE = { de: [24, 0.99, 900], nl: [31, 0.985, 400], bg: [50, 0.97, 250], se: [100, 0.98, 120], us: [215, 0.985, 60], ro: [90, 0.8, 10], "l-ams": [15, 0.96, 60], "l-fra": [9, 0.98, 90], "l-par": [19, 0.9, 30], "m-hel": [28, 0.99, 180], "m-zur": [41, 0.98, 110], "m-tok": [185, 0.88, 25] }
 const noise = (seed) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x) }
 function fakeAnalytics(from, to, seconds, lineages) {
   const out = []
   const step = seconds * 1000
-  const all = [...acme, ...aurora].filter((l) => FAKE[l.id] && (lineages.length === 0 || lineages.includes(l.id)))
+  const all = [...acme, ...aurora, ...manual].filter((l) => FAKE[l.id] && (lineages.length === 0 || lineages.includes(l.id)))
   for (let t = Math.ceil(from / step) * step; t < to; t += step) {
     const hour = new Date(t).getUTCHours()
     const evening = 1 + 0.35 * Math.max(0, Math.sin(((hour - 12) / 12) * Math.PI))
@@ -119,9 +138,10 @@ const REFRESHES = new Map([
 
 function seed(daemon) {
   daemon.set({
-    catalogue: [...acme, ...aurora],
-    sources: new Map([["acme", ACME], ["aurora", AURORA]]),
+    catalogue: [...acme, ...aurora, ...manual],
+    sources: new Map([["acme", ACME], ["aurora", AURORA], ["manual", MANUAL]]),
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
+    pastedItems: new Map([["manual", manualItems]]),
     slots: new Map([...SLOTS, ...ROUTE_SLOTS].map((s) => [s.id, s])),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,
