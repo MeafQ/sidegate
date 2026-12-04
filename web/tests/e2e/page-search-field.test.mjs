@@ -77,7 +77,7 @@ describe("a search field", () => {
     daemon.set(library([US, ADS]))
     const { page, close } = await open("rulesets", { width: 1280 })
     try {
-      const search = main(page).getByRole("textbox", { name: "Search rulesets, tags, or test a domain or IP" })
+      const search = main(page).getByRole("textbox", { name: "Search rulesets, tags, or domain/IP" })
       await search.fill("zzzz")
       const line = main(page).locator("[data-slot=table-line]")
       await line.getByRole("button", { name: "Clear", exact: true }).click()
@@ -94,7 +94,7 @@ describe("a search field", () => {
     daemon.set({ lists, routes, slots: new Map([["eu", daemon.slot("eu")], ["tv", tv]]) })
     const { page, close } = await open("routes/sr-tv", { width: 1280 })
     try {
-      const query = main(page).getByRole("textbox", { name: "Search rules or test a domain or IP" })
+      const query = main(page).getByRole("textbox", { name: "Search rules or domain/IP" })
       await query.fill("video.example")
       await page.keyboard.press("Tab")
       const clear = main(page).getByRole("button", { name: "Clear search" })

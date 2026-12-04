@@ -22,7 +22,7 @@ const option = (page, name) => opened(page).locator("[cmdk-item]").filter({ hasT
 /** The popover's Custom group, the rule's entries of its own. */
 const custom = (page) => opened(page).locator("[cmdk-group]").filter({ has: page.locator("[cmdk-group-heading]", { hasText: /^Custom$/ }) })
 const entryRow = (page, entry) => opened(page).locator(`[cmdk-item][data-entry='${entry}']`)
-const search = (page) => page.getByRole("textbox", { name: "Search rules or test a domain or IP" })
+const search = (page) => page.getByRole("textbox", { name: "Search rules or domain/IP" })
 const puts = () => requests("PUT", "api/routes/home")
 const bodyOf = (r) => JSON.parse(r.body)
 /** A key, then two frames, so a drag the keys carry has moved before the next. */
@@ -91,6 +91,12 @@ describe("A route's rules", () => {
         const rule = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
         const rest = await page.getByRole("region", { name: "Everything else" }).locator(":scope > div > :nth-child(2)").boundingBox()
         assert.ok(Math.abs(rule.x - rest.x) <= 0.5, `${width} px: Everything else starts where the rules' boxes do, ${rest.x} and ${rule.x}`)
+        if (width < 640) {
+          const arrow = await card(page, 1).locator("[data-part=exit-lead]").boundingBox()
+          const exit = await card(page, 1).getByRole("combobox", { name: "Exit of rule 1" }).boundingBox()
+          assert.ok(Math.abs(middle(arrow, "x") - middle(grip, "x")) <= 1, `${width} px: the ↳ arrow aligns with the grip and number`)
+          assert.ok(Math.abs(exit.x - rule.x) <= 0.5, `${width} px: the exit dropdown aligns with the match box, ${exit.x} and ${rule.x}`)
+        }
       } finally {
         await close()
       }

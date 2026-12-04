@@ -20,7 +20,7 @@ import { routeTroubles } from "@/components/nav"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { bodyOf, drawnOf, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
-import { CARD, CONTROLS, DIM, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
+import { CARD, CONTROLS, DIM, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
 import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
@@ -306,7 +306,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <div className="w-full max-w-xl min-w-0 flex-1 basis-64" onKeyDown={(e) => { if (e.key === "Enter") setEntered(q) }}>
-            <SearchField value={search} onValueChange={setSearch} label="Search rules or test a domain or IP" placeholder="Search rules or test a domain/IP…"
+            <SearchField value={search} onValueChange={setSearch} label="Search rules or domain/IP" placeholder="Search rules or domain/IP…"
               icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
           </div>
           {matchError !== null ? (
@@ -353,6 +353,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                   <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
                 </Fact>
               </div>
+              <NarrowExitLead />
               <div className={RIGHT}>
                 <ExitLead />
                 <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, (exit) => edit({ default: exit }))}</div>

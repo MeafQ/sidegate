@@ -18,7 +18,7 @@ const addButton = (page) => page.getByRole("main").getByRole("button", { name: "
 const row = (page, id) => table(page).locator(`tr[data-list="${id}"]`)
 const cell = (page, id, n) => row(page, id).locator("td").nth(n)
 const shownIds = (page) => table(page).locator("tbody tr[data-list]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-list")))
-const search = (page) => page.getByRole("searchbox", { name: "Search rulesets, tags, or test a domain or IP" }).or(page.getByRole("textbox", { name: "Search rulesets, tags, or test a domain or IP" }))
+const search = (page) => page.getByRole("searchbox", { name: "Search rulesets, tags, or domain/IP" }).or(page.getByRole("textbox", { name: "Search rulesets, tags, or domain/IP" }))
 const tagSearch = (scope) => scope.getByRole("searchbox", { name: "Search tags" }).or(scope.getByRole("textbox", { name: "Search tags" }))
 /** An expanded row's detail in the table, or the sole expanded detail when `id` is omitted. */
 const detailOf = (page, id = null) => table(page).locator(id ? `[data-slot=list-detail-row] [data-slot=list-detail][data-list="${id}"]` : "[data-slot=list-detail-row] [data-slot=list-detail]")

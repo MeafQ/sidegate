@@ -33,22 +33,25 @@ export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-c
 export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-0.5 @row/main:w-13.5 @row/main:flex-row @row/main:gap-0.5"
 /** The matches' track: the row's width beside the grip on a phone; wider, the column before the Exit. */
 export const MATCHES = "col-span-2 @row/main:col-span-1"
-/** The Exit and what it does: a line of their own on a phone, after a ↳, the controls beside them; wider, a column the matches point
- * into with an →. */
-export const RIGHT = "col-span-2 flex min-w-0 items-center gap-2 px-2 @row/main:col-span-1 @row/main:px-0"
+/** The Exit and what it does: column 2 on a phone (aligned with the match box, after its ↳ in column 1); wider, a column the matches
+ * point into with an →. */
+export const RIGHT = "flex min-w-0 items-center gap-2"
 export const EXIT_WIDTH = "min-w-0 flex-1 @row/main:w-44 @row/main:flex-none"
 /** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. */
-export const LATENCY = "flex min-w-26 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
+export const LATENCY = "flex min-w-22 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
 /** The controls' track, one icon button, which Everything else keeps empty so its Exit lines up. */
 export const CONTROLS = "flex w-7 shrink-0 items-center justify-end"
-/** What leads the Exit: an → from the matches on a wide page, a ↳ under them on a phone. */
-export function ExitLead() {
+/** What leads the Exit on a phone: a ↳ centred in column 1, straight under the grip and rule number. */
+export function NarrowExitLead() {
   return (
-    <>
-      <ArrowRightIcon aria-hidden className="text-muted-foreground/60 hidden size-3.5 shrink-0 @row/main:block" />
-      <CornerDownRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0 @row/main:hidden" />
-    </>
+    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @row/main:hidden">
+      <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0" />
+    </span>
   )
+}
+/** What leads the Exit on a wide page: an → from the matches into the Exit column. */
+export function ExitLead() {
+  return <ArrowRightIcon aria-hidden className="text-muted-foreground/60 hidden size-3.5 shrink-0 @row/main:block" />
 }
 
 /** A card: a destination test draws the winning one with the brand's edge and a tint of it, red where its Exit is offline, a
@@ -111,6 +114,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           </PopoverAnchor>
           {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
         </Popover>
+        <NarrowExitLead />
         <div className={RIGHT}>
           <ExitLead />
           <div className={EXIT_WIDTH}>{exit}</div>

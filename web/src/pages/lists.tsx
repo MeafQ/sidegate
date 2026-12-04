@@ -566,7 +566,7 @@ function Lists({ view }: { view: View }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <Toolbar>
-        <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rulesets, tags, or test a domain or IP" placeholder="Search rulesets, tags, or test a domain/IP…"
+        <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rulesets, tags, or domain/IP" placeholder="Search rulesets, tags, or domain/IP…"
           className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
         <Button className="shrink-0" onClick={add}>
           <PlusIcon />Add
