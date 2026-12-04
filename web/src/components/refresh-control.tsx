@@ -1,24 +1,42 @@
 /* Shared Refresh control and its failure popover card, used by Sources' heading and Rulesets' rows alike.
  *
  * Healthy: outlined [↻ 2h ago], click refreshes, hover Tip shows Next & Refresh interval.
- * Paused: quiet "Auto-refresh off" beside an untinted [↻]; if its last read failed, click opens the failure card.
- * Failing: amber [↻ 3d ago] (or red [↻] before any snapshot), click opens the failure card with reason, Last worked, Next, and Retry. */
-import type { ReactNode } from "react"
+ * Paused: quiet "Auto-refresh off" beside an untinted [↻]; if its last read failed, hover peeks the failure and click opens its card.
+ * Failing: amber [↻ 3d ago] (or red [↻] before any snapshot); hover peeks the reason, Last worked and Next, and click pins the
+ * failure card with them and Retry. The peek never stands over the open card. */
+import { useState, type ReactNode } from "react"
 import { RefreshCwIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Rows, Tip, type Line } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
-import { Quiet } from "@/components/status"
+import { Quiet, TONE_TEXT } from "@/components/status"
 import { refreshWords, spanWords, type Span } from "@/lib/format"
 import type { WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
+/** A failing refresh's tone: amber with a snapshot, red before the first, none while paused, where it is no trouble. */
+export type RefreshTone = "warn" | "bad" | null
+
+/** The failure's reason in its tone, muted where it has none. */
+const Reason = ({ reason, tone }: { reason: string; tone: RefreshTone }) =>
+  tone ? <span className={TONE_TEXT[tone]}>{reason}</span> : <Quiet>{reason}</Quiet>
+
+/** The failure's rows: when a refresh last worked, and the next try, or Refresh Off while paused. */
+function failureRows(worked: WorkedMark, nextIn: Span, paused: boolean): Line[] {
+  const last = <><span aria-hidden>{worked.shown}</span><span className="sr-only">{worked.heard}</span></>
+  return [
+    { name: "Last worked", words: worked.heard, drawn: worked.shown === "—" ? <Quiet>{last}</Quiet> : last },
+    paused ? { name: "Refresh", words: "Off" } : { name: "Next", words: `in ${spanWords(nextIn)}` },
+  ]
+}
+
 /** The failure card inside a failing Refresh button's Popover (or an empty source's block): reason, Last worked, Next/Off, optional
  * extra control (Sources' User-Agent picker), and Retry. */
 export function RefreshFailureCard({
-  reason, worked, nextIn, paused, pending, spinning, extra, onRetry,
+  reason, tone = null, worked, nextIn, paused, pending, spinning, extra, onRetry,
 }: {
   reason: string
+  tone?: RefreshTone
   worked: WorkedMark
   nextIn: Span
   paused: boolean
@@ -28,15 +46,10 @@ export function RefreshFailureCard({
   extra?: ReactNode
   onRetry: () => void
 }) {
-  const last = <><span aria-hidden>{worked.shown}</span><span className="sr-only">{worked.heard}</span></>
-  const rows: Line[] = [
-    { name: "Last worked", words: worked.heard, drawn: worked.shown === "—" ? <Quiet>{last}</Quiet> : last },
-    paused ? { name: "Refresh", words: "Off" } : { name: "Next", words: `in ${spanWords(nextIn)}` },
-  ]
   return (
     <>
-      <Quiet>{reason}</Quiet>
-      <Rows lines={rows} />
+      <Reason reason={reason} tone={tone} />
+      <Rows lines={failureRows(worked, nextIn, paused)} />
       <div className="flex items-center gap-2">
         {extra}
         <RetryButton busy={pending} spinning={spinning} onClick={onRetry} />
@@ -45,14 +58,17 @@ export function RefreshFailureCard({
   )
 }
 
-/** Outlined Refresh button with its Tip when healthy and its failure Popover when failing. */
+/** A failing refresh as its Refresh shows it: what its hover peeks, `reason` and `worked`, and the card a click pins. */
+export type RefreshFailing = { readonly reason: string; readonly worked: WorkedMark; readonly card: ReactNode }
+
+/** Outlined Refresh button with its Tip when healthy, and when failing its peek on hover and its failure Popover on a click. */
 export function RefreshControl({
-  shown, heard, tone, autoOff, paused, turning, spinning, showReduced, nextIn, intervalSeconds, onRefresh, failureCard,
+  shown, heard, tone, autoOff, paused, turning, spinning, showReduced, nextIn, intervalSeconds, onRefresh, failure,
 }: {
   shown: ReactNode
   heard: string
   /** Toned while failing and not paused on a snapshot: amber with a snapshot, red before the first. */
-  tone: "warn" | "bad" | null
+  tone: RefreshTone
   autoOff: boolean
   paused: boolean
   turning: boolean
@@ -61,31 +77,41 @@ export function RefreshControl({
   nextIn: Span
   intervalSeconds: number
   onRefresh: () => void
-  /** When non-null, clicking Refresh opens this card in a Popover instead of firing immediately. */
-  failureCard: ReactNode
+  /** When non-null, hovering Refresh peeks the failure and clicking it opens its card in a Popover instead of firing immediately. */
+  failure: RefreshFailing | null
 }) {
+  const [open, setOpen] = useState(false)
+  const [peek, setPeek] = useState(false)
+  /* The card goes with the failure, so the next failure's opens only at a click. */
+  if (!failure && (open || peek)) {
+    setOpen(false)
+    setPeek(false)
+  }
   const next: Line[] = paused
     ? [{ name: "Refresh", words: "Off" }]
     : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(intervalSeconds)}` }]
-  const toneClass = tone === "bad" ? "text-destructive" : tone === "warn" ? "text-warning" : undefined
   const button = (onClick?: () => void) => (
     /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
     <BusyButton variant="outline" size={shown ? "default" : "icon"}
-      className={cn("font-normal tabular-nums", toneClass, showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
+      className={cn("font-normal tabular-nums", tone && TONE_TEXT[tone], showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
       aria-label={heard} icon={<RefreshCwIcon />} busy={turning} spinning={spinning} onClick={onClick}>
       {shown && <span aria-hidden className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
       {showReduced && <span aria-hidden className="hidden motion-reduce:inline">Refreshing…</span>}
     </BusyButton>
   )
   const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
-  if (!failureCard) return <>{off}<Tip lines={next}>{button(onRefresh)}</Tip></>
+  if (!failure) return <>{off}<Tip lines={next}>{button(onRefresh)}</Tip></>
+  const peeked: Line[] = [{ words: failure.reason, drawn: <Reason reason={failure.reason} tone={tone} /> }, ...failureRows(failure.worked, nextIn, paused)]
   return (
     <>
       {off}
-      <Popover>
-        <PopoverTrigger asChild>{button()}</PopoverTrigger>
+      <Popover open={open} onOpenChange={(on) => { setOpen(on); setPeek(false) }}>
+        {/* The peek is shut while the card is open, so the two never stand together. */}
+        <Tip lines={peeked} held={{ open: peek && !open, onOpenChange: setPeek }}>
+          <PopoverTrigger asChild>{button()}</PopoverTrigger>
+        </Tip>
         <PopoverContent align="end" className="w-72 gap-3 text-xs/relaxed">
-          {failureCard}
+          {failure.card}
         </PopoverContent>
       </Popover>
     </>

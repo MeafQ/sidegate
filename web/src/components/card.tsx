@@ -1,7 +1,8 @@
 /* Facts and their cards: what a word, a mark or a control says past itself, and the words that move the page.
  *
  * Slots: `Fact` [words | mark | box] opening a card of lines; `Tip` a card on a control with its own action; `OptionFact` a fact in
- * a list's option; `ActionCard` a trigger whose card holds one fix; `Rows` a card's named lines outside a card; `TextLink` words
+ * a list's option; `ActionCard` a trigger whose card holds one fix, its lines peeking on hover with `peek`; `Dotted` a count in a fact or an action card's trigger whose card
+ * says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words
  * that move the page, their underline `LinkWords`.
  * Variant predicate: how a card opens (`Opens`: fact, button, hover, option); `cue`, how a fact is drawn at rest; `level`, a card
  * beside its trigger on a phone too. On a phone every other card opens under its trigger, 16px in from the screen's edge.
@@ -317,17 +318,21 @@ export function OptionFact({ lines, className, side, children, ...held }: { line
 /** A card that holds an action, opened by a click on what it describes, and closed by a second click, a click elsewhere or Esc, or
  * by a press of a link or of a control marked `data-close` in it. A card of one line holds its action at that line's end; a card of
  * several keeps it under them. A screen reader hears it by its trigger's label. Closed, it gives the focus back to its trigger only
- * while nothing else has taken it. */
-export function ActionCard({ lines, label, title, slot, className, side, action, disabled, children }: {
+ * while nothing else has taken it. With `peek`, a mouse resting on the trigger shows its lines alone, and a click pins them with the
+ * action; the peek never stands over the card. */
+export function ActionCard({ lines, label, title, slot, className, side, action, disabled, peek = false, children }: {
   lines: readonly Line[]; label: string; title?: string
   /** The trigger's `data-slot`, as a button group reads its buttons by. */
   slot?: string
   className?: string; side?: Side; action: ReactNode
   /** A control that can't act now, whose card says why and holds the fix: it still opens its card. */
   disabled?: boolean
+  peek?: boolean
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpenState] = useState(false)
+  const peeked = useCard("hover")
+  const setOpen = (on: boolean) => { setOpenState(on); peeked.setOpen(false) }
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   /* A press or a focus outside the card, which closes it and keeps its own focus. */
@@ -336,7 +341,9 @@ export function ActionCard({ lines, label, title, slot, className, side, action,
   return (
     <>
       <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
+        onPointerEnter={peek ? peeked.triggerProps.onPointerEnter : undefined} onPointerLeave={peek ? peeked.triggerProps.onPointerLeave : undefined}
         className={cn("tap flex min-h-7 rounded-md outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className)}>{children}</button>
+      {peek && peeked.open && !open && <OpenCard trigger={trigger} onOpenChange={peeked.setOpen} lines={lines} side={side} {...peeked.contentProps} />}
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
@@ -369,3 +376,7 @@ export function TextLink({ asChild = false, className, ...props }: ComponentProp
 /** A text link's words, underlined faintly at rest and in ink under the pointer. */
 export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
   <span className={cn("decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2", className)}>{children}</span>
+
+/** A count underlined in dots, in a fact or an action card's trigger: its card says what the count leaves out, as skipped lines. */
+export const Dotted = ({ children }: { children: ReactNode }) =>
+  <span data-slot="dotted" className="decoration-muted-foreground/65 underline decoration-dotted underline-offset-4">{children}</span>

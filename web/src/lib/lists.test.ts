@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
-  entryKind, entryText, fitName, freeName, freshness, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
+  entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
   refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
 } from "./lists.ts"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
@@ -36,10 +36,10 @@ describe("a ref", () => {
   })
 
   test("says a frozen tag or profile bucket at warn while cached, a gone list at bad, and leaves feed fetch failures to Rulesets", () => {
-    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Not in bundle" })
-    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Not in profile" })
+    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Removed tag", reason: "Removed from bundle", meta: "Removed · 1", count: "1" })
+    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Removed list", reason: "Removed from profile", meta: "Removed · 1 range", count: "1 range" })
     assert.equal(refTrouble(ref("profile", "block:domains"), lists), null, "feed refresh failure belongs to Rulesets, not route chips")
-    assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Gone" })
+    assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Gone", reason: "Ruleset deleted", meta: "Gone", count: null })
     assert.equal(refTrouble(ref("bundle", "netflix"), lists), null)
   })
 
@@ -100,13 +100,6 @@ describe("a list", () => {
     assert.deepEqual(listTrouble(profile), { kind: "failing", tone: "warn", words: "Missing tag: geosite:twitch-ads" })
     assert.equal(listTrouble(single), null)
     assert.deepEqual(listsAttention(lists), { count: 1, tone: "warn" })
-  })
-
-  test("says its freshness from when it last worked", () => {
-    const now = Date.parse("2026-11-04T13:00:00Z")
-    assert.equal(freshness(single, now), "Refreshed 1h ago")
-    assert.equal(freshness({ ...single, paused: true }, now), "Auto-refresh off · Refreshed 1h ago")
-    assert.equal(freshness(ads, now), "Edited 1h ago")
   })
 
   test("is used by each route once, by its rules' numbers", () => {

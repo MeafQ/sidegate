@@ -1341,7 +1341,11 @@ describe("a source's page", () => {
 
   test("17. at 390 px a server's name keeps a readable width beside its status words, and opens its details", async () => {
     const lost = server("l-ams", "Amsterdam", "NL", 15, { presence: "missing", udp: "failed", missingSince: new Date().toISOString() })
-    daemon.set({ catalogue: [lost, server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)] })
+    /* A group's tick names it, so it stays in sight while missing. */
+    daemon.set({
+      catalogue: [lost, server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)],
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, ticked: [...new Set([...g.ticked, "l-ams"])] }])),
+    })
     const { page, close } = await open("sources/aurora", { width: 390 })
     try {
       const name = page.getByRole("button", { name: "Amsterdam", exact: true })

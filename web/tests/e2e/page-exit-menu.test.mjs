@@ -119,9 +119,13 @@ describe("the Exit menu", () => {
   })
 
   test("17. a source whose servers are all missing has no servers in the Exit menu as in the list: its row says how many are missing with Open, and Open opens its page and picks nothing", async () => {
-    const n = daemon.catalogue().filter((l) => l.source === "aurora").length
-    const words = n === 1 ? "1 server missing" : `All ${n} missing`
-    daemon.set({ catalogue: daemon.catalogue().map((l) => (l.source === "aurora" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l)) })
+    const ids = daemon.catalogue().filter((l) => l.source === "aurora").map((l) => l.id)
+    const words = ids.length === 1 ? "1 server missing" : `All ${ids.length} missing`
+    /* A missing server stays in sight while a group's tick still names it. */
+    daemon.set({
+      catalogue: daemon.catalogue().map((l) => (l.source === "aurora" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l)),
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, ticked: [...new Set([...g.ticked, ...ids])] }])),
+    })
     const { page, close } = await open("")
     try {
       await nav(page).locator('a[href$="/sources/aurora"]').getByText(words, { exact: true }).waitFor()
@@ -138,14 +142,29 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. a source with no server to take over is never picked, whatever its words: its first refresh failed, it expired, all its servers are missing, or the server list is unread; Enter opens nothing, Open opens its page, and one whose first refresh runs takes no press", async () => {
+  test("17. missing servers no slot, route or group names are gone from the page: their source says No servers, and no list shows them", async () => {
+    daemon.set({ catalogue: daemon.catalogue().map((l) => (l.source === "aurora" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l)) })
+    const { page, close } = await open("servers")
+    try {
+      await nav(page).locator('a[href$="/sources/aurora"]').getByText("No servers", { exact: true }).waitFor()
+      assert.equal(await nav(page).locator('a[href$="/sources/aurora"]').getByText(/missing/).count(), 0, "no count of missing servers")
+      await page.locator("tbody tr").first().waitFor().catch(() => {})
+      for (const name of daemon.catalogue().filter((l) => l.source === "aurora").map((l) => l.label)) {
+        assert.equal(await page.locator("tbody tr").filter({ has: page.getByRole("button", { name, exact: true }) }).count(), 0, `${name} not in All servers`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a source with no server to take over is never picked, whatever its words: its first refresh failed, it expired, all its servers are missing and named nowhere, so it has none, or the server list is unread; Enter opens nothing, Open opens its page, and one whose first refresh runs takes no press", async () => {
     const t = troubledSources()
     const catalogue = t.servers.filter((l) => l.source !== "expired").map((l) => (l.source === "steady" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l))
     daemon.set({
       catalogue, sources: new Map(t.sources.map((x) => [x.id, x])), refreshes: t.refreshes, analytics: t.analytics,
       slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "direct" } })]]),
     })
-    const unpickable = [["broken", "Broken", /^Initial refresh failed$/], ["expired", "Northwind", /^Expired 2d ago/], ["steady", "Steady", /^All 3 missing$/]]
+    const unpickable = [["broken", "Broken", /^Initial refresh failed$/], ["expired", "Northwind", /^Expired 2d ago/], ["steady", "Steady", /^No servers$/]]
     const check = async (read) => {
       const { page, close } = await open("")
       try {

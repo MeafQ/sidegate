@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
 import { useFadedEdges } from "@/lib/faded-edges"
-import { boardOutages, LISTS, NEW_ROUTE, ownerOf, routeAt } from "@/lib/slots"
+import { boardOutages, LISTS, NEW_ROUTE, ownerOf, referencedServers, routeAt } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
@@ -29,20 +29,26 @@ export type Exitable =
   | { kind: "source"; id: string; to: string; name: string; source: SourceView; members: ServerView[]; resolved: ServerView["id"][] }
   | { kind: "group"; id: string; to: string; name: string; group: GroupView; members: ServerView[]; resolved: ServerView["id"][] }
 
-/** Every source and group with the servers each holds now, as the list and the page both see them. */
+/** Every source and group with the servers each holds now, as the list and the page both see them: present ones, and missing ones the
+ * owner still names (`referencedServers`). */
 export function useExitables() {
   const view = useView()
   const list = useRead(serversRead)
   const index = useServerIndex()
   const listed = list.state === "read" ? list.data : undefined
-  const all = useMemo(() => (listed ?? []).filter((s) => s.presence !== "tombstone"), [listed])
+  /* A missing server stays in sight only while the owner names it somewhere, so it can be repointed. */
+  const all = useMemo(() => {
+    const referenced = view.data ? referencedServers(view.data) : new Set<ServerView["id"]>()
+    return (listed ?? []).filter((s) => s.presence === "present" || (s.presence === "missing" && referenced.has(s.id)))
+  }, [listed, view.data])
+  const kept = useMemo(() => new Set(all.map((s) => s.id)), [all])
   const rows = useMemo<Exitable[]>(() => [
     ...(view.data?.sources ?? []).map((source): Exitable => {
       const members = all.filter((s) => s.source === source.id)
       return { kind: "source", id: `source:${source.id}`, to: `/sources/${source.id}`, name: source.name, source, members, resolved: members.map((s) => s.id) }
     }),
-    ...(view.data?.groups ?? []).map((group): Exitable => ({ kind: "group", id: `group:${group.id}`, to: `/groups/${group.id}`, name: group.name, group, resolved: group.resolved, members: group.resolved.flatMap((id) => { const s = index.get(id); return s ? [s] : [] }) })),
-  ], [view.data, all, index])
+    ...(view.data?.groups ?? []).map((group): Exitable => ({ kind: "group", id: `group:${group.id}`, to: `/groups/${group.id}`, name: group.name, group, resolved: group.resolved, members: group.resolved.flatMap((id) => { const s = index.get(id); return s && kept.has(id) ? [s] : [] }) })),
+  ], [view.data, all, kept, index])
   return { all, rows, index, list }
 }
 

@@ -1066,18 +1066,18 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. a failed read has one form wherever it stands: its reason muted and Retry the outline button in full ink, in a page's row, the week's card, Refresh's card and the empty block", async () => {
+  test("17. a failed read has one form wherever it stands: its reason muted, or in its amber Refresh's tone, and Retry the outline button in full ink, in a page's row, the week's card, Refresh's card and the empty block", async () => {
     seedTroubled()
     const { page, close } = await open("sources/soon", { width: 1280 })
-    const form = async (place, where) => {
+    const form = async (place, where, tone = "muted") => {
       const retry = place.getByRole("button", { name: "Retry", exact: true })
       await retry.waitFor()
       const reason = place.getByText(/^(HTTP \d+|Timeout)$/).first()
-      assert.deepEqual([await toneOf(reason), await toneOf(retry)], ["muted", "plain"], `${where}: the reason muted, Retry in full ink`)
+      assert.deepEqual([await toneOf(reason), await toneOf(retry)], [tone, "plain"], `${where}: the reason ${tone}, Retry in full ink`)
     }
     try {
       await refreshButton(page).click()
-      await form(card(page), "Refresh's card")
+      await form(card(page), "Refresh's card", "warn")
       await page.keyboard.press("Escape")
       await page.goto(daemon.url + "sources/broken")
       await form(page.locator("main [data-slot=empty]"), "the empty block")
@@ -1553,27 +1553,37 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. each skipped entry shows once: under its config's heading, and the rest, with their configs, beside Search, each with its reason and the provider's Support", async () => {
+  test("17. each skipped entry shows once, on a dotted server count: its config heading's, and the rest, with their configs, beside Search, each with its reason and the provider's Support", async () => {
     seedTroubled()
     const { page, close } = await open("sources/steady", { width: 1280 })
     const said = async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ").trim()
     try {
-      const frankfurt = page.locator("tbody th", { hasText: "Frankfurt" }).getByRole("button", { name: "1 entry skipped. wg: Unsupported protocol (wireguard)" })
+      const frankfurt = page.locator("tbody th", { hasText: "Frankfurt" }).getByRole("button", { name: /^\d+ servers?\. 1 entry skipped\. wg: Unsupported protocol \(wireguard\)$/ })
+      assert.match(await frankfurt.locator("[data-slot=dotted]").innerText(), /^\d+ servers?$/, "the config's server count, dotted")
       await frankfurt.click()
-      await until(async () => (await said()) === "Skipped 1 wg Unsupported protocol (wireguard) Support", "the config's mark: Skipped and its count, the entry and why, and Support")
+      await until(async () => (await said()) === "Skipped 1 wg Unsupported protocol (wireguard) Support", "the config's count: Skipped and its count, the entry and why, and Support")
       assert.equal(await card(page).getByRole("link", { name: /Support/ }).getAttribute("href"), "https://support.example/help")
-      assert.equal(await card(page).locator("svg.lucide-list-x").count(), 1, "the count beside the list mark")
+      assert.equal(await card(page).locator("svg.lucide-list-x").count(), 0, "no list mark")
       await page.keyboard.press("Escape")
-      const loose = page.getByRole("button", { name: "2 entries skipped. Warsaw · proxy: Insecure TLS. Entry 9: Malformed" })
+      assert.equal(await page.locator("tbody th", { hasText: "Amsterdam" }).locator("[data-slot=dotted]").count(), 0, "a config that skipped nothing counts its servers plainly")
+      assert.match(await page.locator("tbody th", { hasText: "Amsterdam" }).innerText(), /Amsterdam\s+1 server$/)
+      const loose = page.getByRole("button", { name: /^(\d+ of )?\d+ servers?\. 2 entries skipped\. Warsaw · proxy: Insecure TLS\. Entry 9: Malformed$/ })
+      /* A hover peeks the entries alone; a click pins them with Support. */
+      await page.mouse.move(0, 0)
+      await loose.hover()
+      await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed", "the count beside Search peeks its entries")
       await loose.click()
-      await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed Support", "the mark beside Search")
+      await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed Support", "and a click pins them with Support")
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "the peek gives way to the card")
       const rows = await rowsOf(card(page))
       assert.deepEqual(new Set(rows.map((r) => Math.round(r.value))).size, 1, "the count and the reasons share one edge")
       assert.deepEqual(new Set(rows.slice(1).map((r) => Math.round(r.nameLeft))).size, 1, "the entries line up with Skipped's name")
       assert.equal(await page.getByRole("button", { name: /entr(y|ies) skipped/ }).count(), 2)
       await page.keyboard.press("Escape")
       await page.mouse.move(0, 0)
-      assert.equal(await toneOf(loose), "muted", "a quiet mark, with no warning colour")
+      assert.equal(await toneOf(loose), "muted", "a quiet count, with no warning colour")
+      await page.getByRole("searchbox", { name: "Search servers" }).or(page.getByRole("textbox", { name: "Search servers" })).fill("Frankfurt")
+      await until(async () => /^\d+ of \d+ servers$/.test(await loose.locator("[data-slot=dotted]").innerText()), "searching, it says how many of them show")
       assert.equal(await page.locator("svg.lucide-circle-slash").count(), 0, "the ban sign is Block's alone")
     } finally {
       await close()

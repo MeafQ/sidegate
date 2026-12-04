@@ -4,20 +4,21 @@
  * Slots: [grip] [n] [match box: every chip wrapping freely, each with its ×, then full-height `+` on the right opening the popover] |
  * [→ Exit, 176px] [what its Exit does now, 112px] [× on a wide page, ⋯ on a phone]. On a phone the matches take the row's width,
  * and the Exit and what it does a line of their own under them, after a ↳, with the ⋯ at its end: what reads first takes the keys
- * first. A chip is the name of a ref or an entry, a trouble's word after it; lit by a destination
+ * first. A chip is the name of a ref or an entry, a troubled one led by a warning sign whose card says why; lit by a destination
  * test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
  * where the winning Exit is offline; `still` while the grip moves nothing; `locked` while the route's Save is out. Held by a drag, a rule
  * lifts on the brand's edge and ring with a deep shadow, its grip lit, and the others quiet to 60% while it is held (`sorting`).
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
+import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
+import { Tip, type Line } from "@/components/card"
 import { TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
 import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/components/rule-input"
@@ -133,22 +134,36 @@ const CHIP_TROUBLE = { bad: "border-destructive/30 bg-destructive/15 text-destru
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-[22px]"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5"
 
-/** An item as its chip draws it: lit, troubled, or plain; a text search's words marked; its × taking it out of the rule. */
+/** An item as its chip draws it: lit, troubled, or plain; a text search's words marked; its × taking it out of the rule. A troubled
+ * chip leads with a warning sign in its tint, and its card, on hover or the ×'s focus, says why and what it still holds; the × is
+ * described by the same words, so the tint is never the only telling. */
 function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
-  const troubled = Boolean(item.trouble && !lit)
-  return (
-    <span data-chip data-lit={lit ?? undefined} className={cn(CHIP, lit ? CHIP_LIT[lit] : item.trouble && CHIP_TROUBLE[item.trouble.tone])} title={item.label}>
+  const trouble = lit ? null : item.trouble
+  const why = useId()
+  const chip = (
+    <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && CHIP_TROUBLE[trouble.tone])} title={trouble ? undefined : item.label}>
+      {trouble && <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />}
       <span className={cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")}><Found text={item.label} query={words} /></span>
-      {troubled && item.trouble && <span className={cn("shrink-0 font-semibold", TONE_TEXT[item.trouble.tone])}>· {item.trouble.words}</span>}
-      <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} title="Remove" disabled={locked} onClick={onRemove}
+      {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
+      <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} title={trouble ? undefined : "Remove"} disabled={locked} onClick={onRemove}
         className={cn(REMOVE,
-          troubled ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+          trouble ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
           "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
         <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
       </button>
     </span>
   )
+  if (!trouble) return chip
+  const lines: Line[] = [
+    { words: item.label, drawn: <span className={cn(item.mono && "font-mono")}>{item.label}</span> },
+    { words: trouble.reason, drawn: <span className={TONE_TEXT[trouble.tone]}>{trouble.reason}</span> },
+    ...(trouble.count === null ? [] : [{ name: "Entries", words: trouble.count }]),
+  ]
+  return <Tip lines={lines}>{chip}</Tip>
 }
+
+/** A troubled chip's reason as a screen reader hears it, with what it still holds. */
+const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count === null ? trouble.reason : `${trouble.reason}, entries ${trouble.count}`)
 
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
  * to the right edge that stretches as the box grows. The box itself is no press: it anchors the popover. */

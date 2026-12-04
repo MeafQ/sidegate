@@ -1,5 +1,5 @@
-import { ago, listFailureWords, sliceFailureWords } from "./format.ts"
-import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
+import { listFailureWords, sliceFailureWords } from "./format.ts"
+import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
 
 /* Rulesets as the page names, counts and rates them, and the slices of them a route's rules refer to. A list is pasted text or a
  * feed; a feed holds one list, a bundle of tagged lists (`geosite.dat`, `geoip.dat`) or a routing profile's lists, one a bucket. */
@@ -90,19 +90,34 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
 }
 
 /** Why a ref needs attention on a route: its list is gone, its slice is frozen on a cached snapshot (warn while it holds entries, bad
- * when empty), or a single feed has never loaded a snapshot yet. Failing refreshes of feeds with a snapshot belong to Rulesets. */
-export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string }
+ * when empty), or a single feed has never loaded a snapshot yet. Failing refreshes of feeds with a snapshot belong to Rulesets.
+ * `words` is the sidebar's and the heading's, `reason` a chip's card's, `meta` the match picker's row's; `count` what a frozen
+ * slice still holds, null when it holds nothing. */
+export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string; readonly reason: string; readonly meta: string; readonly count: string | null }
+
+/** A tag a bundle dropped, or a list a profile dropped: frozen on what was cached. */
+const REMOVED: Partial<Record<SliceFailureCode, { words: string; reason: string }>> = {
+  missing_tag: { words: "Removed tag", reason: "Removed from bundle" },
+  missing_upstream: { words: "Removed list", reason: "Removed from profile" },
+}
 
 export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): RefTrouble | null {
   const list = listOf(ref, lists)
-  if (list === null) return { tone: "bad", words: "Gone" }
+  if (list === null) return { tone: "bad", words: "Gone", reason: "Ruleset deleted", meta: "Gone", count: null }
   const slices = slicesOf(ref, lists)
   const failed = slices.find((s) => s.failure !== null)
   if (failed?.failure) {
-    return { tone: slices.some((s) => s.domains + s.ips > 0) ? "warn" : "bad", words: sliceFailureWords(failed.failure) }
+    const held = { domains: slices.reduce((a, s) => a + s.domains, 0), ips: slices.reduce((a, s) => a + s.ips, 0) }
+    const count = held.domains + held.ips > 0 ? countWords(held) : null
+    const tone = count === null ? "bad" : "warn"
+    const removed = REMOVED[failed.failure]
+    if (removed) return { tone, ...removed, meta: count === null ? "Removed" : `Removed · ${count}`, count }
+    const words = sliceFailureWords(failed.failure)
+    return { tone, words, reason: words, meta: words, count }
   }
   if (list.kind === "feed" && list.holds.kind === "single" && list.fetch.workedAt === null && refreshTroubled(list)) {
-    return { tone: "bad", words: `${whyFailed(list)} · No snapshot yet` }
+    const words = `${whyFailed(list)} · No snapshot yet`
+    return { tone: "bad", words, reason: words, meta: words, count: null }
   }
   return null
 }
@@ -231,18 +246,6 @@ export function listsAttention(lists: readonly MatchSourceView[]): { count: numb
   const troubles = lists.flatMap((l) => { const t = listTrouble(l); return t ? [t] : [] })
   if (troubles.length === 0) return null
   return { count: troubles.length, tone: troubles.some((t) => t.tone === "bad") ? "bad" : "warn" }
-}
-
-/** When a feed was read and how often it is; pasted text has no schedule. */
-export function freshness(list: MatchSourceView, now: number): string {
-  if (list.kind === "manual") {
-    const at = list.slices[0]?.updatedAt
-    return at ? `Edited ${ago(at, now)}` : "Pasted"
-  }
-  const { workedAt } = list.fetch
-  if (list.paused) return workedAt === null ? "Auto-refresh off · no snapshot yet" : `Auto-refresh off · Refreshed ${ago(workedAt, now)}`
-  if (workedAt !== null) return `Refreshed ${ago(workedAt, now)}`
-  return sourceFailing(list) ? "No snapshot yet" : "Fetching…"
 }
 
 /** A list's usages by route, in the view's route order: each route once, with the numbers of its rules that refer to it. */

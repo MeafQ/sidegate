@@ -107,11 +107,11 @@ describe("cards on a phone", () => {
         assert.ok(c.y >= t.y + t.height, "under it, never over it")
         return c
       }
-      /* The toolbar's mark stands at the end of a search that fills its line: a section heading's is left of the middle. */
-      const mark = page.locator("th button:has(svg.lucide-list-x)").first()
+      /* A section heading's dotted server count is left of the middle. */
+      const mark = page.locator("th button:has([data-slot=dotted])").first()
       await mark.click()
       await card(page).getByRole("link", { name: /Support/ }).waitFor()
-      assert.equal(Math.round((await under(mark)).x), 16, "a mark left of the middle: its card's left edge 16 px in")
+      assert.equal(Math.round((await under(mark)).x), 16, "a count left of the middle: its card's left edge 16 px in")
       await page.keyboard.press("Escape")
       const globe = page.locator("header").getByRole("button", { name: "WAN down" })
       await globe.click()

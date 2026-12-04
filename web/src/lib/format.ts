@@ -65,8 +65,8 @@ export const FAILURE_WORDS = {
 } as const satisfies Record<FailureCode, string>
 
 export const SLICE_FAILURE_WORDS = {
-  missing_tag: "Not in bundle",
-  missing_upstream: "Not in profile",
+  missing_tag: "Removed",
+  missing_upstream: "Removed",
   no_usable_entries: "No usable entries",
   too_many_entries: "Too many entries",
 } as const satisfies Record<SliceFailureCode, string>

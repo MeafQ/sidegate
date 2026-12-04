@@ -489,14 +489,14 @@ describe("the reference feed", () => {
     for (const s of servers) assert.equal(lw.feed.configs.find((c) => c.key === s.home)?.name, s.name.remarks, `${s.label}'s home`)
   })
 
-  test("17. a source's tab shows its 12 servers as 6 configs of 2 in feed order, each row its tag alone, with no Outbound and no Source", async () => {
+  test("17. a source's tab shows its 12 servers as 6 configs of 2 in feed order, each heading its server count, each row its tag alone, with no Outbound and no Source", async () => {
     daemon.addAcme()
     const { page, close } = await open("sources/acme")
     try {
       await row(page, "USA · proxy").waitFor()
       const shown = await page.locator("tbody").evaluateAll((bodies) => bodies.map((b) => [b.querySelector("th[scope=rowgroup]")?.innerText.trim(),
         [...b.querySelectorAll("tr:not(:has(> th))")].map((tr) => tr.cells[2].innerText.trim())]))
-      assert.deepEqual(shown, ["Germany", "Netherlands", "Sweden", "Bulgaria", "USA", "Romania"].map((c) => [c, ["proxy", "EDGE-STANDBY"]]),
+      assert.deepEqual(shown, ["Germany", "Netherlands", "Sweden", "Bulgaria", "USA", "Romania"].map((c) => [`${c}\n2 servers`, ["proxy", "EDGE-STANDBY"]]),
         "the configs in feed order, each row its tag alone, as its config lists them, though the first config lists some EDGE-STANDBY first and every proxy scores better")
       assert.equal(await page.getByRole("checkbox").count(), 0, "no ticks")
       const headers = (await page.locator("thead th").allInnerTexts()).map((h) => h.trim())

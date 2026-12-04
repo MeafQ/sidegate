@@ -32,24 +32,33 @@ export const openingAt = ({ route, rules }: RouteUse) => {
   return rule ? ruleAt(route.id, rule.id) : routeAt(route.id)
 }
 
-/** "Home", "Work": one line a route by its name, each a link to it at the first rule that uses the list. A long name truncates, and
- * the name is its title. Under a finger the lines stand 44px apart, so one link's hit area never reaches the next. */
+/** Links that wrap inline, a `·` between them, as a pool's Used by runs (`PoolUsage`). */
+const INLINE_LINKS = "flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 pointer-coarse:gap-y-5"
+/** One link and the dot after it, kept on one line. */
+const LINK_RUN = "inline-flex max-w-full min-w-0 items-center gap-1.5"
+
+/** "Home · Work": a route by its name, each a link to it at the first rule that uses the list, wrapping inline. Each name but the
+ * last ends in its dot, so a wrapped line never starts with one. A long name truncates, and the name is its title. Under a finger
+ * wrapped lines stand 44px apart, so one link's hit area never reaches the next. */
 export function RouteLinks({ uses }: { uses: readonly RouteUse[] }) {
   if (uses.length === 0) return <Quiet>—</Quiet>
   return (
-    <span data-slot="route-links" className="flex max-w-full min-w-0 flex-col items-start gap-1 pointer-coarse:gap-5">
-      {uses.map((u) => (
-        <TextLink key={u.route.id} asChild className="max-w-full min-w-0">
-          <Link to={openingAt(u)} title={u.route.name} className="inline-flex max-w-full min-w-0 items-center">
-            <LinkWords className="min-w-0 truncate">{u.route.name}</LinkWords>
-          </Link>
-        </TextLink>
+    <span data-slot="route-links" className={INLINE_LINKS}>
+      {uses.map((u, i) => (
+        <span key={u.route.id} className={LINK_RUN}>
+          <TextLink asChild className="max-w-full min-w-0">
+            <Link to={openingAt(u)} title={u.route.name} className="inline-flex max-w-full min-w-0 items-center">
+              <LinkWords className="min-w-0 truncate">{u.route.name}</LinkWords>
+            </Link>
+          </TextLink>
+          {i < uses.length - 1 && <span aria-hidden className="text-muted-foreground">·</span>}
+        </span>
       ))}
     </span>
   )
 }
 
-/** A quiet neutral mark beside a frozen tag or profile bucket inside Rulesets' expanded tables: Not in bundle, Not in profile. */
+/** A quiet neutral mark beside a frozen tag or profile bucket inside Rulesets' expanded tables: Removed, No usable entries. */
 export const Flag = ({ className, children }: { className?: string; children: ReactNode }) => (
   <span className={cn("bg-muted text-muted-foreground border-border inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", className)}>{children}</span>
 )
@@ -107,7 +116,16 @@ function UseLine({ use }: { use: FoundUse }) {
   )
 }
 
-/** The routes a destination test found holding it through a list, a line each, 44px apart under a finger as `RouteLinks`' are. */
+/** The routes a destination test found holding it through a list, inline with a `·` between them as `RouteLinks`' are. */
 export function UseLines({ uses }: { uses: readonly FoundUse[] }) {
-  return <span data-slot="route-links" className="flex max-w-full min-w-0 flex-col items-start gap-1 pointer-coarse:gap-5">{uses.map((u) => <UseLine key={u.route.id} use={u} />)}</span>
+  return (
+    <span data-slot="route-links" className={INLINE_LINKS}>
+      {uses.map((u, i) => (
+        <span key={u.route.id} className={LINK_RUN}>
+          <UseLine use={u} />
+          {i < uses.length - 1 && <span aria-hidden className="text-muted-foreground">·</span>}
+        </span>
+      ))}
+    </span>
+  )
 }

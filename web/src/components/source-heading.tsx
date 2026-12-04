@@ -1,15 +1,15 @@
 import { useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, ListXIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
-import { ActionCard, Fact, Tip, type Line } from "@/components/card"
+import { ActionCard, Dotted, Fact, Tip, type Line } from "@/components/card"
 import { FailedMark, failureOf, useRead } from "@/components/page"
-import { RefreshControl as SharedRefreshControl, RefreshFailureCard } from "@/components/refresh-control"
+import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
@@ -230,12 +230,15 @@ function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnTy
   return <WeekCard week={week}>{strip}</WeekCard>
 }
 
+/** Why a source's refresh failed, in words. */
+const failedWhy = (refresh: Extract<Refresh, { failing: true }>) => (refresh.code ? failureWords(refresh.code) : "Failed")
+
 /** The failure's card: the reason, then rows of when a refresh last worked and the next try, or Refresh Off while paused, and
  * Retry. A refusal a User-Agent can answer puts the agents beside Retry, showing the stored one. A pick is this card's own, so it
  * goes when the card goes, however it goes, and when Retry is pressed. While Retry's write is out the agents show the one sent,
  * and both are Pending and take no click. */
-function FailureCard({ remote, refresh, worked, nextIn, pending, spinning, sent, retry }: {
-  remote: Remote; refresh: Extract<Refresh, { failing: true }>; worked: WorkedMark; nextIn: Span
+function FailureCard({ remote, refresh, tone, worked, nextIn, pending, spinning, sent, retry }: {
+  remote: Remote; refresh: Extract<Refresh, { failing: true }>; tone: RefreshTone; worked: WorkedMark; nextIn: Span
   pending: boolean; spinning: boolean; sent: string | undefined; retry: (userAgent: string | undefined) => void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
@@ -243,7 +246,8 @@ function FailureCard({ remote, refresh, worked, nextIn, pending, spinning, sent,
   const agents = AGENT_REFUSALS.includes(refresh.code ?? "timeout") ? [...new Set([remote.userAgent, ...USER_AGENTS, agent])] : null
   return (
     <RefreshFailureCard
-      reason={refresh.code ? failureWords(refresh.code) : "Failed"}
+      reason={failedWhy(refresh)}
+      tone={tone}
       worked={worked}
       nextIn={nextIn}
       paused={remote.paused}
@@ -320,16 +324,16 @@ export function useRefresh(source: SourceView) {
 
 export type Refreshing = NonNullable<ReturnType<typeof useRefresh>>
 
-/** The failure's own rows, its User-Agents and Retry, as its card holds them, wherever they stand. */
-export function RefreshFailure({ r, way }: { r: Refreshing; way: RefreshWay }) {
+/** The failure's own rows, its User-Agents and Retry, as its card holds them, wherever they stand, its reason in `tone`. */
+export function RefreshFailure({ r, way, tone }: { r: Refreshing; way: RefreshWay; tone: RefreshTone }) {
   if (!r.refresh.failing || !r.worked) return null
   const out = r.run.kind === "running" && r.run.pending ? r.run : null
-  return <FailureCard remote={r.remote} refresh={r.refresh} worked={r.worked} nextIn={r.nextIn} pending={out !== null} spinning={out?.by === way} sent={r.sent} retry={(userAgent) => r.go(way, userAgent)} />
+  return <FailureCard remote={r.remote} refresh={r.refresh} tone={tone} worked={r.worked} nextIn={r.nextIn} pending={out !== null} spinning={out?.by === way} sent={r.sent} retry={(userAgent) => r.go(way, userAgent)} />
 }
 
 /** Refresh: its sign and how long ago it last worked, and a click refreshes; its hover is rows of when it next runs and how often,
  * as Settings writes it, or that it is off while paused. While refreshes fail both
- * turn amber and the age is the last good list's, and a click opens the failure's card, unless the source lists no servers: the
+ * turn amber and the age is the last good list's, a hover peeks the failure and a click opens its card, unless the source lists no servers: the
  * failure then stands in its table's place, so the heading doesn't hold it twice, and Refresh is the one it is while refreshes
  * work, as beside the empty block's Refresh. Until the daemon has checked again, the
  * first refresh included, the button is at half strength and takes no press, as every button whose action is out, and the
@@ -337,7 +341,7 @@ export function RefreshFailure({ r, way }: { r: Refreshing; way: RefreshWay }) {
  * nothing else, since nothing has worked yet. An expired subscription's refreshes failing follow from its expiry, which the
  * heading already says, so its Refresh is the one it is while refreshes work, to press once it is renewed. A paused subscription
  * with servers to use says Auto-refresh off, quietly, in its age's place, and its Refresh is never amber, since none runs until it
- * is pressed; while its last refresh failed a click still opens that failure's card. */
+ * is pressed; while its last refresh failed its hover still peeks that failure and a click opens its card. */
 function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; listsNone: boolean; expired: boolean; autoOff: boolean }) {
   const { remote, now, run, worked, nextIn } = r
   const failing = r.refresh.failing && !expired
@@ -360,11 +364,12 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
     : autoOff ? (failing ? "Refresh, auto-refresh off, last refresh failed" : "Refresh, auto-refresh off")
     : worked ? `Refresh, last worked ${worked.heard}`
     : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
+  const tone: RefreshTone = amber ? "warn" : null
   return (
     <SharedRefreshControl
       shown={shown}
       heard={heard}
-      tone={amber ? "warn" : null}
+      tone={tone}
       autoOff={autoOff}
       paused={remote.paused}
       turning={turning}
@@ -373,7 +378,7 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
       nextIn={nextIn}
       intervalSeconds={interval}
       onRefresh={() => r.go("heading")}
-      failureCard={!worked || !failing || listsNone ? null : <RefreshFailure r={r} way="card" />}
+      failure={!worked || !r.refresh.failing || !failing || listsNone ? null : { reason: failedWhy(r.refresh), worked, card: <RefreshFailure r={r} way="card" tone={tone} /> }}
     />
   )
 }
@@ -491,23 +496,26 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
 /** What fixes skipped entries, where something can: the provider's support, or pasting the links again. */
 export type SkippedFix = { kind: "support"; href: string } | { kind: "paste"; open: () => void }
 
-/** A quiet list mark for entries a feed listed and the gateway refused. Its card is rows: Skipped and their count, then each entry
- * and why, so the count and the reasons share one edge. With
- * `withConfig` each names its config, for the mark beside Search. A fix makes it a card that opens on a click and holds it. */
-export function SkippedMark({ entries, withConfig = false, fix }: { entries: readonly SkippedEntry[]; withConfig?: boolean; fix?: SkippedFix | null }) {
+/** A quiet server count, `count` its words, or the skipped entries' own count while the servers are unread. Where the feed listed entries the gateway refused, it is underlined in dots and its card
+ * is rows: Skipped and their count, then each entry and why, so the count and the reasons share one edge. With `withConfig` each
+ * names its config, for the count beside Search. A fix makes it a card whose lines peek on hover and a click pins with the fix. */
+export function SkippedCount({ count, entries, withConfig = false, fix }: { count: string; entries: readonly SkippedEntry[]; withConfig?: boolean; fix?: SkippedFix | null }) {
+  const quiet = "text-muted-foreground shrink-0 items-center tabular-nums whitespace-nowrap"
+  if (entries.length === 0) return <Quiet className={quiet}>{count}</Quiet>
   /* An entry reads as the table's names do, its tag muted after its config; its reason is muted beside it. */
   const named: Line[] = entries.map((e) => ({
     name: withConfig && e.config ? `${e.config} · ${e.name}` : e.name,
     nameDrawn: <span>{withConfig && e.config ? <>{e.config}<Quiet> · {e.name}</Quiet></> : e.name}</span>,
     words: e.reason, drawn: <Quiet>{e.reason}</Quiet>,
   }))
-  const lines: Line[] = [{ name: "Skipped", mark: <Sign icon={ListXIcon} />, words: String(entries.length) }, ...named]
-  const label = [skippedWords(entries.length), ...named.map((l) => `${l.name}: ${l.words}`)].join(". ")
-  const mark = <ListXIcon aria-hidden className="size-3.5" />
-  const quiet = "text-muted-foreground size-7 shrink-0 items-center justify-center font-normal"
-  if (!fix) return <Fact lines={lines} label={label} cue="box" className={quiet}>{mark}</Fact>
+  const lines: Line[] = [{ name: "Skipped", words: String(entries.length) }, ...named]
+  /* Its name starts with the count it shows. */
+  const said = skippedWords(entries.length)
+  const label = [count, ...(count === said ? [] : [said]), ...named.map((l) => `${l.name}: ${l.words}`)].join(". ")
+  const words = <Dotted>{count}</Dotted>
+  if (!fix) return <Fact lines={lines} label={label} className={quiet}>{words}</Fact>
   const action = fix.kind === "support"
     ? <Button asChild size="sm" variant="outline" className="self-start"><a href={fix.href} target="_blank" rel="noreferrer"><LifeBuoyIcon />Support<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
     : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><ClipboardPasteIcon />Paste again</Button>
-  return <ActionCard lines={lines} label={label} className={quiet} action={action}>{mark}</ActionCard>
+  return <ActionCard lines={lines} label={label} peek className={cn(quiet, "hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

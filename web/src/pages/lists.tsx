@@ -2,11 +2,12 @@
  * IPv4 address, whose answer is drawn in the rows themselves. Any number of rows expand in place to what their list holds and what
  * of it is edited.
  *
- * Slots: [Search · Needs attention (N) · + Add ruleset]; the table: Name | Used by | Actions; below 40rem of the page's width each
- * row is a card: its Name, its Used by, and a bar of its freshness and actions. A Name is [chevron · kind icon · name] [pencil]
- * [count]. Actions, outlined as a source heading's: a feed's Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing and
- * opening the failure card), then Create route for a profile, and Delete; a pasted list's quiet age, then Delete. Expanded rows are
- * stored in `?inspect=` (comma-separated when several are open).
+ * Slots: [Search · + Add ruleset]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
+ * Name, its Used by, and a bar of its Refresh and actions. A Name is [chevron · kind icon · name] [pencil] [count], a single feed's
+ * count underlined in dots where it skipped lines, its card saying how many. Actions, outlined as a source heading's: a feed's
+ * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
+ * Create route for a profile, and Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
+ * when several are open).
  * Variant predicate: a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
  * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
  * search. Text filters the rows, and the stored tags or lists it found of a bundle or a profile stand under its Name, its detail
@@ -15,13 +16,12 @@
  * keep their row. */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { AlertTriangleIcon, ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Toggle } from "@/components/ui/toggle"
-import { Tip } from "@/components/card"
+import { Dotted, Fact, Tip, type Line } from "@/components/card"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
@@ -35,7 +35,7 @@ import { Quiet, TONE_TEXT } from "@/components/status"
 import { actions, ApiError, errorWords, newId } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
-import { bucketsOf, countWords, firstReadRuns, freshness, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
+import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt } from "@/lib/slots"
@@ -160,6 +160,19 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
   )
 }
 
+/** A list's muted count. A single feed that skipped lines underlines it in dots, and its card says its exact counts and the skipped. */
+function HoldsCount({ list, count }: { list: MatchSourceView; count: string }) {
+  const s = list.kind === "feed" && list.holds.kind === "single" ? list.slices[0] : undefined
+  const quiet = "shrink-0 text-xs whitespace-nowrap tabular-nums"
+  if (s === undefined || s.skipped === 0) return <Quiet className={quiet}>{count}</Quiet>
+  const lines: Line[] = [
+    { name: "Domains", words: n(s.domains) },
+    ...(s.ips > 0 ? [{ name: "IPs", words: n(s.ips) }] : []),
+    { name: "Skipped", words: `${n(s.skipped)} ${s.skipped === 1 ? "line" : "lines"}` },
+  ]
+  return <Fact lines={lines} className={cn("text-muted-foreground", quiet)}><Dotted>{count}</Dotted></Fact>
+}
+
 function NameCell({ row, view, opens, detailPrefix }: { row: Row; view: View; opens: Opens; detailPrefix: string }) {
   const { list } = row
   const empty = listTrouble(list)?.kind === "empty"
@@ -170,7 +183,7 @@ function NameCell({ row, view, opens, detailPrefix }: { row: Row; view: View; op
         <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
         {count !== null && (empty
           ? <span className={cn("shrink-0 text-xs whitespace-nowrap tabular-nums", TONE_TEXT.bad)}>{count}</span>
-          : <Quiet className="shrink-0 text-xs whitespace-nowrap tabular-nums">{count}</Quiet>)}
+          : <HoldsCount list={list} count={count} />)}
       </span>
       <Found row={row} />
     </span>
@@ -218,33 +231,22 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
         nextIn={nextIn}
         intervalSeconds={feed.refreshEverySeconds || DEFAULT_REFRESH}
         onRefresh={refresh.go}
-        failureCard={failing ? (
-          <RefreshFailureCard
-            reason={whyFailed(feed)}
-            worked={worked}
-            nextIn={nextIn}
-            paused={feed.paused}
-            pending={refresh.running}
-            spinning={refresh.running}
-            onRetry={refresh.go}
-          />
-        ) : null}
+        failure={failing ? {
+          reason: whyFailed(feed),
+          worked,
+          card: <RefreshFailureCard reason={whyFailed(feed)} tone={tone} worked={worked} nextIn={nextIn} paused={feed.paused} pending={refresh.running} spinning={refresh.running} onRetry={refresh.go} />,
+        } : null}
       />
     </span>
   )
 }
 
-/** A row's age: a feed's Refresh, or a pasted list's quiet age. */
-function RowFreshness({ list }: { list: MatchSourceView }) {
-  const now = useNow()
-  return list.kind === "feed" ? <FeedRefresh feed={list} /> : <Quiet className="whitespace-nowrap">{freshness(list, now)}</Quiet>
-}
-
-/** A row's actions, outlined: its age, then a profile's Create route, and Delete, last. */
+/** A row's actions, outlined: a feed's Refresh, then a profile's Create route, and Delete, last. A pasted list has no schedule, so
+ * Delete stands alone. */
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <RowFreshness list={list} />
+      {list.kind === "feed" && <FeedRefresh feed={list} />}
       <RowButtons list={list} onDelete={onDelete} />
     </span>
   )
@@ -329,7 +331,7 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
   )
 }
 
-/** Below 40rem: each list a card, its Name the card's width, its Used by, then a bar of its freshness and its actions, and its
+/** Below 40rem: each list a card, its Name the card's width, its Used by, then a bar of a feed's Refresh and its actions, and its
  * detail under them while it is expanded. */
 function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
@@ -344,8 +346,9 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
             {used && <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2 pt-1"><Quiet>Used by</Quiet><UsedBy row={row} view={view} test={test} /></div>}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-              <RowFreshness list={row.list} />
+            {/* A feed's Refresh at the bar's start; the buttons keep its end, for a pasted list with nothing before them too. */}
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
+              {row.list.kind === "feed" && <span className="mr-auto"><FeedRefresh feed={row.list} /></span>}
               <RowButtons list={row.list} onDelete={opens.onDelete} />
             </div>
             {open && <div className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}
@@ -411,7 +414,6 @@ function Lists({ view }: { view: View }) {
   const serverList = useRead(serversRead)
   const [search, setSearch] = useState("")
   const searchControl = useRef<HTMLElement>(null)
-  const [attention, setAttention] = useState(false)
   const [adding, setAdding] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<ListId | null>(null)
 
@@ -487,9 +489,6 @@ function Lists({ view }: { view: View }) {
   /* A destination still settling or on its way draws nothing on the rows until its answer lands. */
   const pending = destination && test === null && !match.isError
 
-  const troubled = view.lists.filter((l) => listTrouble(l) !== null)
-  /* Needs attention ends as the last trouble does. */
-  if (attention && troubled.length === 0) setAttention(false)
   const text = typed.toLowerCase()
   const has = (word: string) => word.toLowerCase().includes(text)
   /* The stored slices a text finds of a list whose own words it doesn't: what puts the list in the rows. */
@@ -498,7 +497,6 @@ function Lists({ view }: { view: View }) {
   const textHit = (list: MatchSourceView) => text === "" || ownWords(list).some(has) || list.slices.some((s) => has(s.slice))
   const held = (l: MatchSourceView) => dirtyIds.has(l.id)
   const rows: Row[] = view.lists
-    .filter((l) => held(l) || !attention || listTrouble(l) !== null)
     .filter((l) => held(l) || destination || textHit(l))
     .map((list) => {
       const found = test === null ? null : foundIn(list, test, view)
@@ -565,11 +563,6 @@ function Lists({ view }: { view: View }) {
       <Toolbar>
         <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rulesets, tags, or test a domain or IP" placeholder="Search rulesets, tags, or test a domain/IP…"
           className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
-        {troubled.length > 0 && (
-          <Toggle variant="outline" pressed={attention} onPressedChange={setAttention} className="shrink-0 font-normal">
-            <AlertTriangleIcon aria-hidden className="text-warning" />Needs attention ({troubled.length})
-          </Toggle>
-        )}
         <Button className="shrink-0" onClick={add}>
           <PlusIcon />Add ruleset
         </Button>
@@ -578,7 +571,7 @@ function Lists({ view }: { view: View }) {
       {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
       {rows.length === 0 ? (
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-3 py-1.5">
-          <NoMatch onClear={() => { setSearch(""); setAttention(false); searchControl.current?.focus({ preventScroll: true }) }} />
+          <NoMatch onClear={() => { setSearch(""); searchControl.current?.focus({ preventScroll: true }) }} />
         </div>
       ) : (
         wide ? <ListTable rows={rows} view={view} test={test} opens={opens} detail={detail} />

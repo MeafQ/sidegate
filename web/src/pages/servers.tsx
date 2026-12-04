@@ -17,7 +17,7 @@ import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/compone
 import { NotFound } from "@/components/slot-board"
 import { PoolUsage } from "@/components/pool-usage"
 import { SourceDetails } from "@/components/source-details"
-import { DeleteButton, RefreshFailure, SkippedMark, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
+import { DeleteButton, RefreshFailure, SkippedCount, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
 import { RatingMark, Toned } from "@/components/status"
 import { amongOf, amongText, useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { ApiError, errorWords } from "@/lib/api"
@@ -194,7 +194,7 @@ function NoServers({ source, refresh: r, pasteAgain }: { source: SourceView; ref
     return (
       <EmptyState>
         <span className="flex w-64 max-w-full flex-col items-center gap-3 [&>div:last-child]:w-full [&>div:last-child]:justify-center">
-          <RefreshFailure r={r} way="block" />
+          <RefreshFailure r={r} way="block" tone={null} />
         </span>
       </EmptyState>
     )
@@ -211,7 +211,7 @@ const skippedFix = ({ origin }: SourceView, pasteAgain: () => void): SkippedFix 
   origin.kind === "manual" ? { kind: "paste", open: pasteAgain } : origin.provider.supportUrl ? { kind: "support", href: origin.provider.supportUrl } : null
 
 /** A source's tab: its heading, then its servers, or what stands in their place. Its heading and that place share one refresh. A
- * source that lists none keeps the mark of the entries it skipped above that place, since they say why. Its Delete's dialog is
+ * source that lists none keeps its 0 servers, dotted for the entries it skipped, above that place, since they say why. Its Delete's dialog is
  * the tab's own, so it goes with the tab. */
 function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, { kind: "source" }>; all: ServerView[]; list: Read<ServerView[]>; index: Map<ServerView["id"], ServerView>; view: View }) {
   const [deleting, setDeleting] = useState(false)
@@ -233,7 +233,7 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
         <div className="flex flex-col gap-3 border-t pt-4">
           {read && servers.length === 0 ? (
             <>
-              {skipped.length > 0 && <Toolbar><SkippedMark entries={skipped} withConfig fix={skippedFix(here.source, pasteAgain)} /></Toolbar>}
+              {skipped.length > 0 && <Toolbar><SkippedCount count="0 servers" entries={skipped} withConfig fix={skippedFix(here.source, pasteAgain)} /></Toolbar>}
               <NoServers source={here.source} refresh={r} pasteAgain={pasteAgain} />
             </>
           )

@@ -144,8 +144,11 @@ test("every code Go sends has words of its own, and the page has none for a code
   const enums = read("enums.json") as Record<string, string[]>
   for (const [name, words] of [["FailureCode", FAILURE_WORDS], ["SliceFailureCode", SLICE_FAILURE_WORDS], ["DiagnosticCode", DIAGNOSTIC_WORDS]] as const) {
     assert.deepEqual(Object.keys(words).toSorted(), enums[name], `${name}: the page's words and Go's codes differ`)
-    assert.equal(new Set(Object.values(words)).size, Object.keys(words).length, `${name}: two codes share words`)
+    /* A tag a bundle dropped and a list a profile dropped are both Removed beside their own table's name. */
+    const distinct = name === "SliceFailureCode" ? Object.keys(words).length - 1 : Object.keys(words).length
+    assert.equal(new Set(Object.values(words)).size, distinct, `${name}: two codes share words`)
   }
+  assert.equal(SLICE_FAILURE_WORDS.missing_tag, SLICE_FAILURE_WORDS.missing_upstream)
   assert.equal(failureWords("http_503"), "HTTP 503")
   assert.equal(failureWords("http_418"), "HTTP 418", "any status reads as itself")
 })

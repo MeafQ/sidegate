@@ -8,10 +8,10 @@ import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
 import { SearchField } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
 import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, sourceName, tallied, type Column, type Names } from "@/components/server-table"
-import { SkippedMark, type SkippedFix } from "@/components/source-heading"
+import { SkippedCount, type SkippedFix } from "@/components/source-heading"
 import { useCoarseNow } from "@/lib/clock"
-import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName } from "@/lib/format"
-import { skippedOf } from "@/lib/feed"
+import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, counted } from "@/lib/format"
+import { skippedOf, skippedWords } from "@/lib/feed"
 import { RATING_WORDS, STANDING_WORDS, rate, serverStanding } from "@/lib/health"
 import { feedOrder } from "@/lib/outbound"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
@@ -125,8 +125,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /** The source or group whose tab this is. The rows of the servers slots use through it are tinted, and their names marked. */
   here?: Exitable
   filters?: Filters
-  /** The source's refused entries: each config's beside its heading, and the rest, a config's with no heading among them, beside
-   * Search. */
+  /** The source's refused entries: each config's on its heading's server count, and the rest, a config's with no heading among
+   * them, on the server count beside Search. */
   skipped?: ReturnType<typeof skippedOf> & { fix: SkippedFix | null }
 }) {
   /* Beside a chip line, search starts as a button, so the line has room for a chip at every width. */
@@ -223,7 +223,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const active = here && inUseThrough(here, view.slots, view.routes)
   const grouped = useMemo(() => ofSource && groupsByHome(pool), [ofSource, pool])
   const sections = useMemo<Section[] | null>(() => (grouped && source && visible.length > 0 ? sectionsOf(visible, source) : null), [grouped, source, visible])
-  const headed = useMemo(() => new Set(grouped && source ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [s.heading.key as string] : [])) : []), [grouped, source, pool])
+  /* Each config heading's servers, all of them whatever the search shows. */
+  const headed = useMemo(() => new Map(grouped && source ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [[s.heading.key as string, s.rows.length] as const] : [])) : []), [grouped, source, pool])
   const unheaded = skipped ? [...skipped.loose, ...[...skipped.byConfig].flatMap(([key, entries]) => (headed.has(key) ? [] : entries))] : []
   const row = (server: ServerView) => {
     const busy = box?.busy(server)
@@ -237,7 +238,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
       <Toolbar>
         <SearchField ref={searchControl} collapsible={compactSearch} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search"
           className={compactSearch ? "w-44 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
-        {unheaded.length > 0 && <SkippedMark entries={unheaded} withConfig fix={skipped?.fix} />}
+        {ofSource && (list.state === "read" || unheaded.length > 0) && (
+          <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}
+            entries={unheaded} withConfig fix={skipped?.fix} />
+        )}
         {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
@@ -254,9 +258,9 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
             <TableBody key={section.heading.kind === "config" ? section.heading.key : "nameOnly"} className="border-t first:border-t-0">
               <HeadingRow columns={columns}>
                 {section.heading.kind === "config" ? (
-                  <span className="flex items-center gap-1">
+                  <span className="flex items-center gap-2">
                     {section.heading.name || "Unnamed"}
-                    {skipped?.byConfig.has(section.heading.key) && <SkippedMark entries={skipped.byConfig.get(section.heading.key) ?? []} fix={skipped.fix} />}
+                    <span className="font-normal"><SkippedCount count={counted(headed.get(section.heading.key) ?? section.rows.length, "server")} entries={skipped?.byConfig.get(section.heading.key) ?? []} fix={skipped?.fix} /></span>
                   </span>
                 ) : "Other servers"}
               </HeadingRow>

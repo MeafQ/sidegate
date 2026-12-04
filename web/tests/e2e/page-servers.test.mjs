@@ -130,7 +130,11 @@ describe("the Servers table", () => {
   })
 
   test("17. a server both missing and unsupported reads Unsupported alike in its row, its details and the Exit menu, which takes no pick of it, and offers no Test", async () => {
-    daemon.set({ catalogue: daemon.catalogue().map((l) => (l.id === "l-par" ? { ...l, presence: "missing", missingSince: new Date(Date.now() - 5 * 3600e3).toISOString(), supported: false } : l)) })
+    /* A group's tick names it, so it stays in sight while missing. */
+    daemon.set({
+      catalogue: daemon.catalogue().map((l) => (l.id === "l-par" ? { ...l, presence: "missing", missingSince: new Date(Date.now() - 5 * 3600e3).toISOString(), supported: false } : l)),
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, ticked: [...new Set([...g.ticked, "l-par"])] }])),
+    })
     const { page, close } = await open("servers")
     try {
       const row = rowOf(page, "Paris")

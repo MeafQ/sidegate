@@ -2,7 +2,7 @@
  * already has. An edit holds a draft until its own Discard and Save, which appear only once dirty; the page asks before a collapse or
  * a leave drops it.
  *
- * Slots: a pasted list's [Entries textarea] [Formats & limits · Discard · Save]; a single feed's skipped lines; a bundle's tags
+ * Slots: a pasted list's [Entries textarea] [Formats & limits · Discard · Save]; a bundle's tags
  * [search · match count while typing] [Tag | Entries | Used by]; a profile's lists [List | Entries | Used by]; and every feed's
  * source bar [URL · Refresh 1h..Off · Discard · Save].
  * Variant predicate: a destination test pins the tags that hold it at the top and tints them, a profile's lists that hold it too; a
@@ -343,10 +343,8 @@ export function ListDetail({ list, view, found, testedHost, tagQuery, hold }: {
   const said = JSON.stringify(found?.map((s) => [s.slice, s.wins]) ?? [])
   const hit: Hit = useMemo(() => new Map(JSON.parse(said) as [string, boolean][]), [said])
   if (list.kind === "manual") return <div data-slot="list-detail" data-list={list.id} className="flex min-w-0 flex-col gap-3"><Entries list={list} hold={hold} /></div>
-  const skipped = list.holds.kind === "single" ? (list.slices[0]?.skipped ?? 0) : 0
   return (
     <div data-slot="list-detail" data-list={list.id} className="flex min-w-0 flex-col gap-3">
-      {skipped > 0 && <p data-slot="skipped" className="text-muted-foreground text-xs tabular-nums">{many(skipped, "skipped line")}</p>}
       {list.holds.kind === "geodat" && <Tags list={list} view={view} query={tagQuery} hit={hit} testedHost={testedHost} />}
       {list.holds.kind === "profile" && <Profile list={list} view={view} hit={hit} testedHost={testedHost} />}
       <FeedSource feed={list} hold={hold} />

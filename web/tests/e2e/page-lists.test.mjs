@@ -54,15 +54,15 @@ describe("Rulesets", () => {
       }
       assert.doesNotMatch(await cell(page, "roscom", 0).innerText(), /cells?\b/, "no cells said")
       assert.equal(await cell(page, "geosite", 1).innerText(), "Home", "a route by its name alone")
-      assert.match(await cell(page, "work", 1).innerText(), /^Home\s+Work$/)
-      /* A feed's age is its outlined Refresh, matching Sources; a failing feed's Refresh is amber with its age, and a pasted list's is quiet words. */
+      assert.match(await cell(page, "work", 1).innerText(), /^Home\s+·\s+Work$/, "routes inline, a dot between them")
+      /* A feed's age is its outlined Refresh, matching Sources; a failing feed's Refresh is amber with its age, and a pasted list has none. */
       const refresh = row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, 2h ago" })
       assert.match(await refresh.innerText(), /2h ago$/)
       assert.match(await refresh.getAttribute("class"), /\bborder\b/, "outlined")
       const failingRefresh = row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" })
       assert.match(await failingRefresh.getAttribute("class"), /text-warning/, "failing feed Refresh tinted amber as in Sources")
       assert.match(await failingRefresh.innerText(), /3d ago$/)
-      assert.match(await cell(page, "work", 2).innerText(), /^Edited .+ ago$/)
+      assert.equal((await cell(page, "work", 2).innerText()).trim(), "", "a pasted list's Delete alone, no age")
       const labels = (id) => cell(page, id, 2).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent))
       assert.deepEqual(await labels("roscom"), ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
       assert.deepEqual(await labels("work"), ["Delete Work tools"], "no Edit, no Settings")
@@ -136,14 +136,12 @@ describe("Rulesets", () => {
     }
   })
 
-  test("Needs attention keeps only fetch-failing lists (leaving frozen slices to Routes), and a text search filters by name, kind and tag", async () => {
+  test("the toolbar is Search and Add alone, and a text search filters by name, kind and tag", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
-      const attention = page.getByRole("button", { name: /^Needs attention \(1\)$/ })
-      await attention.click()
-      await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["ads"]), "only the fetch-failing feed")
-      await attention.click()
+      await row(page, "geosite").waitFor()
+      assert.equal(await page.getByRole("button", { name: /^Needs attention/ }).count(), 0, "no attention filter")
       await search(page).fill("stream")
       await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["streaming"]), "Streaming by its name")
       assert.equal(await row(page, "streaming").locator("[data-slot=found]").count(), 0, "its own name found it, so no slice stands under it")
@@ -223,7 +221,7 @@ describe("Rulesets", () => {
       await rows.first().waitFor()
       assert.equal(await detail.locator("[data-slot=trouble]").count(), 0, "no redundant trouble banner")
       assert.equal(await rows.first().getAttribute("data-tag"), "anthropic-beta")
-      assert.match(await rows.first().innerText(), /Not in bundle\s+14\s+Home\b/)
+      assert.match(await rows.first().innerText(), /Removed\s+14\s+Home\b/)
       assert.match(await detail.locator('tr[data-tag="youtube"]').innerText(), /412\s+Home\b/)
       assert.equal(await detail.locator("[data-slot=tags-frame]").evaluate((el) => getComputedStyle(el).overflowY), "auto", "the tags scroll in their own frame")
       assert.equal(await detail.getByText(/tags/).count(), 0, "no duplicate tag count when search is empty")
@@ -238,22 +236,37 @@ describe("Rulesets", () => {
     }
   })
 
-  test("a healthy feed's Refresh fires immediately; a failing feed's Refresh opens the Sources-style failure popover with Retry", async () => {
+  test("a healthy feed's Refresh fires immediately; a failing feed's Refresh peeks its failure on hover and opens the Sources-style failure popover with Retry", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
       await row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, 2h ago" }).click()
       await until(() => requests("POST", "api/lists/geoip/refresh").length === 1, "a healthy feed refreshes immediately")
-      await row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" }).click()
-      const card = page.locator("[data-slot=popover-content]")
+      const failing = row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" })
+      await failing.hover()
+      const peek = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Last worked" }).filter({ hasNotText: "Retry" })
+      await peek.getByText("Timeout", { exact: true }).waitFor()
+      assert.match(await peek.getByText("Timeout", { exact: true }).getAttribute("class"), /text-warning/, "the peek's reason in the button's amber")
+      assert.equal(requests("POST", "api/lists/ads/refresh").length, 0, "a hover refreshes nothing")
+      await failing.click()
+      const card = page.locator("[data-slot=popover-content]").filter({ has: page.getByRole("button", { name: "Retry", exact: true }) })
       await card.getByText("Timeout", { exact: true }).waitFor()
+      assert.match(await card.getByText("Timeout", { exact: true }).getAttribute("class"), /text-warning/, "the card's reason in the same amber")
+      await until(async () => (await peek.count()) === 0, "the peek gives way to the card")
       await card.getByText("Last worked", { exact: true }).waitFor()
       assert.equal(requests("POST", "api/lists/ads/refresh").length, 0, "clicking failing Refresh opens its card first")
       await card.getByRole("button", { name: "Retry", exact: true }).click()
       await until(() => requests("POST", "api/lists/ads/refresh").length === 1, "Retry inside popover triggers refresh")
       await expand(page, "ads", "Ad feed")
       assert.equal(await detailOf(page, "ads").locator("[data-slot=trouble]").count(), 0, "no failing banner inside expanded detail")
-      assert.match(await detailOf(page, "ads").locator("[data-slot=skipped]").innerText(), /^31 skipped lines$/)
+      assert.equal(await detailOf(page, "ads").getByText(/skipped/i).count(), 0, "skipped lines aren't said in the detail")
+      /* A single feed that skipped lines dots its count, whose card says its exact counts and the skipped. */
+      const count = cell(page, "ads", 0).getByRole("button", { name: /^48\.2k domains/ })
+      assert.equal(await count.locator("[data-slot=dotted]").innerText(), "48.2k domains")
+      await count.click()
+      const facts = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Skipped" })
+      assert.match(await facts.innerText(), /Domains\s+48,210\s+Skipped\s+31 lines/)
+      assert.equal(await cell(page, "geoip", 0).locator("[data-slot=dotted]").count(), 0, "a list that skipped nothing is plain")
     } finally {
       await close()
     }
@@ -332,8 +345,10 @@ describe("Rulesets", () => {
       const work = page.locator('[data-slot=lists-cards] li[data-list="work"]')
       assert.deepEqual(await work.locator(".grid > :first-child").allInnerTexts(), ["Used by"])
       const bar = work.locator("> .border-t").first()
-      assert.match(await bar.innerText(), /Edited .+ ago/)
+      assert.equal((await bar.innerText()).trim(), "", "a pasted list says no age")
       assert.deepEqual(await bar.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label"))), ["Delete Work tools"])
+      const [barBox, deleteBox] = [await bar.boundingBox(), await bar.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
+      assert.ok(barBox.x + barBox.width - (deleteBox.x + deleteBox.width) < 1, "its Delete at the bar's end")
       const roscom = page.locator('[data-slot=lists-cards] li[data-list="roscom"]')
       assert.deepEqual(await roscom.locator("> .border-t").first().getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)),
         ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
@@ -348,11 +363,10 @@ describe("Rulesets", () => {
       /* A list no route uses says nothing of it. */
       const unused = await cards.evaluateAll((lis) => lis.filter((li) => li.querySelector(".grid") === null).map((li) => li.getAttribute("data-list")))
       for (const id of unused) assert.equal(await page.locator(`[data-slot=lists-cards] li[data-list="${id}"] a`).count(), 0, `${id} has no route link`)
-      /* Its age at the bar's start, its buttons at its end. */
-      const age = await bar.getByText(/Edited .+ ago/).boundingBox()
-      const del = await bar.getByRole("button", { name: "Delete Work tools" }).boundingBox()
-      const barBox = await bar.boundingBox()
-      assert.ok(age.x - barBox.x < 4 && barBox.x + barBox.width - (del.x + del.width) < 4, "the bar balanced")
+      /* A feed's Refresh at the bar's start, its buttons at its end. */
+      const roscomBar = roscom.locator("> .border-t").first()
+      const [refreshBox, roscomDelete, roscomBox] = [await roscomBar.getByRole("button", { name: /^Refresh RoscomVPN/ }).boundingBox(), await roscomBar.getByRole("button", { name: "Delete RoscomVPN" }).boundingBox(), await roscomBar.boundingBox()]
+      assert.ok(refreshBox.x - roscomBox.x < 4 && roscomBox.x + roscomBox.width - (roscomDelete.x + roscomDelete.width) < 4, "the bar balanced")
       await roscom.getByRole("button", { name: "RoscomVPN", exact: true }).click()
       const detail = roscom.locator("[data-slot=list-detail]")
       await detail.locator('[data-slice="proxy:domains"]').waitFor()
@@ -530,16 +544,12 @@ describe("edits in place", () => {
       assert.match(page.url(), /\/rulesets\?inspect=work$/)
       assert.equal(await field.inputValue(), "slack.com\n")
 
-      /* A search or Needs attention that would hide the row keeps it while it holds a draft. */
+      /* A search that would hide the row keeps it while it holds a draft. */
       await search(page).fill("geo")
       await until(async () => (await shownIds(page)).includes("geosite"), "the search's rows")
       assert.deepEqual((await shownIds(page)).includes("work"), true, "the held row stays")
       assert.equal(await field.inputValue(), "slack.com\n", "its draft kept")
       await search(page).fill("")
-      await page.getByRole("button", { name: /^Needs attention/ }).click()
-      await until(async () => !(await shownIds(page)).includes("streaming"), "the troubled rows")
-      assert.equal(await field.inputValue(), "slack.com\n", "its draft kept")
-      await page.getByRole("button", { name: /^Needs attention/ }).click()
 
       await nameOf(page, "work", "Work tools").click()
       await ask.waitFor()

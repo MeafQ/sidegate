@@ -103,7 +103,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     const unloaded = here && (verdict?.unloaded.has(refKey(ref)) ?? false)
     return {
       value: `ref:${refKey(ref)}`, ref, label: refLabel(ref, lists), kind: kind === "geosite" || kind === "geoip" ? "tag" : kind, held, full: full && !here,
-      meta: pinned ?? (blocked || (trouble ? trouble.words : unloaded ? "Save to test" : meta ?? refMeta(ref, lists))), tone: pinned ? "bad" : blocked ? null : trouble?.tone ?? null,
+      meta: pinned ?? (blocked || (trouble ? trouble.meta : unloaded ? "Save to test" : meta ?? refMeta(ref, lists))), tone: pinned ? "bad" : blocked ? null : trouble?.tone ?? null,
       lit: here && verdict !== null && verdict.refs.has(refKey(ref)) ? lit : null,
     }
   }

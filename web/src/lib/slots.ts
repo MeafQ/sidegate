@@ -316,6 +316,17 @@ export function nextSlotName(slots: readonly Pick<SlotView, "name">[], clients: 
 export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView, "id" | "name">[]; vpnClients: Pick<VpnClients, "foreign"> }, except?: SlotView["id"]): boolean =>
   namesTaken(view.slots.filter((slot) => slot.id !== except), view.vpnClients).has(name.trim().toLowerCase())
 
+/** The servers the owner names directly: a slot's Exit or the one its timed switch returns to, a route's Everything else or a rule's
+ * Exit, and every group's ticks. A missing server none of them names is gone from the page. */
+export function referencedServers({ slots, routes, groups }: { slots: readonly SlotView[]; routes: readonly RouteView[]; groups: readonly GroupView[] }): Set<LineageId> {
+  const named = (exit: Exit | undefined) => (exit?.kind === "server" ? [exit.server] : [])
+  return new Set([
+    ...slots.flatMap((s) => [...named(s.exit), ...named(s.revert?.exit)]),
+    ...routes.flatMap((r) => [...named(r.default), ...r.rules.flatMap((rule) => named(rule.exit))]),
+    ...groups.flatMap((g) => g.ticked),
+  ])
+}
+
 export const sameExit = (a: Exit, b: Exit): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /** An Exit that is a group, a source or All servers: a pool of servers its routes fail over between. */

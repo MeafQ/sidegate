@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, GroupView, LeafExit, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import type { BuiltInExitView, GroupView, LeafExit, RouteView, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { boardBoxes, carryCell, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -350,6 +350,21 @@ describe("exitServers", () => {
       { ...server, id: "t" as ServerView["id"], presence: "tombstone" as const },
     ]
     assert.deepEqual(exitServers(servers).map((s) => s.id), ["k", "m"])
+  })
+})
+
+describe("referencedServers", () => {
+  test("names a slot's Exit and its revert's, a route's default and rules' Exits, and every group's ticks", () => {
+    const id = (x: string) => x as ServerView["id"]
+    const route = sample<RouteView>("RouteView.sr-split")
+    const group = sample<GroupView>("GroupView.mine")
+    const named = referencedServers({
+      slots: [{ ...SLOT, exit: { kind: "server", server: id("a") }, revert: { exit: { kind: "server", server: id("b") }, at: "2026-11-04T12:00:00Z" } }],
+      routes: [{ ...route, default: { kind: "server", server: id("c") }, rules: route.rules.map((r, i) => (i === 0 ? { ...r, exit: { kind: "server", server: id("d") } } : r)) }],
+      groups: [{ ...group, ticked: [id("e")] }],
+    })
+    for (const x of ["a", "b", "c", "d", "e"]) assert.ok(named.has(id(x)), x)
+    assert.equal(referencedServers({ slots: [SLOT], routes: [], groups: [] }).size, SLOT.exit.kind === "server" ? 1 : 0)
   })
 })
 
