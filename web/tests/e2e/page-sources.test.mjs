@@ -37,7 +37,8 @@ describe("a source's page", () => {
     await page.getByRole("button", { name: "Settings for Aurora" }).click()
     await refreshRadio(page, "12h").waitFor()
   }
-  const sourceSave = (page) => settingsDialog(page).getByRole("button", { name: "Save", exact: true })
+  /* A pasted source's Save says it replaces every server once text is typed. */
+  const sourceSave = (page) => settingsDialog(page).getByRole("button", { name: /^(Save|Replace servers)$/ })
   /** Another writer saves Aurora, unheard: no event, so the page holds the view from before. */
   const changeAuroraUnheard = async (origin) => {
     const { revision } = await (await fetch(daemon.url + "api/state")).json()
@@ -1133,15 +1134,78 @@ describe("a source's page", () => {
       await servers.fill("not a valid server")
       await sourceSave(page).click()
       await until(async () => (await servers.getAttribute("aria-invalid")) === "true", "the Servers field ringed")
-      const reason = await servers.getAttribute("aria-describedby")
+      const [reason, replaces] = (await servers.getAttribute("aria-describedby") ?? "").split(" ")
       assert.ok(reason, "its reason is tied to it")
       assert.equal(await page.locator(`[id="${reason}"]`).innerText(), "Unknown format")
+      assert.match(await page.locator(`[id="${replaces}"]`).innerText(), /^Replaces .* on save\.$/, "beside what a Save replaces")
       assert.equal(await settingsDialog(page).getByText("Unknown format", { exact: true }).count(), 1, "once")
       assert.equal(await sourceSave(page).isDisabled(), true, "Save disabled while the refused text stands")
       assert.equal(await toast(page, "").count(), 0, "and no toast")
       await servers.fill("trojan://pw@b.example:443#Borealis")
       assert.equal(await servers.getAttribute("aria-invalid"), null, "an edit clears it")
       assert.equal(await sourceSave(page).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a pasted source's Settings show its servers' text only when asked, save nothing for it shown as read, and replace every server with an edit of it", async () => {
+    const A = "trojan://pw-a@a.example.net:443?sni=a.example.net#Alpha"
+    const B = "trojan://pw-b@b.example.net:443?sni=b.example.net#Bravo"
+    const [alpha] = daemon.pasteSource("mine", "Mine", `${A}\n${B}`)
+    const { page, close } = await open("sources/mine", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Settings for Mine" }).click()
+      const servers = settingsDialog(page).getByRole("textbox", { name: "Servers" })
+      await servers.waitFor()
+      assert.equal(await servers.inputValue(), "", "masked until asked")
+      assert.equal(await servers.getAttribute("placeholder"), "Paste links or JSON to replace all servers")
+      assert.equal(await settingsDialog(page).getByText("Replaces all 2 stored servers on save.").count(), 1, "what a Save replaces, under the field")
+      assert.equal(requests("GET", "api/sources/mine/text").length, 0, "nothing read until asked")
+      await settingsDialog(page).getByRole("button", { name: "Show servers" }).click()
+      await until(async () => (await servers.inputValue()) === `${A}\n${B}`, "Show reads the servers' text")
+      assert.equal(await sourceSave(page).isDisabled(), true, "the text as read saves nothing")
+      await settingsDialog(page).getByRole("button", { name: "Hide servers" }).click()
+      assert.equal(await servers.inputValue(), "", "Hide masks it again")
+      await settingsDialog(page).getByRole("button", { name: "Show servers" }).click()
+      await until(async () => (await servers.inputValue()) !== "", "shown again")
+      const C = "trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie"
+      await servers.fill(`${A}\n${C}`)
+      assert.equal(await settingsDialog(page).getByRole("button", { name: "Replace servers" }).isEnabled(), true, "typed text's Save says it replaces them")
+      assert.equal(await settingsDialog(page).getByText("Replaces all 2 stored servers on save.").count(), 1, "and its words stay while typing")
+      await sourceSave(page).click()
+      await settingsDialog(page).waitFor({ state: "detached" })
+      const put = requests("PUT", "api/sources/mine").at(-1)
+      assert.deepEqual(JSON.parse(put.body).origin, { kind: "manual", text: `${A}\n${C}` }, "the whole text replaces the source's")
+      await rowOf(page, "Charlie").waitFor()
+      assert.equal(daemon.catalogue().find((l) => l.label === "Alpha")?.id, alpha, "a server it lists again keeps its id")
+      assert.equal(daemon.catalogue().find((l) => l.label === "Bravo")?.presence, "missing", "one it drops goes missing, as Go's paste leaves it")
+      assert.equal(await rowOf(page, "Bravo").count(), 0, "and nothing names it, so the table shows it no more")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a pasted source's Settings save text edited over the servers they showed at that revision: another writer's server added since is a conflict, never dropped unseen", async () => {
+    const A = "trojan://pw-a@a.example.net:443?sni=a.example.net#Alpha"
+    const B = "trojan://pw-b@b.example.net:443?sni=b.example.net#Bravo"
+    daemon.pasteSource("mine", "Mine", `${A}\n${B}`)
+    const { page, close } = await open("sources/mine", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Settings for Mine" }).click()
+      const servers = settingsDialog(page).getByRole("textbox", { name: "Servers" })
+      await settingsDialog(page).getByRole("button", { name: "Show servers" }).click()
+      await until(async () => (await servers.inputValue()) === `${A}\n${B}`, "Show reads the servers' text")
+      await servers.fill(A)
+      daemon.addPastedServers("mine", "trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie")
+      /* Under the dialog the list's entry counts the server added: the page has seen their revision. */
+      await until(async () => /^Mine\s+3\b/.test(await page.locator('a[href$="/sources/mine"]').innerText()), "the page sees the server added")
+      assert.equal(await servers.inputValue(), A, "the typing stays")
+      await sourceSave(page).click()
+      await toast(page, "changed elsewhere").waitFor()
+      assert.deepEqual(requests("PUT", "api/sources/mine").map((r) => r.ifMatch), ['"1"'], "the Save names the revision its text was shown at")
+      assert.deepEqual(daemon.catalogue().filter((l) => l.source === "mine" && l.presence === "present").map((l) => l.label).sort(), ["Alpha", "Bravo", "Charlie"],
+        "the server added since stands")
     } finally {
       await close()
     }
@@ -1341,10 +1405,10 @@ describe("a source's page", () => {
 
   test("17. at 390 px a server's name keeps a readable width beside its status words, and opens its details", async () => {
     const lost = server("l-ams", "Amsterdam", "NL", 15, { presence: "missing", udp: "failed", missingSince: new Date().toISOString() })
-    /* A group's tick names it, so it stays in sight while missing. */
+    /* A tick of a group whose box is set names it, so it stays in sight while missing. */
     daemon.set({
       catalogue: [lost, server("l-fra", "Frankfurt", "DE", 9), server("l-par", "Paris", "FR", 19)],
-      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, ticked: [...new Set([...g.ticked, "l-ams"])] }])),
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, members: { ...g.members, box: "ticked" }, ticked: [...new Set([...g.ticked, "l-ams"])] }])),
     })
     const { page, close } = await open("sources/aurora", { width: 390 })
     try {

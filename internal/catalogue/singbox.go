@@ -8,6 +8,7 @@ import (
 )
 
 type singBoxOutbound struct {
+	raw                       json.RawMessage // The outbound as sent.
 	Type, Tag, Server, Detour string
 	ServerPort                flexString `json:"server_port"`
 	UUID, Flow, Security      string
@@ -67,13 +68,20 @@ var singBoxUtility = map[string]bool{"direct": true, "block": true, "dns": true,
 func (b *builder) parseSingBox(data []byte) error {
 	var doc struct {
 		Outbounds json.RawMessage `json:"outbounds"`
+		Type      string          `json:"type"`
 	}
 	if json.Unmarshal(data, &doc) != nil {
 		return ErrMalformed
 	}
-	outbounds, err := decodeList[singBoxOutbound](b, doc.Outbounds)
+	if doc.Outbounds == nil && doc.Type != "" {
+		doc.Outbounds = wrapList(data) // One outbound alone.
+	}
+	outbounds, raws, err := decodeRawList[singBoxOutbound](b, doc.Outbounds)
 	if err != nil {
 		return err
+	}
+	for i := range outbounds {
+		outbounds[i].raw = raws[i]
 	}
 	byTag := make(map[string]*singBoxOutbound, len(outbounds))
 	used, repeated := map[string]bool{}, map[string]bool{}
@@ -105,6 +113,7 @@ func (b *builder) parseSingBox(data []byte) error {
 
 func (b *builder) singBoxClosure(root *singBoxOutbound, byTag map[string]*singBoxOutbound, repeated map[string]bool) (draft, error) {
 	d := draft{root: domain.HopID(root.Tag)}
+	var raws []json.RawMessage
 	for o := root; ; {
 		if len(d.hops) >= b.limits.GraphDepth {
 			return draft{}, reject(CodeInvalidServer, "depth")
@@ -113,8 +122,9 @@ func (b *builder) singBoxClosure(root *singBoxOutbound, byTag map[string]*singBo
 		if err != nil {
 			return draft{}, err
 		}
-		d.hops = append(d.hops, hop)
+		d.hops, raws = append(d.hops, hop), append(raws, o.raw)
 		if o.Detour == "" {
+			d.raw = func() string { return singBoxRaw(raws) }
 			return untagged(d), nil
 		}
 		if repeated[o.Detour] {

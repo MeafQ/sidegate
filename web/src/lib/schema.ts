@@ -493,6 +493,10 @@ export type CatalogView = z.infer<typeof CatalogView>
 /** GET /api/lists/{id}/text: pasted text and the revision it is of, so an editor saves against what it shows. */
 export const ListText = z.strictObject({ revision: Count, text: z.string() })
 export type ListText = z.infer<typeof ListText>
+/** GET /api/sources/{id}/text and /api/sources/{id}/servers/{id}/text: a pasted source's servers as one document, or one server's
+ * text, for its editor. It carries credentials, so it is read only while an editor shows it. */
+export const SourceText = z.strictObject({ text: z.string() })
+export type SourceText = z.infer<typeof SourceText>
 /** GET /api/lists/{id}/url: a feed's whole URL for its editor, never cached. */
 export const ListUrl = z.strictObject({ revision: Count, url: z.string() })
 export type ListUrl = z.infer<typeof ListUrl>

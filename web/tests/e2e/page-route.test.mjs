@@ -51,10 +51,10 @@ describe("A route's rules", () => {
       assert.equal(await frozen.locator("svg.lucide-triangle-alert").count(), 1, "its warning sign")
       assert.equal(await frozen.locator(":not(.sr-only)").getByText(/Removed|Not in/).count(), 0, "no trouble words drawn in the chip")
       const remove = frozen.getByRole("button", { name: "Remove geosite.dat:anthropic-beta", exact: true })
-      assert.equal(await page.evaluate((id) => document.getElementById(id)?.textContent, await remove.getAttribute("aria-describedby")), "Removed from bundle, entries 14", "its × heard with why")
+      assert.equal(await page.evaluate((id) => document.getElementById(id)?.textContent, await remove.getAttribute("aria-describedby")), "Removed from bundle · still matching 14 saved", "its × heard with why")
       await frozen.hover()
       const why = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Removed from bundle" })
-      assert.match(await why.innerText(), /geosite\.dat:anthropic-beta\s+Removed from bundle\s+Entries\s+14/)
+      assert.match(await why.innerText(), /geosite\.dat:anthropic-beta\s+Removed from bundle · still matching 14 saved/)
       assert.equal(await page.locator("[data-part=expand], [data-part=summary-toggle]").count(), 0, "no rule opens or closes")
       assert.equal(await page.getByRole("button", { name: /^(Expand|Collapse) rule/ }).count(), 0)
       assert.equal(await card(page, 4).getByRole("combobox", { name: "Exit of rule 4" }).innerText(), "Direct")
@@ -236,6 +236,28 @@ describe("A rule's match popover", () => {
       await until(async () => !(await chips(page, 3).innerText()).includes("netflix"), "ticked out again")
       await input.fill("netflix")
       assert.equal(await row.getAttribute("data-current"), null, "offered again, unticked")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a tag its bundle removed stays ticked while the rule holds it, and once ticked out is offered no more", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 5).click()
+      const input = smart(page, 5)
+      const row = opened(page).locator("[cmdk-item]").filter({ hasText: "geosite.dat:anthropic-beta" })
+      await row.waitFor()
+      assert.equal(await row.getAttribute("data-current"), "true", "the rule's own, ticked")
+      await row.click()
+      await until(async () => !(await chips(page, 5).innerText()).includes("anthropic-beta"), "ticked out")
+      await input.fill("")
+      await opened(page).locator("[cmdk-item]").filter({ hasText: "geosite.dat:youtube" }).waitFor()
+      assert.equal(await row.count(), 0, "not offered again with no search")
+      await input.fill("anthropic")
+      await opened(page).locator("[cmdk-item]").first().waitFor()
+      assert.equal(await row.count(), 0, "nor when its name is typed")
     } finally {
       await close()
     }
@@ -442,9 +464,46 @@ describe("Opening a route", () => {
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
         assert.equal(await focusedIs(page, "[data-add-rule]"), false, `${path}: Add rule left alone`)
         assert.equal(await page.locator("main h1, header h1").first().evaluate((el) => getComputedStyle(el).outlineStyle), "none", "the heading the shell focuses draws no ring")
+        if (path.includes("?rule=")) {
+          assert.equal(await card(page, 5).evaluate((el) => el === document.activeElement), true, `${path}: the keys land on the rule it names`)
+          assert.equal(await card(page, 5).evaluate((el) => getComputedStyle(el).outlineStyle), "none", "which draws no ring")
+        }
       } finally {
         await close()
       }
+    }
+  })
+
+  test("on a phone a rule the address names stays in sight, the shell's scroll to the top and its focus of the heading left out", async () => {
+    seed()
+    const inSight = (page) => card(page, 5).evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 0 && r.top < innerHeight && r.bottom > 0
+    })
+    const scrolled = (page) => page.locator("[data-scroller]").evaluate((el) => el.scrollTop)
+    const { page, close } = await open("routes/home?rule=h5", { width: 390, height: 844, touch: true })
+    try {
+      await card(page, 5).waitFor()
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      assert.ok(await scrolled(page) > 0, "the page is scrolled down to it")
+      assert.equal(await inSight(page), true, "rule 5 in the viewport as the page opens")
+      assert.equal(await card(page, 5).evaluate((el) => el === document.activeElement), true, "and it holds the keys")
+    } finally {
+      await close()
+    }
+    const phone = await open("rulesets", { width: 390, height: 844, touch: true })
+    try {
+      const link = phone.page.locator("[data-slot=lists-cards]").getByRole("button", { name: "geosite.dat", exact: true })
+      await link.click()
+      const home = phone.page.locator('[data-slot=lists-cards] [data-tag="anthropic-beta"]').getByRole("link", { name: "Home", exact: true })
+      await home.click()
+      await phone.page.waitForURL(/\/routes\/home\?rule=h5$/)
+      await card(phone.page, 5).waitFor()
+      await phone.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))))
+      assert.equal(await inSight(phone.page), true, "arrived from Rulesets, rule 5 stays in the viewport")
+      assert.equal(await card(phone.page, 5).evaluate((el) => el === document.activeElement), true, "and the heading takes no keys from it")
+    } finally {
+      await phone.close()
     }
   })
 

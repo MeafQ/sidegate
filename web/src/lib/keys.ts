@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query"
-import type { AnalyticsQuery, ListId, MatchInput, Members, SourceId } from "./schema.ts"
+import type { AnalyticsQuery, LineageId, ListId, MatchInput, Members, SourceId } from "./schema.ts"
 
 export const keys = {
   state: ["state"],
@@ -22,6 +22,8 @@ export const keys = {
   match: (input: MatchInput) => ["match", input],
   anyMatch: ["match"],
   sourceUrl: (id: SourceId, revision: number) => ["sourceUrl", id, revision],
+  sourceText: (id: SourceId, revision: number) => ["sourceText", id, revision],
+  serverText: (id: SourceId, server: LineageId, revision: number) => ["serverText", id, server, revision],
 } as const
 
 /** Which reads a change of each kind the daemon's feed sends makes stale. An unknown kind, or a resync, refreshes everything. */

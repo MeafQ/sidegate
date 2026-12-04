@@ -114,7 +114,7 @@ function useLatest<A extends unknown[]>(fn: ((...args: A) => void) | undefined):
  * tab the servers its saved rule leaves out, and that are out of it now, stand behind one button at the table's end until it is
  * pressed. They all show while a search or Not selected looks among them, and while no other row would. `source` is the source
  * whose servers these are: when some config is home to more than one, its rows group under their home configs. */
-export function ServerBrowser({ pool, list, box, view, order, source, here, filters, skipped }: {
+export function ServerBrowser({ pool, list, box, view, order, source, here, filters, skipped, add }: {
   pool: ServerView[]
   /** The server list's read: until it lands the rows are Pending, and a read that failed stands in their place. */
   list: Read<unknown>
@@ -128,17 +128,22 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /** The source's refused entries: each config's on its heading's server count, and the rest, a config's with no heading among
    * them, on the server count beside Search. */
   skipped?: ReturnType<typeof skippedOf> & { fix: SkippedFix | null }
+  /** A pasted source's Add server, at the toolbar's end. */
+  add?: ReactNode
 }) {
   /* Beside a chip line, search starts as a button, so the line has room for a chip at every width. */
   const compactSearch = filters !== undefined
   /* All servers holds its search with its filters, where the address keeps them; a tab's own is its own. */
   const own = useState("")
   const [search, setSearch] = filters?.kind === "view" ? [filters.search.value, filters.search.onChange] : own
-  /* The server whose details are open, and what they were opened from: the row's name, which takes the keys back when they close. */
-  const [serverOpen, setServerOpen] = useState<{ server: ServerView; from: HTMLElement } | null>(null)
+  /* The server whose details are open, and what they were opened from: the row's name, which takes the keys back when they close.
+   * The details show the server as the pool has it now, so an Edit that lands shows at once; one the pool no longer has closes them. */
+  const [serverOpen, setServerOpen] = useState<{ id: ServerView["id"]; from: HTMLElement } | null>(null)
   const openDetails = useCallback((server: ServerView, from: HTMLElement) => {
-    setServerOpen({ server, from: from.closest("tr")?.querySelector<HTMLElement>("[data-slot=server-name]") ?? from })
+    setServerOpen({ id: server.id, from: from.closest("tr")?.querySelector<HTMLElement>("[data-slot=server-name]") ?? from })
   }, [])
+  const detailed = serverOpen === null ? undefined : pool.find((s) => s.id === serverOpen.id)
+  if (serverOpen !== null && detailed === undefined) setServerOpen(null)
   const [showOthers, setShowOthers] = useState(false)
   /* An empty table's Clear goes with what it cleared, so the keys go to the control that brings it back: Search, or Filter. */
   const searchControl = useRef<HTMLElement>(null)
@@ -243,6 +248,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
             entries={unheaded} withConfig fix={skipped?.fix} />
         )}
         {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
+        {add}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
@@ -271,7 +277,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && <ServerDetails key={serverOpen.server.id} server={serverOpen.server} source={sourceName(sources, serverOpen.server.source)} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sourceName(sources, detailed.source)} owner={sources.find((s) => s.id === detailed.source)}
+        from={serverOpen.from} onClose={() => setServerOpen(null)} />}
     </>
   )
 }

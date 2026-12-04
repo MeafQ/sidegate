@@ -15,7 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { ActionCard, Fact, type Line } from "@/components/card"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
-import { routeAt } from "@/lib/slots"
+import { routeAt, RULE_PARAM } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
@@ -168,16 +168,21 @@ function skipToContent() {
 /** Where the keys go on a page they arrived at with nothing: the API key's field, at UniFi while there is no key, or else the page's
  * heading, which takes them only for this. A page that focuses something of its own, as a new draft's name, keeps it; while a
  * closing sheet or dialog still holds them, they wait for it to go. The first page the app opens on is left alone, so Skip to
- * content stays the first stop. */
-function useArrivalFocus(at: string, noKey: boolean) {
+ * content stays the first stop, as is one whose address names a part the page takes them to itself (`linked`). */
+function useArrivalFocus(at: string, noKey: boolean, linked: boolean) {
   const first = useRef(true)
   const wantsKey = useRef(noKey)
-  useEffect(() => { wantsKey.current = noKey })
+  const named = useRef(linked)
+  useEffect(() => {
+    wantsKey.current = noKey
+    named.current = linked
+  })
   useEffect(() => {
     if (first.current) {
       first.current = false
       return
     }
+    if (named.current) return
     const wait = { frames: 60, raf: 0 }
     const again = () => { if (--wait.frames >= 0) wait.raf = requestAnimationFrame(look) }
     function look() {
@@ -206,7 +211,7 @@ const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All 
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
 export function AppShell() {
-  const { pathname, hash } = useLocation()
+  const { pathname, hash, search } = useLocation()
   const view = useView()
   const connection = useLiveUpdates()
   useUpdateWatch()
@@ -223,13 +228,18 @@ export function AppShell() {
   /* The address the sheet opened over, so its close knows whether it led to another page. */
   const openedOver = useRef<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  /* A new page starts at its top, or at the part its address names. */
+  /* A new page starts at its top, or at the part its address names. A route's rule it names (`?rule=`) the route's page scrolls to
+   * and focuses itself, as it draws, so the shell leaves both alone. */
+  const linked = new URLSearchParams(search).has(RULE_PARAM)
+  const linkedNow = useRef(linked)
+  useEffect(() => { linkedNow.current = linked })
   useEffect(() => {
+    if (linkedNow.current) return
     const part = hash ? document.getElementById(hash.slice(1)) : null
     if (part) part.scrollIntoView({ block: "start" })
     else scroller.current?.scrollTo({ top: 0 })
   }, [pathname, hash])
-  useArrivalFocus(`${pathname}${hash}`, view.data?.unifiTrouble === "noKey")
+  useArrivalFocus(`${pathname}${hash}`, view.data?.unifiTrouble === "noKey", linked)
   const { rows, standings } = useStandings()
   /* An address that names no source, group, route or list the view holds is no page, as an address the page doesn't have. */
   const named = !view.data || !/^\/(sources|groups|routes)\//.test(pathname) || pathname === NEW_GROUP

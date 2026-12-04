@@ -50,10 +50,17 @@ func TestOriginIsExactlyOneArm(t *testing.T) {
 	if r, ok := RemoteOrigin(Remote{Location: "l"}).Remote(); !ok || r.Location != "l" {
 		t.Errorf("remote = %+v, %v", r, ok)
 	}
-	if _, ok := ManualOrigin(Manual{Text: "t"}).Remote(); ok {
+	manual := Manual{Items: []ManualItem{{Lineage: "a", Text: "t"}, {Lineage: "b", Text: "u"}}}
+	if _, ok := ManualOrigin(manual).Remote(); ok {
 		t.Error("a manual origin reads as remote")
 	}
-	if m, ok := ManualOrigin(Manual{Text: "t"}).Manual(); !ok || m.Text != "t" {
+	if m, ok := ManualOrigin(manual).Manual(); !ok || len(m.Items) != 2 || m.Items[1].Text != "u" {
 		t.Errorf("manual = %+v, %v", m, ok)
+	}
+	if i, ok := manual.Item("b"); !ok || i != 1 {
+		t.Errorf("Item(b) = %d, %v", i, ok)
+	}
+	if _, ok := manual.Item("c"); ok {
+		t.Error("Item(c) found an item")
 	}
 }

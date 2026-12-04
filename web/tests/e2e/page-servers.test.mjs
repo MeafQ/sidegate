@@ -130,10 +130,10 @@ describe("the Servers table", () => {
   })
 
   test("17. a server both missing and unsupported reads Unsupported alike in its row, its details and the Exit menu, which takes no pick of it, and offers no Test", async () => {
-    /* A group's tick names it, so it stays in sight while missing. */
+    /* A tick of a group whose box is set names it, so it stays in sight while missing. */
     daemon.set({
       catalogue: daemon.catalogue().map((l) => (l.id === "l-par" ? { ...l, presence: "missing", missingSince: new Date(Date.now() - 5 * 3600e3).toISOString(), supported: false } : l)),
-      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, ticked: [...new Set([...g.ticked, "l-par"])] }])),
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, members: { ...g.members, box: "ticked" }, ticked: [...new Set([...g.ticked, "l-par"])] }])),
     })
     const { page, close } = await open("servers")
     try {
@@ -831,6 +831,12 @@ describe("the Servers table", () => {
       assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Health", "Ping", "Connect", "UDP", "Stability"])
       const names = Math.max(...rows.map((r) => r.name))
       assert.deepEqual(rows.map((r) => Math.round(r.value - names)), rows.map(() => 12), "each value 12 px after the names' column, the bars too")
+      /* No row's value reaches into the next's, so a press of one is never taken by its neighbour. */
+      const spans = await dialog.locator("[data-slot=row] > :last-child").evaluateAll((cells) => cells.map((c) => {
+        const boxes = [c, ...c.querySelectorAll("button")].map((el) => el.getBoundingClientRect())
+        return { top: Math.min(...boxes.map((b) => b.top)), bottom: Math.max(...boxes.map((b) => b.bottom)) }
+      }))
+      spans.slice(1).forEach((s, i) => assert.ok(s.top >= spans[i].bottom - 0.5, `row ${i + 2} starts below row ${i + 1}: ${s.top} < ${spans[i].bottom}`))
       const readout = await readoutOf(dialog)
       assert.equal(readout, "7d Failovers 0 Ping p50 p95", "the readout, its window once")
       assert.equal(await toneOf(dialog.locator("[data-slot=chart-window]")), "muted")
@@ -1279,6 +1285,170 @@ describe("Used by under a pool's heading", () => {
       const [heading, table] = await Promise.all([usage(page).boundingBox(), page.locator("table").first().boundingBox()])
       assert.ok(heading.y + heading.height <= table.y, "above the table")
       assert.equal(await controls(page).count(), 0, "read-only")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("a pasted source's servers one at a time", () => {
+  const A = "trojan://pw-a@a.example.net:443?sni=a.example.net#Alpha"
+  const B = "trojan://pw-b@b.example.net:443?sni=b.example.net#Bravo"
+  const paste = () => daemon.pasteSource("mine", "Mine", `${A}\n${B}`)
+  const details = (page, name) => page.getByRole("dialog", { name, exact: true })
+  const editor = (page) => page.getByRole("dialog", { name: "Edit server" })
+  const openEditor = async (page, name) => {
+    await rowOf(page, name).getByRole("button", { name, exact: true }).click()
+    await details(page, name).getByRole("button", { name: "Edit", exact: true }).click()
+    await editor(page).getByRole("textbox", { name: "Server" }).waitFor()
+  }
+
+  test("17. Add server pastes a link, then an Xray outbound, beside the servers the source has, which keep their ids", async () => {
+    const [alpha, bravo] = paste()
+    const { page, close } = await open("sources/mine")
+    try {
+      await rowOf(page, "Alpha").waitFor()
+      const dialog = page.getByRole("dialog", { name: "Add servers" })
+      const field = dialog.getByRole("textbox", { name: "Servers" })
+      const add = async (text) => {
+        await page.getByRole("button", { name: "Add server", exact: true }).click()
+        await field.fill(text)
+        await dialog.getByRole("button", { name: "Add", exact: true }).click()
+      }
+      await add(A)
+      await until(async () => (await field.getAttribute("aria-invalid")) === "true", "a server the source has is refused under the field")
+      assert.equal(await page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`).innerText(), "Already in this source")
+      await field.fill("trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie")
+      await dialog.getByRole("button", { name: "Add", exact: true }).click()
+      await dialog.waitFor({ state: "detached" })
+      await rowOf(page, "Charlie").waitFor()
+      await add(JSON.stringify({ tag: "Delta", protocol: "trojan", settings: { servers: [{ address: "d.example.net", port: 443, password: "pw-d" }] } }))
+      await dialog.waitFor({ state: "detached" })
+      await rowOf(page, "Delta").waitFor()
+      const posts = requests("POST", "api/sources/mine/servers")
+      assert.ok(posts.every((r) => r.ifMatch !== null && r.idempotencyKey !== null), "each add names the revision it is over, under its key")
+      assert.deepEqual(daemon.source("mine").resolved.toSorted(), [alpha, bravo, ...daemon.catalogue().filter((l) => ["Charlie", "Delta"].includes(l.label)).map((l) => l.id)].toSorted(),
+        "the servers it had keep their ids")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. removing a pasted source's last server leaves No servers, whose block offers Add server", async () => {
+    daemon.pasteSource("mine", "Mine", A)
+    const [only] = daemon.source("mine").resolved
+    const { page, close } = await open("sources/mine")
+    try {
+      await openEditor(page, "Alpha")
+      await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click()
+      await details(page, "Alpha").waitFor({ state: "detached" })
+      assert.equal(daemon.catalogue().find((l) => l.id === only).presence, "tombstone")
+      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Add server", exact: true }).click()
+      await page.getByRole("dialog", { name: "Add servers" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a pasted server's Edit reads its text, saves an edit under its own id, and refuses two servers for one", async () => {
+    const [alpha] = paste()
+    const { page, close } = await open("sources/mine")
+    try {
+      await openEditor(page, "Alpha")
+      const field = editor(page).getByRole("textbox", { name: "Server" })
+      assert.equal(await field.inputValue(), A, "the server's own text")
+      const save = editor(page).getByRole("button", { name: "Save", exact: true })
+      assert.equal(await save.isDisabled(), true, "nothing to save while it is as read")
+      await field.fill(`${A}\ntrojan://pw-z@z.example.net:443#Zulu`)
+      await save.click()
+      await until(async () => (await field.getAttribute("aria-invalid")) === "true", "two servers are refused under the field")
+      assert.equal(await page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`).innerText(), "Enter one server at a time")
+      const edited = "trojan://pw-a@a.example.net:8443?sni=a.example.net#Alpha%20Prime"
+      await field.fill(edited)
+      await save.click()
+      await editor(page).waitFor({ state: "detached" })
+      const put = requests("PUT", `api/sources/mine/servers/${alpha}`).at(-1)
+      assert.deepEqual(JSON.parse(put.body), { text: edited })
+      assert.equal(daemon.catalogue().find((l) => l.id === alpha).label, "Alpha Prime", "the same server, edited")
+      await details(page, "Alpha Prime").waitFor()
+      assert.equal(await details(page, "Alpha").count(), 0, "its details show the server as edited, not as opened")
+      await page.keyboard.press("Escape")
+      await rowOf(page, "Alpha Prime").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Remove asks first, is refused while a client is on the server, and once removed closes the editor and the details", async () => {
+    const [alpha] = paste()
+    daemon.changeSlot("eu", { exit: { kind: "server", server: alpha } })
+    const { page, close } = await open("sources/mine")
+    try {
+      await openEditor(page, "Alpha")
+      await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
+      const ask = page.getByRole("alertdialog")
+      await ask.getByText("Remove Alpha?").waitFor()
+      assert.equal(requests("DELETE", `api/sources/mine/servers/${alpha}`).length, 0, "nothing goes before the ask is answered")
+      assert.equal(await ask.getByText("Its link and credentials go from Mine. Directly used by EU.", { exact: true }).count(), 1, "the ask names who uses it")
+      await ask.getByRole("button", { name: "Remove", exact: true }).click()
+      await ask.getByText(/This server is used by EU/).waitFor()
+      assert.equal(daemon.catalogue().find((l) => l.id === alpha).presence, "present", "refused, it stays")
+      await ask.getByRole("button", { name: "Cancel", exact: true }).click()
+      await ask.waitFor({ state: "detached" })
+      await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
+      await ask.getByText("Remove Alpha?").waitFor()
+      assert.equal(await ask.getByText(/This server is used by EU/).count(), 0, "a new ask says nothing of the last one's refusal")
+      daemon.changeSlot("eu", { exit: { kind: "direct" } })
+      await ask.getByRole("button", { name: "Remove", exact: true }).click()
+      await editor(page).waitFor({ state: "detached" })
+      await details(page, "Alpha").waitFor({ state: "detached" })
+      assert.equal(daemon.catalogue().find((l) => l.id === alpha).presence, "tombstone")
+      assert.ok(requests("DELETE", `api/sources/mine/servers/${alpha}`).every((r) => r.ifMatch !== null), "each remove names the revision it is over")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. leaving the page with a pasted server's Edit or Add servers unsaved asks first: Keep editing stays with the typing, Discard leaves", async () => {
+    paste()
+    const { page, close } = await open("sources/aurora")
+    try {
+      await nav(page).getByRole("link", { name: /Mine/ }).click()
+      await page.waitForURL(/\/sources\/mine$/)
+      await openEditor(page, "Alpha")
+      const field = editor(page).getByRole("textbox", { name: "Server" })
+      const typed = "trojan://pw-a@a.example.net:8443?sni=a.example.net#Alpha"
+      await field.fill(typed)
+      const ask = page.getByRole("alertdialog", { name: "Discard changes?" })
+      await page.goBack()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(new URL(page.url()).pathname, BASE + "sources/mine", "Keep editing stays")
+      assert.equal(await field.inputValue(), typed, "with the typing")
+      await page.goBack()
+      await ask.getByRole("button", { name: "Discard", exact: true }).click()
+      await page.waitForURL(/\/sources\/aurora$/)
+      assert.equal(requests("PUT", "api/sources/mine/servers/" + daemon.source("mine").resolved[0]).length, 0, "nothing of it was saved")
+      await nav(page).getByRole("link", { name: /Mine/ }).click()
+      await page.getByRole("button", { name: "Add server", exact: true }).click()
+      await page.getByRole("dialog", { name: "Add servers" }).getByRole("textbox", { name: "Servers" }).fill("trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie")
+      await page.goBack()
+      await ask.waitFor()
+      await ask.getByRole("button", { name: "Discard", exact: true }).click()
+      await page.waitForURL(/\/sources\/aurora$/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a subscription's server has no Edit", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await rowOf(page, "Paris").getByRole("button", { name: "Paris", exact: true }).click()
+      await details(page, "Paris").getByRole("button", { name: "Test" }).waitFor()
+      assert.equal(await details(page, "Paris").getByRole("button", { name: "Edit" }).count(), 0)
+      assert.equal(await page.getByRole("button", { name: "Add server" }).count(), 0, "nor Add server")
     } finally {
       await close()
     }

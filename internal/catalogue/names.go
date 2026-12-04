@@ -33,11 +33,11 @@ func (d *Document) merge() {
 			at[k] = j
 			merged = append(merged, e)
 		default:
-			sightings := append(merged[j].Seen, e.Seen...)
+			sightings, raw := append(merged[j].Seen, e.Seen...), merged[j].Raw
 			if representsBetter(e, merged[j]) {
 				merged[j] = e
 			}
-			merged[j].Seen = sightings
+			merged[j].Seen, merged[j].Raw = sightings, raw
 		}
 	}
 	d.entries = merged

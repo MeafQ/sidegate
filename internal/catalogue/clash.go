@@ -117,7 +117,7 @@ func (b *builder) parseClash(data []byte) error {
 			}
 			continue
 		}
-		d, err := b.clashClosure(i, proxies, valid, byName, repeated)
+		d, err := b.clashClosure(i, list, proxies, valid, byName, repeated)
 		d.label = p.Name
 		if err := b.addServer(i+1, d, err); err != nil {
 			return err
@@ -183,8 +183,9 @@ func withinBudget(n *yaml.Node, budget *int, depth int) bool {
 	return true
 }
 
-func (b *builder) clashClosure(i int, proxies []clashProxy, valid []bool, byName map[string]int, repeated map[string]bool) (draft, error) {
+func (b *builder) clashClosure(i int, list []*yaml.Node, proxies []clashProxy, valid []bool, byName map[string]int, repeated map[string]bool) (draft, error) {
 	d := draft{root: domain.HopID(proxies[i].Name)}
+	var closure []*yaml.Node
 	for {
 		if len(d.hops) >= b.limits.GraphDepth {
 			return draft{}, reject(CodeInvalidServer, "depth")
@@ -194,8 +195,9 @@ func (b *builder) clashClosure(i int, proxies []clashProxy, valid []bool, byName
 		if err != nil {
 			return draft{}, err
 		}
-		d.hops = append(d.hops, hop)
+		d.hops, closure = append(d.hops, hop), append(closure, list[i])
 		if p.DialerProxy == "" {
+			d.raw = func() string { return clashRaw(closure) }
 			return d, nil
 		}
 		if repeated[p.DialerProxy] {

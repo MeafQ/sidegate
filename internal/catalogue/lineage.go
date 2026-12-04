@@ -19,11 +19,13 @@ type Change struct {
 // one, but the controller stores them. Ambiguous names the lineages whose identity could not be told apart
 // from a sibling: the old ones left missing and the new ones created in their place. Replaced names the
 // lineages that kept their identity with no part of their connection in common. Feed is the document's
-// configs under the keys their servers' Seen name.
+// configs under the keys their servers' Seen name. Entries is the lineage each of the document's entries
+// became, in the document's order.
 type Reconciliation struct {
 	Source    domain.SourceID
 	Version   domain.SourceRevision
 	Feed      domain.Feed
+	Entries   []domain.LineageID
 	Changes   []Change
 	Restated  []domain.Lineage
 	Ambiguous []domain.LineageID
@@ -80,6 +82,21 @@ var replacementTiers = []tier{
 // because a new lineage has no ID before then, and fills Seen. A document that is neither non-empty nor explicitly empty changes nothing.
 func Reconcile(previous []domain.Lineage, incoming Document, source domain.SourceID,
 	version domain.SourceRevision, at domain.CatalogueRevision, now time.Time, grace time.Duration) Reconciliation {
+	return reconcile(previous, incoming, source, version, at, now, grace, update)
+}
+
+// ReconcilePasted is Reconcile of text the owner pasted. The owner wrote every part of each server, so
+// a server that changes is a new revision whatever changed, even a Reality pick alone, which a feed's
+// random re-pick would not be.
+func ReconcilePasted(previous []domain.Lineage, incoming Document, source domain.SourceID,
+	version domain.SourceRevision, at domain.CatalogueRevision, now time.Time, grace time.Duration) Reconciliation {
+	return reconcile(previous, incoming, source, version, at, now, grace, func(l domain.Lineage, e Entry, _ time.Time) domain.Lineage {
+		return revise(l, e)
+	})
+}
+
+func reconcile(previous []domain.Lineage, incoming Document, source domain.SourceID, version domain.SourceRevision,
+	at domain.CatalogueRevision, now time.Time, grace time.Duration, update func(domain.Lineage, Entry, time.Time) domain.Lineage) Reconciliation {
 	r := Reconciliation{Source: source, Version: version}
 	if len(incoming.entries) == 0 && !incoming.explicitlyEmpty {
 		return r
@@ -122,7 +139,7 @@ func Reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 		ids[j] = domain.NewLineageID(source, at, ordinal)
 	}
 	keys := configKeys(olds, m.newTo, news, incoming.configs, ids, source, at)
-	r.Feed = feed(incoming.configs, keys)
+	r.Feed, r.Entries = feed(incoming.configs, keys), ids
 	seen := func(j int) []domain.Occurrence { return occurrences(news[j], keys) }
 	homed := func(j int) Entry {
 		e := news[j]

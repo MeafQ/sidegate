@@ -301,7 +301,10 @@ func (c *controller) slotAnswer(s *stage, id domain.SlotID) (int, any) {
 	return http.StatusOK, c.slotView(row, owners, report, s.now, s.next)
 }
 
-func (cmd PutSource) answer(c *controller, s *stage) (int, any) {
+func (cmd PutSource) answer(c *controller, s *stage) (int, any) { return c.sourceAnswer(s) }
+
+// sourceAnswer is the source a write staged, with the diff of the document it read.
+func (c *controller) sourceAnswer(s *stage) (int, any) {
 	source := s.tx.Sources[0]
 	fs := c.state.fetches[source.ID]
 	var diff *refreshEvent

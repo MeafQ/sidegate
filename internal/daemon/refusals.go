@@ -97,6 +97,10 @@ const (
 	RefusedNoText         Reason = "textMissing"
 	RefusedNoRule         Reason = "ruleMissing" // A new group whose rule can hold no server, or a new route with no rule.
 	RefusedNotRemote      Reason = "notRemote"
+	RefusedNotManual      Reason = "notManual"      // A server-at-a-time write, or a read of text, of a source with a URL.
+	RefusedTooManyServers Reason = "tooManyServers" // An edit of one server whose text lists more.
+	RefusedAlreadyListed  Reason = "alreadyListed"  // Pasted text with a server its source already has.
+	RefusedMixedFormats   Reason = "mixedFormats"   // A pasted source's text, whose servers no one document can list.
 	RefusedOriginFixed    Reason = "originFixed"
 	RefusedRetentionRange Reason = "retentionRange"
 	RefusedKeyRefused     Reason = "keyRefused"   // UniFi refused the API key the owner sent.

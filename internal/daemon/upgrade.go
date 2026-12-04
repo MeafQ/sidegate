@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/rulelist"
 )
@@ -91,6 +93,9 @@ func init() {
 //   - A split route is a route. Each rule refers to what its list was; a ref an earlier rule of the
 //     route has already is dropped, as is a rule left with none, since the earlier rule took its traffic.
 //   - A slot's Exit and timed return to a split route are to the route.
+//   - A pasted source keeps each server of its text as an item of its own, and that text goes. A server
+//     the text lists that no present server of the source is, and text that no longer parses, keep nothing,
+//     and a present server no item is goes missing from now, as a paste that drops it would make it.
 //   - Retired revisions carry over to the new keys, the larger of two, and the stored answers of every
 //     request go, since what they answered is no longer what a replay would.
 func upgradeToLists(ctx context.Context, tx *sql.Tx, now time.Time) error {
@@ -270,6 +275,9 @@ func upgradeToLists(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	if err := upgradeSlots(ctx, tx, dropped); err != nil {
 		return err
 	}
+	if err := upgradeManualSources(ctx, tx, now); err != nil {
+		return err
+	}
 	for key, revision := range retired {
 		next := ""
 		switch kind, id, _ := strings.Cut(key, "/"); kind {
@@ -433,4 +441,120 @@ func readV17Lists(ctx context.Context, tx *sql.Tx) (map[string]v17List, error) {
 		return nil
 	})
 	return out, err
+}
+
+// v17Manual is a schema 17 pasted source's origin: the whole text as one secret.
+type v17Manual struct {
+	Manual *struct{ Text domain.SecretRef } `json:"manual"`
+}
+
+// upgradeManualSources gives every pasted source an item of each present server its stored text lists,
+// in the text's order, each with its own text as a secret, and erases the whole text. Every present
+// server of the source that no item is goes missing at now, so each present one has its text.
+func upgradeManualSources(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	bodies := map[string][]byte{}
+	if err := scanAll(ctx, tx, `SELECT id, body FROM sources`, func(r *sql.Rows) error {
+		var id string
+		var body []byte
+		err := r.Scan(&id, &body)
+		bodies[id] = body
+		return err
+	}); err != nil {
+		return err
+	}
+	erased := false
+	for _, id := range slices.Sorted(maps.Keys(bodies)) {
+		var old v17Manual
+		if err := json.Unmarshal(bodies[id], &old); err != nil {
+			return fmt.Errorf("source %s: %w", id, err)
+		}
+		if old.Manual == nil {
+			continue
+		}
+		source, err := decodeSource(domain.SourceID(id), bodies[id])
+		if err != nil {
+			return fmt.Errorf("source %s: %w", id, err)
+		}
+		var text string
+		if ref := old.Manual.Text; ref != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM secrets WHERE ref=?`, string(ref)).Scan(&text); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE ref=?`, string(ref)); err != nil {
+				return err
+			}
+			erased = true
+		}
+		items, secrets, unlisted, err := v17Items(ctx, tx, source.ID, text, now)
+		if err != nil {
+			return err
+		}
+		source.Origin = domain.ManualOrigin(domain.Manual{Items: items})
+		for _, ref := range slices.Sorted(maps.Keys(secrets)) {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO secrets VALUES(?,?) ON CONFLICT(ref) DO UPDATE SET value=excluded.value`, string(ref), secrets[ref].Reveal()); err != nil {
+				return err
+			}
+		}
+		for _, l := range unlisted {
+			body, err := encodeLineage(l)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE lineages SET presence=?, body=? WHERE id=?`, int(l.Presence), body, string(l.ID)); err != nil {
+				return err
+			}
+		}
+		body, err := encodeSource(source)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sources SET body=? WHERE id=?`, body, id); err != nil {
+			return err
+		}
+	}
+	if erased {
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta VALUES(?,1) ON CONFLICT(key) DO UPDATE SET value=1`, eraseOwedKey)
+		return err
+	}
+	return nil
+}
+
+// v17Items are the items of a pasted source's text: each server it lists that reconciles to a present
+// server of the source, and the texts they keep. Unlisted are the source's present servers no item is,
+// missing from now.
+func v17Items(ctx context.Context, tx *sql.Tx, source domain.SourceID, text string, now time.Time) (
+	items []domain.ManualItem, secrets map[domain.SecretRef]domain.Secret, unlisted []domain.Lineage, err error) {
+	secrets = map[domain.SecretRef]domain.Secret{}
+	var lineages []domain.Lineage
+	if err := scanAll(ctx, tx, `SELECT id, body FROM lineages WHERE source=? ORDER BY id`, func(r *sql.Rows) error {
+		var id string
+		var body []byte
+		if err := r.Scan(&id, &body); err != nil {
+			return err
+		}
+		l, err := decodeLineage(domain.LineageID(id), source, body)
+		lineages = append(lineages, l)
+		return err
+	}, source); err != nil {
+		return nil, nil, nil, err
+	}
+	itemed := map[domain.LineageID]bool{}
+	if doc, err := catalogue.ParsePasted(text, catalogue.Limits{}); err == nil {
+		present := map[domain.LineageID]bool{}
+		for _, l := range lineages {
+			present[l.ID] = l.Presence == domain.Present
+		}
+		rec := catalogue.Reconcile(lineages, doc, source, 0, 0, now, lineageGrace)
+		for j, e := range doc.Entries() {
+			if id := rec.Entries[j]; present[id] {
+				items, itemed[id] = append(items, manualItem(source, id, e.Raw, secrets)), true
+			}
+		}
+	}
+	for _, l := range lineages {
+		if missed, ok := l.Unlisted(now, lineageGrace); ok && !itemed[l.ID] {
+			unlisted = append(unlisted, missed)
+		}
+	}
+	return items, secrets, unlisted, nil
 }

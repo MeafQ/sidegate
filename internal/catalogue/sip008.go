@@ -42,6 +42,7 @@ func (b *builder) parseSIP008(data []byte) error {
 		} else {
 			d, err = sip008Draft(s)
 		}
+		d.raw = func() string { return sip008Raw([]json.RawMessage{raw}) }
 		if err := b.addServer(i+1, d, err); err != nil {
 			return err
 		}

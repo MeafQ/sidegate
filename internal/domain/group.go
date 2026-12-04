@@ -161,6 +161,17 @@ func (g Group) WithoutSource(id SourceID, c Catalogue) (next Group, changed, rem
 	return next, true, false
 }
 
+// WithoutServer drops server id from g's ticks, as when it is removed from its source, and reports whether
+// that changed g.
+func (g Group) WithoutServer(id LineageID) (Group, bool) {
+	i, ticked := slices.BinarySearch(g.Ticked, id)
+	if !ticked {
+		return g, false
+	}
+	g.Ticked = slices.Delete(slices.Clone(g.Ticked), i, i+1)
+	return g, true
+}
+
 // TicksAlone says the box is ticked and no other condition is set, so the ticks are the group.
 func (m Members) TicksAlone() bool {
 	rest := m

@@ -343,14 +343,22 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
             className={cn("flex cursor-pointer flex-col gap-3 rounded-lg border p-3", CARD)}>
-            <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />
+            {/* A pasted list has no Refresh, so its buttons stand at the end of its name's line, with no bar of their own. */}
+            {row.list.kind === "manual" ? (
+              <div className="flex items-start justify-between gap-2">
+                <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />
+                <RowButtons list={row.list} onDelete={opens.onDelete} />
+              </div>
+            ) : <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />}
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
             {used && <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2 pt-1"><Quiet>Used by</Quiet><UsedBy row={row} view={view} test={test} /></div>}
-            {/* A feed's Refresh at the bar's start; the buttons keep its end, for a pasted list with nothing before them too. */}
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
-              {row.list.kind === "feed" && <span className="mr-auto"><FeedRefresh feed={row.list} /></span>}
-              <RowButtons list={row.list} onDelete={opens.onDelete} />
-            </div>
+            {/* A feed's Refresh at the bar's start, its buttons at the end. */}
+            {row.list.kind === "feed" && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
+                <span className="mr-auto"><FeedRefresh feed={row.list} /></span>
+                <RowButtons list={row.list} onDelete={opens.onDelete} />
+              </div>
+            )}
             {open && <div className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}
           </li>
         )

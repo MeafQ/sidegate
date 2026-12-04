@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
+import { EditServerButton } from "@/components/pasted-servers"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
@@ -17,14 +18,18 @@ import { ago, countryName, ms, msPair, protocolWords } from "@/lib/format"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
-import type { ServerView, ProbeResult } from "@/lib/schema"
+import type { ServerView, ProbeResult, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
+
+/** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
+ * reaches into the row above or below it. Under a finger, `min-h-7` with `gap-y-5` rows keeps adjacent 44px `tap` areas clear. */
+const FACT_IN_ROW = "min-h-6 py-0 inline-flex justify-center align-middle pointer-coarse:min-h-7"
 
 /** A Dot and its word, with the reason in its card under the Dot, where there is one. */
 function DotWord({ rating, words, reason }: { rating: ServerRating; words: string; reason: Line[] }) {
   const drawn = <span className="inline-flex items-center gap-1.5"><RatingMark rating={rating} />{words}</span>
   if (reason.length === 0) return drawn
-  return <Fact lines={reason} label={`${words}: ${reason.map((l) => l.words).join(", ")}`} className="-my-1.5 inline-flex justify-center align-middle">{drawn}</Fact>
+  return <Fact lines={reason} label={`${words}: ${reason.map((l) => l.words).join(", ")}`} className={FACT_IN_ROW}>{drawn}</Fact>
 }
 
 /** Health is the Dot and its word. A server nothing checked lately has no reason beyond its age, which the subtitle holds. */
@@ -78,8 +83,9 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** A server's details. Closed, by Esc or ×, they give the keys back to `from`, the control they were opened from, while it stands. */
-export function ServerDetails({ server, source, from, onClose }: { server: ServerView; source: string; from?: HTMLElement | null; onClose: () => void }) {
+/** A server's details. Closed, by Esc or ×, they give the keys back to `from`, the control they were opened from, while it stands.
+ * A present server of a pasted source, `owner`, has its Edit beside its Test; removed there, the details close. */
+export function ServerDetails({ server, source, owner, from, onClose }: { server: ServerView; source: string; owner?: SourceView; from?: HTMLElement | null; onClose: () => void }) {
   const h = server.health
   const now = useNow()
   const [opening, setOpening] = useState(0)
@@ -102,12 +108,15 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
               <span>{source} · {protocolWords(server.protocol, server.transport)}</span>
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
-            {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
+            <span className="flex items-center gap-2">
+              {owner?.origin.kind === "manual" && server.presence === "present" && <EditServerButton source={owner} server={server} onRemoved={onClose} />}
+              {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
+            </span>
           </div>
         </DialogHeader>
-        <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 tabular-nums">
+        <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 pointer-coarse:gap-y-5 tabular-nums">
           <Detail label="Country">
-            <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className="-my-1.5 inline-flex justify-center align-middle">
+            <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={FACT_IN_ROW}>
               <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
             </Fact>
           </Detail>
@@ -115,7 +124,7 @@ export function ServerDetails({ server, source, from, onClose }: { server: Serve
           <Detail label="Ping p50 / p95">
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
             {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span> · before it went offline</Quiet>
-              : old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className="text-muted-foreground -my-1.5 inline-flex justify-center align-middle">{pingPair(h)}</Fact> : pingPair(h)}
+              : old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className={cn("text-muted-foreground", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
           <Detail label="Connect p50 / p95">{msPair(h.newConnectionP50Ms, h.newConnectionP95Ms)}</Detail>
           <Detail label="UDP">{{ passed: "Passed", failed: "Failed", unknown: "—" }[server.udp]}</Detail>

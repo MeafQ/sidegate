@@ -17,9 +17,22 @@ type Remote struct {
 	Paused       bool
 }
 
-// Manual is a list of servers the owner pasted. The text is write-only like a URL, since
-// it carries credentials.
-type Manual struct{ Text SecretRef }
+// Manual is a list of servers the owner pasted, a server at a time or all at once. Items are its present
+// servers in the order they were pasted.
+type Manual struct{ Items []ManualItem }
+
+// ManualItem is one pasted server: its lineage, and the text it was read from, which carries credentials
+// and is kept as a secret, like a URL.
+type ManualItem struct {
+	Lineage LineageID
+	Text    SecretRef
+}
+
+// Item is the place of the item for lineage id, or false.
+func (m Manual) Item(id LineageID) (int, bool) {
+	i := slices.IndexFunc(m.Items, func(item ManualItem) bool { return item.Lineage == id })
+	return i, i >= 0
+}
 
 // Origin is exactly one of Remote or Manual, by constructor.
 type Origin struct {

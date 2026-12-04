@@ -235,7 +235,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	if code != "" {
 		return fail(resp, code)
 	}
-	doc, err := parse(body, Detect, f.limits, f.countries)
+	doc, err := parse(body, Detect, f.limits, f.countries, false)
 	if err != nil {
 		return fail(resp, parseFailure(err))
 	}
@@ -244,9 +244,9 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 }
 
 // ParseText applies the fetcher's limits and country rules to pasted text, so both
-// origins produce the same Document.
+// origins produce the same Document, and as ParsePasted gives each entry its Raw.
 func (f *Fetcher) ParseText(text string) (Document, error) {
-	return parse([]byte(text), Detect, f.limits, f.countries)
+	return parse([]byte(text), Detect, f.limits, f.countries, true)
 }
 
 func parseFailure(err error) fetch.FailureCode {

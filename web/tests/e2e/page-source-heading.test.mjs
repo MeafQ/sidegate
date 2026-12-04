@@ -1100,12 +1100,19 @@ describe("a source's heading", () => {
       const why = page.getByRole("dialog")
       const refresh = refreshButton(page)
       await until(async () => (await shownWords(refresh)) === "6h ago", "the button's age is the last good list's")
-      assert.equal(await refresh.getAttribute("aria-label"), "Refresh failing")
+      assert.equal(await refresh.getAttribute("aria-label"), "Refresh, 6h ago, failing", "its name says the age it shows")
       assert.equal(await toneOf(refresh.getByText("6h ago")), "warn")
       assert.equal(await toneOf(refresh.locator("svg")), "warn", "its sign is amber too")
       await refresh.click()
       assert.equal(await failureOf(why), "HTTP 503 | Last worked 6h ago | Next in 3h", "three failures, and no count of them")
       assert.equal(await why.getByRole("combobox").count(), 0, "a 503 offers no User-Agent")
+      await page.mouse.move(0, 0)
+      await page.keyboard.press("Escape")
+      await why.waitFor({ state: "detached" })
+      assert.equal(await refresh.evaluate((el) => el === document.activeElement), true, "Esc gives the keys back to Refresh")
+      await page.waitForTimeout(300)
+      assert.equal(await card(page).count(), 0, "and its peek stays shut: the keys coming back aren't the reader reaching it")
+      await refresh.click()
       await why.getByRole("button", { name: "Retry", exact: true }).click()
       await until(() => requests("POST", "api/sources/soon/refresh").length === 1, "Retry refreshes")
       assert.equal(requests("POST", "api/sources/soon/refresh")[0].body, "", "with no agent offered, the refresh carries none")
@@ -1590,19 +1597,21 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. pasted links' skipped entry and their empty block offer Paste again, which opens their settings at the Servers field, focused", async () => {
+  test("17. pasted links' skipped entry offers Add server, which opens Add servers at its field, focused, and so does their empty block", async () => {
     seedTroubled()
     const pasted = daemon.source("pasted")
     daemon.set({ sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
     const { page, close } = await open("sources/pasted", { width: 1280 })
     try {
-      const servers = page.getByRole("dialog", { name: "Settings" }).getByRole("textbox", { name: "Servers" })
+      const added = page.getByRole("dialog", { name: "Add servers" }).getByRole("textbox", { name: "Servers" })
       await page.getByRole("button", { name: "1 entry skipped. Entry 2: Malformed" }).click()
-      await card(page).getByRole("button", { name: "Paste again" }).click()
-      await until(() => servers.evaluate((el) => el === document.activeElement), "the card's Paste again focuses the Servers field")
+      assert.equal(await card(page).getByRole("button", { name: "Paste again" }).count(), 0, "the card never offers to replace every server")
+      await card(page).getByRole("button", { name: "Add server", exact: true }).click()
+      await until(() => added.evaluate((el) => el === document.activeElement), "the card's Add server focuses Add servers' field")
       await page.keyboard.press("Escape")
-      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Paste again" }).click()
-      await until(() => servers.evaluate((el) => el === document.activeElement), "the empty block's Paste again focuses it too")
+      await added.waitFor({ state: "detached" })
+      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Add server", exact: true }).click()
+      await until(() => added.evaluate((el) => el === document.activeElement), "the empty block's Add server opens Add servers at its field")
     } finally {
       await close()
     }

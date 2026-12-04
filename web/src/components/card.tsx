@@ -214,8 +214,8 @@ function useCard(opens: Opens, held?: Held) {
 }
 
 /** A card's lines, each in its own row and in the text's colour, the widest fitting the screen and wrapping. Named lines are rows,
- * their names in one muted column and their values in the next. A card that holds a control is read by a screen reader; one that
- * holds only words is not, since its trigger says them. */
+ * their names in one muted column and their values in the next. A card that holds a control is read by a screen reader, a dialog;
+ * one that holds only words is not, since its trigger says them, and is a tooltip, so no focus is held in it. */
 function CardContent({ scope, lines, side = "bottom", align, level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: Align; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
   const beside = useWide() || level
   const named = lines.some((l) => l.name !== undefined)
@@ -223,6 +223,7 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, clas
   return (
     <P.Portal {...scope}>
       <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
+        role={children && !props["aria-hidden"] ? "dialog" : "tooltip"}
         className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>

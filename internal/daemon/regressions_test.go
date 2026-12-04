@@ -225,7 +225,7 @@ func TestIdentitySurvivesAReorderedRotatedPaste(t *testing.T) {
 	}
 	put := func(text string) {
 		t.Helper()
-		doc, err := catalogue.Parse([]byte(text), catalogue.Detect, catalogue.Limits{})
+		doc, err := catalogue.ParsePasted(text, catalogue.Limits{})
 		if err != nil {
 			t.Fatal(err)
 		}

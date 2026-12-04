@@ -15,6 +15,9 @@ export function focusBack(el: HTMLElement, options?: FocusOptions) {
   el.focus(options)
 }
 
+/** Marks `el` as what a closing layer gives the keys back to itself, so its card stays shut for that focus. */
+export const comesBack = (el: Element) => mark(el)
+
 /** Whether this focus of `el` is the keys coming back, which uses the mark up. */
 export const focusCameBack = (el: Element) => returning.delete(el)
 

@@ -521,7 +521,8 @@ export function startWrites(io: WritesIo): Writes {
       const touched = new Map(draft?.touched)
       for (const field of release) touched.delete(field)
       for (const [field, value] of Object.entries(patch)) touched.set(field, { value, at })
-      drafts.set(control, { touched, since: draft?.since ?? at, way: draft?.way ?? way, creation: draft?.creation ?? makingFor(action as Action<unknown, unknown>), base: draft ? draft.base : pinned(control, pin) })
+      /* A draft pins at its first edit that names a revision: a form whose text is pinned only once it is shown pins there. */
+      drafts.set(control, { touched, since: draft?.since ?? at, way: draft?.way ?? way, creation: draft?.creation ?? makingFor(action as Action<unknown, unknown>), base: draft?.base ?? pinned(control, pin) })
       keepOn(control, way, (last) => ({ ...last, refusal: null }))
       changed(control)
     },

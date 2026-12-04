@@ -670,25 +670,54 @@ func renderOutbounds(want corePlan, refs []domain.ServerRef) ([]obj, error) {
 		if !ok {
 			return nil, fmt.Errorf("server %s is not in the plan", refTag(ref))
 		}
-		root, hops := server.Closure()
-		for _, h := range hops {
-			o, err := renderHop(hopTag(ref, root, h.ID), h)
-			if err != nil {
-				return nil, fmt.Errorf("server %s hop %s: %w", refTag(ref), h.ID, err)
-			}
-			if h.DialVia != "" {
-				o["streamSettings"].(obj)["sockopt"] = obj{"dialerProxy": hopTag(ref, root, h.DialVia)}
-			}
-			out = append(out, o)
+		root, _ := server.Closure()
+		outbounds, err := closureOutbounds(server, func(id domain.HopID) string { return hopTag(ref, root, id) }, renderHop)
+		if err != nil {
+			return nil, fmt.Errorf("server %s %w", refTag(ref), err)
 		}
+		out = append(out, outbounds...)
 	}
 	slices.SortFunc(out, func(a, b obj) int { return cmp.Compare(a["tag"].(string), b["tag"].(string)) })
 	return out, nil
 }
 
+// ServerOutbounds is server's closure as the outbounds of an Xray config of its own, each tagged by its
+// hop's ID and dialing the next through its sockopt, in dial order from the root. It is text to read and
+// edit, not a config the core runs, so it writes a server the core would fail to dial as it is.
+func ServerOutbounds(server domain.Server) ([]map[string]any, error) {
+	return closureOutbounds(server, func(id domain.HopID) string { return string(id) }, renderOutbound)
+}
+
+func closureOutbounds(server domain.Server, tag func(domain.HopID) string, render func(string, domain.Hop) (obj, error)) ([]obj, error) {
+	_, hops := server.Closure()
+	out := make([]obj, 0, len(hops))
+	for _, h := range hops {
+		o, err := render(tag(h.ID), h)
+		if err != nil {
+			return nil, fmt.Errorf("hop %s: %w", h.ID, err)
+		}
+		if h.DialVia != "" {
+			o["streamSettings"].(obj)["sockopt"] = obj{"dialerProxy": tag(h.DialVia)}
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
 var renderedProtocols = []domain.Protocol{domain.VLESS, domain.VMess, domain.Trojan, domain.Shadowsocks, domain.SOCKS, domain.HTTPConnect, domain.Hysteria2}
 
+// renderHop is h as an outbound the core runs, refusing one it would fail on at every dial.
 func renderHop(tag string, h domain.Hop) (obj, error) {
+	// The core takes a shorter Salamander password in its config test and fails on every dial
+	// (transport/internet/finalmask/salamander).
+	if s := h.Transport.Salamander; h.Transport.Kind == domain.Hysteria && !s.IsZero() && len(s.Reveal()) < salamanderMinPassword {
+		return nil, fmt.Errorf("a Salamander password needs %d bytes", salamanderMinPassword)
+	}
+	return renderOutbound(tag, h)
+}
+
+// renderOutbound is h as an Xray outbound, refusing only what an outbound can't say.
+func renderOutbound(tag string, h domain.Hop) (obj, error) {
 	p, credential, username, cipher, flow := h.Protocol.Fields()
 	server := obj{"address": h.Endpoint.Host, "port": h.Endpoint.Port}
 	var protocol string
@@ -783,11 +812,6 @@ func renderStream(h domain.Hop) (obj, error) {
 		_, auth, _, _, _ := h.Protocol.Fields()
 		stream["network"], stream["hysteriaSettings"] = "hysteria", obj{"version": 2, "auth": auth.Reveal()}
 		if !t.Salamander.IsZero() {
-			// The core takes a shorter one in its config test and fails on every dial
-			// (transport/internet/finalmask/salamander).
-			if len(t.Salamander.Reveal()) < salamanderMinPassword {
-				return nil, fmt.Errorf("a Salamander password needs %d bytes", salamanderMinPassword)
-			}
 			mask["udp"] = []obj{{"type": "salamander", "settings": obj{"password": t.Salamander.Reveal()}}}
 		}
 		if t.QuicParams != nil {

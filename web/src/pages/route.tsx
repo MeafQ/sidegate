@@ -28,6 +28,7 @@ import { DeleteButton } from "@/components/source-heading"
 import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
+import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
@@ -92,7 +93,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const edit = (patch: Partial<RouteDraft>) => form.edit(patch)
   const setRules = (next: readonly DraftRule[]) => edit({ rules: next })
   const changeRule = (key: string, patch: Partial<DraftRule>) => setRules(rules.map((r) => (r.key === key ? { ...r, ...patch } : r)))
-  /* A rule the address names (`?rule=<id>`, from a list's Used by) is scrolled to as the page opens. */
+  /* A rule the address names (`?rule=<id>`, from a list's Used by) is scrolled to and focused as the page opens. */
   const named = useSearchParams()[0].get(RULE_PARAM)
   const [linked] = useState(() => (named === null ? null : rules.find((r) => r.id === named) ?? null))
   /* The rule whose match popover is open, by key: one added opens on its own, as does one Save is missing a match of. */
@@ -177,7 +178,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const earlier = drawn?.kind === "ipv4" && winner !== null ? drawn.earlierOtherKind.find((x) => x < winner) : undefined
   useEffect(() => {
     if (linked === null) return
-    box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(linked.key)}"]`)?.scrollIntoView({ block: "start" })
+    const card = box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(linked.key)}"]`)
+    if (!card) return
+    card.scrollIntoView({ block: "center" })
+    focusQuietly(card)
   }, [linked])
 
   const full = rules.length >= MAX_RULES

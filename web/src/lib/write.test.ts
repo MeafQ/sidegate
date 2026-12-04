@@ -427,6 +427,21 @@ describe("the table of orderings", () => {
       assert.equal(sheet.view().dirty, false)
     })
 
+    test("a draft begun with no pin pins at its first edit that names one, as a source's settings once its pasted servers are shown", async () => {
+      const w = seeded()
+      w.writes.form(form(w))
+      w.writes.edit(slot, "repoint", { name: "Europe" })
+      w.writes.edit(slot, "repoint", { exit: "direct" }, 4)
+      w.daemon.other(PATH, { exit: "theirs" })
+      await w.read()
+      on(w).save()
+      await w.land(0)
+      await w.read()
+      assert.deepEqual(sentAt(w), [4], "the Save names the revision what it edited was shown at, not the one stored by then")
+      assert.equal(viewOf(w.cached())?.items[PATH]?.value.exit, "theirs", "nothing of theirs was overwritten unseen")
+      assert.equal(w.toasts().length, 1)
+    })
+
     test("is refused again by a second writer after the first conflict, and once more lands", async () => {
       const w = seeded()
       const sheet = on(w)

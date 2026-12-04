@@ -92,7 +92,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
   return (
     <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={`Rule ${n}`}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn(CARD, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
+      className={cn(CARD, "outline-none", state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
         isDragging && HELD)}>
       <div className={HEADER}>
         <span className={LEAD}>
@@ -156,14 +156,13 @@ function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; wo
   if (!trouble) return chip
   const lines: Line[] = [
     { words: item.label, drawn: <span className={cn(item.mono && "font-mono")}>{item.label}</span> },
-    { words: trouble.reason, drawn: <span className={TONE_TEXT[trouble.tone]}>{trouble.reason}</span> },
-    ...(trouble.count === null ? [] : [{ name: "Entries", words: trouble.count }]),
+    { words: troubleSaid(trouble), drawn: <span className={TONE_TEXT[trouble.tone]}>{troubleSaid(trouble)}</span> },
   ]
   return <Tip lines={lines}>{chip}</Tip>
 }
 
-/** A troubled chip's reason as a screen reader hears it, with what it still holds. */
-const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count === null ? trouble.reason : `${trouble.reason}, entries ${trouble.count}`)
+/** A troubled chip's reason, and what the rule still matches of its last snapshot: "Removed from bundle · still matching 14 saved". */
+const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count === null ? trouble.reason : `${trouble.reason} · still matching ${trouble.count} saved`)
 
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
  * to the right edge that stretches as the box grows. The box itself is no press: it anchors the popover. */

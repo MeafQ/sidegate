@@ -767,7 +767,7 @@ describe("live, against a fake daemon", () => {
     daemon.set({ sources: new Map([["aurora", { ...aurora, origin: { ...aurora.origin, fetch: { ...aurora.origin.fetch, failures: 1, failureCode: "http_404" } }, diagnostics: [] }]]) })
     const { page, close } = await open(daemon.url + "sources/aurora")
     try {
-      await page.locator("[data-slot=source-heading]").getByRole("button", { name: "Refresh failing" }).click()
+      await page.locator("[data-slot=source-heading]").getByRole("button", { name: /^Refresh.*failing$/ }).click()
       const why = page.getByRole("dialog").filter({ hasText: "HTTP 404" })
       await why.getByRole("combobox", { name: "User-Agent" }).click()
       await page.getByRole("option", { name: "v2rayNG/1.10.16" }).click()

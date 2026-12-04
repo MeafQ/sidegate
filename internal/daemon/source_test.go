@@ -31,7 +31,7 @@ func acmeText(t *testing.T) string {
 
 func parsedAcme(t *testing.T, text string) catalogue.Document {
 	t.Helper()
-	doc, err := catalogue.Parse([]byte(text), catalogue.Detect, catalogue.Limits{})
+	doc, err := catalogue.ParsePasted(text, catalogue.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestSourceCodecRoundTrip(t *testing.T) {
 	for _, source := range []domain.Source{
 		{ID: "a", Revision: 3, Name: "A", Origin: domain.RemoteOrigin(domain.Remote{Location: "l", UserAgent: "u", HWID: "h", RefreshEvery: time.Hour, Paused: true}),
 			Feed: &domain.Feed{Configs: []domain.FeedConfig{{Key: "k", Place: 1, Name: "Config", Servers: 1}}}, Added: t0},
-		{ID: "c", Revision: 1, Name: "C", Origin: domain.ManualOrigin(domain.Manual{Text: "t"})},
+		{ID: "c", Revision: 1, Name: "C", Origin: domain.ManualOrigin(domain.Manual{Items: []domain.ManualItem{{Lineage: "l", Text: "t"}}})},
 	} {
 		data, err := encodeSource(source)
 		if err != nil {

@@ -32,6 +32,11 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `POST api/sources/{id}/refresh` | no body, or `{ userAgent }`, no precondition | `202`. `422` on a pasted source. See "Saving a source" |
 | `GET api/sources/{id}/refreshes` | | `RefreshEvent[]`, newest first. `404` for a source that isn't there |
 | `GET api/sources/{id}/url` | | `{ url }`, the source's URL with its token, for its editor. `404` for a pasted source |
+| `GET api/sources/{id}/text` | | `{ text }`, a pasted source's servers as one document, for its editor. `404 sourceGone` for no source, `422 notManual` for one with a URL, `422 mixedFormats` for servers no one text can show. See "A pasted source's servers" |
+| `GET api/sources/{id}/servers/{id}/text` | | `{ text }`, the text one server of a pasted source was read from. The second id is the server's lineage. `404 serverGone` for one it doesn't list, and refused as the source's text is for the source |
+| `POST api/sources/{id}/servers` | `{ text }` with `If-Match`, up to 1 MiB | `SourceView`, with every server the text lists added, one the source lost to a paste back under its id. `422 alreadyListed` for one the source has |
+| `PUT api/sources/{id}/servers/{id}` | `{ text }` with `If-Match`, up to 1 MiB | `SourceView`, with that server replaced by the text's one server, under its own id. `422 tooManyServers` for text of more, but for the proxies a Clash proxy dials through |
+| `DELETE api/sources/{id}/servers/{id}` | no body, with `If-Match` | `SourceView`, with that server a tombstone. `409 referenced` naming the slots and rules whose Exit it is |
 | `PUT api/groups/{id}` | `GroupCreate` with `If-None-Match: *`, `GroupInput` with `If-Match`. See "Filters" | `GroupView` |
 | `DELETE api/groups/{id}` | no body | any 2xx. `409 referenced` naming the routes |
 | `PUT api/groups/{id}/ticked/{id}` | `{ ticked }`, no precondition. The second id is the server's lineage | `GroupView` |
@@ -91,7 +96,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. None of the five carries `Sidegate-Revision`.
 
-`PUT api/sources/{id}`, `PUT api/lists`, `PUT api/lists/{id}`, `PUT api/routes/{id}` and `POST api/match` accept up to 1 MiB, because pasted text and a route's rules are big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
+`PUT api/sources/{id}`, `POST api/sources/{id}/servers`, `PUT api/sources/{id}/servers/{id}`, `PUT api/lists`, `PUT api/lists/{id}`, `PUT api/routes/{id}` and `POST api/match` accept up to 1 MiB, because pasted text and a route's rules are big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
 ## Revisions and preconditions
 
@@ -208,6 +213,10 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `nameTaken` | A new slot's name, or the one a slot is renamed to, is another slot's or, as of the daemon's last read of UniFi, another UniFi network's, or a list's is another list's, or a route's another route's, in any casing (`422`) |
 | `ruleMissing` | A new group that could hold no server: no condition set, or box is ticked with nothing ticked. A new route with no rule |
 | `notRemote` | A refresh or a URL read of a pasted source |
+| `notManual` | A text read, or a write of one server, of a source with a URL (`422`) |
+| `tooManyServers` | An edit of one pasted server whose text lists more than one, but for the proxies a Clash proxy's dials through (`422`) |
+| `alreadyListed` | Pasted servers, or an edit of one, that the source already lists, by provider ID and connection (`422`) |
+| `mixedFormats` | A pasted source's text whose servers no one text can show, read with `GET api/sources/{id}/text` (`422`) |
 | `originFixed` | A source changed between a URL and pasted text, or a list between pasted text and a feed |
 | `retentionRange` | Retention outside 1 to 365 days |
 | `keyRefused`, `notAnswering` | UniFi refused the API key sent, or didn't answer its try (`422`) |
@@ -233,6 +242,12 @@ Never put a URL with a token, a credential, raw provider JSON, a private key, co
 ### Saving a source
 
 A refresh moves no `revision`, so a source's `PUT` is refused only by another owner's write. A refresh that sends `userAgent` is one: the daemon stores the agent on the source and fetches with it in one command, under the refresh's key and with no precondition. The agent is checked as a save checks it, one line of at most 200 characters, or `422`, and empty is `Happ/3.0.0`. Another agent than the stored one moves the source's `revision`, so an editor opened before it is refused with `412`, and a fetch already running with the old agent is dropped. The stored agent moves nothing. Any other field is `400`. A `422` for pasted text with no usable servers carries `diagnostics`.
+
+### A pasted source's servers
+
+A pasted source keeps the text of each server it lists apart, as a credential, never in a view: a share link as it was pasted, or a document of the format it was pasted in that lists that server alone, with every outbound or proxy it dials through. `PUT api/sources/{id}` with text replaces every server, and a server the new text lists that the source had keeps its id, as a refresh's does. `POST api/sources/{id}/servers` adds every server its text lists and changes no other. `PUT api/sources/{id}/servers/{id}` gives that one server the text's one server in its place: it keeps its id whatever the two share, so every slot, route and group tick on it stays. A server a paste dropped is missing for a while, and still the source's: an add of it brings it back under its id, and an edit of another into it makes the missing one a tombstone, so no two of a source's servers are ever one. The owner wrote every part of a pasted server, so any change of one, a paste's or an edit's, is a new revision the core dials at once, even of a Reality server name or short ID alone, which a refresh's re-pick is not. `DELETE api/sources/{id}/servers/{id}` makes it a tombstone at once, as a deleted source's servers are, unticks it in every group, and is refused while a slot, a timed switch's return or a route has it as its Exit. A source left with no server stays, with none. Each write moves the source's `revision`, so each takes `If-Match`, and its text is read as a paste is: no usable server is `422` with `diagnostics`. One text is one format, so links and a JSON outbound are two adds. A text the write drops leaves state.db's free space as a delete's does.
+
+`GET api/sources/{id}/text` is every server's text in the source's order as one document when they are of one format that holds them together: links one to a line, Xray outbounds in one config, or one config each when any has remarks or two outbounds share a tag, sing-box outbounds, Clash proxies and SIP008 servers each in one list. A server that another dials through stays a server of its own: Xray lists one config each, and sing-box and Clash text that would list it once, or a Clash proxy's hop the source doesn't have, is the Xray configs instead. Otherwise, as for links beside JSON, it is an Xray config of each server, its remarks the server's label, written as the server is, even one the core would fail to dial. A bare Xray outbound (`{ "protocol": … }`) or sing-box outbound (`{ "type": … }`) reads as a config of that one outbound.
 
 ### Exits and switches
 

@@ -713,7 +713,7 @@ export type Form<D extends object, B, R, W extends string = string> = {
   /** The revision of what the form shows. A draft keeps the one its first edit was made over, and its press names that one and not the
    * one stored by then, so what another writer saved meanwhile is a conflict and never overwritten unseen. A landing, and a conflict
    * once it is said, move the draft on to what is stored then, so the next press meets no 412 of the same change. Absent: a press is
-   * over what is stored when it is made. */
+   * over what is stored when it is made, unless a later edit of the draft names one, which it then keeps. */
   readonly pinRevision?: number
   /** The body a shown draft sends, made at the press. */
   readonly body: (shown: D, stored: Stored<D> | null) => B

@@ -227,6 +227,8 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/replaced", w.replaced)
 	read("api/sources/{id}/refreshes", w.refreshes)
 	read("api/sources/{id}/url", w.sourceURL)
+	read("api/sources/{id}/text", w.sourceText)
+	read("api/sources/{id}/servers/{server}/text", w.serverText)
 	read("api/lists/{id}/text", w.listText)
 	read("api/lists/{id}/url", w.listURL)
 	read("api/lists/{id}/catalog", w.listCatalog)
@@ -250,6 +252,9 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
+	mux.Handle("POST "+base+"api/sources/{id}/servers", w.mutation(maxSourceBody, w.parseAddServers))
+	mux.Handle("PUT "+base+"api/sources/{id}/servers/{server}", w.mutation(maxSourceBody, w.parsePutServer))
+	write("DELETE "+base+"api/sources/{id}/servers/{server}", parseDeleteServer)
 	mux.Handle("POST "+base+"api/lists/inspect", w.unkeyed(http.StatusOK, w.inspectList))
 	mux.Handle("PUT "+base+"api/lists", w.createList())
 	mux.Handle("PUT "+base+"api/lists/{id}", w.putList())
@@ -475,6 +480,72 @@ func (w *web) sourceURL(r *http.Request) (any, *Answer) {
 		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNotRemote, "That source has no URL.")
 	}
 	return w.secretURL(r, remote.Location)
+}
+
+// SourceText is a pasted source's text, all of it or one server's, which carries credentials, so an
+// editor can show it.
+type SourceText struct {
+	Text string `json:"text"`
+}
+
+// sourceText is every server of a pasted source as one document. Servers no one document of their
+// format holds are each an Xray config of their own, named by its remarks.
+func (w *web) sourceText(r *http.Request) (any, *Answer) {
+	pub := w.app.published.Load()
+	manual, refused := pastedSource(pub, r)
+	if refused != nil {
+		return nil, refused
+	}
+	raws := make([]string, len(manual.Items))
+	for i, item := range manual.Items {
+		raw, err := w.app.Queries.state.secret(r.Context(), item.Text)
+		if err != nil {
+			log.Printf("%s: %v", r.URL.Path, err)
+			return nil, unavailable()
+		}
+		raws[i] = raw
+	}
+	if text, ok := catalogue.Combine(raws); ok {
+		return SourceText{Text: text}, nil
+	}
+	text, err := xrayText(pub.world.catalogue, manual.Items)
+	if err != nil {
+		log.Printf("%s: %v", r.URL.Path, err)
+		return nil, webRefusal(http.StatusUnprocessableEntity, "validation", RefusedMixedFormats,
+			"These servers can't be shown as one text. Edit them one at a time.")
+	}
+	return SourceText{Text: text}, nil
+}
+
+// serverText is the text one server of a pasted source was read from.
+func (w *web) serverText(r *http.Request) (any, *Answer) {
+	manual, refused := pastedSource(w.app.published.Load(), r)
+	if refused != nil {
+		return nil, refused
+	}
+	at, ok := manual.Item(domain.LineageID(r.PathValue("server")))
+	if !ok {
+		return nil, webRefusal(http.StatusNotFound, "validation", RefusedServerGone, "That server is gone.")
+	}
+	raw, err := w.app.Queries.state.secret(r.Context(), manual.Items[at].Text)
+	if err != nil {
+		log.Printf("%s: %v", r.URL.Path, err)
+		return nil, unavailable()
+	}
+	return SourceText{Text: raw}, nil
+}
+
+// pastedSource is the pasted source a read of text names, refused as a write of its servers is.
+func pastedSource(pub *published, r *http.Request) (domain.Manual, *Answer) {
+	source, ok := pub.sources[domain.SourceID(r.PathValue("id"))]
+	if !ok {
+		return domain.Manual{}, webRefusal(http.StatusNotFound, "validation", RefusedSourceGone, "That source is gone.")
+	}
+	manual, pasted := source.Origin.Manual()
+	if !pasted {
+		return domain.Manual{}, webRefusal(http.StatusUnprocessableEntity, "validation", RefusedNotManual, notManual)
+	}
+	return manual, nil
 }
 
 func (w *web) secretURL(r *http.Request, ref domain.SecretRef) (any, *Answer) {
@@ -1076,6 +1147,57 @@ func (dto originInputDTO) remote() (*RemoteInput, *Answer) {
 		input.URL = domain.NewSecret(*dto.URL)
 	}
 	return input, nil
+}
+
+// serversText reads the text a write of a pasted source's servers sends, and the servers it lists.
+func (w *web) serversText(r *http.Request, body []byte) (domain.IntentRevision, domain.Secret, catalogue.Document, *Answer) {
+	expected, refused := matched(r)
+	if refused != nil {
+		return 0, domain.Secret{}, catalogue.Document{}, refused
+	}
+	var dto struct {
+		Text string `json:"text"`
+	}
+	if refused := decode(body, &dto); refused != nil {
+		return 0, domain.Secret{}, catalogue.Document{}, refused
+	}
+	doc, refused := w.parseText(dto.Text)
+	return expected, domain.NewSecret(dto.Text), doc, refused
+}
+
+func (w *web) parseAddServers(r *http.Request, body []byte) (Command, *Answer) {
+	expected, text, doc, refused := w.serversText(r, body)
+	if refused != nil {
+		return nil, refused
+	}
+	return AddManualServers{Expected: expected, ID: domain.SourceID(r.PathValue("id")), Text: text, Document: doc}, nil
+}
+
+func (w *web) parsePutServer(r *http.Request, body []byte) (Command, *Answer) {
+	expected, text, doc, refused := w.serversText(r, body)
+	if refused != nil {
+		return nil, refused
+	}
+	return PutManualServer{Expected: expected, ID: domain.SourceID(r.PathValue("id")), Server: domain.LineageID(r.PathValue("server")),
+		Text: text, Document: doc}, nil
+}
+
+func parseDeleteServer(r *http.Request, _ []byte) (Command, *Answer) {
+	expected, refused := matched(r)
+	if refused != nil {
+		return nil, refused
+	}
+	return DeleteManualServer{Expected: expected, ID: domain.SourceID(r.PathValue("id")), Server: domain.LineageID(r.PathValue("server"))}, nil
+}
+
+// matched is the revision a write of something that exists already sends in If-Match. If-None-Match: *
+// creates nothing here, so it can match nothing.
+func matched(r *http.Request) (domain.IntentRevision, *Answer) {
+	expected, refused := precondition(r)
+	if refused == nil && expected == 0 {
+		expected = noRevision
+	}
+	return expected, refused
 }
 
 // parseText runs on the handler's goroutine, so a large paste can't stall the controller.

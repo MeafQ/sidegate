@@ -17,9 +17,14 @@ import (
 	"sidegate/internal/fetch"
 )
 
-// reconcile is what doc would do to the source's lineages at the next catalogue revision.
+// reconcile is what doc, a refresh of the source, would do to its lineages at the next catalogue
+// revision; reconcilePasted is what doc, pasted text, would.
 func (c *controller) reconcile(source domain.Source, doc catalogue.Document, now time.Time) catalogue.Reconciliation {
 	return catalogue.Reconcile(c.world.catalogue.All(), doc, source.ID, source.Revision, domain.CatalogueRevision(c.state.catalogueRevision+1), now, lineageGrace)
+}
+
+func (c *controller) reconcilePasted(source domain.Source, doc catalogue.Document, now time.Time) catalogue.Reconciliation {
+	return catalogue.ReconcilePasted(c.world.catalogue.All(), doc, source.ID, source.Revision, domain.CatalogueRevision(c.state.catalogueRevision+1), now, lineageGrace)
 }
 
 // applyDocument is the one path a parsed document takes into the catalogue, from a refresh or a
@@ -204,18 +209,21 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 		}
 		source.Origin = domain.RemoteOrigin(remote)
 	case in.Manual.Document != nil:
-		manual, _ := current.Origin.Manual()
-		replace(&manual.Text, "text", in.Manual.Text)
-		source.Origin = domain.ManualOrigin(manual)
-		event := refreshEvent{Source: cmd.ID, At: s.now, Outcome: fetch.Updated}
 		doc := *in.Manual.Document
-		c.applyDocument(s, &source, doc, c.reconcile(source, doc, s.now), s.now, &event)
+		rec := c.reconcilePasted(source, doc, s.now)
+		items := make([]domain.ManualItem, len(rec.Entries))
+		for j, e := range doc.Entries() {
+			items[j] = manualItem(cmd.ID, rec.Entries[j], e.Raw, secrets)
+		}
+		dropped = append(dropped, withItems(&source, items)...)
+		event := refreshEvent{Source: cmd.ID, At: s.now, Outcome: fetch.Updated}
+		c.applyDocument(s, &source, doc, rec, s.now, &event)
 		s.tx.RefreshEvents = []refreshEvent{event}
 	case !exists:
 		return refuse(KindValidation, RefusedNoText, "A new source needs text.")
 	}
 	s.tx.Sources = append(s.tx.Sources, source)
-	s.tx.Secrets, s.tx.DeletedSecrets = secrets, dropped
+	s.tx.Secrets, s.tx.DeletedSecrets, s.tx.OwesErase = secrets, dropped, len(dropped) > 0
 	s.then(func() {
 		c.state.sources[cmd.ID] = source
 		for ref, s := range secrets {
@@ -292,7 +300,9 @@ func originSecrets(o domain.Origin) []domain.SecretRef {
 		refs = append(refs, r.Location, r.HWID)
 	}
 	if m, ok := o.Manual(); ok {
-		refs = append(refs, m.Text)
+		for _, item := range m.Items {
+			refs = append(refs, item.Text)
+		}
 	}
 	return slices.DeleteFunc(refs, func(ref domain.SecretRef) bool { return ref == "" })
 }

@@ -426,7 +426,7 @@ describe("the Stability column", () => {
     .filter((wrapper) => !wrapper.querySelector("[role=listbox]"))
     .map((wrapper) => {
       /* A named line is its name and its value, two cells of the card's grid. */
-      const first = wrapper.querySelector("[role=dialog] > span")
+      const first = wrapper.querySelector(":is([role=dialog], [role=tooltip]) > span")
       const cells = first.children.length > 0 ? [...first.children] : [first]
       const box = cells[0].getBoundingClientRect()
       return { first: cells.map((c) => c.textContent).join(" "), inFront: wrapper.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) }

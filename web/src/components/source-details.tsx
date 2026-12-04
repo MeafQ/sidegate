@@ -3,12 +3,11 @@ import { useNavigate } from "react-router"
 import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
@@ -18,7 +17,7 @@ import { NumberChoices } from "@/components/pickers"
 import { Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
-import { useSourceUrl, useView } from "@/lib/queries"
+import { useSourceText, useSourceUrl, useView } from "@/lib/queries"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
@@ -148,7 +147,9 @@ function printSource(field: keyof SourceDraft, value: SourceDraft[keyof SourceDr
   }
 }
 
-function sourceForm(source: SourceView): Form<SourceDraft, SourceInput, SourceView, ItemWay> {
+/** `shownAt`: the revision of the pasted servers the form shows, once they are shown, so a Save of text edited over them is refused
+ * when another writer changed the servers since, never saved over what it didn't show. */
+function sourceForm(source: SourceView, shownAt?: number): Form<SourceDraft, SourceInput, SourceView, ItemWay> {
   const kind = source.origin.kind
   return {
     action: actions.source(source.id),
@@ -159,6 +160,7 @@ function sourceForm(source: SourceView): Form<SourceDraft, SourceInput, SourceVi
       const stored = (data as View | undefined)?.sources.find((s) => s.id === source.id)
       return stored ? { value: storedDraft(stored), revision: stored.revision } : null
     },
+    pinRevision: shownAt,
     body: (shown) => {
       if (kind === "manual") return { name: shown.name, origin: { kind, text: shown.text.trim() ? shown.text : null } }
       const url = checkUrl(shown.url ?? "")
@@ -178,33 +180,33 @@ function sourceForm(source: SourceView): Form<SourceDraft, SourceInput, SourceVi
 /** A rename's body: the name over the source as stored, every other field kept. */
 const renamed = (source: SourceView, name: string): SourceInput => sourceForm(source).body({ ...storedDraft(source), name }, null)
 
-/** A stored source's tab: its heading around its name, and its table. Either can open the settings, and the table can open them at
- * pasted links' Servers field, which is empty since the daemon never sends pasted text back. */
+/** A stored source's tab: its heading around its name, which opens the settings, and its table. */
 type Tab = {
   /** `held`: a write of the source is out, so its Delete waits. */
   heading: (name: ReactNode, openSettings: () => void, held: boolean) => ReactNode
-  below: (openSettings: () => void, pasteAgain: () => void) => ReactNode
+  below: ReactNode
 }
 
-/** The stored URL carries a token, so it is a read of its own, asked only when the reader asks to see it. */
-export function UrlReveal({ shown, reveal, read, disabled, onReveal }: { shown: boolean; reveal: boolean; read: Pick<ReturnType<typeof useSourceUrl>, "isError" | "isFetching" | "error" | "refetch">; disabled: boolean; onReveal: (on: boolean) => void }) {
+/** The stored URL carries a token, and pasted servers their credentials, so each is a read of its own, asked only when the reader
+ * asks to see it. `what` names it: the URL, or the servers. */
+export function UrlReveal({ what = "URL", shown, reveal, read, disabled, onReveal }: { what?: string; shown: boolean; reveal: boolean; read: Pick<ReturnType<typeof useSourceUrl>, "isError" | "isFetching" | "error" | "refetch">; disabled: boolean; onReveal: (on: boolean) => void }) {
   if (reveal && read.isError && !read.isFetching) {
     const words = failedWords(read.error)
     return (
-      <InputGroupButton size="icon-xs" aria-label={`URL: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><CircleXIcon /></InputGroupButton>
+      <InputGroupButton size="icon-xs" aria-label={`${what}: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><CircleXIcon /></InputGroupButton>
     )
   }
   const reading = reveal && read.isFetching
   return (
-    <InputGroupButton size="icon-xs" aria-label={shown ? "Hide URL" : "Show URL"} title={shown ? "Hide URL" : "Show URL"} disabled={reading || disabled} aria-busy={reading || undefined}
+    <InputGroupButton size="icon-xs" aria-label={shown ? `Hide ${what}` : `Show ${what}`} title={shown ? `Hide ${what}` : `Show ${what}`} disabled={reading || disabled} aria-busy={reading || undefined}
       onClick={() => onReveal(!shown)}>
       {reading ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : shown ? <EyeOffIcon /> : <EyeIcon />}
     </InputGroupButton>
   )
 }
 
-/** One opening of a source's settings, as its tab keeps it: where it opened, and the control's `saved` count then. */
-type Opening = { readonly at: "all" | "servers"; readonly saved: number }
+/** One opening of a source's settings, as its tab keeps it: the control's `saved` count then. */
+type Opening = { readonly saved: number }
 
 /** What one opening draws, from the store's form. `unheard`: its Save ended with no answer and is kept, so "Request timed out" and
  * its Retry. `sending`: its Save's attempts are out, unanswered, and nothing closes it, 30 s at most. `waiting`: a write of the source
@@ -218,20 +220,27 @@ function drawn(form: FormView<SourceDraft, ItemWay>): Drawn {
 
 /** One opening of a source's settings: the form, and what this opening alone keeps, Advanced, the eye and whether URL text was typed
  * here. Its tab draws it only until a Save of its draft lands, so nothing in it runs after that. */
-function SourceSettings({ source, at, onClose }: { source: SourceView; at: Opening["at"]; onClose: () => void }) {
-  const form = useForm(sourceForm(source))
-  const state = drawn(form)
-  const out = form.phase === "out"
+function SourceSettings({ source, onClose }: { source: SourceView; onClose: () => void }) {
   const remote: Remote | null = source.origin.kind === "remote" ? source.origin : null
   const pasted = source.origin.kind === "manual"
-  const [advanced, setAdvanced] = useState(false)
   /* The source's revision the eye was turned on at: once the page sees the source change, the eye is off. */
   const [eye, setEye] = useState<number | null>(null)
+  const form = useForm(sourceForm(source, pasted && eye === source.revision ? source.revision : undefined))
+  const state = drawn(form)
+  const out = form.phase === "out"
+  const [advanced, setAdvanced] = useState(false)
   /* URL text typed in this opening shows as typed; text kept from an earlier opening is dots until the eye shows it. */
   const [typed, setTyped] = useState(false)
   const draft = form.shown
   const shows = eye === source.revision && !out
   const read = useSourceUrl(source.id, source.revision, remote !== null && shows && draft.url === null)
+  /* Pasted servers are read whole, as the URL is, and replaced whole: what the eye showed, unedited, saves nothing. */
+  const pastedRead = useSourceText(source.id, source.revision, pasted && shows && draft.text === "")
+  const shownText = draft.text !== "" ? draft.text : shows ? (pastedRead.data ?? "") : ""
+  const typeText = (text: string) => {
+    if (text === "") setEye(null)
+    set({ text: text === pastedRead.data ? "" : text })
+  }
   const set = (patch: Partial<SourceDraft>) => form.edit(patch)
   const url = checkUrl(draft.url ?? "")
   /* The one field a refused Save changed, where its refusal stands until the next edit. */
@@ -260,7 +269,7 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
   }
   const f = `source-${source.id}`
   return (
-    <FormDialog title="Settings" description={source.name} described held={state === "sending"} dirty={form.dirty} onClose={close}>
+    <FormDialog title="Settings" description={source.name} described held={state === "sending"} dirty={form.dirty} kept={state !== "editing"} onClose={close}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           {remote && (
@@ -292,15 +301,24 @@ function SourceSettings({ source, at, onClose }: { source: SourceView; at: Openi
           {pasted && (
             <Field>
               <FieldLabel htmlFor={`${f}-text`}>Servers</FieldLabel>
-              <Textarea id={`${f}-text`} autoFocus={at === "servers"} className="max-h-48 font-mono" value={draft.text} placeholder="Unchanged" spellCheck={false} readOnly={out}
-                aria-invalid={refusal("text") !== null || undefined} aria-describedby={refusal("text") !== null ? `${f}-text-error` : undefined}
-                onChange={(e) => set({ text: e.target.value })} />
+              <InputGroup>
+                <InputGroupTextarea id={`${f}-text`} className="max-h-80 font-mono" value={shownText} placeholder="Paste links or JSON to replace all servers" spellCheck={false} readOnly={out}
+                  aria-invalid={refusal("text") !== null || undefined} aria-describedby={refusal("text") !== null ? `${f}-text-error ${f}-text-replaces` : `${f}-text-replaces`}
+                  onChange={(e) => typeText(e.target.value)} />
+                {draft.text === "" && (
+                  <InputGroupAddon align="block-end" className="justify-end">
+                    <UrlReveal what="servers" shown={shows} reveal={shows} read={pastedRead} disabled={out} onReveal={(on) => setEye(on ? source.revision : null)} />
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+              {/* A Save replaces every pasted server, so it says so while typing, as its button does once text is typed. */}
+              <FieldDescription id={`${f}-text-replaces`}>{source.stored > 0 ? `Replaces all ${counted(source.stored, "stored server")} on save.` : "Replaces stored servers on save."}</FieldDescription>
               {refusal("text") !== null && <FieldError id={`${f}-text-error`}>{refusal("text")}</FieldError>}
             </Field>
           )}
         </FieldGroup>
         {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" onSave={save} className="justify-end" />
+        <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" saveLabel={pasted && draft.text.trim() !== "" ? "Replace servers" : undefined} onSave={save} className="justify-end" />
       </div>
     </FormDialog>
   )
@@ -322,7 +340,7 @@ function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
     },
   })
   const [opening, setOpening] = useState<Opening | null>(null)
-  const openSettings = (at: Opening["at"] = "all") => setOpening({ at, saved: rename.saved })
+  const openSettings = () => setOpening({ saved: rename.saved })
   const base = storedDraft(source)
   const pasted = source.origin.kind === "manual"
   const nameControl = (
@@ -333,9 +351,9 @@ function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
   return (
     <div className="flex flex-1 flex-col gap-4">
       {tab.heading(nameControl, () => openSettings(), rename.phase === "out")}
-      {tab.below(() => openSettings(), () => openSettings("servers"))}
+      {tab.below}
       {/* An opening a Save of its draft has landed for is drawn no more, so it closes in the render that sees the landing. */}
-      {opening !== null && opening.saved === rename.saved && <SourceSettings source={source} at={opening.at} onClose={() => setOpening(null)} />}
+      {opening !== null && opening.saved === rename.saved && <SourceSettings source={source} onClose={() => setOpening(null)} />}
     </div>
   )
 }

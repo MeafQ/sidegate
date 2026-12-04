@@ -344,11 +344,11 @@ describe("Rulesets", () => {
       assert.equal(await table(page).isVisible(), false)
       const work = page.locator('[data-slot=lists-cards] li[data-list="work"]')
       assert.deepEqual(await work.locator(".grid > :first-child").allInnerTexts(), ["Used by"])
-      const bar = work.locator("> .border-t").first()
-      assert.equal((await bar.innerText()).trim(), "", "a pasted list says no age")
-      assert.deepEqual(await bar.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label"))), ["Delete Work tools"])
-      const [barBox, deleteBox] = [await bar.boundingBox(), await bar.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
-      assert.ok(barBox.x + barBox.width - (deleteBox.x + deleteBox.width) < 1, "its Delete at the bar's end")
+      assert.equal(await work.locator("> .border-t").count(), 0, "a pasted list, with no Refresh, has no bar")
+      const top = work.locator("> :first-child")
+      const [topBox, nameBox, deleteBox] = [await top.boundingBox(), await work.getByRole("button", { name: "Work tools", exact: true }).boundingBox(), await top.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
+      assert.ok(topBox.x + topBox.width - (deleteBox.x + deleteBox.width) < 1, "its Delete at the end of its name's line")
+      assert.ok(deleteBox.y < nameBox.y + nameBox.height && nameBox.y < deleteBox.y + deleteBox.height, "on the name's line")
       const roscom = page.locator('[data-slot=lists-cards] li[data-list="roscom"]')
       assert.deepEqual(await roscom.locator("> .border-t").first().getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)),
         ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])

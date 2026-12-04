@@ -121,7 +121,10 @@ type Diagnostic struct {
 }
 
 // Entry is one server, merged across every place the document lists it. Its Naming has no Home
-// until Reconcile keys the configs, so home holds the index of its home config, or -1.
+// until Reconcile keys the configs, so home holds the index of its home config, or -1. Raw is the
+// server's own text: a document of the format it was read from that lists it alone, with every outbound
+// it dials through, so parsing Raw gives this server back. A merged entry keeps its first place's. Only
+// pasted text has it: a feed is read again at every refresh and never shown.
 type Entry struct {
 	Label    string
 	Naming   domain.Naming
@@ -129,6 +132,7 @@ type Entry struct {
 	Server   domain.Server
 	Country  domain.Country
 	Seen     []Sighting
+	Raw      string
 	home     int
 }
 
@@ -168,15 +172,26 @@ func (d Document) Diagnostics() []Diagnostic { return slices.Clone(d.diagnostics
 // Parse returns the diagnostics with ErrNoUsableEntries; only a feed that lists zero
 // servers on purpose parses as an empty document.
 func Parse(data []byte, format Format, limits Limits) (Document, error) {
-	return parse(data, format, limits, &countryResolver{})
+	return parse(data, format, limits, &countryResolver{}, false)
 }
 
-func parse(data []byte, format Format, limits Limits, countries *countryResolver) (Document, error) {
+// ParsePasted is Parse of text the owner pasted, whose entries each keep their Raw.
+func ParsePasted(text string, limits Limits) (Document, error) {
+	return parse([]byte(text), Detect, limits, &countryResolver{}, true)
+}
+
+// parse reads data, and with pasted gives each entry its Raw. Raws together may take no more than
+// DecodedBytes, since a server's text repeats every hop it dials through: many servers through one
+// large hop would hold that hop many times.
+func parse(data []byte, format Format, limits Limits, countries *countryResolver, pasted bool) (Document, error) {
 	limits = limits.withDefaults()
 	if int64(len(data)) > limits.DecodedBytes {
 		return Document{}, ErrTooLarge
 	}
 	b := &builder{limits: limits, elements: limits.Entries * limits.GraphDepth}
+	if pasted {
+		b.rawBytes = limits.DecodedBytes
+	}
 	if err := b.parse(data, format, true); err != nil {
 		return Document{}, err
 	}
@@ -243,6 +258,8 @@ func sniff(data []byte) Format {
 			Servers   json.RawMessage   `json:"servers"`
 			Proxies   json.RawMessage   `json:"proxies"`
 			Outbounds []json.RawMessage `json:"outbounds"`
+			Type      string            `json:"type"`
+			Protocol  string            `json:"protocol"`
 		}
 		if json.Unmarshal(data, &probe) != nil {
 			return XrayJSON // Reported as malformed by the Xray parser.
@@ -252,6 +269,8 @@ func sniff(data []byte) Format {
 			return SIP008
 		case probe.Proxies != nil:
 			return ClashYAML
+		case probe.Outbounds == nil && probe.Type != "" && probe.Protocol == "":
+			return SingBoxJSON // One outbound alone.
 		}
 		for _, o := range probe.Outbounds {
 			var kind struct {
@@ -276,31 +295,37 @@ func sniff(data []byte) Format {
 // decodeList decodes a JSON list one element at a time, charging each to the
 // document's element budget before building it. Absent or null is empty.
 func decodeList[T any](b *builder, raw json.RawMessage) ([]T, error) {
+	out, _, err := decodeRawList[T](b, raw)
+	return out, err
+}
+
+// decodeRawList is decodeList that also gives each element's own JSON.
+func decodeRawList[T any](b *builder, raw json.RawMessage) ([]T, []json.RawMessage, error) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
-		return nil, ErrMalformed
+		return nil, nil, ErrMalformed
 	}
 	var raws []json.RawMessage
 	for dec.More() {
 		if err := b.charge(1); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var raw json.RawMessage
 		if dec.Decode(&raw) != nil {
-			return nil, ErrMalformed
+			return nil, nil, ErrMalformed
 		}
 		raws = append(raws, raw)
 	}
 	out := make([]T, len(raws)) // Sized once: growing a slice of large structs copies each one several times.
 	for i, raw := range raws {
 		if json.Unmarshal(raw, &out[i]) != nil {
-			return nil, ErrMalformed
+			return nil, nil, ErrMalformed
 		}
 	}
-	return out, nil
+	return out, raws, nil
 }
 
 func decodeBase64(data []byte) ([]byte, bool) {
@@ -326,7 +351,8 @@ type builder struct {
 	limits   Limits
 	doc      Document
 	seen     int
-	elements int // List items the document may still build.
+	elements int   // List items the document may still build.
+	rawBytes int64 // Bytes of Raw the entries may still take; zero builds none.
 }
 
 func (b *builder) charge(n int) error {
@@ -348,13 +374,15 @@ func (r rejection) Error() string { return string(r.code) + ":" + r.field }
 func reject(code DiagnosticCode, field string) error { return rejection{code: code, field: field} }
 
 // draft is a parsed entry before domain validation. label is the outbound's tag, or a
-// plain server's name, and index its place in the config's outbound list from 1.
+// plain server's name, and index its place in the config's outbound list from 1. raw writes the
+// entry's own text, as Entry.Raw, when the document keeps it.
 type draft struct {
 	label      string
 	index      int
 	providerID string
 	root       domain.HopID
 	hops       []domain.Hop
+	raw        func() string
 }
 
 // untagged gives a closure whose root outbound has no tag a root ID its chain doesn't use. Nothing can
@@ -427,8 +455,15 @@ func (b *builder) add(at int, d draft, err error) error {
 	if err != nil {
 		return refuse(rejection{code: CodeInvalidServer})
 	}
+	var raw string
+	if b.rawBytes > 0 && d.raw != nil {
+		if raw = d.raw(); int64(len(raw)) > b.rawBytes {
+			return ErrTooLarge
+		}
+		b.rawBytes -= int64(len(raw))
+	}
 	c.servers++
-	b.doc.entries = append(b.doc.entries, Entry{Identity: identify(server, d.providerID), Server: server,
+	b.doc.entries = append(b.doc.entries, Entry{Identity: identify(server, d.providerID), Server: server, Raw: raw,
 		Seen: []Sighting{{Config: at, ConfigName: c.name, ConfigPlace: c.place, Tag: strings.TrimSpace(d.label), Position: position}}})
 	return nil
 }

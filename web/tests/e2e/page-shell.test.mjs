@@ -1070,7 +1070,7 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
       const dialog = settings.page.getByRole("dialog", { name: "Settings" })
       const servers = dialog.getByRole("textbox", { name: "Servers" })
       await servers.fill("not a valid server")
-      const save = dialog.getByRole("button", { name: "Save", exact: true })
+      const save = dialog.getByRole("button", { name: "Replace servers", exact: true })
       const label = dialog.getByText("Servers", { exact: true })
       const [ink, typed, labelInk] = [await inkOf(save), await inkOf(servers), await inkOf(label)]
       let release

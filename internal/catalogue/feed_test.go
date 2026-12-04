@@ -285,7 +285,7 @@ func TestAFlagAloneIsNoPartOfAName(t *testing.T) {
 		{`{"remarks":"Stockholm","outbounds":[` + trojan("🇸🇪") + `]}`, "Stockholm", name("Stockholm", ""), domain.Country{Code: "FI", Source: domain.CountryRule}},
 		{`{"remarks":"🇸🇪 Stockholm","outbounds":[` + trojan("🇸🇪") + `]}`, "🇸🇪 Stockholm", name("🇸🇪 Stockholm", ""), domain.Country{Code: "FI", Source: domain.CountryRule}},
 	} {
-		doc, err := parse([]byte(`[`+c.config+`]`), Detect, Limits{}, countries)
+		doc, err := parse([]byte(`[`+c.config+`]`), Detect, Limits{}, countries, false)
 		if err != nil {
 			t.Fatal(err)
 		}

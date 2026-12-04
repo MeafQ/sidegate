@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ClipboardPasteIcon, ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -355,11 +355,13 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
   const showReduced = first || spinning
   const interval = remote.refreshEverySeconds || remote.provider.suggestedRefreshSeconds || DEFAULT_REFRESH
   /* Until its refreshes are read, a failing button's age would be only a bound, so it waits with its sign alone. */
-  const shown = autoOff ? null
-    : worked ? r.refreshesRead && worked.shown !== "—" && <>{worked.shown}</>
+  const age = autoOff ? null
+    : worked ? (r.refreshesRead && worked.shown !== "—" ? worked.shown : null)
     : first || checkedAt === null ? null
-    : <>{ago(checkedAt, now)}</>
-  const heard = amber ? "Refresh failing"
+    : ago(checkedAt, now)
+  const shown = age !== null && <>{age}</>
+  /* Its name says the age it shows, as a list's Refresh does on Rulesets. */
+  const heard = amber ? (age !== null ? `Refresh, ${age}, failing` : "Refresh failing")
     : turning || checkedAt === null ? "Refreshing…"
     : autoOff ? (failing ? "Refresh, auto-refresh off, last refresh failed" : "Refresh, auto-refresh off")
     : worked ? `Refresh, last worked ${worked.heard}`
@@ -493,8 +495,8 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   )
 }
 
-/** What fixes skipped entries, where something can: the provider's support, or pasting the links again. */
-export type SkippedFix = { kind: "support"; href: string } | { kind: "paste"; open: () => void }
+/** What fixes skipped entries, where something can: the provider's support, or adding the fixed links to the pasted ones. */
+export type SkippedFix = { kind: "support"; href: string } | { kind: "add"; open: () => void }
 
 /** A quiet server count, `count` its words, or the skipped entries' own count while the servers are unread. Where the feed listed entries the gateway refused, it is underlined in dots and its card
  * is rows: Skipped and their count, then each entry and why, so the count and the reasons share one edge. With `withConfig` each
@@ -516,6 +518,6 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
   if (!fix) return <Fact lines={lines} label={label} className={quiet}>{words}</Fact>
   const action = fix.kind === "support"
     ? <Button asChild size="sm" variant="outline" className="self-start"><a href={fix.href} target="_blank" rel="noreferrer"><LifeBuoyIcon />Support<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
-    : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><ClipboardPasteIcon />Paste again</Button>
+    : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><PlusIcon />Add server</Button>
   return <ActionCard lines={lines} label={label} peek className={cn(quiet, "hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

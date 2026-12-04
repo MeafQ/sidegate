@@ -48,6 +48,7 @@
     "unknown_format"
   ],
   "RefusalReason": [
+    "alreadyListed",
     "badDestination",
     "badId",
     "badPattern",
@@ -78,6 +79,7 @@
     "listGone",
     "malformed",
     "missingTag",
+    "mixedFormats",
     "nameMissing",
     "nameTaken",
     "nameTooLong",
@@ -88,6 +90,7 @@
     "notAnswering",
     "notHttps",
     "notJSON",
+    "notManual",
     "notRemote",
     "notSaved",
     "notTestable",
@@ -116,6 +119,7 @@
     "tooLarge",
     "tooManyEntries",
     "tooManyRules",
+    "tooManyServers",
     "unavailable",
     "unreadableText",
     "unsupportedFormat",

@@ -339,6 +339,14 @@ func TestAHysteriaHopCarriesItsAuthAndOffersH3(t *testing.T) {
 	if _, err := renderHop("t", short); err == nil {
 		t.Error("a Salamander password the core fails on at every dial rendered")
 	}
+	// A server's text is read and edited, never run, so it says the server as it is.
+	shown, err := renderOutbound("t", short)
+	if err != nil {
+		t.Fatalf("a short Salamander password as text: %v", err)
+	}
+	if got := fmt.Sprint(shown["streamSettings"].(obj)["finalmask"]); !strings.Contains(got, "abc") {
+		t.Errorf("text finalmask %s, want the password as it is", got)
+	}
 }
 
 func TestSetFieldsNamesNoCredential(t *testing.T) {

@@ -24,6 +24,7 @@ func (b *builder) parseLinks(data []byte) error {
 		}
 		place++
 		d, err := parseLink(line)
+		d.raw = func() string { return line }
 		if err := b.addServer(place, d, err); err != nil {
 			return err
 		}

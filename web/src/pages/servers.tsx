@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { ArrowUpRightIcon, ClipboardPasteIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, ServerIcon, UserIcon } from "lucide-react"
+import { ArrowUpRightIcon, LifeBuoyIcon, PlusIcon, RefreshCwIcon, RssIcon, ServerIcon, UserIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAdd, useNewGroup } from "@/components/app-shell"
 import { BusyButton } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
+import { DialogDrafts } from "@/components/form-dialog"
 import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
@@ -16,6 +18,7 @@ import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/component
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
 import { PoolUsage } from "@/components/pool-usage"
+import { useServerAdding } from "@/components/pasted-servers"
 import { SourceDetails } from "@/components/source-details"
 import { DeleteButton, RefreshFailure, SkippedCount, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
 import { RatingMark, Toned } from "@/components/status"
@@ -131,10 +134,9 @@ function useNamed(name: Pattern) {
 }
 
 /** A source's servers, every one it lists. Search alone narrows them: All servers with "Source is" filters them. Its skipped
- * entries' fix is the provider's support, when it sends one, or the pasted links. */
-function SourceServers({ here, servers, list, view, pasteAgain }: { here: Extract<Exitable, { kind: "source" }>; servers: ServerView[]; list: Read<unknown>; view: View; pasteAgain: () => void }) {
-  const fix = skippedFix(here.source, pasteAgain)
-  return <ServerBrowser pool={servers} list={list} view={view} order={FEED} source={here.source} here={here} skipped={{ ...skippedOf(here.source), fix }} />
+ * entries' fix is the provider's support, when it sends one, or Add servers for pasted links. */
+function SourceServers({ here, servers, list, view, fix, add }: { here: Extract<Exitable, { kind: "source" }>; servers: ServerView[]; list: Read<unknown>; view: View; fix: SkippedFix | null; add: ReactNode }) {
+  return <ServerBrowser pool={servers} list={list} view={view} order={FEED} source={here.source} here={here} skipped={{ ...skippedOf(here.source), fix }} add={add} />
 }
 
 type Tab = "all" | "source" | "group"
@@ -169,8 +171,8 @@ function ServersWaiting({ tab }: { tab: Tab }) {
 /** A source that lists no servers, in its table's place. Its first refresh running is waiting: the table's rows Pending. An expired
  * subscription's heading says Expired, so its place asks for the renewal calmly, with Refresh and the provider's Account and
  * Support. A refresh that failed is the failure's own rows, its User-Agents and Retry, as Refresh's card holds them. One that
- * worked and listed none is the empty block with what fills it: Refresh, or pasting the links again. */
-function NoServers({ source, refresh: r, pasteAgain }: { source: SourceView; refresh: Refreshing | null; pasteAgain: () => void }) {
+ * worked and listed none is the empty block with what fills it: Refresh, or a pasted source's Add server. */
+function NoServers({ source, refresh: r, add }: { source: SourceView; refresh: Refreshing | null; add: ReactNode }) {
   if (r?.run.kind === "first") {
     const columns = columnsOf("source")
     return <ServerTable columns={columns} header={(col) => headerOf(col, [])}><PendingRows columns={columns} count={2} /></ServerTable>
@@ -201,14 +203,15 @@ function NoServers({ source, refresh: r, pasteAgain }: { source: SourceView; ref
   }
   return (
     <EmptyState icon={<ServerIcon />} title="No servers">
-      {refreshButton || <Button variant="outline" onClick={pasteAgain}><ClipboardPasteIcon />Paste again</Button>}
+      {refreshButton || add}
     </EmptyState>
   )
 }
 
-/** What fixes a source's skipped entries: the provider's support, when it sends one, or pasting the links again. */
-const skippedFix = ({ origin }: SourceView, pasteAgain: () => void): SkippedFix | null =>
-  origin.kind === "manual" ? { kind: "paste", open: pasteAgain } : origin.provider.supportUrl ? { kind: "support", href: origin.provider.supportUrl } : null
+/** What fixes a source's skipped entries: the provider's support, when it sends one, or pasting the fixed links with Add servers,
+ * which keeps the servers already there. Replacing them all is the source's Settings alone. */
+const skippedFix = ({ origin }: SourceView, addServers: () => void): SkippedFix | null =>
+  origin.kind === "manual" ? { kind: "add", open: addServers } : origin.provider.supportUrl ? { kind: "support", href: origin.provider.supportUrl } : null
 
 /** A source's tab: its heading, then its servers, or what stands in their place. Its heading and that place share one refresh. A
  * source that lists none keeps its 0 servers, dotted for the entries it skipped, above that place, since they say why. Its Delete's dialog is
@@ -222,6 +225,9 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
   const servers = useMemo(() => all.filter((s) => s.source === id), [all, id])
   const { loose, byConfig } = skippedOf(here.source)
   const skipped = [...loose, ...[...byConfig.values()].flat()]
+  const adding = useServerAdding(here.source)
+  const add = here.source.origin.kind === "manual" ? adding.button : null
+  const fix = skippedFix(here.source, adding.open)
   return (
     <>
     <SourceDetails sub={here.source}
@@ -229,17 +235,18 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
         <SourceHeading source={here.source} servers={read ? here.members : null} refresh={r} name={name} openSettings={openSettings} onDelete={() => setDeleting(true)} deleteWaits={held}
           usage={<PoolUsage exit={exit} view={view} servers={index} />} />
       )}
-      below={(_, pasteAgain) => (
+      below={(
         <div className="flex flex-col gap-3 border-t pt-4">
           {read && servers.length === 0 ? (
             <>
-              {skipped.length > 0 && <Toolbar><SkippedCount count="0 servers" entries={skipped} withConfig fix={skippedFix(here.source, pasteAgain)} /></Toolbar>}
-              <NoServers source={here.source} refresh={r} pasteAgain={pasteAgain} />
+              {skipped.length > 0 && <Toolbar><SkippedCount count="0 servers" entries={skipped} withConfig fix={fix} /></Toolbar>}
+              <NoServers source={here.source} refresh={r} add={add} />
             </>
           )
-            : <SourceServers here={here} servers={servers} list={list} view={view} pasteAgain={pasteAgain} />}
+            : <SourceServers here={here} servers={servers} list={list} view={view} fix={fix} add={add} />}
         </div>
       )} />
+    {adding.dialog}
     {deleting && <DeleteDialog doomed={{ kind: "source", source: here.source }} view={view} servers={index} list={list} onClose={() => setDeleting(false)} />}
     </>
   )
@@ -279,6 +286,18 @@ function NewGroupTab({ all, list, view }: { all: ServerView[]; list: Read<Server
   )
 }
 
+/** A tab with no draft of its own, whose dialogs hold one: a source's Settings, its Add servers, or a pasted server's Edit from its
+ * details. A leave of the page while one is unsaved asks first, as a group's tab asks for its rule's edits. */
+function DialogsHeld({ children }: { children: ReactNode }) {
+  const { blocker, asks, drafts } = useLeaveBlocker({})
+  return (
+    <DialogDrafts.Provider value={drafts}>
+      {children}
+      <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={() => {}} />
+    </DialogDrafts.Provider>
+  )
+}
+
 /** The servers of whatever the list has open: everything, one source, or one group. Each server shows once in any list. */
 export function ServersPage() {
   const { pathname, state } = useLocation()
@@ -307,9 +326,9 @@ export function ServersPage() {
           if (!selected) {
             if (rows.length === 0) return <EmptyState icon={<RssIcon />} title="No sources"><Button onClick={add}><PlusIcon />Add source</Button></EmptyState>
             if (list.state === "read" && all.length === 0) return <EmptyState icon={<ServerIcon />} title="No servers" />
-            return <AllServers servers={all} list={list} view={data} index={index} />
+            return <DialogsHeld><AllServers servers={all} list={list} view={data} index={index} /></DialogsHeld>
           }
-          if (selected.kind === "source") return <SourceTab key={selected.id} here={selected} all={all} list={list} index={index} view={data} />
+          if (selected.kind === "source") return <DialogsHeld key={selected.id}><SourceTab here={selected} all={all} list={list} index={index} view={data} /></DialogsHeld>
           return <GroupTab key={selected.id} here={selected} all={all} list={list} index={index} view={data} naming={naming} onNamed={() => navigate(pathname, { replace: true, state: null })} />
         }}
       </Loaded>

@@ -126,12 +126,13 @@ export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): Re
 export const refLoaded = (ref: SliceRef, lists: readonly MatchSourceView[]) => slicesOf(ref, lists).some((s) => s.updatedAt !== null)
 
 /** Every ref one could pick of a list, in the order its page lists them: its whole, a profile's stored lists in `profileBuckets` order,
- * or a bundle's stored tags (its catalog, read apart, names the rest). */
+ * or a bundle's stored tags (its catalog, read apart, names the rest). A tag or list frozen on its last snapshot, as one its bundle
+ * or profile dropped, is offered no more: a rule that holds it keeps it until it is taken out. */
 export function pickable(list: MatchSourceView): SliceRef[] {
   const ref = (slice: string): SliceRef => ({ source: list.id, slice })
   if (list.kind === "manual" || list.holds.kind === "single") return [ref("")]
-  if (list.holds.kind === "geodat") return list.slices.map((s) => ref(s.slice))
-  return bucketsOf(list).map((s) => ref(s.slice))
+  const live = list.holds.kind === "geodat" ? list.slices : bucketsOf(list)
+  return live.filter((s) => s.failure === null).map((s) => ref(s.slice))
 }
 
 /** Why a ref can't join a route that holds `taken` already: it is there. */

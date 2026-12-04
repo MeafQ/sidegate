@@ -121,10 +121,10 @@ describe("the Exit menu", () => {
   test("17. a source whose servers are all missing has no servers in the Exit menu as in the list: its row says how many are missing with Open, and Open opens its page and picks nothing", async () => {
     const ids = daemon.catalogue().filter((l) => l.source === "aurora").map((l) => l.id)
     const words = ids.length === 1 ? "1 server missing" : `All ${ids.length} missing`
-    /* A missing server stays in sight while a group's tick still names it. */
+    /* A missing server stays in sight while a group whose box condition is set still ticks it. */
     daemon.set({
       catalogue: daemon.catalogue().map((l) => (l.source === "aurora" ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l)),
-      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, ticked: [...new Set([...g.ticked, ...ids])] }])),
+      groups: new Map(daemon.groups().map((g) => [g.id, { ...g, members: { ...g.members, box: "ticked" }, ticked: [...new Set([...g.ticked, ...ids])] }])),
     })
     const { page, close } = await open("")
     try {

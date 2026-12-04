@@ -80,6 +80,21 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			return PutSource{ID: "acme", Expected: source("acme"), Input: in}
 		}},
 		{name: "a source deleted", command: func() Command { return DeleteSource{ID: "acme", Expected: source("acme")} }},
+		{name: "a pasted source", command: func() Command {
+			text := trojanLink("p.example.net", 443, "P")
+			return PutSource{ID: "mine", Input: SourceInput{Name: "Mine", Manual: &ManualInput{Text: domain.NewSecret(text), Document: ptrTo(parsedAcme(t, text))}}}
+		}},
+		{name: "a pasted server added", command: func() Command {
+			text := trojanLink("q.example.net", 443, "Q")
+			return AddManualServers{ID: "mine", Expected: source("mine"), Text: domain.NewSecret(text), Document: parsedAcme(t, text)}
+		}},
+		{name: "a pasted server edited", command: func() Command {
+			text := trojanLink("q.example.net", 8443, "Q2")
+			return PutManualServer{ID: "mine", Expected: source("mine"), Server: r.lineageLabelled("mine", "Q").ID, Text: domain.NewSecret(text), Document: parsedAcme(t, text)}
+		}},
+		{name: "a pasted server removed", command: func() Command {
+			return DeleteManualServer{ID: "mine", Expected: source("mine"), Server: r.lineageLabelled("mine", "Q2").ID}
+		}},
 		{name: "a client turned back on", prepare: func() {
 			r.c.owned["eu"] = unifi.Owned{NetworkID: slot("eu").Slot.Allocation.NetworkID, Slot: "eu", Enabled: &off}
 		}, command: func() Command { return EnableClient{ID: "eu"} }},

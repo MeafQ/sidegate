@@ -244,6 +244,58 @@ const resolvedBy = (m, ticked, catalogue, reads) => matchedBy(m, catalogue, read
 /** The fake reads a pasted list as Go does for what the contract sends: a line with a scheme is a server. */
 const pasted = (text) => /:\/\//.test(text ?? "")
 
+const PASTED_PROTOCOLS = { vless: "vless", vmess: "vmess", trojan: "trojan", ss: "shadowsocks", shadowsocks: "shadowsocks", socks: "socks", http: "http", hysteria2: "hysteria2", hy2: "hysteria2", hysteria: "hysteria2" }
+const HELPERS = ["freedom", "blackhole", "dns", "direct", "block", "selector", "urltest", "loopback"]
+
+/** What an outbound of Xray or sing-box JSON names: its kind, label, host and port. */
+const outboundOf = (o, remarks) => {
+  const kind = String(o?.protocol ?? o?.type ?? "").toLowerCase()
+  if (!kind || HELPERS.includes(kind) || !PASTED_PROTOCOLS[kind]) return null
+  const at = o.settings?.vnext?.[0] ?? o.settings?.servers?.[0] ?? o.settings ?? {}
+  const host = at.address ?? o.server ?? ""
+  const port = Number(at.port ?? o.server_port ?? 0)
+  return host && port ? { protocol: PASTED_PROTOCOLS[kind], label: remarks || o.tag || host, host, port } : null
+}
+
+/** As Go's catalogue reads pasted text, as far as the page's checks need it: one share link a line, or Xray or sing-box JSON (a config,
+ * a list of configs, or one outbound alone). Each server with its own text, as Go's Entry.Raw: its line, or a document of its one
+ * outbound. Null for text with none. */
+export const pastedServers = (text) => {
+  const trimmed = String(text ?? "").trim()
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    let doc
+    try { doc = JSON.parse(trimmed) } catch { return null }
+    const configs = Array.isArray(doc) ? doc : doc.outbounds ? [doc] : [{ outbounds: [doc] }]
+    const out = configs.flatMap((c) => (c.outbounds ?? []).flatMap((o) => {
+      const read = outboundOf(o, c.remarks)
+      return read ? [{ ...read, text: JSON.stringify({ ...(c.remarks ? { remarks: c.remarks } : {}), outbounds: [o] }, null, 2) }] : []
+    }))
+    return out.length ? out : null
+  }
+  const out = trimmed.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[a-z0-9+.-]+:\/\//i.test(l)).flatMap((line) => {
+    const scheme = line.slice(0, line.indexOf(":")).toLowerCase()
+    if (!PASTED_PROTOCOLS[scheme]) return []
+    let url
+    try { url = new URL(line.replace(/^[^:]+:/, "http:")) } catch { return [] }
+    if (!url.hostname || !url.port) return []
+    const label = url.hash ? decodeURIComponent(url.hash.slice(1)) : url.hostname
+    return [{ protocol: PASTED_PROTOCOLS[scheme], label, host: url.hostname, port: Number(url.port), text: line }]
+  })
+  return out.length ? out : null
+}
+
+/** A server's connection, as Go's merge and alreadyListed tell two apart in the fake. */
+const pastedKey = (e) => `${e.protocol}://${e.host}:${e.port}`
+
+/** Go's GET api/sources/{id}/text: every server's text as one document where they are of one format, else an Xray config each. */
+const pastedText = (items) => {
+  const links = items.every((i) => !i.text.trim().startsWith("{"))
+  if (items.length <= 1 || links) return items.map((i) => i.text).join("\n")
+  const json = items.every((i) => i.text.trim().startsWith("{"))
+  if (json && items.every((i) => !JSON.parse(i.text).remarks)) return JSON.stringify({ outbounds: items.flatMap((i) => JSON.parse(i.text).outbounds) }, null, 2)
+  return JSON.stringify(items.map((i) => ({ remarks: i.entry.label, outbounds: [{ protocol: i.entry.protocol === "shadowsocks" ? "shadowsocks" : i.entry.protocol, settings: { address: i.entry.host, port: i.entry.port } }] })), null, 2)
+}
+
 /** Go's rulelist.IsDeeplink: a Happ or INCY deeplink, which pins the lists it names, and its refusal. */
 const isDeeplink = (text) => /^(happ|incy):\/\//i.test(String(text).replace(/^\uFEFF/, "").trim())
 const DEEPLINK = { status: 422, kind: "validation", reason: "deeplinkNotSupported", message: "A happ:// or incy:// link pins the lists it names, so it never refreshes. Use the routing profile's JSON URL instead." }
@@ -824,6 +876,11 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       deletedAt: new Map(),
       sources: new Map([["aurora", ordered(source(1), catalogue)]]),
       secrets: new Map([["aurora", { url: "https://aurora.example/sub" }]]),
+      /** Each pasted source's servers, in its order: the server's id, what Go reads of its text, and the text. */
+      pastedItems: new Map(),
+      /** Each pasted source's servers a whole paste dropped, missing now: a later paste or Add of one brings it back under its id. */
+      pastedDropped: new Map(),
+      pastedSeq: 0,
       /** Lists as stored: pasted text with its text, a feed with its URL, catalog and profile, each with its slices. */
       lists: new Map(),
       /** All servers' own: its forced moves. */
@@ -1058,6 +1115,21 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       const { resolved, order, firstChoice } = groupView(id, g.revision, g, g.usedBy, s.catalogue, s.reads)
       s.groups.set(id, { ...g, resolved, order, firstChoice })
     }
+  }
+  /** A pasted server as the catalogue lists it. */
+  const pastedServer = (sourceId, item) => server(item.id, item.entry.label, "NL", 20, {
+    source: sourceId, protocol: item.entry.protocol, name: { remarks: item.entry.label, tag: null }, home: null, seen: [{ config: item.entry.label, configKey: item.id, tag: "", position: 1 }],
+  })
+  /** A pasted source's feed: a config of each server, as Go's for share links. */
+  const pastedFeed = (items) => ({ configs: items.map((i, at) => ({ key: i.id, place: at + 1, name: i.entry.label, servers: 1, skipped: [] })) })
+  /** A pasted source after a write of its servers: its items, its catalogue rows, its revision moved. */
+  const pastedWrite = (sub, items) => {
+    s.pastedItems.set(sub.id, items)
+    const next = ordered({ ...sub, revision: sub.revision + 1, stored: items.length, feed: pastedFeed(items) }, s.catalogue)
+    s.sources.set(sub.id, next)
+    resolveGroups()
+    emit("source", { source: sub.id })
+    return sourceView(next)
   }
   const sourceView = (sub) => {
     const { goes, using } = deletionOf(sub.id)
@@ -1623,6 +1695,21 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         if (origin.text !== null && !pasted(origin.text)) return fail({ status: 422, kind: "validation", reason: "unreadableText", message: "That text isn't a list of servers this gateway can read." })
         if (!existing && origin.text === null) return fail({ status: 422, kind: "validation", reason: "textMissing", message: "A new source needs text." })
         next = { ...source(revision), id, name: stored(input.name), nameSet: true, origin: { kind: "manual" }, stored: 1, addedAt: existing?.addedAt ?? now() }
+        /* As Go's Reconcile: a paste the fake reads replaces every server, a server it lists again keeping its id, a missing one's
+         * too, and one it drops goes missing. */
+        const entries = origin.text === null ? null : pastedServers(origin.text)
+        if (entries) {
+          const was = s.pastedItems.get(id) ?? []
+          const dropped = s.pastedDropped.get(id) ?? []
+          const items = entries.map((entry) => ({ id: [...was, ...dropped].find((i) => pastedKey(i.entry) === pastedKey(entry))?.id ?? `p-${++s.pastedSeq}`, entry, text: entry.text }))
+          const kept = new Set(items.map((i) => i.id))
+          const gone = new Set(was.filter((i) => !kept.has(i.id)).map((i) => i.id))
+          s.pastedDropped.set(id, [...dropped, ...was].filter((i) => !kept.has(i.id)))
+          s.catalogue = [...s.catalogue.filter((l) => !kept.has(l.id)).map((l) => (gone.has(l.id) ? { ...l, presence: "missing", missingSince: now() } : l)), ...items.map((i) => pastedServer(id, i))]
+          s.pastedItems.set(id, items)
+          next.stored = items.length
+          next.feed = pastedFeed(items)
+        }
       } else {
         if (!existing && !origin?.url) return fail({ status: 422, kind: "validation", reason: "urlMissing", message: "A new source needs a URL." })
         if (origin.url && !/^https:\/\/[^/]/i.test(origin.url)) return fail({ status: 422, kind: "validation", reason: "notHttps", message: "The source URL must be an https address." })
@@ -1642,6 +1729,73 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       }
       emit("source", { source: id })
       return json(200, sourceView(next))
+    }
+    /* As Go's: a pasted source's servers a few at a time, and their text. */
+    const notManual = { status: 422, kind: "validation", reason: "notManual", message: "Only a pasted source has servers and text of its own." }
+    const sourceGone = { status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." }
+    const serverGone = { status: 404, kind: "validation", reason: "serverGone", message: "That server is gone." }
+    /* A read of text, as Go's pastedSource: no source is gone, and one with a URL has none. */
+    const pastedOf = (id) => {
+      const sub = s.sources.get(decodeURIComponent(id))
+      return !sub ? { refused: sourceGone } : sub.origin.kind !== "manual" ? { refused: notManual } : { sub }
+    }
+    const sourceText = rel.match(/^api\/sources\/([^/]+)\/text$/)
+    if (GET && sourceText) {
+      const { sub, refused } = pastedOf(sourceText[1])
+      if (refused) return fail(refused)
+      return json(200, { text: pastedText(s.pastedItems.get(sub.id) ?? []) })
+    }
+    const serverText = rel.match(/^api\/sources\/([^/]+)\/servers\/([^/]+)\/text$/)
+    if (GET && serverText) {
+      const { sub, refused } = pastedOf(serverText[1])
+      if (refused) return fail(refused)
+      const item = (s.pastedItems.get(sub.id) ?? []).find((i) => i.id === decodeURIComponent(serverText[2]))
+      return item ? json(200, { text: item.text }) : fail(serverGone)
+    }
+    const servers = rel.match(/^api\/sources\/([^/]+)\/servers(?:\/([^/]+))?$/)
+    if (servers && !GET) {
+      const sub = s.sources.get(decodeURIComponent(servers[1]))
+      const serverId = servers[2] === undefined ? null : decodeURIComponent(servers[2])
+      if ((serverId === null) !== (req.method === "POST") || (serverId !== null && !["PUT", "DELETE"].includes(req.method))) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
+      if (sub && sub.origin.kind !== "manual") return fail(notManual)
+      /* If-Match alone: there is nothing here to create. */
+      if (req.headers["if-match"] === undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-Match." })
+      const problem = precondition(req, sub, "sourceGone")
+      if (problem) return fail(problem)
+      const items = s.pastedItems.get(sub.id) ?? []
+      const at = serverId === null ? -1 : items.findIndex((i) => i.id === serverId)
+      if (serverId !== null && at < 0) return fail(serverGone)
+      if (req.method === "DELETE") {
+        const using = usedWhere(({ exit }) => exit?.kind === "server" && exit.server === serverId)
+        if (using.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This server is used by ${routeNames(using)}. Change their Exit first.`, usedBy: using })
+        s.catalogue = s.catalogue.map((l) => (l.id === serverId ? { ...l, presence: "tombstone" } : l))
+        for (const g of s.groups.values()) if (g.ticked.includes(serverId)) s.groups.set(g.id, { ...g, ticked: g.ticked.filter((l) => l !== serverId) })
+        return json(200, pastedWrite(sub, items.toSpliced(at, 1)))
+      }
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const input = goDecode({ text: "string" }, value)
+      if (!input) return fail(UNFORMED)
+      const entries = pastedServers(input.text)
+      if (!entries) return fail({ status: 422, kind: "validation", reason: "unreadableText", message: "That text isn't a list of servers this gateway can read." })
+      if (serverId !== null && entries.length > 1) return fail({ status: 422, kind: "validation", reason: "tooManyServers", message: "Enter one server at a time." })
+      const listed = entries.find((e) => items.some((i) => i.id !== serverId && pastedKey(i.entry) === pastedKey(e)))
+      if (listed) return fail({ status: 422, kind: "validation", reason: "alreadyListed", message: `${listed.label} is already in this source.` })
+      /* As Go's: an Add of a server a paste dropped brings it back under its id, and an Edit into one buries it. */
+      const dropped = s.pastedDropped.get(sub.id) ?? []
+      const twin = (entry) => dropped.find((i) => pastedKey(i.entry) === pastedKey(entry))
+      if (serverId === null) {
+        const added = entries.map((entry) => ({ id: twin(entry)?.id ?? `p-${++s.pastedSeq}`, entry, text: entry.text }))
+        const back = new Set(added.map((i) => i.id))
+        s.pastedDropped.set(sub.id, dropped.filter((i) => !back.has(i.id)))
+        s.catalogue = [...s.catalogue.filter((l) => !back.has(l.id)), ...added.map((i) => pastedServer(sub.id, i))]
+        return json(200, pastedWrite(sub, [...items, ...added]))
+      }
+      const edited = { id: serverId, entry: entries[0], text: entries[0].text }
+      const buried = twin(entries[0])?.id
+      s.pastedDropped.set(sub.id, dropped.filter((i) => i.id !== buried))
+      s.catalogue = s.catalogue.map((l) => (l.id === serverId ? pastedServer(sub.id, edited) : l.id === buried ? { ...l, presence: "tombstone" } : l))
+      return json(200, pastedWrite(sub, items.toSpliced(at, 1, edited)))
     }
     const refreshes = rel.match(/^api\/sources\/([^/]+)\/refreshes$/)
     if (GET && refreshes) {
@@ -2106,6 +2260,20 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         s.catalogue = [...s.catalogue, ...servers.map((l) => (missing.includes(l.label) ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l))]
         s.sources.set(sub.id, ordered(sub, s.catalogue))
         s.secrets.set(sub.id, { url: "https://acme.example/sub" })
+      },
+      /** A pasted source `id` of the servers `text` lists, as a paste of it makes one. Its servers' ids, in its order. */
+      pasteSource(id, name, text) {
+        const items = pastedServers(text).map((entry) => ({ id: `p-${++s.pastedSeq}`, entry, text: entry.text }))
+        s.catalogue = [...s.catalogue, ...items.map((i) => pastedServer(id, i))]
+        s.pastedItems.set(id, items)
+        s.sources.set(id, ordered({ ...source(1), id, name, nameSet: true, origin: { kind: "manual" }, stored: items.length, feed: pastedFeed(items), addedAt: now() }, s.catalogue))
+        return items.map((i) => i.id)
+      },
+      /** Another writer adds the servers `text` lists to pasted source `id`, as its Add servers does. */
+      addPastedServers(id, text) {
+        const added = pastedServers(text).map((entry) => ({ id: `p-${++s.pastedSeq}`, entry, text: entry.text }))
+        s.catalogue = [...s.catalogue, ...added.map((i) => pastedServer(id, i))]
+        pastedWrite(s.sources.get(id), [...(s.pastedItems.get(id) ?? []), ...added])
       },
       /** Another writer changes a group or a source, as a slot that leaves it changes them. */
       changeOwner(kind, id, patch) {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNo
 import { useLocation, useNavigate } from "react-router"
 import { DraftActions } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
+import { DialogDrafts } from "@/components/form-dialog"
 import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { Quiet } from "@/components/status"
@@ -131,24 +132,27 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
   const placed = usePlaced(group)
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
   /* Leaving with the rule's filters edited asks first. A tick saves at once, so it leaves nothing to ask about. */
-  const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => otherEdits && !out && next.pathname !== current.pathname })
+  const { blocker, asks, drafts } = useLeaveBlocker({ leaves: (current, next) => otherEdits && !out && next.pathname !== current.pathname })
   const box = useRef<HTMLDivElement>(null)
   const saveButton = () => box.current?.querySelector<HTMLElement>("[role=group][aria-label='Unsaved changes'] button:last-child") ?? null
+  /* A pasted server's Edit, from its details in the table, holds the leave as the rule's edits do. */
   return (
-    <div ref={box} className="flex flex-1 flex-col gap-4" data-control={actions.group(group.id).control}>
-      {heading(
-        /* A rename saves at once, like a slot's, and carries none of the rule's edits along. */
-        <NameEdit shown={rename.sent?.name || stored.name} start={stored.name} autoOpen={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
-          refusal={rename.refusal} onOpenChange={(open) => { if (!open && naming) onNamed() }} onCommit={pressRename} />,
-        out,
-      )}
-      {below({
-        dimmed: (id) => !isIn(id), isTicked, busy, tick, placed, control: (id) => actions.tick(group.id, id).control,
-        fields: ruleFields(draft, set, refused),
-        end: <RuleEnd open={otherEdits} busy={out} spinning={form.way === "save"} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
-      })}
-      <LeaveDialog open={asks} blocker={blocker} back={saveButton} onDiscard={form.discard} />
-    </div>
+    <DialogDrafts.Provider value={drafts}>
+      <div ref={box} className="flex flex-1 flex-col gap-4" data-control={actions.group(group.id).control}>
+        {heading(
+          /* A rename saves at once, like a slot's, and carries none of the rule's edits along. */
+          <NameEdit shown={rename.sent?.name || stored.name} start={stored.name} autoOpen={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
+            refusal={rename.refusal} onOpenChange={(open) => { if (!open && naming) onNamed() }} onCommit={pressRename} />,
+          out,
+        )}
+        {below({
+          dimmed: (id) => !isIn(id), isTicked, busy, tick, placed, control: (id) => actions.tick(group.id, id).control,
+          fields: ruleFields(draft, set, refused),
+          end: <RuleEnd open={otherEdits} busy={out} spinning={form.way === "save"} canSave={canSave} onDiscard={form.discard} onSave={save} count={refused === null && servers !== null ? heldCount(servers, isIn) : null} />,
+        })}
+        <LeaveDialog open={asks} blocker={blocker} back={saveButton} onDiscard={form.discard} />
+      </div>
+    </DialogDrafts.Provider>
   )
 }
 
@@ -279,7 +283,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   /* Leaving asks while the name differs from the one the page opened with, or a filter or a tick is set. */
   const typed = edited || typedName !== free
   /* A landed Save leaves without asking. */
-  const { blocker, asks } = useLeaveBlocker({
+  const { blocker, asks, drafts } = useLeaveBlocker({
     leaves: (current, next) => typed && !out && next.pathname !== current.pathname,
     exempt: (next) => next.pathname === `/groups/${form.made}`,
   })
@@ -301,20 +305,22 @@ export function NewGroupDetails({ view, servers, heading, below }: {
     form.press()
   }
   return (
-    <div className="flex flex-1 flex-col gap-4" data-control={actions.createGroup(opening).control}>
-      {heading(
-        <NameEdit shown={draft.name} autoOpen commit="form" waits={out} onDraft={setTyping} onCommit={(name) => { change({ name }); setWhat(name) }} />,
-      )}
-      {below({
-        dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
-        control: () => actions.createGroup(opening).control,
-        fields: ruleFields(draft, edit, refused, out),
-        end: <RuleEnd open busy={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
-          waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
-          saveLabel="Create" discardLabel="Cancel" onSave={create} />,
-      })}
-      <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={form.discard} />
-    </div>
+    <DialogDrafts.Provider value={drafts}>
+      <div className="flex flex-1 flex-col gap-4" data-control={actions.createGroup(opening).control}>
+        {heading(
+          <NameEdit shown={draft.name} autoOpen commit="form" waits={out} onDraft={setTyping} onCommit={(name) => { change({ name }); setWhat(name) }} />,
+        )}
+        {below({
+          dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
+          control: () => actions.createGroup(opening).control,
+          fields: ruleFields(draft, edit, refused, out),
+          end: <RuleEnd open busy={out} canSave={canSave} onDiscard={cancel} count={refused === null ? heldCount(servers, isIn) : null}
+            waiting={!out && bare(members, ticked.size) ? REFUSAL_WORDS.ruleMissing : null}
+            saveLabel="Create" discardLabel="Cancel" onSave={create} />,
+        })}
+        <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={form.discard} />
+      </div>
+    </DialogDrafts.Provider>
   )
 }
 

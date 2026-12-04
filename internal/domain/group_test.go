@@ -163,3 +163,14 @@ func TestWithoutSource(t *testing.T) {
 		}
 	})
 }
+
+func TestWithoutServerDropsOnlyItsTick(t *testing.T) {
+	g := Group{ID: "g", Ticked: []LineageID{"a", "b", "c"}}
+	next, changed := g.WithoutServer("b")
+	if !changed || !slices.Equal(next.Ticked, []LineageID{"a", "c"}) || len(g.Ticked) != 3 {
+		t.Fatalf("WithoutServer(b) = %v, %v; g = %v", next.Ticked, changed, g.Ticked)
+	}
+	if _, changed := g.WithoutServer("z"); changed {
+		t.Fatal("WithoutServer(z) changed g")
+	}
+}

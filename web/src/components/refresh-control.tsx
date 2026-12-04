@@ -4,12 +4,13 @@
  * Paused: quiet "Auto-refresh off" beside an untinted [↻]; if its last read failed, hover peeks the failure and click opens its card.
  * Failing: amber [↻ 3d ago] (or red [↻] before any snapshot); hover peeks the reason, Last worked and Next, and click pins the
  * failure card with them and Retry. The peek never stands over the open card. */
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { RefreshCwIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Rows, Tip, type Line } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { Quiet, TONE_TEXT } from "@/components/status"
+import { comesBack } from "@/lib/focus"
 import { refreshWords, spanWords, type Span } from "@/lib/format"
 import type { WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
@@ -82,6 +83,7 @@ export function RefreshControl({
 }) {
   const [open, setOpen] = useState(false)
   const [peek, setPeek] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   /* The card goes with the failure, so the next failure's opens only at a click. */
   if (!failure && (open || peek)) {
     setOpen(false)
@@ -108,9 +110,10 @@ export function RefreshControl({
       <Popover open={open} onOpenChange={(on) => { setOpen(on); setPeek(false) }}>
         {/* The peek is shut while the card is open, so the two never stand together. */}
         <Tip lines={peeked} held={{ open: peek && !open, onOpenChange: setPeek }}>
-          <PopoverTrigger asChild>{button()}</PopoverTrigger>
+          <PopoverTrigger asChild ref={trigger}>{button()}</PopoverTrigger>
         </Tip>
-        <PopoverContent align="end" className="w-72 gap-3 text-xs/relaxed">
+        {/* The keys the card gives back to Refresh as it closes, as Esc does, aren't the reader reaching it: its peek stays shut. */}
+        <PopoverContent align="end" className="w-72 gap-3 text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
           {failure.card}
         </PopoverContent>
       </Popover>

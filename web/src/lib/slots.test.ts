@@ -366,6 +366,15 @@ describe("referencedServers", () => {
     for (const x of ["a", "b", "c", "d", "e"]) assert.ok(named.has(id(x)), x)
     assert.equal(referencedServers({ slots: [SLOT], routes: [], groups: [] }).size, SLOT.exit.kind === "server" ? 1 : 0)
   })
+
+  test("names no tick of a group whose box is off, since it holds none of them", () => {
+    const id = (x: string) => x as ServerView["id"]
+    const group = sample<GroupView>("GroupView.mine")
+    const named = (box: GroupView["members"]["box"]) => referencedServers({ slots: [], routes: [], groups: [{ ...group, members: { ...group.members, box }, ticked: [id("e")] }] })
+    assert.equal(named(null).has(id("e")), false)
+    assert.equal(named("ticked").has(id("e")), true)
+    assert.equal(named("unticked").has(id("e")), true, "an unticked box still reads its ticks")
+  })
 })
 
 describe("nextSlotName", () => {

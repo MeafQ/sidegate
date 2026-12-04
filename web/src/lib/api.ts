@@ -328,6 +328,9 @@ export type SlotWay = (typeof SLOT_WAYS)[number]
 /** The ways into a source's, group's, route's or list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
 const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
+/** The ways into one pasted server's write: its editor's Save, and Remove. */
+const SERVER_WAYS = ["save", "remove"] as const
+export type ServerWay = (typeof SERVER_WAYS)[number]
 /** The ways into a source's one refresh: the heading's Refresh, the Retry in its card, or the Refresh or Retry in the table's place. */
 const REFRESH_WAYS = ["heading", "card", "block"] as const
 export type RefreshWay = (typeof REFRESH_WAYS)[number]
@@ -348,6 +351,15 @@ export const actions = {
   /** One opening of Add source, on a control of its own apart from the id it adds at, which changes with the request. */
   addSource: (opening: string): Action<SourceInput, SourceView> => ({ control: control(`add:${opening}`), method: "PUT", path: "api/sources", creates: SOURCES, body: whole, settles: "state", answer: SourceView }),
   deleteSource: (id: SourceId): Action<void, unknown, ItemWay> => ({ control: control(`source:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/sources/${id}`, creation: sourceMade(id), body: none, settles: "state", answer: accepted }),
+  /** Servers pasted onto a pasted source, every one its text lists, changing none it has. */
+  addServers: (id: SourceId): Action<{ text: string }, SourceView> => ({ control: control(`servers:${id}`), method: "POST", path: `api/sources/${id}/servers`, body: whole, settles: "state", answer: SourceView }),
+  /** One pasted server's text, the one server it lists taking its place under its id. Its Remove is a second way into its control. */
+  server: (id: SourceId, server: LineageId): Action<{ text: string }, SourceView, ServerWay> => ({
+    control: control(`server:${id}:${server}`), ways: SERVER_WAYS, method: "PUT", path: `api/sources/${id}/servers/${server}`, body: whole, settles: "state", answer: SourceView,
+  }),
+  removeServer: (id: SourceId, server: LineageId): Action<void, SourceView, ServerWay> => ({
+    control: control(`server:${id}:${server}`), ways: SERVER_WAYS, method: "DELETE", path: `api/sources/${id}/servers/${server}`, body: none, settles: "state", answer: SourceView,
+  }),
   refresh: (id: SourceId): Action<{ userAgent?: string }, unknown, RefreshWay> => ({
     control: control(`refresh:${id}`), ways: REFRESH_WAYS, method: "POST", path: `api/sources/${id}/refresh`, settles: "state", answer: accepted,
     body: ({ userAgent }) => (userAgent === undefined ? undefined : { userAgent }),

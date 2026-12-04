@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"sidegate/internal/domain"
@@ -13,6 +14,7 @@ type xrayConfig struct {
 }
 
 type xrayOutbound struct {
+	raw            json.RawMessage // The outbound as sent.
 	Tag            string          `json:"tag"`
 	Protocol       string          `json:"protocol"`
 	Settings       json.RawMessage `json:"settings"`
@@ -126,16 +128,25 @@ func (b *builder) parseXray(data []byte) error {
 			b.doc.explicitlyEmpty = true
 		}
 	} else {
-		var c xrayConfig
+		var c struct {
+			xrayConfig
+			Protocol string `json:"protocol"`
+		}
 		if json.Unmarshal(data, &c) != nil {
 			return ErrMalformed
 		}
-		configs = []xrayConfig{c}
+		if c.Outbounds == nil && c.Protocol != "" {
+			c.xrayConfig = xrayConfig{Outbounds: wrapList(data)} // One outbound alone.
+		}
+		configs = []xrayConfig{c.xrayConfig}
 	}
 	for i, c := range configs {
-		outbounds, err := decodeList[xrayOutbound](b, c.Outbounds)
+		outbounds, raws, err := decodeRawList[xrayOutbound](b, c.Outbounds)
 		if err != nil {
 			return err
+		}
+		for i := range outbounds {
+			outbounds[i].raw = raws[i]
 		}
 		if err := b.addXrayConfig(c.Remarks, i+1, outbounds); err != nil {
 			return err
@@ -189,7 +200,7 @@ func (b *builder) addXrayConfig(remarks string, place int, outbounds []xrayOutbo
 	}
 	for _, i := range roots {
 		root := &outbounds[i]
-		d, err := b.xrayClosure(root, byTag)
+		d, err := b.xrayClosure(remarks, root, byTag)
 		d.label, d.index = root.Tag, i+1
 		if err := b.add(at, d, err); err != nil {
 			return err
@@ -206,9 +217,11 @@ func (o xrayOutbound) dialVia() string {
 	return o.ProxySettings.Tag
 }
 
-func (b *builder) xrayClosure(root *xrayOutbound, byTag map[string]*xrayOutbound) (draft, error) {
+func (b *builder) xrayClosure(remarks string, root *xrayOutbound, byTag map[string]*xrayOutbound) (draft, error) {
 	d := draft{root: domain.HopID(root.Tag)}
+	var closure []*xrayOutbound
 	for o := root; ; {
+		closure = append(closure, o)
 		if len(d.hops) >= b.limits.GraphDepth {
 			return draft{}, reject(CodeInvalidServer, "depth")
 		}
@@ -226,9 +239,19 @@ func (b *builder) xrayClosure(root *xrayOutbound, byTag map[string]*xrayOutbound
 			// Last is closest to the wire, where the freedom outbound was.
 			hop.Transport.TCPMasks = append(hop.Transport.TCPMasks, mask)
 			hop.DialVia, via = "", ""
+			if !slices.Contains(closure, next) {
+				closure = append(closure, next)
+			}
 		}
 		d.hops = append(d.hops, hop)
 		if via == "" {
+			d.raw = func() string {
+				raws := make([]json.RawMessage, len(closure))
+				for i, o := range closure {
+					raws[i] = o.raw
+				}
+				return xrayDocument(remarks, raws)
+			}
 			return untagged(d), nil
 		}
 		if !ok {

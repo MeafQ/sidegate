@@ -117,8 +117,10 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   /* A bundle's tags past the most listed give way, never the rule's own. */
   const tags = withHeld(bundles.flatMap((list, i) => {
     const catalog = catalogs[i]?.data
-    const names = catalog ? catalog.tags.map((t) => ({ name: t.name, meta: countWords(t) })) : list.slices.map((s) => ({ name: s.slice, meta: undefined }))
-    return names.filter((t) => q === "" ? list.slices.some((s) => s.slice === t.name) : `${list.name}:${t.name}`.toLowerCase().includes(q))
+    const live = pickable(list).map((r) => r.slice)
+    /* A tag the bundle dropped, frozen on its last snapshot, is offered no more, as `pickable` leaves it out. */
+    const names = catalog ? catalog.tags.filter((t) => t.failure === null).map((t) => ({ name: t.name, meta: countWords(t) })) : live.map((name) => ({ name, meta: undefined }))
+    return names.filter((t) => q === "" ? live.includes(t.name) : `${list.name}:${t.name}`.toLowerCase().includes(q))
       .map((t) => rowOf({ source: list.id, slice: t.name }, t.meta))
   }).filter((row, i) => i < MOST_TAGS || row.held?.kind === "here"), ["tag"])
   const custom = itemsOf(rule, lists).filter((item): item is Entry => item.ref === null && (q === "" || item.label.toLowerCase().includes(q)))

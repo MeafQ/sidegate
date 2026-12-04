@@ -60,6 +60,11 @@ describe("a ref", () => {
     assert.deepEqual(profileRules(profile).map((r) => [r.refs[0]?.slice, r.exit]), [["block:domains", { kind: "block" }]], "a list removed upstream makes no rule")
     assert.deepEqual(pickable(ads).map((r) => r.slice), [""])
   })
+
+  test("a tag its bundle dropped, or a list its profile dropped, is offered no more", () => {
+    assert.deepEqual(pickable(bundle).map((r) => r.slice), ["gone", "netflix"], "youtube, removed from the bundle, is left out")
+    assert.deepEqual(pickable(profile).map((r) => r.slice), ["block:domains"], "proxy:ips, removed from the profile, is left out")
+  })
 })
 
 describe("an entry of a rule's own", () => {

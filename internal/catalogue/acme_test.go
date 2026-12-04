@@ -722,7 +722,7 @@ func showing(t *testing.T, data []byte, rules []CountryRule, names string) map[d
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := parse(data, Detect, Limits{}, countries)
+	doc, err := parse(data, Detect, Limits{}, countries, false)
 	if err != nil {
 		t.Fatal(err)
 	}

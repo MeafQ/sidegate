@@ -126,7 +126,7 @@ func wireSamples(t *testing.T) map[string]any {
 	facts := ownerFacts{Moves7d: 2, FirstChoice: ptr(domain.LineageID("a")), Order: []domain.LineageID{"a", "b"}}
 	samples["SourceView.remote"] = sourceView(remote, "Remote", fetchState, world, at.Add(time.Hour), &diff, facts)
 	samples["SourceView.manual"] = sourceView(domain.Source{ID: "s", Revision: 1, Name: "Manual",
-		Origin: domain.ManualOrigin(domain.Manual{Text: "ref"})}, "Manual", catalogue.FetchState{}, world, at, nil, ownerFacts{})
+		Origin: domain.ManualOrigin(domain.Manual{Items: []domain.ManualItem{{Lineage: "l", Text: "ref"}}})}, "Manual", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 	samples["SourceView.unread"] = sourceView(domain.Source{ID: "new", Revision: 1, Name: "New", Origin: domain.ManualOrigin(domain.Manual{})}, "New", catalogue.FetchState{}, world, at, nil, ownerFacts{})
 
 	hosts := map[string]bool{fetch.HostKey("Sub.Provider.example"): true}
@@ -183,6 +183,7 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ListInspection.existing"] = ListInspection{Kind: "existing", ExistingSourceID: &storedID, Name: "geosite.dat", Holds: ptr(holdsDTO(bundle.feedHolds()))}
 	samples["ListText.manual"] = ListText{Revision: 2, Text: "video.example\n"}
 	samples["ListURL.feed"] = ListURL{Revision: 2, URL: "https://lists.example/ads.txt?token=secret"}
+	samples["SourceText.manual"] = SourceText{Text: "trojan://secret@a.example.net:443?sni=a.example.net#A"}
 
 	present, _ := world.catalogue.Lookup("a")
 	missing := present

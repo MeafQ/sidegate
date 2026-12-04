@@ -25,16 +25,20 @@ export const DialogDrafts = createContext<((dirty: boolean) => void) | null>(nul
  * before the draft goes, and Discard closes. A Cancel inside that is a `DialogClose` asks the same. Keep editing goes back to the
  * field last in focus, or the first, and the dialog's close to what it opened from, while that is still on the page, unless
  * `givesBack` is off, as for a close onto another page, whose heading takes them. Its description is for a screen reader. */
-export function FormDialog({ title, description, described = false, held, dirty = false, givesBack = true, onClose, className, children }: {
+export function FormDialog({ title, description, described = false, held, dirty = false, kept = false, givesBack = true, onClose, className, children }: {
   title: string; description: string; held: boolean; dirty?: boolean; givesBack?: boolean; onClose: () => void; className?: string; children: ReactNode
   /** The description stands under the title, as a stored source's name does under Settings, rather than for a screen reader alone. */
   described?: boolean
+  /** Its draft outlives a leave of the page, as one whose write is out or kept for its Retry does, so the page's leave asks nothing
+   * of it, though its own close still asks. */
+  kept?: boolean
 }) {
   const [asking, setAsking] = useState(false)
   const [opener] = useState(openerOf)
   const content = useRef<HTMLDivElement>(null)
   const report = useContext(DialogDrafts)
-  useLayoutEffect(() => { report?.(dirty) }, [report, dirty])
+  const loses = dirty && !kept
+  useLayoutEffect(() => { report?.(loses) }, [report, loses])
   useLayoutEffect(() => () => report?.(false), [report])
   /* Under a finger the first field would bring a keyboard up over what the dialog says: the dialog takes the keys itself. */
   const quietOpen = (e: Event) => {

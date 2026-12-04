@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, or disconnected since the feed first failed. A
  * disconnected page knows whether the feed is back, and is connected again once a read of the state lands after that. */
@@ -100,6 +100,12 @@ const StoredUrl = z.strictObject({ url: z.string() })
  * forgotten once no one shows it. */
 export const useSourceUrl = (id: SourceId, revision: number, enabled: boolean) =>
   useQuery({ ...READ, queryKey: keys.sourceUrl(id, revision), queryFn: async ({ signal }) => (await read(StoredUrl, `api/sources/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
+/** A pasted source's servers as one document, read as its URL is: only while the reader asks to see it, at `revision`, never cached. */
+export const useSourceText = (id: SourceId, revision: number, enabled: boolean) =>
+  useQuery({ ...READ, queryKey: keys.sourceText(id, revision), queryFn: async ({ signal }) => (await read(SourceText, `api/sources/${id}/text`, signal)).text, enabled, gcTime: 0, staleTime: Infinity })
+/** One pasted server's text, read while its editor is open and forgotten after. */
+export const serverTextRead = (id: SourceId, server: LineageId, revision: number, enabled: boolean) =>
+  queryOptions({ ...READ, queryKey: keys.serverText(id, server, revision), queryFn: async ({ signal }) => (await read(SourceText, `api/sources/${id}/servers/${server}/text`, signal)).text, enabled, gcTime: 0, staleTime: Infinity })
 /** A feed's stored URL, as a source's, never cached. */
 export const useListUrl = (id: ListId, revision: number, enabled: boolean) =>
   useQuery({ ...READ, queryKey: keys.listUrl(id, revision), queryFn: async ({ signal }) => (await read(ListUrl, `api/lists/${id}/url`, signal)).url, enabled, gcTime: 0, staleTime: Infinity })
