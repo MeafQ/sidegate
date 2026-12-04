@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { CircleXIcon } from "lucide-react"
 import { CartesianGrid, Line, LineChart, ReferenceLine, usePlotArea, XAxis, YAxis } from "recharts"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { Spinner } from "@/components/ui/spinner"
 import { MarkSlot } from "@/components/card"
 import { failedWords, ReadFailed } from "@/components/page"
-import { Quiet } from "@/components/status"
+import { FaultIcon, Quiet } from "@/components/status"
 import { cn } from "@/lib/utils"
 import { BUCKET_SECONDS, dayTicks, lastWeek, serverHistory, serverWeek, type DayTick, type ServerPoint } from "@/lib/analytics"
 import { useNow } from "@/lib/clock"
@@ -281,7 +280,7 @@ export function ServerStats({ server, week, card = false, retry }: {
 }) {
   const { from, to } = useMemo(() => lastWeek(), [])
   const none = useMemo(() => serverHistory([], server.id, from, to, BUCKET_SECONDS), [server.id, from, to])
-  if (week.state === "failed" && !retry) return <span className="text-muted-foreground flex items-center gap-2"><CircleXIcon aria-hidden className="size-3.5 shrink-0" />{failedWords(week.error)}</span>
+  if (week.state === "failed" && !retry) return <span className="text-muted-foreground flex items-center gap-2"><FaultIcon tone="bad" muted />{failedWords(week.error)}</span>
   const block = (inside: ReactNode) => <div className={cn("flex flex-col gap-2", card && CARD_WIDTH)}>{inside}</div>
   const framed = (points: ServerPoint[], seen: Seen, inside: ReactNode) => block(<><ServerReadout points={points} place={null} seen={seen} /><EmptyChart points={points}>{inside}</EmptyChart></>)
   const noReading = <Quiet aria-label="No reading in 7 days">—</Quiet>

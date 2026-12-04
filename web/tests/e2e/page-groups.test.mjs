@@ -741,7 +741,7 @@ describe("a group's page", () => {
     daemon.set({ groups: new Map([...daemon.groups().map((x) => [x.id, x]), [id, groupView(id, g.revision + 1, { name: g.name, members }, g.usedBy)]]), revision: revision + 1 })
   }
 
-  test("17. a group's Save with no answer for 30 s ends with the toast's Retry, and Retry sends the same rule under its key, keeping what was typed since", async () => {
+  test("17. a group's Save with no answer for 30 s ends with Request timed out and Retry in its bar, no toast, and Retry sends the same rule under its key, keeping what was typed since", async () => {
     seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
@@ -752,12 +752,12 @@ describe("a group's page", () => {
       await saveButton(page).click()
       assert.equal(await saveButton(page).getAttribute("aria-busy"), "true", "Save is Pending")
       await page.clock.fastForward(31_000)
-      const said = toast(page, "timed out")
-      await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "All Aurora timed out Retry")
+      const bar = page.locator("[data-slot=draft-bar]")
+      await bar.getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0, "the bar says it, and no toast does")
       await pickIn(page, "Protocol", /VLESS/)
       down = false
-      await said.getByRole("button", { name: "Retry" }).click()
+      await bar.getByRole("button", { name: "Retry", exact: true }).click()
       await until(() => daemon.group("all-aurora").members.countries.values.includes("FR"), "Retry lands the rule")
       assert.equal(new Set(requests("PUT", "api/groups/all-aurora").map((r) => r.idempotencyKey)).size, 1, "under the key every attempt had")
       assert.deepEqual(daemon.group("all-aurora").members.protocols.values, [], "what was typed since wasn't in it")
@@ -782,7 +782,7 @@ describe("a group's page", () => {
       await pickIn(page, "Country", /France/)
       await saveButton(page).click()
       await page.clock.fastForward(31_000)
-      await toast(page, "timed out").waitFor()
+      await page.locator("[data-slot=draft-bar]").getByText("Request timed out", { exact: true }).waitFor()
       daemon.changeOwner("group", "all-aurora", { name: "Theirs", revision: daemon.group("all-aurora").revision + 1 })
       await readsAnswered(page, "api/state")
       drop = false
@@ -796,7 +796,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. a group's rule left after its Save's no answer asks before it goes: Keep editing keeps the typing to save, and Discard takes the Retry with it", async () => {
+  test("17. a group's rule left after its Save's no answer asks before it goes: Keep editing keeps the typing to save, and Discard takes the Retry with it, saying nothing after", async () => {
     seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
@@ -805,8 +805,8 @@ describe("a group's page", () => {
       await pickIn(page, "Country", /France/)
       await saveButton(page).click()
       await page.clock.fastForward(31_000)
-      const said = toast(page, "timed out")
-      await said.waitFor()
+      const noAnswer = page.locator("[data-slot=draft-bar]").getByText("Request timed out", { exact: true })
+      await noAnswer.waitFor()
       const ask = page.getByRole("alertdialog", { name: "Discard changes?" })
       await nav(page).getByRole("link", { name: "Events" }).click()
       await ask.getByRole("button", { name: "Keep editing" }).click()
@@ -819,7 +819,8 @@ describe("a group's page", () => {
       await nav(page).getByRole("link", { name: "Events" }).click()
       await ask.getByRole("button", { name: "Discard", exact: true }).click()
       await page.waitForURL(/\/events$/)
-      await said.waitFor({ state: "detached" })
+      await noAnswer.waitFor({ state: "detached" })
+      assert.equal(await toast(page, "timed out").count(), 0, "no toast says it after")
       await page.clock.fastForward(31_000)
       assert.equal(requests("PUT", "api/groups/all-aurora").length, sent, "nothing sent after")
     } finally {
@@ -1003,7 +1004,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. Discard after a Save that got no answer takes the toast's Retry with it, and nothing is sent after", async () => {
+  test("17. Discard after a Save that got no answer takes the bar's Retry with it, and nothing is sent after", async () => {
     seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
@@ -1012,11 +1013,12 @@ describe("a group's page", () => {
       await pickIn(page, "Country", /France/)
       await saveButton(page).click()
       await page.clock.fastForward(31_000)
-      const said = toast(page, "timed out")
-      await said.waitFor()
+      const noAnswer = page.locator("[data-slot=draft-bar]").getByText("Request timed out", { exact: true })
+      await noAnswer.waitFor()
       const sent = requests("PUT", "api/groups/all-aurora").length
       await saveBar(page).getByRole("button", { name: "Discard", exact: true }).click()
-      await said.waitFor({ state: "detached" })
+      await noAnswer.waitFor({ state: "detached" })
+      assert.equal(await toast(page, "timed out").count(), 0, "no toast says it")
       await saveBar(page).waitFor({ state: "hidden" })
       await page.clock.fastForward(31_000)
       assert.equal(requests("PUT", "api/groups/all-aurora").length, sent, "nothing sent after")

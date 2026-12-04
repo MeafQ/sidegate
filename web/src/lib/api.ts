@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { httpStatus } from "@/lib/format"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
@@ -54,6 +55,9 @@ export class ApiError extends Error {
 
 /** What a failed read or preview says: a daemon refusal in its reason's words, anything else in its own. */
 export const errorWords = (error: ApiError) => (error.reason === null ? error.message : refusalWords({ reason: error.reason, detail: error.detail, message: error.message }))
+
+/** Why a destination test failed, beside its search on Rulesets and a route alike: the daemon's refusal, its status, or no answer. */
+export const testFailedWords = (error: unknown) => (error instanceof ApiError ? errorWords(error) : "Couldn't test")
 
 /** The page's prefix, e.g. "/sidegate/": Vite's `base`, set from BASE_PATH at build time. */
 export const BASE = import.meta.env.BASE_URL
@@ -169,7 +173,7 @@ function liveApi(): Api & {
     }
     if (res.status === 401) return new ApiError({ status: 401, kind: "login", message: SIGNED_OUT })
     if (res.status === 403) return new ApiError({ status: 403, kind: "login", message: REFUSED })
-    return new ApiError({ status: res.status, kind: "unknown", message: `HTTP ${res.status}` })
+    return new ApiError({ status: res.status, kind: "unknown", message: httpStatus(res.status) })
   }
 
   /** One request, sent once. A POST here carries both CSRF tokens and no Idempotency-Key. */

@@ -10,6 +10,7 @@ import { useRef, useState } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { GlobeIcon, ListIcon, NetworkIcon, PackageIcon, PlusIcon, RssIcon, TagIcon } from "lucide-react"
 import { CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
+import { FieldError } from "@/components/ui/field"
 import { PopoverContent } from "@/components/ui/popover"
 import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
 import { Quiet, TONE_TEXT } from "@/components/status"
@@ -203,7 +204,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           }}>
           <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Domains, IPs, or search rulesets…" />
         </div>
-        {refused !== null && <p role="alert" className="text-destructive shrink-0 px-2.5 pt-1 text-[11px] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</p>}
+        {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-[11px] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
         <CommandList label={`Rulesets, tags and profiles for rule ${n}`} className="mt-1 max-h-none min-h-0 flex-1 px-1">
           {typed !== null && (
             <CommandItem value="add" disabled={locked || typed.add.length === 0} onSelect={() => addText()}>

@@ -3,16 +3,16 @@
  * of it is edited.
  *
  * Slots: [Search · + Add]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
- * Name, its Used by, and a bar of its count and its actions. A Name is [chevron · kind icon · name] [pencil] [count], the count in a
- * card's bar instead, a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row,
- * or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions, outlined as a source heading's: a feed's
+ * Name, its Used by, and a bar of its count and its actions. A Name is [chevron · kind icon · name] [pencil] [count], a troubled
+ * list's kind icon carrying its trouble's dot on its corner and a count of nothing its red mark, the count in a card's bar instead,
+ * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row, or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions, outlined as a source heading's: a feed's
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
  * Create route for a profile, and Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
  * when several are open).
  * Variant predicate: a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
  * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
- * search. Text filters the rows, and the stored tags or lists it found of a bundle or a profile stand under its Name, its detail
- * opening on that search.
+ * search, and a test that failed says so, as a route's does. Text filters the rows, and the stored tags or lists it found of a
+ * bundle or a profile stand under its Name, its detail opening on that search.
  * Worst-case fit: names and addresses truncate inside their cell, the count never; on a phone a card's lines wrap and its count and
  * actions keep their bar. */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
@@ -32,8 +32,8 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
-import { Quiet, TONE_TEXT } from "@/components/status"
-import { actions, ApiError, errorWords, newId } from "@/lib/api"
+import { Quiet, RatingMark, ToneNote } from "@/components/status"
+import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
 import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
@@ -66,7 +66,7 @@ const pressesRow = (e: MouseEvent<HTMLElement>) =>
 
 const n = (count: number) => count.toLocaleString("en-US")
 
-/** What a list holds, beside its name: "18 entries", "6 tags", "4 sections", "48.2k domains"; none before a feed's first snapshot. */
+/** What a list holds, beside its name: "18 entries", "6 tags", "4 rulesets", "48.2k domains"; none before a feed's first snapshot. */
 function holdsWords(list: MatchSourceView): string | null {
   if (list.kind === "manual") {
     const s = list.slices[0]
@@ -74,7 +74,7 @@ function holdsWords(list: MatchSourceView): string | null {
   }
   if (list.fetch.workedAt === null) return null
   if (list.holds.kind === "geodat") return `${n(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"}`
-  if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "section")
+  if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "ruleset")
   const s = list.slices[0]
   if (!s) return null
   const domains = `${compact(s.domains)} ${s.domains === 1 ? "domain" : "domains"}`
@@ -108,7 +108,9 @@ const renamed = (list: MatchSourceView, name: string): MatchSourceInput =>
   (list.kind === "manual" ? { kind: "manual", name } : { kind: "feed", name, refreshEverySeconds: list.refreshEverySeconds, paused: list.paused })
 
 /** A row's name: [chevron · kind icon · name], the press that expands it, then its pencil, which swaps it for `NameEdit`'s field in
- * place. The rename commits at once; a name the daemon refuses opens the field again on what was sent. */
+ * place. The rename commits at once; a name the daemon refuses opens the field again on what was sent. A troubled list's kind icon
+ * carries its trouble's dot on its corner, as the Menu button carries the list's, so no name moves and the row stays one line. The
+ * dot is not heard: the row's failing Refresh or its count of nothing says the trouble. */
 function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceView; view: View; open: boolean; detail: string; onToggle: () => void }) {
   const rename = useControl(actions.list(list.id), "rename")
   const [renaming, setRenaming] = useState(false)
@@ -149,7 +151,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
       <button type="button" aria-expanded={open} aria-controls={open ? detail : undefined} onClick={onToggle}
         className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -mx-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
         <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
-        <KindIcon list={list} />
+        <TroubledKind list={list} />
         <span className={cn("min-w-0 truncate font-medium", list.kind === "feed" && list.holds.kind === "geodat" && "font-mono")} title={list.name}>{list.name}</span>
       </button>
       <span className="sr-only">{kindWords(list)}</span>
@@ -157,6 +159,18 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
         <Button ref={pencil} size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground ml-1 shrink-0" aria-label={`Rename ${list.name}`} disabled={pending}
           onClick={() => setRenaming(true)}><PencilIcon /></Button>
       </Tip>
+    </span>
+  )
+}
+
+/** A list's kind icon, with its trouble's dot on its corner while it has one. */
+function TroubledKind({ list }: { list: MatchSourceView }) {
+  const trouble = listTrouble(list)
+  if (trouble === null) return <KindIcon list={list} />
+  return (
+    <span data-slot="list-trouble" title={trouble.words} className="relative inline-flex shrink-0">
+      <KindIcon list={list} />
+      <RatingMark rating={trouble.tone === "bad" ? "bad" : "unstable"} className="absolute -top-0.5 -right-0.5 size-1.5" />
     </span>
   )
 }
@@ -175,11 +189,11 @@ function HoldsCount({ list, count }: { list: MatchSourceView; count: string }) {
   return <Fact lines={lines} className={cn("text-muted-foreground justify-center", quiet)}><Dotted>{count}</Dotted></Fact>
 }
 
-/** What a list holds, in red where none of it is usable; nothing before a feed's first snapshot. */
+/** What a list holds, in red with its mark where none of it is usable; nothing before a feed's first snapshot. */
 function ListCount({ list }: { list: MatchSourceView }) {
   const count = holdsWords(list)
   if (count === null) return null
-  if (listTrouble(list)?.kind === "empty") return <span className={cn("shrink-0 whitespace-nowrap tabular-nums", TONE_TEXT.bad)}>{count}</span>
+  if (listTrouble(list)?.kind === "empty") return <ToneNote tone="bad" className="shrink-0 gap-1 whitespace-nowrap tabular-nums">{count}</ToneNote>
   return <HoldsCount list={list} count={count} />
 }
 
@@ -384,7 +398,7 @@ function useWideRow(): boolean {
 }
 
 const ListsWaiting = () => (
-  <div className="flex flex-col gap-3" aria-busy aria-label="Loading lists…">
+  <div className="flex flex-col gap-3" aria-busy aria-label="Loading rulesets…">
     <Skeleton className="h-7 w-full rounded-md" />
     <Skeleton className="h-64 w-full rounded-lg" />
   </div>
@@ -490,7 +504,8 @@ function Lists({ view }: { view: View }) {
   const match = useMatch(destination && asked !== "" ? { query: asked } : null)
   /* An answer stands for the destination it was asked of, never for one typed since. */
   const test = destination && match.data !== undefined && match.data.normalized === typed.toLowerCase().replace(/\.$/, "") ? match.data : null
-  const refused = destination && match.error instanceof ApiError && match.error.reason !== null ? errorWords(match.error) : null
+  /* A test that failed, refused or unanswered, says why beside the search, as a route's does, and draws nothing on the rows. */
+  const failed = destination && match.isError ? testFailedWords(match.error) : null
   /* A destination still settling or on its way draws nothing on the rows until its answer lands. */
   const pending = destination && test === null && !match.isError
 
@@ -571,7 +586,7 @@ function Lists({ view }: { view: View }) {
         <Button className="shrink-0" onClick={add}>
           <PlusIcon />Add
         </Button>
-        {refused !== null && <Quiet className="basis-full" aria-label={`${typed}: ${refused}`}><span role="status">{refused}</span></Quiet>}
+        {failed !== null && <ToneNote tone="warn" role="status" data-slot="test-status" className="basis-full">{failed}</ToneNote>}
       </Toolbar>
       {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
       {rows.length === 0 ? (

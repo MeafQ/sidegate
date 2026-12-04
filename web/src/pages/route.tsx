@@ -6,6 +6,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "react-rout
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
+import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, TextLink } from "@/components/card"
@@ -20,13 +21,13 @@ import { routeTroubles } from "@/components/nav"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { bodyOf, drawnOf, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
-import { CARD, CONTROLS, DIM, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
+import { CARD, CONTROLS, DIM, DOWN, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
 import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
 import { DeleteButton } from "@/components/source-heading"
-import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
-import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
+import { FaultIcon, Quiet, RatingMark, TONE_TEXT, ToneNote } from "@/components/status"
+import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
@@ -310,7 +311,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
           </div>
           {matchError !== null ? (
-            <span role="status" data-slot="test-status" className={TONE_TEXT.warn}>{matchError instanceof ApiError ? errorWords(matchError) : "Couldn't test"}</span>
+            <ToneNote tone="warn" role="status" data-slot="test-status">{testFailedWords(matchError)}</ToneNote>
           ) : earlier !== undefined && <Quiet>Domain rule {earlier + 1} may match first on TCP</Quiet>}
         </div>
 
@@ -324,7 +325,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                     <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} sorting={dragging !== null}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
                       exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, (exit) => changeRule(rule.key, { exit }))}
-                      segment={segments[i]?.node}
+                      segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
                 </ol>
@@ -344,7 +345,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           )}
 
           <section aria-label="Everything else" data-match={defState ?? undefined}
-            className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : FALLBACK, defState === "missed" && DIM)}>
+            className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : [FALLBACK, defSegment.down && DOWN], defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @row/main:block" /></span>
               <div className={cn(MATCHES, "flex min-h-10 min-w-0 items-center px-2")}>
@@ -368,13 +369,14 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           <DraftBar
             status={(
               <>
-                {barRefusal !== null && <p role="alert" className="text-destructive">{barRefusal}</p>}
+                {barRefusal !== null && <FieldError>{barRefusal}</FieldError>}
                 {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
                 {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
-                  <TextLink className="text-warning mr-auto" onClick={toMissing}>
+                  <TextLink className="text-warning mr-auto gap-1.5" onClick={toMissing}>
+                    <FaultIcon tone="warn" />
                     <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
                   </TextLink>
-                ) : isNew && rules.length === 0 ? <Quiet className="text-warning">Add at least one rule to create</Quiet>
+                ) : isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
                   : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
                   : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
               </>

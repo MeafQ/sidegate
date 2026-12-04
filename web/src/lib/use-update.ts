@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { CancelledError, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { dismiss, say, type Said } from "@/components/toast"
 import { ApiError, api, signIn, updateControls, type UpdateView } from "@/lib/api"
+import { httpStatus } from "@/lib/format"
 import { keys } from "@/lib/keys"
 import { sessionRead, updateRead } from "@/lib/queries"
 import { refusalWords, toastWhy } from "@/lib/troubles"
@@ -39,7 +40,7 @@ function ending(id: ControlKey, what: string, error: unknown): Said {
   const danger = (why: string, button: Said["button"] = null): Said => ({ id, mark: "danger", what, why, muted: null, button, stays: button !== null })
   if (!(error instanceof ApiError) || unsure(error)) return danger("timed out")
   if (error.kind === "login") return danger(error.status === 401 ? "session expired" : "UniFi refused", { word: "Sign in" })
-  if (error.reason === null) return danger(`HTTP ${error.status}`)
+  if (error.reason === null) return danger(httpStatus(error.status))
   return danger(toastWhy(refusalWords({ reason: error.reason, detail: error.detail, message: error.message })))
 }
 

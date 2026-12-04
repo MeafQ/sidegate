@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleIcon, CircleOffIcon, CircleXIcon, ClockIcon, HistoryIcon, LayersIcon, RssIcon, ServerIcon, type LucideIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -15,8 +15,8 @@ import { cn } from "@/lib/utils"
 export type Mark = "ok" | "warning" | "danger" | "working" | "waiting" | "queued" | "none" | "off"
 const MARKS: Record<Mark, ReactNode> = {
   ok: <CircleCheckIcon className="text-success" aria-hidden />,
-  warning: <CircleAlertIcon className="text-warning" aria-hidden />,
-  danger: <CircleXIcon className="text-destructive" aria-hidden />,
+  warning: <FaultIcon tone="warn" />,
+  danger: <FaultIcon tone="bad" />,
   working: <Spinner />,
   waiting: <ClockIcon aria-hidden />,
   queued: <CircleDashedIcon aria-hidden />,
@@ -78,9 +78,36 @@ export function PingFigures({ p50, p95, p95ClassName }: { p50: number; p95: numb
 /** A trouble's colour, in the heading and the list alike. */
 export const TONE_TEXT = { warn: "text-warning", bad: "text-destructive" } as const satisfies Record<Tone, string>
 
-/** A trouble's words in its colour, with no mark beside them. */
+/** A trouble's shape, so its tone never rests on colour alone: amber's circled !, red's circled ×. The app's one owner of both. */
+const TONE_ICON = { warn: CircleAlertIcon, bad: CircleXIcon } as const satisfies Record<Tone, LucideIcon>
+
+/** A trouble's mark, in its tone's colour, or `muted` where the words beside it are no trouble's, as a read that failed. Words beside
+ * it say what it means, so it is not heard. */
+export function FaultIcon({ tone, muted = false, className }: { tone: Tone; muted?: boolean; className?: string }) {
+  const Icon = TONE_ICON[tone]
+  return <Icon aria-hidden data-fault={tone} className={cn("size-3.5 shrink-0", muted ? "text-muted-foreground" : TONE_TEXT[tone], className)} />
+}
+
+/** A trouble's chip ground, the rule card's and Rulesets' slice flags alike: its tint mixed into the page's ground, so its words keep
+ * their contrast in either theme. */
+export const TONE_CHIP = {
+  bad: "border-destructive/35 bg-[color-mix(in_oklab,var(--destructive)_12%,var(--background))] text-destructive shadow-none dark:border-destructive/30 dark:bg-destructive/15",
+  warn: "border-warning/35 bg-[color-mix(in_oklab,var(--warning)_14%,var(--background))] text-warning shadow-none dark:border-warning/30 dark:bg-warning/15",
+} as const satisfies Record<Tone, string>
+
+/** A trouble's words in its colour, with no mark beside them: where a dot or a mark beside it already carries its tone. */
 export function Toned({ tone, children, className }: { tone: Tone; children: ReactNode; className?: string }) {
   return <span className={cn("whitespace-nowrap", TONE_TEXT[tone], className)}>{children}</span>
+}
+
+/** A trouble's words in its colour, led by its mark: a note that stands alone, with nothing else beside it to carry its tone. Words
+ * that must cut come wrapped in their own `truncate` span. */
+export function ToneNote({ tone, children, className, ...props }: { tone: Tone; children: ReactNode; className?: string } & Pick<ComponentProps<"span">, "role" | "id" | "aria-label" | "title"> & { "data-slot"?: string }) {
+  return (
+    <span {...props} data-tone={tone} className={cn("inline-flex min-w-0 items-center gap-1.5", TONE_TEXT[tone], className)}>
+      <FaultIcon tone={tone} />{children}
+    </span>
+  )
 }
 
 /** Waiting: a skeleton where a value will stand, or the value already known in muted words, and a spinner where its number goes.

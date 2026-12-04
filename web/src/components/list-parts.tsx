@@ -4,10 +4,11 @@ import type { ReactNode } from "react"
 import { Link } from "react-router"
 import { ListIcon, PackageIcon, RssIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
-import { Quiet } from "@/components/status"
+import { FaultIcon, Quiet, TONE_CHIP } from "@/components/status"
 import { addressParts, bucketLabel, countWords, kindOf, type ListKind } from "@/lib/lists"
 import type { FeedView, MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
 import { routeAt, ruleAt } from "@/lib/slots"
+import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 const ICONS: Record<ListKind, LucideIcon> = { manual: ListIcon, single: RssIcon, geosite: TagIcon, geoip: TagIcon, profile: PackageIcon }
@@ -52,10 +53,16 @@ export function RouteLinks({ uses, className }: { uses: readonly RouteUse[]; cla
   )
 }
 
-/** A quiet neutral mark beside a frozen tag or profile bucket inside Rulesets' expanded tables: Removed, No usable entries. */
-export const Flag = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <span className={cn("bg-muted text-muted-foreground border-border inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium pointer-coarse:text-xs", className)}>{children}</span>
+/** A failing tag's or profile bucket's mark inside Rulesets' expanded tables, Removed or No usable entries, tinted and marked as a
+ * troubled chip in a route's rule is: amber while it still holds a snapshot, red once it holds nothing. */
+export const Flag = ({ tone, className, children }: { tone: Tone; className?: string; children: ReactNode }) => (
+  <span data-slot="slice-flag" data-trouble={tone} className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[11px] font-medium pointer-coarse:text-xs", TONE_CHIP[tone], className)}>
+    <FaultIcon tone={tone} className="size-3" />{children}
+  </span>
 )
+
+/** A failing slice's tone: amber while it still holds entries from its last snapshot, red once it holds none. */
+export const sliceTone = ({ domains, ips }: { domains: number; ips: number }): Tone => (domains + ips > 0 ? "warn" : "bad")
 
 /** A slice by its own name: a tag, a profile's list in words, or the whole ruleset. */
 export const sliceWords = (slice: string): string => (slice === "" ? "whole ruleset" : bucketLabel(slice) ?? slice)

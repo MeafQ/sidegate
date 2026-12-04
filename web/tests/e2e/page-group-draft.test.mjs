@@ -121,7 +121,8 @@ describe("a new group's draft", () => {
       })
       await createButton(page).click()
       await page.clock.fastForward(31_000)
-      await toast(page, "timed out").waitFor()
+      await page.locator("[data-slot=draft-bar]").getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0, "the bar says it, and no toast does")
       await boxOf(page, "Amsterdam").click()
       await until(async () => await tickedOf(page, "Amsterdam"), "Amsterdam ticked after no answer")
       await createButton(page).click()
@@ -140,7 +141,8 @@ describe("a new group's draft", () => {
     }
   })
 
-  /** A draft ticked at Paris whose Save lands at the daemon and loses every answer, with the view's reads held: Request timed out. */
+  /** A draft ticked at Paris whose Save lands at the daemon and loses every answer, with the view's reads held: Request timed out in
+   * its bar, with its Retry, and no toast. */
   async function draftLandedUnheard(page, name = "") {
     await draftGroup(page)
     await page.keyboard.type(name)
@@ -159,10 +161,11 @@ describe("a new group's draft", () => {
     })
     await createButton(page).click()
     await page.clock.fastForward(31_000)
-    await toast(page, "timed out").waitFor()
+    await page.locator("[data-slot=draft-bar]").getByText("Request timed out", { exact: true }).waitFor()
+    assert.equal(await toast(page, "timed out").count(), 0, "the bar says it, and no toast does")
     return { creates, release }
   }
-  test("17. after no answer, Cancel asks before the typed draft goes, and the question's Discard leaves with the toast's Retry", async () => {
+  test("17. after no answer, Cancel asks before the typed draft goes, and the question's Discard leaves with the bar's Retry, saying nothing after", async () => {
     const { page, close } = await open("servers", { clock: true })
     try {
       const { creates, release } = await draftLandedUnheard(page, "Fast EU")
@@ -176,7 +179,8 @@ describe("a new group's draft", () => {
       await cancelOf(page).click()
       await ask.getByRole("button", { name: "Discard" }).click()
       await page.waitForURL(/\/servers$/)
-      await until(async () => (await toast(page, "timed out").count()) === 0, "Discard takes the toast")
+      await page.clock.fastForward(1_000)
+      assert.equal(await toast(page, "timed out").count(), 0, "Discard takes the no answer, and no toast says it after")
       release()
       await page.clock.fastForward(31_000)
       assert.equal(creates.length, sent, "nothing sent after")

@@ -51,7 +51,7 @@ describe("Rulesets", () => {
       /* Single-line rows: no trouble sublines under Name; fetch failures live behind the amber/red Refresh button, as in Sources. */
       assert.equal(await table(page).locator("[data-slot=row-trouble]").count(), 0)
       /* What each list holds, quiet beside its name. */
-      for (const [id, words] of [["geosite", "5 tags"], ["roscom", "4 sections"], ["work", "18 entries"], ["ads", "48.2k domains"]]) {
+      for (const [id, words] of [["geosite", "5 tags"], ["roscom", "4 rulesets"], ["work", "18 entries"], ["ads", "48.2k domains"]]) {
         assert.match(await cell(page, id, 0).innerText(), new RegExp(`${words}`), `${id}: ${words}`)
       }
       assert.doesNotMatch(await cell(page, "roscom", 0).innerText(), /cells?\b/, "no cells said")
@@ -380,7 +380,7 @@ describe("Rulesets", () => {
       for (const id of unused) assert.equal(await page.locator(`[data-slot=lists-cards] li[data-list="${id}"] a`).count(), 0, `${id} has no route link`)
       /* A feed's count at the bar's start, its Refresh and buttons at its end. */
       const roscomBar = roscom.locator("> .border-t").first()
-      const [sectionsBox, roscomDelete, roscomBox] = [await roscomBar.getByText("4 sections", { exact: true }).boundingBox(), await roscomBar.getByRole("button", { name: "Delete RoscomVPN" }).boundingBox(), await roscomBar.boundingBox()]
+      const [sectionsBox, roscomDelete, roscomBox] = [await roscomBar.getByText("4 rulesets", { exact: true }).boundingBox(), await roscomBar.getByRole("button", { name: "Delete RoscomVPN" }).boundingBox(), await roscomBar.boundingBox()]
       assert.ok(sectionsBox.x - roscomBox.x < 4 && roscomBox.x + roscomBox.width - (roscomDelete.x + roscomDelete.width) < 4, "the bar balanced")
       const closedBg = await roscom.evaluate((el) => getComputedStyle(el).backgroundColor)
       await roscom.getByRole("button", { name: "RoscomVPN", exact: true }).click()
@@ -451,7 +451,7 @@ describe("a profile's detail", () => {
       const detail = detailOf(page)
       const lists = detail.locator("tr[data-slice]")
       assert.deepEqual(await lists.evaluateAll((rs) => rs.map((r) => r.getAttribute("data-slice"))), ["block:domains", "proxy:domains", "direct:domains", "direct:ips"])
-      assert.deepEqual(await detail.locator("th").allInnerTexts(), ["Section", "Entries", "Used by"])
+      assert.deepEqual(await detail.locator("th").allInnerTexts(), ["Ruleset", "Entries", "Used by"])
       assert.match(await detail.locator('[data-slice="block:domains"]').innerText(), /^Block sites\s+743 domains\s+Work$/)
       assert.match(await detail.locator('[data-slice="proxy:domains"]').innerText(), /^Proxy sites\s+1,906 domains\s+Home$/)
       assert.match(await detail.locator('[data-slice="direct:ips"]').innerText(), /^Direct IPs\s+36,912 IPs\s+Home$/)

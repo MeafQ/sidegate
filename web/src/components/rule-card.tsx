@@ -4,22 +4,23 @@
  * Slots: [grip] [n] [match box: every chip wrapping freely, each with its ×, then full-height `+` on the right opening the popover] |
  * [→ Exit, 176px] [what its Exit does now, 112px] [× on a wide page, ⋯ on a phone]. On a phone the matches take the row's width,
  * and the Exit and what it does a line of their own under them, after a ↳, with the ⋯ at its end: what reads first takes the keys
- * first. A chip is the name of a ref or an entry, a troubled one led by a warning sign whose card says why; lit by a destination
- * test, the brand's edge or a firmer one.
+ * first. A chip is the name of a ref or an entry, a troubled one led by its tone's fault mark whose card says why; lit by a
+ * destination test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
- * where the winning Exit is offline; `still` while the grip moves nothing; `locked` while the route's Save is out. Held by a drag, a rule
+ * where the winning Exit is offline; a rule whose own Exit can carry nothing now (`down`) keeps a faint red edge at rest; `still` while the grip moves nothing; `locked` while the route's Save is out. Held by a drag, a rule
  * lifts on the brand's edge and ring with a deep shadow, its grip lit, and the others quiet to 60% while it is held (`sorting`).
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
 import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { FieldError } from "@/components/ui/field"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import { Tip, type Line } from "@/components/card"
-import { TONE_TEXT } from "@/components/status"
+import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
 import { Found, litOf, MatchMenu, REF_ICON, withoutItem, type Lit, type Pin } from "@/components/rule-input"
 import type { MatchSourceView } from "@/lib/schema"
@@ -60,6 +61,8 @@ export const CARD = "bg-card text-card-foreground min-w-0 rounded-lg border shad
 export const WON = "border-brand bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))]"
 export const WON_DOWN = "border-destructive bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]"
 export const SHADOWED = "border-foreground/30"
+/** A card whose Exit can carry nothing now, Offline or No servers: a faint red edge, beside the segment that says so with its mark. */
+export const DOWN = "border-destructive/40"
 export const DIM = "opacity-45"
 /** The rule a drag holds, lifted over the rest, and the rules beside it while it is held. */
 const HELD = "relative z-20 border-brand ring-2 ring-brand shadow-[0_14px_28px_-8px_rgb(0_0_0_/_0.22)] dark:shadow-[0_16px_32px_-8px_rgb(0_0_0_/_0.7)]"
@@ -69,7 +72,7 @@ const HELD_ASIDE = "opacity-75"
  * winning rule's Exit is offline (`down`). */
 export type RuleSearch = { readonly words: string; readonly verdict: RuleVerdict | null; readonly dim: boolean; readonly down: boolean }
 
-export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting, search, exit, segment, pin, editing, onEditing, onChange, onRemove, onMove }: {
+export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting, search, exit, segment, down, pin, editing, onEditing, onChange, onRemove, onMove }: {
   rule: DraftRule; n: number; total: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]
   still: boolean; locked: boolean
   /** Some rule is held by a drag. */
@@ -79,6 +82,8 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
   exit: ReactNode
   /** What the Exit does now, a RouteSegment, or what stands in for one. */
   segment: ReactNode
+  /** Its Exit can carry nothing now: Offline, or No servers. */
+  down: boolean
   pin: Pin | null
   /** Its match popover is open. */
   editing: boolean
@@ -96,7 +101,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
   return (
     <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={`Rule ${n}`}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn(CARD, "outline-none", state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
+      className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
         isDragging && HELD)}>
       <div className={HEADER}>
         <span className={LEAD}>
@@ -127,7 +132,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
         </span>
       </div>
-      {pin !== null && <p role="alert" data-slot="rule-refusal" className="text-destructive px-3 pb-2 text-[0.6875rem] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</p>}
+      {pin !== null && <FieldError data-slot="rule-refusal" className="px-3 pb-2 text-[0.6875rem] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</FieldError>}
     </li>
   )
 }
@@ -140,22 +145,18 @@ const CHIP_LIT = {
   won: "border-brand bg-[color-mix(in_oklab,var(--brand)_12%,var(--background))] text-foreground shadow-none dark:border-brand dark:bg-[color-mix(in_oklab,var(--brand)_12%,transparent)]",
   shadowed: "border-foreground/45 bg-background text-foreground shadow-none dark:border-foreground/45 dark:bg-transparent",
 } as const
-const CHIP_TROUBLE = {
-  bad: "border-destructive/35 bg-[color-mix(in_oklab,var(--destructive)_12%,var(--background))] text-destructive shadow-none dark:border-destructive/30 dark:bg-destructive/15",
-  warn: "border-warning/35 bg-[color-mix(in_oklab,var(--warning)_14%,var(--background))] text-warning shadow-none dark:border-warning/30 dark:bg-warning/15",
-} as const
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5"
 
 /** An item as its chip draws it: lit, troubled, or plain, a ruleset led by its kind's icon; a text search's words marked; its × taking
- * it out of the rule. A troubled chip leads with a warning sign in its tint instead, and its card, on hover or the ×'s focus, says why
+ * it out of the rule. A troubled chip leads with its tone's fault mark instead, and its card, on hover or the ×'s focus, says why
  * and what it still holds; the × is described by the same words, so the tint is never the only telling. */
 function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
   const trouble = lit ? null : item.trouble
   const why = useId()
   const chip = (
-    <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && CHIP_TROUBLE[trouble.tone])} title={trouble ? undefined : item.label}>
-      {trouble ? <TriangleAlertIcon aria-hidden className="size-3 shrink-0" /> : item.kind !== null && <RefMark kind={item.kind} />}
+    <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && TONE_CHIP[trouble.tone])} title={trouble ? undefined : item.label}>
+      {trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <RefMark kind={item.kind} />}
       <span className={cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")}><Found text={item.label} query={words} /></span>
       {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
       <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} title={trouble ? undefined : "Remove"} disabled={locked} onClick={onRemove}

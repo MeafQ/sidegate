@@ -17,7 +17,7 @@ import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
-import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, type Dot, type Tone, type Trouble } from "@/lib/troubles"
+import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble } from "@/lib/troubles"
 import { refTrouble } from "@/lib/lists"
 import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
@@ -86,6 +86,13 @@ export function useStandings() {
 
 /** A trouble's tone as a dot's colour. */
 const TONE_RATING = { bad: "bad", warn: "unstable" } as const satisfies Record<Tone, Rating>
+
+/** A page's entry icon in its worst trouble's colour, as the dot beside a source's or group's name is: Dashboard's, Routes' and
+ * Rulesets' alike. Its troubles' words under its name say what the colour means. */
+const troubleTint = (troubles: readonly Trouble[]) => { const t = worstTrouble(troubles); return t ? TONE_TEXT[t.tone] : undefined }
+
+/** An entry's rating, for the Menu's reveal: its worst trouble's. */
+const troubleRating = (troubles: readonly Trouble[]) => { const t = worstTrouble(troubles); return t ? TONE_RATING[t.tone] : undefined }
 
 /** Rulesets' trouble, as its entry in the list says it. */
 export function useListsTrouble(): Trouble[] {
@@ -251,7 +258,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>
-      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon />} troubles={board.troubles} rating={board.troubles[0] && TONE_RATING[board.troubles[0].tone]}
+      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon className={troubleTint(board.troubles)} />} troubles={board.troubles} rating={troubleRating(board.troubles)}
         onClick={(e) => { if (beside && pathname === "/" && board.first) { e.preventDefault(); showTile(board.first.id) } }} />
       {/* The scrollbar floats over the list and takes no room, so a row here is as wide as Dashboard. The margin and padding leave
           room for a focused entry's ring, and the block display lets a long name be cut where the scroller's table would grow. */}
@@ -270,8 +277,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
                   {routes.map((sr) => {
                     const to = routeAt(sr.id)
                     const troubles = routeTroubles(sr, view.data)
-                    const rating = troubles[0] && TONE_RATING[troubles[0].tone]
-                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<SplitIcon className={cn(rating === "bad" ? "text-destructive" : rating === "unstable" && "text-warning")} />} troubles={troubles} rating={rating} />
+                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<SplitIcon className={troubleTint(troubles)} />} troubles={troubles} rating={troubleRating(troubles)} />
                   })}
                 </div>
               )}
@@ -292,7 +298,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="flex flex-col gap-0.5">
-        <ListItem to={LISTS} at={listsAt} label="Rulesets" count={view.data?.lists.length || undefined} media={<ListTreeIcon />} troubles={lists} rating={lists[0] && TONE_RATING[lists[0].tone]} />
+        <ListItem to={LISTS} at={listsAt} label="Rulesets" count={view.data?.lists.length || undefined} media={<ListTreeIcon className={troubleTint(lists)} />} troubles={lists} rating={troubleRating(lists)} />
         <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
         <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
       </div>

@@ -15,11 +15,11 @@ import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact } from "@/components/card"
-import { DraftActions, NoAnswer, NoAnswerRetry, RetryButton } from "@/components/commit"
+import { DraftActions, NoAnswerRetry, RetryButton } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
 import { RefreshField, TextMark, type Refresh } from "@/components/source-details"
 import { asked, type Asked } from "@/components/source-heading"
-import { Toned } from "@/components/status"
+import { ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords } from "@/lib/api"
 import { counted, DEFAULT_REFRESH } from "@/lib/format"
 import { fitName, listNameTaken, nameTooLong, subscriptionHosts, urlName } from "@/lib/lists"
@@ -36,13 +36,13 @@ export const everyOf = ({ seconds, paused }: Refresh): Refresh => ({ seconds: se
 /** Formats and limits, as Add says them; a pasted list's editor, `manual`, says only what pasted entries take. */
 export const Limits = ({ manual = false }: { manual?: boolean }) => (
   <Fact label="Formats & limits" lines={manual ? [
-    { name: "Limit", words: "250,000 entries per list" },
+    { name: "Limit", words: "250,000 entries per ruleset" },
     { name: "Format", words: "One domain (matches subdomains) or IPv4 CIDR per line" },
   ] : [
-    { name: "Limit", words: "250,000 entries per list" },
+    { name: "Limit", words: "250,000 entries per ruleset" },
     { name: "Formats", words: "Plain, Clash/Mihomo YAML or .mrs, Surge, AdGuard, hosts, sing-box JSON or .srs" },
     { name: "Bundles", words: "geosite.dat, geoip.dat: one feed; a route loads each tag it refers to" },
-    { name: "Profiles", words: "Happ or INCY routing profile JSON: one feed of its lists, refreshed together" },
+    { name: "Profiles", words: "Happ or INCY routing profile JSON: one feed of its rulesets, refreshed together" },
   ]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1">
     <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
     <span>Formats &amp; limits</span>
@@ -125,7 +125,7 @@ const existingOf = (inspection: Inspection) => (inspection.kind === "read" && in
 function readWords(read: ListRead): string {
   switch (read.format) {
     case "single": return `Single ruleset · ${counted(read.entries.domains + read.entries.ips, "entry", "entries")}`
-    case "profile": return `Profile · ${read.profile.name.trim() || "Unnamed"} · ${counted(read.profile.buckets.length, "list")}`
+    case "profile": return `Profile · ${read.profile.name.trim() || "Unnamed"} · ${counted(read.profile.buckets.length, "ruleset")}`
     default: return `${read.format} bundle · ${counted(read.tags.length, "tag")}`
   }
 }
@@ -216,24 +216,23 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   const line = "flex min-h-5 min-w-0 items-center gap-2 text-xs"
   const status = (() => {
     if (textError !== null) return <FieldError id={`${f}-text-error`} className={line}><span className="min-w-0 [overflow-wrap:anywhere]">{textError}</span></FieldError>
-    if (unanswered) return <div className={line}><NoAnswer id={`${f}-text-no-answer`} status={form.failedWith} /></div>
     if (url !== null && (inspection.kind === "failed" || (inspection.kind === "running" && inspection.retrying !== null))) {
       const words = `Couldn't read the URL: ${inspection.kind === "failed" ? inspection.words : inspection.retrying}`
       return (
         <span role="alert" className={line}>
-          <Toned tone="bad" className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{words}</Toned>
+          <ToneNote tone="bad"><span className="min-w-0 [overflow-wrap:anywhere]">{words}</span></ToneNote>
           <RetryButton size="xs" busy={inspection.kind === "running"} onClick={retry} />
         </span>
       )
     }
     if (url !== null && inspection.kind === "running") return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner aria-hidden />Reading the URL…</span>
-    if (existing !== null) return <Toned tone="warn" className={line}><span className="truncate">Already added as {existing.name}</span></Toned>
+    if (existing !== null) return <ToneNote tone="warn" className={line}><span className="truncate">Already added as {existing.name}</span></ToneNote>
     const words = read !== null ? readWords(read) : typed.kind === "pasted" ? `Pasted · ${counted(typed.entries, "entry", "entries")}` : "Paste an HTTPS URL, or one domain or IPv4 CIDR per line"
     return <span role="status" className={cn(line, "text-muted-foreground")}><span>{words}</span></span>
   })()
 
   return (
-    <FormDialog title="Add ruleset" description="A URL of a text list, a geosite/geoip bundle, or a routing profile; or entries pasted, one per line" held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title="Add ruleset" description="A URL of a plain-text ruleset, a geosite/geoip bundle, or a routing profile; or entries pasted, one per line" held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
       <div data-slot="add-list" className="flex min-w-0 flex-col gap-4" data-control={action.control}>
         <FieldGroup className="gap-4">
           <Field className="gap-1.5">
@@ -241,7 +240,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
             <InputGroup className="relative">
               <InputGroupTextarea ref={field} id={`${f}-text`} className="read-only:text-muted-foreground field-sizing-fixed h-28 min-h-0 overflow-y-auto pr-10 font-mono" value={draft.text}
                 placeholder={"https://…\nexample.com\n1.1.1.1/32"} spellCheck={false} readOnly={out}
-                aria-invalid={textError !== null || undefined} aria-describedby={textError !== null ? `${f}-text-error` : unanswered ? `${f}-text-no-answer` : undefined}
+                aria-invalid={textError !== null || undefined} aria-describedby={textError !== null ? `${f}-text-error` : form.unheard ? `${f}-no-answer` : undefined}
                 onChange={(e) => form.edit({ text: e.target.value })} />
               {typed.kind === "url" ? <TextMark kind="url" label="URL" /> : typed.kind === "pasted" ? <TextMark kind="pasted" label={counted(typed.entries, "entry", "entries")} count={typed.entries} /> : null}
             </InputGroup>
@@ -258,7 +257,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
             </>
           )}
         </FieldGroup>
-        {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
+        {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <div data-slot="add-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <span className="mr-auto"><Limits /></span>
           <DraftActions closes busy={out} slow={form.slow} canSave={can} discardLabel="Cancel" saveLabel="Add" onSave={press} />

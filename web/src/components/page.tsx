@@ -7,14 +7,16 @@
  * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
-import { CircleXIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { RotateCcwIcon, XIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { ActionCard, Fact } from "@/components/card"
 import { BusyButton } from "@/components/commit"
-import { Quiet } from "@/components/status"
+import { FaultIcon, Quiet, TONE_TEXT } from "@/components/status"
 import { ApiError } from "@/lib/api"
+import { httpStatus, TIMEOUT } from "@/lib/format"
+import type { Tone } from "@/lib/troubles"
 import { focusLost, focusQuietly, usable, useHoldsKeys } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
@@ -41,7 +43,7 @@ export function Toolbar({ children }: { children?: ReactNode }) {
 export function failedWords(error: unknown): string {
   if (!(error instanceof ApiError)) return "Failed to load"
   if (error.kind === "mismatch") return "Page out of date"
-  return error.kind === "network" ? "Timeout" : `HTTP ${error.status}`
+  return error.kind === "network" ? TIMEOUT : httpStatus(error.status)
 }
 
 /** Which place's Retry was pressed for a failed read, by the error it answers, so one read's other Retries know it wasn't theirs. */
@@ -76,13 +78,13 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
   if (place !== "page") {
     return (
       <span role="alert" data-read-failed className={cn("text-muted-foreground flex items-center gap-2", place === "row" && "w-full")}>
-        <CircleXIcon aria-hidden className="size-3.5 shrink-0" /><span className={cn(place === "row" && "min-w-0 flex-1")}>{words}</span><RetryRead error={error} retry={retry} retrying={retrying} place={here} />
+        <FaultIcon tone="bad" muted /><span className={cn(place === "row" && "min-w-0 flex-1")}>{words}</span><RetryRead error={error} retry={retry} retrying={retrying} place={here} />
       </span>
     )
   }
   return (
     <Alert data-read-failed className="bg-muted/50 text-muted-foreground flex min-h-10 items-center gap-2 py-1.5 pr-1.5 *:[svg]:translate-y-0">
-      <CircleXIcon aria-hidden className="size-3.5 shrink-0" />
+      <FaultIcon tone="bad" muted />
       <span className="min-w-0 flex-1">{words}</span>
       <RetryRead error={error} retry={retry} retrying={retrying} place={here} />
     </Alert>
@@ -92,10 +94,10 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
 /** What failed where its place is one fact wide: the muted cross there, a button whose card, opened on a click, is one line, the
  * reason muted, with its fix, `action`, on it. With no fix on the page it is a plain card, opened as any fact's. What names the place, as
  * the week's "7d", stands before the cross, and `markClassName` gives the cross the room its value would have taken, so nothing
- * moves. */
-export function Cross({ what, words, action, className, markClassName, children }: { what: string; words: string; action?: ReactNode; className?: string; markClassName?: string; children?: ReactNode }) {
-  const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], label: `${what}: ${words}`, className: cn("text-muted-foreground items-center", className) }
-  const mark = <>{children}<span className={cn("flex items-center", markClassName)}><CircleXIcon aria-hidden className="size-3.5" /></span></>
+ * moves. A failure that is a trouble of its own, as an interrupted update, takes its `tone`'s mark and colour instead. */
+export function Cross({ what, words, tone, action, className, markClassName, children }: { what: string; words: string; tone?: Tone; action?: ReactNode; className?: string; markClassName?: string; children?: ReactNode }) {
+  const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], label: `${what}: ${words}`, className: cn("text-muted-foreground items-center", tone && TONE_TEXT[tone], className) }
+  const mark = <>{children}<span className={cn("flex items-center", markClassName)}><FaultIcon tone={tone ?? "bad"} muted={tone === undefined} /></span></>
   return action === undefined ? <Fact {...shared} cue="box" className={cn("justify-center", shared.className)}>{mark}</Fact> : <ActionCard {...shared} action={action}>{mark}</ActionCard>
 }
 

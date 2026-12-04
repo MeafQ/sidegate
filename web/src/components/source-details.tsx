@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
-import { ChevronRightIcon, CircleXIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon } from "lucide-react"
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -15,7 +15,7 @@ import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { failedWords, failureOf, ReadFailed, useRead } from "@/components/page"
 import { NumberChoices } from "@/components/pickers"
-import { Quiet } from "@/components/status"
+import { FaultIcon, Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
 import { sourceTextRead, useSourceUrl, useView } from "@/lib/queries"
@@ -197,7 +197,7 @@ export function UrlReveal({ shown, reveal, read, disabled, onReveal }: { shown: 
   if (reveal && read.isError && !read.isFetching) {
     const words = failedWords(read.error)
     return (
-      <InputGroupButton size="icon-xs" aria-label={`URL: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><CircleXIcon /></InputGroupButton>
+      <InputGroupButton size="icon-xs" aria-label={`URL: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><FaultIcon tone="bad" muted /></InputGroupButton>
     )
   }
   const reading = reveal && read.isFetching

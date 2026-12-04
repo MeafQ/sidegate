@@ -2,6 +2,7 @@
  * what its toast says. No React, no fetch, no timers: use-write.ts runs it. */
 import type { ZodType } from "zod"
 import type { SettingsView, View } from "./schema.ts"
+import { httpStatus } from "./format.ts"
 import { refusalWords, toastWhy } from "./troubles.ts"
 
 /** A control's identity across mounts. Built only by `actions.*` in api.ts, so one control is never named two ways. */
@@ -832,9 +833,9 @@ export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "r
   const warning = said("warning")
   switch (ending.kind) {
     case "noAnswer":
-      return danger(ending.status === null ? "timed out" : `HTTP ${ending.status}`, { word: "Retry", act: { kind: "retry", write } })
+      return danger(ending.status === null ? "timed out" : httpStatus(ending.status), { word: "Retry", act: { kind: "retry", write } })
     case "front":
-      return danger(`HTTP ${ending.status}`, ending.retry ? { word: "Retry", act: { kind: "retry", write } } : null)
+      return danger(httpStatus(ending.status), ending.retry ? { word: "Retry", act: { kind: "retry", write } } : null)
     case "refused": {
       const about = how.refused?.(ending.refusal)
       const button: Toast["button"] = about?.open === undefined ? null : { word: "Open", act: { kind: "open", route: about.open } }

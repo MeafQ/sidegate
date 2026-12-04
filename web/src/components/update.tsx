@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react"
-import { ArrowRightIcon, CircleAlertIcon, CircleArrowUpIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react"
+import { ArrowRightIcon, CircleArrowUpIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { Cross, FailedMark, firstControl, useRead, useRecovered } from "@/components/page"
-import { Quiet, ageLine } from "@/components/status"
+import { FaultIcon, Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
@@ -60,7 +60,7 @@ function EndedMark({ ended, guide, onRetry }: { ended: Ended; guide: string | nu
   const action = ended.kind === "recovery" && guide !== null
     ? <Button asChild size="sm" variant="outline" className="shrink-0"><a href={guide} target="_blank" rel="noreferrer" aria-label="Open recovery guide (opens in new tab)" title="Open recovery guide">Recovery guide<ExternalLinkIcon aria-hidden /></a></Button>
     : onRetry && <RetryButton onClick={onRetry} />
-  return <Cross what="Update" words={ended.words} action={action ?? undefined} className={cn("min-w-7 justify-center", ended.kind === "interrupted" && "text-warning", ended.kind === "recovery" && "text-destructive")} />
+  return <Cross what="Update" words={ended.words} action={action ?? undefined} tone={ended.kind === "interrupted" ? "warn" : ended.kind === "recovery" ? "bad" : undefined} className="min-w-7 justify-center" />
 }
 
 /** Why the last check learned nothing, beside Check, whose press is its fix. */
@@ -70,7 +70,7 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   return (
     <Fact label={`Check for updates: ${[words, age].filter(Boolean).join(", ")}`} cue="box" className="text-muted-foreground min-w-7 items-center justify-center"
       lines={[{ words, drawn: <Quiet>{words}</Quiet> }, ...(age ? [ageLine(age, age)] : [])]}>
-      <CircleAlertIcon aria-hidden className="size-3.5" />
+      <FaultIcon tone="warn" muted />
     </Fact>
   )
 }

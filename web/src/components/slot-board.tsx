@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CircleAlertIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -20,7 +20,7 @@ import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, Fact, LinkWords, TextLink, type Line } from "@/components/card"
-import { Pending, PoolMark, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
+import { FaultIcon, Pending, PoolMark, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
@@ -75,13 +75,13 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   }
   switch (state.kind) {
     case "clientDisabled":
-      return <><span className="text-warning min-w-0 flex-1 truncate">VPN Client disabled</span><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
+      return <><ToneNote tone="warn" className="flex-1"><span className="truncate">VPN Client disabled</span></ToneNote><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
     case "clientDeleted": {
       /* Remove asks nothing: UniFi already took the client and its routes, so nothing is left to lose. */
       const busy = isPending(client.phase) || out !== null
       return (
         <>
-          <Fact lines={[{ words: "Deleted in UniFi, with its routes" }]} className="text-warning min-w-0 flex-1"><span className="truncate">Deleted</span></Fact>
+          <Fact lines={[{ words: "Deleted in UniFi, with its routes" }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><FaultIcon tone="warn" /><span className="truncate">Deleted</span></Fact>
           <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>Recreate</ActionButton>
           <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })}>Remove</ActionButton>
         </>
@@ -91,15 +91,15 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
       const { tone, words } = CLIENT_TROUBLES[state.trouble]
       return (
         <>
-          <Toned tone={tone} className="min-w-0 flex-1 truncate">{words}</Toned>
+          <ToneNote tone={tone} className="flex-1"><span className="truncate">{words}</span></ToneNote>
           {state.trouble === "nameTaken" && <Button size="sm" variant="outline" disabled={out !== null} onClick={rename}>Rename</Button>}
         </>
       )
     }
     case "creatingClient": return <Pending words="Creating VPN Client…" />
-    case "noClient": return <span className="text-warning truncate">No VPN Client</span>
+    case "noClient": return <ToneNote tone="warn"><span className="truncate">No VPN Client</span></ToneNote>
     case "connecting": return <Pending words="Connecting…" />
-    case "notConnected": return <span className="text-warning truncate">Not connected</span>
+    case "notConnected": return <ToneNote tone="warn"><span className="truncate">Not connected</span></ToneNote>
     default: return <RouteState route={slot} line={state} view={view} servers={servers} list={list} />
   }
 }
@@ -227,7 +227,7 @@ function routeNow(route: Route, servers: Map<ServerView["id"], ServerView>) {
   if (route.pending) return <Quiet className="whitespace-nowrap">Switching…</Quiet>
   if (route.exit.kind === "block" || route.exit.kind === "direct") return null
   switch (route.status) {
-    case "failed": return <Toned tone="bad">Offline</Toned>
+    case "failed": return <ToneNote tone="bad" className="whitespace-nowrap">Offline</ToneNote>
     case "checking": return <Quiet>Checking…</Quiet>
     case "serving": {
       const on = drawnServer(route)
@@ -401,7 +401,7 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
             <span className="flex min-w-0 flex-1">
               <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
             </span>
-            {note.kind === "offline" ? <Toned tone="bad" className="shrink-0">{words}</Toned> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
+            {note.kind === "offline" ? <ToneNote tone="bad" className="shrink-0 whitespace-nowrap">{words}</ToneNote> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
           </span>
           <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </Button>
@@ -464,7 +464,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
 function OfflineBadge({ words }: { words: string }) {
   return (
     <span data-slot="offline-badge" className="text-destructive inline-flex min-w-0 items-center gap-1 font-medium">
-      <CircleAlertIcon aria-hidden className="size-3 shrink-0" /><span className="truncate">{words}</span>
+      <FaultIcon tone="bad" className="size-3" /><span className="truncate">{words}</span>
     </span>
   )
 }
@@ -522,7 +522,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
           </Button>
         </span>
       </div>
-      {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>Managed in UniFi</Quiet>}
+      {trouble ? <ToneNote tone={CLIENT_TROUBLES[trouble].tone}><span className="truncate">{CLIENT_TROUBLES[trouble].words}</span></ToneNote> : <Quiet>Managed in UniFi</Quiet>}
     </Card>
   )
 }
@@ -646,13 +646,14 @@ const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr)
 /** A box's item in the board's list: the box fills its cell, as tall as the tallest in its row. */
 const BOARD_ITEM = "flex min-w-0 *:min-w-0 *:flex-1"
 
-/** Above the board while any slot is offline, only where the list folds away into the Menu, so it is seen before any tile there: how
- * many, and each by its name, whose press shows its tile. Beside the list its Dashboard entry says the same and shows the first, so
- * the board never moves when a client goes down. The tiles keep their order. Its red reads 6:1 on its tint in both themes. */
+/** Above the board while any slot is offline, only where the page is narrower than a row, as it is where the list folds away into
+ * the Menu, so it is seen before any tile there: how many, and each by its name, whose press shows its tile. Wider, beside the list,
+ * its Dashboard entry says the same and shows the first, so the board never moves when a client goes down. The tiles keep their
+ * order. Its red, the destructive token drawn a quarter of the way to the ink, reads 6:1 on its tint in both themes. */
 function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   return (
-    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] flex min-w-0 md:hidden flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed text-red-800 dark:text-red-200">
-      <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-[color-mix(in_oklab,var(--destructive)_75%,var(--foreground))] flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed @row/main:hidden">
+      <FaultIcon tone="bad" />
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">

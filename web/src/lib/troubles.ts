@@ -164,7 +164,7 @@ export const REFUSAL_WORDS = {
   sourceEmpty: NO_SERVERS,
   builtInEmpty: NO_SERVERS,
   routeGone: "Route gone",
-  listGone: "List gone",
+  listGone: "Ruleset gone",
   sliceEmpty: "Holds nothing",
   repeatedRef: "Already in this route",
   ruleEmpty: "Rule matches nothing",
@@ -172,7 +172,7 @@ export const REFUSAL_WORDS = {
   tooManyEntries: "At most 250,000 entries",
   noUsableEntries: "No domains or IPs",
   badRuleEntry: "Invalid entry",
-  unsupportedFormat: "Not a readable list",
+  unsupportedFormat: "Not a readable ruleset",
   fetchFailed: "Fetch failed",
   badSelection: "Invalid tag selection",
   missingTag: "Tag not in the bundle",
@@ -181,8 +181,8 @@ export const REFUSAL_WORDS = {
   bucketRemoved: "Not in profile",
   badDestination: "Enter a domain or IPv4 address",
   ipv6Destination: "IPv6 is not supported",
-  privateDestination: "Private IPs never match lists",
-  budgetExceeded: "Lists too big for the gateway",
+  privateDestination: "Private IPs never match rulesets",
+  budgetExceeded: "Rulesets too big for the gateway",
   deeplinkNotSupported: DEEPLINK_WORDS,
   inUse: "In use",
   routed: CLIENT_TROUBLES.routed.words,
@@ -237,6 +237,9 @@ export function listsTrouble(lists: readonly MatchSourceView[]): Trouble[] {
   const attention = listsAttention(lists)
   return attention === null ? [] : [{ kind: "lists", tone: attention.tone, words: `${attention.count} need${attention.count === 1 ? "s" : ""} attention` }]
 }
+
+/** The worst of some troubles, red before amber, each tone's first: what one mark stands for. */
+export const worstTrouble = (troubles: readonly Trouble[]): Trouble | null => troubles.find((t) => t.tone === "bad") ?? troubles[0] ?? null
 
 /** The trouble of a kind, for the heading to draw where that fact stands. */
 export const troubleOf = (troubles: readonly Trouble[], kind: Trouble["kind"]) => troubles.find((t) => t.kind === kind) ?? null

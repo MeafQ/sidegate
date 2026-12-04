@@ -7,8 +7,8 @@
  * source bar [URL · Refresh 1h..Off · Discard · Save].
  * Variant predicate: a destination test pins the tags that hold it at the top and tints them, a profile's lists that hold it too; a
  * text search that found tags opens with it in the tag search.
- * Worst-case fit: the tags scroll inside a frame 20rem tall; names truncate in their cells, a neutral slice flag wraps under its
- * name; the source bar wraps the refresh choices under the URL, then its Discard and Save. */
+ * Worst-case fit: the tags scroll inside a frame 20rem tall; names truncate in their cells, a failing slice's toned flag wraps under
+ * its name; the source bar wraps the refresh choices under the URL, then its Discard and Save. */
 import { useEffect, useId, useMemo, useState } from "react"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
 import { everyOf, Limits } from "@/components/list-dialogs"
-import { Flag, RouteLinks, type FoundSlice } from "@/components/list-parts"
+import { Flag, RouteLinks, sliceTone, type FoundSlice } from "@/components/list-parts"
 import { failureOf, NoMatch, ReadFailed, useRead } from "@/components/page"
 import { checkUrl, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
 import { SearchField } from "@/components/search-field"
@@ -274,7 +274,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
                     <TableCell className="whitespace-normal">
                       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 truncate font-mono" title={t.name}>{t.name}</span>
-                        {t.failure !== null && <Flag>{sliceFailureWords(t.failure)}</Flag>}
+                        {t.failure !== null && <Flag tone={sliceTone(t)}>{sliceFailureWords(t.failure)}</Flag>}
                       </span>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
@@ -306,18 +306,18 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
   return (
     <div data-slot="profile" className="flex min-w-0 flex-col gap-2">
       {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>Matches</TestNote>}
-      {buckets.length === 0 ? <Quiet>No lists yet</Quiet> : (
+      {buckets.length === 0 ? <Quiet>No rulesets yet</Quiet> : (
         <div className="overflow-hidden rounded-lg border">
           <Table className="table-fixed">
             <colgroup><col /><col className="w-24 @row/main:w-36" /><col className="w-[26%] @row/main:w-[32%]" /></colgroup>
-            <TableHeader><TableRow><TableHead>Section</TableHead><TableHead className="text-right">Entries</TableHead><TableHead>Used by</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Ruleset</TableHead><TableHead className="text-right">Entries</TableHead><TableHead>Used by</TableHead></TableRow></TableHeader>
             <TableBody>
               {buckets.map((b) => (
                 <TableRow key={b.slice} data-slice={b.slice} data-hit={hit.has(b.slice) || undefined} className={HIT}>
                   <TableCell className="whitespace-normal">
                     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{bucketLabel(b.slice) ?? b.slice}</span>
-                      {b.failure !== null && <Flag>{sliceFailureWords(b.failure)}</Flag>}
+                      {b.failure !== null && <Flag tone={sliceTone(b)}>{sliceFailureWords(b.failure)}</Flag>}
                     </span>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{bucketWords(b)}</TableCell>

@@ -1,6 +1,7 @@
 import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
-import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
+import { CircleCheckIcon, InfoIcon, Loader2Icon } from "lucide-react"
+import { FaultIcon } from "@/components/status"
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
@@ -17,10 +18,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
           <InfoIcon className="size-4" />
         ),
         warning: (
-          <TriangleAlertIcon className="size-4" />
+          <FaultIcon tone="warn" className="size-4" />
         ),
         error: (
-          <OctagonXIcon className="size-4" />
+          <FaultIcon tone="bad" className="size-4" />
         ),
         loading: (
           <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" />

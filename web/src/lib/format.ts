@@ -44,12 +44,19 @@ export const DIAGNOSTIC_WORDS = {
   duplicate_tag: "Duplicate tag",
 } as const satisfies Record<DiagnosticCode, string>
 
+/** An answer's status, as every failure says it, a read's, a feed's and a write's toast alike: "HTTP 502". */
+export const httpStatus = (code: number) => `HTTP ${code}`
+
+/** No answer in time, as a read's failure and a feed's say it. A write's no answer says "Request timed out" under its field, and
+ * "timed out" in its toast after what it was. */
+export const TIMEOUT = "Timeout"
+
 export const FAILURE_WORDS = {
   invalid_location: "Invalid URL",
   address_blocked: "Not a public address",
   too_many_redirects: "Too many redirects",
   redirect_refused: "Unsafe redirect",
-  timeout: "Timeout",
+  timeout: TIMEOUT,
   network: "Connection failed",
   too_large: "Too large",
   bad_encoding: "Unreadable answer",
@@ -75,7 +82,7 @@ const isHttp = (code: Failure): code is HttpFailure => code.startsWith("http_")
 /** Why a list's refresh failed: its entries are no servers. */
 export const listFailureWords = (code: Failure) => (code === "no_usable_entries" ? "No usable entries" : failureWords(code))
 export const sliceFailureWords = (code: SliceFailureCode) => SLICE_FAILURE_WORDS[code]
-export const failureWords = (code: Failure) => (isHttp(code) ? `HTTP ${code.slice("http_".length)}` : FAILURE_WORDS[code])
+export const failureWords = (code: Failure) => (isHttp(code) ? httpStatus(Number(code.slice("http_".length))) : FAILURE_WORDS[code])
 
 /** "18:04" today, "Nov 1, 18:04" another day. */
 export function clock(iso: string, now = Date.now()): string {

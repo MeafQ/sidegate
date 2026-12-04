@@ -44,12 +44,12 @@ describe("A route's rules", () => {
       assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Route", "top bar names the kind alone, as Source and Group do")
       assert.equal(await page.locator("[data-slot=route-heading]").getByText(/first match wins|\d+ rules?/).count(), 0, "no rule count or priority tagline in the heading")
       assert.doesNotMatch(await chips(page, 2).innerText(), /Timeout/, "a feed's fetch failure belongs to Rulesets, not route chips")
-      /* A frozen tag leads on the route, its chip amber with a warning sign and no words; its card and its × say why. */
+      /* A frozen tag leads on the route, its chip amber with its tone's fault mark and no words; its card and its × say why. */
       const frozen = chips(page, 5).locator("[data-chip]").first()
       assert.match(await frozen.innerText(), /^geosite\.dat:anthropic-beta/, "a frozen tag leads on the route")
       assert.equal(await frozen.getAttribute("data-trouble"), "warn")
-      assert.equal(await frozen.locator("svg.lucide-triangle-alert").count(), 1, "its warning sign")
-      assert.equal(await frozen.locator("[data-part=kind]").count(), 0, "its warning sign stands in its kind's place")
+      assert.equal(await frozen.locator("svg.lucide-circle-alert").count(), 1, "amber's fault mark")
+      assert.equal(await frozen.locator("[data-part=kind]").count(), 0, "its fault mark stands in its kind's place")
       assert.ok(await page.locator("main [data-chip]:not([data-trouble]) [data-part=kind]").count() > 0, "a ruleset's chip leads with its kind")
       assert.equal(await frozen.locator(":not(.sr-only)").getByText(/Removed|Not in/).count(), 0, "no trouble words drawn in the chip")
       const remove = frozen.getByRole("button", { name: "Remove geosite.dat:anthropic-beta", exact: true })

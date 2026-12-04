@@ -1,6 +1,6 @@
 import { useMemo, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode } from "react"
 import { Link } from "react-router"
-import { BanIcon, CircleXIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
+import { BanIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
 import { CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command"
@@ -12,13 +12,13 @@ import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/co
 import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { routeTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
-import { ageLine, PingFigures, PoolMark, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
+import { ageLine, FaultIcon, PingFigures, PoolMark, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Held } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
-import { groupState, UNRATED, type Trouble } from "@/lib/troubles"
+import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
 import { exitServers, exitWords, poolKind, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -120,7 +120,7 @@ function PendingOptions() {
 /** A number its read never brought: the muted cross where the spinner stood, and nothing of its stability, which wasn't read. */
 const FailedStats = () => (
   <span className={CELLS}>
-    <span className={cn(COL.ping, "text-muted-foreground flex justify-end")}><CircleXIcon aria-hidden className="size-3.5" /></span>
+    <span className={cn(COL.ping, "flex justify-end")}><FaultIcon tone="bad" muted /></span>
     <span className={COL.stability} aria-hidden />
   </span>
 )
@@ -158,8 +158,8 @@ function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltIn
   )
 }
 
-/** A source or group in the menu, with its dot and, when it can't be picked, its Trouble words on a line of their own under its
- * name, as the list entry has them, so a name is cut only by its own length. An Exit with no servers can't be picked: Open stands
+/** A source or group in the menu, with its dot and, while it has any, its Trouble words on a line of their own under its name, as
+ * the list entry has them, so a name is cut only by its own length. An Exit with no servers can't be picked: Open stands
  * at its end, a stop of its own, and only it opens the Exit's page, so a stray press or Enter on the row never leaves a draft.
  * A source whose first refresh runs can't be picked either, and is Pending: its faint dot, and a spinner and a skeleton where its
  * numbers will stand. */
@@ -170,6 +170,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
    * failed, one that expired, and one whose every server is missing hold none, as one that lists none does. */
   const held = row.kind === "group" ? row.group.resolved.length : row.source.resolved.length
   const empty = held === 0
+  const troubled = standing.troubles.length > 0
   if (standing.dot.kind === "first") {
     return (
       <PickerItem current={chosen} value={row.id} keywords={[row.name]} disabled lead={<GroupDot state={standing.dot} />} aside={<PendingStats />}>
@@ -178,7 +179,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
     )
   }
   return (
-    <PickerItem current={chosen} className={cn(empty && "items-start")} value={row.id} keywords={[row.name]}
+    <PickerItem current={chosen} className={cn((empty || troubled) && "items-start")} value={row.id} keywords={[row.name]}
       onSelect={() => { if (!empty) onPick() }} lead={<GroupDot state={standing.dot} said={empty ? standing.troubles.map((t) => t.words) : undefined} />}
       aside={empty ? (
         <Button asChild size="sm" variant="outline" className="self-center">
@@ -187,7 +188,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
       ) : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={row.name} held={held} muted={empty} />
-        {empty && standing.troubles.length > 0 && (
+        {troubled && (
           <span className="text-muted-foreground">{standing.troubles.map((t, i) => <span key={t.kind} className={TONE_TEXT[t.tone]}>{i > 0 && " · "}{t.words}</span>)}</span>
         )}
       </span>
@@ -252,7 +253,6 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
 }) {
   const defaultWords = exitWords(route.default, groups, sources, servers)
   const summary = route.rules.length > 0 ? `${counted(route.rules.length, "rule")} · ${defaultWords}` : defaultWords
-  const troubled = trouble !== null
   const lines = () => [
     ...route.rules.slice(0, MOST_ROUTE_PREVIEW).map((rule) => {
       const [list, exit] = [ruleSummary(rule, lists), exitWords(rule.exit, groups, sources, servers)]
@@ -263,11 +263,11 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   ]
   return (
     <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
-      lead={<SplitIcon className={cn("-mx-0.5 size-3.5", troubled ? "text-destructive" : "text-muted-foreground")} aria-hidden />}
+      lead={trouble ? <FaultIcon tone={trouble.tone} className="-mx-0.5" /> : <SplitIcon className="text-muted-foreground -mx-0.5 size-3.5" aria-hidden />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
         <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
-          {/* Its trouble in words before the rest, so the red mark is never all that says it. */}
+          {/* Its trouble in words before the rest, so its mark is never all that says it. */}
           <Quiet className="min-w-0 truncate tabular-nums" title={trouble ? `${trouble.words} · ${summary}` : summary}>{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
       )}>
@@ -315,7 +315,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
         <CommandGroup heading="Routes">
           {splitRows.map((sr) => (
             <RouteOption key={sr.id} route={sr} chosen={value?.kind === "route" && value.route === sr.id}
-              trouble={routeTroubles(sr, { slots, builtIns, groups, sources })[0] ?? null} groups={groups} sources={sources} servers={servers} lists={lists}
+              trouble={worstTrouble(routeTroubles(sr, { slots, builtIns, groups, sources, lists }))} groups={groups} sources={sources} servers={servers} lists={lists}
               hover={held(`route:${sr.id}`)} onPick={() => pick({ kind: "route", route: sr.id })} />
           ))}
         </CommandGroup>
@@ -466,6 +466,7 @@ const holdName = (hold: Hold) => (hold === "always" ? "Always" : holdWords(hold)
 export function ExitMenu(props: ExitMenuProps) {
   const { value, groups, servers, sources, routes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", className } = props
   const failed = failureOf(list)
+  const trouble = useExitTrouble(value, props)
   const [opened, setOpened] = useState<Opened>(null)
   const [hold, setHold] = useState<Hold>("always")
   const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
@@ -476,18 +477,35 @@ export function ExitMenu(props: ExitMenuProps) {
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
-          {value?.kind === "route" && <SplitIcon className="text-muted-foreground" aria-hidden />}
-          {pool !== null && <PoolMark kind={pool} />}
+          {/* A troubled Exit's kind gives its place to its trouble's mark, which the trouble's words name on hover. */}
+          {trouble !== null ? <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>
+            : <>{value?.kind === "route" && <SplitIcon className="text-muted-foreground" aria-hidden />}{pool !== null && <PoolMark kind={pool} />}</>}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
-            : value.kind === "server" && !servers.has(value.server) && failed ? <CircleXIcon className="text-muted-foreground" aria-hidden />
+            : value.kind === "server" && !servers.has(value.server) && failed ? <FaultIcon tone="bad" muted />
             : <span className="truncate" title={words(value)}>{words(value)}</span>}
         </span>
       </PickerTrigger>
       <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
     </Picker>
   )
+}
+
+/** The trouble of the Exit a menu is on, as the menu's own option for it says it: a route's, a source's or a group's worst, or All
+ * servers holding none. A server's state stands in its own dot and segment, so it has none here. */
+function useExitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [], lists = [], slots = [] }: ExitMenuProps): Trouble | null {
+  const { standings } = useStandings()
+  switch (value?.kind) {
+    case "route": {
+      const route = routes.find((r) => r.id === value.route)
+      return route ? worstTrouble(routeTroubles(route, { slots, builtIns, groups, sources, lists })) : null
+    }
+    case "group": return worstTrouble(standings.get(`group:${value.group}`)?.troubles ?? [])
+    case "source": return worstTrouble(standings.get(`source:${value.source}`)?.troubles ?? [])
+    case "all": return builtIns.find((b) => b.id === "all")?.resolved.length === 0 ? { kind: "empty", tone: "bad", words: "No servers" } : null
+    default: return null
+  }
 }
 
 /** The Exit menu's popover: the band of a timed switch, the search, the server list's failed read, the options and Switch for.

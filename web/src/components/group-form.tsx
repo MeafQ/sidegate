@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
-import { DraftActions, DraftBar } from "@/components/commit"
+import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
 import { LineEnd, NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
-import { Quiet } from "@/components/status"
+import { Quiet, ToneNote } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { useGroupPreview, useSettled } from "@/lib/queries"
@@ -47,6 +47,7 @@ const groupForm = (id: GroupId, what: string): Form<GroupDraft, GroupInput, Grou
   body: (shown) => ({ name: shown.name.trim(), members: membersOf(shown) }),
   print: (field, value) => (field === "name" ? `Name ${value as string}` : FILTER_WORDS[field]),
   shows: () => false,
+  ownsNoAnswer: true,
 })
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -150,9 +151,10 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
           fields: ruleFields(draft, set, refused),
           end: <LineEnd count={refused === null && servers !== null ? counted(heldCount(servers, isIn), "server") : null} />,
         })}
-        {/* The rule's Discard and Save stand in the page's draft bar, so the chip line above the rows never moves as they come. */}
-        {(otherEdits || out) && (
-          <DraftBar status={<Quiet>Unsaved changes</Quiet>} actions={(
+        {/* The rule's Discard and Save stand in the page's draft bar, so the chip line above the rows never moves as they come; a
+            Save with no answer says so there, with its Retry. */}
+        {(otherEdits || out || form.unheard) && (
+          <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} /> : <Quiet>Unsaved changes</Quiet>} actions={(
             <DraftActions label="Unsaved changes" busy={out} spinning={form.way === "save"} slow={form.slow} canSave={canSave} onDiscard={form.discard} onSave={save}
               control={actions.group(group.id).control} />
           )} />
@@ -211,6 +213,7 @@ const newGroupForm = (opening: string, blank: NewDraft, what: string): Form<NewD
   /* A create meets no conflict: a 412 there is the create, landed earlier. */
   print: () => null,
   shows: () => false,
+  ownsNoAnswer: true,
 })
 
 /** The first "New group" name no group has, nor any of `kept`. */
@@ -224,8 +227,8 @@ function freeName(groups: readonly GroupView[], kept: readonly string[] = []) {
 /** A group before its Save: the group's own heading and table, holding nothing stored, so the list and the Exit menu don't have it.
  * Its name opens ready to type over. Its ticks are the draft's, a field of their own as a stored group's are: the first, on a draft
  * with no condition set, sets Box is ticked, since a hand-picked group is that condition alone, and no filter's edit moves a tick.
- * Save, once the draft could hold a server, makes the group in one write and opens its page. After no answer it sends the same
- * create while the draft holds what it sent; a draft that holds something else makes a new group at an id of its own, as an edited
+ * Save, once the draft could hold a server, makes the group in one write and opens its page. After no answer its bar says so with
+ * its Retry, and Create sends the same create while the draft holds what it sent; a draft that holds something else makes a new group at an id of its own, as an edited
  * Add source is a new add, and the last Save's group opens. Its buttons are Create and Cancel, as a new route's: Cancel
  * leaves, back where the reader came from in the app or else to All servers. Leaving drops the draft, and asks first once anything
  * was typed or ticked. */
@@ -308,7 +311,8 @@ export function NewGroupDetails({ view, servers, heading, below }: {
           fields: ruleFields(draft, edit, refused, out),
           end: <LineEnd count={refused === null ? counted(heldCount(servers, isIn), "server") : null} />,
         })}
-        <DraftBar status={!out && bare(members, ticked.size) ? <Quiet className="text-warning">{REFUSAL_WORDS.ruleMissing}</Quiet> : null} actions={(
+        <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />
+          : !out && bare(members, ticked.size) ? <ToneNote tone="warn">{REFUSAL_WORDS.ruleMissing}</ToneNote> : null} actions={(
           <DraftActions label="Unsaved changes" busy={out} slow={form.slow} canSave={canSave} discardLabel="Cancel" saveLabel="Create" onDiscard={cancel} onSave={create}
             control={actions.createGroup(opening).control} />
         )} />

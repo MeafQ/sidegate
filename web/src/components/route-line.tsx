@@ -8,7 +8,7 @@ import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { cardLines, ServerName, StabilityCell } from "@/components/server"
 import { Fact } from "@/components/card"
-import { LAST_KNOWN, Pending, PingFigures, Quiet, Toned } from "@/components/status"
+import { FaultIcon, LAST_KNOWN, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { focusLost } from "@/lib/focus"
 import { stabilityOf } from "@/lib/failures"
@@ -92,7 +92,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       const to = routeOf(state.exit)
       return (
         <>
-          <Toned tone="bad" className="min-w-0 flex-1 truncate">No servers</Toned>
+          <ToneNote tone="bad" className="flex-1"><span className="truncate">No servers</span></ToneNote>
           {to && <Button asChild size="sm" variant="outline"><Link to={to}>Open</Link></Button>}
         </>
       )
@@ -100,9 +100,9 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
     case "ownerOffline": {
       const owner = ownerOf(state.exit, view)
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
-      return <><Toned tone="bad" className="min-w-0 flex-1 truncate">Offline</Toned><Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet></>
+      return <><ToneNote tone="bad" className="flex-1"><span className="truncate">Offline</span></ToneNote><Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet></>
     }
-    case "failed": return <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
+    case "failed": return <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
     case "readingServer": return <Pending words="Loading servers…" />
     case "serverUnread": return <ServerName id={state.server} servers={servers} sources={view.sources} list={list} />
     case "unplaced": return <Quiet>{route.exit.kind === "direct" ? "Direct to WAN" : route.exit.kind === "block" ? "Traffic dropped" : "—"}</Quiet>
@@ -145,18 +145,18 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
     case "none": return null
     case "noServers": {
       const to = routeOf(segment.exit)
-      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>No servers</span>
+      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />No servers</span>
       return (
         <Button asChild variant="ghost" data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive hover:text-destructive")}>
-          <Link to={to} title={`No servers: open ${exitWords(segment.exit, view.groups, view.sources, servers)}`}>No servers<ChevronRightIcon aria-hidden /></Link>
+          <Link to={to} title={`No servers: open ${exitWords(segment.exit, view.groups, view.sources, servers)}`}><FaultIcon tone="bad" />No servers<ChevronRightIcon aria-hidden /></Link>
         </Button>
       )
     }
-    case "offline": return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>Offline</span>
+    case "offline": return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />Offline</span>
     case "poolChecking":
       return <span role="status" aria-label="Checking servers…" title="Checking servers…" data-slot="route-segment" data-segment={segment.kind} className={at}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>
     case "server": {
-      if (segment.line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>Offline</span>
+      if (segment.line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />Offline</span>
       const { server } = segment.line
       const stability = stabilityOf(server.health, now)
       const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
@@ -170,7 +170,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
     }
     case "pool": {
       const { line } = segment
-      if (line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><span className="truncate">{line.reason}</span></span>
+      if (line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" /><span className="truncate">{line.reason}</span></span>
       if (line.kind === "switching") {
         const to = line.switching.server
         return (

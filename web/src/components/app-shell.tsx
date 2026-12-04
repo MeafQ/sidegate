@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon } from "lucide-react"
+import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -24,16 +24,27 @@ import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { useLiveUpdates, useOffered, useView, type Connection } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
-import { UNIFI_TROUBLES } from "@/lib/troubles"
+import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
 import { useUpdateWatch } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
-/** The WAN's globe in its colour while it is not up, and a cue on its corner that says the same by its shape, so the state never
- * rests on colour alone: a cross while down, a dash while unknown. */
+/** A top bar mark's cue on its corner, on a disc of the ground, that says its tone by its shape, so the state never rests on colour
+ * alone: a cross for red, a dash for amber. */
+const CUE_ICON = { bad: XIcon, warn: MinusIcon } as const satisfies Record<Tone, LucideIcon>
+function CornerCue({ tone, slot, className }: { tone: Tone; slot: string; className?: string }) {
+  const Icon = CUE_ICON[tone]
+  return (
+    <span data-slot={slot} className={cn("bg-background absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full", className)}>
+      <Icon aria-hidden className={cn("size-2! stroke-[4]", TONE_TEXT[tone])} />
+    </span>
+  )
+}
+
+/** The WAN's globe in its tone's colour while it is not up, with its corner cue: down, red; unknown, amber. */
 const WAN_STATES = {
-  down: { words: "Down", icon: <GlobeOffIcon aria-hidden className="text-destructive" />, cue: <XIcon aria-hidden className="text-destructive size-2! stroke-[4]" /> },
-  unknown: { words: "Unknown", icon: <GlobeIcon aria-hidden className="text-warning" />, cue: <MinusIcon aria-hidden className="text-warning size-2! stroke-[4]" /> },
-} as const
+  down: { words: "Down", tone: "bad", icon: <GlobeOffIcon aria-hidden className="text-destructive" /> },
+  unknown: { words: "Unknown", tone: "warn", icon: <GlobeIcon aria-hidden className="text-warning" /> },
+} as const satisfies Record<string, { words: string; tone: Tone; icon: ReactNode }>
 
 /** What the page shows while it has lost the daemon: kept in place, at half strength. */
 const STALE = "opacity-50"
@@ -50,7 +61,7 @@ export function WanStatus({ wan, stale = false }: { wan: "up" | keyof typeof WAN
 }
 
 function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean }) {
-  const { words, icon, cue } = WAN_STATES[wan]
+  const { words, icon, tone } = WAN_STATES[wan]
   const box = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const el = box.current
@@ -63,7 +74,7 @@ function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean 
       <Fact label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", wan === "down" && "sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
         <span className="relative inline-flex">
           {icon}
-          <span data-slot="wan-cue" className="bg-background absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full">{cue}</span>
+          <CornerCue tone={tone} slot="wan-cue" />
         </span>
         {wan === "down" && <span aria-hidden className="text-destructive text-xs font-medium whitespace-nowrap max-sm:hidden">WAN down</span>}
       </Fact>
@@ -112,13 +123,16 @@ export function UnifiCard({ trouble, answered, label, className, disabled, child
 const UNIFI_SAID = { noKey: "UniFi: No API key", keyRefused: "UniFi: Key refused", notAnswering: "UniFi not answering" } as const satisfies Record<UnifiTrouble, string>
 
 /** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's, and from 640px the
- * trouble in words beside it. */
+ * trouble in words beside it; narrower, where its words hide, its corner cue says its tone by its shape, as the WAN's does. */
 export function UnifiMark({ trouble, answered, stale = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean }) {
   if (trouble === null) return null
   const { tone, words } = UNIFI_TROUBLES[trouble]
   return (
     <UnifiCard trouble={trouble} answered={answered} label={`UniFi: ${words}`} className={cn(TOP_MARK, "transition-opacity sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
-      <RouterIcon aria-hidden className={TONE_TEXT[tone]} />
+      <span className="relative inline-flex">
+        <RouterIcon aria-hidden className={TONE_TEXT[tone]} />
+        <CornerCue tone={tone} slot="unifi-cue" className="sm:hidden" />
+      </span>
       <span aria-hidden className={cn("text-xs font-medium whitespace-nowrap max-sm:hidden", TONE_TEXT[tone])}>{UNIFI_SAID[trouble]}</span>
     </UnifiCard>
   )
