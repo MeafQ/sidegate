@@ -8,6 +8,7 @@ import { BusyButton } from "@/components/commit"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
+import { UsedBy } from "@/components/entity"
 import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
@@ -17,7 +18,6 @@ import { GroupDot } from "@/components/server"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
-import { PoolUsage } from "@/components/pool-usage"
 import { useServerAdding } from "@/components/pasted-servers"
 import { SourceDetails } from "@/components/source-details"
 import { DeleteButton, RefreshFailure, SkippedCount, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"
@@ -26,6 +26,7 @@ import { amongOf, amongText, useKeptInAddress, useOpenedWith } from "@/lib/addre
 import { ApiError, errorWords } from "@/lib/api"
 import { skippedOf } from "@/lib/feed"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
+import { poolUses } from "@/lib/slots"
 import { Protocol, type GroupView, type Members, type ServerView, type SourceId, type SourceView, type View } from "@/lib/schema"
 import { groupState, isExpired } from "@/lib/troubles"
 
@@ -47,7 +48,7 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
           <DeleteButton name={group.name} disabled={deleteWaits} onDelete={onDelete} />
         </span>
       </div>
-      <PoolUsage exit={exit} view={view} servers={servers} />
+      <UsedBy labelled uses={poolUses(exit, view, servers)} />
     </div>
   )
 }
@@ -97,7 +98,7 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
   /* While a route takes All servers, what takes it and its switch head the table, as they stand under a group's heading. */
   return (
     <>
-      <PoolUsage exit={ALL} view={view} servers={index} />
+      <UsedBy labelled uses={poolUses(ALL, view, index)} />
       <ServerBrowser pool={servers} list={list} view={view} order={BEST} filters={{ kind: "view", fields, end: saveAs, named: named.matched, search: { value: search, onChange: setSearch } }} />
     </>
   )
@@ -233,7 +234,7 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
     <SourceDetails sub={here.source}
       heading={(name, openSettings, held) => (
         <SourceHeading source={here.source} servers={read ? here.members : null} refresh={r} name={name} openSettings={openSettings} onDelete={() => setDeleting(true)} deleteWaits={held}
-          usage={<PoolUsage exit={exit} view={view} servers={index} />} />
+          usage={<UsedBy labelled uses={poolUses(exit, view, index)} />} />
       )}
       below={(
         <div className="flex flex-col gap-3 border-t pt-4">

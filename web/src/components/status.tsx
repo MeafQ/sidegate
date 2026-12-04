@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react"
-import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleIcon, CircleOffIcon, CircleXIcon, ClockIcon, HistoryIcon, LayersIcon, RssIcon, ServerIcon, type LucideIcon } from "lucide-react"
+import { CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleIcon, CircleOffIcon, CircleXIcon, ClockIcon, HistoryIcon, type LucideIcon } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
@@ -7,7 +7,7 @@ import type { Rating } from "@/lib/health"
 import type { Tone } from "@/lib/troubles"
 import type { ServerView, SlotView } from "@/lib/schema"
 import { msFigure } from "@/lib/format"
-import { slotDot, type PoolKind, type SlotDotLook } from "@/lib/slots"
+import { slotDot, type SlotDotLook } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /* One vocabulary for every status: muted words, a mark carrying the colour. Nothing is tinted. */
@@ -51,15 +51,6 @@ export function DotMark({ look: { fill, words, pulse }, decorative = false }: { 
   const colour = fill.kind === "noClient" ? "bg-muted-foreground/40" : DOT[fill.status]
   const a11y = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": words, title: words }
   return <span {...a11y} className={cn("size-2 shrink-0 rounded-full", colour, pulsing)} />
-}
-
-const POOL_ICON: Record<PoolKind, LucideIcon> = { group: LayersIcon, remote: RssIcon, manual: ServerIcon, all: ServerIcon }
-
-/** What a pool is, as an icon before its name: a group's layers, a remote source's feed, a pasted source's or All servers' server.
- * Its name says it, so the icon is not heard. */
-export function PoolMark({ kind, className }: { kind: PoolKind; className?: string }) {
-  const Icon = POOL_ICON[kind]
-  return <Icon aria-hidden className={cn("text-muted-foreground size-3.5 shrink-0", className)} />
 }
 
 /** The card's name for a server the box draws from the daemon's word alone, since no pass vouches for it now. */

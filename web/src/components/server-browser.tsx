@@ -8,7 +8,7 @@ import { NoMatch, ReadFailed, Toolbar, TOOLBAR_FIELDS, type Read } from "@/compo
 import { EditServer } from "@/components/pasted-servers"
 import { SearchField } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
-import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, sourceName, tallied, type Column, type Names } from "@/components/server-table"
+import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, tallied, type Column, type Names } from "@/components/server-table"
 import { SkippedCount, type SkippedFix } from "@/components/source-heading"
 import { useCoarseNow } from "@/lib/clock"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, counted } from "@/lib/format"
@@ -17,8 +17,8 @@ import { RATING_WORDS, STANDING_WORDS, rate, serverStanding } from "@/lib/health
 import { feedOrder } from "@/lib/outbound"
 import { useServerIndex } from "@/lib/queries"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
-import type { Exit, ServerView, SlotView, SourceView, View } from "@/lib/schema"
-import { carryExit, carryName, defaultRoute, exitWords, poolKind, routesOf, ruleWords, slotDot, type Carry } from "@/lib/slots"
+import type { Exit, RuleId, ServerView, SlotView, SourceView, View } from "@/lib/schema"
+import { carryExit, carryName, clientUse, defaultRoute, poolUse, routesOf, routeUse, ruleNumber, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Whether an Exit is this source or group. */
@@ -29,20 +29,22 @@ const isExit = (row: Exitable, exit: Exit) =>
 const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) =>
   new Set(slots.flatMap((slot) => routesOf(slot, routes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
-/** Which routes a server carries, and through what: a slot by its name and its dot, a rule by its slot's and its place, and the pool a
- * route goes through with its kind. Group or source membership alone isn't use. On `here`'s own tab, a route whose Exit is `here`
- * names no pool. */
+/** Which routes a server carries, and through what: each by its client, and how it reaches the server, the route it is on with its
+ * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use. On `here`'s own tab, a
+ * route whose Exit is `here` names no pool. */
 function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>, here?: Exitable): Carry[] {
   return slots.flatMap((slot) => {
-    const named = { slot: slot.name, dot: slotDot(slot, index) }
-    return [{ ...defaultRoute(slot, view.routes), ...named, rule: null }, ...slot.rules.map((rule) => ({ ...rule, ...named, rule: ruleWords(slot.rules, rule.id) }))]
-  }).flatMap(({ exit, appliedServer, slot, dot, rule }): Carry[] => {
-    const words = exitWords(exit, view.groups, view.sources, new Map(), view.routes)
-    if (exit.kind === "server") return exit.server === server.id ? [{ slot, dot, rule, via: null, exit: null, pool: null }] : []
+    const client = clientUse(slot, index)
+    const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
+    const on = (rule: { id: RuleId } | null) => stored && routeUse(stored, view, { rule: rule && { id: rule.id, n: ruleNumber(slot.rules, rule.id) } })
+    return [{ ...defaultRoute(slot, view.routes), client, route: on(null) ?? null }, ...slot.rules.map((rule) => ({ ...rule, client, route: on(rule) ?? null }))]
+  }).flatMap(({ exit, appliedServer, client, route }): Carry[] => {
+    if (exit.kind === "server") return exit.server === server.id ? [{ client, how: route, exit: null, pool: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
     const named = !(gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit)))
-    return [{ slot, dot, rule, via: named ? words : null, exit: words, pool: poolKind(exit, view.sources) }]
+    const pool = poolUse(exit, view)
+    return [{ client, how: route ?? (named ? pool : null), exit: pool.name, pool: pool.pool }]
   })
 }
 
@@ -300,7 +302,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={{ name: sourceName(sources, detailed.source), origin: sources.find((x) => x.id === detailed.source)?.origin.kind ?? null }} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sources.find((x) => x.id === detailed.source) ?? null} carries={uses.get(detailed.id) ?? NO_CARRIES} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
       {source && editing && edited && <EditServer key={edited.id} source={source} server={edited} from={editing.from} onClose={() => setEditing(null)} />}
     </>
   )

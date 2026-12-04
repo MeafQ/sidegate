@@ -489,7 +489,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>
-      {usage && <div className="pointer-coarse:pt-1.5">{usage}</div>}
+      {usage}
       {remote?.provider.announcement && <Announcement text={remote.provider.announcement} />}
     </div>
   )

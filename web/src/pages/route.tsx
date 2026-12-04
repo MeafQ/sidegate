@@ -15,9 +15,8 @@ import { DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ExitMenu } from "@/components/exit-menu"
 import { DialogDrafts } from "@/components/form-dialog"
-import { ClientLinks, clientsOn } from "@/components/inspector"
+import { UsedBy } from "@/components/entity"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
-import { routeTroubles } from "@/components/nav"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { bodyOf, drawnOf, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
@@ -34,7 +33,7 @@ import { rate } from "@/lib/health"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type View } from "@/lib/schema"
-import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
+import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
 import { NAME_IN_USE, NAME_TOO_LONG, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
@@ -121,12 +120,12 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* A destination still settling or on its way draws nothing: no rule dims and Everything else wins nothing until its answer lands. */
   const pending = looksLikeDestination(q) && matchError === null && (!testing || match.data === undefined)
 
-  const users = stored ? clientsOn(stored, view.slots) : []
+  const users = stored ? routeUses(stored, view.slots, servers) : []
   /* A ruleset's trouble is told on its own chip, tinted with a warning sign; the heading keeps only what the Exit does wrong. The list
    * beside the page still tells them all, so a route with one shows before it is opened. */
   const troubles = stored ? routeTroubles(stored, view).filter((t) => t.kind !== "lists") : []
   const troubleTone = troubles.some((t) => t.tone === "bad") ? "bad" : "warn"
-  const present = users.filter((u) => !u.reverts && u.slot.unifi.client === "present").map((u) => u.slot)
+  const present = stored ? view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === stored.id && s.unifi.client === "present") : []
   /* A rule's live state is the first client UniFi has on the route, while the draft holds the rule as stored. */
   const live = present[0] ?? null
   const factsOf = useRouteFacts(view, servers, list)
@@ -302,7 +301,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               {onDelete && <DeleteButton name={shownName} disabled={out || (rename?.waits ?? false)} onDelete={onDelete} />}
             </span>
           </div>
-          <ClientLinks users={users} servers={servers} />
+          <UsedBy labelled uses={users} />
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

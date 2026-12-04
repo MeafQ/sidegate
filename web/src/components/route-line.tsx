@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -6,17 +6,17 @@ import { Spinner } from "@/components/ui/spinner"
 import { BusyButton } from "@/components/commit"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
-import { cardLines, ServerName, StabilityCell } from "@/components/server"
+import { ServerFact, ServerName, StabilityCell } from "@/components/server"
 import { Fact } from "@/components/card"
 import { FaultIcon, LAST_KNOWN, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { focusLost } from "@/lib/focus"
 import { stabilityOf } from "@/lib/failures"
 import { clock, ms } from "@/lib/format"
-import { pingPair, pingSpoken } from "@/lib/health"
+import { pingPair } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import type { Exit, ServerView, View } from "@/lib/schema"
-import { exitWords, ownerOf, poolOnline, type ExitSegment, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
+import { exitAt, exitWords, ownerOf, poolOnline, type ExitSegment, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -45,7 +45,7 @@ export function useConnectingGrace(createdAt: string, unestablished: boolean): b
 }
 
 /** Where a refused Exit is fixed, when it has a page: a group's, source's or route's tab. */
-export const routeOf = (exit: Exit): string | undefined => (exit.kind === "group" ? `/groups/${exit.group}` : exit.kind === "source" ? `/sources/${exit.source}` : exit.kind === "route" ? `/routes/${exit.route}` : undefined)
+export const routeOf = (exit: Exit): string | undefined => (exit.kind === "all" ? undefined : exitAt(exit) ?? undefined)
 
 /** What a route's line reads beside the route. `picking`: an Exit pick of it is out. */
 export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>): (route: Route, picking?: boolean) => RouteFacts {
@@ -68,11 +68,6 @@ export const pingTitle = (server: ServerView) =>
 /** A server no pass vouches for now, named by its card. */
 export const LastActive = ({ label }: { label: string }) => (
   <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 flex-row items-center"><Quiet>Last active</Quiet></Fact>
-)
-
-/** A server no pass vouches for now, in the muted ink, its card saying what it is. */
-const LastKnown = ({ label, children }: { label: string; children: ReactNode }) => (
-  <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 min-w-0 flex-1 flex-row items-center"><Quiet className="flex min-w-0">{children}</Quiet></Fact>
 )
 
 /** A route's line, in the state `routeLine` names, read-only: the daemon picks the server, and the Exit above is where the route is
@@ -120,8 +115,17 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
           </>
         )
       }
-      const name = <ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} />
-      return <>{state.lastKnown ? <LastKnown label={label}>{name}</LastKnown> : <span className="flex min-w-0 flex-1">{name}</span>}{reading}</>
+      /* The server the pool is on, its card a rule's segment's on the route's page. */
+      return (
+        <>
+          <ServerFact server={state.server} lastKnown={state.lastKnown}>
+            <button type="button" data-slot="active-server" className={cn("-mx-1 flex min-h-6 min-w-0 flex-1 items-center rounded-sm px-1 text-left", FACT_CELL, state.lastKnown && "text-muted-foreground")}>
+              <span aria-hidden className="flex min-w-0"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
+            </button>
+          </ServerFact>
+          {reading}
+        </>
+      )
     }
   }
 }
@@ -138,7 +142,6 @@ const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], wide: bo
  * its reason. An owner with no servers opens its page, as All servers can't, and a pool with servers and none up says Offline. One
  * server's is its ping alone, its card the same as a pool's, so every segment's ping ends in one column; or Offline. `className` places it in its row. */
 export function RouteSegment({ segment, servers, view, className }: { segment: ExitSegment; view: View; servers: Servers; className?: string }) {
-  const now = useNow()
   const wide = useMainWide(40)
   const at = cn(SEGMENT, className)
   switch (segment.kind) {
@@ -158,14 +161,12 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
     case "server": {
       if (segment.line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />Offline</span>
       const { server } = segment.line
-      const stability = stabilityOf(server.health, now)
-      const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
       return (
-        <Fact asChild lines={lines} label={`${server.label}: ${pingSpoken(server.health, wide)}. ${stability.heard}`} side="left">
+        <ServerFact server={server}>
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
-        </Fact>
+        </ServerFact>
       )
     }
     case "pool": {
@@ -181,15 +182,13 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
         )
       }
       const { server } = line
-      const stability = stabilityOf(server.health, now)
-      const lines = () => [{ name: "Server", words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
       return (
-        <Fact asChild lines={lines} label={`${line.lastKnown ? LAST_KNOWN : "Server"}: ${server.label}. Ping ${pingSpoken(server.health, wide)}. ${stability.heard}`} side="left">
+        <ServerFact server={server} lastKnown={line.lastKnown}>
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
             <Flag code={server.country.code} />
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
-        </Fact>
+        </ServerFact>
       )
     }
   }

@@ -7,11 +7,7 @@
  * outline, what is left of 40rem past its 15rem, scrolling with the page.
  * The row the inspector shows, in the page beside it, takes `shownRow`: its tint and its left edge in the primary ink. */
 import type { ReactNode } from "react"
-import { Link } from "react-router"
-import { InlineItem, InlineLinks, LinkWords, TextLink, UsedByLabel } from "@/components/card"
-import { SlotDot } from "@/components/status"
-import { revealing } from "@/lib/slots"
-import type { MatchSourceView, RouteView, ServerView, SlotView, View } from "@/lib/schema"
+import type { MatchSourceView, SlotView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** Where an inspector stands beside its page from: `dock` (60rem of the page's content) or `row` (40rem), beside an outline. */
@@ -88,37 +84,6 @@ export function ListDetailLayout({ inspecting: pushed, outline, detail }: { insp
         {outline}
       </div>
       <aside aria-label="List inspector" data-slot="inspector" className={cn("min-w-0", !pushed && "@max-row/main:hidden")}>{detail}</aside>
-    </div>
-  )
-}
-
-/** The slots on `route` now, and those that come back to it once a timed switch ends. */
-export function clientsOn(route: Pick<RouteView, "id">, slots: readonly SlotView[]) {
-  const on = (exit: SlotView["exit"] | undefined) => exit?.kind === "route" && exit.route === route.id
-  return [...slots.filter((s) => on(s.exit)).map((slot) => ({ slot, reverts: false })), ...slots.filter((s) => on(s.revert?.exit)).map((slot) => ({ slot, reverts: true }))]
-}
-
-/** The line under a route's heading, as a pool's Used by says it: each client on the route, then each that returns to it once its
- * timed switch ends, opening it on the Dashboard, a `·` between names on one line and none at a line's end (`InlineLinks`). Under
- * a finger it stands clear of the heading's own hit areas above it. */
-export function ClientLinks({ users, servers }: { users: readonly { slot: SlotView; reverts: boolean }[]; servers: Map<ServerView["id"], ServerView> }) {
-  if (users.length === 0) return null
-  return (
-    <div data-slot="used-by" className="text-muted-foreground flex min-w-0 items-start gap-x-2 pointer-coarse:pt-3">
-      <UsedByLabel />
-      <InlineLinks className="flex-1">
-        {users.map(({ slot, reverts }) => (
-          <InlineItem key={`${slot.id}:${reverts}`}>
-            <TextLink asChild className="gap-1.5">
-              <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} returns to this route after its timed switch` : undefined}>
-                <SlotDot slot={slot} servers={servers} />
-                <LinkWords>{slot.name}</LinkWords>
-              </Link>
-            </TextLink>
-            {reverts && <span className="ml-1.5">(returns)</span>}
-          </InlineItem>
-        ))}
-      </InlineLinks>
     </div>
   )
 }

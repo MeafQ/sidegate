@@ -8,11 +8,12 @@ import { failureOf, type Read } from "@/components/page"
 import { ServerName, ServerNameWaiting } from "@/components/server"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { MarkIcon, PoolMark, Quiet, RatingMark, SlotDot, type Mark } from "@/components/status"
+import { EntityMark, UseLink, UseRun } from "@/components/entity"
+import { DotMark, MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
 import { REASON_WORDS, REPLACED_WORDS, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
-import type { LineageId, ReplacedEvent, ServerView, Selection, SlotView, SourceView, SwitchEvent, SwitchReason, Verdict } from "@/lib/schema"
+import type { LineageId, ReplacedEvent, ServerView, Selection, SourceView, SwitchEvent, SwitchReason, Verdict, View } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
-import { pastDownWords, usageName } from "@/lib/slots"
+import { clientUse, pastDownWords, routeUse, ruleNumber, usageWords, type Use } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 const REASON_MARK: Record<SwitchReason, Mark> = {
@@ -42,7 +43,7 @@ function SelectionWords({ selection, names }: { selection: Selection; names: Nam
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <span className="inline-flex max-w-full min-w-0 shrink-0"><ServerName id={selection.server} {...names} withProvider={false} /></span>
-      {source && <span className="text-muted-foreground min-w-0 truncate">· {source.name}</span>}
+      {source && <span className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5">·<EntityMark kind={source.origin.kind} className="size-3" /><span className="min-w-0 truncate">{source.name}</span></span>}
     </span>
   )
 }
@@ -188,6 +189,8 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
   const [open, setOpen] = useState(false)
   const opens = event.evidence.length > 0
   const nests = failureOf(names.list) !== null
+  /* The row's words are its press: links stand in its details instead. */
+  const inTrigger = opens && !nests
   const PRESS = "outline-none after:absolute after:inset-0 after:rounded-md"
   const reason = opens && nests
     ? <CollapsibleTrigger asChild><button type="button" data-slot="row-press" className={cn("text-left font-medium", PRESS)}>{REASON_WORDS[event.reason]}</button></CollapsibleTrigger>
@@ -197,7 +200,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
     <>
       <span className={FIRST}>
         {reason}
-        {moved.length > 0 && <span className="text-muted-foreground"><MovedNames moved={moved} servers={names.servers} /></span>}
+        {moved.length > 0 && <span className="text-muted-foreground min-w-0"><MovedNames moved={moved} linked={!inTrigger} /></span>}
       </span>
       {twoLines && (
         <span className={SECOND}><Moved from={<SelectionWords selection={event.from} names={names} />} to={<SelectionWords selection={event.to} names={names} />} /></span>
@@ -229,7 +232,12 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
             )}
           </span>
         </div>
-        {opens && <CollapsibleContent><Evidence event={event} names={names} /></CollapsibleContent>}
+        {opens && (
+          <CollapsibleContent>
+            {inTrigger && moved.length > 0 && <div data-slot="moved-links" className="text-muted-foreground px-3 pb-2"><UseRun uses={moved} /></div>}
+            <Evidence event={event} names={names} />
+          </CollapsibleContent>
+        )}
       </Collapsible>
     </li>
   )
@@ -248,7 +256,7 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
         <div className={cn(LINES, "row-span-2 grid-rows-subgrid")}>
           <div className={FIRST}>
             <span className="font-medium">{REPLACED_WORDS}</span>
-            {source && <span className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5"><PoolMark kind={source.origin.kind} className="size-3" />{source.name}</span>}
+            {source && <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} className="text-muted-foreground hover:text-foreground" />}
           </div>
           <span className={SECOND}>{twoLines ? <Moved from={<span className="min-w-0">{event.previousLabel}</span>} to={<span>{event.label}</span>} /> : <span>{event.label}</span>}</span>
         </div>
@@ -258,24 +266,32 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
   )
 }
 
-/** What a switch moved: a rule, named by its slot and its list, or every slot that has a route on what moved, by its name. */
-type Moved = readonly { readonly slot: SlotView; readonly name: string }[]
+/** What a switch moved: each client that has a route on what moved, or a rule's client and its route at the rule, as a Used by
+ * names them. */
+type Moved = readonly Use[]
 
-function movedOf({ owner, slots: moved }: SwitchEvent, slots: readonly SlotView[]): Moved {
-  if (owner.kind !== "rule") return slots.filter((s) => moved.includes(s.id)).map((slot) => ({ slot, name: slot.name }))
+function movedOf({ owner, slots: moved }: SwitchEvent, view: View | undefined, servers: Names["servers"]): Moved {
+  const slots = view?.slots ?? []
+  if (owner.kind !== "rule") return slots.filter((s) => moved.includes(s.id)).map((slot) => clientUse(slot, servers))
   const slot = slots.find((s) => s.id === owner.slot)
-  if (!slot) return []
-  const rule = slot.rules.find((r) => r.id === owner.rule)
-  return [{ slot, name: rule ? usageName({ slot, rule }) : `${slot.name} (Removed rule)` }]
+  if (!slot || !view) return []
+  const route = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
+  const n = ruleNumber(slot.rules, owner.rule)
+  return [clientUse(slot, servers), ...(route ? [routeUse(route, view, { rule: { id: owner.rule, n } })] : [])]
 }
 
-/** "Home, Desk and Apple TV", each after its slot's dot as it stands now. The dot is decoration: the row says what moved, not how
- * each slot is now. */
-function MovedNames({ moved, servers }: { moved: Moved; servers: Names["servers"] }) {
-  return moved.map(({ slot, name }, i) => (
-    <Fragment key={slot.id}>
-      {i > 0 && (i === moved.length - 1 ? " and " : ", ")}
-      <span className="inline-flex items-center gap-1.5"><SlotDot slot={slot} servers={servers} decorative />{name}</span>
+/** "Home · Desk · Apple TV", each after its mark: links where the row's words are no press of their own, else their words alone,
+ * since a link can't stand in the press, and the row's details hold the links. A client's dot is decoration there: the row says what
+ * moved, not how each client is now. */
+function MovedNames({ moved, linked }: { moved: Moved; linked: boolean }) {
+  if (linked) return <UseRun uses={moved} />
+  return moved.map((use, i) => (
+    <Fragment key={i}>
+      {i > 0 && " · "}
+      <span className="inline-flex items-center gap-1.5">
+        {use.kind === "client" ? <DotMark look={use.dot} decorative /> : use.kind === "route" ? <EntityMark kind="route" tone={use.tone} /> : null}
+        {usageWords(use)}
+      </span>
     </Fragment>
   ))
 }
@@ -283,7 +299,7 @@ function MovedNames({ moved, servers }: { moved: Moved; servers: Names["servers"
 type Entry = { at: number; key: string } & ({ event: SwitchEvent } | { replaced: ReplacedEvent })
 
 /** Switches and replaced servers newest first. A switch has its reason, from and to, and the evidence behind it on demand. */
-export function SwitchTimeline({ events, replaced = [], names, slots, limit }: { events: SwitchEvent[]; replaced?: ReplacedEvent[]; names: Names; slots: readonly SlotView[]; limit?: number }) {
+export function SwitchTimeline({ events, replaced = [], names, view, limit }: { events: SwitchEvent[]; replaced?: ReplacedEvent[]; names: Names; view: View | undefined; limit?: number }) {
   const entries: Entry[] = [
     ...events.map((event) => ({ at: Date.parse(event.requestedAt), key: event.id, event })),
     ...replaced.map((r) => ({ at: Date.parse(r.at), key: `${r.server}/${r.at}`, replaced: r })),
@@ -294,7 +310,7 @@ export function SwitchTimeline({ events, replaced = [], names, slots, limit }: {
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col">
         {visible.map((e, i) => "event" in e
-          ? <Row key={e.key} event={e.event} names={names} moved={movedOf(e.event, slots)} last={i === visible.length - 1} />
+          ? <Row key={e.key} event={e.event} names={names} moved={movedOf(e.event, view, names.servers)} last={i === visible.length - 1} />
           : <ReplacedRow key={e.key} event={e.replaced} names={names} last={i === visible.length - 1} />)}
       </ol>
       {shown < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setShown(entries.length)}>Show all {entries.length}</Button>}

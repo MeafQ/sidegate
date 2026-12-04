@@ -6,7 +6,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
-import { ageLine, PoolMark, Quiet, RatingMark, Signed } from "@/components/status"
+import { UsedBy, UseLink } from "@/components/entity"
+import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
@@ -18,6 +19,7 @@ import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
 import type { ServerView, ProbeResult, SourceView } from "@/lib/schema"
+import { carryUses, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
@@ -82,12 +84,15 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** A server's details, what is known of it and its Test, its source named after its mark. Closed, by Esc or ×, they give the keys
- * back to `from`, the control they were opened from, while it stands. */
-export function ServerDetails({ server, source, from, onClose }: {
+/** A server's details, what is known of it and its Test, its source a link to its tab, and what uses it, each route a line of links,
+ * as the table's Used by names them where a narrow page hides that column. A link followed closes them. Closed, by Esc or ×, they
+ * give the keys back to `from`, the control they were opened from, while it stands. */
+export function ServerDetails({ server, source, carries, from, onClose }: {
   server: ServerView
-  /** Its source's name, and where its servers come from, null for a source no longer listed. */
-  source: { name: string; origin: SourceView["origin"]["kind"] | null }
+  /** Its source, null for one no longer listed. */
+  source: SourceView | null
+  /** The routes it carries now. */
+  carries: readonly Carry[]
   from?: HTMLElement | null
   onClose: () => void
 }) {
@@ -119,7 +124,10 @@ export function ServerDetails({ server, source, from, onClose }: {
           <DialogTitle>{server.label}</DialogTitle>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <DialogDescription className="flex flex-wrap items-center gap-x-2">
-              <span className="inline-flex min-w-0 items-center gap-1">{source.origin !== null && <PoolMark kind={source.origin} className="size-3" />}{source.name} · {protocolWords(server.protocol, server.transport)}</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}
+                <span className="shrink-0">· {protocolWords(server.protocol, server.transport)}</span>
+              </span>
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
             {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
@@ -140,6 +148,13 @@ export function ServerDetails({ server, source, from, onClose }: {
           <Detail label="Connect p50 / p95">{msPair(h.newConnectionP50Ms, h.newConnectionP95Ms)}</Detail>
           <Detail label="UDP">{{ passed: "Passed", failed: "Failed", unknown: "—" }[server.udp]}</Detail>
           <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} className="-ml-1.5 mr-0 justify-start" /></Detail>
+          <Detail label="Used by">
+            {carries.length === 0 ? <Quiet>—</Quiet> : (
+              <ul data-slot="carries" className="flex min-w-0 flex-col gap-1 pointer-coarse:gap-2.5">
+                {carries.map((c, i) => <li key={i} className="min-w-0"><UsedBy uses={carryUses(c)} wrap onFollow={onClose} /></li>)}
+              </ul>
+            )}
+          </Detail>
         </div>
         <ServerStats server={server} week={week} retry={retry} />
       </DialogContent>

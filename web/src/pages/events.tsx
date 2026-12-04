@@ -3,7 +3,7 @@ import { ActivityIcon } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
-import { Quiet } from "@/components/status"
+import { Quiet, SlotDot } from "@/components/status"
 import { ReasonMark, SwitchTimeline, TimelineWaiting } from "@/components/switch-timeline"
 import { useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { REASON_WORDS } from "@/lib/format"
@@ -43,7 +43,7 @@ export function EventsPage() {
             <SelectTrigger ref={slotFilter} aria-label="Client" className={FILTER}><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL}>Client: all</SelectItem>
-              {slots.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+              {slots.map((s) => <SelectItem key={s.id} value={s.id}><SlotDot slot={s} servers={servers} decorative />{s.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={reason} onValueChange={setReason}>
@@ -65,7 +65,7 @@ export function EventsPage() {
             <Card>
               <CardContent>
                 {shown.length + shownReplaced.length
-                  ? <SwitchTimeline key={`${slot}/${reason}`} events={shown} replaced={shownReplaced} names={{ servers, sources: view.data?.sources ?? [], list }} slots={slots} limit={25} />
+                  ? <SwitchTimeline key={`${slot}/${reason}`} events={shown} replaced={shownReplaced} names={{ servers, sources: view.data?.sources ?? [], list }} view={view.data} limit={25} />
                   : <NoMatch onClear={() => { slotFilter.current?.focus(); setSlot(ALL); setReason(ALL) }} />}
               </CardContent>
             </Card>

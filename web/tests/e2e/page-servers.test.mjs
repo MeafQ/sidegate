@@ -826,7 +826,7 @@ describe("the Servers table", () => {
       /* The dialog's opening zoom ends first, so every box is measured at one scale. */
       await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const rows = await rowsOf(dialog)
-      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Health", "Ping", "Connect", "UDP", "Stability"])
+      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Health", "Ping", "Connect", "UDP", "Stability", "Used"])
       const names = Math.max(...rows.map((r) => r.name))
       assert.deepEqual(rows.map((r) => Math.round(r.value - names)), rows.map(() => 12), "each value 12 px after the names' column, the bars too")
       /* No row's value reaches into the next's, so a press of one is never taken by its neighbour. */
@@ -1233,8 +1233,8 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
 })
 
 describe("Used by under a pool's heading", () => {
-  const usage = (page) => page.locator("[data-slot=pool-usage]")
-  const usedBy = (page) => shownWords(usage(page).locator("[data-slot=used-by]"))
+  const usage = (page) => page.locator("main [data-slot=used-by]")
+  const usedBy = (page) => shownWords(usage(page))
   /** Whatever under the heading a press could act on, other than a link to where a route is set: the daemon picks a pool's server. */
   const controls = (page) => usage(page).locator("button, [role=combobox]")
 
@@ -1385,7 +1385,8 @@ describe("a pasted source's servers one at a time", () => {
       const ask = page.getByRole("alertdialog")
       await ask.getByText("Remove Alpha?").waitFor()
       assert.equal(requests("DELETE", `api/sources/mine/servers/${alpha}`).length, 0, "nothing goes before the ask is answered")
-      assert.equal(await ask.getByText("Its link and credentials go from Mine. Directly used by EU.", { exact: true }).count(), 1, "the ask names who uses it")
+      assert.equal(await ask.getByText("Its link and credentials go from Mine. Directly used by:", { exact: true }).count(), 1, "the ask says who uses it")
+      assert.deepEqual(await ask.locator("[data-slot=use-run] a").evaluateAll((as) => as.map((a) => a.title)), ["EU"], "and links them")
       await ask.getByRole("button", { name: "Remove", exact: true }).click()
       await ask.getByText(/This server is used by EU/).waitFor()
       assert.equal(daemon.catalogue().find((l) => l.id === alpha).presence, "present", "refused, it stays")
@@ -1481,16 +1482,15 @@ describe("a pasted source's servers one at a time", () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       for (const [serverLabel, wantShown] of [
-        ["Frankfurt", "Apple TV · rule 5"],
-        ["Amsterdam", "EU · All Aurora"],
-        ["Paris", "NL only, Work +1"],
+        ["Frankfurt", ["Apple TV", "Home · rule 5"]],
+        ["Amsterdam", ["EU", "All Aurora"]],
+        ["Paris", ["NL only, Work +1"]],
       ]) {
-        const btn = rowOf(page, serverLabel).locator('[aria-label^="Used by: "]')
-        await btn.waitFor()
-        const shown = await btn.evaluate((el) => el.textContent.replace(/\s+/g, " ").trim())
-        const name = await btn.getAttribute("aria-label")
-        assert.equal(shown, wantShown, `${serverLabel} visible text`)
-        assert.ok(wcagNorm(name).includes(wcagNorm(shown)), `${serverLabel}: "${name}" must include visible "${shown}"`)
+        const presses = rowOf(page, serverLabel).locator("td[data-col=usedBy]").locator("a, button")
+        await presses.first().waitFor()
+        const named = await presses.evaluateAll((els) => els.map((el) => ({ shown: el.textContent.replace(/\s+/g, " ").trim(), name: el.getAttribute("aria-label") ?? el.textContent })))
+        assert.deepEqual(named.map((n) => n.shown), wantShown, `${serverLabel} visible text`)
+        for (const { shown, name } of named) assert.ok(wcagNorm(name).includes(wcagNorm(shown)), `${serverLabel}: "${name}" must include visible "${shown}"`)
       }
     } finally {
       await close()
@@ -1520,6 +1520,8 @@ describe("a pasted source's servers one at a time", () => {
         assert.equal(active.slot, "dialog-close", `${label}: opening details without Test focuses Close, not ${active.label}`)
         assert.equal(await page.locator("[role=tooltip]").count(), 0, `${label}: no Country tooltip pops over Health on open`)
         // Keyboard users can still Tab to the Country Fact and intentionally open its tooltip card.
+        await page.keyboard.press("Tab")
+        assert.match(await page.evaluate(() => document.activeElement?.getAttribute("href") ?? ""), /\/sources\//, `${label}: Tab reaches its Source's link first`)
         await page.keyboard.press("Tab")
         const countryBtn = dialog.getByRole("button", { name: new RegExp(`^${country}:`) })
         assert.equal(await countryBtn.evaluate((el) => document.activeElement === el), true, `${label}: Tab reaches Country Fact`)

@@ -16,7 +16,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
 import { everyOf, Limits } from "@/components/list-dialogs"
-import { Flag, RouteLinks, sliceTone, type FoundSlice } from "@/components/list-parts"
+import { UsedBy } from "@/components/entity"
+import { Flag, ruleUses, sliceTone, type FoundSlice } from "@/components/list-parts"
 import { failureOf, NoMatch, ReadFailed, useRead } from "@/components/page"
 import { checkUrl, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
 import { SearchField } from "@/components/search-field"
@@ -280,7 +281,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
                     <TableCell className="text-right tabular-nums">
                       {t.domains + t.ips > 0 ? countWords(t) : <Quiet>—</Quiet>}
                     </TableCell>
-                    <TableCell className="overflow-hidden whitespace-normal"><RouteLinks uses={refUses({ source: list.id, slice: t.name }, view.routes)} /></TableCell>
+                    <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: t.name }, view.routes), view)} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -321,7 +322,7 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
                     </span>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{bucketWords(b)}</TableCell>
-                  <TableCell className="overflow-hidden whitespace-normal"><RouteLinks uses={refUses({ source: list.id, slice: b.slice }, view.routes)} /></TableCell>
+                  <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: b.slice }, view.routes), view)} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>

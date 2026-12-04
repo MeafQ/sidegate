@@ -79,14 +79,24 @@ export function refCounts(ref: SliceRef, lists: readonly MatchSourceView[]): { d
 export const countWords = ({ domains, ips }: { domains: number; ips: number }) =>
   (ips === 0 ? n(domains) : domains === 0 ? `${n(ips)} ${ips === 1 ? "range" : "ranges"}` : `${n(domains)} + ${n(ips)} ${ips === 1 ? "range" : "ranges"}`)
 
+/** A ref's kind in words, as a rule's chip's card says it. */
+const REF_KIND_WORDS = { manual: "Manual", single: "Feed", tag: "Bundle tag", profile: "Profile", gone: "Removed ruleset" } as const satisfies Record<RefKind, string>
+
 /** What a ref is, beside its count: a list's or a profile's kind, nothing for a bundle's tag, whose label says it. */
 export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): string {
   const counts = refCounts(ref, lists)
   const count = counts === null ? null : countWords(counts)
   const kind = refKind(ref, lists)
-  const lead = kind === "manual" ? "Manual" : kind === "single" ? "Feed" : kind === "profile" ? "Profile" : null
+  const lead = kind === "tag" || kind === "gone" ? null : REF_KIND_WORDS[kind]
   if (count === null) return lead ?? ""
   return lead === null ? count : `${lead} · ${count}`
+}
+
+/** What a ref is and holds, every kind named, a bundle's tag too: "Bundle tag · 1,906", "Manual · 12". */
+export function refKindCount(ref: SliceRef, lists: readonly MatchSourceView[]): string {
+  const counts = refCounts(ref, lists)
+  const kind = REF_KIND_WORDS[refKind(ref, lists)]
+  return counts === null ? kind : `${kind} · ${countWords(counts)}`
 }
 
 /** "14 domains", "1 IP range", "1,906 domains, 12 IP ranges": what a frozen slice still holds, every count with its unit. */

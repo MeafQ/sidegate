@@ -378,30 +378,6 @@ export function TextLink({ asChild = false, className, ...props }: ComponentProp
 export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
   <span className={cn("decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2", className)}>{children}</span>
 
-/** Links that wrap inline, a `·` between two that share a line and none at a line's start or end, as a route's Used by runs: "Home ·
- * Work". Each `InlineItem` draws its dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for
- * a focus ring, so the dot that would start a line is always cut, at any text size. It clips sideways only, so a link's 44px hit
- * area under a finger stays whole above and below it. Under a finger wrapped lines stand 10px apart: a 28px link's hit area reaches 8px
- * past it, short of the next line's link, so no press lands on a neighbour. */
-export function InlineLinks({ slot, className, children }: { slot?: string; className?: string; children: ReactNode }) {
-  return (
-    <span data-slot={slot} data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", className)}>
-      <span className="-ml-4 flex flex-wrap items-center gap-y-1 pointer-coarse:gap-y-2.5">{children}</span>
-    </span>
-  )
-}
-
-/** "Used by" before a run of `InlineLinks`, as tall as a `TextLink` so it stands level with the run's first line. */
-export const UsedByLabel = ({ className }: { className?: string }) => <span className={cn("flex min-h-6 shrink-0 items-center pointer-coarse:min-h-7", className)}>Used by</span>
-
-/** One of `InlineLinks`' items: its dot, then what it holds, kept on one line, its link cut where the run is narrower. The dot is
- * drawn, not text, so a copy, a find on the page and a screen reader meet the names alone. */
-export const InlineItem = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <span data-inline-item className={cn("before:text-muted-foreground inline-flex max-w-full min-w-0 items-center before:inline-flex before:w-4 before:shrink-0 before:justify-center before:content-['·'_/_'']", className)}>
-    {children}
-  </span>
-)
-
 /** A count underlined in dots, in a fact or an action card's trigger: its card says what the count leaves out, as skipped lines. */
 export const Dotted = ({ children }: { children: ReactNode }) =>
   <span data-slot="dotted" className="decoration-muted-foreground/65 underline decoration-dotted underline-offset-4">{children}</span>

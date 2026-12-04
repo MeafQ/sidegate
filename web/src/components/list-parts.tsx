@@ -1,22 +1,16 @@
-/* What Rulesets' rows and their expanded detail draw alike: a list's kind as an icon, a feed's address, and the slices and routes a
- * destination test found in a list. */
+/* What Rulesets' rows and their expanded detail draw alike: a list's kind as its mark, a feed's address, the routes that use a list,
+ * and the slices and routes a destination test found in a list. */
 import type { ReactNode } from "react"
-import { Link } from "react-router"
-import { ListIcon, PackageIcon, RssIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
-import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
-import { FaultIcon, Quiet, TONE_CHIP } from "@/components/status"
-import { addressParts, bucketLabel, countWords, kindOf, type ListKind } from "@/lib/lists"
+import { EntityMark, rulesetKind } from "@/components/entity"
+import { FaultIcon, TONE_CHIP } from "@/components/status"
+import { addressParts, bucketLabel, countWords, kindOf } from "@/lib/lists"
 import type { FeedView, MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
-import { routeAt, ruleAt } from "@/lib/slots"
+import { routeAt, routeUse, ruleAt, type RouteReading, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
-const ICONS: Record<ListKind, LucideIcon> = { manual: ListIcon, single: RssIcon, geosite: TagIcon, geoip: TagIcon, profile: PackageIcon }
-
-export function KindIcon({ list, className }: { list: MatchSourceView; className?: string }) {
-  const Icon = ICONS[kindOf(list)]
-  return <Icon aria-hidden className={cn("text-muted-foreground size-3.5 shrink-0", className)} />
-}
+/** A list's kind as its mark: pasted, a single feed, a bundle or a profile. */
+export const ListMark = ({ list, className }: { list: MatchSourceView; className?: string }) => <EntityMark kind={rulesetKind(kindOf(list))} className={className} />
 
 /** A feed's address, its middle cut on a narrow row: the host and folders, then the file and what is hidden after it. */
 export function Address({ feed }: { feed: Pick<FeedView, "address" | "hasHidden"> }) {
@@ -28,30 +22,13 @@ export function Address({ feed }: { feed: Pick<FeedView, "address" | "hasHidden"
 export type RouteUse = { readonly route: RouteView; readonly rules: readonly number[] }
 
 /** Where a use opens: its route's page at the first rule it names, opened and scrolled to. */
-export const openingAt = ({ route, rules }: RouteUse) => {
+const openingAt = ({ route, rules }: RouteUse) => {
   const rule = route.rules[(rules[0] ?? 0) - 1]
   return rule ? ruleAt(route.id, rule.id) : routeAt(route.id)
 }
 
-/** "Home · Work": a route by its name after a route's mark, each a link to it at the first rule that uses the list, wrapping inline with no dot at a
- * line's start or end (`InlineLinks`). A long name truncates, and the name is its title. */
-export function RouteLinks({ uses, className }: { uses: readonly RouteUse[]; className?: string }) {
-  if (uses.length === 0) return <Quiet>—</Quiet>
-  return (
-    <InlineLinks slot="route-links" className={className}>
-      {uses.map((u) => (
-        <InlineItem key={u.route.id}>
-          <TextLink asChild className="max-w-full min-w-0 gap-1.5">
-            <Link to={openingAt(u)} title={u.route.name} className="inline-flex max-w-full min-w-0 items-center">
-              <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-              <LinkWords className="min-w-0 truncate">{u.route.name}</LinkWords>
-            </Link>
-          </TextLink>
-        </InlineItem>
-      ))}
-    </InlineLinks>
-  )
-}
+/** The routes that use a list, each leading to its route at the first rule that uses it. */
+export const ruleUses = (uses: readonly RouteUse[], view: RouteReading): Use[] => uses.map((u) => routeUse(u.route, view, { to: openingAt(u) }))
 
 /** A failing tag's or profile bucket's mark inside Rulesets' expanded tables, Removed or No usable entries, tinted and marked as a
  * troubled chip in a route's rule is: amber while it still holds a snapshot, red once it holds nothing. */
@@ -69,20 +46,21 @@ export const sliceWords = (slice: string): string => (slice === "" ? "whole rule
 
 /** One matched slice of a list, with its count, and whether a route's winning rule takes the destination through it. */
 export type FoundSlice = { readonly slice: string; readonly count: string | null; readonly wins: boolean }
-/** A route whose rules refer to the list and hold the destination: whether its winning one is among them, `wins`, or a rule before
- * them all wins, shadowing them; and the first of them, which its link opens at. */
-export type FoundUse = { readonly route: RouteView; readonly wins: boolean; readonly rule: RouteView["rules"][number] | null }
 
-export function foundIn(list: MatchSourceView, found: MatchResponse, view: Pick<View, "routes">): { slices: FoundSlice[]; uses: FoundUse[] } | null {
+/** What a destination test found in a list: its slices, and each route whose rules refer to the list and hold the destination, as a
+ * Used by names it, `wins` where its winning rule is among them, else a rule before them all wins, shadowing them, leading to the
+ * rule that wins or else the first of them. */
+export function foundIn(list: MatchSourceView, found: MatchResponse, view: Pick<View, "routes"> & RouteReading): { slices: FoundSlice[]; uses: Use[] } | null {
   const mine = found.matchedSlices.filter((s) => s.source === list.id)
   if (mine.length === 0) return null
-  const uses: FoundUse[] = found.routes.flatMap((r) => {
+  const uses: Use[] = found.routes.flatMap((r): Use[] => {
     const route = view.routes.find((x) => x.id === r.route)
     if (route === undefined) return []
     const rules = r.matchedRefs.filter((m) => m.source === list.id).map((m) => m.ruleIndex)
     if (rules.length === 0) return []
     const wins = r.winner !== null && rules.includes(r.winner)
-    return [{ route, wins, rule: route.rules[wins ? (r.winner as number) : Math.min(...rules)] ?? null }]
+    const rule = route.rules[wins ? (r.winner as number) : Math.min(...rules)]
+    return [routeUse(route, view, { wins, to: rule ? ruleAt(route.id, rule.id) : routeAt(route.id) })]
   })
   const wins = (slice: string) => found.routes.some((r) => r.matchedRefs.some((m) => m.source === list.id && m.ruleIndex === r.winner && m.slice === slice))
   const slices = mine.map(({ slice }): FoundSlice => {
@@ -101,28 +79,5 @@ export function SliceChip({ slice }: { slice: FoundSlice }) {
       <span className="truncate">{sliceWords(slice.slice)}</span>
       {slice.count !== null && <span className="shrink-0 tabular-nums">· {slice.count}</span>}
     </span>
-  )
-}
-
-/** A route that holds the destination through the list, a link to it at the rule that holds it: in full ink where that rule wins,
- * muted where a rule before it does. */
-function UseLine({ use }: { use: FoundUse }) {
-  const to = use.rule ? ruleAt(use.route.id, use.rule.id) : routeAt(use.route.id)
-  return (
-    <TextLink asChild data-wins={use.wins || undefined} className={cn("max-w-full min-w-0 gap-1.5", use.wins ? "text-foreground font-medium" : "text-muted-foreground")}>
-      <Link to={to} title={use.route.name}>
-        <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-        <LinkWords className="min-w-0 truncate">{use.route.name}</LinkWords>
-      </Link>
-    </TextLink>
-  )
-}
-
-/** The routes a destination test found holding it through a list, inline with a `·` between them as `RouteLinks`' are. */
-export function UseLines({ uses, className }: { uses: readonly FoundUse[]; className?: string }) {
-  return (
-    <InlineLinks slot="route-links" className={className}>
-      {uses.map((u) => <InlineItem key={u.route.id}><UseLine use={u} /></InlineItem>)}
-    </InlineLinks>
   )
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, SplitIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, ExternalLinkIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -20,7 +20,8 @@ import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, Fact, LinkWords, TextLink, type Line } from "@/components/card"
-import { FaultIcon, Pending, PoolMark, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
+import { EntityMark } from "@/components/entity"
+import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
@@ -30,7 +31,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -270,7 +271,7 @@ function PoolWords({ exit, view, servers, className }: { exit: Exit; view: View;
   const kind = poolKind(exit, view.sources)
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
-      {kind !== null && <PoolMark kind={kind} />}
+      {kind !== null && <EntityMark kind={kind} />}
       <span className="truncate">{exitWords(exit, view.groups, view.sources, servers)}</span>
     </span>
   )
@@ -315,10 +316,11 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
   slot: SlotView; rows: readonly RouteRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
 }) {
   const routeId = slot.exit.kind === "route" ? slot.exit.route : null
+  const stored = view.routes.find((r) => r.id === routeId)
   return (
     <>
       <div className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b px-3">
-        <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+        <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} />
         <span className="truncate font-medium">{name}</span>
       </div>
       <div data-slot="route-rows" role="list" aria-label={`Routes of ${slot.name}`} tabIndex={0}

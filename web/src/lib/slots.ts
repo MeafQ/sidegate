@@ -1,8 +1,8 @@
 import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
-import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotRuleView, SlotView, SourceView, UnifiTrouble, VpnClients } from "./schema.ts"
-import { entryText, refLabel } from "./lists.ts"
-import { WORSE } from "./troubles.ts"
+import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, UnifiTrouble, View, VpnClients } from "./schema.ts"
+import { entryText, refLabel, refTrouble } from "./lists.ts"
+import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 
 /** The address of a new route before its Create: apart from every stored one's, which can be at any id, "new" too. */
 export const NEW_ROUTE = "/route/new"
@@ -15,9 +15,21 @@ export const RULE_PARAM = "rule"
 export const ruleAt = (route: string, rule: string) => `${routeAt(route)}?${new URLSearchParams({ [RULE_PARAM]: rule })}`
 /** Rulesets. */
 export const LISTS = "/rulesets"
+/** Rulesets with one list expanded: `?inspect=<list id>`. */
+export const listAt = (list: string) => `${LISTS}?${new URLSearchParams({ inspect: list })}`
 /** A new route's address that opens on a routing profile's rules: `?fromProfile=<list id>`. */
 export const FROM_PROFILE = "fromProfile"
 export const fromProfileAt = (list: string) => `${NEW_ROUTE}?${new URLSearchParams({ [FROM_PROFILE]: list })}`
+/** The page an Exit names: a group's, a source's or a route's tab, or All servers; null for a server, Direct and Block. */
+export function exitAt(exit: Exit): string | null {
+  switch (exit.kind) {
+    case "group": return `/groups/${exit.group}`
+    case "source": return `/sources/${exit.source}`
+    case "route": return routeAt(exit.route)
+    case "all": return "/servers"
+    default: return null
+  }
+}
 /** The Dashboard's state for a link that names a client: the board brings its tile into view. */
 export const revealing = (slot: string) => ({ revealSlot: slot })
 
@@ -371,13 +383,6 @@ export function ruleSummary(rule: Pick<RouteRuleView, "inline" | "refs">, lists:
   return items.length > 1 ? `${items[0]} +${items.length - 1}` : (items[0] ?? "Nothing yet")
 }
 
-/** A usage by name: its slot's, and a rule's place after it, "Apple TV (rule 2)". */
-export const usageName = ({ slot, rule }: { slot: Pick<SlotView, "name" | "rules">; rule?: Pick<SlotRuleView, "id"> }): string =>
-  (rule ? `${slot.name} (${ruleWords(slot.rules, rule.id)})` : slot.name)
-
-/** The slots some routes are of, each once, by name in the routes' order. */
-export const slotNames = (usages: readonly { slot: Pick<SlotView, "name"> }[]): string[] => [...new Set(usages.map((u) => u.slot.name))]
-
 /** "EU", "EU and Home", "EU, Home and Lab". */
 export const listed = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 
@@ -455,37 +460,107 @@ export function poolKind(exit: Exit, sources: readonly Pick<SourceView, "id" | "
 /** What a route straight on one server says its Exit is in the Servers table: never Direct, which is the Exit to the WAN. */
 export const SINGLE_SERVER = "Single server"
 
-/** One route a server carries: its slot's name and dot, its rule's list when it is a rule, the pool it goes through when that says
- * more than the server, and its Exit in words with its pool's kind, both null when the route is straight on the server. */
+/** One route a server carries: its client, as a Used by names it; how it reaches the server, the route it is on with its rule's place,
+ * or else the pool it goes through where that says more than the server; and its Exit in words with its pool's kind, both null when
+ * the route is straight on the server. */
 export type Carry = {
-  readonly slot: string; readonly dot: SlotDotLook; readonly rule: string | null; readonly via: string | null; readonly exit: string | null; readonly pool: PoolKind | null
+  readonly client: Extract<Use, { kind: "client" }>
+  readonly how: Extract<Use, { kind: "route" | "pool" }> | null
+  readonly exit: string | null
+  readonly pool: PoolKind | null
 }
 
 /** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
 export const carryExit = ({ exit }: Pick<Carry, "exit">): string => exit ?? SINGLE_SERVER
 
-/** A carry by name: its slot's, and a rule's list after it. */
-export const carryName = ({ slot, rule }: Pick<Carry, "slot" | "rule">): string => (rule ? `${slot} (${rule})` : slot)
+/** A carry by name: its client's, then how it reaches the server, "Apple TV · Home · rule 2". */
+export const carryName = ({ client, how }: Pick<Carry, "client" | "how">): string => (how ? `${client.name} · ${usageWords(how)}` : client.name)
 
-/** The Servers table's Used by cell: the slots in ink, each after its dot, one muted qualifier, a rule's list or else the pool, after
- * what it is, or how many more routes past the two slots it names, and whether it says all there is: every route a slot's default
- * straight on this server, each slot named. Whatever it leaves out, its card says. */
-export type CarryCell = {
-  readonly lead: readonly { readonly slot: string; readonly dot: SlotDotLook }[]
-  readonly qualifier: { readonly words: string; readonly mark: "rule" | PoolKind | null } | null
-  readonly more: number
-  readonly complete: boolean
-}
+/** What one carry's Used by names: its client, then the route or the pool it reaches the server through. */
+export const carryUses = (c: Pick<Carry, "client" | "how">): Use[] => (c.how ? [c.client, c.how] : [c.client])
+
+/** The Servers table's Used by cell while it carries more than one route: its first two clients, each after its dot, and how many
+ * more routes it carries past them. Its popover names them all. */
+type CarryCell = { readonly lead: readonly Carry["client"][]; readonly more: number }
 
 export function carryCell(carries: readonly Carry[]): CarryCell | null {
   if (carries.length === 0) return null
-  const plain = carries.every((c) => c.rule === null && c.exit === null)
-  if (carries.length === 1) {
-    const [c] = carries
-    const qualifier = c.rule !== null ? { words: c.rule, mark: "rule" as const } : c.via !== null ? { words: c.via, mark: c.pool } : null
-    return { lead: [{ slot: c.slot, dot: c.dot }], qualifier, more: 0, complete: plain }
-  }
-  const lead = [...new Map(carries.map((c) => [c.slot, { slot: c.slot, dot: c.dot }])).values()].slice(0, 2)
-  const more = carries.length - lead.length
-  return { lead, qualifier: null, more, complete: plain && more === 0 }
+  const lead = [...new Map(carries.map((c) => [c.client.id, c.client])).values()].slice(0, 2)
+  return { lead, more: carries.length - lead.length }
 }
+
+/** What a route's trouble is read from: the view's pools and clients, and its rulesets where they are known. */
+export type RouteReading = Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[]; lists?: readonly MatchSourceView[] }
+
+/** Troubles of a route, in the sidebar, its heading and every mark of it: an offline exit on a slot using it, an exit whose pool has
+ * no servers, or a rule whose ruleset slice is frozen or gone. */
+export function routeTroubles(sr: RouteView, view: RouteReading): Trouble[] {
+  const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
+  if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
+    return [{ kind: "servers", tone: "bad", words: "Exit offline" }]
+  }
+  const exits: Exit[] = [sr.default, ...sr.rules.map((r) => r.exit)]
+  if (exits.some((e) => ownerOf(e, view)?.view.resolved.length === 0)) return [{ kind: "empty", tone: "bad", words: "No servers" }]
+  const { lists } = view
+  if (lists) {
+    const refs = sr.rules.flatMap((r) => r.refs.flatMap((ref) => { const t = refTrouble(ref, lists); return t ? [t] : [] }))
+    if (refs.length > 0) {
+      const tone: Tone = refs.some((t) => t.tone === "bad") ? "bad" : "warn"
+      const words = refs.length === 1 ? (refs[0] as (typeof refs)[number]).words : `${refs.length} rulesets need attention`
+      return [{ kind: "lists", tone, words }]
+    }
+  }
+  return []
+}
+
+/** A route's worst trouble's tone, which its mark takes wherever it is named; null for a route at ease. */
+export const routeTone = (route: RouteView, view: RouteReading): Tone | null => worstTrouble(routeTroubles(route, view))?.tone ?? null
+
+/** A route's rule a reference names, by its place from 1, null for one its route no longer holds. */
+export type UsedRule = { readonly id: RuleId; readonly n: number | null }
+
+/** A used rule in words: "rule 2", or "removed rule". */
+export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? "removed rule" : `rule ${n}`)
+
+/** One reference in a Used by run, as plain data, so a row that holds it draws again only when what it says moves: a client, by its
+ * dot, opening its tile on the Dashboard, `reverts` where its timed switch returns to what the run is of; a route, by its trouble's
+ * tone, at `to` or at its `rule` (its place, from 1), named with it, `wins` where a destination test's winning rule is its, false
+ * where a rule before it wins; or a pool by its kind, opening its page. */
+export type Use =
+  | { readonly kind: "client"; readonly id: SlotId; readonly name: string; readonly dot: SlotDotLook; readonly reverts?: boolean }
+  | { readonly kind: "route"; readonly id: RouteView["id"]; readonly name: string; readonly tone: Tone | null; readonly rule?: UsedRule | null; readonly to?: string; readonly wins?: boolean }
+  | { readonly kind: "pool"; readonly exit: Exit; readonly name: string; readonly pool: PoolKind | null }
+
+export const clientUse = (slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "client" }> => ({ kind: "client", id: slot.id, name: slot.name, dot: slotDot(slot, servers), reverts })
+
+export const routeUse = (route: RouteView, view: RouteReading, at: { rule?: UsedRule | null; to?: string; wins?: boolean } = {}): Extract<Use, { kind: "route" }> =>
+  ({ kind: "route", id: route.id, name: route.name, tone: routeTone(route, view), ...at })
+
+/** A pool as an Exit names it, opening its page. */
+export const poolUse = (exit: Exit, view: Pick<View, "groups" | "sources" | "routes">): Extract<Use, { kind: "pool" }> =>
+  ({ kind: "pool", exit, name: exitWords(exit, view.groups, view.sources, new Map(), view.routes), pool: poolKind(exit, view.sources) })
+
+/** A reference's words, as a search and a screen reader read them: "Apple TV (reverts)", "Home · rule 2", "EU". */
+export function usageWords(use: Use): string {
+  switch (use.kind) {
+    case "client": return use.reverts ? `${use.name} (reverts)` : use.name
+    case "route": return use.rule ? `${use.name} · ${ruleWordsOf(use.rule)}` : use.name
+    case "pool": return use.name
+  }
+}
+
+/** A pool's or a route's clients: each on it, then each whose timed switch returns to it. */
+const clientUses = (slots: readonly SlotView[], servers: ReadonlyMap<LineageId, ServerView>, on: (exit: Exit) => boolean): Use[] => [
+  ...slots.filter((slot) => on(slot.exit)).map((slot) => clientUse(slot, servers)),
+  ...slots.filter((slot) => slot.revert !== null && on(slot.revert.exit)).map((slot) => clientUse(slot, servers, true)),
+]
+
+/** What takes a pool: its clients, then each route with a rule or Everything else on it. */
+export const poolUses = (exit: Exit, view: View, servers: ReadonlyMap<LineageId, ServerView>): Use[] => [
+  ...clientUses(view.slots, servers, (e) => sameExit(e, exit)),
+  ...view.routes.filter((route) => sameExit(route.default, exit) || route.rules.some((rule) => sameExit(rule.exit, exit))).map((route) => routeUse(route, view)),
+]
+
+/** What takes a route: its clients. */
+export const routeUses = (route: Pick<RouteView, "id">, slots: readonly SlotView[], servers: ReadonlyMap<LineageId, ServerView>): Use[] =>
+  clientUses(slots, servers, (e) => e.kind === "route" && e.route === route.id)

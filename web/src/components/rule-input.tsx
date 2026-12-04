@@ -8,11 +8,12 @@
  * Worst-case fit: at least 32rem and the box's width, at most the screen; names cut first, the list grows to the available room and scrolls. */
 import { useRef, useState } from "react"
 import { useQueries } from "@tanstack/react-query"
-import { GlobeIcon, ListIcon, NetworkIcon, PackageIcon, PlusIcon, RssIcon, TagIcon } from "lucide-react"
+import { PlusIcon } from "lucide-react"
 import { CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { FieldError } from "@/components/ui/field"
 import { PopoverContent } from "@/components/ui/popover"
 import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
+import { EntityMark, rulesetKind } from "@/components/entity"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { coreEntry, inlineRoom, itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
 import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, splitEntries, typedEntry, type RefKind } from "@/lib/lists"
@@ -36,11 +37,6 @@ export function Found({ text, query }: { text: string; query: string }) {
   const at = q === "" ? -1 : text.toLowerCase().indexOf(q)
   if (at < 0) return <>{text}</>
   return <>{text.slice(0, at)}<mark className="bg-primary/15 text-foreground rounded-[3px]">{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>
-}
-
-/** The icon a ref is drawn with, in its row and its menu row. */
-export const REF_ICON: Record<RefKind | "domain" | "ip", typeof TagIcon> = {
-  manual: ListIcon, single: RssIcon, tag: TagIcon, profile: PackageIcon, gone: ListIcon, domain: GlobeIcon, ip: NetworkIcon,
 }
 
 /** The most tags the menu lists at once: a bundle holds thousands, and typing narrows them. */
@@ -173,10 +169,9 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const group = (heading: string, rows: Row[]) => rows.length > 0 && (
     <CommandGroup heading={heading}>
       {rows.map((row) => {
-        const Icon = REF_ICON[row.kind]
         const here = row.held?.kind === "here"
         return (
-          <PickerItem key={row.value} value={row.value} current={here} lead={<Icon aria-hidden className="text-muted-foreground size-3.5" />}
+          <PickerItem key={row.value} value={row.value} current={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}
             data-ref={here ? refKey(row.ref) : undefined} data-lit={row.lit ?? undefined} className={cn(row.lit && LIT_ROW[row.lit])}
             disabled={locked || (!here && (row.held !== null || row.full))} onSelect={() => pick(row)}
             aside={<span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>}>

@@ -1,5 +1,6 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SplitIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -9,84 +10,79 @@ import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
-import { STABILITY_HEADER, StabilityCell } from "@/components/server"
+import { CarryingMark, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { ageLine, DotMark, PingFigures, PoolMark, Quiet, RatingMark } from "@/components/status"
+import { EntityMark, UsedBy, UseLink } from "@/components/entity"
+import { ageLine, DotMark, PingFigures, Quiet, RatingMark } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
-import { carryCell, carryExit, carryName, type Carry, type CarryCell } from "@/lib/slots"
+import { carryCell, carryExit, carryName, carryUses, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** The Used by cell: the slots in ink, each after its dot, wrapped rather than cut, then one muted qualifier after what it is, a rule's
- * route mark or its pool's, the only words cut. Otherwise its card names each route and its Exit, opened by hover, a tap or the
- * keyboard's focus. Short multi-word slot names (like "Apple TV") stay together with non-breaking spaces so wrapping happens between
- * names; long names (like "Living room television") wrap at word boundaries rather than mid-character, a dot never parted from the
- * name's first word. Each dot is decoration: the slot's state is its tile's to say, and a card's label says the routes. */
+/** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
+const ownPress = { onClick: (e: MouseEvent) => e.stopPropagation() }
+
+/** The Used by cell. One route carried: its client and how it reaches the server, as every Used by links them (`UsedBy`). More: the
+ * first two clients, each after its dot, and how many more routes past them, a button whose popover names every route as links, each
+ * with its Exit. Short multi-word client names (like "Apple TV") stay together with non-breaking spaces so wrapping happens between
+ * names. Each dot in the button is decoration: its label says what it shows, then names every route. */
 function UsedByCell({ carries }: { carries: readonly Carry[] }) {
-  const cell = carryCell(carries.map((c) => ({ ...c, slot: c.slot.length <= 14 ? c.slot.replaceAll(" ", "\u00a0") : c.slot })))
-  if (!cell) return <Quiet>—</Quiet>
-  if (cell.complete) return <span className="block min-w-0 whitespace-normal break-words"><Lead cell={cell} /></span>
-  /* Its label says every route, so the words it draws are not heard. */
-  const words = (
-    <span aria-hidden className="block min-w-0 whitespace-normal break-words">
-      <Lead cell={cell} />
-      {/* The space before the dot can't break, so the dot ends the slots' line and a qualifier that wraps starts its own bare. */}
-      {cell.qualifier !== null && (
-        <>
-          <Quiet className="whitespace-nowrap"> ·</Quiet>{" "}
-          <Quiet className="inline-block max-w-full truncate align-bottom">
-            {cell.qualifier.mark === "rule" ? <SplitIcon aria-hidden className={INLINE_MARK} /> : cell.qualifier.mark !== null && <PoolMark kind={cell.qualifier.mark} className={INLINE_MARK} />}
-            {cell.qualifier.words}
-          </Quiet>
-        </>
-      )}
-      {cell.more > 0 && <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>}
+  const [open, setOpen] = useState(false)
+  const cell = carryCell(carries)
+  if (cell === null) return <Quiet>—</Quiet>
+  if (carries.length === 1) return <span {...ownPress} className="block min-w-0 whitespace-normal"><UsedBy uses={carryUses(carries[0] as Carry)} wrap /></span>
+  const shown = `${cell.lead.map(({ name }) => name).join(", ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
+  const label = `Used by ${shown}, ${carries.length} routes: ${carries.map(carryName).join(", ")}`
+  return (
+    <span {...ownPress} className="flex min-w-0">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button type="button" data-slot="used-by-more" aria-label={label}
+            className="hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 -my-1.5 block min-h-7 min-w-0 rounded-md px-1.5 py-0.5 text-left whitespace-normal break-words transition-colors outline-none">
+            <span aria-hidden>
+              {cell.lead.map(({ id, name, dot }, i) => (
+                <span key={id}>
+                  {i > 0 && ", "}
+                  <span className="whitespace-nowrap"><span className="mr-1 inline-flex align-middle"><DotMark look={dot} decorative /></span>{name.length <= 14 ? name.replaceAll(" ", "\u00a0") : name}</span>
+                </span>
+              ))}
+              {cell.more > 0 && <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>}
+            </span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="left" align="start" aria-label={`Used by ${carries.length} routes`} className="w-auto max-w-[min(24rem,calc(100vw-2rem))] gap-1.5">
+          <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
+            {carries.map((c, i) => (
+              <li key={i} data-slot="carry" className="flex min-w-0 flex-col">
+                <UsedBy uses={carryUses(c)} wrap onFollow={() => setOpen(false)} />
+                {c.how?.kind === "route" && (
+                  <Quiet className="flex min-w-0 items-center gap-1.5 pl-0.5">
+                    <span aria-hidden>→</span>{c.pool !== null && <EntityMark kind={c.pool} className="size-3" />}<span className="min-w-0 truncate">{carryExit(c)}</span>
+                  </Quiet>
+                )}
+              </li>
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
     </span>
   )
-  const lines: Line[] = carries.map((c) => ({
-    name: carryName(c), mark: <DotMark look={c.dot} decorative />,
-    words: carryExit(c), drawn: <span className="inline-flex items-center gap-1.5">{c.pool !== null && <PoolMark kind={c.pool} className="size-3" />}{carryExit(c)}</span>,
-  }))
-  return <Fact lines={lines} label={usedByLabel(carries, cell)} side="left" className="-my-1.5 min-w-0 flex-row items-center">{words}</Fact>
 }
 
-/** A server's Used by accessible name, keeping the visible summary verbatim inside the label while still naming every route and its Exit. */
-function usedByLabel(carries: readonly Carry[], cell: CarryCell): string {
-  if (carries.length === 1) {
-    const [c] = carries
-    if (cell.qualifier?.mark === "rule") return `Used by: ${c.slot} · ${cell.qualifier.words}, ${carryExit(c)}`
-    if (cell.qualifier !== null) {
-      const exit = carryExit(c)
-      return exit === cell.qualifier.words ? `Used by: ${c.slot} · ${exit}` : `Used by: ${c.slot} · ${cell.qualifier.words}, ${exit}`
-    }
-    return `Used by: ${c.slot}, ${carryExit(c)}`
-  }
-  const lead = cell.lead.map((l) => l.slot.replaceAll("\u00a0", " ")).join(", ")
-  const shown = cell.more > 0 ? `${lead} +${cell.more}` : lead
-  const detail = carries.map((c) => `${carryName(c)}, ${carryExit(c)}`).join("; ")
-  return `Used by: ${shown} — ${detail}`
-}
-
-/** A 12px mark inline before words that wrap or cut, as the text sits. */
-const INLINE_MARK = "text-muted-foreground mr-1 inline size-3 align-[-0.125em]"
-
-/** The cell's slots, a `, ` between them, each led by its dot, kept on the line with the name's first word. */
-function Lead({ cell }: { cell: CarryCell }) {
-  return cell.lead.map(({ slot, dot }, i) => {
-    const cut = slot.indexOf(" ")
-    const [first, rest] = cut < 0 ? [slot, ""] : [slot.slice(0, cut), slot.slice(cut)]
-    return (
-      <span key={`${i}:${slot}`}>
-        {i > 0 && ", "}
-        <span className="whitespace-nowrap"><span className="mr-1 inline-flex align-middle"><DotMark look={dot} decorative /></span>{first}</span>{rest}
-      </span>
-    )
-  })
+/** A server's source, opening its tab, muted as the column is until the pointer is on it. A source no longer listed is its word. */
+function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[] }) {
+  const source = sources.find((x) => x.id === id)
+  if (!source) return <Quiet>Removed</Quiet>
+  return (
+    <span {...ownPress} className="flex min-w-0">
+      <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} className="text-muted-foreground hover:text-foreground" />
+    </span>
+  )
 }
 
 /** What a table has beyond its dot, Country, Name, Protocol, Ping, Stability, Used by and Test. A source's own table has no Source,
@@ -159,7 +155,7 @@ const SOURCE: Facet = { key: "source", label: "Source", values: {
   of: (s) => [s.source],
   draw: (id, n) => {
     const origin = n.sources.find((x) => x.id === id)?.origin.kind
-    return { words: sourceName(n.sources, id), ...(origin && { mark: <PoolMark kind={origin} /> }) }
+    return { words: sourceName(n.sources, id), ...(origin && { mark: <EntityMark kind={origin} /> }) }
   },
   /* Every source, so a group's rule can name one that has no server now. */
   offered: (_, n) => n.sources.map((x) => x.id as string),
@@ -233,7 +229,7 @@ export type Column = {
   render: (s: ServerView, r: Row) => ReactNode
 }
 
-export const sourceName = (sources: readonly SourceView[], id: string) => sources.find((x) => x.id === id)?.name ?? "Removed"
+const sourceName = (sources: readonly SourceView[], id: string) => sources.find((x) => x.id === id)?.name ?? "Removed"
 /** Draws a value as `facet` does. Every cell of a filterable column goes through here. */
 const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wordsClassName?: string) =>
   facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, { sources, ticked: null })} wordsClassName={wordsClassName} />
@@ -293,6 +289,8 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
           <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
+      {/* After the name, so every row's name stands flush: the row a slot uses now says so by a mark as well as its tint. */}
+      {r.inUse && <CarryingMark label="Carrying traffic" />}
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
       {words.length > 0 && (
         <Quiet className="min-w-0 shrink-[100] truncate [&>*+*]:ml-2">
@@ -347,7 +345,7 @@ export const COLUMNS: Column[] = [
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",
-    cell: "text-muted-foreground", render: (s, r) => draw(SOURCE, s.source, r) },
+    cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
   { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-28",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",

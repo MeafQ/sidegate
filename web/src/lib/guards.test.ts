@@ -18,6 +18,7 @@ function found(pattern: RegExp, except: readonly string[] = []): string[] {
 }
 
 const STATUS = "components/status.tsx"
+const ENTITY = "components/entity.tsx"
 
 describe("the page's source", () => {
   test("names no palette colour: tones and surfaces are the theme's tokens", () => {
@@ -39,5 +40,21 @@ describe("the page's source", () => {
 
   test("never tones a Quiet: a trouble's note is ToneNote, its bare words Toned", () => {
     assert.deepEqual(found(/<Quiet\b[^>]*\btext-(?:warning|destructive)\b/), [])
+  })
+
+  test("says a timed switch's way back only as (reverts)", () => {
+    assert.deepEqual(found(/\(returns\)/), [])
+  })
+
+  test("draws an entity's mark only through entity.tsx: no kind-to-icon map elsewhere, and a route's, a pool's or a ruleset's icon nowhere else", () => {
+    assert.deepEqual(found(/Record<[^>]*(?:Kind|Pool)[^>]*,\s*(?:LucideIcon|typeof \w+Icon)>/, [ENTITY]), [], "EntityMark and rulesetKind instead")
+    /* The sidebar's entries and its New menu, an empty page's sign and a create button name a kind of page or an action, not a thing. */
+    assert.deepEqual(found(/\b(?:Split|Layers|Rss|Tag|Package)Icon\b/, [ENTITY, "components/nav.tsx", "pages/servers.tsx", "pages/lists.tsx"]), [], "EntityMark instead")
+  })
+
+  test("runs a Used by only through entity.tsx: no run of links, \"Used by\" label or retired owner of its own", () => {
+    assert.deepEqual(found(/data-inline-(?:links|item)\b/, [ENTITY]), [], "UsedBy or UseRun instead")
+    assert.deepEqual(found(/<(?!TableHead\b)[A-Za-z][\w.]*\b[^<>]*>\s*Used by\s*</, [ENTITY]), [], "UsedBy labelled instead")
+    assert.deepEqual(found(/\b(?:PoolUsage|ClientLinks|RouteLinks|UseLines|InlineLinks|InlineItem|UsedByLabel|PoolMark|KindIcon|REF_ICON)\b/, [ENTITY]), [], "retired: entity.tsx owns them")
   })
 })

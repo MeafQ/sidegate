@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteView, ServerView, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, poolKind, type Carry, type PoolKind, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, slotNames, switchingTo, toRuleInput, unestablished, usageName, type LineFacts, type Route } from "./slots.ts"
+import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { boardBoxes, carryCell, carryUses, poolKind, type Carry, type PoolKind, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, listed, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -523,12 +523,13 @@ describe("a route's owner and its names", () => {
     assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
   })
 
-  test("a route is named by its slot, and a rule by its slot and its place, and each slot once by name", () => {
-    const rule = (id: string): SlotRuleView => ruleOf("serving", "ams", { id: id as SlotRuleView["id"], exit: FAST })
-    const [tv, home] = [{ ...slot("Apple TV", 1), rules: [rule("r1"), rule("r2")] }, { ...slot("Home", 2), rules: [rule("r4")] }]
-    const usages = [{ slot: tv }, { slot: tv, rule: rule("r1") }, { slot: tv, rule: rule("r2") }, { slot: tv, rule: rule("gone") }, { slot: home, rule: rule("r4") }]
-    assert.deepEqual(usages.map((u) => usageName(u)), ["Apple TV", "Apple TV (rule 1)", "Apple TV (rule 2)", "Apple TV (removed rule)", "Home (rule 1)"])
-    assert.deepEqual(slotNames(usages), ["Apple TV", "Home"])
+  test("a reference is named by its name, a route's rule after it, and a client a timed switch returns by (reverts)", () => {
+    const dot = { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false } as const
+    assert.equal(usageWords({ kind: "client", id: "tv" as SlotId, name: "Apple TV", dot }), "Apple TV")
+    assert.equal(usageWords({ kind: "client", id: "tv" as SlotId, name: "Apple TV", dot, reverts: true }), "Apple TV (reverts)")
+    assert.equal(usageWords({ kind: "route", id: "home" as RouteId, name: "Home", tone: null, rule: { id: "r2" as RuleId, n: 2 } }), "Home · rule 2")
+    assert.equal(usageWords({ kind: "route", id: "home" as RouteId, name: "Home", tone: "bad" }), "Home")
+    assert.equal(usageWords({ kind: "pool", exit: FAST, name: "Fast EU", pool: "group" }), "Fast EU")
   })
 
   test("only a group, a source or All servers in the view owns a route: a server, Direct, Block and a gone owner have none", () => {
@@ -598,40 +599,28 @@ describe("a routed tile's note", () => {
 
 describe("the Servers table's Used by cell", () => {
   const dot = { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false } as const
-  const carry = (slot: string, rule: string | null = null, via: string | null = null, exit: string | null = null, pool: PoolKind | null = null): Carry => ({ slot, dot, rule, via, exit, pool })
-  const lead = (...slots: string[]) => slots.map((slot) => ({ slot, dot }))
+  const client = (name: string) => ({ kind: "client", id: name as SlotId, name, dot }) as const
+  const home = (n: number | null = null) => ({ kind: "route", id: "home" as RouteId, name: "Home", tone: null, rule: n === null ? null : { id: `r${n}` as RuleId, n } }) as const
+  const eu = { kind: "pool", exit: { kind: "group", group: "eu" } as Exit, name: "EU", pool: "group" } as const
+  const carry = (slot: string, how: Carry["how"] = null, exit: string | null = null, pool: PoolKind | null = null): Carry => ({ client: client(slot), how, exit, pool })
   test("a single server's route is a Single server's, never Direct, the WAN's Exit", () => {
     assert.equal(SINGLE_SERVER, "Single server")
     assert.equal(carryExit(carry("Slot 1")), "Single server")
-    assert.equal(carryExit(carry("Slot 1", null, "EU", "EU", "group")), "EU")
+    assert.equal(carryExit(carry("Slot 1", eu, "EU", "group")), "EU")
   })
-  test("a group named Single server is a pool's, qualified and left to its card", () => {
-    const pooled = carry("Slot 1", null, SINGLE_SERVER, SINGLE_SERVER, "group")
-    assert.equal(carryExit(pooled), "Single server")
-    assert.deepEqual(carryCell([pooled]), { lead: lead("Slot 1"), qualifier: { words: "Single server", mark: "group" }, more: 0, complete: false })
-    assert.equal(carryCell([carry("Slot 1"), carry("Slot 2", null, null, SINGLE_SERVER, "group")])?.complete, false, "on its own tab too")
+  test("names a carry by its client, then its route with its rule, never a bare rule, or the pool it goes through", () => {
+    assert.equal(carryName(carry("Slot 1")), "Slot 1")
+    assert.equal(carryName(carry("Slot 1", home(2), "EU", "group")), "Slot 1 · Home · rule 2")
+    assert.equal(carryName(carry("Slot 1", home())), "Slot 1 · Home")
+    assert.equal(carryName(carry("Slot 1", eu, "EU", "group")), "Slot 1 · EU")
+    assert.deepEqual(carryUses(carry("Slot 1", home(2))), [client("Slot 1"), home(2)])
+    assert.deepEqual(carryUses(carry("Slot 1")), [client("Slot 1")])
   })
-  test("is the slot alone for a single server, and says all there is", () => {
-    assert.deepEqual(carryCell([carry("Slot 1")]), { lead: lead("Slot 1"), qualifier: null, more: 0, complete: true })
-    assert.deepEqual(carryCell([carry("A slot with a very long name indeed")]), { lead: lead("A slot with a very long name indeed"), qualifier: null, more: 0, complete: true })
-  })
-  test("qualifies a pool's route by its pool and its kind, and a rule's by its list alone, and leaves the rest to its card", () => {
-    assert.deepEqual(carryCell([carry("Slot 1", null, "All servers", "All servers", "all")]), { lead: lead("Slot 1"), qualifier: { words: "All servers", mark: "all" }, more: 0, complete: false })
-    assert.deepEqual(carryCell([carry("Slot 1", null, "Aurora", "Aurora", "remote")])?.qualifier, { words: "Aurora", mark: "remote" })
-    assert.deepEqual(carryCell([carry("Slot 1", "US streaming", "EU", "EU", "group")]), { lead: lead("Slot 1"), qualifier: { words: "US streaming", mark: "rule" }, more: 0, complete: false })
-    assert.equal(carryCell([carry("Slot 1", null, null, "EU", "group")])?.complete, false, "a pool on its own tab, which names no pool")
-  })
-  test("names two slots and counts the rest", () => {
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2")]), { lead: lead("Slot 1", "Slot 2"), qualifier: null, more: 0, complete: true })
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2"), carry("Slot 3")]), { lead: lead("Slot 1", "Slot 2"), qualifier: null, more: 1, complete: false })
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", "Apple")]), { lead: lead("Slot 1"), qualifier: null, more: 1, complete: false })
-  })
-  test("two slots, one a rule's and one a pool's, leave their routes to the card", () => {
-    assert.deepEqual(carryCell([carry("Television", "US streaming", "EU", "EU", "group"), carry("Desk", null, "All servers", "All servers", "all")]), { lead: lead("Television", "Desk"), qualifier: null, more: 0, complete: false })
-  })
-  test("is nothing for no route, and a carry is named by its slot and list", () => {
+  test("leads with two clients and counts the routes past them", () => {
     assert.equal(carryCell([]), null)
-    assert.equal(carryName(carry("Slot 1", "Apple")), "Slot 1 (Apple)")
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2")]), { lead: [client("Slot 1"), client("Slot 2")], more: 0 })
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2"), carry("Slot 3")]), { lead: [client("Slot 1"), client("Slot 2")], more: 1 })
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", home(1))]), { lead: [client("Slot 1")], more: 1 })
   })
 })
 

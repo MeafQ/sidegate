@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
-  refreshButton, requests, rowOf, rule, seedTroubled, tile, toast, toneOf, until, weekButton,
+  refreshButton, requests, rowOf, rule, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
@@ -592,7 +592,7 @@ describe("Events", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. a switch with no signals has no chevron and doesn't open, and the slot's name is plain text", async () => {
+  test("17. a switch with no signals has no chevron and doesn't open, and the slot's name is its link to the board", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
     const { page, close } = await open("events")
     try {
@@ -605,12 +605,9 @@ describe("Events", () => {
       await row("Exit changed").click()
       assert.equal(await page.getByRole("columnheader", { name: "Signal" }).count(), 0, "a click opens nothing")
       assert.equal(await row("Server failed").locator("svg.lucide-chevron-down").count(), 1)
-      const slot = row("Exit changed").getByText("EU", { exact: true })
-      const look = () => slot.evaluate((el) => { const s = getComputedStyle(el); return [s.color, s.textDecorationLine] })
-      const before = await look()
-      await slot.hover()
-      assert.deepEqual(await look(), before, "no underline or colour change on hover")
-      assert.equal(before[1], "none")
+      const slot = row("Exit changed").getByRole("link", { name: "EU", exact: true })
+      assert.equal(new URL(await slot.evaluate((a) => a.href)).pathname.replace(/^\/proxy\/?/, "/"), "/", "the slot leads to the board")
+      assert.equal(await row("Server failed").getByRole("link").count(), 0, "a row that opens holds no link in its press")
       await row("Server failed").getByRole("button", { name: "Server failed" }).click()
       await page.getByRole("columnheader", { name: "Signal" }).waitFor()
     } finally {
@@ -627,7 +624,8 @@ describe("Events", () => {
     const { page, close } = await open("events")
     try {
       const row = page.locator("li").filter({ hasText: "Exit changed" })
-      await row.getByText("EU and Home", { exact: true }).waitFor()
+      await row.locator("[data-slot=use-run]").waitFor()
+      assert.equal(await shownWords(row.locator("[data-slot=use-run]")), "EU · Home")
       assert.equal(await row.locator(".text-muted-foreground svg.lucide-circle").count(), 1, "the muted circle Exit changed has")
       assert.equal(await page.locator("li").filter({ hasText: "Server failed" }).getByText("EU", { exact: true }).count(), 1, "a slot's own move names it alone")
     } finally {

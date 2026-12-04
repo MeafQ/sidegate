@@ -1,10 +1,13 @@
+import type { ReactElement } from "react"
 import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
 import { FailedMark, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Quiet, RatingMark } from "@/components/status"
-import { RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
-import { LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, type Stability, type StabilityMarked } from "@/lib/failures"
+import { LAST_KNOWN, Quiet, RatingMark } from "@/components/status"
+import { useNow } from "@/lib/clock"
+import { pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, type Stability, type StabilityMarked } from "@/lib/failures"
+import { useMainWide } from "@/lib/main-width"
 import { dotWords, type Dot } from "@/lib/troubles"
 import type { LineageId, ServerView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -110,4 +113,16 @@ export function StabilityCell({ stability, side = "left", align, className }: { 
       <StabilityMark stability={stability} />
     </Fact>
   )
+}
+
+/** The one card of a server a route is on now, wherever its live server is shown, a rule's segment on its route's page and a client's
+ * tile alike: the server, `LAST_KNOWN` where no pass vouches for it now, its ping and its stability. Its trigger, `children`, is the
+ * one control it opens from, and a screen reader hears the card's words as its name, the ping as wide a line as the page has. */
+export function ServerFact({ server, lastKnown = false, side = "left", children }: { server: ServerView; lastKnown?: boolean; side?: Side; children: ReactElement }) {
+  const now = useNow()
+  const wide = useMainWide(40)
+  const stability = stabilityOf(server.health, now)
+  const named = lastKnown ? LAST_KNOWN : "Server"
+  const lines = () => [{ name: named, words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
+  return <Fact asChild lines={lines} label={`${named}: ${server.label}. Ping ${pingSpoken(server.health, wide)}. ${stability.heard}`} side={side}>{children}</Fact>
 }

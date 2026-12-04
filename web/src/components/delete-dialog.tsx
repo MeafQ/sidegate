@@ -6,7 +6,7 @@
  * Variant predicate: blockers left decide Delete's state; once a row's fix saved, Cancel reads Close; a write out holds the dialog.
  * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
-import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, LayersIcon, ServerIcon, SplitIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -16,6 +16,7 @@ import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
 import { useSlotWrite } from "@/components/slot-board"
 import { useRouteRepoint } from "@/components/route-repoint"
+import { EntityMark } from "@/components/entity"
 import { Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
@@ -26,7 +27,7 @@ import { useNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { counted, timeLeft } from "@/lib/format"
-import { exitWords, listed, ruleWords, sameExit } from "@/lib/slots"
+import { exitWords, listed, routeTone, ruleWords, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** What a delete is of: a source, a group, a route or a list, as the view has it now. */
@@ -111,10 +112,10 @@ function movedOf(b: Blocking, doomed: Doomed, view: View, servers: Map<ServerVie
   }
   const route = view.routes.find((s) => s.id === b.route.id)
   const routeName = route?.name ?? b.route.name
-  if (b.rule === null) return { name: `${routeName} (Everything else)`, to: route ? words(route.default) : null }
+  if (b.rule === null) return { name: `${routeName} · Everything else`, to: route ? words(route.default) : null }
   const ruleId = b.rule.id
   const rule = route?.rules.find((r) => r.id === ruleId)
-  const name = `${routeName} (${ruleWords(b.route.rules, ruleId)})`
+  const name = `${routeName} · ${ruleWords(b.route.rules, ruleId)}`
   if (doomed.kind === "list" && rule) return { name: `${name} without ${doomed.list.name}`, to: words(rule.exit) }
   return { name, to: rule ? words(rule.exit) : null }
 }
@@ -254,7 +255,7 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <SplitIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+        <EntityMark kind="route" tone={routeTone(route, view)} />
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{route.name}</span><Quiet> · {shown}</Quiet></span>
       </span>
       <span className={CONTROL}>
@@ -432,7 +433,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             <Quiet>Removes</Quiet>
             <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Signed icon={ServerIcon}><span aria-label={`${source.stored} servers`}>{source.stored}</span></Signed>
-              {groups.map((g) => <Signed key={g.id} icon={LayersIcon}>{g.name}</Signed>)}
+              {groups.map((g) => <span key={g.id} className="flex items-center gap-1 whitespace-nowrap"><EntityMark kind="group" className="size-3" />{g.name}</span>)}
             </span>
           </section>
         )}

@@ -337,7 +337,7 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       await page.locator("[data-slot=route-heading]").getByRole("button", { name: "Rename Streams" }).waitFor()
       const line = page.locator("[data-slot=used-by]")
       await line.waitFor()
-      assert.equal(await shownWords(line), "Used by EU (returns)")
+      assert.equal(await shownWords(line), "Used by EU (reverts)")
       await page.getByRole("button", { name: "Delete Streams" }).click()
       const row = dialogOf(page).getByRole("region", { name: "Used by" }).getByRole("listitem")
       await row.getByRole("button", { name: "Keep Direct on EU" }).click()

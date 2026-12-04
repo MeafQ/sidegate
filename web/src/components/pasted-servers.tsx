@@ -14,14 +14,15 @@ import { Field, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { BusyButton, DraftActions, NoAnswerRetry } from "@/components/commit"
+import { UsedBy } from "@/components/entity"
 import { FormDialog } from "@/components/form-dialog"
 import { failureOf, ReadFailed, useRead } from "@/components/page"
 import { TextMark } from "@/components/source-details"
 import { actions, type ServerWay } from "@/lib/api"
 import { counted } from "@/lib/format"
-import { serverTextRead, useView } from "@/lib/queries"
+import { serverTextRead, useServerIndex, useView } from "@/lib/queries"
 import type { Exit, ServerView, SourceView, View } from "@/lib/schema"
-import { listed } from "@/lib/slots"
+import { clientUse, routeUse, type Use } from "@/lib/slots"
 import { readSourceText } from "@/lib/source-text"
 import { refusalWords } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
@@ -144,24 +145,26 @@ function useServerText(source: SourceView, server: ServerView) {
   return { read: kept, failed: failureOf(read) }
 }
 
-/** Who the server's removal reaches: the slots and routes that name it as their Exit, which keep the daemon from removing it, and
- * otherwise the slots whose traffic it carries now through a group or a source, which switch to another of its servers. */
-function removalReach(view: View | undefined, id: ServerView["id"]): { pinned: string[]; carried: string[] } {
+/** Who the server's removal reaches, as a Used by names them: the clients and routes that name it as their Exit, which keep the
+ * daemon from removing it, and otherwise the clients whose traffic it carries now through a group or a source, which switch to
+ * another of its servers. */
+function removalReach(view: View | undefined, servers: Map<ServerView["id"], ServerView>, id: ServerView["id"]): { pinned: Use[]; carried: Use[] } {
   if (!view) return { pinned: [], carried: [] }
   const names = (exit: Exit | undefined) => exit?.kind === "server" && exit.server === id
-  const pinned = new Set([
-    ...view.slots.filter((s) => names(s.exit) || names(s.revert?.exit) || s.rules.some((r) => names(r.exit))).map((s) => s.name),
-    ...view.routes.filter((r) => names(r.default) || r.rules.some((rule) => names(rule.exit))).map((r) => r.name),
-  ])
-  const carried = view.slots.filter((s) => s.appliedServer === id || s.rules.some((r) => r.appliedServer === id)).map((s) => s.name).filter((n) => !pinned.has(n))
-  return { pinned: [...pinned], carried }
+  const pinning = view.slots.filter((s) => names(s.exit) || names(s.revert?.exit) || s.rules.some((r) => names(r.exit)))
+  const pinned = [
+    ...pinning.map((s) => clientUse(s, servers, !names(s.exit) && !s.rules.some((r) => names(r.exit)))),
+    ...view.routes.filter((r) => names(r.default) || r.rules.some((rule) => names(rule.exit))).map((r) => routeUse(r, view)),
+  ]
+  const carried = view.slots.filter((s) => !pinning.includes(s) && (s.appliedServer === id || s.rules.some((r) => r.appliedServer === id))).map((s) => clientUse(s, servers))
+  return { pinned, carried }
 }
 
-/** What Remove's ask says will happen, past the link and credentials going. */
+/** What Remove's ask says will happen, past the link and credentials going, before who it reaches. */
 function removalWords(source: SourceView, reach: ReturnType<typeof removalReach>): string {
   const goes = `Its link and credentials go from ${source.name}.`
-  if (reach.pinned.length > 0) return `${goes} Directly used by ${listed(reach.pinned)}.`
-  if (reach.carried.length > 0) return `${goes} ${listed(reach.carried)} will switch to another server.`
+  if (reach.pinned.length > 0) return `${goes} Directly used by:`
+  if (reach.carried.length > 0) return `${goes} These switch to another server:`
   return goes
 }
 
@@ -170,6 +173,8 @@ function removalWords(source: SourceView, reach: ReturnType<typeof removalReach>
 function RemoveServer({ source, server, disabled }: { source: SourceView; server: ServerView; disabled: boolean }) {
   const remove = useControl(actions.removeServer(source.id, server.id), "remove")
   const view = useView()
+  const servers = useServerIndex()
+  const reach = removalReach(view.data, servers, server.id)
   const [asked, setAsked] = useState(false)
   const [pressed, setPressed] = useState(false)
   const removing = isPending(remove.phase) && remove.way === "remove"
@@ -195,7 +200,9 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">Remove {server.label}?</AlertDialogTitle>
-          <AlertDialogDescription>{removalWords(source, removalReach(view.data, server.id))}</AlertDialogDescription>
+          <AlertDialogDescription>{removalWords(source, reach)}</AlertDialogDescription>
+          {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
+          {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
         </AlertDialogHeader>
         {refused !== null && <FieldError>{refused.reason === "inUse" ? refused.message : refusalWords(refused)}</FieldError>}
         <AlertDialogFooter>

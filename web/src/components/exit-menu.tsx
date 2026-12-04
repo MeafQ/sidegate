@@ -1,6 +1,6 @@
 import { useMemo, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode } from "react"
 import { Link } from "react-router"
-import { BanIcon, GlobeIcon, InfoIcon, SplitIcon, Undo2Icon } from "lucide-react"
+import { BanIcon, GlobeIcon, InfoIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
 import { CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command"
@@ -10,9 +10,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
 import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
-import { routeTroubles, useStandings, type Exitable, type Standing } from "@/components/nav"
+import { useStandings, type Exitable, type Standing } from "@/components/nav"
+import { EntityMark } from "@/components/entity"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
-import { ageLine, FaultIcon, PingFigures, PoolMark, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
+import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Held } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
@@ -20,7 +21,7 @@ import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
-import { exitServers, exitWords, poolKind, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
+import { exitServers, exitWords, poolKind, routeTroubles, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
@@ -263,7 +264,7 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   ]
   return (
     <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
-      lead={trouble ? <FaultIcon tone={trouble.tone} className="-mx-0.5" /> : <SplitIcon className="text-muted-foreground -mx-0.5 size-3.5" aria-hidden />}
+      lead={trouble ? <FaultIcon tone={trouble.tone} className="-mx-0.5" /> : <EntityMark kind="route" className="-mx-0.5" />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
         <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
@@ -479,7 +480,7 @@ export function ExitMenu(props: ExitMenuProps) {
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
           {/* A troubled Exit's kind gives its place to its trouble's mark, which the trouble's words name on hover. */}
           {trouble !== null ? <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>
-            : <>{value?.kind === "route" && <SplitIcon className="text-muted-foreground" aria-hidden />}{pool !== null && <PoolMark kind={pool} />}</>}
+            : <>{value?.kind === "route" && <EntityMark kind="route" />}{pool !== null && <EntityMark kind={pool} />}</>}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />

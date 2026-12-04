@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
 import { useFadedEdges } from "@/lib/faded-edges"
-import { boardOutages, LISTS, NEW_ROUTE, ownerOf, referencedServers, routeAt } from "@/lib/slots"
+import { boardOutages, LISTS, NEW_ROUTE, referencedServers, routeAt, routeTroubles } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
@@ -18,10 +18,9 @@ import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
 import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble } from "@/lib/troubles"
-import { refTrouble } from "@/lib/lists"
 import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
-import type { AnalyticsBucket, Exit, GroupView, MatchSourceView, RouteView, ServerView, SlotView, SourceView } from "@/lib/schema"
+import type { AnalyticsBucket, GroupView, ServerView, SlotView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a slot can point at and holds servers: a whole subscription, or a set picked across them. */
@@ -187,26 +186,6 @@ function ListWaiting({ failed }: { failed: boolean }) {
       )}
     </>
   )
-}
-
-/** Troubles of a route in the sidebar and heading: an offline exit on a slot using it, an exit whose pool has no servers, or a rule
- * whose ruleset slice is frozen or gone. */
-export function routeTroubles(sr: RouteView, view: Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[]; lists?: readonly MatchSourceView[] }): Trouble[] {
-  const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
-  if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
-    return [{ kind: "servers", tone: "bad", words: "Exit offline" }]
-  }
-  const exits: Exit[] = [sr.default, ...sr.rules.map((r) => r.exit)]
-  if (exits.some((e) => ownerOf(e, view)?.view.resolved.length === 0)) return [{ kind: "empty", tone: "bad", words: "No servers" }]
-  if (view.lists) {
-    const refs = sr.rules.flatMap((r) => r.refs.flatMap((ref) => { const t = refTrouble(ref, view.lists!); return t ? [t] : [] }))
-    if (refs.length > 0) {
-      const tone: Tone = refs.some((t) => t.tone === "bad") ? "bad" : "warn"
-      const words = refs.length === 1 ? refs[0]!.words : `${refs.length} rulesets need attention`
-      return [{ kind: "lists", tone, words }]
-    }
-  }
-  return []
 }
 
 /** The whole app's list: the dashboard, then every source, group and route, then the pages about the daemon itself. `reveal` opens it at

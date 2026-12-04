@@ -12,6 +12,7 @@
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
 import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
+import { Link } from "react-router"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
@@ -20,10 +21,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { FieldError } from "@/components/ui/field"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import { Tip, type Line } from "@/components/card"
+import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
-import { Found, litOf, MatchMenu, REF_ICON, withoutItem, type Lit, type Pin } from "@/components/rule-input"
+import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/components/rule-input"
+import { refKindCount } from "@/lib/lists"
 import type { MatchSourceView } from "@/lib/schema"
+import { listAt } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The row's grid, its parts in reading order: grip and matches on a phone, then the Exit and what it does on a line of their own
@@ -148,16 +152,29 @@ const CHIP_LIT = {
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6"
 const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5"
 
-/** An item as its chip draws it: lit, troubled, or plain, a ruleset led by its kind's icon; a text search's words marked; its × taking
- * it out of the rule. A troubled chip leads with its tone's fault mark instead, and its card, on hover or the ×'s focus, says why
- * and what it still holds; the × is described by the same words, so the tint is never the only telling. */
-function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
+/** An item as its chip draws it: lit, troubled, or plain, a ruleset led by its kind's mark; a text search's words marked; its × taking
+ * it out of the rule. A ruleset's name is a link to it on Rulesets, opened there, beside its ×, never around it. A troubled chip
+ * leads with its tone's fault mark instead. A ruleset's card, on hover or the keys on its link or ×, names it and says what kind
+ * it is and how much it holds, or, troubled, why and what it still holds; its link and × are described by the same words, so the
+ * tint is never the only telling. An entry of the rule's own has no page and no card: its title is its whole. */
+function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: string | null; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
   const trouble = lit ? null : item.trouble
   const why = useId()
-  const chip = (
-    <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && TONE_CHIP[trouble.tone])} title={trouble ? undefined : item.label}>
-      {trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <RefMark kind={item.kind} />}
+  const to = item.ref !== null && item.kind !== "gone" ? listAt(item.ref.source) : null
+  const name = (
+    <>
+      {trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <EntityMark kind={rulesetKind(item.kind)} className="size-3" />}
       <span className={cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")}><Found text={item.label} query={words} /></span>
+    </>
+  )
+  const chip = (
+    <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && TONE_CHIP[trouble.tone])} title={item.ref === null ? item.label : undefined}>
+      {to ? (
+        <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={`${item.label}, open in Rulesets`} aria-describedby={trouble ? why : undefined}
+          className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset">
+          {name}
+        </Link>
+      ) : name}
       {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
       <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} title={trouble ? undefined : "Remove"} disabled={locked} onClick={onRemove}
         className={cn(REMOVE,
@@ -167,18 +184,12 @@ function Chip({ item, lit, words, locked, onRemove }: { item: Item; lit: Lit; wo
       </button>
     </span>
   )
-  if (!trouble) return chip
+  if (item.ref === null) return chip
   const lines: Line[] = [
     { words: item.label, drawn: <span className={cn(item.mono && "font-mono")}>{item.label}</span> },
-    { words: troubleSaid(trouble), drawn: <span className={TONE_TEXT[trouble.tone]}>{troubleSaid(trouble)}</span> },
+    trouble ? { words: troubleSaid(trouble), drawn: <span className={TONE_TEXT[trouble.tone]}>{troubleSaid(trouble)}</span> } : { words: meta ?? "", drawn: <span className="text-muted-foreground">{meta}</span> },
   ]
   return <Tip lines={lines}>{chip}</Tip>
-}
-
-/** What a ruleset chip leads with: its ruleset's kind, so it stands apart from the rule's own domains and IPs, which lead with none. */
-function RefMark({ kind }: { kind: NonNullable<Item["kind"]> }) {
-  const Icon = REF_ICON[kind]
-  return <Icon aria-hidden data-part="kind" className="text-muted-foreground size-3 shrink-0" />
 }
 
 /** A troubled chip's reason, and what the rule still matches of its last snapshot: "Removed from bundle · using cached snapshot (14 domains)". */
@@ -192,7 +203,7 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, r
   ref?: Ref<HTMLDivElement>
 } & ComponentProps<"div">) {
   const q = words.trim().toLowerCase()
-  const items = itemsOf(rule, lists).map((item) => ({ item, lit: litOf(item, verdict, lit), found: q !== "" && item.label.toLowerCase().includes(q) }))
+  const items = itemsOf(rule, lists).map((item) => ({ item, meta: item.ref && refKindCount(item.ref, lists), lit: litOf(item, verdict, lit), found: q !== "" && item.label.toLowerCase().includes(q) }))
   const rank = ({ item, lit, found }: (typeof items)[number]) => (lit || found ? 0 : item.trouble ? 1 : 2)
   const sorted = items.toSorted((a, b) => rank(a) - rank(b))
   const root = useRef<HTMLDivElement | null>(null)
@@ -227,7 +238,7 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, r
         <>
           <div className="flex min-w-0 flex-1 items-center px-1.5 py-1.5">
             <div ref={chips} data-slot="chips" className={CHIPS}>
-              {sorted.map(({ item, lit }, place) => <Chip key={item.key} item={item} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
+              {sorted.map(({ item, meta, lit }, place) => <Chip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
             </div>
           </div>
           <PopoverTrigger asChild>

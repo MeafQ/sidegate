@@ -22,12 +22,13 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Dotted, Fact, Tip, UsedByLabel, type Line } from "@/components/card"
+import { Dotted, Fact, Tip, type Line } from "@/components/card"
+import { UsedBy } from "@/components/entity"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { ListDetail, type HoldDraft } from "@/components/list-detail"
-import { foundIn, KindIcon, RouteLinks, SliceChip, UseLines, type FoundSlice, type FoundUse } from "@/components/list-parts"
+import { foundIn, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
@@ -39,7 +40,7 @@ import { ago, compact, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
 import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
-import { fromProfileAt } from "@/lib/slots"
+import { fromProfileAt, type Use } from "@/lib/slots"
 import { focusLost } from "@/lib/focus"
 import { NAME_IN_USE, workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
@@ -53,7 +54,7 @@ const SHOWN_HITS = 4
 
 /** One row as the table draws it: the list, what a destination test found in it, the stored slices a text search found of it rather
  * than of its own words, and whether the test leaves it dim. */
-type Row = { readonly list: MatchSourceView; readonly found: { slices: FoundSlice[]; uses: FoundUse[] } | null; readonly hits: readonly FoundSlice[]; readonly dim: boolean }
+type Row = { readonly list: MatchSourceView; readonly found: { slices: FoundSlice[]; uses: Use[] } | null; readonly hits: readonly FoundSlice[]; readonly dim: boolean }
 
 /** What a row does with the page: toggles its detail, asks to delete its list, and which rows are expanded. */
 type Opens = { readonly onToggle: (row: Row) => void; readonly onDelete: (list: MatchSourceView) => void; readonly expanded: ReadonlySet<ListId> }
@@ -166,10 +167,10 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
 /** A list's kind icon, with its trouble's dot on its corner while it has one. */
 function TroubledKind({ list }: { list: MatchSourceView }) {
   const trouble = listTrouble(list)
-  if (trouble === null) return <KindIcon list={list} />
+  if (trouble === null) return <ListMark list={list} />
   return (
     <span data-slot="list-trouble" title={trouble.words} className="relative inline-flex shrink-0">
-      <KindIcon list={list} />
+      <ListMark list={list} />
       <RatingMark rating={trouble.tone === "bad" ? "bad" : "unstable"} className="absolute -top-0.5 -right-0.5 size-1.5" />
     </span>
   )
@@ -214,10 +215,7 @@ function NameCell({ row, view, opens, detailPrefix, withCount }: { row: Row; vie
 /** What a test found the routes do with the list, else the routes that use it. */
 const testedUses = (row: Row, test: MatchResponse | null) => (row.found !== null && test !== null && row.found.uses.length > 0 ? row.found.uses : null)
 
-function UsedBy({ row, view, test, className }: { row: Row; view: View; test: MatchResponse | null; className?: string }) {
-  const tested = testedUses(row, test)
-  return tested !== null ? <UseLines uses={tested} className={className} /> : <RouteLinks uses={usesByRoute(row.list.usedBy, view.routes)} className={className} />
-}
+const usesOf = (row: Row, view: View, test: MatchResponse | null): Use[] => testedUses(row, test) ?? ruleUses(usesByRoute(row.list.usedBy, view.routes), view)
 
 /** A feed's Refresh control, matching Sources: healthy `[↻ 2h ago]`, paused `Auto-refresh off [↻]`, and failing amber `[↻ 3d ago]`
  * (or red `[↻]` before any snapshot) opening the failure card with reason, Last worked, Next, and Retry. */
@@ -332,7 +330,7 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
                   className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && ["border-b-transparent", OPEN_EDGE, row.found === null && [OPEN_GROUND, "hover:bg-muted/35"]], ROW)}>
                   <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" withCount /></TableCell>
-                  <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy row={row} view={view} test={test} /></TableCell>
+                  <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy uses={usesOf(row, view, test)} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
@@ -357,14 +355,13 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
     <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2">
       {rows.map((row) => {
         const open = opens.expanded.has(row.list.id)
-        const used = testedUses(row, test) !== null || usesByRoute(row.list.usedBy, view.routes).length > 0
         return (
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
             className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3", open && [OPEN_EDGE, row.found === null && "bg-muted/25 dark:bg-muted/20 border-foreground/20"], CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount={false} />
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
-            {used && <div className="flex min-w-0 items-start gap-x-2 pt-1"><UsedByLabel className="text-muted-foreground" /><UsedBy row={row} view={view} test={test} className="min-w-0 flex-1" /></div>}
+            <UsedBy labelled uses={usesOf(row, view, test)} className="pt-1 pointer-coarse:pt-1" />
             {/* Every card's bar: its count at the start, its actions at the end. */}
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
               <span className="mr-auto flex items-center"><ListCount list={row.list} /></span>
