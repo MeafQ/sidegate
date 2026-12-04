@@ -1715,7 +1715,7 @@ describe("Dashboard", () => {
       await page.keyboard.press("Escape")
       await card(page).waitFor({ state: "detached" })
       await page.getByRole("button", { name: "1 entry skipped. Entry 2: Malformed" }).click()
-      const add = card(page).getByRole("button", { name: "Add server", exact: true })
+      const add = card(page).getByRole("button", { name: "Add", exact: true })
       await add.waitFor()
       const rows = await card(page).locator("[data-slot=row]").evaluateAll((all) => all.flatMap((r) => [...r.children].map((c) => c.getBoundingClientRect().bottom)))
       assert.ok((await add.boundingBox()).y >= Math.max(...rows), "Add server under the rows")

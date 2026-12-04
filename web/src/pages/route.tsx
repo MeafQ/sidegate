@@ -308,8 +308,8 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
           </div>
           {matchError !== null ? (
-            <span role="status" data-slot="test-status" className={cn("text-xs", TONE_TEXT.warn)}>{matchError instanceof ApiError ? errorWords(matchError) : "Couldn't test"}</span>
-          ) : earlier !== undefined && <Quiet className="text-xs">Domain rule {earlier + 1} may match first on TCP</Quiet>}
+            <span role="status" data-slot="test-status" className={TONE_TEXT.warn}>{matchError instanceof ApiError ? errorWords(matchError) : "Couldn't test"}</span>
+          ) : earlier !== undefined && <Quiet>Domain rule {earlier + 1} may match first on TCP</Quiet>}
         </div>
 
         <div className={cn("flex flex-col gap-2", showBar && "pb-20")}>
@@ -331,7 +331,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           )}
 
           {full ? (
-            <p data-slot="rule-limit" className={cn("bg-muted/50 text-muted-foreground flex min-h-11 w-full items-center justify-center rounded-lg border border-dashed text-xs transition-opacity", dimmed && DIM)}>
+            <p data-slot="rule-limit" className={cn("bg-muted/50 text-muted-foreground flex min-h-11 w-full items-center justify-center rounded-lg border border-dashed transition-opacity", dimmed && DIM)}>
               {MAX_RULES}-rule limit reached
             </p>
           ) : (
@@ -364,15 +364,15 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
         {showBar && (
           <div data-slot="draft-bar" className="bg-background/90 sticky bottom-0 z-10 -mx-4 mt-auto flex flex-wrap items-center gap-x-2 gap-y-2 border-t px-4 py-2.5 backdrop-blur lg:-mx-6 lg:px-6">
             <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
-              {barRefusal !== null && <p role="alert" className="text-destructive text-xs">{barRefusal}</p>}
+              {barRefusal !== null && <p role="alert" className="text-destructive">{barRefusal}</p>}
               {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
               {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
                 <TextLink className="text-warning mr-auto" onClick={toMissing}>
                   <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
                 </TextLink>
-              ) : isNew && rules.length === 0 ? <Quiet className="text-warning text-xs">Add at least one rule to create</Quiet>
-                : present.length > 0 && !isNew ? <Quiet className="text-xs">Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
-                : !isNew ? <Quiet className="text-xs">Unsaved changes</Quiet> : null}
+              ) : isNew && rules.length === 0 ? <Quiet className="text-warning">Add at least one rule to create</Quiet>
+                : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listedNames(present.map((s) => s.name))}</Quiet>
+                : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
             </div>
             <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save} label={isNew ? "New route" : "Unsaved changes"}
               {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
@@ -390,7 +390,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 const SEGMENT = "tap rounded-md px-1.5"
 
 /** Add rule: the full width of the rules, a dashed box as the Dashboard's Add box is. */
-const ADD_RULE = "bg-muted/50 text-foreground/70 border-muted-foreground/35 hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs/relaxed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
+const ADD_RULE = "bg-muted/50 text-foreground/70 border-muted-foreground/35 hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed font-medium transition-[color,background-color,opacity] outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
 
 const listedNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
 

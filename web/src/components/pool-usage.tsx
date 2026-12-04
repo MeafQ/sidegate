@@ -1,6 +1,6 @@
 import { Link } from "react-router"
 import { SplitIcon } from "lucide-react"
-import { LinkWords, TextLink } from "@/components/card"
+import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
 import { SlotDot } from "@/components/status"
 import { revealing, routeAt, sameExit, type OwnerExit } from "@/lib/slots"
 import type { ServerView, View } from "@/lib/schema"
@@ -16,36 +16,34 @@ export function PoolUsage({ exit, view, servers }: { exit: OwnerExit; view: View
   ]
   const splits = view.routes.filter((route) => sameExit(route.default, exit) || route.rules.some((rule) => sameExit(rule.exit, exit)))
   if (clients.length === 0 && splits.length === 0) return null
-  /* Each name but the last ends in its dot, so a line that wraps never starts with one. */
-  const count = clients.length + splits.length
-  const dot = (i: number) => i < count - 1 && <span aria-hidden>·</span>
+  /* "Used by" stands before the run, so no dot falls before or after it; the run's own dots stand between names alone. */
   return (
     <div data-slot="pool-usage" className="flex min-w-0">
-      <div data-slot="used-by" className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs pointer-coarse:gap-y-5">
-        <span>Used by</span>
-        {clients.map(({ slot, reverts }, i) => (
-          <span key={`${slot.id}:${reverts}`} className="inline-flex items-center gap-1.5">
-            <TextLink asChild className="gap-1.5">
-              <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
-                <SlotDot slot={slot} servers={servers} />
-                <LinkWords>{slot.name}</LinkWords>
-              </Link>
-            </TextLink>
-            {reverts && <span>(reverts)</span>}
-            {dot(i)}
-          </span>
-        ))}
-        {splits.map((route, i) => (
-          <span key={route.id} className="inline-flex items-center gap-1.5">
-            <TextLink asChild className="gap-1.5">
-              <Link to={routeAt(route.id)} state={{ inApp: true }}>
-                <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
-                <LinkWords>{route.name}</LinkWords>
-              </Link>
-            </TextLink>
-            {dot(clients.length + i)}
-          </span>
-        ))}
+      <div data-slot="used-by" className="text-muted-foreground flex min-w-0 flex-1 items-start gap-x-2">
+        <span className="flex min-h-6 shrink-0 items-center">Used by</span>
+        <InlineLinks className="flex-1">
+          {clients.map(({ slot, reverts }) => (
+            <InlineItem key={`${slot.id}:${reverts}`}>
+              <TextLink asChild className="gap-1.5">
+                <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} reverts to this after its timed switch` : undefined}>
+                  <SlotDot slot={slot} servers={servers} />
+                  <LinkWords>{slot.name}</LinkWords>
+                </Link>
+              </TextLink>
+              {reverts && <span className="ml-1.5">(reverts)</span>}
+            </InlineItem>
+          ))}
+          {splits.map((route) => (
+            <InlineItem key={route.id}>
+              <TextLink asChild className="gap-1.5">
+                <Link to={routeAt(route.id)} state={{ inApp: true }}>
+                  <SplitIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+                  <LinkWords>{route.name}</LinkWords>
+                </Link>
+              </TextLink>
+            </InlineItem>
+          ))}
+        </InlineLinks>
       </div>
     </div>
   )

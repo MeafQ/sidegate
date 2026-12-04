@@ -7,17 +7,18 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
-import { failedWords } from "@/components/page"
+import { failedWords, failureOf, ReadFailed, useRead } from "@/components/page"
 import { NumberChoices } from "@/components/pickers"
 import { Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
-import { useSourceText, useSourceUrl, useView } from "@/lib/queries"
+import { sourceTextRead, useSourceUrl, useView } from "@/lib/queries"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
@@ -123,13 +124,17 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
 
 /** A stored source's settings as one form: what its dialog holds, and its name as stored, since a rename from the heading is a
  * single control of its own. Its URL is null while it keeps what is stored, unseen, and the text that replaces it otherwise: fixed
- * as typed, never by a later read. Empty text keeps what is stored. */
+ * as typed, never by a later read. A pasted source's text is its servers as last read, `pasted`, empty until read, and empty text
+ * keeps what is stored. */
 type SourceDraft = Fetching & { name: string; url: string | null; text: string }
 
-const storedDraft = (source: SourceView): SourceDraft => {
+/** A pasted source's servers as one document, and the source's revision it was read at. */
+type PastedText = { text: string; revision: number }
+
+const storedDraft = (source: SourceView, pasted?: PastedText): SourceDraft => {
   const remote = source.origin.kind === "remote" ? source.origin : null
   return {
-    name: source.nameSet ? source.name : "", url: null, text: "",
+    name: source.nameSet ? source.name : "", url: null, text: pasted?.text ?? "",
     userAgent: remote?.userAgent ?? USER_AGENTS[0], refresh: { seconds: remote?.refreshEverySeconds ?? 0, paused: remote?.paused ?? false },
   }
 }
@@ -147,20 +152,20 @@ function printSource(field: keyof SourceDraft, value: SourceDraft[keyof SourceDr
   }
 }
 
-/** `shownAt`: the revision of the pasted servers the form shows, once they are shown, so a Save of text edited over them is refused
- * when another writer changed the servers since, never saved over what it didn't show. */
-function sourceForm(source: SourceView, shownAt?: number): Form<SourceDraft, SourceInput, SourceView, ItemWay> {
+/** `pasted`: a pasted source's servers as the form shows them, once read, so a Save of text edited over them is refused when another
+ * writer changed the servers since, never saved over what it didn't show. */
+function sourceForm(source: SourceView, pasted?: PastedText): Form<SourceDraft, SourceInput, SourceView, ItemWay> {
   const kind = source.origin.kind
   return {
     action: actions.source(source.id),
     way: "save",
     what: source.name,
-    blank: storedDraft(source),
+    blank: storedDraft(source, pasted),
     stored: (data) => {
       const stored = (data as View | undefined)?.sources.find((s) => s.id === source.id)
-      return stored ? { value: storedDraft(stored), revision: stored.revision } : null
+      return stored ? { value: storedDraft(stored, pasted), revision: stored.revision } : null
     },
-    pinRevision: shownAt,
+    pinRevision: pasted?.revision,
     body: (shown) => {
       if (kind === "manual") return { name: shown.name, origin: { kind, text: shown.text.trim() ? shown.text : null } }
       const url = checkUrl(shown.url ?? "")
@@ -187,18 +192,17 @@ type Tab = {
   below: ReactNode
 }
 
-/** The stored URL carries a token, and pasted servers their credentials, so each is a read of its own, asked only when the reader
- * asks to see it. `what` names it: the URL, or the servers. */
-export function UrlReveal({ what = "URL", shown, reveal, read, disabled, onReveal }: { what?: string; shown: boolean; reveal: boolean; read: Pick<ReturnType<typeof useSourceUrl>, "isError" | "isFetching" | "error" | "refetch">; disabled: boolean; onReveal: (on: boolean) => void }) {
+/** The stored URL carries a token, so it is a read of its own, asked only when the reader asks to see it. */
+export function UrlReveal({ shown, reveal, read, disabled, onReveal }: { shown: boolean; reveal: boolean; read: Pick<ReturnType<typeof useSourceUrl>, "isError" | "isFetching" | "error" | "refetch">; disabled: boolean; onReveal: (on: boolean) => void }) {
   if (reveal && read.isError && !read.isFetching) {
     const words = failedWords(read.error)
     return (
-      <InputGroupButton size="icon-xs" aria-label={`${what}: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><CircleXIcon /></InputGroupButton>
+      <InputGroupButton size="icon-xs" aria-label={`URL: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><CircleXIcon /></InputGroupButton>
     )
   }
   const reading = reveal && read.isFetching
   return (
-    <InputGroupButton size="icon-xs" aria-label={shown ? `Hide ${what}` : `Show ${what}`} title={shown ? `Hide ${what}` : `Show ${what}`} disabled={reading || disabled} aria-busy={reading || undefined}
+    <InputGroupButton size="icon-xs" aria-label={shown ? "Hide URL" : "Show URL"} title={shown ? "Hide URL" : "Show URL"} disabled={reading || disabled} aria-busy={reading || undefined}
       onClick={() => onReveal(!shown)}>
       {reading ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : shown ? <EyeOffIcon /> : <EyeIcon />}
     </InputGroupButton>
@@ -218,14 +222,26 @@ function drawn(form: FormView<SourceDraft, ItemWay>): Drawn {
   return form.unheard ? "unheard" : "editing"
 }
 
+/** A pasted source's servers as last read, which stand while a newer read is out, so a conflict's read empties no field. Read as
+ * its Settings open, and again at each revision of the source. */
+function usePastedText(source: SourceView, pasted: boolean) {
+  const read = useRead(sourceTextRead(source.id, source.revision, pasted))
+  const fresh = read.state === "read" ? { text: read.data, revision: source.revision } : undefined
+  const [kept, setKept] = useState(fresh)
+  if (fresh !== undefined && (kept === undefined || fresh.text !== kept.text || fresh.revision !== kept.revision)) setKept(fresh)
+  return { read: kept, failed: failureOf(read) }
+}
+
 /** One opening of a source's settings: the form, and what this opening alone keeps, Advanced, the eye and whether URL text was typed
- * here. Its tab draws it only until a Save of its draft lands, so nothing in it runs after that. */
+ * here. A pasted source's servers are read as it opens and shown whole, to edit in place. Its tab draws it only until a Save of its
+ * draft lands, so nothing in it runs after that. */
 function SourceSettings({ source, onClose }: { source: SourceView; onClose: () => void }) {
   const remote: Remote | null = source.origin.kind === "remote" ? source.origin : null
   const pasted = source.origin.kind === "manual"
   /* The source's revision the eye was turned on at: once the page sees the source change, the eye is off. */
   const [eye, setEye] = useState<number | null>(null)
-  const form = useForm(sourceForm(source, pasted && eye === source.revision ? source.revision : undefined))
+  const servers = usePastedText(source, pasted)
+  const form = useForm(sourceForm(source, servers.read))
   const state = drawn(form)
   const out = form.phase === "out"
   const [advanced, setAdvanced] = useState(false)
@@ -234,20 +250,13 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
   const draft = form.shown
   const shows = eye === source.revision && !out
   const read = useSourceUrl(source.id, source.revision, remote !== null && shows && draft.url === null)
-  /* Pasted servers are read whole, as the URL is, and replaced whole: what the eye showed, unedited, saves nothing. */
-  const pastedRead = useSourceText(source.id, source.revision, pasted && shows && draft.text === "")
-  const shownText = draft.text !== "" ? draft.text : shows ? (pastedRead.data ?? "") : ""
-  const typeText = (text: string) => {
-    if (text === "") setEye(null)
-    set({ text: text === pastedRead.data ? "" : text })
-  }
   const set = (patch: Partial<SourceDraft>) => form.edit(patch)
   const url = checkUrl(draft.url ?? "")
   /* The one field a refused Save changed, where its refusal stands until the next edit. */
   const refusedAt = form.refusal?.field ?? null
   const refusal = (field: keyof SourceDraft) => (refusedAt === field && form.refusal !== null ? refusalWords(form.refusal) : null)
   const urlReason = url.kind === "invalid" ? url.reason : refusal("url")
-  const canSave = form.dirty && !out && form.refusal === null && url.kind !== "invalid" && draft.userAgent.trim() !== ""
+  const canSave = form.dirty && !out && form.refusal === null && url.kind !== "invalid" && draft.userAgent.trim() !== "" && (!pasted || draft.text.trim() !== "")
   /* With no edit since a Save got no answer, Save is that Save's Retry: its key, its bytes and the revision it was sent at. */
   const save = () => {
     if (!canSave) return
@@ -301,24 +310,21 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
           {pasted && (
             <Field>
               <FieldLabel htmlFor={`${f}-text`}>Servers</FieldLabel>
-              <InputGroup>
-                <InputGroupTextarea id={`${f}-text`} className="max-h-80 font-mono" value={shownText} placeholder="Paste links or JSON to replace all servers" spellCheck={false} readOnly={out}
-                  aria-invalid={refusal("text") !== null || undefined} aria-describedby={refusal("text") !== null ? `${f}-text-error ${f}-text-replaces` : `${f}-text-replaces`}
-                  onChange={(e) => typeText(e.target.value)} />
-                {draft.text === "" && (
-                  <InputGroupAddon align="block-end" className="justify-end">
-                    <UrlReveal what="servers" shown={shows} reveal={shows} read={pastedRead} disabled={out} onReveal={(on) => setEye(on ? source.revision : null)} />
-                  </InputGroupAddon>
-                )}
-              </InputGroup>
-              {/* A Save replaces every pasted server, so it says so while typing, as its button does once text is typed. */}
-              <FieldDescription id={`${f}-text-replaces`}>{source.stored > 0 ? `Replaces all ${counted(source.stored, "stored server")} on save.` : "Replaces stored servers on save."}</FieldDescription>
+              {servers.failed && <ReadFailed {...servers.failed} place="row" />}
+              {servers.read === undefined ? (!servers.failed && <span role="status" aria-label="Loading servers…"><Skeleton className="h-40 w-full rounded-md" /></span>) : (
+                <InputGroup>
+                  <InputGroupTextarea id={`${f}-text`} className="read-only:text-muted-foreground max-h-80 min-h-40 font-mono" value={draft.text} placeholder="Paste links or JSON" spellCheck={false} readOnly={out}
+                    aria-invalid={refusal("text") !== null || undefined} aria-describedby={refusal("text") !== null ? `${f}-text-error ${f}-text-about` : `${f}-text-about`}
+                    onChange={(e) => set({ text: e.target.value })} />
+                </InputGroup>
+              )}
+              <FieldDescription id={`${f}-text-about`}>Links or JSON for all servers in this source.</FieldDescription>
               {refusal("text") !== null && <FieldError id={`${f}-text-error`}>{refusal("text")}</FieldError>}
             </Field>
           )}
         </FieldGroup>
         {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" saveLabel={pasted && draft.text.trim() !== "" ? "Replace servers" : undefined} onSave={save} className="justify-end" />
+        <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" onSave={save} className="justify-end" />
       </div>
     </FormDialog>
   )

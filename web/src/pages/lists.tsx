@@ -3,8 +3,9 @@
  * of it is edited.
  *
  * Slots: [Search · + Add ruleset]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
- * Name, its Used by, and a bar of its Refresh and actions. A Name is [chevron · kind icon · name] [pencil] [count], a single feed's
- * count underlined in dots where it skipped lines, its card saying how many. Actions, outlined as a source heading's: a feed's
+ * Name, its Used by, and a bar of its count and its actions. A Name is [chevron · kind icon · name] [pencil] [count], the count in a
+ * card's bar instead, a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row,
+ * or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions, outlined as a source heading's: a feed's
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
  * Create route for a profile, and Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
  * when several are open).
@@ -12,8 +13,8 @@
  * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
  * search. Text filters the rows, and the stored tags or lists it found of a bundle or a profile stand under its Name, its detail
  * opening on that search.
- * Worst-case fit: names and addresses truncate inside their cell, the count never; on a phone a card's lines wrap and its actions
- * keep their row. */
+ * Worst-case fit: names and addresses truncate inside their cell, the count never; on a phone a card's lines wrap and its count and
+ * actions keep their bar. */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon, SplitIcon, Trash2Icon } from "lucide-react"
@@ -65,7 +66,7 @@ const pressesRow = (e: MouseEvent<HTMLElement>) =>
 
 const n = (count: number) => count.toLocaleString("en-US")
 
-/** What a list holds, beside its name: "18 entries", "6 tags", "4 lists", "48.2k domains"; none before a feed's first snapshot. */
+/** What a list holds, beside its name: "18 entries", "6 tags", "4 sections", "48.2k domains"; none before a feed's first snapshot. */
 function holdsWords(list: MatchSourceView): string | null {
   if (list.kind === "manual") {
     const s = list.slices[0]
@@ -73,7 +74,7 @@ function holdsWords(list: MatchSourceView): string | null {
   }
   if (list.fetch.workedAt === null) return null
   if (list.holds.kind === "geodat") return `${n(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"}`
-  if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "list")
+  if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "section")
   const s = list.slices[0]
   if (!s) return null
   const domains = `${compact(s.domains)} ${s.domains === 1 ? "domain" : "domains"}`
@@ -146,8 +147,8 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
   return (
     <span className="flex min-w-0 items-center gap-1">
       <button type="button" aria-expanded={open} aria-controls={open ? detail : undefined} onClick={onToggle}
-        className="tap hover:bg-muted/60 dark:hover:bg-muted/50 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -mx-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
-        <Chevron aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+        className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -mx-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
+        <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
         <KindIcon list={list} />
         <span className={cn("min-w-0 truncate font-medium", list.kind === "feed" && list.holds.kind === "geodat" && "font-mono")} title={list.name}>{list.name}</span>
       </button>
@@ -160,30 +161,36 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
   )
 }
 
-/** A list's muted count. A single feed that skipped lines underlines it in dots, and its card says its exact counts and the skipped. */
+/** A list's muted count, in the row's own size. A single feed that skipped lines underlines it in dots, and its card says its exact
+ * counts and the skipped. */
 function HoldsCount({ list, count }: { list: MatchSourceView; count: string }) {
   const s = list.kind === "feed" && list.holds.kind === "single" ? list.slices[0] : undefined
-  const quiet = "shrink-0 text-xs whitespace-nowrap tabular-nums"
+  const quiet = "shrink-0 whitespace-nowrap tabular-nums"
   if (s === undefined || s.skipped === 0) return <Quiet className={quiet}>{count}</Quiet>
   const lines: Line[] = [
     { name: "Domains", words: n(s.domains) },
     ...(s.ips > 0 ? [{ name: "IPs", words: n(s.ips) }] : []),
     { name: "Skipped", words: `${n(s.skipped)} ${s.skipped === 1 ? "line" : "lines"}` },
   ]
-  return <Fact lines={lines} className={cn("text-muted-foreground", quiet)}><Dotted>{count}</Dotted></Fact>
+  return <Fact lines={lines} className={cn("text-muted-foreground justify-center", quiet)}><Dotted>{count}</Dotted></Fact>
 }
 
-function NameCell({ row, view, opens, detailPrefix }: { row: Row; view: View; opens: Opens; detailPrefix: string }) {
-  const { list } = row
-  const empty = listTrouble(list)?.kind === "empty"
+/** What a list holds, in red where none of it is usable; nothing before a feed's first snapshot. */
+function ListCount({ list }: { list: MatchSourceView }) {
   const count = holdsWords(list)
+  if (count === null) return null
+  if (listTrouble(list)?.kind === "empty") return <span className={cn("shrink-0 whitespace-nowrap tabular-nums", TONE_TEXT.bad)}>{count}</span>
+  return <HoldsCount list={list} count={count} />
+}
+
+/** A row's Name: its name, its count beside it in the table (`withCount`), a card's in its bar, and what a search found under it. */
+function NameCell({ row, view, opens, detailPrefix, withCount }: { row: Row; view: View; opens: Opens; detailPrefix: string; withCount: boolean }) {
+  const { list } = row
   return (
     <span className="flex min-w-0 flex-col gap-1">
       <span className="-my-0.5 flex min-w-0 items-center gap-2">
         <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
-        {count !== null && (empty
-          ? <span className={cn("shrink-0 text-xs whitespace-nowrap tabular-nums", TONE_TEXT.bad)}>{count}</span>
-          : <HoldsCount list={list} count={count} />)}
+        {withCount && <ListCount list={list} />}
       </span>
       <Found row={row} />
     </span>
@@ -193,9 +200,9 @@ function NameCell({ row, view, opens, detailPrefix }: { row: Row; view: View; op
 /** What a test found the routes do with the list, else the routes that use it. */
 const testedUses = (row: Row, test: MatchResponse | null) => (row.found !== null && test !== null && row.found.uses.length > 0 ? row.found.uses : null)
 
-function UsedBy({ row, view, test }: { row: Row; view: View; test: MatchResponse | null }) {
+function UsedBy({ row, view, test, className }: { row: Row; view: View; test: MatchResponse | null; className?: string }) {
   const tested = testedUses(row, test)
-  return tested !== null ? <UseLines uses={tested} /> : <RouteLinks uses={usesByRoute(row.list.usedBy, view.routes)} />
+  return tested !== null ? <UseLines uses={tested} className={className} /> : <RouteLinks uses={usesByRoute(row.list.usedBy, view.routes)} className={className} />
 }
 
 /** A feed's Refresh control, matching Sources: healthy `[↻ 2h ago]`, paused `Auto-refresh off [↻]`, and failing amber `[↻ 3d ago]`
@@ -244,19 +251,10 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
 /** A row's actions, outlined: a feed's Refresh, then a profile's Create route, and Delete, last. A pasted list has no schedule, so
  * Delete stands alone. */
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      {list.kind === "feed" && <FeedRefresh feed={list} />}
-      <RowButtons list={list} onDelete={onDelete} />
-    </span>
-  )
-}
-
-/** A profile's Create route, and Delete. */
-function RowButtons({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   const navigate = useNavigate()
   return (
     <span className="inline-flex items-center gap-1.5">
+      {list.kind === "feed" && <FeedRefresh feed={list} />}
       {list.kind === "feed" && list.holds.kind === "profile" && (
         <Tip lines={[{ words: "Create route" }]}>
           <Button size="icon" variant="outline" aria-label={`Create route from ${list.name}`} disabled={profileRules(list).length === 0}
@@ -271,8 +269,14 @@ function RowButtons({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
 }
 
 /** A list a destination test found the destination in: the brand's edge and a tint of it, the rest dimmed. */
-const ROW = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] data-[hit]:border-brand/50 data-[dim]:[&>td]:opacity-45"
+const HIT_ROW = "data-[hit]:bg-[color-mix(in_oklab,var(--brand)_6%,transparent)] data-[hit]:border-brand/50"
+const ROW = `${HIT_ROW} data-[dim]:[&>td]:opacity-45`
 const CARD = "data-[hit]:border-brand data-[hit]:bg-[color-mix(in_oklab,var(--brand)_5%,var(--card))] data-[dim]:*:opacity-45"
+/** An expanded list's 2px edge down its left, inset so nothing moves as it opens. */
+const OPEN_EDGE = "shadow-[inset_2px_0_0_color-mix(in_oklab,var(--foreground)_28%,transparent)]"
+/** An expanded row's ground, its header's and its detail's as one; a row a test found keeps the brand's tint instead. The header's
+ * button is `aria-expanded`, and its detail may hold one, so the ground stands over the table's own for such rows. */
+const OPEN_GROUND = "bg-muted/30 has-aria-expanded:bg-muted/30 dark:bg-muted/20 dark:has-aria-expanded:bg-muted/20"
 
 /** What an expanded row draws under it, the same in the table and in a card. */
 type Detail = {
@@ -312,13 +316,14 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
               <Fragment key={row.list.id}>
                 <TableRow data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-                  className={cn("h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && "border-b-transparent", ROW)}>
-                  <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" /></TableCell>
+                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && ["border-b-transparent", OPEN_EDGE, row.found === null && [OPEN_GROUND, "hover:bg-muted/35"]], ROW)}>
+                  <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" withCount /></TableCell>
                   <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy row={row} view={view} test={test} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
-                  <TableRow data-slot="list-detail-row" className="hover:bg-transparent">
+                  <TableRow data-slot="list-detail-row" data-hit={row.found !== null || undefined}
+                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", OPEN_EDGE, row.found === null && [OPEN_GROUND, "hover:bg-muted/30"], HIT_ROW)}>
                     <TableCell colSpan={3} className="pt-1 pr-3 pb-4 pl-9 whitespace-normal"><RowDetail row={row} detail={detail} idPrefix="list-detail" /></TableCell>
                   </TableRow>
                 )}
@@ -331,8 +336,8 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
   )
 }
 
-/** Below 40rem: each list a card, its Name the card's width, its Used by, then a bar of a feed's Refresh and its actions, and its
- * detail under them while it is expanded. */
+/** Below 40rem: each list a card, its Name the card's width, its Used by, then a bar of its count and its actions, and its detail
+ * under them while it is expanded. */
 function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2">
@@ -342,23 +347,15 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
         return (
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-            className={cn("flex cursor-pointer flex-col gap-3 rounded-lg border p-3", CARD)}>
-            {/* A pasted list has no Refresh, so its buttons stand at the end of its name's line, with no bar of their own. */}
-            {row.list.kind === "manual" ? (
-              <div className="flex items-start justify-between gap-2">
-                <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />
-                <RowButtons list={row.list} onDelete={opens.onDelete} />
-              </div>
-            ) : <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" />}
+            className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3", open && [OPEN_EDGE, row.found === null && "bg-muted/25 dark:bg-muted/20 border-foreground/20"], CARD)}>
+            <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount={false} />
             {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
-            {used && <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2 pt-1"><Quiet>Used by</Quiet><UsedBy row={row} view={view} test={test} /></div>}
-            {/* A feed's Refresh at the bar's start, its buttons at the end. */}
-            {row.list.kind === "feed" && (
-              <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
-                <span className="mr-auto"><FeedRefresh feed={row.list} /></span>
-                <RowButtons list={row.list} onDelete={opens.onDelete} />
-              </div>
-            )}
+            {used && <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 pt-1"><Quiet className="shrink-0">Used by</Quiet><UsedBy row={row} view={view} test={test} className="flex-1" /></div>}
+            {/* Every card's bar: its count at the start, its actions at the end. */}
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
+              <span className="mr-auto flex items-center"><ListCount list={row.list} /></span>
+              <RowActions list={row.list} onDelete={opens.onDelete} />
+            </div>
             {open && <div className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}
           </li>
         )
@@ -399,7 +396,7 @@ const testRank = ({ found }: Row) => (found === null ? 2 : found.slices.some((s)
 /** A destination test's verdict, over the rows: how many lists hold it. */
 function TestNote({ host, matched }: { host: string; matched: number }) {
   return (
-    <p role="status" data-slot="test-note" className="text-muted-foreground -mt-2 px-1 text-xs">
+    <p role="status" data-slot="test-note" className="text-muted-foreground -mt-2 px-1">
       {matched === 0 ? "No ruleset matches" : matched === 1 ? "1 ruleset matches" : `${matched} rulesets match`} <span className="font-mono">{host}</span>
     </p>
   )
@@ -574,7 +571,7 @@ function Lists({ view }: { view: View }) {
         <Button className="shrink-0" onClick={add}>
           <PlusIcon />Add ruleset
         </Button>
-        {refused !== null && <Quiet className="basis-full text-xs" aria-label={`${typed}: ${refused}`}><span role="status">{refused}</span></Quiet>}
+        {refused !== null && <Quiet className="basis-full" aria-label={`${typed}: ${refused}`}><span role="status">{refused}</span></Quiet>}
       </Toolbar>
       {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
       {rows.length === 0 ? (

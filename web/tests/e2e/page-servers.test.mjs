@@ -1237,7 +1237,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
 
 describe("Used by under a pool's heading", () => {
   const usage = (page) => page.locator("[data-slot=pool-usage]")
-  const usedBy = async (page) => (await usage(page).locator("[data-slot=used-by]").innerText()).replace(/\s+/g, " ").trim()
+  const usedBy = (page) => shownWords(usage(page).locator("[data-slot=used-by]"))
   /** Whatever under the heading a press could act on, other than a link to where a route is set: the daemon picks a pool's server. */
   const controls = (page) => usage(page).locator("button, [role=combobox]")
 
@@ -1298,12 +1298,11 @@ describe("a pasted source's servers one at a time", () => {
   const details = (page, name) => page.getByRole("dialog", { name, exact: true })
   const editor = (page) => page.getByRole("dialog", { name: "Edit server" })
   const openEditor = async (page, name) => {
-    await rowOf(page, name).getByRole("button", { name, exact: true }).click()
-    await details(page, name).getByRole("button", { name: "Edit", exact: true }).click()
+    await rowOf(page, name).getByRole("button", { name: `Edit ${name}`, exact: true }).click()
     await editor(page).getByRole("textbox", { name: "Server" }).waitFor()
   }
 
-  test("17. Add server pastes a link, then an Xray outbound, beside the servers the source has, which keep their ids", async () => {
+  test("17. Add pastes a link, then an Xray outbound, beside the servers the source has, which keep their ids", async () => {
     const [alpha, bravo] = paste()
     const { page, close } = await open("sources/mine")
     try {
@@ -1311,7 +1310,7 @@ describe("a pasted source's servers one at a time", () => {
       const dialog = page.getByRole("dialog", { name: "Add servers" })
       const field = dialog.getByRole("textbox", { name: "Servers" })
       const add = async (text) => {
-        await page.getByRole("button", { name: "Add server", exact: true }).click()
+        await page.locator("#main-content").getByRole("button", { name: "Add", exact: true }).click()
         await field.fill(text)
         await dialog.getByRole("button", { name: "Add", exact: true }).click()
       }
@@ -1334,7 +1333,7 @@ describe("a pasted source's servers one at a time", () => {
     }
   })
 
-  test("17. removing a pasted source's last server leaves No servers, whose block offers Add server", async () => {
+  test("17. removing a pasted source's last server leaves No servers, whose block offers Add", async () => {
     daemon.pasteSource("mine", "Mine", A)
     const [only] = daemon.source("mine").resolved
     const { page, close } = await open("sources/mine")
@@ -1342,9 +1341,9 @@ describe("a pasted source's servers one at a time", () => {
       await openEditor(page, "Alpha")
       await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
       await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click()
-      await details(page, "Alpha").waitFor({ state: "detached" })
+      await editor(page).waitFor({ state: "detached" })
       assert.equal(daemon.catalogue().find((l) => l.id === only).presence, "tombstone")
-      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Add server", exact: true }).click()
+      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Add", exact: true }).click()
       await page.getByRole("dialog", { name: "Add servers" }).waitFor()
     } finally {
       await close()
@@ -1371,16 +1370,15 @@ describe("a pasted source's servers one at a time", () => {
       const put = requests("PUT", `api/sources/mine/servers/${alpha}`).at(-1)
       assert.deepEqual(JSON.parse(put.body), { text: edited })
       assert.equal(daemon.catalogue().find((l) => l.id === alpha).label, "Alpha Prime", "the same server, edited")
-      await details(page, "Alpha Prime").waitFor()
-      assert.equal(await details(page, "Alpha").count(), 0, "its details show the server as edited, not as opened")
-      await page.keyboard.press("Escape")
       await rowOf(page, "Alpha Prime").waitFor()
+      const pencil = rowOf(page, "Alpha Prime").getByRole("button", { name: "Edit Alpha Prime", exact: true })
+      await until(() => pencil.evaluate((el) => el === document.activeElement), "the keys back on its row's Edit")
     } finally {
       await close()
     }
   })
 
-  test("17. Remove asks first, is refused while a client is on the server, and once removed closes the editor and the details", async () => {
+  test("17. Remove asks first, is refused while a client is on the server, and once removed closes the editor, its row gone", async () => {
     const [alpha] = paste()
     daemon.changeSlot("eu", { exit: { kind: "server", server: alpha } })
     const { page, close } = await open("sources/mine")
@@ -1402,7 +1400,7 @@ describe("a pasted source's servers one at a time", () => {
       daemon.changeSlot("eu", { exit: { kind: "direct" } })
       await ask.getByRole("button", { name: "Remove", exact: true }).click()
       await editor(page).waitFor({ state: "detached" })
-      await details(page, "Alpha").waitFor({ state: "detached" })
+      await rowOf(page, "Alpha").waitFor({ state: "detached" })
       assert.equal(daemon.catalogue().find((l) => l.id === alpha).presence, "tombstone")
       assert.ok(requests("DELETE", `api/sources/mine/servers/${alpha}`).every((r) => r.ifMatch !== null), "each remove names the revision it is over")
     } finally {
@@ -1431,7 +1429,7 @@ describe("a pasted source's servers one at a time", () => {
       await page.waitForURL(/\/sources\/aurora$/)
       assert.equal(requests("PUT", "api/sources/mine/servers/" + daemon.source("mine").resolved[0]).length, 0, "nothing of it was saved")
       await nav(page).getByRole("link", { name: /Mine/ }).click()
-      await page.getByRole("button", { name: "Add server", exact: true }).click()
+      await page.locator("#main-content").getByRole("button", { name: "Add", exact: true }).click()
       await page.getByRole("dialog", { name: "Add servers" }).getByRole("textbox", { name: "Servers" }).fill("trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie")
       await page.goBack()
       await ask.waitFor()
@@ -1442,13 +1440,22 @@ describe("a pasted source's servers one at a time", () => {
     }
   })
 
-  test("17. a subscription's server has no Edit", async () => {
+  test("17. a subscription's server has no Edit, and a server's details hold none", async () => {
+    paste()
     const { page, close } = await open("sources/aurora")
     try {
+      await rowOf(page, "Paris").waitFor()
+      assert.equal(await page.getByRole("button", { name: /^Edit Paris/ }).count(), 0, "no Edit on its row")
+      assert.equal(await page.locator("thead").getByText("Edit", { exact: true }).count(), 0, "nor its column")
       await rowOf(page, "Paris").getByRole("button", { name: "Paris", exact: true }).click()
       await details(page, "Paris").getByRole("button", { name: "Test" }).waitFor()
-      assert.equal(await details(page, "Paris").getByRole("button", { name: "Edit" }).count(), 0)
-      assert.equal(await page.getByRole("button", { name: "Add server" }).count(), 0, "nor Add server")
+      assert.equal(await details(page, "Paris").getByRole("button", { name: /Edit/ }).count(), 0)
+      assert.equal(await page.locator("#main-content").getByRole("button", { name: "Add", exact: true }).count(), 0, "nor Add")
+      await page.keyboard.press("Escape")
+      await nav(page).getByRole("link", { name: /Mine/ }).click()
+      await rowOf(page, "Alpha").getByRole("button", { name: "Alpha", exact: true }).click()
+      await details(page, "Alpha").getByRole("button", { name: "Test" }).waitFor()
+      assert.equal(await details(page, "Alpha").getByRole("button", { name: /Edit/ }).count(), 0, "a pasted server's details are its diagnostics and Test alone")
     } finally {
       await close()
     }

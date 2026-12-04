@@ -142,7 +142,7 @@ export const textChip = (page, label) => page.getByRole("textbox", { name: label
 /** What a group's table shows: its count, its chips as the eye reads them, a box as ☑ or ☐, and each row as `+:name`, with `-` for
  * a row its rule leaves out, dimmed. */
 export const tableNow = () => {
-  const count = /\b\d+ (?:of \d+|in group)\b/.exec(document.body.innerText)?.[0] ?? null
+  const count = /\b\d+ (?:of \d+ )?servers?\b/.exec(document.querySelector("main")?.innerText ?? "")?.[0] ?? null
   const seen = (chip) => {
     const copy = chip.cloneNode(true)
     copy.querySelectorAll(".sr-only").forEach((e) => e.remove())
@@ -230,11 +230,21 @@ export const headingOf = (page) => page.locator("[data-slot=source-heading]")
 
 /** The words an element shows, in order: no screen reader's words, nothing hidden at this width. */
 export const shownWords = (locator) => locator.evaluate((el) => {
+  /* An inline run's dot is drawn before its item, and shown where the run's sideways clip leaves it: between two items on a line. */
+  const dotShown = (item) => getComputedStyle(item, "::before").content !== "none"
+    && item.getBoundingClientRect().left + 8 > item.closest("[data-inline-links]").getBoundingClientRect().left
   const words = []
+  const dotted = new Set()
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const host = n.parentElement
-    if (n.textContent.trim() && !host.closest(".sr-only") && host.checkVisibility()) words.push(n.textContent.trim())
+    if (!n.textContent.trim() || host.closest(".sr-only") || !host.checkVisibility()) continue
+    const item = host.closest("[data-inline-item]")
+    if (item && !dotted.has(item)) {
+      dotted.add(item)
+      if (dotShown(item)) words.push("·")
+    }
+    words.push(n.textContent.trim())
   }
   return words.join(" ").replace(/\s+/g, " ")
 })

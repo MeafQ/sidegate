@@ -100,7 +100,7 @@ export function TickRows({ facet, label, options, value, onChange, set, onClear 
           const on = value.includes(o.value)
           const toggle = () => onChange(on ? value.filter((v) => v !== o.value) : [...value, o.value])
           return (
-            <label key={o.value} className={cn("hover:bg-muted flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs/relaxed select-none pointer-coarse:min-h-tap", o.other && !on && "text-muted-foreground")}>
+            <label key={o.value} className={cn("hover:bg-muted flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed select-none pointer-coarse:min-h-tap", o.other && !on && "text-muted-foreground")}>
               <Checkbox checked={on} data-picker-focus={i === 0 || undefined} onCheckedChange={toggle} onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); toggle() } }} />
               <Drawn facet={facet} drawing={o.drawing} />
               <span className="text-muted-foreground ml-auto pl-3 tabular-nums">{o.aside}</span>

@@ -430,7 +430,7 @@ function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert
    * side by side. */
   return (
     <div data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 @max-[24rem]/menu:h-auto @max-[24rem]/menu:flex-col @max-[24rem]/menu:items-stretch @max-[24rem]/menu:py-2">
-      <span className="shrink-0 text-xs font-medium whitespace-nowrap tabular-nums" aria-label={`Temporary, reverts in ${left.heard}`}>Temporary · {left.shown} left</span>
+      <span className="shrink-0 text-xs pointer-coarse:text-sm font-medium whitespace-nowrap tabular-nums" aria-label={`Temporary, reverts in ${left.heard}`}>Temporary · {left.shown} left</span>
       <span className="ml-auto flex min-w-0 items-center gap-1 @max-[24rem]/menu:ml-0 @max-[24rem]/menu:flex-wrap @max-[24rem]/menu:*:flex-auto">
         <Button type="button" size="sm" variant="outline" className="min-w-0" title={`Keep ${current}`} onKeyDown={noRepeat} onClick={onKeep}>
           <span className="truncate">Keep {current}</span>
@@ -447,11 +447,11 @@ function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert
  * `hint` says where a pick for a while goes back to. */
 function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string | null; onHold: (hold: Hold) => void }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs pointer-coarse:text-sm">
       <Quiet className="shrink-0">Switch for</Quiet>
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Switch for" value={String(hold)} className="w-fit shrink-0"
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hint && <Quiet className="min-w-0 truncate" title={hint}>{hint}</Quiet>}
     </div>

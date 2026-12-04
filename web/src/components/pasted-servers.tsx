@@ -7,7 +7,7 @@
  * client or route is on the server says so in its ask, which stays.
  * Worst-case fit: the text scrolls inside the field, 20rem tall at most; on a phone the footer wraps, Remove first. */
 import { useEffect, useId, useRef, useState } from "react"
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { PlusIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError } from "@/components/ui/field"
@@ -106,7 +106,7 @@ export function useServerAdding(source: SourceView) {
   const [opening, setOpening] = useState<number | null>(null)
   const open = () => setOpening(added.landings)
   const dialog = opening !== null && opening === added.landings && <AddServers source={source} onClose={() => setOpening(null)} />
-  const button = <Button variant="outline" className="shrink-0" onClick={open}><PlusIcon />Add server</Button>
+  const button = <Button variant="outline" className="shrink-0" onClick={open}><PlusIcon />Add</Button>
   return { open, button, dialog }
 }
 
@@ -207,9 +207,9 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
   )
 }
 
-/** One opening of a pasted server's Edit. Its text is read as it opens; Save gives the server what the field says, and closes once
- * it lands, as Remove closes the server's details. */
-function EditServer({ source, server, onClose, onRemoved }: { source: SourceView; server: ServerView; onClose: () => void; onRemoved: () => void }) {
+/** One opening of a pasted server's Edit, from its row's pencil. Its text is read as it opens; Save gives the server what the field
+ * says, and closes once it lands, and so does Remove, its row going with the server. */
+export function EditServer({ source, server, from, onClose }: { source: SourceView; server: ServerView; from: HTMLElement | null; onClose: () => void }) {
   const f = useId()
   const { read, failed } = useServerText(source, server)
   const form = useForm(editForm(source, server, read))
@@ -222,8 +222,7 @@ function EditServer({ source, server, onClose, onRemoved }: { source: SourceView
   useEffect(() => {
     if (done === null) return
     form.discard()
-    if (done === "remove") onRemoved()
-    else onClose()
+    onClose()
   })
   const out = form.phase === "out"
   const saving = out && form.way === "save"
@@ -238,7 +237,7 @@ function EditServer({ source, server, onClose, onRemoved }: { source: SourceView
     else form.press()
   }
   return (
-    <FormDialog title="Edit server" description={server.label} described held={saving} dirty={form.dirty} kept={out || form.unheard} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title="Edit server" description={server.label} described held={saving} from={from} dirty={form.dirty} kept={out || form.unheard} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <Field>
           {failed && <ReadFailed {...failed} place="row" />}
@@ -259,16 +258,5 @@ function EditServer({ source, server, onClose, onRemoved }: { source: SourceView
         </div>
       </div>
     </FormDialog>
-  )
-}
-
-/** A pasted server's Edit, beside its Test in its details: the button, and the dialog it opens. Removed, the details close too. */
-export function EditServerButton({ source, server, onRemoved }: { source: SourceView; server: ServerView; onRemoved: () => void }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}><PencilIcon />Edit</Button>
-      {open && <EditServer source={source} server={server} onClose={() => setOpen(false)} onRemoved={onRemoved} />}
-    </>
   )
 }

@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils"
 
 /** Beside a Save whose write has been out a second or more, its retries included: it is still at it, not stuck. */
 export const StillSaving = ({ slow, className }: { slow: boolean; className?: string }) =>
-  slow ? <span role="status" className={cn("text-muted-foreground text-xs", className)}>Still saving…</span> : null
+  slow ? <span role="status" className={cn("text-muted-foreground text-xs pointer-coarse:text-sm", className)}>Still saving…</span> : null
 
 type ButtonSize = NonNullable<ComponentProps<typeof Button>["size"]>
 
@@ -87,7 +87,7 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
 /** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words, which name the
  * server error its attempts last came back with, `status`, where one did. `id` is what the field's `aria-describedby` names. */
 export const NoAnswer = ({ id, status = null }: { id?: string; status?: number | null }) => (
-  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed"><MarkIcon mark="danger" />{status === null ? "Request timed out" : `Server error (HTTP ${status})`}</p>
+  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed"><MarkIcon mark="danger" />{status === null ? "Request timed out" : `Server error (HTTP ${status})`}</p>
 )
 
 /** Retry for a write or a read, which sends it again. `busy` while what it resends is out, where its failure stays on screen, and

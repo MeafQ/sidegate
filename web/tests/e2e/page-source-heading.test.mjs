@@ -1597,7 +1597,7 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. pasted links' skipped entry offers Add server, which opens Add servers at its field, focused, and so does their empty block", async () => {
+  test("17. pasted links' skipped entry offers Add, which opens Add servers at its field, focused, and so does their empty block", async () => {
     seedTroubled()
     const pasted = daemon.source("pasted")
     daemon.set({ sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
@@ -1606,12 +1606,12 @@ describe("a source's heading", () => {
       const added = page.getByRole("dialog", { name: "Add servers" }).getByRole("textbox", { name: "Servers" })
       await page.getByRole("button", { name: "1 entry skipped. Entry 2: Malformed" }).click()
       assert.equal(await card(page).getByRole("button", { name: "Paste again" }).count(), 0, "the card never offers to replace every server")
-      await card(page).getByRole("button", { name: "Add server", exact: true }).click()
-      await until(() => added.evaluate((el) => el === document.activeElement), "the card's Add server focuses Add servers' field")
+      await card(page).getByRole("button", { name: "Add", exact: true }).click()
+      await until(() => added.evaluate((el) => el === document.activeElement), "the card's Add focuses Add servers' field")
       await page.keyboard.press("Escape")
       await added.waitFor({ state: "detached" })
-      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Add server", exact: true }).click()
-      await until(() => added.evaluate((el) => el === document.activeElement), "the empty block's Add server opens Add servers at its field")
+      await page.locator("main [data-slot=empty]").getByRole("button", { name: "Add", exact: true }).click()
+      await until(() => added.evaluate((el) => el === document.activeElement), "the empty block's Add opens Add servers at its field")
     } finally {
       await close()
     }
@@ -1679,7 +1679,7 @@ describe("a source's Used by", () => {
       assert.equal(await usage(page).count(), 0, "EU is on a group of the source, not on the source")
       daemon.changeSlot("eu", { exit: { kind: "source", source: "aurora" } })
       await usage(page).waitFor()
-      assert.equal((await usage(page).locator("[data-slot=used-by]").innerText()).replace(/\s+/g, " ").trim(), "Used by EU")
+      assert.equal(await shownWords(usage(page).locator("[data-slot=used-by]")), "Used by EU")
       const [heading, under] = await Promise.all([page.locator("[data-slot=source-heading] > div").first().boundingBox(), usage(page).boundingBox()])
       assert.ok(under.y >= heading.y + heading.height - 0.5, "under the heading's line")
       assert.equal(await usage(page).locator("button, [role=combobox]").count(), 0, "read-only")

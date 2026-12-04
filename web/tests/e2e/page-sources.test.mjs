@@ -38,7 +38,7 @@ describe("a source's page", () => {
     await refreshRadio(page, "12h").waitFor()
   }
   /* A pasted source's Save says it replaces every server once text is typed. */
-  const sourceSave = (page) => settingsDialog(page).getByRole("button", { name: /^(Save|Replace servers)$/ })
+  const sourceSave = (page) => settingsDialog(page).getByRole("button", { name: "Save", exact: true })
   /** Another writer saves Aurora, unheard: no event, so the page holds the view from before. */
   const changeAuroraUnheard = async (origin) => {
     const { revision } = await (await fetch(daemon.url + "api/state")).json()
@@ -1134,10 +1134,10 @@ describe("a source's page", () => {
       await servers.fill("not a valid server")
       await sourceSave(page).click()
       await until(async () => (await servers.getAttribute("aria-invalid")) === "true", "the Servers field ringed")
-      const [reason, replaces] = (await servers.getAttribute("aria-describedby") ?? "").split(" ")
+      const [reason, about] = (await servers.getAttribute("aria-describedby") ?? "").split(" ")
       assert.ok(reason, "its reason is tied to it")
       assert.equal(await page.locator(`[id="${reason}"]`).innerText(), "Unknown format")
-      assert.match(await page.locator(`[id="${replaces}"]`).innerText(), /^Replaces .* on save\.$/, "beside what a Save replaces")
+      assert.equal(await page.locator(`[id="${about}"]`).innerText(), "Links or JSON for all servers in this source.", "beside what the field holds")
       assert.equal(await settingsDialog(page).getByText("Unknown format", { exact: true }).count(), 1, "once")
       assert.equal(await sourceSave(page).isDisabled(), true, "Save disabled while the refused text stands")
       assert.equal(await toast(page, "").count(), 0, "and no toast")
@@ -1149,30 +1149,30 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a pasted source's Settings show its servers' text only when asked, save nothing for it shown as read, and replace every server with an edit of it", async () => {
+  test("17. a pasted source's Settings read its servers' text as they open and show it whole, save nothing for it as read, and replace every server with an edit of it", async () => {
     const A = "trojan://pw-a@a.example.net:443?sni=a.example.net#Alpha"
     const B = "trojan://pw-b@b.example.net:443?sni=b.example.net#Bravo"
     const [alpha] = daemon.pasteSource("mine", "Mine", `${A}\n${B}`)
     const { page, close } = await open("sources/mine", { width: 1280 })
     try {
+      let answer
+      await page.route("**/api/sources/mine/text", async (route) => { await new Promise((r) => { answer = r }); await route.continue() })
       await page.getByRole("button", { name: "Settings for Mine" }).click()
+      await settingsDialog(page).getByRole("status", { name: "Loading servers…" }).waitFor()
+      assert.equal(await sourceSave(page).isDisabled(), true, "nothing to save while it reads")
+      await until(() => answer, "the text read as Settings open")
+      answer()
       const servers = settingsDialog(page).getByRole("textbox", { name: "Servers" })
-      await servers.waitFor()
-      assert.equal(await servers.inputValue(), "", "masked until asked")
-      assert.equal(await servers.getAttribute("placeholder"), "Paste links or JSON to replace all servers")
-      assert.equal(await settingsDialog(page).getByText("Replaces all 2 stored servers on save.").count(), 1, "what a Save replaces, under the field")
-      assert.equal(requests("GET", "api/sources/mine/text").length, 0, "nothing read until asked")
-      await settingsDialog(page).getByRole("button", { name: "Show servers" }).click()
-      await until(async () => (await servers.inputValue()) === `${A}\n${B}`, "Show reads the servers' text")
+      await until(async () => (await servers.inputValue().catch(() => "")) === `${A}\n${B}`, "the servers' text, whole, with no Show to press")
+      assert.equal(await settingsDialog(page).getByRole("button", { name: /servers$/ }).count(), 0, "no eye")
+      assert.equal(await servers.getAttribute("placeholder"), "Paste links or JSON")
+      assert.equal(await settingsDialog(page).getByText("Links or JSON for all servers in this source.").count(), 1, "what the field holds, under it")
       assert.equal(await sourceSave(page).isDisabled(), true, "the text as read saves nothing")
-      await settingsDialog(page).getByRole("button", { name: "Hide servers" }).click()
-      assert.equal(await servers.inputValue(), "", "Hide masks it again")
-      await settingsDialog(page).getByRole("button", { name: "Show servers" }).click()
-      await until(async () => (await servers.inputValue()) !== "", "shown again")
+      await servers.fill("")
+      assert.equal(await sourceSave(page).isDisabled(), true, "nor does no text")
       const C = "trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie"
       await servers.fill(`${A}\n${C}`)
-      assert.equal(await settingsDialog(page).getByRole("button", { name: "Replace servers" }).isEnabled(), true, "typed text's Save says it replaces them")
-      assert.equal(await settingsDialog(page).getByText("Replaces all 2 stored servers on save.").count(), 1, "and its words stay while typing")
+      assert.equal(await sourceSave(page).isEnabled(), true, "an edit saves")
       await sourceSave(page).click()
       await settingsDialog(page).waitFor({ state: "detached" })
       const put = requests("PUT", "api/sources/mine").at(-1)
@@ -1194,8 +1194,7 @@ describe("a source's page", () => {
     try {
       await page.getByRole("button", { name: "Settings for Mine" }).click()
       const servers = settingsDialog(page).getByRole("textbox", { name: "Servers" })
-      await settingsDialog(page).getByRole("button", { name: "Show servers" }).click()
-      await until(async () => (await servers.inputValue()) === `${A}\n${B}`, "Show reads the servers' text")
+      await until(async () => (await servers.inputValue().catch(() => "")) === `${A}\n${B}`, "Settings read the servers' text")
       await servers.fill(A)
       daemon.addPastedServers("mine", "trojan://pw-c@c.example.net:443?sni=c.example.net#Charlie")
       /* Under the dialog the list's entry counts the server added: the page has seen their revision. */
@@ -1426,7 +1425,7 @@ describe("a source's page", () => {
     }
   })
 
-  test("17. a source can be added as pasted text, and its text never comes back", async () => {
+  test("17. a source can be added as pasted text, which no page shows again but its own Settings, read as they open", async () => {
     const { page, close } = await open("servers")
     try {
       await addMenu(page, "Source")
@@ -1443,7 +1442,7 @@ describe("a source's page", () => {
       await page.getByRole("button", { name: "Settings for Pasted" }).click()
       const text = page.getByRole("dialog", { name: "Settings" }).locator(`[id="source-${stored.id}-text"]`)
       await text.waitFor()
-      assert.equal(await text.inputValue(), "", "write-only")
+      await until(async () => (await text.inputValue()) === "trojan://pw@paste.example.net:443#Paste one", "its Settings read its text")
       assert.equal(await page.getByLabel("URL").count(), 0, "a source can't change origin")
     } finally {
       await close()

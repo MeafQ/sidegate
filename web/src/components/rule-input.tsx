@@ -203,7 +203,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           }}>
           <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Domains, IPs, or search rulesets…" />
         </div>
-        {refused !== null && <p role="alert" className="text-destructive shrink-0 px-2.5 pt-1 text-[11px] leading-tight [overflow-wrap:anywhere]">{refused}</p>}
+        {refused !== null && <p role="alert" className="text-destructive shrink-0 px-2.5 pt-1 text-[11px] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</p>}
         <CommandList label={`Rulesets, tags and profiles for rule ${n}`} className="mt-1 max-h-none min-h-0 flex-1 px-1">
           {typed !== null && (
             <CommandItem value="add" disabled={locked || typed.add.length === 0} onSelect={() => addText()}>

@@ -12,7 +12,7 @@ export type ListKind = "manual" | "single" | "geosite" | "geoip" | "profile"
 export const kindOf = (list: MatchSourceView): ListKind =>
   (list.kind === "manual" ? "manual" : list.holds.kind === "single" ? "single" : list.holds.kind === "geodat" ? list.holds.format : "profile")
 
-const KIND_WORDS: Record<ListKind, string> = { manual: "Manual", single: "Feed · single list", geosite: "Feed · bundle", geoip: "Feed · bundle", profile: "Feed · profile" }
+const KIND_WORDS: Record<ListKind, string> = { manual: "Manual", single: "Feed · single", geosite: "Feed · bundle", geoip: "Feed · bundle", profile: "Feed · profile" }
 export const kindWords = (list: MatchSourceView) => KIND_WORDS[kindOf(list)]
 
 const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
@@ -54,7 +54,7 @@ export function refKind(ref: SliceRef, lists: readonly MatchSourceView[]): RefKi
  * of a profile's lists. */
 export function refLabel(ref: SliceRef, lists: readonly MatchSourceView[]): string {
   const list = listOf(ref, lists)
-  if (list === null) return ref.slice === "" ? "Removed list" : `Removed list:${ref.slice}`
+  if (list === null) return ref.slice === "" ? "Removed ruleset" : `Removed ruleset:${ref.slice}`
   if (ref.slice === "") return list.name
   if (list.kind === "feed" && list.holds.kind === "profile") return `${list.name}:${bucketLabel(ref.slice) ?? ref.slice}`
   return `${list.name}:${ref.slice}`
@@ -84,7 +84,7 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
   const counts = refCounts(ref, lists)
   const count = counts === null ? null : countWords(counts)
   const kind = refKind(ref, lists)
-  const lead = kind === "manual" ? "List" : kind === "single" ? "Feed" : kind === "profile" ? "Profile" : null
+  const lead = kind === "manual" ? "Manual" : kind === "single" ? "Feed" : kind === "profile" ? "Profile" : null
   if (count === null) return lead ?? ""
   return lead === null ? count : `${lead} · ${count}`
 }
@@ -97,8 +97,8 @@ export type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string
 
 /** A tag a bundle dropped, or a list a profile dropped: frozen on what was cached. */
 const REMOVED: Partial<Record<SliceFailureCode, { words: string; reason: string }>> = {
-  missing_tag: { words: "Removed tag", reason: "Removed from bundle" },
-  missing_upstream: { words: "Removed list", reason: "Removed from profile" },
+  missing_tag: { words: "Removed from ruleset", reason: "Removed from bundle" },
+  missing_upstream: { words: "Removed from ruleset", reason: "Removed from profile" },
 }
 
 export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): RefTrouble | null {

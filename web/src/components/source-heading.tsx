@@ -515,9 +515,10 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
   const said = skippedWords(entries.length)
   const label = [count, ...(count === said ? [] : [said]), ...named.map((l) => `${l.name}: ${l.words}`)].join(". ")
   const words = <Dotted>{count}</Dotted>
-  if (!fix) return <Fact lines={lines} label={label} className={quiet}>{words}</Fact>
+  /* A fact stacks its words, so they centre on its 28px line down it; an action card's trigger lays them along it. */
+  if (!fix) return <Fact lines={lines} label={label} className={cn(quiet, "justify-center")}>{words}</Fact>
   const action = fix.kind === "support"
     ? <Button asChild size="sm" variant="outline" className="self-start"><a href={fix.href} target="_blank" rel="noreferrer"><LifeBuoyIcon />Support<ArrowUpRightIcon className="text-muted-foreground" aria-label="Opens in new tab" /></a></Button>
-    : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><PlusIcon />Add server</Button>
+    : <Button size="sm" variant="outline" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
   return <ActionCard lines={lines} label={label} peek className={cn(quiet, "hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

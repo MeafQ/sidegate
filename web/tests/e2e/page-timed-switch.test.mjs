@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
-import { addSlot, daemon, newSlot, open, opened, requests, servePage, tile, until } from "./page-harness.mjs"
+import { addSlot, daemon, newSlot, open, opened, requests, servePage, shownWords, tile, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -337,7 +337,7 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       await page.locator("[data-slot=route-heading]").getByRole("button", { name: "Rename Streams" }).waitFor()
       const line = page.locator("[data-slot=used-by]")
       await line.waitFor()
-      assert.equal((await line.innerText()).replace(/\s+/g, " "), "Used by EU (returns)")
+      assert.equal(await shownWords(line), "Used by EU (returns)")
       await page.getByRole("button", { name: "Delete Streams" }).click()
       const row = dialogOf(page).getByRole("region", { name: "Used by" }).getByRole("listitem")
       await row.getByRole("button", { name: "Keep Direct on EU" }).click()

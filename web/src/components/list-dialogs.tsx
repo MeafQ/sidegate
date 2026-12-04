@@ -124,7 +124,7 @@ const existingOf = (inspection: Inspection) => (inspection.kind === "read" && in
 /** What a read URL holds, in words. */
 function readWords(read: ListRead): string {
   switch (read.format) {
-    case "single": return `Single list · ${counted(read.entries.domains + read.entries.ips, "entry", "entries")}`
+    case "single": return `Single ruleset · ${counted(read.entries.domains + read.entries.ips, "entry", "entries")}`
     case "profile": return `Profile · ${read.profile.name.trim() || "Unnamed"} · ${counted(read.profile.buckets.length, "list")}`
     default: return `${read.format} bundle · ${counted(read.tags.length, "tag")}`
   }
@@ -152,7 +152,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   const action = actions.addList(opening)
   const adding = useControl(action)
   /* What the toast names the add by, the name as typed, read at the press. */
-  const said = { what: "List" }
+  const said = { what: "Ruleset" }
   const form = useForm<AddDraft, MatchSourceInput, MatchSourceView>({
     action: action as Action<MatchSourceInput, MatchSourceView>,
     get what() { return said.what }, blank: BLANK_ADD,
@@ -169,7 +169,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   const hosts = subscriptionHosts(view.sources)
   const suggested = fitName(url === null ? pastedName(draft.text) : read?.format === "profile" && read.profile.name.trim() !== "" ? read.profile.name.trim() : urlName(url, hosts))
   const name = draft.name ?? suggested
-  said.what = name.trim() || "List"
+  said.what = name.trim() || "Ruleset"
   function body(d: AddDraft): MatchSourceInput {
     const named = (d.name ?? suggested).trim()
     if (url === null) return { kind: "manual", name: named, text: d.text }

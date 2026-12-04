@@ -1,5 +1,6 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleDotIcon, FlagIcon, InfoIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -40,8 +41,8 @@ function InUseCell({ carries }: { carries: readonly Carry[] }) {
 }
 
 /** What a table has beyond its dot, Country, Name, Protocol, Ping, Stability, In use and Test. A source's own table has no Source,
- * and only a group's has boxes. */
-type Shape = { ofSource: boolean; ofGroup: boolean }
+ * only a group's has boxes, and only a pasted source's has each server's Edit. */
+type Shape = { ofSource: boolean; ofGroup: boolean; ofManual: boolean }
 
 /** Dimming for rows a group's rule leaves out. */
 const OUTSIDE = "text-muted-foreground"
@@ -68,6 +69,8 @@ type Row = {
   /** Opens the server's details, from the control the press was on, which takes the keys back when they close. */
   open: (s: ServerView, from: HTMLElement) => void
   tick: (s: ServerView) => void
+  /** Opens a pasted server's Edit, from its pencil, which takes the keys back when it closes. */
+  edit: (s: ServerView, from: HTMLElement) => void
 }
 
 /** One filter. `values` says which a server has and how each is drawn: its column's cells draw with `draw` too, so an option and a
@@ -153,7 +156,7 @@ export function passes(field: FieldValue, s: ServerView, named: ReadonlySet<stri
   return values.length === 0 || has.some((v) => values.includes(v)) !== not
 }
 
-type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" | "ping" | "stability" | "inUse" | "test"
+type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" | "ping" | "stability" | "inUse" | "test" | "edit"
 
 /** One column: whether a table has it, which filters its header opens, and the width below which it hides. No header sorts:
  * each tab has one order, `Order`. A hidden column's filters stay in the chip line's Filter button. A `compact` column's
@@ -248,6 +251,15 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
   )
 }
 
+/** A pasted server's Edit: the pencil alone, its word in its card. A press on it opens the Edit and not the row's details. */
+function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
+  return (
+    <Tip lines={[{ words: "Edit" }]}>
+      <Button size="icon" variant="ghost" aria-label={`Edit ${server.label}`} className="-my-0.5" onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
+    </Tip>
+  )
+}
+
 /** Ping's p95, and its header's "p50 / p95", show from where its column widens. */
 const PING_WIDE = "@max-[49.5rem]/main:hidden"
 
@@ -295,6 +307,8 @@ export const COLUMNS: Column[] = [
   { key: "inUse", label: "In use", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-32 @min-[66rem]/main:w-36", head: "pl-4", cell: "pl-4",
     render: (_, r) => <InUseCell carries={r.uses} /> },
   { key: "test", label: "Test", hide: "@max-[31.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
+  { key: "edit", label: "Edit", has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
 ]
 export const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
 
@@ -315,6 +329,7 @@ export function HeadingRow({ columns, children }: { columns: Column[]; children:
 /** What a column's header holds: its filters, its card, or its words. `fields` is null for a header drawn before its tab is read,
  * which keeps its place and takes no click. */
 export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
+  if (col.key === "edit") return <span className="sr-only">{col.label}</span>
   const filtered = fields === null ? (col.filters?.length ?? 0) > 0 : fields.length > 0
   if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} />}</>
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
@@ -334,7 +349,8 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
 export function ServerTable({ columns, header, line, foot, children }: { columns: Column[]; header: (col: Column) => ReactNode; line?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   return (
     <div className="overflow-hidden rounded-lg border">
-      <Table aria-label="Servers" className="table-fixed">
+      {/* 19rem keeps Name readable at 150% text scale inside table-container's horizontal scroll while staying flush at 360px normal scale. */}
+      <Table aria-label="Servers" className="min-w-[19rem] table-fixed">
         <TableHeader>
           <TableRow>
             {/* As tall as a finger's press, so a header's press never reaches into the first row. */}

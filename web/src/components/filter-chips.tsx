@@ -9,6 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Checklist, Drawn, TickRows, type Drawing, type FacetOption } from "@/components/facet"
 import { TOOLBAR_FIELDS } from "@/components/page"
 import { CLOSING_TAKES_NOTHING, menuKeyHandOff, takeKeys } from "@/components/pickers"
+import { Quiet } from "@/components/status"
 import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
 import { cn } from "@/lib/utils"
 
@@ -236,6 +237,17 @@ function cleared({ field, side }: Chip) {
  * beside Filter they take a row of their own, and a chip wider than the screen is cut before its ×, so every × is in reach. A tab
  * whose filters are its saved rule puts what saves it at the line's end, as `end`. `filterRef` is Filter's button, which takes the
  * keys when what held them goes. */
+/** What ends a chip line, at its right: what acts on the filters, as Save as group or a rule's Discard and Save, then how many
+ * servers they hold or show, which keeps its place there. `full` takes a narrow line's whole width, for buttons that need it. */
+export function LineEnd({ count, full = false, children }: { count: string | null; full?: boolean; children?: ReactNode }) {
+  return (
+    <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", full && "@max-row/main:basis-full")}>
+      {children}
+      {count !== null && <Quiet className="ml-auto shrink-0 tabular-nums">{count}</Quiet>}
+    </div>
+  )
+}
+
 export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement> }) {
   const [editing, setEditing] = useState<string | null>(null)
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)

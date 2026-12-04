@@ -3,16 +3,16 @@ import { useLocation, useNavigate } from "react-router"
 import { DraftActions } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
-import { NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
+import { LineEnd, NOT_SET, type Among, type FieldValue, type Pattern, type RuleKey } from "@/components/filter-chips"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { Quiet } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
+import { counted } from "@/lib/format"
 import { useGroupPreview, useSettled } from "@/lib/queries"
 import { bare, conditioned, isMember } from "@/lib/membership"
 import { isPending, noAnswer, useControl, useControls, useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { REFUSAL_WORDS } from "@/lib/troubles"
-import { cn } from "@/lib/utils"
 import type { Box, GroupCreate, GroupId, GroupInput, GroupView, LineageId, Members, ServerView, View } from "@/lib/schema"
 
 export const NO_MEMBERS: Members = { sources: { not: false, values: [] }, countries: NOT_SET, protocols: { not: false, values: [] }, include: "", exclude: "", box: null }
@@ -188,12 +188,11 @@ const heldCount = (servers: ServerView[], isIn: (id: ServerView["id"]) => boolea
 function RuleEnd({ open, count, waiting = null, ...buttons }: ComponentProps<typeof DraftActions> & { open: boolean; count: number | null; waiting?: string | null }) {
   if (!open && count === null) return null
   return (
-    <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2", open && "@max-row/main:basis-full")}>
+    <LineEnd full={open} count={count === null ? null : counted(count, "server")}>
       {/* A narrow line has no room for it beside the buttons, and the rows under the finger mustn't move as it goes. */}
       {waiting !== null && <Quiet className="min-w-0 @max-row/main:hidden">{waiting}</Quiet>}
       {open && <DraftActions label="Unsaved changes" className="ml-auto gap-1.5" {...buttons} />}
-      {count !== null && <Quiet className="ml-auto shrink-0 tabular-nums">{count} in group</Quiet>}
-    </div>
+    </LineEnd>
   )
 }
 

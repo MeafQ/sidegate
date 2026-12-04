@@ -101,7 +101,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
             className={cn("text-muted-foreground tap-none size-8 min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
             <GripVerticalIcon aria-hidden />
           </Button>
-          <span aria-hidden className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[0.71875rem] font-medium tabular-nums">{n}</span>
+          <span aria-hidden className="text-muted-foreground w-5 shrink-0 text-center font-mono text-[0.71875rem] pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
         </span>
         <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
           <PopoverAnchor asChild>
@@ -122,13 +122,13 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
         </span>
       </div>
-      {pin !== null && <p role="alert" data-slot="rule-refusal" className="text-destructive px-3 pb-2 text-[0.6875rem] leading-tight [overflow-wrap:anywhere]">{pin.words}</p>}
+      {pin !== null && <p role="alert" data-slot="rule-refusal" className="text-destructive px-3 pb-2 text-[0.6875rem] pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</p>}
     </li>
   )
 }
 
 /** Chips and their × remove button: 24px tall on a pointer, 28px under a finger, capped at 18rem wide, the × inset 2px from every border with an expanded hit area. */
-const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-transparent bg-muted pl-2 pr-0.5 text-[0.6875rem] font-medium pointer-coarse:h-7"
+const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-transparent bg-muted pl-2 pr-0.5 text-[0.6875rem] pointer-coarse:text-xs font-medium pointer-coarse:h-7"
 const CHIP_LIT = { won: "border-brand bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] text-foreground", shadowed: "border-foreground/45 bg-transparent text-foreground" } as const
 const CHIP_TROUBLE = { bad: "border-destructive/30 bg-destructive/15 text-destructive", warn: "border-warning/30 bg-warning/15 text-warning" } as const
 const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-[22px]"

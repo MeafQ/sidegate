@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { Fact, type Line } from "@/components/card"
-import { EditServerButton } from "@/components/pasted-servers"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
@@ -18,7 +17,7 @@ import { ago, countryName, ms, msPair, protocolWords } from "@/lib/format"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
-import type { ServerView, ProbeResult, SourceView } from "@/lib/schema"
+import type { ServerView, ProbeResult } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
@@ -83,9 +82,9 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** A server's details. Closed, by Esc or ×, they give the keys back to `from`, the control they were opened from, while it stands.
- * A present server of a pasted source, `owner`, has its Edit beside its Test; removed there, the details close. */
-export function ServerDetails({ server, source, owner, from, onClose }: { server: ServerView; source: string; owner?: SourceView; from?: HTMLElement | null; onClose: () => void }) {
+/** A server's details, what is known of it and its Test. Closed, by Esc or ×, they give the keys back to `from`, the control they
+ * were opened from, while it stands. */
+export function ServerDetails({ server, source, from, onClose }: { server: ServerView; source: string; from?: HTMLElement | null; onClose: () => void }) {
   const h = server.health
   const now = useNow()
   const [opening, setOpening] = useState(0)
@@ -108,10 +107,7 @@ export function ServerDetails({ server, source, owner, from, onClose }: { server
               <span>{source} · {protocolWords(server.protocol, server.transport)}</span>
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
-            <span className="flex items-center gap-2">
-              {owner?.origin.kind === "manual" && server.presence === "present" && <EditServerButton source={owner} server={server} onRemoved={onClose} />}
-              {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
-            </span>
+            {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
           </div>
         </DialogHeader>
         <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 pointer-coarse:gap-y-5 tabular-nums">

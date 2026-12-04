@@ -83,7 +83,7 @@ function Check({ keys }: { keys: ReturnType<typeof useHoldsKeys> }) {
   return (
     <>
       <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys} />
-      {check.upToDate && <span role="status" className="text-muted-foreground text-xs">Up to date</span>}
+      {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">Up to date</span>}
     </>
   )
 }

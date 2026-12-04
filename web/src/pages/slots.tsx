@@ -20,7 +20,7 @@ function Step({ n, done = false, title, about, children }: { n: number; done?: b
           : <span aria-hidden className="bg-muted text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium">{n}</span>}
         <span className="flex min-w-0 flex-col">
           <span className={cn("text-sm font-medium", done && "text-muted-foreground")}>{title}</span>
-          {about && <span className="text-muted-foreground text-xs">{about}</span>}
+          {about && <span className="text-muted-foreground">{about}</span>}
         </span>
       </span>
       {children}

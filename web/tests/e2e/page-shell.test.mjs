@@ -1070,7 +1070,7 @@ describe("the Ink-Stays Rule on the write path's controls", () => {
       const dialog = settings.page.getByRole("dialog", { name: "Settings" })
       const servers = dialog.getByRole("textbox", { name: "Servers" })
       await servers.fill("not a valid server")
-      const save = dialog.getByRole("button", { name: "Replace servers", exact: true })
+      const save = dialog.getByRole("button", { name: "Save", exact: true })
       const label = dialog.getByText("Servers", { exact: true })
       const [ink, typed, labelInk] = [await inkOf(save), await inkOf(servers), await inkOf(label)]
       let release
@@ -1412,6 +1412,27 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         await moved.waitFor()
         assert.equal(await usedBy.count(), 0, "Used by goes once nothing is left to fix")
         assert.equal((await moved.innerText()).replace(/\s+/g, " ").trim(), "EU Direct EU 2 Direct")
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("type steps by the pointer, not the width: a mouse reads 12px at any width, a finger 14px with 16px fields", async () => {
+    for (const coarse of [false, true]) {
+      const { page, context, close } = await open("servers", { width: 390, height: 844, touch: coarse })
+      try {
+        if (coarse) await (await context.newCDPSession(page)).send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+        await page.locator("tbody tr").first().waitFor()
+        const size = (locator) => locator.evaluate((el) => getComputedStyle(el).fontSize)
+        const [body, field] = coarse ? ["14px", "16px"] : ["12px", "12px"]
+        const at = coarse ? "a finger" : "a mouse at 390px"
+        assert.equal(await size(page.locator("#main-content > div")), body, `${at}: the page's words`)
+        assert.equal(await size(page.locator("table").first()), body, `${at}: a table's`)
+        assert.equal(await size(page.locator("[data-slot=main]").getByRole("button", { name: "Filter", exact: true })), body, `${at}: a button's`)
+        await page.getByRole("button", { name: "Search", exact: true }).click()
+        assert.equal(await size(page.getByPlaceholder("Search")), field, `${at}: a field's, which a phone never zooms into`)
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${at}: nothing past the screen's edge`)
       } finally {
         await close()
       }

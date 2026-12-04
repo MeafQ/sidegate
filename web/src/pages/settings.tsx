@@ -56,7 +56,7 @@ function UnifiHeading({ state }: { state: Read<View> }) {
         ? <Fact lines={[{ name: "Last worked", words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
       {/* The green router says it in words too, so the state never rests on colour alone. */}
-      {standing?.kind === "answered" && <span className="text-success text-xs">Connected</span>}
+      {standing?.kind === "answered" && <span className="text-success">Connected</span>}
       <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
         <a href={UNIFI_SETTINGS} target="_blank" rel="noreferrer" aria-label="Open UniFi settings (opens in new tab)" title="Open UniFi settings"><ExternalLinkIcon aria-hidden /></a>
       </Button>
@@ -248,7 +248,7 @@ function AnalyticsForm({ onDraft }: { onDraft: OnDraft }) {
     <AnalyticsCard under={<>
       {lost && <NoAnswerRetry id={RETENTION_NO_ANSWER} status={form.failedWith} onRetry={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }} />}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
-      {prunes && <p id={RETENTION_PRUNE} role="status" className="text-warning text-xs/relaxed">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
+      {prunes && <p id={RETENTION_PRUNE} role="status" className="text-warning">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
     </>} choices={
       <div ref={choices} className="contents">
         <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
@@ -318,7 +318,7 @@ function CheckForUpdatesBox() {
         )}
       {/* A failed read's cross names it already, and there is no box for the words to tick. */}
       {settings.state === "failed"
-        ? <span aria-hidden className="text-xs/relaxed leading-snug">Check for updates</span>
+        ? <span aria-hidden className="leading-snug">Check for updates</span>
         : <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>}
     </Field>
   )

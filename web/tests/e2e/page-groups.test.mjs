@@ -289,7 +289,7 @@ describe("a group's page", () => {
     const tabs = [
       { tab: "All servers", ends: [page.getByRole("button", { name: "Save as group", exact: true })] },
       /* A draft's Create and count stand from the start, as there is always something to create. */
-      { tab: "a new group's draft", ends: [createButton(page), page.getByText(/^\d+ in group$/)], open: async () => { await addMenu(page, "Group"); await page.getByLabel("Name of New group").waitFor() }, stays: true },
+      { tab: "a new group's draft", ends: [createButton(page), page.getByText(/^\d+ servers?$/)], open: async () => { await addMenu(page, "Group"); await page.getByLabel("Name of New group").waitFor() }, stays: true },
     ]
     try {
       await rowOf(page, "Amsterdam").waitFor()
@@ -340,7 +340,7 @@ describe("a group's page", () => {
       await page.getByRole("dialog").waitFor({ state: "detached" })
       await page.getByRole("button", { name: "Search", exact: true }).click()
       await page.getByPlaceholder("Search").fill("proxy")
-      const count = page.getByText(/^\d+ in group$/)
+      const count = page.getByText(/^\d+ servers?$/)
       for (const width of [320, 360, 390]) {
         await page.setViewportSize({ width, height: 900 })
         await createButton(page).waitFor()
@@ -348,7 +348,7 @@ describe("a group's page", () => {
           const bar = document.querySelector('[aria-label="Unsaved changes"]')
           const at = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } }
           const [cancel, create] = [...bar.querySelectorAll("button")]
-          const count = [...document.querySelectorAll("*")].find((el) => /^\d+ in group$/.test(el.textContent) && el.children.length === 0)
+          const count = [...document.querySelectorAll("*")].find((el) => /^\d+ servers?$/.test(el.textContent) && el.children.length === 0)
           const hit = (el) => { const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return top?.closest("button") === el }
           return { cancel: at(cancel), create: at(create), count: at(count), hits: { Cancel: hit(cancel), Create: hit(create) } }
         })
@@ -1067,8 +1067,8 @@ describe("a group's page", () => {
       const { page, close } = await open("groups/all-aurora", { width })
       try {
         await row(page, "Paris").waitFor()
-        const count = page.getByText(/^\d+ in group$/)
-        await page.getByText("3 in group", { exact: true }).waitFor()
+        const count = page.getByText(/^\d+ servers?$/)
+        await page.getByText("3 servers", { exact: true }).waitFor()
         assert.equal(await saveBar(page).count(), 0, "with no Save")
         const filter = page.getByRole("button", { name: "Filter", exact: true })
         const middle = async (el) => { const b = await el.boundingBox(); return b.y + b.height / 2 }
@@ -1080,12 +1080,12 @@ describe("a group's page", () => {
         const dialog = await openFilter(page, "Country")
         await dialog.getByRole("option", { name: /France/ }).click()
         await page.keyboard.press("Escape")
-        await page.getByText("1 in group", { exact: true }).waitFor()
+        await page.getByText("1 server", { exact: true }).waitFor()
         assert.ok(Math.abs(await middle(count) - await middle(saveButton(page))) < 2, "Save beside the count")
         assert.equal(await end(), at, "which keeps its end")
         await discardOf(page).click()
         await saveBar(page).waitFor({ state: "hidden" })
-        await page.getByText("3 in group", { exact: true }).waitFor()
+        await page.getByText("3 servers", { exact: true }).waitFor()
       } finally {
         await close()
       }
@@ -1097,9 +1097,9 @@ describe("a group's page", () => {
     try {
       await page.locator("[data-slot=pending-row]").first().waitFor()
       await page.waitForTimeout(300)
-      assert.equal(await page.getByText(/in group$/).count(), 0)
+      assert.equal(await page.getByText(/^\d+ servers?$/).count(), 0)
       await release()
-      await page.getByText("3 in group", { exact: true }).waitFor()
+      await page.getByText("3 servers", { exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -1285,7 +1285,7 @@ describe("a group's page", () => {
       const dialog = await openFilter(page, "Country")
       await dialog.getByRole("option", { name: /France/ }).click()
       await page.keyboard.press("Escape")
-      await page.getByText("1 in group", { exact: true }).waitFor()
+      await page.getByText("1 server", { exact: true }).waitFor()
       await until(() => saveButton(page).isEnabled(), "Save to come on")
       await page.waitForTimeout(400)
       const drafted = await tableOf(page)
@@ -1297,7 +1297,7 @@ describe("a group's page", () => {
       await readsAnswered(page, "api/state")
       const tables = await tablesSeen(page)
       const saved = tables.at(-1)
-      assert.equal(drafted.count, "1 in group")
+      assert.equal(drafted.count, "1 server")
       assert.ok(tables.every((t) => t.count === drafted.count), `the new count stays, never the old count: ${JSON.stringify(tables)}`)
       const rule = ({ chips, rows }) => JSON.stringify({ chips, rows })
       assert.ok(!tables.some((t) => t.rows.join() === old.rows.join() || t.chips.join() === old.chips.join()), `never the old rule: ${JSON.stringify(tables)}`)
@@ -1425,7 +1425,7 @@ describe("a group's page", () => {
       const reason = page.getByRole("dialog").locator("[data-slot=field-error]")
       await until(async () => (await reason.count()) === 1 && (await reason.innerText()) === "Missing closing )", "Go's cause under the pattern")
       assert.equal(await saveButton(page).isDisabled(), true, "Save disabled while a filter is refused")
-      assert.equal(await page.getByText(/in group$/).count(), 0, "no count without its preview")
+      assert.equal(await page.getByText(/^\d+ servers?$/).count(), 0, "no count without its preview")
     } finally {
       await close()
     }

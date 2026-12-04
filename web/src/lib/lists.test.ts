@@ -22,7 +22,7 @@ describe("a ref", () => {
     assert.equal(refLabel(ref("bundle", "netflix"), lists), "geosite.dat:netflix")
     assert.equal(refLabel(ref("profile", "block:domains"), lists), "Roscom:Block sites")
     assert.equal(refLabel(ref("profile", "proxy:ips"), lists), "Roscom:Proxy IPs")
-    assert.equal(refLabel(ref("nowhere", ""), lists), "Removed list")
+    assert.equal(refLabel(ref("nowhere", ""), lists), "Removed ruleset")
   })
 
   test("counts what its slice holds, and nothing before it is loaded", () => {
@@ -31,13 +31,13 @@ describe("a ref", () => {
     assert.equal(refCounts(ref("bundle", "gone"), lists), null, "a tag no save loaded yet")
     assert.equal(refLoaded(ref("bundle", "gone"), lists), false)
     assert.equal(refMeta(ref("profile", "block:domains"), lists), "Profile · 2")
-    assert.equal(refMeta(ref("ads", ""), lists), "List · 1")
+    assert.equal(refMeta(ref("ads", ""), lists), "Manual · 1")
     assert.equal(refMeta(ref("single", ""), lists), "Feed · 1 + 1 range")
   })
 
   test("says a frozen tag or profile bucket at warn while cached, a gone list at bad, and leaves feed fetch failures to Rulesets", () => {
-    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Removed tag", reason: "Removed from bundle", meta: "Removed · 1", count: "1" })
-    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Removed list", reason: "Removed from profile", meta: "Removed · 1 range", count: "1 range" })
+    assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from bundle", meta: "Removed · 1", count: "1" })
+    assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from profile", meta: "Removed · 1 range", count: "1 range" })
     assert.equal(refTrouble(ref("profile", "block:domains"), lists), null, "feed refresh failure belongs to Rulesets, not route chips")
     assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Gone", reason: "Ruleset deleted", meta: "Gone", count: null })
     assert.equal(refTrouble(ref("bundle", "netflix"), lists), null)

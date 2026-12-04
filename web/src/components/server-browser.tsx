@@ -1,10 +1,11 @@
 import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { TableBody } from "@/components/ui/table"
-import { anySet, clearFields, FilterLine, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
+import { anySet, clearFields, FilterLine, LineEnd, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
 import type { Busy } from "@/components/group-form"
 import type { Exitable } from "@/components/nav"
-import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
+import { NoMatch, ReadFailed, Toolbar, TOOLBAR_FIELDS, type Read } from "@/components/page"
+import { EditServer } from "@/components/pasted-servers"
 import { SearchField } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
 import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, sourceName, tallied, type Column, type Names } from "@/components/server-table"
@@ -17,6 +18,7 @@ import { feedOrder } from "@/lib/outbound"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, ServerView, SlotView, SourceView, View } from "@/lib/schema"
 import { carryExit, carryName, defaultRoute, exitWords, routesOf, ruleWords, type Carry } from "@/lib/slots"
+import { cn } from "@/lib/utils"
 
 /** Whether an Exit is this source or group. */
 const isExit = (row: Exitable, exit: Exit) =>
@@ -56,7 +58,8 @@ const NO_CARRIES: readonly Carry[] = []
 export type ViewKey = "name" | "status" | "country" | "source" | "protocol"
 
 /** What a tab's rule filters do, all alike, so a tab can't mix a filter that hides with one that saves. On All servers they
- * hide rows and nothing saves them, and `end` can make a group of them, given how many servers they match once the list is read. On a group's tab they are its saved rule, the box
+ * hide rows and nothing saves them, and `end` can make a group of them, given how many servers they match once the list is read,
+ * before the line's count of the servers shown. On a group's tab they are its saved rule, the box
  * column's among them: they dim the rows it leaves out, and `end` saves it. Hiding rows there is the search's alone. A source's
  * tab has none. */
 type Filters =
@@ -128,7 +131,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /** The source's refused entries: each config's on its heading's server count, and the rest, a config's with no heading among
    * them, on the server count beside Search. */
   skipped?: ReturnType<typeof skippedOf> & { fix: SkippedFix | null }
-  /** A pasted source's Add server, at the toolbar's end. */
+  /** A pasted source's Add, at the toolbar's end after its server count. */
   add?: ReactNode
 }) {
   /* Beside a chip line, search starts as a button, so the line has room for a chip at every width. */
@@ -144,6 +147,11 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   }, [])
   const detailed = serverOpen === null ? undefined : pool.find((s) => s.id === serverOpen.id)
   if (serverOpen !== null && detailed === undefined) setServerOpen(null)
+  /* The pasted server whose Edit is open, as the pool has it now: removed, it closes with its row. */
+  const [editing, setEditing] = useState<{ id: ServerView["id"]; from: HTMLElement } | null>(null)
+  const edit = useCallback((server: ServerView, from: HTMLElement) => setEditing({ id: server.id, from }), [setEditing])
+  const edited = editing === null ? undefined : pool.find((s) => s.id === editing.id)
+  if (editing !== null && edited === undefined) setEditing(null)
   const [showOthers, setShowOthers] = useState(false)
   /* An empty table's Clear goes with what it cleared, so the keys go to the control that brings it back: Search, or Filter. */
   const searchControl = useRef<HTMLElement>(null)
@@ -160,7 +168,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const ordered = useMemo(() => arranged(pool, order, view), [pool, order, view])
   const ofSource = source !== undefined
   const ofGroup = box !== undefined
-  const columns = useMemo(() => COLUMNS.filter((col) => col.has?.({ ofSource, ofGroup }) ?? true), [ofSource, ofGroup])
+  const ofManual = source?.origin.kind === "manual"
+  const columns = useMemo(() => COLUMNS.filter((col) => col.has?.({ ofSource, ofGroup, ofManual }) ?? true), [ofSource, ofGroup, ofManual])
   const filtered = filters !== undefined
   const tallies = useMemo(() => new Map(filtered ? [...FACET_OF.values()].map((facet) => [facet.key, tallied(facet, pool, names)]) : []), [filtered, pool, names])
   const allFields: FilterField[] = (filters?.fields ?? []).map((field: FieldValue) => {
@@ -235,7 +244,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     const busy = box?.busy(server)
     return (
       <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
-        ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} />
+        ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} edit={edit} />
     )
   }
   return (
@@ -243,12 +252,21 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
       <Toolbar>
         <SearchField ref={searchControl} collapsible={compactSearch} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search"
           className={compactSearch ? "w-44 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
-        {ofSource && (list.state === "read" || unheaded.length > 0) && (
-          <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}
-            entries={unheaded} withConfig fix={skipped?.fix} />
+        {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
+          <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}>
+            {filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}
+          </LineEnd>
+        ) : filters.end} />}
+        {/* A source's count stands at the toolbar's end, as a group's and All servers' do, before its Add. */}
+        {ofSource && (
+          <span className={cn("ml-auto flex shrink-0 items-center gap-2 self-center", TOOLBAR_FIELDS)}>
+            {(list.state === "read" || unheaded.length > 0) && (
+              <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}
+                entries={unheaded} withConfig fix={skipped?.fix} />
+            )}
+            {add}
+          </span>
         )}
-        {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null) : filters.end} />}
-        {add}
       </Toolbar>
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
@@ -277,8 +295,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sourceName(sources, detailed.source)} owner={sources.find((s) => s.id === detailed.source)}
-        from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sourceName(sources, detailed.source)} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {source && editing && edited && <EditServer key={edited.id} source={source} server={edited} from={editing.from} onClose={() => setEditing(null)} />}
     </>
   )
 }

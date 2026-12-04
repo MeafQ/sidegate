@@ -8,7 +8,7 @@
  * The row the inspector shows, in the page beside it, takes `shownRow`: its tint and its left edge in the primary ink. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { LinkWords, TextLink } from "@/components/card"
+import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
 import { SlotDot } from "@/components/status"
 import { revealing } from "@/lib/slots"
 import type { MatchSourceView, RouteView, ServerView, SlotView, View } from "@/lib/schema"
@@ -43,7 +43,7 @@ export const Section = ({ title, aside, children, className }: { title?: ReactNo
   <section className={cn("flex min-w-0 flex-col gap-2 border-t px-3 py-3 first:border-t-0 [[data-slot=trouble]+&]:mt-3", className)}>
     {(title || aside) && (
       <div className="flex min-h-6 items-center justify-between gap-2">
-        {title && <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>}
+        {title && <h3 className="text-muted-foreground text-xs pointer-coarse:text-sm font-medium">{title}</h3>}
         {aside && <span className="flex shrink-0 items-center gap-1.5">{aside}</span>}
       </div>
     )}
@@ -99,25 +99,26 @@ export function clientsOn(route: Pick<RouteView, "id">, slots: readonly SlotView
 }
 
 /** The line under a route's heading, as a pool's Used by says it: each client on the route, then each that returns to it once its
- * timed switch ends, opening it on the Dashboard. Each name but the last ends in its dot, so a wrapped line never starts with one.
- * Under a finger its lines stand 44px apart, and it stands clear of the heading's own hit areas above it. */
+ * timed switch ends, opening it on the Dashboard, a `·` between names on one line and none at a line's end (`InlineLinks`). Under
+ * a finger it stands clear of the heading's own hit areas above it. */
 export function ClientLinks({ users, servers }: { users: readonly { slot: SlotView; reverts: boolean }[]; servers: Map<ServerView["id"], ServerView> }) {
   if (users.length === 0) return null
   return (
-    <div data-slot="used-by" className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs pointer-coarse:gap-y-5 pointer-coarse:pt-3">
-      <span>Used by</span>
-      {users.map(({ slot, reverts }, i) => (
-        <span key={`${slot.id}:${reverts}`} className="inline-flex min-w-0 items-center gap-1.5">
-          <TextLink asChild className="gap-1.5">
-            <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} returns to this route after its timed switch` : undefined}>
-              <SlotDot slot={slot} servers={servers} />
-              <LinkWords>{slot.name}</LinkWords>
-            </Link>
-          </TextLink>
-          {reverts && <span>(returns)</span>}
-          {i < users.length - 1 && <span aria-hidden>·</span>}
-        </span>
-      ))}
+    <div data-slot="used-by" className="text-muted-foreground flex min-w-0 items-start gap-x-2 pointer-coarse:pt-3">
+      <span className="flex min-h-6 shrink-0 items-center">Used by</span>
+      <InlineLinks className="flex-1">
+        {users.map(({ slot, reverts }) => (
+          <InlineItem key={`${slot.id}:${reverts}`}>
+            <TextLink asChild className="gap-1.5">
+              <Link to="/" state={revealing(slot.id)} title={reverts ? `${slot.name} returns to this route after its timed switch` : undefined}>
+                <SlotDot slot={slot} servers={servers} />
+                <LinkWords>{slot.name}</LinkWords>
+              </Link>
+            </TextLink>
+            {reverts && <span className="ml-1.5">(returns)</span>}
+          </InlineItem>
+        ))}
+      </InlineLinks>
     </div>
   )
 }

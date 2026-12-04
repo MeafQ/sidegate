@@ -135,8 +135,10 @@
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
     }
+  /* The page sets its own sizes, a finger's larger than a mouse's: a phone turned sideways never scales its text past them. */
   html {
     @apply font-sans;
+    text-size-adjust: 100%;
     }
   /* an app frame, not a document: the window never rubber-bands; the content area scrolls on its own */
   html, body {

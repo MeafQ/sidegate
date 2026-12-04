@@ -142,7 +142,7 @@ function SourceServers({ here, servers, list, view, fix, add }: { here: Extract<
 type Tab = "all" | "source" | "group"
 /** Which tab an address is, known before the view says what it holds. */
 const tabOf = (pathname: string): Tab => (pathname.startsWith("/sources/") ? "source" : pathname.startsWith("/groups/") ? "group" : "all")
-const columnsOf = (tab: Tab) => COLUMNS.filter((col) => col.has?.({ ofSource: tab === "source", ofGroup: tab === "group" }) ?? true)
+const columnsOf = (tab: Tab) => COLUMNS.filter((col) => col.has?.({ ofSource: tab === "source", ofGroup: tab === "group", ofManual: false }) ?? true)
 
 /** A tab while the daemon's view is on its way: on a source's or group's tab its heading's faint dot and name's place, then the
  * toolbar and the table's frame drawn, its rows Pending. */
@@ -239,7 +239,7 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
         <div className="flex flex-col gap-3 border-t pt-4">
           {read && servers.length === 0 ? (
             <>
-              {skipped.length > 0 && <Toolbar><SkippedCount count="0 servers" entries={skipped} withConfig fix={fix} /></Toolbar>}
+              {skipped.length > 0 && <Toolbar><span className="ml-auto"><SkippedCount count="0 servers" entries={skipped} withConfig fix={fix} /></span></Toolbar>}
               <NoServers source={here.source} refresh={r} add={add} />
             </>
           )

@@ -3,8 +3,8 @@
 // the row, the ask before a draft goes, and Delete.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { homeLibrary, library, manualList } from "./fake-daemon.mjs"
-import { servePage, daemon, open, requests, until } from "./page-harness.mjs"
+import { homeLibrary, library, manualList, routeOf, rule } from "./fake-daemon.mjs"
+import { servePage, daemon, open, requests, shownWords, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -49,12 +49,12 @@ describe("Rulesets", () => {
       /* Single-line rows: no trouble sublines under Name; fetch failures live behind the amber/red Refresh button, as in Sources. */
       assert.equal(await table(page).locator("[data-slot=row-trouble]").count(), 0)
       /* What each list holds, quiet beside its name. */
-      for (const [id, words] of [["geosite", "5 tags"], ["roscom", "4 lists"], ["work", "18 entries"], ["ads", "48.2k domains"]]) {
+      for (const [id, words] of [["geosite", "5 tags"], ["roscom", "4 sections"], ["work", "18 entries"], ["ads", "48.2k domains"]]) {
         assert.match(await cell(page, id, 0).innerText(), new RegExp(`${words}`), `${id}: ${words}`)
       }
       assert.doesNotMatch(await cell(page, "roscom", 0).innerText(), /cells?\b/, "no cells said")
       assert.equal(await cell(page, "geosite", 1).innerText(), "Home", "a route by its name alone")
-      assert.match(await cell(page, "work", 1).innerText(), /^Home\s+·\s+Work$/, "routes inline, a dot between them")
+      assert.equal(await shownWords(cell(page, "work", 1)), "Home · Work", "routes inline, a dot between them and none before the first")
       /* A feed's age is its outlined Refresh, matching Sources; a failing feed's Refresh is amber with its age, and a pasted list has none. */
       const refresh = row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, 2h ago" })
       assert.match(await refresh.innerText(), /2h ago$/)
@@ -83,22 +83,31 @@ describe("Rulesets", () => {
     }
   })
 
-  test("multiple rows expand in place with zero height shift or background flip, and ?inspect= records them", async () => {
+  test("multiple rows expand in place with zero height shift, the row and its detail on one soft ground with a 2px edge, and ?inspect= records them", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
       const name = nameOf(page, "geosite", "geosite.dat")
       const beforeHeight = (await row(page, "geosite").boundingBox()).height
-      const beforeBg = await row(page, "geosite").evaluate((el) => getComputedStyle(el).backgroundColor)
+      const ground = (el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).boxShadow]
+      await page.mouse.move(0, 0)
+      const [beforeBg, beforeEdge] = await row(page, "geosite").evaluate(ground)
+      assert.equal(beforeEdge, "none", "no edge at rest")
       await name.click()
       await detailOf(page, "geosite").waitFor()
       assert.equal(await name.getAttribute("aria-expanded"), "true")
       assert.match(page.url(), /\?inspect=geosite$/)
       assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 1)
-      /* Zero 1px layout shift and zero background color flip on expand. */
+      /* Zero 1px layout shift; the row and its detail stand on one soft ground with an inset edge. */
       await page.mouse.move(0, 0)
       assert.equal((await row(page, "geosite").boundingBox()).height, beforeHeight, "row height unchanged on expand")
-      assert.equal(await row(page, "geosite").evaluate((el) => getComputedStyle(el).backgroundColor), beforeBg, "row background unchanged on expand")
+      const detailGround = await table(page).locator("[data-slot=list-detail-row]").evaluate(ground)
+      await until(async () => JSON.stringify(await row(page, "geosite").evaluate(ground)) === JSON.stringify(detailGround), "the row and its detail on one ground and edge, once its colour settles")
+      assert.notEqual(detailGround[0], beforeBg, "an expanded row stands on its own ground")
+      assert.match(detailGround[1], /inset/, "with its 2px edge, inset")
+      /* Under the pointer the row's name draws no box of its own: the row's hover is the only one. */
+      await name.hover()
+      assert.equal(await name.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)", "no inner box around the name")
       /* Expanding a second row keeps the first row open too. */
       await cell(page, "roscom", 1).click({ position: { x: 4, y: 4 } })
       await detailOf(page, "roscom").locator("[data-slot=profile]").waitFor()
@@ -308,7 +317,7 @@ describe("Rulesets", () => {
 
       await page.getByRole("button", { name: "Add ruleset", exact: true }).click()
       await dialog.getByLabel("URL or entries").fill("https://lists.example/more-ads.txt")
-      await dialog.getByText(/^Single list · /).waitFor()
+      await dialog.getByText(/^Single ruleset · /).waitFor()
       assert.equal(await dialog.getByLabel("Name").inputValue(), "more-ads.txt")
       await dialog.getByLabel("URL or entries").fill("https://mirror.example/geo/geoip.dat")
       await dialog.getByText(/bundle · /).waitFor()
@@ -334,7 +343,7 @@ describe("Rulesets", () => {
     }
   })
 
-  test("below 40rem each list is a card of its Name, Used by and a bar of its actions, expanding in place, and nothing scrolls sideways", async () => {
+  test("below 40rem each list is a card of its Name, Used by and a bar of its count and actions, expanding in place, and nothing scrolls sideways", async () => {
     seed()
     const { page, close } = await open("rulesets", { width: 390, height: 844, touch: true })
     try {
@@ -343,12 +352,16 @@ describe("Rulesets", () => {
       assert.equal(await cards.count(), 6)
       assert.equal(await table(page).isVisible(), false)
       const work = page.locator('[data-slot=lists-cards] li[data-list="work"]')
-      assert.deepEqual(await work.locator(".grid > :first-child").allInnerTexts(), ["Used by"])
-      assert.equal(await work.locator("> .border-t").count(), 0, "a pasted list, with no Refresh, has no bar")
+      const usedLine = (card) => card.locator("> div").filter({ hasText: /^Used by/ })
+      assert.equal(await shownWords(usedLine(work)), "Used by Home · Work", "Used by inline, its routes after it")
       const top = work.locator("> :first-child")
-      const [topBox, nameBox, deleteBox] = [await top.boundingBox(), await work.getByRole("button", { name: "Work tools", exact: true }).boundingBox(), await top.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
-      assert.ok(topBox.x + topBox.width - (deleteBox.x + deleteBox.width) < 1, "its Delete at the end of its name's line")
-      assert.ok(deleteBox.y < nameBox.y + nameBox.height && nameBox.y < deleteBox.y + deleteBox.height, "on the name's line")
+      assert.equal(await top.getByRole("button", { name: /^Delete / }).count(), 0, "nothing beside the name")
+      assert.doesNotMatch(await top.innerText(), /entries/, "nor its count")
+      const workBar = work.locator("> .border-t").first()
+      const [barBox, countBox, deleteBox] = [await workBar.boundingBox(), await workBar.getByText("18 entries", { exact: true }).boundingBox(), await workBar.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
+      assert.ok(countBox.x - barBox.x < 1, "a pasted list's count at its bar's start")
+      assert.ok(barBox.x + barBox.width - (deleteBox.x + deleteBox.width) < 1, "its Delete at the end")
+      assert.ok(Math.abs((countBox.y + countBox.height / 2) - (deleteBox.y + deleteBox.height / 2)) <= 1, "the two on one line, centred")
       const roscom = page.locator('[data-slot=lists-cards] li[data-list="roscom"]')
       assert.deepEqual(await roscom.locator("> .border-t").first().getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)),
         ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
@@ -361,12 +374,13 @@ describe("Rulesets", () => {
         { x: pencil.x + pencil.width / 2, y: pencil.y + pencil.height - 1 })
       assert.equal(held, "Rename Streaming", "the pencil's lower edge is its own")
       /* A list no route uses says nothing of it. */
-      const unused = await cards.evaluateAll((lis) => lis.filter((li) => li.querySelector(".grid") === null).map((li) => li.getAttribute("data-list")))
+      const unused = await cards.evaluateAll((lis) => lis.filter((li) => ![...li.children].some((c) => /^Used by/.test(c.textContent))).map((li) => li.getAttribute("data-list")))
       for (const id of unused) assert.equal(await page.locator(`[data-slot=lists-cards] li[data-list="${id}"] a`).count(), 0, `${id} has no route link`)
-      /* A feed's Refresh at the bar's start, its buttons at its end. */
+      /* A feed's count at the bar's start, its Refresh and buttons at its end. */
       const roscomBar = roscom.locator("> .border-t").first()
-      const [refreshBox, roscomDelete, roscomBox] = [await roscomBar.getByRole("button", { name: /^Refresh RoscomVPN/ }).boundingBox(), await roscomBar.getByRole("button", { name: "Delete RoscomVPN" }).boundingBox(), await roscomBar.boundingBox()]
-      assert.ok(refreshBox.x - roscomBox.x < 4 && roscomBox.x + roscomBox.width - (roscomDelete.x + roscomDelete.width) < 4, "the bar balanced")
+      const [sectionsBox, roscomDelete, roscomBox] = [await roscomBar.getByText("4 sections", { exact: true }).boundingBox(), await roscomBar.getByRole("button", { name: "Delete RoscomVPN" }).boundingBox(), await roscomBar.boundingBox()]
+      assert.ok(sectionsBox.x - roscomBox.x < 4 && roscomBox.x + roscomBox.width - (roscomDelete.x + roscomDelete.width) < 4, "the bar balanced")
+      const closedBg = await roscom.evaluate((el) => getComputedStyle(el).backgroundColor)
       await roscom.getByRole("button", { name: "RoscomVPN", exact: true }).click()
       const detail = roscom.locator("[data-slot=list-detail]")
       await detail.locator('[data-slice="proxy:domains"]').waitFor()
@@ -374,8 +388,54 @@ describe("Rulesets", () => {
       const box = await detail.boundingBox()
       const card = await roscom.boundingBox()
       assert.ok(box.x >= card.x && box.x + box.width <= card.x + card.width + 0.5, "the detail inside its card")
+      const [openBg, openEdge] = await roscom.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).boxShadow])
+      assert.ok(openBg !== closedBg && /inset/.test(openEdge), "an expanded card stands on its own ground, its 2px edge inset")
     } finally {
       await close()
+    }
+  })
+})
+
+describe("Used by over several lines", () => {
+  /** Each line of a run of links: each name on it, and whether the dot before it shows. */
+  const runLines = (locator) => locator.evaluate((run) => {
+    const lines = new Map()
+    for (const item of run.querySelectorAll("[data-inline-item]")) {
+      const top = Math.round(item.getBoundingClientRect().top)
+      const dot = item.getBoundingClientRect().left + 8 > run.getBoundingClientRect().left
+      lines.set(top, [...(lines.get(top) ?? []), { name: item.textContent.trim(), dot }])
+    }
+    return [...lines.values()]
+  })
+  const NAMES = ["Living room television", "Office laptop", "Guests", "Kids tablet", "Home"]
+
+  test("a dot stands between two routes on one line and never at a line's start or end, at a phone's width and at 150% text", async () => {
+    const routes = NAMES.map((name, i) => routeOf(`r${i}`, name, { kind: "direct" }, [rule(`x${i}`, { kind: "direct" }, { refs: [{ source: "many", slice: "" }] })]))
+    daemon.set(library([manualList("many", "Many")], routes))
+    for (const scale of [1, 1.5]) {
+      const { page, close } = await open("rulesets", { width: 360, height: 800, touch: true })
+      try {
+        if (scale !== 1) await page.addStyleTag({ content: `html { font-size: ${scale * 100}% }` })
+        const run = page.locator('[data-slot=lists-cards] li[data-list="many"] [data-inline-links]')
+        await run.waitFor()
+        const lines = await runLines(run)
+        const said = JSON.stringify(lines)
+        assert.ok(lines.length > 1, `${scale}: the routes wrap: ${said}`)
+        for (const line of lines) assert.deepEqual(line.map((l) => l.dot), line.map((_, i) => i > 0), `${scale}: a dot between two on a line, none at its start: ${said}`)
+        assert.deepEqual(lines.flat().map((l) => l.name).toSorted(), NAMES.toSorted(), "every route once")
+        assert.equal(await page.locator('[data-slot=lists-cards] li[data-list="many"]').evaluate((li) => li.innerText.includes("·")), false, "the dots are drawn, not text a copy takes")
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${scale}: nothing past the screen's edge`)
+        /* Each link's 44px hit area under a finger is whole: the run clips sideways only. */
+        const links = run.getByRole("link")
+        for (let i = 0; i < await links.count(); i++) {
+          const box = await links.nth(i).boundingBox()
+          const reach = Math.max(1, (44 - box.height) / 2 - 1)
+          const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.textContent ?? null, { x: box.x + box.width / 2, y: box.y - reach })
+          assert.equal(hit, await links.nth(i).textContent(), `${scale}: ${reach}px over ${await links.nth(i).textContent()} is still its own`)
+        }
+      } finally {
+        await close()
+      }
     }
   })
 })
@@ -389,7 +449,7 @@ describe("a profile's detail", () => {
       const detail = detailOf(page)
       const lists = detail.locator("tr[data-slice]")
       assert.deepEqual(await lists.evaluateAll((rs) => rs.map((r) => r.getAttribute("data-slice"))), ["block:domains", "proxy:domains", "direct:domains", "direct:ips"])
-      assert.deepEqual(await detail.locator("th").allInnerTexts(), ["List", "Entries", "Used by"])
+      assert.deepEqual(await detail.locator("th").allInnerTexts(), ["Section", "Entries", "Used by"])
       assert.match(await detail.locator('[data-slice="block:domains"]').innerText(), /^Block sites\s+743 domains\s+Work$/)
       assert.match(await detail.locator('[data-slice="proxy:domains"]').innerText(), /^Proxy sites\s+1,906 domains\s+Home$/)
       assert.match(await detail.locator('[data-slice="direct:ips"]').innerText(), /^Direct IPs\s+36,912 IPs\s+Home$/)

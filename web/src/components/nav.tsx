@@ -195,7 +195,7 @@ export function routeTroubles(sr: RouteView, view: Parameters<typeof ownerOf>[1]
     const refs = sr.rules.flatMap((r) => r.refs.flatMap((ref) => { const t = refTrouble(ref, view.lists!); return t ? [t] : [] }))
     if (refs.length > 0) {
       const tone: Tone = refs.some((t) => t.tone === "bad") ? "bad" : "warn"
-      const words = refs.length === 1 ? refs[0]!.words : `${refs.length} lists need attention`
+      const words = refs.length === 1 ? refs[0]!.words : `${refs.length} rulesets need attention`
       return [{ kind: "lists", tone, words }]
     }
   }
@@ -246,7 +246,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
     </div>
   )
   return (
-    <nav aria-label="Main" className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed">
+    <nav aria-label="Main" className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed pointer-coarse:text-sm/relaxed">
       <Link to="/" className="focus-visible:ring-ring flex items-center gap-2 rounded-md px-2 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset">
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>

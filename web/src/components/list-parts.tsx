@@ -3,7 +3,7 @@
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 import { ListIcon, PackageIcon, RssIcon, TagIcon, type LucideIcon } from "lucide-react"
-import { LinkWords, TextLink } from "@/components/card"
+import { InlineItem, InlineLinks, LinkWords, TextLink } from "@/components/card"
 import { Quiet } from "@/components/status"
 import { addressParts, bucketLabel, countWords, kindOf, type ListKind } from "@/lib/lists"
 import type { FeedView, MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
@@ -32,39 +32,32 @@ export const openingAt = ({ route, rules }: RouteUse) => {
   return rule ? ruleAt(route.id, rule.id) : routeAt(route.id)
 }
 
-/** Links that wrap inline, a `·` between them, as a pool's Used by runs (`PoolUsage`). */
-const INLINE_LINKS = "flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 pointer-coarse:gap-y-5"
-/** One link and the dot after it, kept on one line. */
-const LINK_RUN = "inline-flex max-w-full min-w-0 items-center gap-1.5"
-
-/** "Home · Work": a route by its name, each a link to it at the first rule that uses the list, wrapping inline. Each name but the
- * last ends in its dot, so a wrapped line never starts with one. A long name truncates, and the name is its title. Under a finger
- * wrapped lines stand 44px apart, so one link's hit area never reaches the next. */
-export function RouteLinks({ uses }: { uses: readonly RouteUse[] }) {
+/** "Home · Work": a route by its name, each a link to it at the first rule that uses the list, wrapping inline with no dot at a
+ * line's start or end (`InlineLinks`). A long name truncates, and the name is its title. */
+export function RouteLinks({ uses, className }: { uses: readonly RouteUse[]; className?: string }) {
   if (uses.length === 0) return <Quiet>—</Quiet>
   return (
-    <span data-slot="route-links" className={INLINE_LINKS}>
-      {uses.map((u, i) => (
-        <span key={u.route.id} className={LINK_RUN}>
+    <InlineLinks slot="route-links" className={className}>
+      {uses.map((u) => (
+        <InlineItem key={u.route.id}>
           <TextLink asChild className="max-w-full min-w-0">
             <Link to={openingAt(u)} title={u.route.name} className="inline-flex max-w-full min-w-0 items-center">
               <LinkWords className="min-w-0 truncate">{u.route.name}</LinkWords>
             </Link>
           </TextLink>
-          {i < uses.length - 1 && <span aria-hidden className="text-muted-foreground">·</span>}
-        </span>
+        </InlineItem>
       ))}
-    </span>
+    </InlineLinks>
   )
 }
 
 /** A quiet neutral mark beside a frozen tag or profile bucket inside Rulesets' expanded tables: Removed, No usable entries. */
 export const Flag = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <span className={cn("bg-muted text-muted-foreground border-border inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium", className)}>{children}</span>
+  <span className={cn("bg-muted text-muted-foreground border-border inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[11px] font-medium pointer-coarse:text-xs", className)}>{children}</span>
 )
 
-/** A slice by its own name: a tag, a profile's list in words, or the whole list. */
-export const sliceWords = (slice: string): string => (slice === "" ? "whole list" : bucketLabel(slice) ?? slice)
+/** A slice by its own name: a tag, a profile's list in words, or the whole ruleset. */
+export const sliceWords = (slice: string): string => (slice === "" ? "whole ruleset" : bucketLabel(slice) ?? slice)
 
 /** One matched slice of a list, with its count, and whether a route's winning rule takes the destination through it. */
 export type FoundSlice = { readonly slice: string; readonly count: string | null; readonly wins: boolean }
@@ -117,15 +110,10 @@ function UseLine({ use }: { use: FoundUse }) {
 }
 
 /** The routes a destination test found holding it through a list, inline with a `·` between them as `RouteLinks`' are. */
-export function UseLines({ uses }: { uses: readonly FoundUse[] }) {
+export function UseLines({ uses, className }: { uses: readonly FoundUse[]; className?: string }) {
   return (
-    <span data-slot="route-links" className={INLINE_LINKS}>
-      {uses.map((u, i) => (
-        <span key={u.route.id} className={LINK_RUN}>
-          <UseLine use={u} />
-          {i < uses.length - 1 && <span aria-hidden className="text-muted-foreground">·</span>}
-        </span>
-      ))}
-    </span>
+    <InlineLinks slot="route-links" className={className}>
+      {uses.map((u) => <InlineItem key={u.route.id}><UseLine use={u} /></InlineItem>)}
+    </InlineLinks>
   )
 }

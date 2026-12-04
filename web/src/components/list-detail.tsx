@@ -106,7 +106,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
         <div className="flex items-baseline justify-between gap-2">
           <FieldLabel htmlFor={`${id}-text`}>Entries</FieldLabel>
           {/* At rest its row says the count already; an edit's live count, or none, is the detail's own. */}
-          {entries !== null && (form.dirty || entries === 0) && <Quiet className="text-xs tabular-nums">{counted(entries, "entry", "entries")}</Quiet>}
+          {entries !== null && (form.dirty || entries === 0) && <Quiet className="tabular-nums">{counted(entries, "entry", "entries")}</Quiet>}
         </div>
         {failed && <ReadFailed {...failed} place="row" />}
         {draft === null ? (!failed && <span role="status" aria-label="Loading entries…"><Skeleton className="h-40 w-full rounded-md" /></span>) : (
@@ -116,8 +116,8 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
               onChange={(e) => form.edit({ text: e.target.value })} />
           </InputGroup>
         )}
-        {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? "A list needs at least one entry"}</FieldError>
-          : <p id={`${id}-text-hint`} className="text-muted-foreground text-[11px]">One domain (matches subdomains) or IPv4 CIDR per line</p>}
+        {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? "A ruleset needs at least one entry"}</FieldError>
+          : <p id={`${id}-text-hint`} className="text-muted-foreground text-[11px] pointer-coarse:text-xs">One domain (matches subdomains) or IPv4 CIDR per line</p>}
       </Field>
       {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
       <div data-slot="entries-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -242,7 +242,7 @@ const tagRank = (t: CatalogTag, hit: Hit) => (hit.has(t.name) ? (hit.get(t.name)
 
 /** A destination test's caption over what it tinted. */
 function TestNote({ host, children }: { host: string; children: string }) {
-  return <p data-slot="detail-test-note" className="text-muted-foreground text-xs">{children} <span className="font-mono">{host}</span></p>
+  return <p data-slot="detail-test-note" className="text-muted-foreground">{children} <span className="font-mono">{host}</span></p>
 }
 
 function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: View; query: string; hit: Hit; testedHost: string | null }) {
@@ -287,7 +287,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
             </Table>
           </div>
         )}
-      {found.length > SHOWN_TAGS && <Quiet className="text-[11px]">Showing {SHOWN_TAGS} of {n(found.length)} · search to narrow</Quiet>}
+      {found.length > SHOWN_TAGS && <Quiet className="text-[11px] pointer-coarse:text-xs">Showing {SHOWN_TAGS} of {n(found.length)} · search to narrow</Quiet>}
     </div>
   )
 }
@@ -310,7 +310,7 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
         <div className="overflow-hidden rounded-lg border">
           <Table className="table-fixed">
             <colgroup><col /><col className="w-24 @row/main:w-36" /><col className="w-[26%] @row/main:w-[32%]" /></colgroup>
-            <TableHeader><TableRow><TableHead>List</TableHead><TableHead className="text-right">Entries</TableHead><TableHead>Used by</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Section</TableHead><TableHead className="text-right">Entries</TableHead><TableHead>Used by</TableHead></TableRow></TableHeader>
             <TableBody>
               {buckets.map((b) => (
                 <TableRow key={b.slice} data-slice={b.slice} data-hit={hit.has(b.slice) || undefined} className={HIT}>

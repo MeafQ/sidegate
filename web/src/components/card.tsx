@@ -224,7 +224,7 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, clas
     <P.Portal {...scope}>
       <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
         role={children && !props["aria-hidden"] ? "dialog" : "tooltip"}
-        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
+        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed pointer-coarse:text-sm/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
         {lines.map((line, i) => line.name !== undefined
@@ -377,6 +377,26 @@ export function TextLink({ asChild = false, className, ...props }: ComponentProp
 /** A text link's words, underlined faintly at rest and in ink under the pointer. */
 export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
   <span className={cn("decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2", className)}>{children}</span>
+
+/** Links that wrap inline, a `·` between two that share a line and none at a line's start or end, as a route's Used by runs: "Home ·
+ * Work". Each `InlineItem` draws its dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for
+ * a focus ring, so the dot that would start a line is always cut, at any text size. It clips sideways only, so a link's 44px hit
+ * area under a finger stays whole above and below it, and wrapped lines stand 44px apart under a finger. */
+export function InlineLinks({ slot, className, children }: { slot?: string; className?: string; children: ReactNode }) {
+  return (
+    <span data-slot={slot} data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", className)}>
+      <span className="-ml-4 flex flex-wrap items-center gap-y-1 pointer-coarse:gap-y-5">{children}</span>
+    </span>
+  )
+}
+
+/** One of `InlineLinks`' items: its dot, then what it holds, kept on one line, its link cut where the run is narrower. The dot is
+ * drawn, not text, so a copy, a find on the page and a screen reader meet the names alone. */
+export const InlineItem = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <span data-inline-item className={cn("before:text-muted-foreground inline-flex max-w-full min-w-0 items-center before:inline-flex before:w-4 before:shrink-0 before:justify-center before:content-['·'_/_'']", className)}>
+    {children}
+  </span>
+)
 
 /** A count underlined in dots, in a fact or an action card's trigger: its card says what the count leaves out, as skipped lines. */
 export const Dotted = ({ children }: { children: ReactNode }) =>

@@ -319,7 +319,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           const status = routeNow(row.route, servers)
           const mark = fallback
             ? <span className="flex w-4 shrink-0 sm:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
-            : <span className="text-muted-foreground w-4 shrink-0 text-[11px] font-medium tabular-nums sm:w-auto">{i + 1}</span>
+            : <span className="text-muted-foreground w-4 shrink-0 text-[11px] pointer-coarse:text-xs font-medium tabular-nums sm:w-auto">{i + 1}</span>
           const list = <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")} title={row.name}>{row.name}</span>
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 sm:ml-0 sm:justify-end">{status}</span>
           const body = flat ? (
@@ -517,7 +517,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
 }
 
 /** The Add box, in both themes apart from a VPN Client managed in UniFi beside it: a muted ground and a stronger dashed edge. */
-const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inline-flex h-full min-h-29 w-full items-center justify-center gap-1 rounded-lg border border-dashed text-xs/relaxed font-medium [&_svg]:size-4 [&_svg]:shrink-0"
+const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inline-flex h-full min-h-29 w-full items-center justify-center gap-1 rounded-lg border border-dashed text-xs/relaxed pointer-coarse:text-sm/relaxed font-medium [&_svg]:size-4 [&_svg]:shrink-0"
 
 /** The board's last box, which creates a slot. With no UniFi API key it is the way to add one; while UniFi can make no VPN Client for
  * another reason it can't, and its card says why in UniFi's Trouble words. */
@@ -640,7 +640,7 @@ const BOARD_ITEM = "flex min-w-0 *:min-w-0 *:flex-1"
  * the board never moves when a client goes down. The tiles keep their order. Its red reads 6:1 on its tint in both themes. */
 function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   return (
-    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] flex min-w-0 md:hidden flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed text-red-800 dark:text-red-200">
+    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] flex min-w-0 md:hidden flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed text-red-800 dark:text-red-200">
       <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (
