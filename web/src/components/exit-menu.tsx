@@ -264,12 +264,12 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   ]
   return (
     <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
-      lead={trouble ? <FaultIcon tone={trouble.tone} className="-mx-0.5" /> : <EntityMark kind="route" className="-mx-0.5" />}
+      lead={<EntityMark kind="route" tone={trouble?.tone} className="-mx-0.5" />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
         <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
           {/* Its trouble in words before the rest, so its mark is never all that says it. */}
-          <Quiet className="min-w-0 truncate tabular-nums" title={trouble ? `${trouble.words} · ${summary}` : summary}>{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
+          <Quiet className="min-w-0 truncate tabular-nums" title={trouble ? `${trouble.words} · ${summary}` : summary}>{trouble && <><FaultIcon tone={trouble.tone} className="mr-1 inline size-3 align-[-0.125em]" /><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
       )}>
       <span className="min-w-0 flex-1 truncate">{route.name}</span>
@@ -478,14 +478,14 @@ export function ExitMenu(props: ExitMenuProps) {
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
-          {/* A troubled Exit's kind gives its place to its trouble's mark, which the trouble's words name on hover. */}
-          {trouble !== null ? <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>
-            : <>{value?.kind === "route" && <EntityMark kind="route" />}{pool !== null && <EntityMark kind={pool} />}</>}
+          {/* A troubled Exit keeps its kind, tinted, and its trouble's mark follows its name, which the trouble's words name on hover. */}
+          {value?.kind === "route" && <EntityMark kind="route" tone={trouble?.tone} />}{pool !== null && <EntityMark kind={pool} tone={trouble?.tone} />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
             : value.kind === "server" && !servers.has(value.server) && failed ? <FaultIcon tone="bad" muted />
             : <span className="truncate" title={words(value)}>{words(value)}</span>}
+          {trouble !== null && <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>}
         </span>
       </PickerTrigger>
       <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />

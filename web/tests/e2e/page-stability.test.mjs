@@ -172,7 +172,9 @@ describe("the Stability column", () => {
       const name = rowOf(page, "Lithuania · proxy").getByRole("button", { name: "Lithuania · proxy", exact: true })
       await name.focus()
       await page.keyboard.press("Tab")
-      assert.match(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), heard("Lithuania · proxy"), "Tab moves from the name to the cell")
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Aurora", "Tab moves from the name to its source link")
+      await page.keyboard.press("Tab")
+      assert.match(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), heard("Lithuania · proxy"), "Tab moves from the source link to the Stability cell")
       await until(async () => (await cardLines().catch(() => []))[0] === first("Lithuania · proxy"), "keyboard focus opens the card")
     } finally {
       await close()

@@ -302,7 +302,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sources.find((x) => x.id === detailed.source) ?? null} carries={uses.get(detailed.id) ?? NO_CARRIES} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sources.find((x) => x.id === detailed.source) ?? null} carries={carrying(detailed, view.slots, view, index)} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
       {source && editing && edited && <EditServer key={edited.id} source={source} server={edited} from={editing.from} onClose={() => setEditing(null)} />}
     </>
   )

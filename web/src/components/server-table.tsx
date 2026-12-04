@@ -1,11 +1,12 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
-import { CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { Link } from "react-router"
+import { ChevronDownIcon, CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Fact, Tip, type Held, type Line } from "@/components/card"
+import { Fact, TextLink, Tip, type Held, type Line } from "@/components/card"
 import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
@@ -13,7 +14,7 @@ import { countryDrawing } from "@/components/flag"
 import { CarryingMark, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { EntityMark, UsedBy, UseLink } from "@/components/entity"
+import { EntityMark, UsedBy } from "@/components/entity"
 import { ageLine, DotMark, PingFigures, Quiet, RatingMark } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
@@ -21,7 +22,7 @@ import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
-import { carryCell, carryExit, carryName, carryUses, type Carry } from "@/lib/slots"
+import { carryCell, carryExit, carryName, carryUses, exitAt, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
@@ -36,7 +37,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   const cell = carryCell(carries)
   if (cell === null) return <Quiet>—</Quiet>
   if (carries.length === 1) return <span {...ownPress} className="block min-w-0 whitespace-normal"><UsedBy uses={carryUses(carries[0] as Carry)} wrap /></span>
-  const shown = `${cell.lead.map(({ name }) => name).join(", ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
+  const shown = `${cell.lead.map(({ name }) => name).join(" · ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
   const label = `Used by ${shown}, ${carries.length} routes: ${carries.map(carryName).join(", ")}`
   return (
     <span {...ownPress} className="flex min-w-0">
@@ -45,13 +46,25 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
           <button type="button" data-slot="used-by-more" aria-label={label}
             className="hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 -my-1.5 block min-h-7 min-w-0 rounded-md px-1.5 py-0.5 text-left whitespace-normal break-words transition-colors outline-none">
             <span aria-hidden>
-              {cell.lead.map(({ id, name, dot }, i) => (
-                <span key={id}>
-                  {i > 0 && ", "}
-                  <span className="whitespace-nowrap"><span className="mr-1 inline-flex align-middle"><DotMark look={dot} decorative /></span>{name.length <= 14 ? name.replaceAll(" ", "\u00a0") : name}</span>
+              {cell.lead.map(({ id, name, dot }, i) => {
+                const last = i === cell.lead.length - 1
+                return (
+                  <span key={id}>
+                    {i > 0 && " · "}
+                    <span className="whitespace-nowrap">
+                      <span className="mr-1 inline-flex align-middle"><DotMark look={dot} decorative /></span>
+                      {name.length <= 14 ? name.replaceAll(" ", "\u00a0") : name}
+                      {last && cell.more === 0 && <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />}
+                    </span>
+                  </span>
+                )
+              })}
+              {cell.more > 0 && (
+                <span className="whitespace-nowrap">
+                  <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>
+                  <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />
                 </span>
-              ))}
-              {cell.more > 0 && <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>}
+              )}
             </span>
           </button>
         </PopoverTrigger>
@@ -74,13 +87,20 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   )
 }
 
-/** A server's source, opening its tab, muted as the column is until the pointer is on it. A source no longer listed is its word. */
+/** A server's source, opening its tab, muted as the column is until the pointer is on it. Drawn through `SOURCE`'s facet drawing
+ * so filter options and chips match the cell verbatim. A source no longer listed is its word. */
 function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[] }) {
   const source = sources.find((x) => x.id === id)
   if (!source) return <Quiet>Removed</Quiet>
+  const to = exitAt({ kind: "source", source: source.id })
+  const drawing = SOURCE.values!.draw(id, { sources, ticked: null })
   return (
     <span {...ownPress} className="flex min-w-0">
-      <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} className="text-muted-foreground hover:text-foreground" />
+      <TextLink asChild className="max-w-full min-w-0 text-muted-foreground hover:text-foreground">
+        <Link to={to!} title={source.name}>
+          <Drawn facet="source" drawing={drawing} wordsClassName="group-hover/link:underline underline-offset-4" />
+        </Link>
+      </TextLink>
     </span>
   )
 }

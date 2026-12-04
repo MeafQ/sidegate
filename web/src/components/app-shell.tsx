@@ -317,7 +317,7 @@ export function AppShell() {
         </header>
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
-        <div ref={scroller} id={CONTENT} data-scroller className="outline-none @container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
+        <div ref={scroller} id={CONTENT} data-scroller className="outline-none @container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px)+0.25rem)]">
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pt-4 pb-[max(1rem,var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:pt-6 md:pb-[max(1.5rem,var(--toast-room,0px))] lg:px-6", BLOCK_GAP)}>
             <Outlet context={{ add: adding.open, newGroup } satisfies Shell} />

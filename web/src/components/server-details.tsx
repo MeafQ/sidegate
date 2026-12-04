@@ -122,7 +122,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
       >
         <DialogHeader>
           <DialogTitle>{server.label}</DialogTitle>
-          <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pointer-coarse:gap-y-4">
             <DialogDescription className="flex flex-wrap items-center gap-x-2">
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}

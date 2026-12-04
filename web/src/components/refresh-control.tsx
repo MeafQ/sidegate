@@ -9,7 +9,7 @@ import { RefreshCwIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Rows, Tip, type Line } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
-import { Quiet, TONE_TEXT } from "@/components/status"
+import { FaultIcon, Quiet, ToneNote, TONE_TEXT } from "@/components/status"
 import { comesBack } from "@/lib/focus"
 import { refreshWords, spanWords, type Span } from "@/lib/format"
 import type { WorkedMark } from "@/lib/troubles"
@@ -18,9 +18,9 @@ import { cn } from "@/lib/utils"
 /** A failing refresh's tone: amber with a snapshot, red before the first, none while paused, where it is no trouble. */
 export type RefreshTone = "warn" | "bad" | null
 
-/** The failure's reason in its tone, muted where it has none. */
+/** The failure's reason in its tone beside its fault mark, muted where it has none. */
 const Reason = ({ reason, tone }: { reason: string; tone: RefreshTone }) =>
-  tone ? <span className={TONE_TEXT[tone]}>{reason}</span> : <Quiet>{reason}</Quiet>
+  tone ? <ToneNote tone={tone}>{reason}</ToneNote> : <Quiet>{reason}</Quiet>
 
 /** The failure's rows: when a refresh last worked, and the next try, or Refresh Off while paused. */
 function failureRows(worked: WorkedMark, nextIn: Span, paused: boolean): Line[] {
@@ -92,11 +92,15 @@ export function RefreshControl({
   const next: Line[] = paused
     ? [{ name: "Refresh", words: "Off" }]
     : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(intervalSeconds)}` }]
+  /* A failing refresh carries its fault's mark beside its sign, so its tone never rests on colour alone. */
+  const failing = tone
   const button = (onClick?: () => void) => (
-    /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
+    /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…, and while failing to hold its fault's mark. */
     <BusyButton variant="outline" size={shown ? "default" : "icon"}
-      className={cn("font-normal tabular-nums", tone && TONE_TEXT[tone], showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
+      className={cn("font-normal tabular-nums", failing && TONE_TEXT[failing], failing && (failing === "bad" ? "border-destructive/40" : "border-warning/40"),
+        failing && !shown && !turning && "w-auto gap-1 px-1.5", showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
       aria-label={heard} icon={<RefreshCwIcon />} busy={turning} spinning={spinning} onClick={onClick}>
+      {failing && !turning && <FaultIcon tone={failing} />}
       {shown && <span aria-hidden className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
       {showReduced && <span aria-hidden className="hidden motion-reduce:inline">Refreshing…</span>}
     </BusyButton>

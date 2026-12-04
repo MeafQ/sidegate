@@ -1484,7 +1484,7 @@ describe("a pasted source's servers one at a time", () => {
       for (const [serverLabel, wantShown] of [
         ["Frankfurt", ["Apple TV", "Home · rule 5"]],
         ["Amsterdam", ["EU", "All Aurora"]],
-        ["Paris", ["NL only, Work +1"]],
+        ["Paris", ["NL only · Work +1"]],
       ]) {
         const presses = rowOf(page, serverLabel).locator("td[data-col=usedBy]").locator("a, button")
         await presses.first().waitFor()
