@@ -17,7 +17,7 @@
  * actions keep their bar. */
 import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PencilIcon, PlusIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -29,7 +29,7 @@ import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discar
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { ListDetail, type HoldDraft } from "@/components/list-detail"
 import { foundIn, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
-import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
+import { NAME_REFUSALS, NameEdit, RenameButton } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
@@ -155,10 +155,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
         <span className={cn("min-w-0 truncate font-medium", list.kind === "feed" && list.holds.kind === "geodat" && "font-mono")} title={list.name}>{list.name}</span>
       </button>
       <span className="sr-only">{kindWords(list)}</span>
-      <Tip lines={[{ words: "Rename" }]}>
-        <Button ref={pencil} size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground ml-1 shrink-0" aria-label={`Rename ${list.name}`} disabled={pending}
-          onClick={() => setRenaming(true)}><PencilIcon /></Button>
-      </Tip>
+      <RenameButton ref={pencil} name={list.name} disabled={pending} className="ml-1" onClick={() => setRenaming(true)} />
     </span>
   )
 }

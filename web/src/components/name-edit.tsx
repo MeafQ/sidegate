@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { HOVER_GROUND, Tip } from "@/components/card"
 import { focusLost } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
 import { refusalWords, REQUIRED } from "@/lib/troubles"
@@ -25,6 +26,21 @@ export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMis
 
 /** Opens the field from outside it, as a taken name's Rename does. */
 export type NameEditHandle = { readonly open: () => void }
+
+/** A row's separate Rename trigger beside a name that has another click of its own: ghost `icon-sm` with the same 14px pencil as `NameEdit`. */
+export function RenameButton({ name, disabled = false, className, ref, onClick }: {
+  name: string; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onClick: () => void
+}) {
+  return (
+    <Tip lines={[{ words: "Rename" }]}>
+      <Button ref={ref} size="icon-sm" variant="ghost"
+        className={cn("text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND, className)}
+        aria-label={`Rename ${name}`} disabled={disabled} onClick={onClick}>
+        <PencilIcon className="size-3.5" />
+      </Button>
+    </Tip>
+  )
+}
 
 type Size = "h2" | "span"
 

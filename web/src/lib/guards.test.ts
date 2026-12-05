@@ -21,6 +21,7 @@ const STATUS = "components/status.tsx"
 const ENTITY = "components/entity.tsx"
 const CARD = "components/card.tsx"
 const DELETE = "components/delete-dialog.tsx"
+const NAME_EDIT = "components/name-edit.tsx"
 const FORMAT = "lib/format.ts"
 /** shadcn's own primitives, as upstream ships them. */
 const UI = FILES.filter((f) => f.startsWith("components/ui/"))
@@ -82,6 +83,10 @@ describe("the page's source", () => {
   test("draws an icon Delete button only through delete-dialog.tsx: outlined in headings, ghost in rows and tiles", () => {
     assert.deepEqual(found(/\bfunction DeleteButton\b/, [DELETE]), [], "delete-dialog.tsx owns DeleteButton")
     assert.deepEqual(found(/<Button\b(?:[^>"']|=>|"[^"]*"|'[^']*')*\bsize="icon"(?:[^>"']|=>|"[^"]*"|'[^']*')*>\s*<Trash2Icon\b/, [DELETE]), [], "DeleteButton instead")
+  })
+
+  test("draws an inline rename pencil only through name-edit.tsx, in one 14px size", () => {
+    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx"]), [], "NameEdit or RenameButton instead")
   })
 
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {
