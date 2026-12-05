@@ -9,7 +9,7 @@ let watching = false
 const notify = () => { for (const listener of listeners) listener() }
 
 function attachMain() {
-  const main = document.getElementById("main-content")
+  const main = document.querySelector<HTMLElement>("[data-slot=main]") ?? document.getElementById("main-content")
   if (main === observed) return
   resized?.disconnect()
   observed = main
@@ -47,11 +47,11 @@ function subscribe(listener: () => void) {
   }
 }
 
-/** Whether `#main-content` is at least `rem` wide, matching Tailwind's `@container/main` query including root text-scale changes. */
+/** Whether `@container/main` (`[data-slot=main]`) is at least `rem` wide, matching Tailwind's container query without scrollbar-width flips. */
 export function useMainWide(rem: number): boolean {
   return useSyncExternalStore(subscribe, () => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-    const main = document.getElementById("main-content")
+    const main = document.querySelector<HTMLElement>("[data-slot=main]") ?? document.getElementById("main-content")
     const width = main ? main.clientWidth : window.innerWidth
     return width >= rem * root
   })

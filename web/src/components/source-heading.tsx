@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useMemo, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowDownIcon, ArrowUpIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -122,7 +122,8 @@ export function useWeekRead() {
   const read = useQuery(asked)
   if (read.data && !read.isPlaceholderData) answered.set(read.data, read.dataUpdatedAt)
   const at = read.data && answered.get(read.data)
-  return { asked, answer: read.data && at ? { buckets: read.data.buckets, at } : null }
+  const answer = useMemo(() => (read.data && at ? { buckets: read.data.buckets, at } : null), [read.data, at])
+  return { asked, answer }
 }
 
 /** The heading's strip: 100px, its seven days 2px apart. */

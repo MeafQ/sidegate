@@ -755,4 +755,24 @@ describe("Deleting a route", () => {
       }
     }
   })
+
+  test("narrowing across @row/main and reordering in webkit keeps every rule's match box inside its card without shrinking", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 650, height: 800, engine: "webkit" })
+    try {
+      await card(page, 5).waitFor()
+      for (const width of [620, 560, 520, 480]) {
+        await page.setViewportSize({ width, height: 800 })
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+        const overflowed = await page.evaluate(() => [...document.querySelectorAll("[data-rule]")].map((li) => {
+          const lr = li.getBoundingClientRect()
+          const mb = li.querySelector("[data-slot=match-box]").getBoundingClientRect()
+          return { key: li.dataset.rule, topDiff: Math.round(mb.top - lr.top), bottomDiff: Math.round(lr.bottom - mb.bottom) }
+        }).filter((r) => r.topDiff < 0 || r.bottomDiff < 0))
+        assert.deepEqual(overflowed, [], `width ${width}px: match box stays inside card`)
+      }
+    } finally {
+      await close()
+    }
+  })
 })

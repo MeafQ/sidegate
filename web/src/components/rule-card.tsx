@@ -30,8 +30,11 @@ import type { MatchSourceView } from "@/lib/schema"
 import { listAt } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** The row's grid, its parts in reading order: grip and matches on a phone, then the Exit and what it does on a line of their own
- * with the controls at its end; wider, one line, the Exit and what it does before the controls, in a column every card shares. */
+/** A rule card's layout: narrow (`< @row/main`) two stacked flex rows so WebKit never caches a stale CSS-grid row height when
+ * wrapping chips; wide (`@row/main`) one horizontal flex row via `@row/main:contents` on each wrapper, matching `HEADER`. */
+const RULE_BODY = "flex min-h-11 flex-col gap-y-2.5 py-1.5 pr-2 pl-1 @row/main:flex-row @row/main:items-center @row/main:gap-x-2"
+const RULE_ROW = "flex min-w-0 items-center gap-x-2 @row/main:contents"
+/** Everything else's grid (no wrapping chips): aligns its columns identically with `RULE_BODY` at every width. */
 export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @row/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
 /** The leading track: the grip with the rule's number under it, 32px, on a narrow page; wider, the number beside the grip, 54px.
  * Everything else's ↳ takes the same, so every match box starts in one line. */
@@ -107,34 +110,38 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
       className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
         isDragging && HELD)}>
-      <div className={HEADER}>
-        <span className={LEAD}>
-          <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"}
-            aria-disabled={still || undefined}
-            className={cn("text-muted-foreground tap-none size-8 @row/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
-            <GripVerticalIcon aria-hidden />
-          </Button>
-          <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
-        </span>
-        <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
-          <PopoverAnchor asChild>
-            <MatchBox className={MATCHES} rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
-              onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
-          </PopoverAnchor>
-          {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
-        </Popover>
-        <NarrowExitLead />
-        <div className={RIGHT}>
-          <ExitLead />
-          <div className={EXIT_WIDTH}>{exit}</div>
-          <span className={LATENCY}>{segment}</span>
+      <div className={RULE_BODY}>
+        <div className={RULE_ROW}>
+          <span className={LEAD}>
+            <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"}
+              aria-disabled={still || undefined}
+              className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @row/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+              <GripVerticalIcon aria-hidden />
+            </Button>
+            <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
+          </span>
+          <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
+            <PopoverAnchor asChild>
+              <MatchBox className="min-w-0 flex-1" rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
+                onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
+            </PopoverAnchor>
+            {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
+          </Popover>
         </div>
-        <span className={CONTROLS}>
-          <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={onRemove} className="hidden @row/main:inline-flex">
-            <XIcon />
-          </Button>
-          <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
-        </span>
+        <div className={RULE_ROW}>
+          <NarrowExitLead />
+          <div className={cn(RIGHT, "flex-1 @row/main:flex-none")}>
+            <ExitLead />
+            <div className={EXIT_WIDTH}>{exit}</div>
+            <span className={LATENCY}>{segment}</span>
+          </div>
+          <span className={CONTROLS}>
+            <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={onRemove} className="hidden @row/main:inline-flex">
+              <XIcon />
+            </Button>
+            <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
+          </span>
+        </div>
       </div>
       {pin !== null && <FieldError data-slot="rule-refusal" className="px-3 pb-2 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</FieldError>}
     </li>

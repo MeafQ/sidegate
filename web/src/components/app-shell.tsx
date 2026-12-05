@@ -298,7 +298,7 @@ export function AppShell() {
           <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav(worst)}</div>
         </SheetContent>
       </Sheet>
-      <main data-slot="main" className="bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
+      <main data-slot="main" className="@container/main bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
           {/* Folded away, the list still says its worst dot, and opens where that dot first stands. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
@@ -317,7 +317,7 @@ export function AppShell() {
         </header>
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
-        <div ref={scroller} id={CONTENT} data-scroller className="outline-none @container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
+        <div ref={scroller} id={CONTENT} data-scroller className="outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and
               bottom and between its blocks (`BLOCK_GAP`). What reaches out to the page's edges, as `DraftBar`, reads them. */}

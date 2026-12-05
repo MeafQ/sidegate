@@ -491,7 +491,9 @@ export function ExitMenu(props: ExitMenuProps) {
           {trouble !== null && !quietTrouble && <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>}
         </span>
       </PickerTrigger>
-      <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
+      <PickerContent floor="32rem" align={props.align}>
+        <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
+      </PickerContent>
     </Picker>
   )
 }
@@ -518,7 +520,7 @@ function useExitTrouble(value: Exit | null, { groups, sources, builtIns, routes 
 function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words }: {
   menu: ExitMenuProps; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
 }) {
-  const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude, align } = props
+  const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude } = props
   const { search, highlighted, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
   const cards = optionCards(highlighted, setHighlighted, opened, setOpened)
@@ -545,20 +547,18 @@ function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words 
     else if (exit.kind !== "route") props.onChange(exit)
   }
   return (
-    <PickerContent floor="32rem" align={align}>
-      <PickerList label="Exits" onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
-        onClickCapture={(e) => {
-          if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
-          e.stopPropagation()
-          setOpened(null)
-        }}
-        header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
-        failed={failed && <FailedList what="Server list" read={failed} />}
-        /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
-        empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
-        footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
-        <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
-      </PickerList>
-    </PickerContent>
+    <PickerList label="Exits" onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
+      onClickCapture={(e) => {
+        if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
+        e.stopPropagation()
+        setOpened(null)
+      }}
+      header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
+      failed={failed && <FailedList what="Server list" read={failed} />}
+      /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
+      empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
+      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
+      <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
+    </PickerList>
   )
 }

@@ -80,7 +80,9 @@ export function useStandings() {
   const { rows, index, list } = exitables
   /* An entry's servers are the server list's, so until it answers no source or group reads as having none. */
   const read = list.state === "read"
-  const standings = useMemo(() => new Map(rows.map((row) => [row.id, standing(row, read ? index : null, week, now)])), [rows, index, read, week, now])
+  const buckets = week?.buckets ?? null
+  const at = week?.at ?? 0
+  const standings = useMemo(() => new Map(rows.map((row) => [row.id, standing(row, read ? index : null, buckets ? { buckets, at } : null, now)])), [rows, index, read, buckets, at, now])
   return { ...exitables, standings }
 }
 

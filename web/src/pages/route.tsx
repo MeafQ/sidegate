@@ -1,7 +1,7 @@
 /* A route's page: its rules and Everything else, one draft saved by one Save under one If-Match, and its name, which a stored route
  * renames at once apart from that draft. Its search finds words in the rules, and tests a domain or an IPv4 address against the
  * draft, drawing where it goes on the rows themselves. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
@@ -83,6 +83,14 @@ type Rename = { shown: string; start: string; pending: boolean; waits: boolean; 
 
 /** The route's editor, a stored one's and a new one's alike: the heading with its name, the search, the rules and Everything else,
  * and the bar that saves or discards the draft. A stored route's name renames at once (`rename`); a new one's joins Create. */
+/** A dragged rule moves only up and down, and never past the first rule or the last: not into the search above, nor Add rule below. */
+const inRules: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  if (!draggingNodeRect || !containerNodeRect) return { ...transform, x: 0 }
+  const y = Math.min(Math.max(transform.y, containerNodeRect.top - draggingNodeRect.top), containerNodeRect.bottom - draggingNodeRect.bottom)
+  return { ...transform, x: 0, y }
+}
+const RULE_MODIFIERS = [inRules]
+
 function RouteEditor({ view, servers, list, stored, form, out, saving, rename, onCancel, onDelete }: {
   view: View; servers: Servers; list: Read<unknown>; stored: RouteView | null; form: FormOf; out: boolean; saving: boolean
   rename: Rename | null; onCancel: () => void; onDelete: (() => void) | null
@@ -98,7 +106,6 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* The rule whose match popover is open, by key: one added opens on its own, as does one Save is missing a match of. */
   const [editing, setEditing] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  const rulesList = useRef<HTMLOListElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLDivElement>(null)
   /* A new route's name as typed in its open field, null while it is closed: what Create and leaving go by, as a new group's Create
@@ -214,26 +221,25 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-  const at = (id: UniqueIdentifier) => rules.findIndex((r) => r.key === id)
+  const ruleKeys = useMemo(() => rules.map((r) => r.key), [rules])
+  const at = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id))
   /* The rule held by a drag, which lifts it and quiets the rest. */
   const [dragging, setDragging] = useState<UniqueIdentifier | null>(null)
   const dropped = ({ active, over }: DragEndEvent) => {
     setDragging(null)
     if (over) moveRule(at(active.id), at(over.id))
   }
-  /* A dragged rule moves only up and down, and never past the first rule or the last: not into the search above, nor Add rule below. */
-  const inRules: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
-    const bounds = rulesList.current?.getBoundingClientRect() ?? containerNodeRect
-    if (!draggingNodeRect || !bounds) return { ...transform, x: 0 }
-    const y = Math.min(Math.max(transform.y, bounds.top - draggingNodeRect.top), bounds.bottom - draggingNodeRect.bottom)
-    return { ...transform, x: 0, y }
-  }
-  const announcements: Announcements = {
-    onDragStart: ({ active }) => `Picked up rule ${at(active.id) + 1}.`,
-    onDragOver: ({ active, over }) => (over ? `Rule ${at(active.id) + 1} is over place ${at(over.id) + 1} of ${rules.length}.` : `Rule ${at(active.id) + 1} is over no place.`),
-    onDragEnd: ({ active, over }) => (over ? `Rule ${at(active.id) + 1} dropped at place ${at(over.id) + 1}.` : `Rule ${at(active.id) + 1} dropped.`),
-    onDragCancel: ({ active }) => `Rule ${at(active.id) + 1} put back.`,
-  }
+  const accessibility = useMemo<{ announcements: Announcements }>(() => {
+    const place = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id)) + 1
+    return {
+      announcements: {
+        onDragStart: ({ active }) => `Picked up rule ${place(active.id)}.`,
+        onDragOver: ({ active, over }) => (over ? `Rule ${place(active.id)} is over place ${place(over.id)} of ${ruleKeys.length}.` : `Rule ${place(active.id)} is over no place.`),
+        onDragEnd: ({ active, over }) => (over ? `Rule ${place(active.id)} dropped at place ${place(over.id)}.` : `Rule ${place(active.id)} dropped.`),
+        onDragCancel: ({ active }) => `Rule ${place(active.id)} put back.`,
+      },
+    }
+  }, [ruleKeys])
 
   const missing = missingOf(rules)
   const nameTyped = typedName !== name
@@ -316,10 +322,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className="flex flex-col gap-2">
           {rules.length > 0 && (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[inRules]} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
-              onDragCancel={() => setDragging(null)} accessibility={{ announcements }}>
-              <SortableContext items={rules.map((r) => r.key)} strategy={verticalListSortingStrategy}>
-                <ol ref={rulesList} aria-label="Rules" className="flex flex-col gap-2">
+            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={RULE_MODIFIERS} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
+              onDragCancel={() => setDragging(null)} accessibility={accessibility}>
+              <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
+                <ol aria-label="Rules" className="flex flex-col gap-2">
                   {rules.map((rule, i) => (
                     <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} sorting={dragging !== null}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
