@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Dotted, Fact, Tip, type Line } from "@/components/card"
+import { Dotted, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { EntityIcon, UsedBy } from "@/components/entity"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -257,8 +257,8 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
   )
 }
 
-/** A row's actions: a feed's Refresh, then a profile's Create route, and a quiet ghost Delete, last. A pasted list has no schedule,
- * so Delete stands alone. */
+/** A row's actions: a feed's outlined Refresh, then a profile's Create route and Delete as quiet ghost icon buttons. A pasted list
+ * has no schedule, so Delete stands alone. */
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   const navigate = useNavigate()
   return (
@@ -266,7 +266,8 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
       {list.kind === "feed" && <FeedRefresh feed={list} />}
       {list.kind === "feed" && list.holds.kind === "profile" && (
         <Tip lines={[{ words: "Create route" }]}>
-          <Button size="icon" variant="outline" aria-label={`Create route from ${list.name}`} disabled={profileRules(list).length === 0}
+          <Button size="icon" variant="ghost" className={cn("text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND)}
+            aria-label={`Create route from ${list.name}`} disabled={profileRules(list).length === 0}
             onClick={() => void navigate(fromProfileAt(list.id), { state: { inApp: true } })}><EntityIcon kind="route" /></Button>
         </Tip>
       )}
