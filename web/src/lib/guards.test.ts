@@ -89,6 +89,10 @@ describe("the page's source", () => {
     assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx"]), [], "NameEdit or RenameButton instead")
   })
 
+  test("keeps Add/Remove dialog copy direct and non-repetitive", () => {
+    assert.deepEqual(found(/choosing a replacement exit|keeping the current exit|take it out of|are deleted with it|paste an https url/i), [], "retired repetitive dialog copy")
+  })
+
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {
     /* What stands on the viewport itself, outside `@container/main`, and so reads its breakpoints. */
     const viewport = [

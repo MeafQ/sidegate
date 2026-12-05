@@ -284,7 +284,7 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       await row.waitFor()
       assert.match(await row.innerText(), /^EU · reverts in 4h\s+Keep US$/)
       assert.equal(await row.locator("[title]").first().getAttribute("title"), "EU reverts to this after its timed switch")
-      assert.match(await usedBy.innerText(), /Used by 1 client\. Keep the current exit of this client to enable Delete; keeping the current exit saves immediately\./)
+      assert.match(await usedBy.innerText(), /Used by 1 client\. Keep the current exit of this client to enable Delete; this change saves immediately\./)
       assert.equal(await deleteOf(page).isDisabled(), true)
       await row.getByRole("button", { name: "Keep US on EU" }).click()
       await usedBy.waitFor({ state: "detached" })

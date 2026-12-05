@@ -293,6 +293,7 @@ describe("Rulesets", () => {
     try {
       await addButton(page).click()
       const dialog = page.getByRole("dialog", { name: "Add ruleset" })
+      assert.equal((await dialog.getByRole("status").innerText()).trim(), "", "no redundant idle format sentence under URL or entries")
       await dialog.getByLabel("URL or entries").fill("a.example\nb.example")
       await dialog.getByText("Pasted · 2 entries").waitFor()
       assert.equal(await dialog.getByLabel("Name").inputValue(), "a.example +1", "named by its first entry until named")
@@ -635,6 +636,7 @@ describe("edits in place", () => {
       await row(page, "work").getByRole("button", { name: "Delete Work tools" }).click()
       const dialog = page.getByRole("alertdialog")
       await dialog.getByText(/Home/).first().waitFor()
+      assert.match(await dialog.getByRole("region", { name: "Used by" }).innerText(), /Remove it from each to enable Delete; each change saves immediately/)
       assert.equal(requests("DELETE", "api/lists/work").length, 0, "nothing deleted while rules use it")
       await dialog.press("Escape")
       await dialog.waitFor({ state: "detached" })

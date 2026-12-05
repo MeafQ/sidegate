@@ -74,7 +74,7 @@ function deleteOf(doomed: Doomed): Action<unknown, unknown, ItemWay> {
 
 /** What a list's delete takes with it: a feed's URL, and every slice stored of it. */
 const takesWords = (doomed: Doomed): string | null =>
-  (doomed.kind !== "list" ? null : doomed.list.kind === "feed" ? "Its URL and everything read from it are deleted with it." : null)
+  (doomed.kind !== "list" ? null : doomed.list.kind === "feed" ? "Removes its URL and stored entries." : null)
 
 /** A route that would refuse the delete: a slot on it, a slot on another Exit whose timed switch returns to it, or a route's default
  * (`rule: null`) or rule. A slot on it whose switch also returns to it is one row: a new Exit for good ends both. */
@@ -276,7 +276,7 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
       </span>
       <span className={CONTROL}>
         {unref !== null && rule ? (
-          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={`${takes ? "Remove" : "Take it out of"} rule ${at + 1} of ${route.name}`} busy={write.pending} spinning={here}
+          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={`${takes ? "Remove" : "Remove from"} rule ${at + 1} of ${route.name}`} busy={write.pending} spinning={here}
             onClick={() => { setActing(true); onPress(); write.unref(rule.id, unref) }}>{takes ? "Remove rule" : "Remove from rule"}</BusyButton>
         ) : (
           <>
@@ -371,13 +371,18 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const blockers = blockersOf(doomed, view)
   const ofList = doomed.kind === "list"
   const takes = takesWords(doomed)
-  const allRules = blockers.length > 0 && blockers.every((b) => b.kind === "route" && b.rule !== null)
-  const allSlots = blockers.length > 0 && blockers.every((b) => b.kind !== "route")
-  const noun = allRules ? "rule" : allSlots ? "client" : "route"
+  const slots = blockers.filter((b) => b.kind !== "route").length
+  const routeBlockers = blockers.filter((b) => b.kind === "route")
+  const routeNoun = routeBlockers.every((b) => b.rule !== null) ? "rule" : "route"
+  const usedBy = slots > 0 && routeBlockers.length > 0
+    ? `${counted(slots, "client")} and ${counted(routeBlockers.length, routeNoun)}`
+    : counted(blockers.length, slots > 0 ? "client" : routeNoun)
+  const target = blockers.length === 1 ? `this ${slots > 0 ? "client" : routeNoun}` : "each"
+  const change = blockers.length === 1 ? "this change" : "each change"
   const reverts = blockers.filter((b) => b.kind === "slotRevert").length
-  const fix = reverts === 0 ? { saves: "Choosing a replacement exit", enables: "Choose a new exit for" }
-    : reverts === blockers.length ? { saves: "Keeping the current exit", enables: "Keep the current exit of" }
-    : { saves: "Choosing a replacement exit or keeping the current exit", enables: "Choose a new exit or keep the current exit for" }
+  const fix = reverts === 0 ? "Choose a new exit for"
+    : reverts === blockers.length ? "Keep the current exit of"
+    : "Choose a new exit or keep the current exit for"
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
   /* A route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
   const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
@@ -420,8 +425,8 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
             <Quiet className="shrink-0">
               {blockers.length === 0 ? "Used by active routes — checking…"
-                : ofList ? `Used by ${counted(blockers.length, "rule")}. Take it out of ${blockers.length === 1 ? "that rule" : "each"} to enable Delete; each saves immediately${interrupts}.`
-                : `Used by ${counted(blockers.length, noun)}. ${fix.enables} ${blockers.length === 1 ? "this" : "each"} ${noun} to enable Delete; ${fix.saves.toLowerCase()} saves immediately${interrupts}.`}
+                : ofList ? `Used by ${counted(blockers.length, "rule")}. Remove it from ${blockers.length === 1 ? "this rule" : "each"} to enable Delete; ${change} saves immediately${interrupts}.`
+                : `Used by ${usedBy}. ${fix} ${target} to enable Delete; ${change} saves immediately${interrupts}.`}
             </Quiet>
             {/* As tall as a routed tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
             <ul ref={listRef} style={{ maskImage: fadeMask }}
