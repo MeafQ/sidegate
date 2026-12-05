@@ -133,7 +133,7 @@ function RunName({ name, glued }: { name: string; glued?: ReactNode }) {
  * mark, wrapping as a run's links do, a `·` only between two on a line. A name moves to the next line whole, and only one wider than
  * the run wraps, between its words. `end`, a chevron, follows the last name's last word on its line, or with `more` the count of
  * the rest before it, which may take a line of its own: neither stands past the run's edge. Its words are the control's to say, so
- * it is not heard. */
+ * it is not heard, yet its text holds a space between names so the label contains what it shows (WCAG 2.5.3). */
 export function NameRun({ names, more, end }: { names: readonly { key: string; mark: ReactNode; name: string }[]; more: number; end: ReactNode }) {
   return (
     <span aria-hidden data-inline-links className="block overflow-x-clip">
@@ -146,6 +146,7 @@ export function NameRun({ names, more, end }: { names: readonly { key: string; m
                 <span className="mr-1 inline-flex align-middle">{mark}</span>
                 <RunName name={name} glued={last && more === 0 ? end : undefined} />
                 {last && more > 0 && <> <span className="whitespace-nowrap"><Quiet className="tabular-nums">+{more}</Quiet>{end}</span></>}
+                {!last && " "}
               </span>
             </span>
           )

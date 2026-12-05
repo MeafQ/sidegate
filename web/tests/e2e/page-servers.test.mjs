@@ -1300,6 +1300,8 @@ describe("Used by in a server's row", () => {
       for (const line of fit.dots) assert.deepEqual(line, line.map((_, i) => i > 0), `a dot only between two on a line: ${said}`)
       assert.equal(fit.text.includes("·"), false, "the dots are drawn, not text")
       assert.match(await shownWords(more), /^Apple TV · Living room television$|^Apple TV Living room television$/)
+      const { words, label } = await more.evaluate((b) => ({ words: b.textContent.replace(/\s+/g, " ").trim(), label: b.getAttribute("aria-label") }))
+      assert.ok(label.replaceAll(",", "").includes(words), `its label holds the words it shows, apart (WCAG 2.5.3): "${words}" in "${label}"`)
     } finally {
       await close()
     }
