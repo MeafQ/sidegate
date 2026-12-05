@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Checklist, Drawn, TickRows, type Drawing, type FacetOption } from "@/components/facet"
-import { TOOLBAR_FIELDS } from "@/components/page"
+import { Toolbar } from "@/components/page"
 import { CLOSING_TAKES_NOTHING, menuKeyHandOff, takeKeys } from "@/components/pickers"
 import { Quiet } from "@/components/status"
 import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
@@ -231,21 +231,25 @@ function cleared({ field, side }: Chip) {
 }
 
 /** What ends a chip line, at its right: what acts on the filters, as Save as group, then how many servers they hold or show,
- * which keeps its place there. Wrapped, they stay together at the right. */
+ * which keeps its place there. Wrapped on wide, they stay together at the right; on narrow, the count pins beside Search on
+ * row 1 so it never takes a row of its own, while any action stays after the chips. */
 export function LineEnd({ count, children }: { count: string | null; children?: ReactNode }) {
+  const hasAction = children !== null && children !== undefined && children !== false
+  if (count === null && !hasAction) return null
   return (
-    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
-      {children}
-      {count !== null && <Quiet className="shrink-0 tabular-nums">{count}</Quiet>}
+    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 @max-row/main:contents">
+      {hasAction && <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 @max-row/main:ml-auto">{children}</div>}
+      {count !== null && <Quiet className="shrink-0 tabular-nums @max-row/main:-order-2 @max-row/main:-mb-2">{count}</Quiet>}
     </div>
   )
 }
 
-/** The tab's filters behind one Filter button at the line's start, then those that are set as chips, each removable and opening its
- * editor. A chip stays while its editor is open, so emptying one doesn't drop it mid-edit. The chips wrap: where they don't fit
- * beside Filter they take a row of their own, and a chip wider than the screen is cut before its ×, so every × is in reach. `end`,
- * a `LineEnd`, ends the line. `filterRef` is Filter's button, which takes the keys when what held them goes. */
-export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement> }) {
+/** A server toolbar's Search, Filter button, active filter chips, and `LineEnd` in one flat wrapping flow. On wide (`@row/main`),
+ * chips flow beside Search and wrap flush-left beneath it with no stranded Filter button or wasted column; on narrow
+ * (`@max-row/main`), Search and the count share row 1 and Filter with its chips wrap below. A chip stays while its editor is
+ * open, and a chip wider than the screen is cut before its ×, so every × stays in reach. `filterRef` is Filter's button, which
+ * takes the keys when what held them goes. */
+export function FilterLine({ search, fields, end, filterRef }: { search: ReactNode; fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement> }) {
   const [editing, setEditing] = useState<string | null>(null)
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)
   const line = useRef<HTMLDivElement>(null)
@@ -265,34 +269,30 @@ export function FilterLine({ fields, end, filterRef }: { fields: FilterField[]; 
     to?.focus()
   })
   return (
-    <div ref={line} className="flex min-w-0 flex-1 flex-wrap items-center gap-2" onFocusCapture={() => { keyed.current = null }}>
-      {/* As wide as Filter and its chips, so what saves goes to a row of its own before it cuts the first chip. Filter is a toolbar's
-       * field, as tall as its search under a finger, and so is each chip with its ×. */}
-      <div className={cn("flex min-w-0 flex-auto flex-wrap items-center gap-2", TOOLBAR_FIELDS)}>
-        {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
-          <EditorPopover fields={fields}>
-            <Button ref={filterRef} data-filter-add variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
-          </EditorPopover>
-        )}
-        <div role="group" aria-label="Filters" className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
-          {chips.map((chip) => {
-            /* A refused chip takes the stock invalid ring, the whole chip, its × too. */
-            const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
-            return (
-              <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
-                <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-                  <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
-                    <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
-                  </Button>
-                </EditorPopover>
-                {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
-                <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
-              </ButtonGroup>
-            )
-          })}
-        </div>
-      </div>
+    <Toolbar ref={line} role="group" aria-label="Filters" className="@max-row/main:[&>[data-slot=input-group]]:-order-3 @max-row/main:[&>[data-slot=input-group]]:-mb-2" onFocusCapture={() => { keyed.current = null }}>
+      {search}
+      <span aria-hidden className="hidden @max-row/main:-order-1 @max-row/main:block @max-row/main:h-0 @max-row/main:basis-full" />
+      {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
+        <EditorPopover fields={fields}>
+          <Button ref={filterRef} data-filter-add variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
+        </EditorPopover>
+      )}
+      {chips.map((chip) => {
+        /* A refused chip takes the stock invalid ring, the whole chip, its × too. */
+        const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
+        return (
+          <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
+            <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
+              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
+                <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
+              </Button>
+            </EditorPopover>
+            {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
+            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+          </ButtonGroup>
+        )
+      })}
       {end}
-    </div>
+    </Toolbar>
   )
 }

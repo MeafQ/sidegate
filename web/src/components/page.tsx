@@ -5,7 +5,7 @@
  * Variant predicate: a failed read's `place`, a page's own row, a table's `row` or a kept `frame`; a read that fails while older
  * data shows is `stale`, shown over what it dims.
  * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
 import { RotateCcwIcon, XIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -33,8 +33,8 @@ export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2.5
 export const TOOLBAR_FIELDS = "pointer-coarse:*:data-[slot=select-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=button]:data-[size=default]:h-field pointer-coarse:*:data-[slot=popover-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=toggle]:data-[size=default]:h-field"
 
 /** A list page's first row: its filters, exactly as tall as their controls. */
-export function Toolbar({ children }: { children?: ReactNode }) {
-  return <div className={cn("flex min-h-7 min-w-0 flex-wrap items-start gap-2", TOOLBAR_FIELDS)}>{children}</div>
+export function Toolbar({ className, ...props }: ComponentProps<"div">) {
+  return <div {...props} className={cn("flex min-h-7 min-w-0 flex-wrap items-center gap-2", TOOLBAR_FIELDS, className)} />
 }
 
 /** What a read that failed says, in the fewest words and the same words for every read: "Timeout" where no answer came, "HTTP 502"

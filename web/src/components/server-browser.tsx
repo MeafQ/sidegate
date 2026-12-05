@@ -86,6 +86,9 @@ export type Order =
   | { kind: "group"; order: ServerView["id"][]; saved: (s: ServerView) => boolean }
   /** A source's tab: feed order, under its config headings where it has them. */
   | { kind: "feed" }
+/** Search width in every server toolbar: 14rem on wide, flex-1 on row 1 beside the count on narrow. */
+export const SERVER_SEARCH = "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"
+
 export const BEST: Order = { kind: "best" }
 export const FEED: Order = { kind: "feed" }
 
@@ -253,28 +256,30 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} edit={edit} />
     )
   }
+  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search" className={SERVER_SEARCH} />
   return (
     <>
-      <Toolbar>
-        {/* Beside a chip line, a narrow page gives search a row of its own, so Filter and its first chip fit whole on the next. */}
-        <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search"
-          className={filters !== undefined ? "w-56 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
-        {filters && <FilterLine fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
+      {filters ? (
+        <FilterLine search={searchField} fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
           <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}>
             {filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}
           </LineEnd>
-        ) : filters.end} />}
-        {/* A source's count stands at the toolbar's end, as a group's and All servers' do, before its Add. */}
-        {ofSource && (
-          <span className={cn("ml-auto flex shrink-0 items-center gap-2 self-center", TOOLBAR_FIELDS)}>
-            {(list.state === "read" || unheaded.length > 0) && (
-              <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}
-                entries={unheaded} withConfig fix={skipped?.fix} />
-            )}
-            {add}
-          </span>
-        )}
-      </Toolbar>
+        ) : filters.end} />
+      ) : (
+        <Toolbar>
+          {searchField}
+          {/* A source's count stands at the toolbar's end, as a group's and All servers' do, before its Add. */}
+          {ofSource && (
+            <span className={cn("ml-auto flex shrink-0 items-center gap-2", TOOLBAR_FIELDS)}>
+              {(list.state === "read" || unheaded.length > 0) && (
+                <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}
+                  entries={unheaded} withConfig fix={skipped?.fix} />
+              )}
+              {add}
+            </span>
+          )}
+        </Toolbar>
+      )}
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch onClear={emptied?.clear} label={emptied?.label} /> : undefined}

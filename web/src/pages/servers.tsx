@@ -16,7 +16,7 @@ import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/components/page"
 import { SearchField } from "@/components/search-field"
 import { GroupDot } from "@/components/server"
-import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
+import { BEST, FEED, SERVER_SEARCH, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
 import { useServerAdding } from "@/components/pasted-servers"
@@ -151,13 +151,10 @@ const columnsOf = (tab: Tab) => COLUMNS.filter((col) => col.has?.({ ofSource: ta
 function ServersWaiting({ tab }: { tab: Tab }) {
   const columns = columnsOf(tab)
   const filtered = tab !== "source"
+  const search = <SearchField disabled value="" onValueChange={() => {}} label="Search servers" placeholder="Search" className={SERVER_SEARCH} />
   const frame = (
     <>
-      <Toolbar>
-        <SearchField disabled value="" onValueChange={() => {}} label="Search servers" placeholder="Search"
-          className={filtered ? "w-56 @max-row/main:w-full" : "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"} />
-        {filtered && <FilterLine fields={[]} />}
-      </Toolbar>
+      {filtered ? <FilterLine search={search} fields={[]} /> : <Toolbar>{search}</Toolbar>}
       <ServerTable columns={columns} header={(col) => headerOf(col, filtered ? null : [])}><PendingRows columns={columns} /></ServerTable>
     </>
   )

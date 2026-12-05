@@ -438,7 +438,7 @@ describe("a group's page", () => {
       await page.keyboard.press("Escape")
       await until(async () => (await page.locator("tbody tr").count()) === 3, "Germany's servers alone")
       const shown = await namesShown(page)
-      const [last, end] = [await page.getByRole("group", { name: "Filters", exact: true }).boundingBox(), await saveAs(page).boundingBox()]
+      const [last, end] = [await page.getByRole("group", { name: "Country filter" }).boundingBox(), await saveAs(page).boundingBox()]
       assert.ok(end.x >= last.x + last.width, "Save as group ends the chip line")
       assert.equal(await page.getByText("Status isn't saved", { exact: true }).count(), 0, "no Status note without a Status filter")
       await saveAs(page).click()
@@ -1082,8 +1082,9 @@ describe("a group's page", () => {
         assert.equal(await saveBar(page).count(), 0, "with no Save")
         assert.equal(await page.locator("[data-slot=draft-bar]").count(), 0, "and no draft bar")
         const filter = page.getByRole("button", { name: "Filter", exact: true })
+        const search = page.locator("[data-slot=main] [data-slot=input-group]")
         const middle = async (el) => { const b = await el.boundingBox(); return b.y + b.height / 2 }
-        assert.ok(Math.abs(await middle(count) - await middle(filter)) < 2, "on Filter's own line")
+        assert.ok(Math.abs(await middle(count) - await middle(width === 1280 ? filter : search)) < 2, width === 1280 ? "on Filter's own line" : "beside Search on row 1")
         const end = async () => { const b = await count.boundingBox(); return Math.round(b.x + b.width) }
         const table = await page.getByRole("table", { name: "Servers" }).boundingBox()
         assert.ok(Math.abs(await end() - table.x - table.width) < 2, "at its end")
@@ -1095,8 +1096,8 @@ describe("a group's page", () => {
         await page.getByText("1 server", { exact: true }).waitFor()
         await saveBar(page).waitFor()
         assert.deepEqual(await filter.boundingBox(), filterAt, "Filter stays where it stood")
-        /* At 390 px the edit's second chip takes a row of its own, and the count the next, still at its end. */
-        if (width === 1280) assert.ok(Math.abs(await middle(count) - await middle(filter)) < 2, "the count still on Filter's line")
+        /* On wide the count stays on Filter's line; on narrow it stays beside Search on row 1 instead of dropping to its own bottom row. */
+        assert.ok(Math.abs(await middle(count) - await middle(width === 1280 ? filter : search)) < 2, width === 1280 ? "the count still on Filter's line" : "the count stays beside Search on row 1")
         assert.equal(await end(), at, "which keeps its end")
         const bar = page.locator("[data-slot=draft-bar]")
         assert.equal(await bar.getByRole("group", { name: "Unsaved changes" }).count(), 1, "Discard and Save in the draft bar")
@@ -1114,6 +1115,42 @@ describe("a group's page", () => {
       }
     })
   }
+
+  test("17. with four filters, wide wraps chips flush-left under Search with Filter and the count sharing their rows, and narrow pins the count beside Search", async () => {
+    daemon.addAcme()
+    const among = (values) => ({ not: false, values })
+    const members = { sources: among([]), countries: among(["DE"]), protocols: among(["vless"]), include: "asdsad", exclude: "", box: "ticked" }
+    daemon.set({ groups: new Map([["four", groupView("four", 1, { name: "Germany", members }, [], daemon.catalogue())]]) })
+    const { page, close } = await open("groups/four", { width: 960 })
+    try {
+      await page.getByText("0 servers", { exact: true }).waitFor()
+      const search = page.locator("[data-slot=main] [data-slot=input-group]")
+      const filter = page.getByRole("button", { name: "Filter", exact: true })
+      const count = page.getByText("0 servers", { exact: true })
+      const chips = page.locator('[aria-label="Filters"] > [aria-label$=" filter"]')
+      const mid = (b) => b.y + b.height / 2
+
+      /* Wide (960 px): Search, Filter, and the first chip share row 1; wrapped chips align flush-left with Search and share row 2 with the count. */
+      const [ws, wf, wc, wChips] = await Promise.all([search.boundingBox(), filter.boundingBox(), count.boundingBox(), chips.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }))])
+      assert.equal(wChips.length, 4)
+      assert.ok(Math.abs(ws.y - wf.y) < 1 && Math.abs(wf.y - wChips[0].y) < 1, "wide: Search, Filter and chip 1 share row 1")
+      const wrapped = wChips.filter((c) => c.y > ws.y + ws.height / 2)
+      assert.ok(wrapped.length > 0, "wide: later chips wrap onto row 2")
+      assert.ok(Math.abs(wrapped[0].x - ws.x) < 1, `wide: wrapped chip starts flush-left under Search (${wrapped[0].x} vs ${ws.x})`)
+      assert.ok(Math.abs(mid(wc) - mid(wrapped[wrapped.length - 1])) < 2, "wide: count shares the last chip row")
+
+      /* Narrow (520 and 390 px): Search and count share row 1, Filter starts row 2 beside chip 1 with an 8px gap below Search. */
+      for (const width of [520, 390]) {
+        await page.setViewportSize({ width, height: 800 })
+        const [ns, nf, nc, nChips] = await Promise.all([search.boundingBox(), filter.boundingBox(), count.boundingBox(), chips.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }))])
+        assert.ok(Math.abs(mid(nc) - mid(ns)) < 2 && nc.x > ns.x + ns.width, `narrow ${width}px: count shares row 1 beside Search`)
+        assert.ok(Math.abs(nf.y - (ns.y + ns.height) - 8) < 1.5, `narrow ${width}px: 8px gap between row 1 and Filter (${nf.y - (ns.y + ns.height)})`)
+        assert.ok(Math.abs(nf.y - nChips[0].y) < 1 && nChips[0].x > nf.x + nf.width, `narrow ${width}px: Filter shares row 2 with chip 1`)
+      }
+    } finally {
+      await close()
+    }
+  })
 
   test("17. a group's tab counts no members before its servers are read", async () => {
     const { page, release, close } = await openHolding("groups/all-aurora", "api/servers")

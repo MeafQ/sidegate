@@ -719,7 +719,11 @@ describe("the reference feed", () => {
           const button = page.getByRole("button", { name: "Filter", exact: true })
           assert.ok(await button.isVisible(), `${tab} at ${width} px: Filter in sight`)
           const [at, line] = [await button.boundingBox(), await page.getByRole("group", { name: "Filters", exact: true }).boundingBox()]
-          assert.ok(at.x + at.width <= line.x && Math.abs(at.y + at.height / 2 - (line.y + line.height / 2)) < 2, `${tab} at ${width} px: Filter starts the chip line`)
+          assert.ok(at.x >= line.x - 0.5 && at.x + at.width <= line.x + line.width + 0.5, `${tab} at ${width} px: Filter stands in the filter line`)
+          if (tab === "groups/lw") {
+            const firstChip = await page.locator('[aria-label="Filters"] > [aria-label$=" filter"]').first().boundingBox()
+            assert.ok(at.x + at.width <= firstChip.x && Math.abs(at.y + at.height / 2 - (firstChip.y + firstChip.height / 2)) < 2, `${tab} at ${width} px: Filter starts the chip line`)
+          }
           await button.click()
           const dialog = page.getByRole("dialog")
           assert.deepEqual((await dialog.locator('[aria-label="Filter"]').getByRole("radio").allInnerTexts()).map((x) => x.trim()), labels, `${tab} at ${width} px: every filter the tab has`)
