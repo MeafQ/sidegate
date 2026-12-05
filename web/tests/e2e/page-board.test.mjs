@@ -1919,6 +1919,21 @@ describe("the board at a glance", () => {
     }
   })
 
+  test("17. the summary follows the sidebar, not the page's width: none at 800 px where the sidebar stands beside a narrow board, one at 700 px where the sidebar is in the Menu", async () => {
+    const down = { ...slotView("a-later", 1, { name: "Second", exit: { kind: "group", group: "all-aurora" } }), status: "failed", downReason: "confirmedDead", appliedServer: null, server: null }
+    daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["a-later", down]]) })
+    for (const [width, beside] of [[800, true], [700, false]]) {
+      const { page, close } = await open("", { width, height: 600 })
+      try {
+        await tile(page, "Second").waitFor()
+        assert.equal(await nav(page).isVisible(), beside, `${width}px: the sidebar ${beside ? "stands" : "is in the Menu"}`)
+        assert.equal(await page.locator("[data-slot=offline-summary]").isVisible(), !beside, `${width}px: the fault is told once`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("17. beside the list nothing stands above the board when a client goes down: Dashboard says how many under its name, and its press brings the first one's tile into view with the keys", async () => {
     const second = { ...slotView("a-later", 1, { name: "Second", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
     const ours = Array.from({ length: 6 }, (_, i) => [`f${i}`, { ...slotView(`f${i}`, 1, { name: `Filler ${i}`, exit: { kind: "block" } }), createdAt: new Date(Date.now() - (i + 1) * 60_000).toISOString() }])

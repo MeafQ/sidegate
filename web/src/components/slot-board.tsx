@@ -654,13 +654,13 @@ const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr)
 /** A box's item in the board's list: the box fills its cell, as tall as the tallest in its row. */
 const BOARD_ITEM = "flex min-w-0 *:min-w-0 *:flex-1"
 
-/** Above the board while any slot is offline, only where the page is narrower than a row, as it is where the list folds away into
- * the Menu, so it is seen before any tile there: how many, and each by its name, whose press shows its tile. Wider, beside the list,
- * its Dashboard entry says the same and shows the first, so the board never moves when a client goes down. The tiles keep their
+/** Above the board while any slot is offline, only while the sidebar is folded into the Menu (`nav-beside:`, the shell's fact, not
+ * the page's width), so it is seen before any tile there: how many, and each by its name, whose press shows its tile. While the
+ * sidebar stands, its Dashboard entry says the same, so the fault is told once and the board never moves when a client goes down. The tiles keep their
  * order. Its red, the destructive token drawn a quarter of the way to the ink, reads 6:1 on its tint in both themes. */
 function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   return (
-    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-destructive-strong flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed @row/main:hidden">
+    <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-destructive-strong flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed nav-beside:hidden">
       <FaultIcon tone="bad" />
       <span className="font-medium">{counted(failed.length, "client")} offline:</span>
       {failed.map((slot, i) => (

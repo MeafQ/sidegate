@@ -4,6 +4,8 @@
 @import "@fontsource-variable/inter";
 
 @custom-variant dark (&:is(.dark *));
+/* The shell's own fact, for content that answers to it: from `md:` the sidebar stands beside the content (app-shell.tsx). */
+@custom-variant nav-beside (@media (width >= theme(--breakpoint-md)));
 
 /* The app's sizes past the stock scale: under a finger a press is 44px tall (`tap`), in px since a finger doesn't grow with the
    text, and a toolbar's field 36px (`field`); a
