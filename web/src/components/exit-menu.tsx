@@ -264,7 +264,7 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   ]
   return (
     <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
-      lead={<EntityMark kind="route" tone={trouble?.tone} className="-mx-0.5" />}
+      lead={<EntityMark kind="route" className="-mx-0.5" />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
         <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
@@ -398,6 +398,8 @@ type ExitMenuProps = {
   align?: "start" | "end"
   /** The trigger's look: an outline button of its own, or `ghost`, flush in a row that draws its own edges. */
   variant?: "outline" | "ghost"
+  /** The card around the menu already says its Exit's fault beside it, as a tile's Offline line does, so the trigger doesn't again. */
+  quietTrouble?: boolean
   className?: string
 } & (
   /** A slot's menu, which picks a route too, and on the slot's own tile, for a while too (`timed`). */
@@ -465,7 +467,7 @@ const holdName = (hold: Hold) => (hold === "always" ? "Always" : holdWords(hold)
  * A slot's tile passes `timed`: a footer then offers a pick for a while, and a band over the search, while one holds, Keep and the way
  * back. A pick of the Exit a timed switch returns to goes back now; of the Exit it is on, Always keeps it and a hold starts it again. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, routes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", className } = props
+  const { value, groups, servers, sources, routes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", quietTrouble = false, className } = props
   const failed = failureOf(list)
   const trouble = useExitTrouble(value, props)
   const [opened, setOpened] = useState<Opened>(null)
@@ -478,14 +480,15 @@ export function ExitMenu(props: ExitMenuProps) {
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
-          {/* A troubled Exit keeps its kind, tinted, and its trouble's mark follows its name, which the trouble's words name on hover. */}
-          {value?.kind === "route" && <EntityMark kind="route" tone={trouble?.tone} />}{pool !== null && <EntityMark kind={pool} tone={trouble?.tone} />}
+          {/* A troubled Exit keeps its kind's muted mark, and its trouble's one mark follows its name, which the trouble's words name on
+            * hover, unless the card around it says the fault already. */}
+          {value?.kind === "route" && <EntityMark kind="route" />}{pool !== null && <EntityMark kind={pool} />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
             : value.kind === "server" && !servers.has(value.server) && failed ? <FaultIcon tone="bad" muted />
             : <span className="truncate" title={words(value)}>{words(value)}</span>}
-          {trouble !== null && <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>}
+          {trouble !== null && !quietTrouble && <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>}
         </span>
       </PickerTrigger>
       <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />

@@ -91,7 +91,7 @@ export function RefreshField({ id, value, provider, disabled, refused = null, on
         word={(s) => <>{refreshWords(s)}{s === fallback && <DefaultMark />}</>}
         title={(s) => (s !== fallback ? undefined : provider !== null ? "Default: the provider's interval" : "Default")}
         onPick={(v) => onChange(v === REFRESH_OFF ? { ...value, paused: true } : { paused: false, seconds: Number(v) === fallback ? 0 : Number(v) })}>
-        <ToggleGroupItem className="min-w-10 justify-center px-2 sm:min-w-11" value={REFRESH_OFF} aria-invalid={refused !== null || undefined}>Off</ToggleGroupItem>
+        <ToggleGroupItem className="min-w-10 justify-center px-2" value={REFRESH_OFF} aria-invalid={refused !== null || undefined}>Off</ToggleGroupItem>
       </NumberChoices>
       {refused !== null && <FieldError id={`${id}-error`}>{refused}</FieldError>}
     </Field>

@@ -3,7 +3,7 @@ import { GaugeIcon, HistoryIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { Fact, type Line } from "@/components/card"
+import { Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { UsedBy, UseLink } from "@/components/entity"
@@ -69,7 +69,7 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
     <span className="flex h-6 items-center justify-end gap-1.5" data-control={actions.probe(server.id).control}>
       {testing ? <span className="sr-only" role="status" aria-label="Testing">Testing</span> : result && <TestAnswer result={result} />}
       {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}>{mark}Test</Button>
-        : <Button size="icon" variant="ghost" aria-label="Test" title="Test" {...waits} className={cn("-my-0.5", waits.className)} onClick={run}>{mark}</Button>}
+        : <Button size="icon" variant="ghost" aria-label="Test" title="Test" {...waits} className={cn(HOVER_GROUND, "-my-0.5", waits.className)} onClick={run}>{mark}</Button>}
     </span>
   )
 }

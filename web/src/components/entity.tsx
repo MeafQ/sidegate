@@ -2,10 +2,12 @@
  * leading to its own page; and what takes a pool, a route, a ruleset or a server, its Used by run.
  *
  * Slots: `EntityMark` [mark]; `EntityIcon` a kind's icon on a control; a reference's link [mark · name · rule N] [(reverts)]; `UsedBy` ["Used by"] [link · link · link].
- * Variant predicate: a route's mark takes its worst trouble's colour; a destination test's route takes the ink where its rule wins,
+ * Variant predicate: a route's mark in a Used by run stays muted, its own page and its row carrying its trouble; a destination test's route takes the ink where its rule wins,
  * and stays muted where a rule before it does; a run with no label and nothing in it is a muted dash, as a table's empty cell.
  * Worst-case fit: a run wraps between its links, never inside one, a `·` between two on a line and none at a line's start or end; a
- * long name cuts inside its link, its whole name its title; under a finger a link's hit area is 44px (`TextLink`'s `tap`). */
+ * long name cuts inside its link, its whole name its title; under a finger a link's hit area is 44px (`TextLink`'s `tap`); in a
+ * table's cell (`dense`) a fine pointer's link is a line of text tall. */
+import type { ReactNode } from "react"
 import { Link } from "react-router"
 import { LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { LinkWords, TextLink } from "@/components/card"
@@ -68,7 +70,7 @@ export function UseLink({ use, wrap = false, onFollow, className }: { use: Use; 
       return (
         <TextLink asChild data-wins={wins || undefined} className={cn(LINK, wins === true && "font-medium", wins === false && "text-muted-foreground", className)}>
           <Link to={use.to ?? (rule?.n ? ruleAt(use.id, rule.id) : routeAt(use.id))} state={{ inApp: true }} onClick={onFollow} title={usageWords(use)} aria-label={rule ? usageWords(use) : undefined}>
-            <EntityMark kind="route" tone={use.tone} />
+            <EntityMark kind="route" />
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
             {rule && " "}
             {rule && <span className="shrink-0 whitespace-nowrap">· {ruleWordsOf(rule)}</span>}
@@ -91,23 +93,63 @@ export function UseLink({ use, wrap = false, onFollow, className }: { use: Use; 
 
 const usageKey = (use: Use, i: number): string => `${i}:${use.kind}:${use.kind === "pool" ? JSON.stringify(use.exit) : use.id}`
 
+/** An item's dot in a run that wraps: drawn in the 16px before the item (12px in dense table cells), and cut where the item starts a line. */
+const RUN_DOT = "before:text-muted-foreground before:inline-flex before:w-4 before:shrink-0 before:justify-center before:content-['·'_/_'']"
+const DENSE_DOT = "before:text-muted-foreground before:inline-flex before:w-3 before:shrink-0 before:justify-center before:content-['·'_/_'']"
+/** A run's items, moved left inside a sideways clip, so the dot before the item that starts a line is always cut. */
+const RUN_SHIFT = "relative -left-4 flex w-[calc(100%+1rem)] flex-wrap"
+const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
+
 /** Links that wrap inline, a `·` between two that share a line and none at a line's start or end: "Home · Work". Each item draws its
  * dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for a focus ring, so the dot that would
  * start a line is always cut, at any text size. It is moved, not pulled by a margin, so a run as wide as its words, as a line of
  * words beside a mark, still holds them on one line. It clips sideways only, so a link's 44px hit area under a finger stays whole above
  * and below it. Under a finger wrapped lines stand 10px apart: a 28px link's hit area reaches 8px past it, short of the next line's
  * link, so no press lands on a neighbour. The dot is drawn, not text, so a copy, a find on the page and a screen reader meet the
- * names alone. */
-export function UseRun({ uses, wrap = false, onFollow, className }: { uses: readonly Use[]; wrap?: boolean; onFollow?: () => void; className?: string }) {
+ * names alone. A table's cell is `dense`: each link keeps its 24px minimum target height while trimming vertical gaps and separator
+ * width so typical single-route cells stay on one 41px line and never drop below WCAG 2.5.8 target height when they wrap. */
+export function UseRun({ uses, wrap = false, dense = false, onFollow, className }: { uses: readonly Use[]; wrap?: boolean; dense?: boolean; onFollow?: () => void; className?: string }) {
   return (
-    <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", className)}>
-      <span className="relative -left-4 flex w-[calc(100%+1rem)] flex-wrap items-center gap-y-1 pointer-coarse:gap-y-2.5">
+    <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", dense && "-my-1.5 pointer-coarse:my-0", className)}>
+      <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1")}>
         {uses.map((use, i) => (
-          <span key={usageKey(use, i)} data-inline-item data-use={use.kind}
-            className="before:text-muted-foreground inline-flex max-w-full min-w-0 items-center before:inline-flex before:w-4 before:shrink-0 before:justify-center before:content-['·'_/_'']">
+          <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", dense ? DENSE_DOT : RUN_DOT)}>
             <UseLink use={use} wrap={wrap} onFollow={onFollow} />
           </span>
         ))}
+      </span>
+    </span>
+  )
+}
+
+/** A name in a run of words: a short one whole on its line, a long one wrapping between its words, `glued` on its last word's line. */
+function RunName({ name, glued }: { name: string; glued?: ReactNode }) {
+  const cut = name.length <= 14 ? 0 : name.lastIndexOf(" ") + 1
+  if (cut === 0 && glued === undefined) return <span className="whitespace-nowrap">{name}</span>
+  return <>{name.slice(0, cut)}<span className="whitespace-nowrap">{name.slice(cut)}{glued}</span></>
+}
+
+/** A run's names as words, inside one control of their own, as a table's Used by button draws its first clients: each after its
+ * mark, wrapping as a run's links do, a `·` only between two on a line. A name moves to the next line whole, and only one wider than
+ * the run wraps, between its words. `end`, a chevron, follows the last name's last word on its line, or with `more` the count of
+ * the rest before it, which may take a line of its own: neither stands past the run's edge. Its words are the control's to say, so
+ * it is not heard. */
+export function NameRun({ names, more, end }: { names: readonly { key: string; mark: ReactNode; name: string }[]; more: number; end: ReactNode }) {
+  return (
+    <span aria-hidden data-inline-links className="block overflow-x-clip">
+      <span className={cn(RUN_SHIFT, "items-baseline")}>
+        {names.map(({ key, mark, name }, i) => {
+          const last = i === names.length - 1
+          return (
+            <span key={key} data-inline-item className={cn("flex max-w-full min-w-0 items-baseline", RUN_DOT)}>
+              <span className="min-w-0 break-words">
+                <span className="mr-1 inline-flex align-middle">{mark}</span>
+                <RunName name={name} glued={last && more === 0 ? end : undefined} />
+                {last && more > 0 && <> <span className="whitespace-nowrap"><Quiet className="tabular-nums">+{more}</Quiet>{end}</span></>}
+              </span>
+            </span>
+          )
+        })}
       </span>
     </span>
   )
@@ -119,11 +161,11 @@ const UsedByLabel = () => <span className="flex min-h-6 shrink-0 items-center po
 /** What takes a thing, the app's one Used by: "Used by" and its run under a heading or in a card (`labelled`), else the run alone, as
  * a table's cell is, a muted dash while nothing takes it. Labelled and empty, nothing. Under a finger a labelled run stands clear of
  * the controls above it. */
-export function UsedBy({ uses, labelled = false, wrap = false, onFollow, className }: { uses: readonly Use[]; labelled?: boolean; wrap?: boolean; onFollow?: () => void; className?: string }) {
+export function UsedBy({ uses, labelled = false, wrap = false, dense = false, onFollow, className }: { uses: readonly Use[]; labelled?: boolean; wrap?: boolean; dense?: boolean; onFollow?: () => void; className?: string }) {
   if (uses.length === 0) return labelled ? null : <Quiet>—</Quiet>
-  if (!labelled) return <UseRun uses={uses} wrap={wrap} onFollow={onFollow} className={className} />
+  if (!labelled) return <UseRun uses={uses} wrap={wrap} dense={dense} onFollow={onFollow} className={className} />
   return (
-    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-start gap-x-2 pointer-coarse:pt-3", className)}>
+    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-start gap-x-2 pointer-coarse:pt-1.5", className)}>
       <UsedByLabel />
       <UseRun uses={uses} wrap={wrap} onFollow={onFollow} className="flex-1" />
     </div>

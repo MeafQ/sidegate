@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Fact, TextLink, Tip, type Held, type Line } from "@/components/card"
+import { Fact, HOVER_GROUND, TextLink, Tip, type Held, type Line } from "@/components/card"
 import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
@@ -14,7 +14,7 @@ import { countryDrawing } from "@/components/flag"
 import { CarryingMark, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { EntityMark, UsedBy } from "@/components/entity"
+import { EntityMark, NameRun, UsedBy } from "@/components/entity"
 import { ageLine, DotMark, PingFigures, Quiet, RatingMark } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
@@ -28,44 +28,27 @@ import { cn } from "@/lib/utils"
 /** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
 const ownPress = { onClick: (e: MouseEvent) => e.stopPropagation() }
 
-/** The Used by cell. One route carried: its client and how it reaches the server, as every Used by links them (`UsedBy`). More: the
- * first two clients, each after its dot, and how many more routes past them, a button whose popover names every route as links, each
- * with its Exit. Short multi-word client names (like "Apple TV") stay together with non-breaking spaces so wrapping happens between
- * names. Each dot in the button is decoration: its label says what it shows, then names every route. */
+const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />
+
+/** The Used by cell. One route carried: its client and how it reaches the server, as every Used by links them (`UsedBy`), `dense`. More:
+ * the first two clients, each after its dot, and how many more routes past them, a button whose popover names every route as links,
+ * each with its Exit. The clients wrap as a run's links do (`NameRun`), the count and chevron on the last name's last line, so
+ * nothing is cut at the cell's edge. Each dot in the button is decoration: its label says what it shows, then names every route. */
 function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   const [open, setOpen] = useState(false)
   const cell = carryCell(carries)
   if (cell === null) return <Quiet>—</Quiet>
-  if (carries.length === 1) return <span {...ownPress} className="block min-w-0 whitespace-normal"><UsedBy uses={carryUses(carries[0] as Carry)} wrap /></span>
-  const shown = `${cell.lead.map(({ name }) => name).join(" · ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
+  if (carries.length === 1) return <span {...ownPress} className="block min-w-0 whitespace-normal"><UsedBy uses={carryUses(carries[0] as Carry)} wrap dense /></span>
+  /* Its dots are drawn, not words, so its label names the clients as their words read. */
+  const shown = `${cell.lead.map(({ name }) => name).join(", ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
   const label = `Used by ${shown}, ${carries.length} routes: ${carries.map(carryName).join(", ")}`
   return (
     <span {...ownPress} className="flex min-w-0">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" data-slot="used-by-more" aria-label={label}
-            className="hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 -my-1.5 block min-h-7 min-w-0 rounded-md px-1.5 py-0.5 text-left whitespace-normal break-words transition-colors outline-none">
-            <span aria-hidden>
-              {cell.lead.map(({ id, name, dot }, i) => {
-                const last = i === cell.lead.length - 1
-                return (
-                  <span key={id}>
-                    {i > 0 && " · "}
-                    <span className="whitespace-nowrap">
-                      <span className="mr-1 inline-flex align-middle"><DotMark look={dot} decorative /></span>
-                      {name.length <= 14 ? name.replaceAll(" ", "\u00a0") : name}
-                      {last && cell.more === 0 && <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />}
-                    </span>
-                  </span>
-                )
-              })}
-              {cell.more > 0 && (
-                <span className="whitespace-nowrap">
-                  <Quiet className="whitespace-pre tabular-nums"> +{cell.more}</Quiet>
-                  <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />
-                </span>
-              )}
-            </span>
+            className={cn(HOVER_GROUND, "hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 -my-1.5 block min-h-7 min-w-0 rounded-md px-1.5 py-0.5 text-left whitespace-normal transition-colors outline-none")}>
+            <NameRun names={cell.lead.map(({ id, name, dot }) => ({ key: id, name, mark: <DotMark look={dot} decorative /> }))} more={cell.more} end={MORE_CHEVRON} />
           </button>
         </PopoverTrigger>
         <PopoverContent side="left" align="start" aria-label={`Used by ${carries.length} routes`} className="w-auto max-w-[min(24rem,calc(100vw-2rem))] gap-1.5">
@@ -305,7 +288,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className="group-hover/row:text-foreground hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline">
+          className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline")}>
           <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
@@ -325,7 +308,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
 function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
   return (
     <Tip lines={[{ words: "Edit" }]}>
-      <Button size="icon" variant="ghost" aria-label={`Edit ${server.label}`} className="-my-0.5" onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
+      <Button size="icon" variant="ghost" aria-label={`Edit ${server.label}`} className={cn(HOVER_GROUND, "-my-0.5")} onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
     </Tip>
   )
 }
@@ -346,11 +329,12 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
   return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span aria-hidden className="contents">{words}</span></Fact>
 }
 
-/** A compact column's header stands 4px in from its neighbours, and 12px from the table's edge as the table's first column: its 14px
- * icon on a narrow page, and from a 30rem page its 28px icon button, the icon and the chevron every filter header has (`FilterHeader`).
- * Its widths are one on every tab, so Status is as wide where the box comes first as where it does, while Name keeps its minimum
- * width on the group tab. */
-const COMPACT_HEAD = "px-1"
+/** A compact column's header stands 4px in from its neighbours, and from the table's edge as the table's first column 12px, its
+ * 14px icon over the cells' marks on a narrow page, and from a 30rem page 8px, its 32px button, the icon and the chevron every filter
+ * header has 4px in from its edges (`FilterHeader`), keeping its icon over the cells' marks. Country's stands 3px in, so a group's
+ * tab, with its box column too, still leaves Name 128px. Its widths are one on every tab, so Status is as wide where the box comes first as where it does, while
+ * Name keeps its minimum width on the group tab. */
+const COMPACT_HEAD = "px-1 @min-[30rem]/main:first:pl-2"
 const FIRST_COMPACT = "w-8 @min-[30rem]/main:w-10"
 
 export const COLUMNS: Column[] = [
@@ -361,7 +345,7 @@ export const COLUMNS: Column[] = [
   { key: "status", label: "Status", filters: [STATUS], compact: { icon: CircleDotIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 @min-[30rem]/main:w-9", head: COMPACT_HEAD, cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 @min-[30rem]/main:w-9.5", head: "px-1 @min-[30rem]/main:px-0.75", cell: "px-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
   { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",
@@ -370,12 +354,14 @@ export const COLUMNS: Column[] = [
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
     render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
-  /* Narrow, Stability is 64px so Name keeps 142px at 360px. The columns after Name keep to what they draw, so at 1280px a config's
-   * EDGE-STANDBY name is whole. */
-  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-22 @max-[51.5rem]/main:w-16", head: "text-right",
+  /* Narrow, Stability is 64px so Name keeps 142px at 360px, its header's ground 2px past its words and 4px from Ping, so under a
+   * finger its words and focus ring fit the column. The columns after Name keep to what they draw, so at 1280px a config's
+   * EDGE-STANDBY name is whole. Where Test hides it is the last column drawn, so it keeps the table's 12px edge, as the last column
+   * does, for its header's focus ring and its bars'. */
+  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-22 @max-[51.5rem]/main:w-16", head: "text-right @max-[51.5rem]/main:pl-1 @max-[31.5rem]/main:pr-3", cell: "@max-[31.5rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "usedBy", label: "Used by", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[66rem]/main:w-40", head: "pl-4", cell: "pl-4",
+  { key: "usedBy", label: "Used by", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[63.5rem]/main:w-44", head: "pl-3", cell: "pl-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
   { key: "test", label: "Test", hide: "@max-[31.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
@@ -406,7 +392,7 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
   if (col.about) {
     return (
-      <Fact lines={col.about} label={col.label} side="left" className="inline-flex justify-center align-middle">
+      <Fact lines={col.about} label={col.label} side="left" className="inline-flex justify-center align-middle @max-[51.5rem]/main:-mx-0.5 @max-[51.5rem]/main:px-0.5">
         <span className="inline-flex items-center gap-1">{col.label}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[51.5rem]/main:hidden" /></span>
       </Fact>
     )
@@ -421,7 +407,7 @@ export function ServerTable({ columns, header, line, foot, children }: { columns
   return (
     <div className="overflow-hidden rounded-lg border">
       {/* 19rem keeps Name readable at 150% text scale inside table-container's horizontal scroll while staying flush at 360px normal scale. */}
-      <Table aria-label="Servers" className="min-w-[19rem] table-fixed">
+      <Table aria-label="Servers" className="min-w-[19rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
         <TableHeader>
           <TableRow>
             {/* As tall as a finger's press, so a header's press never reaches into the first row. */}

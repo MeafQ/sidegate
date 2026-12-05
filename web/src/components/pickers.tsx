@@ -37,7 +37,7 @@ export function NumberChoices({ label, offered, kept, value, word, title, disabl
     <ToggleGroup type="single" variant="outline" spacing={0} aria-label={label} disabled={disabled} value={value} className="w-fit! flex-wrap"
       aria-invalid={invalid || undefined} aria-describedby={describedBy} onValueChange={(v) => { if (v) onPick(v) }}>
       {choices.map((n) => (
-        <ToggleGroupItem key={n} className="min-w-10 justify-center gap-1 px-2 tabular-nums sm:min-w-11" value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
+        <ToggleGroupItem key={n} className="min-w-10 justify-center gap-1 px-2 tabular-nums" value={String(n)} aria-invalid={invalid || undefined} title={title?.(n)}>{word(n)}</ToggleGroupItem>
       ))}
       {children}
     </ToggleGroup>

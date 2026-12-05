@@ -473,6 +473,10 @@ function OfflineBadge({ words }: { words: string }) {
   )
 }
 
+/** Whether a tile's last line already says its Exit is down, Offline or No servers with its mark, so the Exit above doesn't say it
+ * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line. */
+const saysDown = (slot: SlotView, view: View) => clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
+
 /** A slot's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or routed. A failed
  * slot's tile is red at its edge and faintly in its ground, with its Offline badge on its last line, so it stands out from the board at a glance. */
 function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
@@ -500,7 +504,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       <ButtonGroup className="w-full min-w-0">
         <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
-          label={`Exit of ${slot.name}`} className="min-w-0 flex-1" />
+          label={`Exit of ${slot.name}`} quietTrouble={saysDown(slot, view)} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
       <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
@@ -516,7 +520,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
  * so its header holds the way to UniFi's settings. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 gap-2 border p-3 ring-0 sm:min-h-28" role="group" aria-label={name}>
+    <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 gap-2 border p-3 ring-0 @row/main:min-h-28" role="group" aria-label={name}>
       <div className="flex min-h-6 items-center gap-2">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>

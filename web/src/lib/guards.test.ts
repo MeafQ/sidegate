@@ -45,8 +45,9 @@ describe("the page's source", () => {
     assert.deepEqual(found(/`HTTP \$\{|["']HTTP ["']\s*\+/, [FORMAT]), [])
   })
 
-  test("raises no alert of its own paragraph: a field's refusal is FieldError, a write's no answer NoAnswer", () => {
-    assert.deepEqual(found(/<p\b[^>]*\brole=["{]?["']?alert/, ["components/commit.tsx"]), [])
+  test("raises no alert of its own: a field's refusal is FieldError, a write's no answer NoAnswer, a failed read ReadFailed, a toast Toast", () => {
+    const owners = ["components/commit.tsx", "components/page.tsx", "components/toast.tsx", "components/ui/field.tsx", "components/ui/alert.tsx"]
+    assert.deepEqual(found(/<[A-Za-z][\w.-]*\b[^>]*\brole=["{]?["']?alert/, owners), [])
   })
 
   test("never tones a Quiet: a trouble's note is ToneNote, its bare words Toned", () => {
@@ -78,7 +79,18 @@ describe("the page's source", () => {
   })
 
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {
-    assert.deepEqual(found(/(?<![\w@/[-])(?:max-)?(?:sm|md|lg|xl|2xl):/, BUT_PAGES), [], "@row/main or @dock/main instead")
+    /* What stands on the viewport itself, outside `@container/main`, and so reads its breakpoints. */
+    const viewport = [
+      ...UI,
+      "components/app-shell.tsx", // the shell: its sidebar, its top bar and the page's insets
+      "components/form-dialog.tsx", // a dialog, over the viewport
+      "components/delete-dialog.tsx", // an alert dialog, over the viewport
+      "components/source-details.tsx", // its forms stand in a FormDialog
+      "components/filter-chips.tsx", // the filters' popover, a portal
+      "components/pickers.tsx", // a picker's popover, a portal
+    ]
+    /* A class's breakpoint and not an object's key, as a size map's `sm: "size-3"`. */
+    assert.deepEqual(found(/(?<![\w@/[-])(?:max-)?(?:sm|md|lg|xl|2xl):(?![\s"'`])/, viewport), [], "@row/main or @dock/main instead")
     assert.deepEqual(found(/pointer-coarse:/, BUT_PAGES), [], "the primitive's own touch size instead")
   })
 })

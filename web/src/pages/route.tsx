@@ -266,8 +266,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const asks = page.asks && !saving
   useLayoutEffect(() => { if (page.asks && saving) page.blocker.reset?.() }, [page.asks, page.blocker, saving])
 
-  const exitMenu = (value: LeafExit | null, label: string, onChange: (exit: LeafExit) => void) => (
-    <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" className="w-full" onChange={onChange} />
+  /* A card whose segment says its Exit is down has its fault there, beside the Exit, so the Exit's trigger doesn't again. */
+  const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void) => (
+    <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down} className="w-full" onChange={onChange} />
   )
   const shownName = rename?.shown ?? (name.trim() || "New route")
   const defState = drawn === null ? null : drawn.winner === null ? "won" : "missed"
@@ -323,7 +324,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                   {rules.map((rule, i) => (
                     <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} sorting={dragging !== null}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
-                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, (exit) => changeRule(rule.key, { exit }))}
+                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }))}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
@@ -356,7 +357,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <NarrowExitLead />
               <div className={RIGHT}>
                 <ExitLead />
-                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, (exit) => edit({ default: exit }))}</div>
+                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, defSegment.down, (exit) => edit({ default: exit }))}</div>
                 <span className={LATENCY}>{defSegment.node}</span>
               </div>
               <span aria-hidden className={CONTROLS} />

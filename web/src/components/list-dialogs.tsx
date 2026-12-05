@@ -219,10 +219,10 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
     if (url !== null && (inspection.kind === "failed" || (inspection.kind === "running" && inspection.retrying !== null))) {
       const words = `Couldn't read the URL: ${inspection.kind === "failed" ? inspection.words : inspection.retrying}`
       return (
-        <span role="alert" className={line}>
+        <FieldError className={line}>
           <ToneNote tone="bad"><span className="min-w-0 [overflow-wrap:anywhere]">{words}</span></ToneNote>
           <RetryButton size="xs" busy={inspection.kind === "running"} onClick={retry} />
-        </span>
+        </FieldError>
       )
     }
     if (url !== null && inspection.kind === "running") return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner aria-hidden />Reading the URL…</span>

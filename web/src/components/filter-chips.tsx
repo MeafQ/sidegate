@@ -183,17 +183,17 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
 }
 
 /** A column's header that opens its filters: its label, cut inside its column, or over a narrow column `icon`, then the chevron every
- * filter header has, and the label as its title. A set filter draws the header in the ink, its chip above the table saying what it
- * is. On a page under 30rem a narrow column's header is its icon and opens nothing: the chip line's Filter, a full-size button over
- * the table, opens it. */
+ * filter header has, both 4px in from the button's edges, and the label as its title. A set filter draws the header in the ink, its
+ * chip above the table saying what it is. On a page under 30rem a narrow column's header is its icon and opens nothing: the chip
+ * line's Filter, a full-size button over the table, opens it. */
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
   const Mark = Icon ?? ChevronDownIcon
   const button = (
-    <Button variant="ghost" size={Icon ? "icon" : "default"} className={cn(Icon ? "gap-0 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(!on && "text-muted-foreground")} />
-      {Icon && <ChevronDownIcon aria-hidden className={cn("size-3", !on && "text-muted-foreground")} />}
+      {Icon && <ChevronDownIcon aria-hidden className={cn("size-2.5", !on && "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */

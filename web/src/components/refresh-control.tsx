@@ -117,7 +117,7 @@ export function RefreshControl({
           <PopoverTrigger asChild ref={trigger}>{button()}</PopoverTrigger>
         </Tip>
         {/* The keys the card gives back to Refresh as it closes, as Esc does, aren't the reader reaching it: its peek stays shut. */}
-        <PopoverContent align="end" className="w-72 gap-3 text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
+        <PopoverContent align="end" className="w-fit min-w-44 max-w-[min(18rem,calc(100vw-2rem))] gap-3 text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
           {failure.card}
         </PopoverContent>
       </Popover>

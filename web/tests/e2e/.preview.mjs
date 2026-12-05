@@ -11,7 +11,9 @@ const PORT = 5392
 const BASE = "/sidegate/"
 
 
-const H = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
+/** The seed's clock, fixed, so every preview draws the same data. */
+const NOW = Date.parse("2026-12-04T20:00:00Z")
+const H = (hours) => new Date(NOW - hours * 3600e3).toISOString()
 const health = (p50, p95 = Math.round(p50 * 1.5)) => ({ verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: p50, pingP95Ms: p95, newConnectionP50Ms: p50 * 3, newConnectionP95Ms: p95 * 3, score: Math.round(p50 * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: null, firstSeenAt: H(24 * 30) })
 const config = (key, name, place, servers) => ({ key, name, place, servers, skipped: [] })
 
@@ -116,7 +118,7 @@ function fakeAnalytics(from, to, seconds, lineages) {
     all.forEach((l, i) => {
       const [ping, up, mb] = FAKE[l.id]
       const r = noise(t / step + i * 101)
-      const dead = l.id === "l-par" && t > Date.now() - 3 * 864e5
+      const dead = l.id === "l-par" && t > NOW - 3 * 864e5
       const attempts = 4
       const successes = dead ? 0 : r > up ? 2 : 4
       const pingNow = dead ? null : Math.round(ping * evening * (0.9 + 0.3 * r))

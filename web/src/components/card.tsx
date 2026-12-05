@@ -242,14 +242,18 @@ const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "funct
 
 const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
 
+/** The ground under the pointer on a bare control, a fact or a ghost button: in a light theme a veil of the ink, so on a row tinted
+ * green or red it darkens the tint rather than covering it in grey. */
+export const HOVER_GROUND = "hover:bg-foreground/[0.06] dark:hover:bg-muted/50"
+
 /** How a fact says it opens a card: bare at rest, on the muted ground under the pointer. Words' and a mark's ground stands out past
  * their own inset, so they stay where the column's other words are: words to both sides, their ink going to the foreground, and a
  * mark, as Stability's bars, to its right, so it ends where the column's words do. A box, a fact that is its own sized box as an icon
  * mark is, takes the ground on itself. */
 const FACT_CUE = {
-  words: "-mx-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground",
-  mark: "-mr-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted dark:hover:bg-muted/50",
-  box: "rounded-md transition-colors hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground",
+  words: `-mx-1.5 rounded-md px-1.5 py-0.5 transition-colors ${HOVER_GROUND} hover:text-foreground`,
+  mark: `-mr-1.5 rounded-md px-1.5 py-0.5 transition-colors ${HOVER_GROUND}`,
+  box: `rounded-md transition-colors ${HOVER_GROUND} hover:text-foreground`,
 } as const
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard

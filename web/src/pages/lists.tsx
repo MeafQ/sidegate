@@ -203,9 +203,10 @@ function NameCell({ row, view, opens, detailPrefix, withCount }: { row: Row; vie
   const { list } = row
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <span className="-my-0.5 flex min-w-0 items-center gap-2">
+      <span className="group/list-name -my-0.5 flex min-w-0 items-center gap-2">
         <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
-        {withCount && <ListCount list={list} />}
+        {/* The count makes way while the name is typed, so the field's Save and Cancel never meet it. */}
+        {withCount && <span className="flex shrink-0 group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden"><ListCount list={list} /></span>}
       </span>
       <Found row={row} />
     </span>

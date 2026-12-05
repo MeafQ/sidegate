@@ -20,8 +20,8 @@ import type { Tone } from "@/lib/troubles"
 import { focusLost, focusQuietly, usable, useHoldsKeys } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
-/** The space between blocks on every page. Rows in a list and a toolbar above its table sit closer. */
-export const BLOCK_GAP = "gap-4 md:gap-6"
+/** The space between blocks on every page, the shell's top inset (`--page-y`). Rows in a list and a toolbar above its table sit closer. */
+export const BLOCK_GAP = "gap-(--page-y)"
 
 /** A page heading's stack: its row, then what it says under it, as a group's routes or a route's facts. Under a finger the
  * heading's controls reach 8px past their line (`tap`), so what is under it stands that far below. */
@@ -96,7 +96,7 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
  * the week's "7d", stands before the cross, and `markClassName` gives the cross the room its value would have taken, so nothing
  * moves. A failure that is a trouble of its own, as an interrupted update, takes its `tone`'s mark and colour instead. */
 export function Cross({ what, words, tone, action, className, markClassName, children }: { what: string; words: string; tone?: Tone; action?: ReactNode; className?: string; markClassName?: string; children?: ReactNode }) {
-  const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], label: `${what}: ${words}`, className: cn("text-muted-foreground items-center", tone && TONE_TEXT[tone], className) }
+  const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], label: `${what}: ${words}`, className: cn("text-muted-foreground min-w-7 items-center justify-center", tone && TONE_TEXT[tone], className) }
   const mark = <>{children}<span className={cn("flex items-center", markClassName)}><FaultIcon tone={tone ?? "bad"} muted={tone === undefined} /></span></>
   return action === undefined ? <Fact {...shared} cue="box" className={cn("justify-center", shared.className)}>{mark}</Fact> : <ActionCard {...shared} action={action}>{mark}</ActionCard>
 }

@@ -1031,7 +1031,29 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are 28px tall buttons, the icon and a chevron, inside their cells", async () => {
+  test("17. from 640 px a narrow column's header button keeps its icon and its chevron 4px or more in from its edges, and stays inside its column, on All servers and on a group's tab", async () => {
+    for (const path of ["servers", "groups/all-aurora"]) {
+      for (const width of [640, 1280]) {
+        const { page, close } = await open(path, { width })
+        try {
+          await rowOf(page, "Paris").waitFor()
+          const headers = await page.locator("thead th").evaluateAll((ths) => ths.flatMap((th) => {
+            const button = [...th.querySelectorAll("button")].find((b) => b.offsetWidth > 0 && b.querySelectorAll("svg").length === 2)
+            if (!button) return []
+            const [b, column] = [button.getBoundingClientRect(), th.getBoundingClientRect()]
+            const marks = [...button.querySelectorAll("svg")].map((svg) => svg.getBoundingClientRect())
+            return [{ label: button.ariaLabel, left: marks[0].left - b.left, right: b.right - marks[1].right, inside: b.left >= column.left - 0.5 && b.right <= column.right + 0.5 }]
+          }))
+          assert.ok(headers.length >= 2, `${path} at ${width} px: the narrow columns' headers`)
+          for (const h of headers) assert.ok(h.left >= 4 && h.right >= 4 && h.inside, `${path} at ${width} px: ${JSON.stringify(h)}`)
+        } finally {
+          await close()
+        }
+      }
+    }
+  })
+
+  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are 32 by 28px buttons, the icon and a chevron, inside their cells", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     for (const width of [360, 1280]) {
       const { page, close } = await open("servers", { width })
@@ -1043,7 +1065,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await header.isVisible(), width >= 640, `${width} px: ${column}'s header ${width >= 640 ? "is" : "is not"} a button`)
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
-            assert.deepEqual(await size(header), [28, 28], `${column}'s header button`)
+            assert.deepEqual(await size(header), [32, 28], `${column}'s header button`)
             assert.equal(await header.locator("svg.lucide-chevron-down").count(), 1, `${column}'s header has the chevron every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }
@@ -1226,6 +1248,58 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         return { editOk: Boolean(onEdit && e.contains(onEdit)), removeOk: Boolean(onRemove && r.contains(onRemove)) }
       })
       assert.deepEqual(hits, { editOk: true, removeOk: true }, "Remove × does not steal the filter chip's right edge on coarse pointer")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Used by in a server's row", () => {
+  const cellOf = (page, name) => rowOf(page, name).locator("td[data-col=usedBy]")
+
+  test("17. at 1280 px a single route's client and pool fit on one ~41px row when short, and stay <= 56px when wrapping, while every link keeps >= 24px target height", async () => {
+    const empty = { not: false, values: [] }
+    const members = { sources: empty, countries: empty, protocols: empty, include: "", exclude: "", box: null }
+    daemon.set({
+      groups: new Map([["fast", { ...groupView("fast", 1, { name: "Fast EU", members }), resolved: ["l-ams"], order: ["l-ams"], firstChoice: "l-ams" }]]),
+      slots: new Map([["eu", slotView("eu", 3, { name: "Streaming", exit: { kind: "group", group: "fast" } })]]),
+    })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const cell = cellOf(page, "Amsterdam")
+      await cell.getByRole("link", { name: "Fast EU" }).waitFor()
+      const heights = await cell.locator("a").evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().height)))
+      assert.ok(heights.every((h) => h >= 24), `every link keeps >= 24px target height: ${heights}`)
+      const height = (await rowOf(page, "Amsterdam").boundingBox()).height
+      assert.ok(height <= 46, `short single-route row is ${height}px`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. at 1280 px two clients on one server, one with a long name, wrap inside the cell: its chevron whole inside the cell and no line ending in a dot", async () => {
+    const at = (id, name) => [id, slotView(id, 3, { name, exit: { kind: "server", server: "l-ams" } })]
+    daemon.set({ slots: new Map([at("tv", "Apple TV"), at("lr", "Living room television")]) })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const more = cellOf(page, "Amsterdam").locator("[data-slot=used-by-more]")
+      await more.waitFor()
+      const fit = await more.evaluate((button) => {
+        const td = button.closest("td").getBoundingClientRect()
+        const chevron = button.querySelector("svg.lucide-chevron-down").getBoundingClientRect()
+        const run = button.querySelector("[data-inline-links]").getBoundingClientRect()
+        const lines = new Map()
+        for (const item of button.querySelectorAll("[data-inline-item]")) {
+          const box = item.getBoundingClientRect()
+          lines.set(Math.round(box.top), [...(lines.get(Math.round(box.top)) ?? []), box.left + 8 > run.left])
+        }
+        return { chevron: [chevron.left, chevron.right], td: [td.left, td.right], dots: [...lines.values()], text: button.innerText }
+      })
+      const said = JSON.stringify(fit)
+      assert.ok(fit.chevron[0] >= fit.td[0] && fit.chevron[1] <= fit.td[1], `the chevron inside its cell: ${said}`)
+      for (const line of fit.dots) assert.deepEqual(line, line.map((_, i) => i > 0), `a dot only between two on a line: ${said}`)
+      assert.equal(fit.text.includes("·"), false, "the dots are drawn, not text")
+      assert.match(await shownWords(more), /^Apple TV · Living room television$|^Apple TV Living room television$/)
     } finally {
       await close()
     }
@@ -1484,11 +1558,16 @@ describe("a pasted source's servers one at a time", () => {
       for (const [serverLabel, wantShown] of [
         ["Frankfurt", ["Apple TV", "Home · rule 5"]],
         ["Amsterdam", ["EU", "All Aurora"]],
-        ["Paris", ["NL only · Work +1"]],
+        ["Paris", ["NL only Work +1"]],
       ]) {
         const presses = rowOf(page, serverLabel).locator("td[data-col=usedBy]").locator("a, button")
         await presses.first().waitFor()
-        const named = await presses.evaluateAll((els) => els.map((el) => ({ shown: el.textContent.replace(/\s+/g, " ").trim(), name: el.getAttribute("aria-label") ?? el.textContent })))
+        /* A button's names are words apart, their dots drawn and not heard. */
+        const named = await presses.evaluateAll((els) => els.map((el) => {
+          const items = [...el.querySelectorAll("[data-inline-item]")]
+          const words = items.length > 0 ? items.map((item) => item.textContent).join(" ") : el.textContent
+          return { shown: words.replace(/\s+/g, " ").trim(), name: el.getAttribute("aria-label") ?? el.textContent }
+        }))
         assert.deepEqual(named.map((n) => n.shown), wantShown, `${serverLabel} visible text`)
         for (const { shown, name } of named) assert.ok(wcagNorm(name).includes(wcagNorm(shown)), `${serverLabel}: "${name}" must include visible "${shown}"`)
       }

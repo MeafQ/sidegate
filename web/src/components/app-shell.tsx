@@ -317,9 +317,11 @@ export function AppShell() {
         </header>
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
-        <div ref={scroller} id={CONTENT} data-scroller className="outline-none @container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px)+0.25rem)]">
+        <div ref={scroller} id={CONTENT} data-scroller className="outline-none @container/main flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
-          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 pt-4 pb-[max(1rem,var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:pt-6 md:pb-[max(1.5rem,var(--toast-room,0px))] lg:px-6", BLOCK_GAP)}>
+          {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and
+              bottom and between its blocks (`BLOCK_GAP`). What reaches out to the page's edges, as `DraftBar`, reads them. */}
+          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col [--page-x:--spacing(4)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:[--page-y:--spacing(6)] lg:[--page-x:--spacing(6)]", BLOCK_GAP)}>
             <Outlet context={{ add: adding.open, newGroup } satisfies Shell} />
           </div>
         </div>
