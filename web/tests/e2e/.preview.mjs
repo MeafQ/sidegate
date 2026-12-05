@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
-import { groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source, startFakeDaemon } from "./fake-daemon.mjs"
+import { groupView, homeLibrary, pastedServers, pinClock, PROFILE, ruleView, server, slotView, source, startFakeDaemon } from "./fake-daemon.mjs"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
 const DIST = fileURLToPath(new URL("./.dist-preview/", import.meta.url))
@@ -11,8 +11,9 @@ const PORT = 5392
 const BASE = "/sidegate/"
 
 
-/** The seed's clock, fixed, so every preview draws the same data. */
+/** The daemon's clock, held, so every preview draws the same data. */
 const NOW = Date.parse("2026-12-04T20:00:00Z")
+pinClock(NOW)
 const H = (hours) => new Date(NOW - hours * 3600e3).toISOString()
 const health = (p50, p95 = Math.round(p50 * 1.5)) => ({ verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: p50, pingP95Ms: p95, newConnectionP50Ms: p50 * 3, newConnectionP95Ms: p95 * 3, score: Math.round(p50 * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: null, firstSeenAt: H(24 * 30) })
 const config = (key, name, place, servers) => ({ key, name, place, servers, skipped: [] })

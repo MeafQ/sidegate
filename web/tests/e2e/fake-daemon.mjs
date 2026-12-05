@@ -8,8 +8,12 @@ import http from "node:http"
 import path from "node:path"
 import { checkKey, KEY_REUSED, rememberAnswer } from "./idempotency.mjs"
 
-const H = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
-const now = () => new Date().toISOString()
+/** The daemon's wall clock: the real one, or the instant `pinClock` holds it at. */
+let wall = () => Date.now()
+/** Holds the daemon's clock at `at` (ms since the epoch), seed and answers alike, so a preview draws the same data each run. */
+export const pinClock = (at) => { wall = () => at }
+const H = (hours) => new Date(wall() - hours * 3600e3).toISOString()
+const now = () => new Date(wall()).toISOString()
 
 const NOT_SET = { not: false, values: [] }
 const holds = (condition, value) => condition.values.length === 0 || condition.values.includes(value) !== condition.not
@@ -614,7 +618,7 @@ export const slotView = (id, version, input, routes = undefined) => {
   const rawRules = input.rules ?? route?.rules ?? []
   const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.exit)))
   return {
-    createdAt: new Date().toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
+    createdAt: new Date(wall()).toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
     unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"], rules,
   }
@@ -694,7 +698,7 @@ const refused = (index, tag, position, code, field) => ({ reason: "refused", ind
 
 /** Servers in each state the Stability column draws, as Aurora's, each with the state it stands for and the daemon's factor for
  * it, which sets the bars. */
-export function failureStates(at = Date.now()) {
+export function failureStates(at = wall()) {
   const H = (hours) => new Date(at - hours * 3600e3).toISOString()
   const D = (days) => H(24 * days)
   const base = server("x", "x", null, 40).health
@@ -725,7 +729,7 @@ export function failureStates(at = Date.now()) {
 /** A source in each state its heading draws, its servers, its week and its refreshes. `week` lists, for days ago from 1 to 6,
  * whether it was in use and its failovers: [daysAgo, used, failovers]. Today is left out, since its first six-hour step may not have
  * begun. */
-export function troubledSources(at = Date.now()) {
+export function troubledSources(at = wall()) {
   const H = (hours) => new Date(at - hours * 3600e3).toISOString()
   const midnight = (daysAgo) => { const d = new Date(at); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - daysAgo); return d.getTime() }
   /* A six-hour step that starts on the day, so the week counts it there. */
@@ -906,7 +910,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       vpnClients: noVpnClients,
       unifiTrouble: null,
       /** When UniFi last answered the key, or null since a start until it does. */
-      unifiAcceptedAt: new Date(Date.now() - 60e3).toISOString(),
+      unifiAcceptedAt: new Date(wall() - 60e3).toISOString(),
       /** How UniFi answers a try of a key: null takes it, `keyRefused` or `notAnswering` refuses it. */
       unifiKeyAnswer: null,
       core: { version: XRAY, running: XRAY },
@@ -1141,7 +1145,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     return leaf && leaf.kind !== "direct" && leaf.kind !== "block"
   }
   /** The daemon's clock: the wall's, moved on by `elapse`. */
-  const clockNow = () => Date.now() + s.clockSkew
+  const clockNow = () => wall() + s.clockSkew
   /** A live slot's next intent at its next version. A new Exit runs as any pick does, held behind `readback` while that is held;
    * a rename, a keep and a hold started again leave its routes as they are. */
   const editSlot = (id, existing, intent) => {
@@ -1210,7 +1214,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   /** As Go's: an automatic check is due a day after the last one began, whatever came of it, or once the last update found
    * another release the latest. A failure keeps what was found. */
   const checkForUpdate = (auto) => {
-    const due = s.update.startedAt === null || Date.now() - Date.parse(s.update.startedAt) >= DAY || superseded()
+    const due = s.update.startedAt === null || wall() - Date.parse(s.update.startedAt) >= DAY || superseded()
     if (auto && (!s.settings.checkForUpdates || !due)) return
     const failure = s.checkFails ?? (s.latest === null ? "filesUnavailable" : null)
     const found = failure ? s.update.found : { version: s.latest, restartsCore: s.latestRestartsCore }
@@ -2257,7 +2261,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** The reference feed joins Aurora as a second source. The servers labelled in `missing` left the feed. */
       addAcme({ missing = [] } = {}) {
         const { servers, source: sub } = acme()
-        s.catalogue = [...s.catalogue, ...servers.map((l) => (missing.includes(l.label) ? { ...l, presence: "missing", missingSince: new Date().toISOString() } : l))]
+        s.catalogue = [...s.catalogue, ...servers.map((l) => (missing.includes(l.label) ? { ...l, presence: "missing", missingSince: now() } : l))]
         s.sources.set(sub.id, ordered(sub, s.catalogue))
         s.secrets.set(sub.id, { url: "https://acme.example/sub" })
       },
