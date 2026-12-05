@@ -20,6 +20,7 @@ function found(pattern: RegExp, except: readonly string[] = []): string[] {
 const STATUS = "components/status.tsx"
 const ENTITY = "components/entity.tsx"
 const CARD = "components/card.tsx"
+const DELETE = "components/delete-dialog.tsx"
 const FORMAT = "lib/format.ts"
 /** shadcn's own primitives, as upstream ships them. */
 const UI = FILES.filter((f) => f.startsWith("components/ui/"))
@@ -76,6 +77,11 @@ describe("the page's source", () => {
 
   test("says a count, a day or a time in the locale's words only through format.ts", () => {
     assert.deepEqual(found(/\.toLocale(?:String|DateString|TimeString)\(/, [FORMAT]), [], "count, day, time, weekday or monthDay instead")
+  })
+
+  test("draws an icon Delete button only through delete-dialog.tsx: outlined in headings, ghost in rows and tiles", () => {
+    assert.deepEqual(found(/\bfunction DeleteButton\b/, [DELETE]), [], "delete-dialog.tsx owns DeleteButton")
+    assert.deepEqual(found(/<Button\b(?:[^>"']|=>|"[^"]*"|'[^']*')*\bsize="icon"(?:[^>"']|=>|"[^"]*"|'[^']*')*>\s*<Trash2Icon\b/, [DELETE]), [], "DeleteButton instead")
   })
 
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {

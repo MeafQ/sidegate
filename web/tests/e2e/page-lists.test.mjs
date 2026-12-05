@@ -73,6 +73,8 @@ describe("Rulesets", () => {
       assert.equal(Math.max(...oneLine) <= 40, true, `every row's actions on one line: ${oneLine}`)
       const deletes = await table(page).getByRole("button", { name: /^Delete / }).evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().right)))
       assert.equal(new Set(deletes).size, 1, `every Delete at one edge: ${deletes}`)
+      const variants = await table(page).getByRole("button", { name: /^Delete / }).evaluateAll((bs) => bs.map((b) => b.getAttribute("data-variant")))
+      assert.deepEqual([...new Set(variants)], ["ghost"], "row Delete uses quiet ghost chrome, matching Dashboard tiles")
       const heights = await table(page).locator("tbody tr[data-list]").evaluateAll((rows) => rows.filter((r) => r.querySelectorAll("td:nth-child(2) a").length <= 1).map((r) => Math.round(r.getBoundingClientRect().height)))
       assert.equal(new Set(heights).size, 1, `every row of one route the same height at rest: ${heights}`)
       await cell(page, "work", 1).getByRole("link", { name: "Work", exact: true }).click()

@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { ActionCard, Dotted, ExternalLink, Fact, Tip, type Line } from "@/components/card"
+import { DeleteButton } from "@/components/delete-dialog"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
@@ -386,11 +387,6 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
 }
 
 type Link = { label: string; href: string; icon: LucideIcon }
-
-/** A heading's Delete, a source's and a group's alike: the plain outlined icon button, which is not red, whose card names it. */
-export function DeleteButton({ name, disabled = false, onDelete }: { name: string; disabled?: boolean; onDelete: () => void }) {
-  return <Tip lines={[{ words: "Delete" }]}><Button size="icon" variant="outline" aria-label={`Delete ${name}`} disabled={disabled} onClick={onDelete}><Trash2Icon /></Button></Tip>
-}
 
 /** Wide: Settings, then Account and Support, then Delete. Narrow: a menu of them. A pasted source has Settings and
  * Delete at every width. */

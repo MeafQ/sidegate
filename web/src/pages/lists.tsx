@@ -5,9 +5,9 @@
  * Slots: [Search · + Add]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
  * Name, its Used by, and a bar of its count and its actions. A Name is [chevron · kind icon · name] [pencil] [count], a troubled
  * list's kind icon carrying its trouble's dot on its corner and a count of nothing its red mark, the count in a card's bar instead,
- * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row, or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions, outlined as a source heading's: a feed's
+ * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row, or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions: a feed's outlined
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
- * Create route for a profile, and Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
+ * Create route for a profile, and a ghost Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
  * when several are open).
  * Variant predicate: a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
  * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
@@ -24,7 +24,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Dotted, Fact, Tip, type Line } from "@/components/card"
 import { EntityIcon, UsedBy } from "@/components/entity"
-import { DeleteDialog } from "@/components/delete-dialog"
+import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { ListDetail, type HoldDraft } from "@/components/list-detail"
@@ -33,7 +33,6 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
-import { DeleteButton } from "@/components/source-heading"
 import { Quiet, RatingMark, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -261,8 +260,8 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
   )
 }
 
-/** A row's actions, outlined: a feed's Refresh, then a profile's Create route, and Delete, last. A pasted list has no schedule, so
- * Delete stands alone. */
+/** A row's actions: a feed's Refresh, then a profile's Create route, and a quiet ghost Delete, last. A pasted list has no schedule,
+ * so Delete stands alone. */
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   const navigate = useNavigate()
   return (
@@ -274,7 +273,7 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
             onClick={() => void navigate(fromProfileAt(list.id), { state: { inApp: true } })}><EntityIcon kind="route" /></Button>
         </Tip>
       )}
-      <DeleteButton name={list.name} onDelete={() => onDelete(list)} />
+      <DeleteButton surface="row" name={list.name} onDelete={() => onDelete(list)} />
     </span>
   )
 }

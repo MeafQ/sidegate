@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Trash2Icon, Undo2Icon } from "lucide-react"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Undo2Icon } from "lucide-react"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Card } from "@/components/ui/card"
@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ExitMenu } from "@/components/exit-menu"
 import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-edit"
 import { BusyButton, DraftActions } from "@/components/commit"
+import { DeleteButton } from "@/components/delete-dialog"
 import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
@@ -19,10 +20,11 @@ import { showTile } from "@/components/nav"
 import { ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, ExternalLink, Fact, LinkWords, TextLink, Tip, type Line } from "@/components/card"
+import { ActionCard, ExternalLink, Fact, LinkWords, TextLink, type Line } from "@/components/card"
 import { EntityMark } from "@/components/entity"
 import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
+import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
 import { useNow } from "@/lib/clock"
@@ -35,7 +37,7 @@ import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTak
 import { cn } from "@/lib/utils"
 
 
-/** A tile header's icon button: Delete and a UniFi client's Open UniFi settings alike, in one size and ink. Under a mouse it takes
+/** A UniFi client tile header's ghost icon button, in the same size and ink as `DeleteButton`'s row chrome. Under a mouse it takes
  * only the header's 24px; under a finger the header is its 28px, as tall as the name's line and its field, so opening or closing
  * the field moves nothing. */
 const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 not-pointer-coarse:-my-0.5"
@@ -196,6 +198,7 @@ type DeleteQuestion = "none" | "asked" | "answered"
 function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: boolean }) {
   const controls = useControls()
   const [question, setQuestion] = useState<DeleteQuestion>("none")
+  const trigger = useRef<HTMLButtonElement>(null)
   const removing = out === "remove"
   if (question === "answered" && !removing) setQuestion("none")
   const remove = () => {
@@ -203,23 +206,21 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
     setQuestion("answered")
   }
   return (
-    <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
-      <Tip lines={[{ words: "Delete" }]}>
-        <AlertDialogTrigger asChild>
-          <Button size="icon" variant="ghost" className={TILE_ICON} aria-label={`Delete ${slot.name}`} disabled={out !== null || held}><Trash2Icon /></Button>
-        </AlertDialogTrigger>
-      </Tip>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
-          <AlertDialogDescription>Removes the VPN Client from UniFi. Move any Policy Table routes off it first.</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
-          <BusyButton variant="destructive" busy={removing} onClick={remove}>Delete</BusyButton>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <>
+      <DeleteButton ref={trigger} surface="row" name={slot.name} disabled={out !== null || held} className="not-pointer-coarse:-my-0.5" onDelete={() => setQuestion("asked")} />
+      <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
+        <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
+            <AlertDialogDescription>Removes the VPN Client from UniFi. Move any Policy Table routes off it first.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
+            <BusyButton variant="destructive" busy={removing} onClick={remove}>Delete</BusyButton>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 

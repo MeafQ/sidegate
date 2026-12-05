@@ -5,12 +5,13 @@
  * Cancel or Close and Delete.
  * Variant predicate: blockers left decide Delete's state; once a row's fix saved, Cancel reads Close; a write out holds the dialog.
  * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
-import { useCallback, useLayoutEffect, useRef, useState } from "react"
-import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon } from "lucide-react"
+import { useCallback, useLayoutEffect, useRef, useState, type Ref } from "react"
+import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { HOVER_GROUND, Tip } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
@@ -29,6 +30,21 @@ import { focusBack, openerOf } from "@/lib/focus"
 import { counted, listed, timeLeft } from "@/lib/format"
 import { exitWords, routeTone, ruleWords, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
+
+/** A Delete icon button, plain and unred, whose card names it: outlined in a page heading, ghost in a repeated row or tile. */
+export function DeleteButton({ name, surface = "heading", disabled = false, className, ref, onDelete }: {
+  name: string; surface?: "heading" | "row"; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
+}) {
+  const row = surface === "row"
+  return (
+    <Tip lines={[{ words: "Delete" }]}>
+      <Button ref={ref} size="icon" variant={row ? "ghost" : "outline"} aria-label={`Delete ${name}`} disabled={disabled}
+        className={cn(row && ["text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND], className)} onClick={onDelete}>
+        <Trash2Icon />
+      </Button>
+    </Tip>
+  )
+}
 
 /** What a delete is of: a source, a group, a route or a list, as the view has it now. */
 export type Doomed =
