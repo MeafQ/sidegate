@@ -14,7 +14,7 @@ import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-
 import { BusyButton, DraftActions } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import { EmptyState, useRead, type Read } from "@/components/page"
-import { ActionButton, FACT_CELL, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
+import { ActionButton, ACTIVE_ROW, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
 import { showTile } from "@/components/nav"
 import { PoolFact, ServerFact, ServerName } from "@/components/server"
@@ -70,7 +70,7 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
     const pool = owner && poolOnline(owner.view, servers)
     return (
       <PoolFact exit={state.exit} view={view} servers={servers}>
-        <button type="button" data-slot="active-server" className={cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+        <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
           <span className="flex min-w-0 flex-1"><OfflineBadge words="Offline" /></span>
           {pool && <>{" "}<Quiet className="shrink-0 whitespace-nowrap tabular-nums">{pool.online} of {pool.of} online</Quiet></>}
         </button>
@@ -82,7 +82,7 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
     if (server) {
       return (
         <ServerFact server={server} offline={state.reason}>
-          <button type="button" data-slot="active-server" className={cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+          <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <span className="flex min-w-0 flex-1"><OfflineBadge words={state.reason} /></span>
           </button>
         </ServerFact>

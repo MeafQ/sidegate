@@ -589,7 +589,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. a slot on a server Exit names the server in its menu alone: its line is the ping at the right, when it leaves by while it does, and Last active beside it when no pass vouches for the server", async () => {
+  test("17. a slot on a server Exit names the server in its menu alone: its line is the ping at the right inside ServerFact (no stability bars), when it leaves by while it does, and Last active beside it when no pass vouches for the server", async () => {
     const eu = slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })
     const shows = async (slot) => {
       daemon.set({ slots: new Map([["eu", slot]]) })
@@ -600,13 +600,20 @@ describe("the board", () => {
     }
     let { page, close, line } = await shows(eu)
     try {
-      assert.equal((await line.innerText()).trim(), "15 / 21 ms", "the ping, then the stability bars in a pool's pin's seat")
-      assert.equal(await line.locator("[data-slot=bars]").count(), 1, "its stability")
+      assert.equal((await line.innerText()).trim(), "15 / 21 ms", "the ping alone, without stability bars")
+      assert.equal(await line.locator("[data-slot=bars]").count(), 0, "no stability bars on Dashboard tiles")
       assert.equal(await line.locator("img, svg").count(), 0, "no second flag")
       assert.match(await page.getByRole("combobox", { name: "Exit of EU" }).innerText(), /Amsterdam/)
-      const [ping, bars, row] = [await line.getByText("15 / 21 ms").boundingBox(), await line.locator("[data-slot=bars]").boundingBox(), await line.boundingBox()]
-      assert.ok(row.x + row.width - (bars.x + bars.width) < 2, "the stability bars against the line's right edge")
-      assert.ok(ping.x + ping.width <= bars.x + 0.5 && ping.x > row.x + row.width / 2, "the ping at the right, just before them")
+      const [ping, row] = [await line.getByText("15 / 21 ms").boundingBox(), await line.boundingBox()]
+      assert.ok(row.x + row.width - (ping.x + ping.width) < 2, "the ping against the line's right edge")
+      await line.locator("[data-slot=active-server]").hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]")
+      await card.waitFor()
+      const words = (await card.innerText()).replace(/\s+/g, " ")
+      assert.match(words, /Server Amsterdam/, "opens the shared ServerFact card")
+      assert.match(words, /Ping 15 \/ 21 ms/)
+      assert.match(words, /Failures/)
+      assert.match(words, /Seen working/)
     } finally {
       await close()
     }
@@ -619,10 +626,12 @@ describe("the board", () => {
     ({ page, close, line } = await shows({ ...eu, appliedServer: null, runtime: { ...eu.runtime, phase: "unknown" } }))
     try {
       assert.equal((await line.innerText()).replace(/\s+/g, " ").trim(), "Last active 15 / 21 ms")
-      await line.getByRole("button", { name: "Last active server: Amsterdam" }).hover()
+      await line.getByRole("button", { name: /^Last active server: Amsterdam/ }).hover()
       const card = page.locator("[data-radix-popper-content-wrapper]")
       await card.waitFor()
-      assert.match((await card.innerText()).replace(/\s+/g, " "), /Last active server Amsterdam/)
+      const words = (await card.innerText()).replace(/\s+/g, " ")
+      assert.match(words, /Last active server Amsterdam/)
+      assert.match(words, /Ping 15 \/ 21 ms/)
     } finally {
       await close()
     }

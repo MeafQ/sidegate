@@ -6,13 +6,11 @@ import { Spinner } from "@/components/ui/spinner"
 import { BusyButton } from "@/components/commit"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
-import { PoolFact, ServerFact, ServerName, StabilityCell } from "@/components/server"
-import { Fact, HOVER_GROUND } from "@/components/card"
-import { FaultIcon, LAST_KNOWN, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
-import { useNow } from "@/lib/clock"
+import { PoolFact, ServerFact, ServerName } from "@/components/server"
+import { HOVER_GROUND } from "@/components/card"
+import { FaultIcon, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
 import { focusLost } from "@/lib/focus"
-import { stabilityOf } from "@/lib/failures"
-import { clock, ms } from "@/lib/format"
+import { clock } from "@/lib/format"
 import { pingPair } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import type { Exit, ServerView, View } from "@/lib/schema"
@@ -61,21 +59,12 @@ export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>)
 /** When a running handover closes, or the server's ping: a move in progress is what matters then, and a narrow line has room for one. */
 const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? `Switching by ${clock(route.leavingBy)}` : pingPair(server.health))
 
-/** Descriptive tooltip for a server's typical (p50) and tail (p95) latency. */
-const pingTitle = (server: ServerView) =>
-  server.health.pingP50Ms !== null && server.health.pingP95Ms !== null ? `Ping: ${ms(server.health.pingP50Ms)} typical (p50) · ${ms(server.health.pingP95Ms)} p95` : undefined
-
-/** A server no pass vouches for now, named by its card. */
-const LastActive = ({ label }: { label: string }) => (
-  <Fact lines={[{ name: LAST_KNOWN, words: label }]} label={`${LAST_KNOWN}: ${label}`} className="min-h-6 flex-row items-center"><Quiet>Last active</Quiet></Fact>
-)
-
 /** A route's line, in the state `routeLine` names, read-only: the daemon picks the server, and the Exit above is where the route is
  * changed. The Exit names where the route is going, so the line names only the server the daemon chose. On a group, a source or All
- * servers it is that server's flag, name and ping; an offline pool says how many of its servers are online, and an empty one says No
- * servers and opens its page. On one server the line's end is the server's ping and stability. */
+ * servers it is that server's flag, name and ping; on one server it is the ping at the right (with Last active when unconfirmed),
+ * both opening `ServerFact` on hover, tap or focus. An offline pool says how many of its servers are online, and an empty one says
+ * No servers and opens its page. */
 export function RouteState({ route, line: state, view, servers, list }: { route: Route; line: RouteLine; view: View; servers: Servers; list: Read<unknown> }) {
-  const now = useNow()
   switch (state.kind) {
     case "picking": return <Pending words="Switching…" />
     case "switching": {
@@ -97,7 +86,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
       return (
         <PoolFact exit={state.exit} view={view} servers={servers}>
-          <button type="button" data-slot="active-server" className={cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+          <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <ToneNote tone="bad" className="flex-1"><span className="truncate">Offline</span></ToneNote>{" "}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet>
           </button>
@@ -109,7 +98,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       if (!server) return <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
       return (
         <ServerFact server={server} offline={state.reason}>
-          <button type="button" data-slot="active-server" className={cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+          <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
           </button>
         </ServerFact>
@@ -119,24 +108,15 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
     case "serverUnread": return <ServerName id={state.server} servers={servers} sources={view.sources} list={list} />
     case "unplaced": return <Quiet>{route.exit.kind === "direct" ? "Direct to WAN" : route.exit.kind === "block" ? "Traffic dropped" : "—"}</Quiet>
     case "on": {
-      const { label } = state.server
-      const reading = <Quiet title={route.leavingBy ? undefined : pingTitle(state.server)} className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
-      /* The Exit above already names the server, its flag with it: the line is its ping and stability at the line's end, the bars
-       * against the line's right edge as the table's are, their tap area as tall as the table's. */
-      if (route.exit.kind === "server") {
-        return (
-          <>
-            {state.lastKnown ? <LastActive label={label} /> : <span className="flex-1" />}
-            {reading}
-            <StabilityCell stability={stabilityOf(state.server.health, now)} className="ml-0 shrink-0 @row/main:h-7 @row/main:min-h-7" />
-          </>
-        )
-      }
-      /* The server the pool is on, its card a rule's segment's on the route's page: the whole row from flag to ping opens it. */
+      const single = route.exit.kind === "server"
+      /* One ServerFact row whether the Exit is a pool or a single server: a pool names the server it chose on the left, while a
+       * single server is already named in the Exit above so the row shows only Last active (when unconfirmed) and the ping. */
       return (
         <ServerFact server={state.server} lastKnown={state.lastKnown}>
-          <button type="button" data-slot="active-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL, state.lastKnown && "text-muted-foreground")}>
-            <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
+          <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
+            {single
+              ? state.lastKnown && <Quiet className="truncate">Last active</Quiet>
+              : <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>}
             <Quiet className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
           </button>
         </ServerFact>
@@ -226,6 +206,9 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
 
 /** A segment that opens a card: no ground at rest, the shared ink veil under the pointer, and the focus ring inside its cell. */
 export const FACT_CELL = `outline-none transition-colors ${HOVER_GROUND} focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset`
+
+/** The full-row button on a tile's status line that opens `ServerFact` or `PoolFact`: spans the line's inset with a 44px coarse hit area. */
+export const ACTIVE_ROW = cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)
 
 /** A button whose write is out: the spinner over its word, and no press, though it keeps the keys. Once its write lands it is gone
  * with the trouble it fixed, and the keys it had go to its card's Exit, where that card is still on the page. */
