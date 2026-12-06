@@ -155,7 +155,7 @@ function Editors({ fields, search, setSearch }: { fields: FilterField[] } & Sear
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} className="mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
           {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. Where they don't, as
             * under large text, each word gives way and is cut, so no tab stands past the popover's edge. */}
-          {fields.map((f) => <ToggleGroupItem key={f.key} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-current" />}</ToggleGroupItem>)}
+          {fields.map((f) => <ToggleGroupItem key={f.key} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
       {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />}
@@ -183,23 +183,33 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
 }
 
 /** A column's header that opens its filters: its label, cut inside its column, or over a narrow column `icon`, then the chevron every
- * filter header has, both 4px in from the button's edges, and the label as its title. A set filter draws the header in the ink, its
- * chip above the table saying what it is. On a page under 30rem a narrow column's header is its icon and opens nothing: the chip
- * line's Filter, a full-size button over the table, opens it. */
+ * filter header has, both 4px in from the button's edges, and the label as its title. A set filter draws the header as a brand-tinted
+ * pill with a brand icon and chevron so active columns read at a glance, its chip above the table saying what it is. On a page under
+ * 30rem a narrow column's header is its icon (badged when active) and opens nothing: the chip line's Filter opens it. */
+const ACTIVE_HEADER = "bg-brand-tint text-foreground ring-1 ring-inset ring-brand/40 hover:bg-brand/18 dark:bg-brand/15 dark:ring-brand/45 dark:hover:bg-brand/22"
+
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
   const Mark = Icon ?? ChevronDownIcon
   const button = (
-    <Button variant="ghost" className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? "text-foreground" : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" data-active={on || undefined} className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
-      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(!on && "text-muted-foreground")} />
-      {Icon && <ChevronDownIcon aria-hidden className={cn("size-2.5", !on && "text-muted-foreground")} />}
+      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(on ? "text-brand" : "text-muted-foreground")} />
+      {Icon && <ChevronDownIcon aria-hidden className={cn("size-2.5", on ? "text-brand" : "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */
   const control = fields.length === 0 ? button : <EditorPopover fields={fields}>{button}</EditorPopover>
   if (!Icon) return control
-  return <>{control}<span aria-hidden data-slot="header-mark" className="flex h-7 w-3.5 items-center @min-[30rem]/main:hidden"><Icon className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} /></span></>
+  return (
+    <>
+      {control}
+      <span aria-hidden data-slot="header-mark" data-active={on || undefined} className="relative flex h-7 w-3.5 items-center @min-[30rem]/main:hidden">
+        <Icon className={cn("size-3.5", on ? "text-brand" : "text-muted-foreground")} />
+        {on && <span className="bg-brand absolute top-1 -right-0.5 size-1.5 rounded-full" />}
+      </span>
+    </>
+  )
 }
 
 const oneDrawing = (field: Extract<FilterField, { kind: "one" }>): Drawing => {
