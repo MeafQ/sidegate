@@ -3,13 +3,15 @@ import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
 import { FailedMark, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
-import { LAST_KNOWN, Quiet, RatingMark } from "@/components/status"
+import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
+import { ago } from "@/lib/format"
 import { pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
-import { LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, type Stability, type StabilityMarked } from "@/lib/failures"
+import { failedAt, LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, type Stability, type StabilityMarked } from "@/lib/failures"
 import { useMainWide } from "@/lib/main-width"
+import { exitWords, ownerOf, poolOnline, type OwnerExit } from "@/lib/slots"
 import { dotWords, type Dot } from "@/lib/troubles"
-import type { LineageId, ServerView, SourceView } from "@/lib/schema"
+import type { LineageId, ServerView, SourceView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** The mark of a server a slot is on now, before its name, so the row in use stands out at any width: green, as the row in use is
@@ -115,14 +117,61 @@ export function StabilityCell({ stability, side = "left", align, className }: { 
   )
 }
 
-/** The one card of a server a route is on now, wherever its live server is shown, a rule's segment on its route's page and a client's
- * tile alike: the server, `LAST_KNOWN` where no pass vouches for it now, its ping and its stability. Its trigger, `children`, is the
- * one control it opens from, and a screen reader hears the card's words as its name, the ping as wide a line as the page has. */
-export function ServerFact({ server, lastKnown = false, side = "left", children }: { server: ServerView; lastKnown?: boolean; side?: Side; children: ReactElement }) {
+/** The one card of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles, and Route
+ * popovers: the server, `LAST_KNOWN` where no pass vouches for it now, its offline status (when down), its ping (struck through
+ * when offline), and its stability. `compact` speaks p50 alone (matching triggers that hide p95, such as `RouteRows`). */
+export function ServerFact({ server, lastKnown = false, offline = null, compact = false, side = "left", children }: {
+  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; side?: Side; children: ReactElement
+}) {
   const now = useNow()
-  const wide = useMainWide(40)
+  const wide = useMainWide(40) && !compact
   const stability = stabilityOf(server.health, now)
   const named = lastKnown ? LAST_KNOWN : "Server"
-  const lines = () => [{ name: named, words: server.label }, { name: "Ping", words: pingPair(server.health) }, ...cardLines(stability)]
-  return <Fact asChild lines={lines} label={`${named}: ${server.label}. Ping ${pingSpoken(server.health, wide)}. ${stability.heard}`} side={side}>{children}</Fact>
+  const isBad = offline !== null || rate(server).rating === "bad"
+  const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
+  const standing = serverStanding(server)
+  const detail = standing === "unsupported" ? "Xray can't run it"
+    : standing === "missing" ? (server.missingSince ? `Missing since ${ago(server.missingSince, now)}` : "Removed from source")
+    : rate(server).rating === "bad" ? "Not responding"
+    : null
+  const pingText = pingPair(server.health)
+  const hasPing = server.health.pingP50Ms !== null && server.health.pingP95Ms !== null
+  const statusLine = statusWords === null ? null : detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
+  const lines = (): Line[] => [
+    { name: named, words: server.label },
+    ...(statusLine !== null ? [{ name: "Status", words: statusLine, drawn: <Toned tone="bad">{statusLine}</Toned> }] : []),
+    ...(isBad && !hasPing ? [] : [{
+      name: isBad ? "Last ping" : "Ping",
+      words: pingText,
+      drawn: isBad ? <span className="text-muted-foreground line-through">{pingText}</span> : pingText,
+    }]),
+    ...cardLines(stability),
+  ]
+  const prefix = statusWords !== null ? `${statusWords}. ` : ""
+  const pingLabel = isBad && !hasPing ? "" : ` ${isBad ? "Last ping" : "Ping"} ${pingSpoken(server.health, wide)}.`
+  return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${pingLabel} ${stability.heard}`} side={side}>{children}</Fact>
+}
+
+/** The one card of an offline pool (group, source, or All servers), across the Route page, Dashboard tiles, and Route popovers:
+ * the pool's name, its status, how many of its servers are online, and the most recent failure across its members. */
+export function PoolFact({ exit, view, servers, reason = "Offline", side = "left", children }: {
+  exit: OwnerExit; view: Pick<View, "groups" | "sources" | "builtIns">; servers: ReadonlyMap<LineageId, ServerView>; reason?: string; side?: Side; children: ReactElement
+}) {
+  const now = useNow()
+  const name = exitWords(exit, view.groups, view.sources, servers as Map<LineageId, ServerView>)
+  const owner = ownerOf(exit, view)
+  const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
+  const members = owner ? owner.view.resolved.flatMap((id) => { const s = servers.get(id); return s ? [s] : [] }) : []
+  const latestFail = members.reduce<string | null>((best, s) => {
+    const at = s.health.lastFailureAt
+    return at && (best === null || at > best) ? at : best
+  }, null)
+  const lines = (): Line[] => [
+    { name: "Pool", words: name },
+    { name: "Status", words: reason, drawn: <Toned tone="bad">{reason}</Toned> },
+    { name: "Online", words: `${online} of ${of}` },
+    ...(latestFail ? [{ name: "Last failure", words: failedAt(latestFail, now) }] : []),
+  ]
+  const failPart = latestFail ? ` Last failure ${failedAt(latestFail, now)}.` : ""
+  return <Fact asChild lines={lines} label={`${reason}, ${online} of ${of} online. Pool: ${name}.${failPart}`} side={side}>{children}</Fact>
 }

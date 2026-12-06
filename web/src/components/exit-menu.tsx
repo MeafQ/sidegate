@@ -14,10 +14,10 @@ import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
 import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
-import { Fact, OptionFact, type Held } from "@/components/card"
+import { Fact, OptionFact, type Held, type Line } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
-import { pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { pingAge, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
@@ -65,24 +65,28 @@ function optionCards(highlighted: string, setHighlighted: (row: string) => void,
 }
 type OptionCards = ReturnType<typeof optionCards>
 
-/** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. The option's words carry
- * the card's sentence. Its tap area is the row's height. */
-function Stats({ health, age, stability, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; hover: Held }) {
-  const lines = [...cardLines(stability), ...(age ? [ageLine(`Ping measured ${age}`, age)] : [])]
+/** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. Offline servers strike and
+ * mute their last ping and note their status in the card, matching the Servers table and ServerDetails. */
+function Stats({ health, age, stability, offline = false, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offline?: boolean; hover: Held }) {
+  const lines: Line[] = [
+    ...(offline ? [{ name: "Status", words: "Offline", drawn: <Toned tone="bad">Offline</Toned> }] : []),
+    ...cardLines(stability),
+    ...(age ? [ageLine(`Ping measured ${age}`, age)] : []),
+  ]
   const p50 = health?.pingP50Ms ?? null
   const p95 = health?.pingP95Ms ?? null
   const ping = p50 === null || p95 === null ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
   return (
     <OptionFact lines={lines} side="right" {...hover} className={cn(CELLS, "-my-1.5 py-1.5")}>
-      <span className={cn(COL.ping, (age !== null || ping === "—") && "text-muted-foreground")}>{ping}</span>
+      <span className={cn(COL.ping, (offline || age !== null || ping === "—") && "text-muted-foreground", offline && ping !== "—" && "line-through")}>{ping}</span>
       <span className={cn(COL.stability, "flex justify-end")}><StabilityMark stability={stability} /></span>
-      <span className="sr-only">{stability.heard}</span>
+      <span className="sr-only">{offline ? `Offline. ${stability.heard}` : stability.heard}</span>
     </OptionFact>
   )
 }
 
 function ServerStats({ server, now, hover }: { server: ServerView; now: number; hover: Held }) {
-  return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} hover={hover} />
+  return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} offline={rate(server).rating === "bad"} hover={hover} />
 }
 
 /** A group's, source's or All servers' facts are its first choice's. One with no first choice, or with one the page hasn't read, has

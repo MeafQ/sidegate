@@ -14,10 +14,10 @@ import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-
 import { BusyButton, DraftActions } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import { EmptyState, useRead, type Read } from "@/components/page"
-import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
+import { ActionButton, FACT_CELL, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
 import { showTile } from "@/components/nav"
-import { ServerFact, ServerName } from "@/components/server"
+import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, type Line } from "@/components/card"
@@ -33,7 +33,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -64,17 +64,31 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   /* Every wait on the line, a pick or a move or a check, comes before the missing handshake, so the grace starts as the last one ends. */
   const connecting = useConnectingGrace(slot.createdAt, slotLine(slot, facts).kind === "notConnected")
   const state = slotLine(slot, { ...facts, connecting })
-  /* A failed route says its reason in the badge, and an offline pool how many of its servers are online. */
-  if (state.kind === "failed" || state.kind === "ownerOffline") {
-    const words = state.kind === "failed" ? state.reason : "Offline"
-    const owner = state.kind === "ownerOffline" ? ownerOf(state.exit, view) : null
+  /* A failed route says its reason in the badge and opens `ServerFact` or `PoolFact` on hover/tap/focus, mirroring active tiles. */
+  if (state.kind === "ownerOffline") {
+    const owner = ownerOf(state.exit, view)
     const pool = owner && poolOnline(owner.view, servers)
     return (
-      <>
-        <span className="flex min-w-0 flex-1"><OfflineBadge words={words} /></span>
-        {pool && <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{pool.online} of {pool.of} online</Quiet>}
-      </>
+      <PoolFact exit={state.exit} view={view} servers={servers}>
+        <button type="button" data-slot="offline-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+          <span className="flex min-w-0 flex-1"><OfflineBadge words="Offline" /></span>
+          {pool && <>{" "}<Quiet className="shrink-0 whitespace-nowrap tabular-nums">{pool.online} of {pool.of} online</Quiet></>}
+        </button>
+      </PoolFact>
     )
+  }
+  if (state.kind === "failed") {
+    const server = slot.exit.kind === "server" ? servers.get(slot.exit.server) : undefined
+    if (server) {
+      return (
+        <ServerFact server={server} offline={state.reason}>
+          <button type="button" data-slot="offline-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+            <span className="flex min-w-0 flex-1"><OfflineBadge words={state.reason} /></span>
+          </button>
+        </ServerFact>
+      )
+    }
+    return <span className="flex min-w-0 flex-1"><OfflineBadge words={state.reason} /></span>
   }
   switch (state.kind) {
     case "clientDisabled":
@@ -224,14 +238,27 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   )
 }
 
+const ROUTE_SERVER_BTN = cn("-mx-1.5 inline-flex min-h-6 items-center gap-1.5 rounded-md px-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset", HOVER_GROUND)
+
 /** What a route of a route does now, at its row's end, as the route's page shows it: Switching while it moves; on a
- * pool, the flag and ping of the server it is on (opening its `ServerFact` card); on a server, its ping (`ServerFact`); or
- * Offline or Checking. Block and Direct say no more than their Exit does, so they have nothing here. */
-function routeNow(route: Route, servers: Map<ServerView["id"], ServerView>) {
+ * pool, the flag and ping of the server it is on (opening `ServerFact`); on a server, its ping (`ServerFact`); or
+ * Offline (opening `ServerFact` or `PoolFact`), No servers, or Checking. Block and Direct have nothing here. */
+function routeNow(route: Route, view: View, servers: Map<ServerView["id"], ServerView>) {
   if (route.pending) return <Quiet className="whitespace-nowrap">Switching…</Quiet>
   if (route.exit.kind === "block" || route.exit.kind === "direct") return null
   switch (route.status) {
-    case "failed": return <ToneNote tone="bad" className="whitespace-nowrap">Offline</ToneNote>
+    case "failed": {
+      const owner = ownerOf(route.exit, view)
+      if (owner && owner.view.resolved.length === 0) return <ToneNote tone="bad" className="whitespace-nowrap">No servers</ToneNote>
+      const reason = owner && (route.downReason === null || route.downReason === "confirmedDead" || route.downReason === "noUsableServer") ? "Offline" : failedReason(route)
+      const note = <ToneNote tone="bad" className="whitespace-nowrap">{reason}</ToneNote>
+      if (route.exit.kind === "server") {
+        const server = servers.get(route.exit.server)
+        if (server) return <ServerFact server={server} offline={reason} side="right"><button type="button" data-slot="route-server" className={ROUTE_SERVER_BTN}>{note}</button></ServerFact>
+      }
+      if (owner) return <PoolFact exit={owner.exit} view={view} servers={servers} reason={reason} side="right"><button type="button" data-slot="route-server" className={ROUTE_SERVER_BTN}>{note}</button></PoolFact>
+      return note
+    }
     case "checking": return <Quiet>Checking…</Quiet>
     case "serving": {
       const on = drawnServer(route)
@@ -239,8 +266,8 @@ function routeNow(route: Route, servers: Map<ServerView["id"], ServerView>) {
       const ping = <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
       if (!server) return ping
       return (
-        <ServerFact server={server} lastKnown={lastKnown(route)} side="right">
-          <button type="button" data-slot="route-server" className={cn("-mx-1.5 inline-flex min-h-6 items-center gap-1.5 rounded-md px-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset", HOVER_GROUND)}>
+        <ServerFact server={server} lastKnown={lastKnown(route)} compact side="right">
+          <button type="button" data-slot="route-server" className={ROUTE_SERVER_BTN}>
             <span aria-hidden className="contents">
               {route.exit.kind !== "server" && <Flag code={server.country.code} />}
               {ping}
@@ -340,13 +367,13 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
         {rows.map((row, i) => {
           const fallback = i === rows.length - 1
           const flat = row.route.exit.kind === "block" || row.route.exit.kind === "direct"
-          const status = routeNow(row.route, servers)
+          const status = routeNow(row.route, view, servers)
           const mark = fallback
             ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
             : <span className="text-muted-foreground w-4 shrink-0 text-2xs pointer-coarse:text-xs font-medium tabular-nums @min-[30rem]/menu:w-auto">{i + 1}</span>
           const list = row.items.length > 0 ? (
             <span className="flex min-w-0 flex-1">
-              <Fact lines={row.items.map((words) => ({ words }))} label={row.items.join(", ")} side="left" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+              <Fact lines={row.items.map((words) => ({ words }))} label={row.items.length > 1 ? `${row.name}: ${row.items.join(", ")}` : row.items.join(", ")} side="left" className="min-h-6 max-w-full min-w-0 flex-row items-center">
                 <span className="truncate">{row.name}</span>
               </Fact>
             </span>

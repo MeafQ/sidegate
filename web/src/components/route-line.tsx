@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { BusyButton } from "@/components/commit"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
-import { ServerFact, ServerName, StabilityCell } from "@/components/server"
+import { PoolFact, ServerFact, ServerName, StabilityCell } from "@/components/server"
 import { Fact, HOVER_GROUND } from "@/components/card"
 import { FaultIcon, LAST_KNOWN, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
 import { useNow } from "@/lib/clock"
@@ -95,9 +95,26 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
     case "ownerOffline": {
       const owner = ownerOf(state.exit, view)
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
-      return <><ToneNote tone="bad" className="flex-1"><span className="truncate">Offline</span></ToneNote><Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet></>
+      return (
+        <PoolFact exit={state.exit} view={view} servers={servers}>
+          <button type="button" data-slot="offline-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+            <ToneNote tone="bad" className="flex-1"><span className="truncate">Offline</span></ToneNote>{" "}
+            <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet>
+          </button>
+        </PoolFact>
+      )
     }
-    case "failed": return <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
+    case "failed": {
+      const server = route.exit.kind === "server" ? servers.get(route.exit.server) : undefined
+      if (!server) return <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
+      return (
+        <ServerFact server={server} offline={state.reason}>
+          <button type="button" data-slot="offline-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+            <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
+          </button>
+        </ServerFact>
+      )
+    }
     case "readingServer": return <Pending words="Loading servers…" />
     case "serverUnread": return <ServerName id={state.server} servers={servers} sources={view.sources} list={list} />
     case "unplaced": return <Quiet>{route.exit.kind === "direct" ? "Direct to WAN" : route.exit.kind === "block" ? "Traffic dropped" : "—"}</Quiet>
@@ -135,11 +152,26 @@ const SEGMENT = "flex h-7 shrink-0 items-center justify-end gap-1.5 text-xs poin
 const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], wide: boolean) =>
   (p50 === null || p95 === null ? <Quiet>—</Quiet> : <span className="truncate leading-none"><PingFigures p50={p50} p95={p95} p95ClassName={wide ? undefined : "hidden"} /></span>)
 
+/** An offline rule segment: opens `ServerFact` for a single server or `PoolFact` for a pool, matching active segments' hover card. */
+function OfflineSegment({ exit, reason, kind, servers, view, className }: {
+  exit?: Exit | null; reason: string; kind: ExitSegment["kind"]; servers: Servers; view: View; className: string
+}) {
+  const words = <><FaultIcon tone="bad" /><span className="truncate">{reason}</span></>
+  const trigger = <button type="button" data-slot="route-segment" data-segment={kind} className={cn(className, FACT_CELL, "text-destructive")}>{words}</button>
+  if (exit?.kind === "server") {
+    const server = servers.get(exit.server)
+    if (server) return <ServerFact server={server} offline={reason}>{trigger}</ServerFact>
+  }
+  const owner = exit ? ownerOf(exit, view) : null
+  if (owner) return <PoolFact exit={owner.exit} view={view} servers={servers} reason={reason}>{trigger}</PoolFact>
+  return <span data-slot="route-segment" data-segment={kind} className={cn(className, "text-destructive")}>{words}</span>
+}
+
 /** The segment `exitSegment` names, at the end of a rule's Exit, read-only: the daemon picks a pool's server. A live pool's is the
  * flag and ping of the server it is on, whose card names the server and says its ping and stability; Switching while it moves; or
- * its reason. An owner with no servers opens its page, as All servers can't, and a pool with servers and none up says Offline. One
- * server's is its ping alone, its card the same as a pool's, so every segment's ping ends in one column; or Offline. `className` places it in its row. */
-export function RouteSegment({ segment, servers, view, className }: { segment: ExitSegment; view: View; servers: Servers; className?: string }) {
+ * its reason. An owner with no servers opens its page, as All servers can't, and an offline pool or single server opens `PoolFact`
+ * or `ServerFact` just as active connections do. `className` places it in its row. */
+export function RouteSegment({ segment, exit, servers, view, className }: { segment: ExitSegment; exit?: Exit | null; view: View; servers: Servers; className?: string }) {
   const wide = useMainWide(40)
   const at = cn(SEGMENT, className)
   switch (segment.kind) {
@@ -153,11 +185,11 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
         </Button>
       )
     }
-    case "offline": return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />Offline</span>
+    case "offline": return <OfflineSegment exit={exit} reason="Offline" kind={segment.kind} servers={servers} view={view} className={at} />
     case "poolChecking":
       return <span role="status" aria-label="Checking servers…" title="Checking servers…" data-slot="route-segment" data-segment={segment.kind} className={at}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>
     case "server": {
-      if (segment.line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />Offline</span>
+      if (segment.line.kind === "failed") return <OfflineSegment exit={exit} reason={segment.line.reason} kind={segment.kind} servers={servers} view={view} className={at} />
       const { server } = segment.line
       return (
         <ServerFact server={server}>
@@ -169,7 +201,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
     }
     case "pool": {
       const { line } = segment
-      if (line.kind === "failed") return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" /><span className="truncate">{line.reason}</span></span>
+      if (line.kind === "failed") return <OfflineSegment exit={exit} reason={line.reason} kind={segment.kind} servers={servers} view={view} className={at} />
       if (line.kind === "switching") {
         const to = line.switching.server
         return (
@@ -193,7 +225,7 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
 }
 
 /** A segment that opens a card: no ground at rest, the shared ink veil under the pointer, and the focus ring inside its cell. */
-const FACT_CELL = `outline-none transition-colors ${HOVER_GROUND} focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset`
+export const FACT_CELL = `outline-none transition-colors ${HOVER_GROUND} focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset`
 
 /** A button whose write is out: the spinner over its word, and no press, though it keeps the keys. Once its write lands it is gone
  * with the trouble it fixed, and the keys it had go to its card's Exit, where that card is still on the page. */

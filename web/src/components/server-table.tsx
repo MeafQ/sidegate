@@ -318,8 +318,15 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
   const age = pingAge(health)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
-  /* An offline server's last ping is struck through: it says nothing of a server that answers no check now. */
-  if (offline) return <span title={`${pingPair(health)}, before it went offline`} className="text-muted-foreground line-through">{words}</span>
+  /* An offline server's last ping is struck through and opens a Fact card, matching aged pings in the same column. */
+  if (offline) {
+    const lines = [{ words: "Before it went offline" }, ...(age ? [ageLine(`Measured ${age}`, age)] : [])]
+    return (
+      <Fact lines={lines} label={`${pingSpoken(health, wide)}, before it went offline${age ? `, measured ${age}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
+        <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
+      </Fact>
+    )
+  }
   if (!age) return <span title={pingPair(health)}>{words}</span>
   return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
 }

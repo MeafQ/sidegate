@@ -165,7 +165,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     if (edited && exit.kind !== "direct" && exit.kind !== "block") return { node: <Quiet>After save</Quiet>, down: false }
     const now = route && exitSegment(exit, { empty: emptyOwner(exit), line: routeLine(route, factsOf(route)) })
     const segment = now && now.kind !== "none" ? now : previewSegment(exit, view, servers)
-    return segment === null ? { node: <Quiet>—</Quiet>, down: false } : { node: <RouteSegment segment={segment} view={view} servers={servers} className={SEGMENT} />, down: isDown(segment) }
+    return segment === null ? { node: <Quiet>—</Quiet>, down: false } : { node: <RouteSegment segment={segment} exit={exit} view={view} servers={servers} className={SEGMENT} />, down: isDown(segment) }
   }
   const segments = rules.map((rule) => {
     const same = unchanged(rule, stored)

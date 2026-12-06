@@ -101,7 +101,7 @@ export const routesOf = (slot: SlotView, routes?: readonly Pick<RouteView, "id" 
 export const toRuleInput = ({ id, inline, refs, exit }: Pick<RouteRuleView, "inline" | "refs" | "exit"> & { id?: RouteRuleView["id"] | null }): RouteRuleInput => ({ ...(id && { id }), inline: [...inline], refs: [...refs], exit })
 
 /** What a failed route says: its reason's words, and Offline while the daemon names none. */
-const failedReason = (route: Pick<Route, "downReason">): string => (route.downReason ? DOWN_WORDS[route.downReason] : DOWN_WORDS.confirmedDead)
+export const failedReason = (route: Pick<Route, "downReason">): string => (route.downReason ? DOWN_WORDS[route.downReason] : DOWN_WORDS.confirmedDead)
 
 /** A slot's default route's status, as its dot begins. */
 export const dotWords = (slot: Pick<SlotView, "status">): string => STATUS_WORDS[slot.status]
