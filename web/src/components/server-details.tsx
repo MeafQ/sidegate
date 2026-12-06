@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
-import { CarryLine, UseLink } from "@/components/entity"
+import { CarryGroups, UseLink } from "@/components/entity"
 import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
@@ -19,7 +19,7 @@ import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
 import type { ServerView, ProbeResult, SourceView } from "@/lib/schema"
-import type { Carry } from "@/lib/slots"
+import { groupCarries, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
@@ -150,11 +150,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
           <Detail label="UDP">{{ passed: "Passed", failed: "Failed", unknown: "—" }[server.udp]}</Detail>
           <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} className="-ml-1.5 mr-0 justify-start" /></Detail>
           <Detail label="Used by">
-            {carries.length === 0 ? <Quiet>—</Quiet> : (
-              <ul data-slot="carries" className="flex min-w-0 flex-col gap-1 pointer-coarse:gap-2.5">
-                {carries.map((c, i) => <li key={i} className="min-w-0"><CarryLine carry={c} onFollow={onClose} /></li>)}
-              </ul>
-            )}
+            {carries.length === 0 ? <Quiet>—</Quiet> : <CarryGroups groups={groupCarries(carries)} onFollow={onClose} />}
           </Detail>
         </div>
         <ServerStats server={server} week={week} retry={retry} />

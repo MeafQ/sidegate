@@ -131,10 +131,10 @@ export function offlineStatusLine(server: ServerView, now: number, offline: stri
 }
 
 /** The one card of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles, and Route
- * popovers: the server, `LAST_KNOWN` where no pass vouches for it now, its offline status (when down), its ping (struck through
- * when offline), and its stability. `compact` speaks p50 alone (matching triggers that hide p95, such as `RouteRows`). */
-export function ServerFact({ server, lastKnown = false, offline = null, compact = false, side = "left", children }: {
-  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; side?: Side; children: ReactElement
+ * popovers: delta-only peek omitting `Server` or full `p50 / p95` `Ping` when the trigger already displays them verbatim (`showsName`,
+ * `showsPing`), while keeping `LAST_KNOWN`, offline status, `Last online`, hidden p95 (`compact` / narrow), and stability. */
+export function ServerFact({ server, lastKnown = false, offline = null, compact = false, showsName = false, showsPing = false, side = "left", children }: {
+  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; showsName?: boolean; showsPing?: boolean; side?: Side; children: ReactElement
 }) {
   const now = useNow()
   const wide = useMainWide(40) && !compact
@@ -146,15 +146,17 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const lastOnline = isBad ? lastOnlineWords(server.health, now) : null
   const pingText = pingPair(server.health)
   const hasPing = server.health.pingP50Ms !== null && server.health.pingP95Ms !== null
+  const includeName = !showsName || lastKnown
+  const includePing = !showsPing && (!isBad || hasPing)
   const lines = (): Line[] => [
-    { name: named, words: server.label },
+    ...(includeName ? [{ name: named, words: server.label }] : []),
     ...(statusLine !== null ? [{ name: "Status", words: statusLine, drawn: <Toned tone="bad">{statusLine}</Toned> }] : []),
     ...(lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
-    ...(isBad && !hasPing ? [] : [{
+    ...(includePing ? [{
       name: isBad ? "Last ping" : "Ping",
       words: pingText,
       drawn: isBad ? <span className="text-muted-foreground line-through">{pingText}</span> : pingText,
-    }]),
+    }] : []),
     ...cardLines(stability),
   ]
   const prefix = statusWords !== null ? `${statusWords}. ` : ""

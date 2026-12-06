@@ -480,14 +480,73 @@ export const carryName = ({ client, how }: Pick<Carry, "client" | "how">): strin
 /** What one carry's Used by names: its client, then the route or the pool it reaches the server through. */
 export const carryUses = (c: Pick<Carry, "client" | "how">): Use[] => (c.how ? [c.client, c.how] : [c.client])
 
-/** The Servers table's Used by cell while it carries more than one route: its first two clients, each after its dot, and how many
- * more routes it carries past them. Its popover names them all. */
-type CarryCell = { readonly lead: readonly Carry["client"][]; readonly more: number }
+/** One entry in an exit-grouped server `Used by` list (U1): a directly pinned client, a directly pinned route rule (with its
+ * active clients), or an active pool/source (with the deduplicated routes or clients currently riding it). */
+export type CarryGroup = {
+  readonly key: string
+  readonly parent: Use
+  readonly through: readonly Use[]
+}
+
+const keyOfUse = (u: Use): string => {
+  switch (u.kind) {
+    case "client": return `client:${u.id}`
+    case "route": return `route:${u.id}:${u.rule?.id ?? ""}`
+    case "pool": return `pool:${JSON.stringify(u.exit)}`
+  }
+}
+
+/** Groups a server's live carries by immediate exit/parent: direct client pins first, then direct route-rule pins, then pools/sources
+ * with their deduplicated active routes or clients. */
+export function groupCarries(carries: readonly Carry[]): CarryGroup[] {
+  const directClients = new Map<string, CarryGroup>()
+  const directRoutes = new Map<string, { parent: Use; through: Map<string, Use> }>()
+  const pools = new Map<string, { parent: Use; through: Map<string, Use> }>()
+  for (const c of carries) {
+    if (c.via === null) {
+      if (c.how?.kind === "route") {
+        const key = keyOfUse(c.how)
+        let entry = directRoutes.get(key)
+        if (!entry) {
+          entry = { parent: c.how, through: new Map() }
+          directRoutes.set(key, entry)
+        }
+        entry.through.set(keyOfUse(c.client), c.client)
+      } else {
+        const key = keyOfUse(c.client)
+        if (!directClients.has(key)) directClients.set(key, { key, parent: c.client, through: [] })
+      }
+    } else {
+      const key = keyOfUse(c.via)
+      let entry = pools.get(key)
+      if (!entry) {
+        entry = { parent: c.via, through: new Map() }
+        pools.set(key, entry)
+      }
+      const rider: Use = c.how?.kind === "route" ? c.how : c.client
+      entry.through.set(keyOfUse(rider), rider)
+    }
+  }
+  return [
+    ...directClients.values(),
+    ...[...directRoutes.entries()].map(([key, { parent, through }]) => ({ key, parent, through: [...through.values()] })),
+    ...[...pools.entries()].map(([key, { parent, through }]) => ({ key, parent, through: [...through.values()] })),
+  ]
+}
+
+/** One carry group in plain words: "Acme (EU, Lab)" or "NL only". */
+export const carryGroupWords = ({ parent, through }: Pick<CarryGroup, "parent" | "through">): string =>
+  (through.length === 0 ? usageWords(parent) : `${usageWords(parent)} (${through.map(usageWords).join(", ")})`)
+
+/** The Servers table's Used by cell while it carries more than one route: its first two parent exits (direct pins or active pools),
+ * and how many more parent exits past them. Its popover names every parent and what is actively riding it. */
+type CarryCell = { readonly lead: readonly Use[]; readonly more: number }
 
 export function carryCell(carries: readonly Carry[]): CarryCell | null {
-  if (carries.length === 0) return null
-  const lead = [...new Map(carries.map((c) => [c.client.id, c.client])).values()].slice(0, 2)
-  return { lead, more: carries.length - lead.length }
+  const groups = groupCarries(carries)
+  if (groups.length === 0) return null
+  const lead = groups.slice(0, 2).map((g) => g.parent)
+  return { lead, more: groups.length - lead.length }
 }
 
 /** What a route's trouble is read from: the view's pools and clients, and its rulesets where they are known. */

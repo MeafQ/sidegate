@@ -155,6 +155,8 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
  * expanded hit area), capped at 18rem wide. In a light theme a chip is a white pill raised in the box's grey well; in a dark one, a muted fill. A lit or
  * troubled chip mixes its tint into the page's ground, so its words keep their contrast in either theme. */
 const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 cursor-default items-center gap-1 rounded-[5px] border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-2xs pointer-coarse:text-xs font-medium pointer-coarse:h-7.5 dark:border-transparent dark:bg-muted dark:shadow-none"
+/** Manual literal domain/CIDR chips: recessed dashed outline token pill, visually distinct from elevated linked ruleset chips. */
+const CHIP_MANUAL = "border-dashed border-foreground/22 bg-transparent shadow-none dark:border-foreground/25 dark:bg-transparent"
 const CHIP_LIT = {
   won: "border-brand bg-brand-tint text-foreground shadow-none dark:border-brand dark:bg-brand/12",
   shadowed: "border-foreground/45 bg-background text-foreground shadow-none dark:border-foreground/45 dark:bg-transparent",
@@ -170,21 +172,27 @@ const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5"
 function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: string | null; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
   const trouble = lit ? null : item.trouble
   const why = useId()
-  const to = item.ref !== null && item.kind !== "gone" ? listAt(item.ref.source) : null
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const manual = item.ref === null
+  const to = !manual && item.kind !== "gone" ? listAt(item.ref.source) : null
   const mark = trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <EntityMark kind={rulesetKind(item.kind)} className="size-3" />
   const labelClass = cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")
   const chip = (
-    <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && TONE_CHIP[trouble.tone])} title={item.ref === null ? item.label : undefined}>
+    <span data-chip data-manual={manual || undefined} data-lit={lit ?? undefined} data-trouble={trouble?.tone}
+      className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble ? TONE_CHIP[trouble.tone] : manual && CHIP_MANUAL)}
+      title={manual ? item.label : undefined}>
       {to ? (
         <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={`${item.label}, open in Rulesets`} aria-describedby={trouble ? why : undefined}
           className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-inset">
           {mark}
-          <LinkWords className={labelClass}><Found text={item.label} query={words} /></LinkWords>
+          <span ref={labelRef} className={labelClass}>
+            <LinkWords className="decoration-current/25 underline-offset-[3px]"><Found text={item.label} query={words} /></LinkWords>
+          </span>
         </Link>
       ) : (
         <>
           {mark}
-          <span className={labelClass}><Found text={item.label} query={words} /></span>
+          <span ref={labelRef} className={labelClass}><Found text={item.label} query={words} /></span>
         </>
       )}
       {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
@@ -196,11 +204,18 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
       </button>
     </span>
   )
-  if (item.ref === null) return chip
-  const lines: Line[] = [
-    { words: item.label, drawn: <span className={cn(item.mono && "font-mono")}>{item.label}</span> },
-    trouble ? { words: troubleSaid(trouble), drawn: <span className={TONE_TEXT[trouble.tone]}>{troubleSaid(trouble)}</span> } : { words: meta ?? "", drawn: <span className="text-muted-foreground">{meta}</span> },
-  ]
+  if (manual) return chip
+  /* Delta-only peek: omit repeating the chip's full label unless the chip text actually truncated. */
+  const lines = (): Line[] => {
+    const el = labelRef.current
+    const cut = el !== null && el.scrollWidth > el.clientWidth + 1
+    const detail: Line = trouble
+      ? { words: troubleSaid(trouble), drawn: <span className={TONE_TEXT[trouble.tone]}>{troubleSaid(trouble)}</span> }
+      : { words: meta ?? "", drawn: <span className="text-muted-foreground">{meta}</span> }
+    return cut
+      ? [{ words: item.label, drawn: <span className={cn(item.mono && "font-mono")}>{item.label}</span> }, detail]
+      : [detail]
+  }
   return <Tip lines={lines}>{chip}</Tip>
 }
 

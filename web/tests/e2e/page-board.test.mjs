@@ -611,15 +611,19 @@ describe("the board", () => {
       await card.waitFor()
       const words = (await card.innerText()).replace(/\s+/g, " ")
       assert.match(words, /Server Amsterdam/, "opens the shared ServerFact card")
-      assert.match(words, /Ping 15 \/ 21 ms/)
+      assert.doesNotMatch(words, /Ping 15 \/ 21 ms/, "delta-only peek omits ping already visible on trigger")
       assert.match(words, /Failures/)
       assert.match(words, /Seen working/)
     } finally {
       await close()
     }
-    ({ close, line } = await shows({ ...eu, leavingBy: new Date(Date.now() + 600e3).toISOString() }))
+    ({ page, close, line } = await shows({ ...eu, leavingBy: new Date(Date.now() + 600e3).toISOString() }))
     try {
       assert.match((await line.innerText()).trim(), /^Switching by \S+/)
+      await line.locator("[data-slot=active-server]").hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]")
+      await card.waitFor()
+      assert.match((await card.innerText()).replace(/\s+/g, " "), /Ping 15 \/ 21 ms/, "includes ping when Switching by hides it")
     } finally {
       await close()
     }
@@ -631,7 +635,7 @@ describe("the board", () => {
       await card.waitFor()
       const words = (await card.innerText()).replace(/\s+/g, " ")
       assert.match(words, /Last active server Amsterdam/)
-      assert.match(words, /Ping 15 \/ 21 ms/)
+      assert.doesNotMatch(words, /Ping 15 \/ 21 ms/, "delta-only peek omits ping already visible beside Last active")
     } finally {
       await close()
     }

@@ -112,7 +112,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       /* One ServerFact row whether the Exit is a pool or a single server: a pool names the server it chose on the left, while a
        * single server is already named in the Exit above so the row shows only Last active (when unconfirmed) and the ping. */
       return (
-        <ServerFact server={state.server} lastKnown={state.lastKnown}>
+        <ServerFact server={state.server} lastKnown={state.lastKnown} showsName={!single} showsPing={!route.leavingBy}>
           <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
             {single
               ? state.lastKnown && <Quiet className="truncate">Last active</Quiet>
@@ -172,7 +172,7 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
       if (segment.line.kind === "failed") return <OfflineSegment exit={exit} reason={segment.line.reason} kind={segment.kind} servers={servers} view={view} className={at} />
       const { server } = segment.line
       return (
-        <ServerFact server={server}>
+        <ServerFact server={server} showsPing={wide}>
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
@@ -193,7 +193,7 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
       }
       const { server } = line
       return (
-        <ServerFact server={server} lastKnown={line.lastKnown}>
+        <ServerFact server={server} lastKnown={line.lastKnown} showsPing={wide}>
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
             <Flag code={server.country.code} />
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>

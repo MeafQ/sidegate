@@ -1165,7 +1165,8 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
 
   test("17. Used by wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
     owners()
-    daemon.set({ slots: new Map(["eu", "home", "lab", "office", "kids"].map((id) => daemon.slot(id)).map((slot) => [slot.id, { ...slot, name: { eu: "Home", home: "Apple TV" }[slot.id] ?? slot.name }])) })
+    const direct = (id, name) => [id, slotView(id, 3, { name, exit: { kind: "server", server: "l-ams" } })]
+    daemon.set({ slots: new Map([direct("eu", "Home"), direct("home", "Apple TV"), direct("lab", "Lab")]) })
     let wrapped = 0
     for (const width of [900, 1024, 1100, 1280]) {
       const { page, close } = await open("servers", { width })
@@ -1554,21 +1555,23 @@ describe("a pasted source's servers one at a time", () => {
       server: serverId, appliedServer: serverId,
       runtime: { ...slotView(id, 2, { name, exit: { kind: "group", group: AURORA } }).runtime, applied: { kind: "up", server: serverId } },
     })
+    const directSlot = (id, name, serverId) => slotView(id, 2, { name, exit: { kind: "server", server: serverId } })
     daemon.set({
       ...lib,
       slots: new Map([
         ["tv", tv],
         ["eu", poolSlot("eu", "EU", "l-ams")],
-        ["s1", poolSlot("s1", "NL only", "l-par")],
-        ["s2", poolSlot("s2", "Work", "l-par")],
-        ["s3", poolSlot("s3", "Lab", "l-par")],
+        ["lab", poolSlot("lab", "Lab", "l-ams")],
+        ["s1", directSlot("s1", "NL only", "l-par")],
+        ["s2", directSlot("s2", "Work", "l-par")],
+        ["s3", directSlot("s3", "Backup", "l-par")],
       ]),
     })
     const { page, close } = await open("servers", { width: 1280 })
     try {
       for (const [serverLabel, wantShown] of [
         ["Frankfurt", ["Apple TV", "Home #5"]],
-        ["Amsterdam", ["EU", "All Aurora"]],
+        ["Amsterdam", ["All Aurora"]],
         ["Paris", ["NL only Work +1"]],
       ]) {
         const presses = rowOf(page, serverLabel).locator("td[data-col=usedBy]").locator("a, button")
@@ -1663,12 +1666,13 @@ describe("a pasted source's servers one at a time", () => {
       await page.getByRole("button", { name: "Remove Source filter" }).click()
 
       const more = rowOf(page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+      assert.equal(await shownWords(more), "All Aurora", "cell leads with immediate active parent exit")
       await more.click()
-      const popover = page.getByRole("dialog", { name: "Used by 2 routes" })
+      const popover = page.getByRole("dialog", { name: "Used by 1 exit" })
       await popover.waitFor()
       const carryLines = await popover.locator("[data-slot=carry]").evaluateAll((els) => els.map((el) => [...el.querySelectorAll("a")].map((a) => a.title)))
-      assert.deepEqual(carryLines, [["Apple TV", "Home #1"], ["Living room", "Home #1"]], "popover matches 1-route 2-hop client · route format without extra pool suffix")
-      assert.equal(await popover.locator("svg.lucide-arrow-right").count(), 0, "no extra arrow hop in Used by popover")
+      assert.deepEqual(carryLines, [["All Aurora", "Home #1"]], "popover groups by active exit and deduplicates shared routes (U1)")
+      assert.match(await popover.innerText(), /All Aurora\s+active for\s+Home\s+#1/)
       await page.keyboard.press("Escape")
 
       const pingBtn = rowOf(page, "Paris").locator("td[data-col=ping] button")
@@ -1676,7 +1680,9 @@ describe("a pasted source's servers one at a time", () => {
       await pingBtn.hover()
       const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
       await card.waitFor()
-      assert.match(await card.innerText(), /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/)
+      const cardText = await card.innerText()
+      assert.match(cardText, /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+/)
+      assert.doesNotMatch(cardText, /Last ping/, "delta-only peek omits Last ping on wide where p50 / p95 is already shown")
       await rowOf(page, "Paris").locator("[data-slot=server-name]").click()
       const details = page.getByRole("dialog", { name: "Paris" })
       await details.waitFor()

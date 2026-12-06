@@ -14,15 +14,15 @@ import { countryDrawing } from "@/components/flag"
 import { CarryingMark, offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { CarryLine, EntityMark, NameRun, USED_BY_MORE_TRIGGER, UsedBy } from "@/components/entity"
-import { ageLine, DotMark, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
+import { CarryGroups, EntityMark, NameRun, USED_BY_MORE_TRIGGER, UsedBy, UseMark } from "@/components/entity"
+import { ageLine, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { failedAt, stabilityOf } from "@/lib/failures"
 import { lastOnlineWords, RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
-import { carryCell, carryName, carryUses, exitAt, type Carry } from "@/lib/slots"
+import { carryCell, carryGroupWords, carryUses, exitAt, groupCarries, usageWords, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
@@ -31,34 +31,28 @@ const ownPress = { onClick: (e: MouseEvent) => e.stopPropagation() }
 const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />
 
 /** The Used by cell. One route carried: its client and how it reaches the server, as every Used by links them (`UsedBy`), `dense`. More:
- * the first two clients, each after its dot, and how many more routes past them, a button whose popover names every route as links,
- * each with its Exit. The clients wrap as a run's links do (`NameRun`), the count and chevron on the last name's last line, so
- * nothing is cut at the cell's edge. Each dot in the button is decoration: its label says what it shows, then names every route. */
+ * its first two immediate parent exits (direct pins or active pools) and how many more past them, opening a grouped popover (`CarryGroups`)
+ * naming each parent and what routes or clients actively ride it on this server. */
 function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   const [open, setOpen] = useState(false)
   const cell = carryCell(carries)
   if (cell === null) return <Quiet>—</Quiet>
   if (carries.length === 1) return <span {...ownPress} className="block min-w-0 whitespace-normal"><UsedBy uses={carryUses(carries[0] as Carry)} wrap dense /></span>
-  /* Its dots are drawn, not words, so its label names the clients as their words read. */
-  const shown = `${cell.lead.map(({ name }) => name).join(", ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
-  const label = `Used by ${shown}, ${carries.length} routes: ${carries.map(carryName).join(", ")}`
+  const groups = groupCarries(carries)
+  /* Its marks are drawn, not words, so its label holds the visible parent words (WCAG 2.5.3) then names every group. */
+  const shown = `${cell.lead.map(usageWords).join(" ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
+  const label = `Used by ${shown}: ${groups.map(carryGroupWords).join(", ")}`
   return (
     <span {...ownPress} className="flex min-w-0">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" data-slot="used-by-more" aria-label={label}
             className={cn(USED_BY_MORE_TRIGGER, "-my-1.5 block min-h-7 min-w-0 whitespace-normal")}>
-            <NameRun names={cell.lead.map(({ id, name, dot }) => ({ key: id, name, mark: <DotMark look={dot} decorative /> }))} more={cell.more} end={MORE_CHEVRON} />
+            <NameRun names={cell.lead.map((u, i) => ({ key: `${i}:${u.kind}:${usageWords(u)}`, name: usageWords(u), mark: <UseMark use={u} /> }))} more={cell.more} end={MORE_CHEVRON} />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="left" align="start" aria-label={`Used by ${carries.length} routes`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
-          <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
-            {carries.map((c, i) => (
-              <li key={i} data-slot="carry" className="min-w-0">
-                <CarryLine carry={c} onFollow={() => setOpen(false)} />
-              </li>
-            ))}
-          </ul>
+        <PopoverContent side="left" align="start" aria-label={`Used by ${groups.length} ${groups.length === 1 ? "exit" : "exits"}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
+          <CarryGroups groups={groups} onFollow={() => setOpen(false)} />
         </PopoverContent>
       </Popover>
     </span>
@@ -330,7 +324,7 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
     const lines: Line[] = [
       { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
       { name: "Last online", words: lastOnline },
-      { name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> },
+      ...(!wide ? [{ name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> }] : []),
       ...(age ? [ageLine(`Measured ${age}`, age)] : []),
       ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
     ]

@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { HOVER_GROUND, LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet, TONE_TEXT } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
-import { carryUses, exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type Carry, type PoolKind, type Use } from "@/lib/slots"
+import { exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -104,8 +104,8 @@ const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
 /** Shared trigger styling for collapsed `Used by` popovers (`UsedBy` and `UsedByCell`). */
 export const USED_BY_MORE_TRIGGER = cn(HOVER_GROUND, "text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors outline-none")
 
-/** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` triggers and sizers. */
-function UseMark({ use }: { use: Use }) {
+/** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
+export function UseMark({ use }: { use: Use }) {
   switch (use.kind) {
     case "client": return <DotMark look={use.dot} decorative />
     case "route": return <EntityMark kind="route" />
@@ -344,7 +344,24 @@ export function UsedBy({ uses, labelled = false, wrap = false, dense = false, on
   )
 }
 
-/** One live carry on a server: its client and route (or pool), matching the 1-route table cell across popovers and details. */
-export function CarryLine({ carry, onFollow }: { carry: Carry; onFollow?: () => void }) {
-  return <UsedBy uses={carryUses(carry)} wrap onFollow={onFollow} />
+/** Exit-grouped server `Used by` list (U1) shared by `UsedByCell`'s popover and `ServerDetails`: direct pins first, then pools
+ * and sources naming the deduplicated routes or clients currently riding each exit on this server. */
+export function CarryGroups({ groups, onFollow }: { groups: readonly CarryGroup[]; onFollow?: () => void }) {
+  return (
+    <ul data-slot="carries" className="flex min-w-0 flex-col divide-y">
+      {groups.map((g) => (
+        <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-1.5 pointer-coarse:py-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <UseLink use={g.parent} wrap onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
+            {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">active for</Quiet>}
+          </span>
+          {g.through.length > 0 && (
+            <span className="pl-5">
+              <UseRun uses={g.through} wrap dense onFollow={onFollow} />
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
 }

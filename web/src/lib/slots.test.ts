@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryUses, poolKind, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryCell, carryGroupWords, carryUses, groupCarries, poolKind, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -610,11 +610,30 @@ describe("the Servers table's Used by cell", () => {
     assert.deepEqual(carryUses(carry("Slot 1", home(2))), [client("Slot 1"), home(2)])
     assert.deepEqual(carryUses(carry("Slot 1")), [client("Slot 1")])
   })
-  test("leads with two clients and counts the routes past them", () => {
+  test("groups carries by immediate exit/parent (direct pins first, deduplicated active pool riders) and leads cell with first two parents", () => {
+    const acme = { kind: "pool", exit: { kind: "source", source: "acme" } as Exit, name: "Acme", pool: "remote" } as const
     assert.equal(carryCell([]), null)
     assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2")]), { lead: [client("Slot 1"), client("Slot 2")], more: 0 })
     assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2"), carry("Slot 3")]), { lead: [client("Slot 1"), client("Slot 2")], more: 1 })
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", home(1))]), { lead: [client("Slot 1")], more: 1 })
+    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", home(1))]), { lead: [client("Slot 1"), home(1)], more: 0 })
+    const grouped = groupCarries([
+      carry("EU", acme, acme),
+      carry("Lab", acme, acme),
+      carry("Apple TV", home(1), eu),
+      carry("Living room TV", home(1), eu),
+      carry("NL only"),
+    ])
+    assert.deepEqual(grouped.map(carryGroupWords), [
+      "NL only",
+      "Acme (EU, Lab)",
+      "EU (Home #1)",
+    ])
+    assert.deepEqual(carryCell([
+      carry("EU", acme, acme),
+      carry("Lab", acme, acme),
+      carry("Apple TV", home(1), eu),
+      carry("Living room TV", home(1), eu),
+    ]), { lead: [acme, eu], more: 0 })
   })
 })
 
