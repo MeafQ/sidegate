@@ -287,7 +287,7 @@ function RowDetail({ row, detail, idPrefix }: { row: Row; detail: Detail; idPref
 function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <div data-slot="lists-table" className="overflow-hidden rounded-lg border">
-      <Table className="-mb-px table-fixed">
+      <Table className="table-fixed">
         <colgroup><col className="w-[44%]" /><col /><col className="w-60" /></colgroup>
         <TableHeader>
           <TableRow>

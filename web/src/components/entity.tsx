@@ -59,7 +59,7 @@ export function UseLink({ use, wrap = false, onFollow, className }: { use: Use; 
       <>
         <TextLink asChild className={cn(LINK, className)}>
           <Link to="/" state={revealing(use.id)} onClick={onFollow} title={use.reverts ? `${use.name} reverts to this after its timed switch` : use.name}>
-            <DotMark look={use.dot} decorative />
+            <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span>
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
           </Link>
         </TextLink>
@@ -107,7 +107,7 @@ export const USED_BY_MORE_TRIGGER = cn(HOVER_GROUND, "text-foreground hover:text
 /** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
 export function UseMark({ use }: { use: Use }) {
   switch (use.kind) {
-    case "client": return <DotMark look={use.dot} decorative />
+    case "client": return <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span>
     case "route": return <EntityMark kind="route" />
     case "pool": return use.pool !== null ? <EntityMark kind={use.pool} /> : null
   }
@@ -228,7 +228,7 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
   const itemEls = uses.map((u) => {
     const el = document.createElement("span")
     el.className = "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
-    const markSize = u.kind === "client" ? "size-2" : u.kind === "route" || u.pool !== null ? "size-3.5" : null
+    const markSize = u.kind === "client" || u.kind === "route" || u.pool !== null ? "size-3.5" : null
     if (markSize) {
       const m = document.createElement("span")
       m.className = `inline-block shrink-0 ${markSize}`
