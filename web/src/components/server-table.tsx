@@ -229,8 +229,8 @@ export type Column = {
 
 const sourceName = (sources: readonly SourceView[], id: string) => sources.find((x) => x.id === id)?.name ?? "Removed"
 /** Draws a value as `facet` does. Every cell of a filterable column goes through here. */
-const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wordsClassName?: string) =>
-  facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, { sources, ticked: null })} wordsClassName={wordsClassName} />
+const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wordsClassName?: string, titled = true) =>
+  facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, { sources, ticked: null })} wordsClassName={wordsClassName} titled={titled} />
 
 /** The box: a server's tick in the group, saved at once (`TickBox`). It says nothing of membership, which the rows' dimming does. Its
  * 44px coarse hit area fits the row, which is as tall under a finger. */
@@ -243,7 +243,7 @@ function StatusCell({ server, r }: { server: ServerView; r: Row }) {
   const { rating, why } = rate(server)
   return (
     <span role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")} className={cn("flex", !server.health.current && "opacity-50 grayscale")}>
-      {draw(STATUS, rating, r, "sr-only")}
+      {draw(STATUS, rating, r, "sr-only", false)}
     </span>
   )
 }

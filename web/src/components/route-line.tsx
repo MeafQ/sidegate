@@ -97,7 +97,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
       return (
         <PoolFact exit={state.exit} view={view} servers={servers}>
-          <button type="button" data-slot="offline-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+          <button type="button" data-slot="active-server" className={cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
             <ToneNote tone="bad" className="flex-1"><span className="truncate">Offline</span></ToneNote>{" "}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet>
           </button>
@@ -109,7 +109,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       if (!server) return <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
       return (
         <ServerFact server={server} offline={state.reason}>
-          <button type="button" data-slot="offline-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
+          <button type="button" data-slot="active-server" className={cn("tap -mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL)}>
             <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
           </button>
         </ServerFact>
