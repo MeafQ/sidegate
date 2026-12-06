@@ -295,22 +295,21 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             <TableHead className="text-right"><span className="sr-only">Actions</span></TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className="[&_tr:last-child]:border-b">
-          {rows.map((row, i) => {
+        <TableBody className="[&_tr:last-child]:border-b [&_tr:last-child]:border-b-transparent">
+          {rows.map((row) => {
             const open = opens.expanded.has(row.list.id)
-            const hasNext = i < rows.length - 1
             return (
               <Fragment key={row.list.id}>
                 <TableRow data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && [row.found === null && [OPEN_GROUND, "hover:bg-muted/35 dark:hover:bg-muted/25"]], ROW, (open || !hasNext) && "border-b-transparent")}>
+                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && [row.found === null && [OPEN_GROUND, "hover:bg-muted/35 dark:hover:bg-muted/25"]], ROW, open && "border-b-transparent")}>
                   <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" withCount /></TableCell>
                   <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy uses={usesOf(row, view, test)} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
                   <TableRow data-slot="list-detail-row" data-hit={row.found !== null || undefined}
-                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", row.found === null && [OPEN_GROUND, "hover:bg-muted/30 dark:hover:bg-muted/20"], HIT_ROW, !hasNext && "border-b-transparent")}>
+                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", row.found === null && [OPEN_GROUND, "hover:bg-muted/30 dark:hover:bg-muted/20"], HIT_ROW)}>
                     <TableCell colSpan={3} className="pt-1 pr-3 pb-4 pl-9 whitespace-normal"><RowDetail row={row} detail={detail} idPrefix="list-detail" /></TableCell>
                   </TableRow>
                 )}
