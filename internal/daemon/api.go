@@ -955,6 +955,7 @@ type HealthDTO struct {
 	Incidents7d        int        `json:"incidents7d"`
 	SeenDays           float64    `json:"seenDays"`        // Days seen working, decayed: what pays the factor down.
 	SeenWorking7dMs    *int64     `json:"seenWorking7dMs"` // Null until the record has kept it for the whole week or since the server was first seen.
+	LastOnlineAt       *time.Time `json:"lastOnlineAt"`    // The newest passing check (ping or heartbeat), null if never seen online.
 	LastFailureAt      *time.Time `json:"lastFailureAt"`
 	FirstSeenAt        *time.Time `json:"firstSeenAt"`
 }

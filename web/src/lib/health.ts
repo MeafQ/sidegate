@@ -45,3 +45,7 @@ export const pingSpoken = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["healt
 /** "12d ago" when the record's pings are over a day old, since a dormant server's ping is a memory. */
 export const pingAge = ({ pingP50Ms, pingAt }: ServerView["health"], now = Date.now()): string | null =>
   pingP50Ms !== null && pingAt && now - Date.parse(pingAt) > DAY ? ago(pingAt, now) : null
+
+/** When a server last passed a check (ping or heartbeat): "3d ago", "just now", or "Never". */
+export const lastOnlineWords = ({ lastOnlineAt }: Pick<ServerView["health"], "lastOnlineAt">, now = Date.now()): string =>
+  lastOnlineAt ? ago(lastOnlineAt, now) : "Never"

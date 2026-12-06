@@ -22,7 +22,7 @@ export const server = (id, label, cc, ping, rest = {}) => ({
   id, source: "aurora", label, name: { remarks: label, tag: null }, home: id, number: null, country: { code: cc, source: "rule" }, presence: "present", supported: true, udp: "passed",
   seen: [{ config: label, configKey: id, tag: "", position: 1 }],
   protocol: "vless", transport: "tcp", missingSince: null,
-  health: { verdict: "succeeded", checkedAt: H(0.1), pingAt: ping === null ? null : H(0.1), current: true, pingP50Ms: ping, pingP95Ms: ping === null ? null : Math.round(ping * 1.4), newConnectionP50Ms: ping === null ? null : ping * 3, newConnectionP95Ms: ping === null ? null : ping * 5, score: ping === null ? null : Math.round(ping * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: null, firstSeenAt: H(24 * 30) },
+  health: { verdict: "succeeded", checkedAt: H(0.1), pingAt: ping === null ? null : H(0.1), current: true, pingP50Ms: ping, pingP95Ms: ping === null ? null : Math.round(ping * 1.4), newConnectionP50Ms: ping === null ? null : ping * 3, newConnectionP95Ms: ping === null ? null : ping * 5, score: ping === null ? null : Math.round(ping * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastOnlineAt: ping === null ? null : H(0.1), lastFailureAt: null, firstSeenAt: H(24 * 30) },
   ...rest,
 })
 

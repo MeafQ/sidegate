@@ -13,7 +13,7 @@ const THURSDAY = "2026-11-12T05:10:00Z"
 
 const health = (patch: Partial<ServerView["health"]> = {}): ServerView["health"] => ({
   verdict: "succeeded", checkedAt: ago(5 * MIN), pingAt: ago(5 * MIN), current: true, pingP50Ms: 40, pingP95Ms: 56, newConnectionP50Ms: 120,
-  newConnectionP95Ms: 200, score: 42, factor: 1.04, incidents7d: 0, seenDays: 5, seenWorking7dMs: 7 * DAY, lastFailureAt: null, firstSeenAt: ago(30 * DAY),
+  newConnectionP95Ms: 200, score: 42, factor: 1.04, incidents7d: 0, seenDays: 5, seenWorking7dMs: 7 * DAY, lastOnlineAt: ago(5 * MIN), lastFailureAt: null, firstSeenAt: ago(30 * DAY),
   ...patch,
 })
 const of = (patch: Partial<ServerView["health"]> = {}) => stabilityOf(health(patch), NOW)

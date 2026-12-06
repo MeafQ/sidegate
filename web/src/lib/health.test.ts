@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readFileSync } from "node:fs"
-import { pingAge, pingSpoken, rate, serverStanding, type ServerRating } from "./health.ts"
+import { lastOnlineWords, pingAge, pingSpoken, rate, serverStanding, type ServerRating } from "./health.ts"
 import type { LineageId, ServerView, SlotView } from "./schema.ts"
 import { slotDot } from "./slots.ts"
 
 const H = (hours: number) => new Date(Date.now() - hours * 3600e3).toISOString()
 const health: ServerView["health"] = {
   verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: 80, pingP95Ms: 110,
-  newConnectionP50Ms: 240, newConnectionP95Ms: 300, score: 87.2, factor: 1.09, incidents7d: 1, seenDays: 12, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: "2026-11-12T10:00:00Z", firstSeenAt: "2026-10-01T00:00:00Z",
+  newConnectionP50Ms: 240, newConnectionP95Ms: 300, score: 87.2, factor: 1.09, incidents7d: 1, seenDays: 12, seenWorking7dMs: 7 * 86_400_000, lastOnlineAt: H(0.1), lastFailureAt: "2026-11-12T10:00:00Z", firstSeenAt: "2026-10-01T00:00:00Z",
 }
 const server = (id: string, patch: Partial<ServerView["health"]> = {}) =>
   ({ id: id as LineageId, presence: "present", supported: true, udp: "passed", health: { ...health, ...patch } }) as ServerView
@@ -75,6 +75,11 @@ describe("a ping", () => {
     assert.equal(pingSpoken(health, true), "80 / 110 ms")
     assert.equal(pingSpoken(health, false), "80 ms, p95 110 ms")
     assert.equal(pingSpoken({ ...health, pingP50Ms: null, pingP95Ms: null }, false), "—")
+  })
+  test("lastOnlineWords formats the newest passing check or Never", () => {
+    assert.equal(lastOnlineWords({ lastOnlineAt: H(72) }), "3d ago")
+    assert.equal(lastOnlineWords({ lastOnlineAt: H(0.005) }), "just now")
+    assert.equal(lastOnlineWords({ lastOnlineAt: null }), "Never")
   })
 })
 

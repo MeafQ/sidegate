@@ -42,6 +42,7 @@
         "incidents7d": 1,
         "seenDays": 0.03970257633883138,
         "seenWorking7dMs": 3600000,
+        "lastOnlineAt": "2026-11-04T12:00:00Z",
         "lastFailureAt": "2026-11-04T11:30:00Z",
         "firstSeenAt": "2026-11-01T12:00:00Z"
       }
@@ -88,6 +89,7 @@
         "incidents7d": 0,
         "seenDays": 0,
         "seenWorking7dMs": null,
+        "lastOnlineAt": null,
         "lastFailureAt": null,
         "firstSeenAt": null
       }
@@ -134,6 +136,7 @@
         "incidents7d": 0,
         "seenDays": 0,
         "seenWorking7dMs": null,
+        "lastOnlineAt": null,
         "lastFailureAt": null,
         "firstSeenAt": null
       }
@@ -177,6 +180,7 @@
         "incidents7d": 0,
         "seenDays": 0,
         "seenWorking7dMs": null,
+        "lastOnlineAt": null,
         "lastFailureAt": null,
         "firstSeenAt": null
       }

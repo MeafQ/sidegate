@@ -188,6 +188,9 @@ func healthOf(r record, at site, now time.Time) HealthDTO {
 	if worked, known := worked7d(r, now); known {
 		out.SeenWorking7dMs = ptrTo(worked.Milliseconds())
 	}
+	if !r.Seen.At.IsZero() {
+		out.LastOnlineAt = ptrTo(r.Seen.At)
+	}
 	if n := len(r.Incidents); n > 0 {
 		out.LastFailureAt = ptrTo(r.Incidents[n-1])
 	}

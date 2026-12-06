@@ -15,11 +15,11 @@ const BASE = "/sidegate/"
 const NOW = Date.parse("2026-12-04T20:00:00Z")
 pinClock(NOW)
 const H = (hours) => new Date(NOW - hours * 3600e3).toISOString()
-const health = (p50, p95 = Math.round(p50 * 1.5)) => ({ verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: p50, pingP95Ms: p95, newConnectionP50Ms: p50 * 3, newConnectionP95Ms: p95 * 3, score: Math.round(p50 * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: null, firstSeenAt: H(24 * 30) })
+const health = (p50, p95 = Math.round(p50 * 1.5)) => ({ verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: p50, pingP95Ms: p95, newConnectionP50Ms: p50 * 3, newConnectionP95Ms: p95 * 3, score: Math.round(p50 * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastOnlineAt: H(0.1), lastFailureAt: null, firstSeenAt: H(24 * 30) })
 const config = (key, name, place, servers) => ({ key, name, place, servers, skipped: [] })
 
 const COUNTRIES = [["bg", "Bulgaria", "BG", health(50, 90)], ["de", "Germany", "DE", health(66, 240)], ["nl", "Netherlands", "NL", health(72, 110)], ["se", "Sweden", "SE", health(100, 140)], ["us", "USA", "US", health(215, 270)], ["ro", "Romania", "RO", null]]
-const unchecked = { verdict: "unknown", checkedAt: null, pingAt: null, current: false, pingP50Ms: null, pingP95Ms: null, newConnectionP50Ms: null, newConnectionP95Ms: null, score: null, factor: 1.25, incidents7d: 0, seenDays: 0, seenWorking7dMs: 0, lastFailureAt: null, firstSeenAt: H(24 * 30) }
+const unchecked = { verdict: "unknown", checkedAt: null, pingAt: null, current: false, pingP50Ms: null, pingP95Ms: null, newConnectionP50Ms: null, newConnectionP95Ms: null, score: null, factor: 1.25, incidents7d: 0, seenDays: 0, seenWorking7dMs: 0, lastOnlineAt: null, lastFailureAt: null, firstSeenAt: H(24 * 30) }
 const dead = { ...unchecked, verdict: "failed", checkedAt: H(0.1), current: true, incidents7d: 9 }
 const NO_COUNTRY = { code: null, source: "unknown" }
 const acme = [
@@ -29,12 +29,12 @@ const acme = [
 const aurora = [
   server("l-ams", "Amsterdam", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(32, 48), checkedAt: H(0.3) } }),
   server("l-fra", "Frankfurt", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(9, 14), checkedAt: H(72), current: false } }),
-  server("l-par", "Paris", null, 19, { protocol: "hysteria2", transport: "hysteria", country: NO_COUNTRY, health: { ...health(19, 45), verdict: "failed", incidents7d: 4 } }),
+  server("l-par", "Paris", null, 19, { protocol: "hysteria2", transport: "hysteria", country: NO_COUNTRY, health: { ...health(19, 45), verdict: "failed", pingAt: H(72), lastOnlineAt: H(72), seenWorking7dMs: 4 * 86_400_000, incidents7d: 4, lastFailureAt: H(72) } }),
 ]
 const MANUAL_LINKS = [
   ["m-hel", "FI", "vless", "tcp", health(28, 42), "vless://11111111-1111-1111-1111-111111111111@hel.lab.example:443?security=reality#Helsinki"],
   ["m-zur", "CH", "trojan", "tcp", health(41, 64), "trojan://secret-zur@zur.lab.example:443#Zurich"],
-  ["m-tok", "JP", "hysteria2", "hysteria", { ...health(185, 240), verdict: "failed", incidents7d: 3 }, "hysteria2://secret-tok@tok.lab.example:8443#Tokyo"],
+  ["m-tok", "JP", "hysteria2", "hysteria", { ...health(185, 240), verdict: "failed", pingAt: H(6), lastOnlineAt: H(6), seenWorking7dMs: 6 * 86_400_000, incidents7d: 3, lastFailureAt: H(6) }, "hysteria2://secret-tok@tok.lab.example:8443#Tokyo"],
 ]
 const manualItems = MANUAL_LINKS.map(([id, , , , , text]) => ({ id, entry: pastedServers(text)[0], text }))
 const manual = MANUAL_LINKS.map(([id, code, protocol, transport, h], i) => {

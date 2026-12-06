@@ -13,7 +13,7 @@ const GB = 1024 ** 3
 
 const health: ServerView["health"] = {
   verdict: "succeeded", checkedAt: at(-0.1), pingAt: at(-0.1), current: true, pingP50Ms: 80, pingP95Ms: 110,
-  newConnectionP50Ms: 240, newConnectionP95Ms: 300, score: 87.2, factor: 1.09, incidents7d: 1, seenDays: 12, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: "2026-11-12T10:00:00Z", firstSeenAt: "2026-10-01T00:00:00Z",
+  newConnectionP50Ms: 240, newConnectionP95Ms: 300, score: 87.2, factor: 1.09, incidents7d: 1, seenDays: 12, seenWorking7dMs: 7 * 86_400_000, lastOnlineAt: at(-0.1), lastFailureAt: "2026-11-12T10:00:00Z", firstSeenAt: "2026-10-01T00:00:00Z",
 }
 const server = (id: string, patch: Partial<ServerView["health"]> = {}) =>
   ({ id: id as LineageId, presence: "present", supported: true, udp: "passed", health: { ...health, ...patch } }) as ServerView

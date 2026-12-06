@@ -41,8 +41,8 @@ assert.ok(SCENE === null || ["slots", "failure", "add", "readme", "about", "upda
 const widths = (scene, list) => (SCENE === null || SCENE === scene ? list : [])
 
 const H = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
-const health = (ping) => ({ verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: ping, pingP95Ms: Math.round(ping * 1.4), newConnectionP50Ms: ping * 3, newConnectionP95Ms: ping * 5, score: Math.round(ping * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastFailureAt: null, firstSeenAt: H(24 * 30) })
-const silent = { verdict: "unknown", checkedAt: null, pingAt: null, current: false, pingP50Ms: null, pingP95Ms: null, newConnectionP50Ms: null, newConnectionP95Ms: null, score: null, factor: 1.25, incidents7d: 0, seenDays: 0, seenWorking7dMs: 0, lastFailureAt: null, firstSeenAt: H(24 * 30) }
+const health = (ping) => ({ verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true, pingP50Ms: ping, pingP95Ms: Math.round(ping * 1.4), newConnectionP50Ms: ping * 3, newConnectionP95Ms: ping * 5, score: Math.round(ping * 1.04), factor: 1.04, incidents7d: 0, seenDays: 5.2, seenWorking7dMs: 7 * 86_400_000, lastOnlineAt: H(0.1), lastFailureAt: null, firstSeenAt: H(24 * 30) })
+const silent = { verdict: "unknown", checkedAt: null, pingAt: null, current: false, pingP50Ms: null, pingP95Ms: null, newConnectionP50Ms: null, newConnectionP95Ms: null, score: null, factor: 1.25, incidents7d: 0, seenDays: 0, seenWorking7dMs: 0, lastOnlineAt: null, lastFailureAt: null, firstSeenAt: H(24 * 30) }
 const config = (key, name, place, servers) => ({ key, name, place, servers, skipped: [] })
 
 /** The reference feed as the fake daemon sends it, 6 configs of 2 servers, with pings of its own and two never measured. */

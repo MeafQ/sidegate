@@ -108,7 +108,7 @@ func TestAServersHealthFromItsRecord(t *testing.T) {
 	if got := healthOf(failed, here, t0.Add(2*time.Minute)); got.Verdict != "failed" || !got.CheckedAt.Equal(t0.Add(time.Minute)) {
 		t.Errorf("after a failure the health reads %s at %v", got.Verdict, got.CheckedAt)
 	}
-	if none := healthOf(record{}, here, t0); none.CheckedAt != nil || none.PingP50Ms != nil || none.Score != nil || none.Verdict != "unknown" || none.Factor != 1.25 {
+	if none := healthOf(record{}, here, t0); none.CheckedAt != nil || none.LastOnlineAt != nil || none.PingP50Ms != nil || none.Score != nil || none.Verdict != "unknown" || none.Factor != 1.25 {
 		t.Errorf("no record: %+v", none)
 	}
 }
@@ -125,8 +125,12 @@ func TestAPingIsAsOldAsItsNewestSampleToTheSite(t *testing.T) {
 	r, _ = r.measured(elsewhere, &sample{At: elsewhere, Site: "elsewhere", Ping: time.Second}, true).heard(result{At: elsewhere, Passed: true})
 	r, _ = r.credited(now, time.Minute).heard(result{At: now, Passed: true})
 	h := healthOf(r, here, now)
-	if h.PingAt == nil || !h.PingAt.Equal(t0.Add(2*time.Second)) || !h.CheckedAt.Equal(now) {
-		t.Errorf("ping at %v, checked at %v: want the newest sample to the site and the heartbeat", h.PingAt, h.CheckedAt)
+	if h.PingAt == nil || !h.PingAt.Equal(t0.Add(2*time.Second)) || !h.CheckedAt.Equal(now) || h.LastOnlineAt == nil || !h.LastOnlineAt.Equal(now) {
+		t.Errorf("ping at %v, checked at %v, lastOnline at %v: want the newest sample to the site and the heartbeat", h.PingAt, h.CheckedAt, h.LastOnlineAt)
+	}
+	failed, _ := r.heard(result{At: now.Add(time.Minute)})
+	if hFail := healthOf(failed, here, now.Add(2*time.Minute)); hFail.LastOnlineAt == nil || !hFail.LastOnlineAt.Equal(now) {
+		t.Errorf("after failure lastOnlineAt = %v, want preserved pass timestamp %v", hFail.LastOnlineAt, now)
 	}
 	if fresh := healthOf(r, "new-site", now); fresh.PingAt != nil {
 		t.Errorf("a site with no sample has a ping from %v", *fresh.PingAt)

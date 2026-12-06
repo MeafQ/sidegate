@@ -39,6 +39,7 @@
         "incidents7d": 0,
         "seenDays": 0,
         "seenWorking7dMs": null,
+        "lastOnlineAt": null,
         "lastFailureAt": null,
         "firstSeenAt": null
       }

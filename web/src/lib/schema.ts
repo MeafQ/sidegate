@@ -649,6 +649,8 @@ export const ServerView = z.strictObject({
     seenDays: z.number().nonnegative(),
     /** How long its checks found it up in the last 7 days, in ms. Null until the daemon has kept it for the whole week, or since it was first seen. */
     seenWorking7dMs: z.number().int().nonnegative().nullable(),
+    /** The newest passing check (ping or heartbeat), null if never seen online. */
+    lastOnlineAt: Time.nullable(),
     /** When its newest failure began: an outage's start, or a slowness move off it. */
     lastFailureAt: Time.nullable(),
     firstSeenAt: Time.nullable(),
