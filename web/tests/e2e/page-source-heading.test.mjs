@@ -326,6 +326,7 @@ describe("a source's heading", () => {
           assert.ok(boxes.facts.every((b) => b.height <= 28), `${where}: no fact takes a second line`)
         }
         if (width < 1280) assert.ok(boxes.facts.every((b) => b.top >= boxes.name.bottom), `${where}: every fact is under the name`)
+        if (width === 1024) assert.equal(new Set(boxes.facts.map((b) => Math.round(b.top))).size, 1, `${where}: wrapped facts span full width on one line`)
         assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${where}: no sideways scrolling`)
       } finally {
         await close()
@@ -1676,7 +1677,7 @@ describe("a source's heading", () => {
     }
   })
 
-  test("an unread announcement shows a sidebar mark and notice bar; Mark read hides both across reload into a re-openable toolbar popover; new text re-shows unread", async () => {
+  test("an unread announcement shows a sidebar mark and notice bar; Mark read hides both across reload into a borderless metadata Fact; new text re-shows unread", async () => {
     seedTroubled()
     const firstText = "Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes."
     const { page, close } = await open("sources/steady", { width: 1280 })
@@ -1685,37 +1686,32 @@ describe("a source's heading", () => {
       await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
       const bar = headingOf(page).locator("[data-slot=announcement]")
       await bar.getByText(firstText).waitFor()
-      assert.equal(await headingOf(page).locator("[data-slot=announcement-trigger]").count(), 0, "no toolbar button while unread")
+      assert.equal(await headingOf(page).locator("[data-slot=announcement-trigger]").count(), 0, "no inline fact trigger while unread")
 
       const markRead = bar.getByRole("button", { name: "Mark read" })
       await markRead.focus()
       await page.keyboard.press("Enter")
       await until(async () => (await bar.count()) === 0, "notice bar hides after Mark read")
       await until(async () => (await steadyRow.locator("[data-slot=announcement-mark]").count()) === 0, "sidebar mark clears after Mark read")
-      const trigger = headingOf(page).locator("[data-slot=announcement-trigger]")
+      const trigger = headingOf(page).locator("[data-slot=source-facts] [data-slot=announcement-trigger]")
       await trigger.waitFor()
-      await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute("data-slot"))) === "announcement-trigger", "Mark read hands keyboard focus to toolbar megaphone")
+      assert.equal(await trigger.evaluate((el) => getComputedStyle(el).borderTopWidth), "0px", "read trigger is borderless inside source-facts")
+      await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute("data-slot"))) === "announcement-trigger", "Mark read hands keyboard focus to read megaphone fact")
 
       // Persists across reload.
       await page.reload()
-      await headingOf(page).locator("[data-slot=announcement-trigger]").waitFor()
+      await trigger.waitFor()
       assert.equal(await headingOf(page).locator("[data-slot=announcement]").count(), 0, "still hidden after reload")
       assert.equal(await steadyRow.locator("[data-slot=announcement-mark]").count(), 0, "sidebar mark stays clear after reload")
 
-      // Re-openable popover shows message and Mark unread restores notice bar + sidebar mark and hands focus back.
-      await headingOf(page).locator("[data-slot=announcement-trigger]").click()
-      const pop = page.getByRole("dialog", { name: "Provider message" })
+      // Hover/click opens plain Fact card with message text only (no "Provider message" footer, no "Mark unread" button).
+      await trigger.hover()
+      const pop = card(page)
       await pop.getByText(firstText).waitFor()
-      const markUnread = pop.getByRole("button", { name: "Mark unread" })
-      await markUnread.focus()
-      await page.keyboard.press("Enter")
-      await bar.getByText(firstText).waitFor()
-      await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
-      await until(async () => (await page.evaluate(() => document.activeElement?.textContent?.trim())) === "Mark read", "Mark unread hands keyboard focus back to Mark read")
+      assert.equal((await pop.innerText()).trim(), firstText, "plain card holds only the message text")
+      assert.equal(await pop.getByRole("button", { name: "Mark unread" }).count(), 0, "no Mark unread button")
 
-      // Mark read again, then provider updates text -> automatically flips back to unread.
-      await bar.getByRole("button", { name: "Mark read" }).click()
-      await until(async () => (await bar.count()) === 0, "hidden again")
+      // Provider updates text -> automatically flips back to unread.
       const nextText = "Scheduled upgrade on Tuesday at 01:00 UTC."
       const steady = daemon.source("steady")
       daemon.set({ sources: new Map(daemon.sources().map((x) => [x.id, x.id === "steady" ? { ...steady, origin: { ...steady.origin, provider: { ...steady.origin.provider, announcement: nextText } } } : x])) })
