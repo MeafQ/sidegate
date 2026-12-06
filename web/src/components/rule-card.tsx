@@ -46,8 +46,9 @@ export const MATCHES = "col-span-2 @min-[52rem]/main:col-span-1"
  * matches point into with an →. */
 export const RIGHT = "flex min-w-0 items-center gap-2"
 export const EXIT_WIDTH = "min-w-0 flex-1 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
-/** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. */
-export const LATENCY = "flex min-w-22 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @min-[52rem]/main:w-28"
+/** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. Switches to fixed `w-28` at `@row/main` (where p95
+ * becomes visible) so Exit picker right edges align across every rule at mid-widths as well as wide. */
+export const LATENCY = "flex min-w-22 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
 /** The controls' track, one icon button, which Everything else keeps empty so its Exit lines up. */
 export const CONTROLS = "flex w-7 shrink-0 items-center justify-end"
 /** What leads the Exit on a narrow page: a ↳ centred in column 1, straight under the grip and rule number. */

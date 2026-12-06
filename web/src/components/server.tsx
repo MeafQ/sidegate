@@ -117,6 +117,19 @@ export function StabilityCell({ stability, side = "left", align, className }: { 
   )
 }
 
+/** A server's offline status words shared across `ServerFact`, the Servers table's offline `PingCell`, and `ExitMenu`:
+ * `"Offline · Not responding"`, `"Offline · Missing since …"`, or `"Offline · Xray can't run it"`. Returns `null` when online. */
+export function offlineStatusLine(server: ServerView, now: number, offline: string | null = null): string | null {
+  const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
+  if (statusWords === null) return null
+  const standing = serverStanding(server)
+  const detail = standing === "unsupported" ? "Xray can't run it"
+    : standing === "missing" ? (server.missingSince ? `Missing since ${ago(server.missingSince, now)}` : "Removed from source")
+    : rate(server).rating === "bad" ? "Not responding"
+    : null
+  return detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
+}
+
 /** The one card of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles, and Route
  * popovers: the server, `LAST_KNOWN` where no pass vouches for it now, its offline status (when down), its ping (struck through
  * when offline), and its stability. `compact` speaks p50 alone (matching triggers that hide p95, such as `RouteRows`). */
@@ -127,16 +140,11 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const wide = useMainWide(40) && !compact
   const stability = stabilityOf(server.health, now)
   const named = lastKnown ? LAST_KNOWN : "Server"
-  const isBad = offline !== null || rate(server).rating === "bad"
   const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
-  const standing = serverStanding(server)
-  const detail = standing === "unsupported" ? "Xray can't run it"
-    : standing === "missing" ? (server.missingSince ? `Missing since ${ago(server.missingSince, now)}` : "Removed from source")
-    : rate(server).rating === "bad" ? "Not responding"
-    : null
+  const statusLine = offlineStatusLine(server, now, offline)
+  const isBad = statusLine !== null
   const pingText = pingPair(server.health)
   const hasPing = server.health.pingP50Ms !== null && server.health.pingP95Ms !== null
-  const statusLine = statusWords === null ? null : detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
   const lines = (): Line[] => [
     { name: named, words: server.label },
     ...(statusLine !== null ? [{ name: "Status", words: statusLine, drawn: <Toned tone="bad">{statusLine}</Toned> }] : []),

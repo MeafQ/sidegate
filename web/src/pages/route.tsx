@@ -387,7 +387,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : [FALLBACK, defSegment.down && DOWN], defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
-              <div className={cn(MATCHES, "flex min-h-10 min-w-0 items-center px-2")}>
+              <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @min-[52rem]/main:min-h-10")}>
                 <Fact label="Everything else" lines={[{ words: "Traffic that no rule above matches" }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
                   <span>Everything else</span>
                   <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />

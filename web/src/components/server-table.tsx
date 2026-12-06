@@ -11,14 +11,14 @@ import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
-import { CarryingMark, STABILITY_HEADER, StabilityCell } from "@/components/server"
+import { CarryingMark, offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
 import { CarryLine, EntityMark, NameRun, UsedBy } from "@/components/entity"
-import { ageLine, DotMark, PingFigures, Quiet, RatingMark } from "@/components/status"
+import { ageLine, DotMark, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
-import { stabilityOf } from "@/lib/failures"
+import { failedAt, stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
@@ -312,17 +312,25 @@ function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
 const PING_WIDE = "@max-[49.5rem]/main:hidden"
 
 /** "25 / 35 ms", and the typical ping alone on a phone, against the column's right edge. A ping over a day old is muted, and its
- * card says how old. */
-function PingCell({ health, offline }: { health: ServerView["health"]; offline: boolean }) {
+ * card says how old. An offline server's last ping is struck through and opens the shared structured offline rows (`Status`,
+ * `Last ping`, `Measured`, `Last failure`), matching `ServerFact` and `ExitMenu`. */
+function PingCell({ server, now }: { server: ServerView; now: number }) {
+  const { health } = server
   const wide = useMainWide(49.5)
-  const age = pingAge(health)
+  const age = pingAge(health, now)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
-  /* An offline server's last ping is struck through and opens a Fact card, matching aged pings in the same column. */
-  if (offline) {
-    const lines = [{ words: "Before it went offline" }, ...(age ? [ageLine(`Measured ${age}`, age)] : [])]
+  const status = offlineStatusLine(server, now)
+  if (status !== null) {
+    const pingText = pingPair(health)
+    const lines: Line[] = [
+      { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
+      { name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> },
+      ...(age ? [ageLine(`Measured ${age}`, age)] : []),
+      ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
+    ]
     return (
-      <Fact lines={lines} label={`${pingSpoken(health, wide)}, before it went offline${age ? `, measured ${age}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
+      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}${age ? `, measured ${age}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
         <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
       </Fact>
     )
@@ -355,7 +363,7 @@ export const COLUMNS: Column[] = [
   { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-28",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
   { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
-    render: (s) => <PingCell health={s.health} offline={isOffline(s)} /> },
+    render: (s, r) => <PingCell server={s} now={r.now} /> },
   /* Narrow, Stability is 64px so Name keeps 142px at 360px, its header's ground 2px past its words and 4px from Ping, so under a
    * finger its words and focus ring fit the column. The columns after Name keep to what they draw, so at 1280px a config's
    * EDGE-STANDBY name is whole. Where Test hides it is the last column drawn, so it keeps the table's 12px edge, as the last column

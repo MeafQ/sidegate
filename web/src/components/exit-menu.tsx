@@ -12,12 +12,12 @@ import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/co
 import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
-import { cardLines, GroupDot, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
+import { cardLines, GroupDot, offlineStatusLine, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Held, type Line } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
-import { pingAge, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { pingAge, pingPair, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
@@ -66,27 +66,31 @@ function optionCards(highlighted: string, setHighlighted: (row: string) => void,
 type OptionCards = ReturnType<typeof optionCards>
 
 /** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. Offline servers strike and
- * mute their last ping and note their status in the card, matching the Servers table and ServerDetails. */
-function Stats({ health, age, stability, offline = false, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offline?: boolean; hover: Held }) {
+ * mute their last ping and show the shared status and last-ping lines in the card, matching `ServerFact` and the Servers table. */
+function Stats({ health, age, stability, offlineStatus = null, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offlineStatus?: string | null; hover: Held }) {
+  const offline = offlineStatus !== null
+  const p50 = health?.pingP50Ms ?? null
+  const p95 = health?.pingP95Ms ?? null
+  const hasPing = p50 !== null && p95 !== null
+  const pingText = health && hasPing ? pingPair(health) : null
   const lines: Line[] = [
-    ...(offline ? [{ name: "Status", words: "Offline", drawn: <Toned tone="bad">Offline</Toned> }] : []),
+    ...(offlineStatus !== null ? [{ name: "Status", words: offlineStatus, drawn: <Toned tone="bad">{offlineStatus}</Toned> }] : []),
+    ...(offline && pingText !== null ? [{ name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> }] : []),
     ...cardLines(stability),
     ...(age ? [ageLine(`Ping measured ${age}`, age)] : []),
   ]
-  const p50 = health?.pingP50Ms ?? null
-  const p95 = health?.pingP95Ms ?? null
-  const ping = p50 === null || p95 === null ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
+  const ping = !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
   return (
     <OptionFact lines={lines} side="right" {...hover} className={cn(CELLS, "-my-1.5 py-1.5")}>
       <span className={cn(COL.ping, (offline || age !== null || ping === "—") && "text-muted-foreground", offline && ping !== "—" && "line-through")}>{ping}</span>
       <span className={cn(COL.stability, "flex justify-end")}><StabilityMark stability={stability} /></span>
-      <span className="sr-only">{offline ? `Offline. ${stability.heard}` : stability.heard}</span>
+      <span className="sr-only">{offlineStatus !== null ? `${offlineStatus}. ${stability.heard}` : stability.heard}</span>
     </OptionFact>
   )
 }
 
 function ServerStats({ server, now, hover }: { server: ServerView; now: number; hover: Held }) {
-  return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} offline={rate(server).rating === "bad"} hover={hover} />
+  return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} offlineStatus={offlineStatusLine(server, now)} hover={hover} />
 }
 
 /** A group's, source's or All servers' facts are its first choice's. One with no first choice, or with one the page hasn't read, has
@@ -210,6 +214,7 @@ const optionKeywords = (server: ServerView, source: string) => [server.label, so
 function ServerOption({ server, source, chosen = false, children, ...item }: {
   server: ServerView; source: string; chosen?: boolean; children: ReactNode
 } & Omit<ComponentProps<typeof PickerItem>, "value" | "keywords" | "children" | "className" | "current" | "lead" | "aside">) {
+  const offline = rate(server).rating === "bad"
   return (
     <PickerItem current={chosen} className="items-start" value={optionValue(server)} keywords={optionKeywords(server, source)} lead={<RatingDot server={server} />} aside={children} {...item}>
       <span className="flex h-[1.625em] shrink-0 items-center"><Flag code={server.country.code} /></span>
@@ -224,6 +229,8 @@ function ServerOption({ server, source, chosen = false, children, ...item }: {
           {/* Cut by overflow alone: truncate's nowrap would drop the space before the dot. */}
           <Quiet className="min-w-0 whitespace-pre @min-[24rem]/menu:overflow-hidden @min-[24rem]/menu:text-ellipsis">{" "}· {source}</Quiet>
         </span>
+        {/* Mirrors ExitOption's trouble subline so a selected offline server keeps its red Offline cue even when ✓ stands in its dot's place. */}
+        {offline && <Toned tone="bad">Offline</Toned>}
       </span>
     </PickerItem>
   )

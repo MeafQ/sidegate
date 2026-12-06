@@ -122,7 +122,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon
   return (
     <span className="flex min-w-0 items-center gap-2 has-[[data-editing]]:flex-1">
-      <button type="button" aria-label={list.name} aria-expanded={open} aria-controls={open ? detail : undefined} onClick={onToggle}
+      <button type="button" aria-label={list.name} aria-expanded={open} aria-controls={open ? detail : undefined} aria-description={open ? "Collapse details" : "Expand details"} onClick={onToggle}
         className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -ml-1 inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
         <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
         <TroubledKind list={list} />

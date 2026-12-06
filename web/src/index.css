@@ -157,10 +157,9 @@
     @apply font-sans;
     text-size-adjust: 100%;
     }
-  /* an app frame, not a document: the window never rubber-bands or scrolls; the content area scrolls on its own */
+  /* an app frame, not a document: the window never rubber-bands; the content area scrolls on its own */
   html, body {
     overscroll-behavior: none;
-    overflow: hidden;
     }
 }
 /* A pressed control's hit area under a finger: at least 44px tall, centred on the control, as wide as it, so it never stacks on

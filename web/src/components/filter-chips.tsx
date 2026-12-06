@@ -155,7 +155,7 @@ function Editors({ fields, search, setSearch }: { fields: FilterField[] } & Sear
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} className="mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
           {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. Where they don't, as
             * under large text, each word gives way and is cut, so no tab stands past the popover's edge. */}
-          {fields.map((f) => <ToggleGroupItem key={f.key} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}</ToggleGroupItem>)}
+          {fields.map((f) => <ToggleGroupItem key={f.key} aria-description={isSet(f) ? "Active filter" : undefined} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
       {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />}
@@ -192,7 +192,7 @@ export function FilterHeader({ label, fields, icon: Icon }: { label: string; fie
   const on = anySet(fields)
   const Mark = Icon ?? ChevronDownIcon
   const button = (
-    <Button variant="ghost" data-active={on || undefined} className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" data-active={on || undefined} aria-description={on ? "Active filter" : undefined} className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(on ? "text-brand" : "text-muted-foreground")} />
       {Icon && <ChevronDownIcon aria-hidden className={cn("size-2.5", on ? "text-brand" : "text-muted-foreground")} />}
