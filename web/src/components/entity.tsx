@@ -350,14 +350,14 @@ export function CarryGroups({ groups, onFollow }: { groups: readonly CarryGroup[
   return (
     <ul data-slot="carries" className="flex min-w-0 flex-col divide-y">
       {groups.map((g) => (
-        <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-1.5 pointer-coarse:py-2">
+        <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-2.5 pointer-coarse:py-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <UseLink use={g.parent} wrap onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
             {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">active for</Quiet>}
           </span>
           {g.through.length > 0 && (
             <span className="pl-5">
-              <UseRun uses={g.through} wrap dense onFollow={onFollow} />
+              <UseRun uses={g.through} wrap onFollow={onFollow} />
             </span>
           )}
         </li>
