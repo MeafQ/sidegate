@@ -31,15 +31,15 @@ import { counted, listed, timeLeft } from "@/lib/format"
 import { exitWords, routeTone, ruleWords, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** A Delete icon button, plain and unred, whose card names it: outlined in a page heading, ghost in a repeated row or tile. */
-export function DeleteButton({ name, surface = "heading", disabled = false, className, ref, onDelete }: {
-  name: string; surface?: "heading" | "row"; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
+/** A Delete icon button, plain and unred, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
+export function DeleteButton({ name, surface = "bar", disabled = false, className, ref, onDelete }: {
+  name: string; surface?: "bar" | "tile"; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
 }) {
-  const row = surface === "row"
+  const ghost = surface === "tile"
   return (
     <Tip lines={[{ words: "Delete" }]}>
-      <Button ref={ref} size="icon" variant={row ? "ghost" : "outline"} aria-label={`Delete ${name}`} disabled={disabled}
-        className={cn(row && ["text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND], className)} onClick={onDelete}>
+      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={`Delete ${name}`} disabled={disabled}
+        className={cn(ghost && ["text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND], className)} onClick={onDelete}>
         <Trash2Icon />
       </Button>
     </Tip>

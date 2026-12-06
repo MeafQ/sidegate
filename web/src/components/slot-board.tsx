@@ -37,7 +37,7 @@ import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTak
 import { cn } from "@/lib/utils"
 
 
-/** A UniFi client tile header's ghost icon button, in the same size and ink as `DeleteButton`'s row chrome. Under a mouse it takes
+/** A UniFi client tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Under a mouse it takes
  * only the header's 24px; under a finger the header is its 28px, as tall as the name's line and its field, so opening or closing
  * the field moves nothing. */
 const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 not-pointer-coarse:-my-0.5"
@@ -207,7 +207,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   }
   return (
     <>
-      <DeleteButton ref={trigger} surface="row" name={slot.name} disabled={out !== null || held} className="not-pointer-coarse:-my-0.5" onDelete={() => setQuestion("asked")} />
+      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="not-pointer-coarse:-my-0.5" onDelete={() => setQuestion("asked")} />
       <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>

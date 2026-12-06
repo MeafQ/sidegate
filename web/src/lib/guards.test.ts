@@ -80,7 +80,7 @@ describe("the page's source", () => {
     assert.deepEqual(found(/\.toLocale(?:String|DateString|TimeString)\(/, [FORMAT]), [], "count, day, time, weekday or monthDay instead")
   })
 
-  test("draws an icon Delete button only through delete-dialog.tsx: outlined in headings, ghost in rows and tiles", () => {
+  test("draws an icon Delete button only through delete-dialog.tsx: outlined in headings and action bars, ghost in tiles", () => {
     assert.deepEqual(found(/\bfunction DeleteButton\b/, [DELETE]), [], "delete-dialog.tsx owns DeleteButton")
     assert.deepEqual(found(/<Button\b(?:[^>"']|=>|"[^"]*"|'[^']*')*\bsize="icon"(?:[^>"']|=>|"[^"]*"|'[^']*')*>\s*<Trash2Icon\b/, [DELETE]), [], "DeleteButton instead")
   })

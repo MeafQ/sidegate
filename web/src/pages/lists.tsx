@@ -7,7 +7,7 @@
  * list's kind icon carrying its trouble's dot on its corner and a count of nothing its red mark, the count in a card's bar instead,
  * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row, or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions: a feed's outlined
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
- * Create route for a profile, and a ghost Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
+ * outlined Create route for a profile and outlined Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
  * when several are open).
  * Variant predicate: a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
  * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Dotted, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
+import { Dotted, Fact, Tip, type Line } from "@/components/card"
 import { EntityIcon, UsedBy } from "@/components/entity"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -257,8 +257,8 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
   )
 }
 
-/** A row's actions: a feed's outlined Refresh, then a profile's Create route and Delete as quiet ghost icon buttons. A pasted list
- * has no schedule, so Delete stands alone. */
+/** A row's actions: a feed's outlined Refresh, then a profile's outlined Create route and outlined Delete, matching Refresh and
+ * Sources' action bar. A pasted list has no schedule, so Delete stands alone. */
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   const navigate = useNavigate()
   return (
@@ -266,12 +266,12 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
       {list.kind === "feed" && <FeedRefresh feed={list} />}
       {list.kind === "feed" && list.holds.kind === "profile" && (
         <Tip lines={[{ words: "Create route" }]}>
-          <Button size="icon" variant="ghost" className={cn("text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND)}
+          <Button size="icon" variant="outline" className="shrink-0"
             aria-label={`Create route from ${list.name}`} disabled={profileRules(list).length === 0}
             onClick={() => void navigate(fromProfileAt(list.id), { state: { inApp: true } })}><EntityIcon kind="route" /></Button>
         </Tip>
       )}
-      <DeleteButton surface="row" name={list.name} onDelete={() => onDelete(list)} />
+      <DeleteButton name={list.name} onDelete={() => onDelete(list)} />
     </span>
   )
 }
