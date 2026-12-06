@@ -20,7 +20,7 @@ export type RefreshTone = "warn" | "bad" | null
 
 /** The failure's reason in its tone beside its fault mark, muted where it has none. */
 const Reason = ({ reason, tone }: { reason: string; tone: RefreshTone }) =>
-  tone ? <ToneNote tone={tone}>{reason}</ToneNote> : <Quiet>{reason}</Quiet>
+  tone ? <ToneNote tone={tone} className="flex">{reason}</ToneNote> : <Quiet className="block">{reason}</Quiet>
 
 /** The failure's rows: when a refresh last worked, and the next try, or Refresh Off while paused. */
 function failureRows(worked: WorkedMark, nextIn: Span, paused: boolean): Line[] {
@@ -92,15 +92,14 @@ export function RefreshControl({
   const next: Line[] = paused
     ? [{ name: "Refresh", words: "Off" }]
     : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(intervalSeconds)}` }]
-  /* A failing refresh carries its fault's mark beside its sign, so its tone never rests on colour alone. */
+  /* A failing refresh swaps its refresh icon for its fault mark, so its tone never rests on colour alone while keeping one icon. */
   const failing = tone
   const button = (onClick?: () => void) => (
-    /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…, and while failing to hold its fault's mark. */
+    /* An icon alone stays icon-sized as it spins; where motion is reduced it widens to say Refreshing…. */
     <BusyButton variant="outline" size={shown ? "default" : "icon"}
       className={cn("font-normal tabular-nums", failing && TONE_TEXT[failing], failing && (failing === "bad" ? "border-destructive/40" : "border-warning/40"),
-        failing && !shown && !turning && "w-auto gap-1 px-1.5", showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
-      aria-label={heard} icon={<RefreshCwIcon />} busy={turning} spinning={spinning} onClick={onClick}>
-      {failing && !turning && <FaultIcon tone={failing} />}
+        showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
+      aria-label={heard} icon={failing ? <FaultIcon tone={failing} /> : <RefreshCwIcon />} busy={turning} spinning={spinning} onClick={onClick}>
       {shown && <span aria-hidden className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
       {showReduced && <span aria-hidden className="hidden motion-reduce:inline">Refreshing…</span>}
     </BusyButton>
@@ -113,11 +112,11 @@ export function RefreshControl({
       {off}
       <Popover open={open} onOpenChange={(on) => { setOpen(on); setPeek(false) }}>
         {/* The peek is shut while the card is open, so the two never stand together. */}
-        <Tip lines={peeked} held={{ open: peek && !open, onOpenChange: setPeek }}>
+        <Tip lines={peeked} align="end" held={{ open: peek && !open, onOpenChange: setPeek }}>
           <PopoverTrigger asChild ref={trigger}>{button()}</PopoverTrigger>
         </Tip>
         {/* The keys the card gives back to Refresh as it closes, as Esc does, aren't the reader reaching it: its peek stays shut. */}
-        <PopoverContent align="end" className="w-fit min-w-44 max-w-[min(18rem,calc(100vw-2rem))] gap-3 text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
+        <PopoverContent align="end" className="border-border w-fit max-w-[min(18rem,calc(100vw-2rem))] gap-2 border text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
           {failure.card}
         </PopoverContent>
       </Popover>

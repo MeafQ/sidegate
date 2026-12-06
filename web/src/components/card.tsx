@@ -294,13 +294,13 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
  * is open, and draw more than lines in it, as a server name's week does: `card` is given what draws the card around its content, and
  * says itself when it stands. That content sets its own width, and the card is as wide as it and no wider than the screen less
  * 32px. `level` places its card as it places a fact's (`Fact`). */
-export function Tip({ lines, opens = "button", held, side, level, card, children }: {
-  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
+export function Tip({ lines, opens = "button", held, side, align, level, card, children }: {
+  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; align?: Align; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
   children: ReactElement<{ onClick?: (e: MouseEvent) => void }>
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard(opens, held)
   const action = children.props.onClick
-  const at = { trigger, onOpenChange: setOpen, side, level, ...contentProps }
+  const at = { trigger, onOpenChange: setOpen, side, align, level, ...contentProps }
   return (
     <>
       <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>

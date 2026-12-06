@@ -3,7 +3,7 @@
  * draft, drawing where it goes on the rows themselves. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router"
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
@@ -90,6 +90,27 @@ const inRules: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) =
   return { ...transform, x: 0, y }
 }
 const RULE_MODIFIERS = [inRules]
+
+/** Vertical list collision: on pointer/touch drags pick the rule at `pointerCoordinates.y` (clamped to the first rule above the
+ * list and the last rule below it), so dragging a tall card onto a short last rule never snaps back to the rule above it when
+ * `inRules` clamps the card's rect. Keyboard drags have no pointer and keep `closestCenter`. */
+const ruleCollision: CollisionDetection = (args) => {
+  const { pointerCoordinates, droppableContainers, droppableRects } = args
+  if (!pointerCoordinates) return closestCenter(args)
+  const y = pointerCoordinates.y
+  const measured = droppableContainers.flatMap((container) => {
+    const r = droppableRects.get(container.id)
+    return r ? [{ id: container.id, container, top: r.top, bottom: r.bottom, mid: r.top + r.height / 2 }] : []
+  })
+  if (measured.length === 0) return closestCenter(args)
+  measured.sort((a, b) => a.top - b.top)
+  const hit = measured.reduce((best, cur) => {
+    if (y >= cur.top && y <= cur.bottom) return cur
+    if (y >= best.top && y <= best.bottom) return best
+    return Math.abs(y - cur.mid) < Math.abs(y - best.mid) ? cur : best
+  }, measured[0]!)
+  return [{ id: hit.id, data: { droppableContainer: hit.container, value: Math.abs(y - hit.mid) } }]
+}
 
 function RouteEditor({ view, servers, list, stored, form, out, saving, rename, onCancel, onDelete }: {
   view: View; servers: Servers; list: Read<unknown>; stored: RouteView | null; form: FormOf; out: boolean; saving: boolean
@@ -225,10 +246,23 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const at = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id))
   /* The rule held by a drag, which lifts it and quiets the rest. */
   const [dragging, setDragging] = useState<UniqueIdentifier | null>(null)
-  const dropped = ({ active, over }: DragEndEvent) => {
+  /* Reordering moves a rule from above the scroll anchor to below it, which makes Chromium's scroll anchoring and WebKit's
+   * layout shift jump `[data-scroller].scrollTop` upward by the moved rule's height. Lock the scroll offset across a pointer drop. */
+  const dropScroll = useRef<number | null>(null)
+  const dropped = ({ active, over, activatorEvent }: DragEndEvent) => {
     setDragging(null)
-    if (over) moveRule(at(active.id), at(over.id))
+    if (!over || active.id === over.id) return
+    const scroller = box.current?.closest<HTMLElement>("[data-scroller]")
+    if (scroller && !(activatorEvent instanceof KeyboardEvent)) dropScroll.current = scroller.scrollTop
+    moveRule(at(active.id), at(over.id))
   }
+  useLayoutEffect(() => {
+    const saved = dropScroll.current
+    if (saved === null) return
+    dropScroll.current = null
+    const scroller = box.current?.closest<HTMLElement>("[data-scroller]")
+    if (scroller) scroller.scrollTop = saved
+  }, [rules])
   const accessibility = useMemo<{ announcements: Announcements }>(() => {
     const place = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id)) + 1
     return {
@@ -322,10 +356,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className="flex flex-col gap-2">
           {rules.length > 0 && (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={RULE_MODIFIERS} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
+            <DndContext sensors={sensors} collisionDetection={ruleCollision} modifiers={RULE_MODIFIERS} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
               onDragCancel={() => setDragging(null)} accessibility={accessibility}>
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
-                <ol aria-label="Rules" className="flex flex-col gap-2">
+                <ol aria-label="Rules" className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (
                     <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} sorting={dragging !== null}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}

@@ -44,23 +44,25 @@ test("a server's week names the seven local dates ending today, each at the buck
   })
 })
 
-test("before today's noon is in the window, today's letter stands at the middle of the part of today the window holds, at UTC+3 at 08:30", () => {
+test("before today's noon is in the window, every day stands at today's offset so adjacent letters stay evenly spaced, at UTC+3 at 08:30", () => {
   inZone("Europe/Moscow", () => {
     assert.deepEqual(ticksAt(new Date(2026, 10, 17, 8, 30).getTime()),
-      ["We Wed 09:00", "Th Thu 09:00", "Fr Fri 09:00", "Sa Sat 09:00", "Su Sun 09:00", "Mo Mon 09:00", "*Tu Tue 03:00"])
+      ["We Wed 03:00", "Th Thu 03:00", "Fr Fri 03:00", "Sa Sat 03:00", "Su Sun 03:00", "Mo Mon 03:00", "*Tu Tue 03:00"])
     assert.deepEqual(ticksAt(new Date(2026, 10, 17, 9, 0).getTime()).at(-1), "*Tu Tue 09:00", "from 09:00 the window holds today's noon")
   })
 })
 
-test("a server's week has seven letters at any hour in any zone, in order, the last today's and bold", () => {
+test("a server's week has seven evenly spaced letters at any hour in any zone, in order, the last today's and bold", () => {
   for (const tz of ["UTC", "Europe/Moscow", "Asia/Kolkata", "Pacific/Chatham", "America/Denver", "Pacific/Honolulu", "Pacific/Kiritimati"]) inZone(tz, () => {
     for (let minutes = 0; minutes < 24 * 60; minutes += 25) {
       const now = new Date(2026, 10, 17, 0, minutes).getTime()
-      const ticks = dayTicks(serverHistory([], lineage, lastWeek(now).from, lastWeek(now).to, SIX_HOURS), now)
+      const points = serverHistory([], lineage, lastWeek(now).from, lastWeek(now).to, SIX_HOURS)
+      const ticks = dayTicks(points, now)
       const label = `${tz} at ${new Date(now).toTimeString().slice(0, 5)}`
       assert.deepEqual(ticks.map((t) => t.letter), ["We", "Th", "Fr", "Sa", "Su", "Mo", "Tu"], label)
       assert.deepEqual(ticks.map((t) => t.today), [false, false, false, false, false, false, true], label)
-      assert.ok(ticks.every((t, i) => i === 0 || Date.parse(t.start) > Date.parse(ticks[i - 1].start)), `${label}: one letter a bucket, in order`)
+      const idxs = ticks.map((t) => points.findIndex((p) => p.start === t.start))
+      assert.ok(idxs.every((at, i) => i === 0 || at - idxs[i - 1]! === 4), `${label}: adjacent days 4 buckets apart (${idxs.join(",")})`)
     }
   })
 })

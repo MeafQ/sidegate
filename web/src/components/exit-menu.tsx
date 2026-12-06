@@ -469,7 +469,8 @@ const holdName = (hold: Hold) => (hold === "always" ? "Always" : holdWords(hold)
 export function ExitMenu(props: ExitMenuProps) {
   const { value, groups, servers, sources, routes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", quietTrouble = false, className } = props
   const failed = failureOf(list)
-  const trouble = useExitTrouble(value, props)
+  const exits = useStandings()
+  const trouble = exitTrouble(value, props, exits.standings)
   const [opened, setOpened] = useState<Opened>(null)
   const [hold, setHold] = useState<Hold>("always")
   const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
@@ -492,7 +493,7 @@ export function ExitMenu(props: ExitMenuProps) {
         </span>
       </PickerTrigger>
       <PickerContent floor="32rem" align={props.align}>
-        <ExitMenuContent menu={props} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
+        <ExitMenuContent menu={props} exits={exits} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
       </PickerContent>
     </Picker>
   )
@@ -500,8 +501,7 @@ export function ExitMenu(props: ExitMenuProps) {
 
 /** The trouble of the Exit a menu is on, as the menu's own option for it says it: a route's, a source's or a group's worst, or All
  * servers holding none. A server's state stands in its own dot and segment, so it has none here. */
-function useExitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [], lists = [], slots = [] }: ExitMenuProps): Trouble | null {
-  const { standings } = useStandings()
+function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [], lists = [], slots = [] }: ExitMenuProps, standings: ReturnType<typeof useStandings>["standings"]): Trouble | null {
   switch (value?.kind) {
     case "route": {
       const route = routes.find((r) => r.id === value.route)
@@ -517,14 +517,13 @@ function useExitTrouble(value: Exit | null, { groups, sources, builtIns, routes 
 /** The Exit menu's popover: the band of a timed switch, the search, the server list's failed read, the options and Switch for.
  * A tap or a click on an option's card's face closes the card and does nothing else: the card stands outside the menu's frame,
  * and its click would reach its row through React's tree and pick it. */
-function ExitMenuContent({ menu: props, opened, setOpened, hold, setHold, words }: {
-  menu: ExitMenuProps; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
+function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold, words }: {
+  menu: ExitMenuProps; exits: ReturnType<typeof useStandings>; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
 }) {
   const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude } = props
   const { search, highlighted, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
   const cards = optionCards(highlighted, setHighlighted, opened, setOpened)
-  const exits = useStandings()
   const now = useNow()
   const timed = props.allowRoute ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */

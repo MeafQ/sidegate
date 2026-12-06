@@ -39,19 +39,21 @@ export function serverHistory(buckets: AnalyticsBucket[], lineage: LineageId, fr
 /** A day letter on a server's week: the bucket it stands at, its letter and whether it is today's. */
 export type DayTick = { start: string; letter: string; today: boolean }
 
-/** The seven local dates ending today, each at the bucket that holds its local noon. While today's noon is still past the window,
- * today's letter stands at the bucket that holds the middle of the part of today the window holds. The eighth date a window off
- * UTC touches gets none. */
+/** The seven local dates ending today, each at the same time-of-day bucket so adjacent day letters stay evenly spaced (4 buckets
+ * apart) at every hour and timezone. Uses local noon once today's noon is inside the window, else the middle of the part of today
+ * the window holds. The eighth date a window off UTC touches gets none. */
 export function dayTicks(points: readonly { start: string }[], now: number): DayTick[] {
   const starts = points.map((p) => Date.parse(p.start))
   const end = (starts.at(-1) ?? 0) + BUCKET_MS
   const bucketOf = (t: number) => points.find((_, i) => starts[i] <= t && t < starts[i] + BUCKET_MS)
+  const todayStart = new Date(now).setHours(0, 0, 0, 0)
+  const todayNoon = new Date(now).setHours(12, 0, 0, 0)
+  const todayAt = todayNoon >= end ? (Math.max(todayStart, starts[0] ?? todayStart) + end) / 2 : todayNoon
+  const offset = todayAt - todayStart
   return [6, 5, 4, 3, 2, 1, 0].flatMap((back) => {
     const date = new Date(now)
     date.setDate(date.getDate() - back)
-    const noon = new Date(date).setHours(12, 0, 0, 0)
-    const at = back === 0 && noon >= end ? (Math.max(new Date(date).setHours(0, 0, 0, 0), starts[0]) + end) / 2 : noon
-    const bucket = bucketOf(at)
+    const bucket = bucketOf(new Date(date).setHours(0, 0, 0, 0) + offset)
     return bucket ? [{ start: bucket.start, letter: dayLetter(date.getTime()), today: back === 0 }] : []
   })
 }

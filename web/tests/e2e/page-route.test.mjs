@@ -404,6 +404,41 @@ describe("Saving a route", () => {
     }
   })
 
+  for (const engine of ["chromium", "webkit"]) {
+    test(`dragging a tall rule past a short last rule to the bottom keeps scrollTop steady and drops at the last slot in ${engine}`, async () => {
+      seed()
+      const { page, close } = await open("routes/home", { width: 1000, height: 550, engine })
+      try {
+        await card(page, 5).waitFor()
+        for (let i = 0; i < 4; i++) {
+          await page.locator("[data-add-rule]").click()
+          await page.keyboard.press("Escape")
+        }
+        await card(page, 9).waitFor()
+        await page.evaluate(() => { document.querySelector("[data-scroller]").scrollTop = 0 })
+        const grip = card(page, 1).getByRole("button", { name: "Move rule 1", exact: true })
+        const b = await grip.boundingBox()
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 12, { steps: 3 })
+        for (let y = b.y + 60; y <= 650; y += 50) {
+          await page.mouse.move(b.x + b.width / 2, y, { steps: 2 })
+          await page.waitForTimeout(80)
+        }
+        await page.waitForTimeout(250)
+        const stBefore = await page.evaluate(() => Math.round(document.querySelector("[data-scroller]").scrollTop))
+        assert.ok(stBefore > 100, `${engine}: dragged down scrolled the list (${stBefore})`)
+        await page.mouse.up()
+        await until(async () => (await chips(page, 9).innerText()).includes("geosite.dat:youtube"), `${engine}: tall rule 1 dropped at the very bottom (rule 9)`)
+        await page.waitForTimeout(100)
+        const stAfter = await page.evaluate(() => Math.round(document.querySelector("[data-scroller]").scrollTop))
+        assert.ok(Math.abs(stAfter - stBefore) <= 2, `${engine}: scrollTop stayed steady on drop (${stBefore} -> ${stAfter})`)
+      } finally {
+        await close()
+      }
+    })
+  }
+
   test("a stored route's name renames at once, apart from the rules' draft, which saves after it over the new revision", async () => {
     seed()
     const { page, close } = await open("routes/home")

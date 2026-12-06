@@ -326,7 +326,7 @@ function PingCell({ health, offline }: { health: ServerView["health"]; offline: 
   /* An offline server's last ping is struck through: it says nothing of a server that answers no check now. */
   if (offline) return <span title={`${pingPair(health)}, before it went offline`} className="text-muted-foreground line-through">{words}</span>
   if (!age) return <span title={pingPair(health)}>{words}</span>
-  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span aria-hidden className="contents">{words}</span></Fact>
+  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
 }
 
 /** A compact column's header stands 4px in from its neighbours, and from the table's edge as the table's first column 12px, its

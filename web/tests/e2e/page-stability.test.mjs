@@ -188,6 +188,8 @@ describe("the Stability column", () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       const ping = rowOf(page, "Germany · proxy").getByRole("button", { name: /^40 \/ 56 ms, measured 12d ago$/ })
+      const pingBox = await ping.boundingBox()
+      assert.ok(pingBox.height <= 30, `aged ping stays on one line, not wrapped vertically (${pingBox.height}px)`)
       await ping.focus()
       await until(async () => (await card(page).innerText().catch(() => "")) === "12d ago", "its card")
       assert.equal(await card(page).locator("svg.lucide-history").count(), 1, "the age beside the history sign")

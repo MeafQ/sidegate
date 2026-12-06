@@ -66,10 +66,10 @@ describe("a source's heading", () => {
           }
           await heading.getByRole("img", { name: want.dot, exact: true }).waitFor()
           for (const [words, tone] of Object.entries(want.tones)) assert.equal(await toneOf(heading.getByText(words, { exact: true }).first()), tone, `${id} at ${width} px ${theme}: ${words}`)
-          const refreshSign = heading.getByRole("button", { name: /^Refresh/ }).locator("svg.lucide-refresh-cw")
-          const signTone = await refreshSign.count() === 1 ? await toneOf(refreshSign) : "plain"
+          const refreshBtn = heading.getByRole("button", { name: /^Refresh/ })
+          const failingRefresh = await refreshBtn.count() === 1 && await toneOf(refreshBtn) !== "plain" && await refreshBtn.locator("[data-slot=spinner]").count() === 0
           assert.deepEqual(await heading.evaluate((el) => [...el.querySelectorAll("svg.lucide-circle-alert, svg.lucide-circle-x")].map((svg) => svg.closest("button")?.getAttribute("aria-label")?.startsWith("Refresh") ?? false)),
-            signTone === "warn" || signTone === "bad" ? [true] : [], `${id}: a failing Refresh's fault mark beside its sign, and no other mark beside a trouble`)
+            failingRefresh ? [true] : [], `${id}: a failing Refresh swaps its sign for its fault mark, and no other mark stands beside a trouble`)
           assert.doesNotMatch(await shownWords(heading), /\d (m|h|d|mo|y)\b/, `${id}: no time has a space before its unit`)
           assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${id} at ${width} px: no sideways scrolling`)
         }
@@ -1018,7 +1018,8 @@ describe("a source's heading", () => {
         await retry.click()
         await until(async () => (await spins(retry)) === 1, "Refresh's card's Retry, pressed, spins")
         await waits(refresh, "the heading's Refresh")
-        assert.equal(await refresh.locator("svg.lucide-refresh-cw").count(), 1, "it keeps its sign")
+        assert.equal(await refresh.locator("svg[data-fault=warn]").count(), 1, "it keeps its fault mark while waiting")
+        assert.equal(await refresh.locator("svg.lucide-refresh-cw").count(), 0, "no second icon beside it")
       } finally {
         await close()
       }
@@ -1107,8 +1108,8 @@ describe("a source's heading", () => {
       await until(async () => (await shownWords(refresh)) === "6h ago", "the button's age is the last good list's")
       assert.equal(await refresh.getAttribute("aria-label"), "Refresh, 6h ago, failing", "its name says the age it shows")
       assert.equal(await toneOf(refresh.getByText("6h ago")), "warn")
-      assert.equal(await toneOf(refresh.locator("svg.lucide-refresh-cw")), "warn", "its sign is amber too")
-      assert.equal(await refresh.locator("svg[data-fault=warn]").count(), 1, "and its fault's mark stands beside it")
+      assert.equal(await toneOf(refresh.locator("svg[data-fault=warn]")), "warn", "its fault mark is amber")
+      assert.equal(await refresh.locator("svg.lucide-refresh-cw").count(), 0, "single icon on failing Refresh")
       await refresh.click()
       assert.equal(await failureOf(why), "HTTP 503 | Last worked 6h ago | Next in 3h", "three failures, and no count of them")
       assert.equal(await why.getByRole("combobox").count(), 0, "a 503 offers no User-Agent")
@@ -1155,7 +1156,8 @@ describe("a source's heading", () => {
         await retry.waitFor()
         const refresh = refreshButton(page)
         assert.equal(await refresh.getAttribute("aria-label"), "Refresh failing")
-        assert.equal(await toneOf(refresh.locator("svg.lucide-refresh-cw")), "warn", "its sign amber")
+        assert.equal(await toneOf(refresh.locator("svg[data-fault=warn]")), "warn", "its fault mark amber")
+        assert.equal(await refresh.locator("svg.lucide-refresh-cw").count(), 0, "single icon on failing Refresh")
         if (width >= 768) {
           await refresh.hover()
           await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ") === "Next in 3h Refresh every 6h", "its hover, when it runs next and how often, as a working Refresh's")

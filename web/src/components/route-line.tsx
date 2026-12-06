@@ -7,7 +7,7 @@ import { BusyButton } from "@/components/commit"
 import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { ServerFact, ServerName, StabilityCell } from "@/components/server"
-import { Fact } from "@/components/card"
+import { Fact, HOVER_GROUND } from "@/components/card"
 import { FaultIcon, LAST_KNOWN, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { focusLost } from "@/lib/focus"
@@ -115,16 +115,14 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
           </>
         )
       }
-      /* The server the pool is on, its card a rule's segment's on the route's page. */
+      /* The server the pool is on, its card a rule's segment's on the route's page: the whole row from flag to ping opens it. */
       return (
-        <>
-          <ServerFact server={state.server} lastKnown={state.lastKnown}>
-            <button type="button" data-slot="active-server" className={cn("-mx-1 flex min-h-6 min-w-0 flex-1 items-center rounded-sm px-1 text-left", FACT_CELL, state.lastKnown && "text-muted-foreground")}>
-              <span aria-hidden className="flex min-w-0"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
-            </button>
-          </ServerFact>
-          {reading}
-        </>
+        <ServerFact server={state.server} lastKnown={state.lastKnown}>
+          <button type="button" data-slot="active-server" className={cn("-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-left", FACT_CELL, state.lastKnown && "text-muted-foreground")}>
+            <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>
+            <Quiet className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
+          </button>
+        </ServerFact>
       )
     }
   }
@@ -194,8 +192,8 @@ export function RouteSegment({ segment, servers, view, className }: { segment: E
   }
 }
 
-/** A segment that opens a card: no ground at rest, the muted one under the pointer, and the focus ring inside its cell. */
-const FACT_CELL = "outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset"
+/** A segment that opens a card: no ground at rest, the shared ink veil under the pointer, and the focus ring inside its cell. */
+const FACT_CELL = `outline-none transition-colors ${HOVER_GROUND} focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset`
 
 /** A button whose write is out: the spinner over its word, and no press, though it keeps the keys. Once its write lands it is gone
  * with the trouble it fixed, and the keys it had go to its card's Exit, where that card is still on the page. */
