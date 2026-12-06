@@ -287,7 +287,7 @@ function RowDetail({ row, detail, idPrefix }: { row: Row; detail: Detail; idPref
 function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <div data-slot="lists-table" className="overflow-hidden rounded-lg border">
-      <Table className="table-fixed">
+      <Table className="-mb-px table-fixed">
         <colgroup><col className="w-[44%]" /><col /><col className="w-60" /></colgroup>
         <TableHeader>
           <TableRow>
@@ -295,23 +295,22 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             <TableHead className="text-right"><span className="sr-only">Actions</span></TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className="[&_tr]:border-b-0">
+        <TableBody className="[&_tr:last-child]:border-b">
           {rows.map((row, i) => {
             const open = opens.expanded.has(row.list.id)
             const hasNext = i < rows.length - 1
-            const divider = "shadow-[inset_0_-1px_0_var(--border)]"
             return (
               <Fragment key={row.list.id}>
                 <TableRow data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", !open && hasNext && divider, open && [row.found === null && [OPEN_GROUND, "hover:bg-muted/35 dark:hover:bg-muted/25"]], ROW)}>
+                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && [row.found === null && [OPEN_GROUND, "hover:bg-muted/35 dark:hover:bg-muted/25"]], ROW, (open || !hasNext) && "border-b-transparent")}>
                   <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" withCount /></TableCell>
                   <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy uses={usesOf(row, view, test)} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
                   <TableRow data-slot="list-detail-row" data-hit={row.found !== null || undefined}
-                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", hasNext && divider, row.found === null && [OPEN_GROUND, "hover:bg-muted/30 dark:hover:bg-muted/20"], HIT_ROW)}>
+                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", row.found === null && [OPEN_GROUND, "hover:bg-muted/30 dark:hover:bg-muted/20"], HIT_ROW, !hasNext && "border-b-transparent")}>
                     <TableCell colSpan={3} className="pt-1 pr-3 pb-4 pl-9 whitespace-normal"><RowDetail row={row} detail={detail} idPrefix="list-detail" /></TableCell>
                   </TableRow>
                 )}
