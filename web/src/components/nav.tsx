@@ -136,9 +136,9 @@ const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/3
 const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
 
 /** An unread provider announcement cue on a source's sidebar row: monochrome megaphone with a small brand dot so it never
- * collides with red/amber outage dots. */
+ * collides with red/amber outage dots. Mirrors `UpdateMark`: `role="img"` + `aria-label`, no native `title` inside the nav link. */
 const AnnouncementMark = () => (
-  <span data-slot="announcement-mark" role="img" aria-label="New provider message" title="New provider message" className="text-foreground relative inline-flex shrink-0 items-center">
+  <span data-slot="announcement-mark" role="img" aria-label="New provider message" className="text-foreground relative inline-flex shrink-0 items-center">
     <MegaphoneIcon aria-hidden className="size-3.5" />
     <span aria-hidden className="bg-brand absolute -top-0.5 -right-0.5 size-1.5 rounded-full" />
   </span>
