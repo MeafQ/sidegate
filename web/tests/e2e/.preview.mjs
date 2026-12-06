@@ -28,7 +28,7 @@ const acme = [
 ]
 const aurora = [
   server("l-ams", "Amsterdam", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(32, 48), checkedAt: H(0.3) } }),
-  server("l-fra", "Frankfurt", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(9, 14), checkedAt: H(72), current: false } }),
+  server("l-fra", "Frankfurt", null, null, { protocol: "trojan", country: NO_COUNTRY, health: { ...health(9, 14), checkedAt: H(72), pingAt: H(72), lastOnlineAt: H(72), current: false } }),
   server("l-par", "Paris", null, 19, { protocol: "hysteria2", transport: "hysteria", country: NO_COUNTRY, health: { ...health(19, 45), verdict: "failed", pingAt: H(72), lastOnlineAt: H(72), seenWorking7dMs: 4 * 86_400_000, incidents7d: 4, lastFailureAt: H(72) } }),
 ]
 const MANUAL_LINKS = [

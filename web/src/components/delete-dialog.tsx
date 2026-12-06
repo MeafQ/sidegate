@@ -38,7 +38,7 @@ export function DeleteButton({ name, surface = "bar", disabled = false, classNam
   const ghost = surface === "tile"
   return (
     <Tip lines={[{ words: "Delete" }]}>
-      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={`Delete ${name}`} disabled={disabled}
+      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={`Delete ${name}`} aria-haspopup="dialog" disabled={disabled}
         className={cn(ghost && ["text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND], className)} onClick={onDelete}>
         <Trash2Icon />
       </Button>

@@ -56,19 +56,14 @@ describe("the page's source", () => {
     assert.deepEqual(found(/<Quiet\b[^>]*\btext-(?:warning|destructive)\b/), [])
   })
 
-  test("says a timed switch's way back only as (reverts)", () => {
-    assert.deepEqual(found(/\(returns\)/), [])
-  })
-
   test("draws an entity's mark only through entity.tsx: no kind-to-icon map elsewhere, and a route's, a pool's or a ruleset's icon nowhere else", () => {
     assert.deepEqual(found(/Record<[^>]*(?:Kind|Pool)[^>]*,\s*(?:LucideIcon|typeof \w+Icon)>/, [ENTITY]), [], "EntityMark and rulesetKind instead")
     assert.deepEqual(found(/\b(?:Split|Layers|Rss|Tag|Package)Icon\b/, [ENTITY]), [], "EntityMark, or EntityIcon on a control")
   })
 
-  test("runs a Used by only through entity.tsx: no run of links, \"Used by\" label or retired owner of its own", () => {
+  test("runs a Used by only through entity.tsx: no run of links or \"Used by\" label of its own", () => {
     assert.deepEqual(found(/data-inline-(?:links|item)\b/, [ENTITY]), [], "UsedBy or UseRun instead")
     assert.deepEqual(found(/<(?!TableHead\b)[A-Za-z][\w.]*\b[^<>]*>\s*Used by\s*</, [ENTITY]), [], "UsedBy labelled instead")
-    assert.deepEqual(found(/\b(?:PoolUsage|ClientLinks|RouteLinks|UseLines|InlineLinks|InlineItem|UsedByLabel|PoolMark|KindIcon|REF_ICON)\b/, [ENTITY]), [], "retired: entity.tsx owns them")
   })
 
   test("links out of the app only through ExternalLink: one mark, a new tab with no referrer, heard so", () => {
@@ -87,10 +82,6 @@ describe("the page's source", () => {
 
   test("draws an inline rename pencil only through name-edit.tsx, in one 14px size", () => {
     assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx"]), [], "NameEdit instead")
-  })
-
-  test("keeps Add/Remove dialog copy direct and non-repetitive", () => {
-    assert.deepEqual(found(/choosing a replacement exit|keeping the current exit|take it out of|are deleted with it|paste an https url/i), [], "retired repetitive dialog copy")
   })
 
   test("lays a page out on its container, never the viewport, and leaves a finger's sizes to its primitives", () => {

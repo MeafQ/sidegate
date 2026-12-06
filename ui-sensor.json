@@ -1,0 +1,7 @@
+{
+  "fixedTime": "2026-12-04T20:00:00Z",
+  "allowWrite": [
+    "/sidegate/api/update/check",
+    "/sidegate/api/groups/preview"
+  ]
+}
