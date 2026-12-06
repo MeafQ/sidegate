@@ -960,4 +960,25 @@ describe("the Exit menu", () => {
       await close()
     }
   })
+
+  test("selected offline single server keeps its Offline subline and struck ping alongside the current check", async () => {
+    const failed = daemon.catalogue().map((s) => (s.id === "l-par" ? { ...s, health: { ...s.health, verdict: "failed", current: true, incidents7d: 4 } } : s))
+    daemon.set({
+      catalogue: failed,
+      slots: new Map([["eu", slotView("eu", 1, { name: "EU", exit: { kind: "server", server: "l-par" }, status: "failed", downReason: "confirmedDead" })]]),
+    })
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const menu = opened(page)
+      const paris = menu.locator('[cmdk-item][data-value="server:l-par"]')
+      await paris.waitFor()
+      assert.equal(await paris.getAttribute("data-current"), "true")
+      assert.equal(await paris.locator("svg.lucide-check.text-primary").count(), 1, "selected check stays in lead slot")
+      assert.match(await paris.innerText(), /Paris[\s\S]*Offline/, "selected offline server still displays Offline")
+      assert.equal(await paris.locator(".line-through").count(), 1, "offline server ping is struck through")
+    } finally {
+      await close()
+    }
+  })
 })

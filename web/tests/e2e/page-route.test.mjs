@@ -415,8 +415,10 @@ describe("Saving a route", () => {
           await page.keyboard.press("Escape")
         }
         await card(page, 9).waitFor()
-        await page.evaluate(() => { document.querySelector("[data-scroller]").scrollTop = 0 })
+        await page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
         const grip = card(page, 1).getByRole("button", { name: "Move rule 1", exact: true })
+        await grip.scrollIntoViewIfNeeded()
+        await page.evaluate(() => { document.activeElement?.blur?.(); document.querySelector("[data-scroller]").scrollTop = 0 })
         const b = await grip.boundingBox()
         await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
         await page.mouse.down()
@@ -806,12 +808,38 @@ describe("Deleting a route", () => {
         }).filter((r) => r.topDiff < 0 || r.bottomDiff < 0))
         assert.deepEqual(overflowed, [], `width ${width}px: match box stays inside card`)
       }
-      /* At 960px (main ~696px, 43.5rem) cards use the stacked 2-row arrangement so MatchBox stays wide instead of cramping chips. */
+      /* At 960px (main ~696px, 43.5rem) cards use the stacked 2-row arrangement so MatchBox stays wide instead of cramping chips,
+       * and every rule + Everything else shares one aligned Exit combobox right edge. */
       await page.setViewportSize({ width: 960, height: 800 })
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
       assert.equal(await card(page, 1).locator("[data-part=exit-lead]").isVisible(), true, "960px stacks exit under matches")
       const mbWidth = (await card(page, 1).locator("[data-slot=match-box]").boundingBox()).width
       assert.ok(mbWidth >= 500, `960px MatchBox keeps generous width: ${Math.round(mbWidth)}px`)
+      const comboRights = await page.locator("[data-rule], section[aria-label='Everything else']").evaluateAll((els) => els.map((el) => Math.round(el.querySelector("[role=combobox]").getBoundingClientRect().right)))
+      assert.equal(new Set(comboRights).size, 1, `960px Exit pickers align on one right edge: ${comboRights}`)
+      /* Short viewports scroll strictly inside [data-scroller], never creating an outer window scrollbar. */
+      await page.setViewportSize({ width: 960, height: 360 })
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      const winScroll = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ch: document.documentElement.clientHeight }))
+      assert.equal(winScroll.sh, winScroll.ch, `no outer window scrollbar at 360px height: ${JSON.stringify(winScroll)}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("offline rule segment opens ServerFact hover card with status and struck last ping", async () => {
+    const home = homeLibrary()
+    const failed = daemon.catalogue().map((s) => (s.id === "l-par" ? { ...s, health: { ...s.health, verdict: "failed", current: true, incidents7d: 4 } } : s))
+    daemon.set({ ...home, catalogue: failed })
+    const { page, close } = await open("routes/home")
+    try {
+      const seg = card(page, 5).locator("[data-slot=route-segment]")
+      await seg.waitFor()
+      assert.match(await seg.innerText(), /Offline/)
+      await seg.hover()
+      const tip = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
+      await tip.waitFor()
+      assert.match(await tip.innerText(), /Server\s+Paris[\s\S]*Status\s+Offline · Not responding[\s\S]*Last ping\s+19 \/ 27 ms/)
     } finally {
       await close()
     }

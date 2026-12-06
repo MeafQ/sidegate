@@ -1622,4 +1622,32 @@ describe("a pasted source's servers one at a time", () => {
       await close()
     }
   })
+
+  test("active column-header filter highlights with brand tint and aria-description, and offline PingCell opens structured status card", async () => {
+    daemon.set({
+      catalogue: daemon.catalogue().map((s) => (s.id === "l-par" ? { ...s, health: { ...s.health, verdict: "failed", current: true, incidents7d: 4 } } : s)),
+    })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await rowOf(page, "Paris").waitFor()
+      const countryBtn = page.locator("thead").getByRole("button", { name: "Filter servers by Country", exact: true })
+      assert.equal(await countryBtn.getAttribute("data-active"), null)
+      assert.equal(await countryBtn.getAttribute("aria-description"), null)
+      await openFilter(page, "Country")
+      await page.getByRole("dialog").getByRole("option", { name: /France/ }).click()
+      await page.keyboard.press("Escape")
+      assert.equal(await countryBtn.getAttribute("data-active"), "true", "active header marked data-active")
+      assert.equal(await countryBtn.getAttribute("aria-description"), "Active filter", "active header announced to screen readers")
+      assert.match(await countryBtn.getAttribute("class"), /bg-brand-tint/, "active header tinted with brand pill")
+
+      const pingBtn = rowOf(page, "Paris").locator("td[data-col=ping] button")
+      await pingBtn.waitFor()
+      await pingBtn.hover()
+      const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
+      await card.waitFor()
+      assert.match(await card.innerText(), /Status\s+Offline · Not responding[\s\S]*Last ping\s+19 \/ 27 ms/)
+    } finally {
+      await close()
+    }
+  })
 })
