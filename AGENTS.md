@@ -18,8 +18,8 @@
 | Shell, sidebar and content container | `web/src/components/app-shell.tsx` |
 
 Commits: an edit holds a draft until `DraftActions` saves it; a busy button keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.
-Widths: page content lays out on `@container/main` (`@row` 40rem, `@dock` 60rem), a pane on `@container/pane`; only the shell reads the viewport (`md:`).
+Widths: page content lays out on `@container/main` (`@row` 40rem, `@dock` 60rem); only the shell, dialogs, and portalled popovers read the viewport (`md:`).
 Touch: primitives own it (`tap` 44px hit area, `pointer-coarse:min-h-tap` picked rows, 36px `h-field`: `SearchField` everywhere, `Toolbar`'s buttons and selects); pages hold no `pointer-coarse:`.
 Cards: terse 1-line tooltips omit text already visible on the trigger; entity hovercards (`ServerFact`, `PoolFact`) stay complete and uniform, defaulting to `side="bottom"` (`side="right"` inside cascading menus).
 
-Reuse the owner for listed jobs; if content breaks a slot budget, follow the overflow ladder before adding a variant or hand-rolling inline glue.
+Reuse the owner for listed jobs.
