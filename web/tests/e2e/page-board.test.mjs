@@ -2171,7 +2171,7 @@ describe("a routed tile's routes on the board", () => {
   const routes = (page) => page.locator("[data-slot=route-rows]")
   const routeRow = (page, name) => routes(page).locator("[data-slot=route-row]").filter({ hasText: name })
 
-  test("17. Row 3 is one control ending in the chevron that opens every rule and Everything else with what each does now, every row read-only, in a list the keys scroll", async () => {
+  test("17. Row 3 is one control ending in the chevron that opens every rule and Everything else with hover cards for matches and live servers, clickable pool Exits, and a keyboard-scrollable list", async () => {
     seedHome()
     const { page, close } = await open("")
     try {
@@ -2182,23 +2182,31 @@ describe("a routed tile's routes on the board", () => {
       await routes(page).waitFor()
       const rows = await routes(page).locator("[data-slot=route-row]").evaluateAll((all) => all.map((r) => r.textContent.replace(/\s+/g, " ").trim()))
       assert.deepEqual(rows, ["1US streamingAll Aurora15 ms", "2AdsBlock", "Everything elseDirect"], "every rule by its number, then Everything else, each with its Exit and, on a pool, its ping: Block and Direct say no more")
-      assert.equal(await routeRow(page, "US streaming").getAttribute("title"), "US streaming → All Aurora · Amsterdam · 15 ms", "the server a pool is on in the row's title, its flag in the row")
       assert.equal(await routeRow(page, "US streaming").locator("img").getAttribute("alt"), "Netherlands", "its flag in the row")
-      for (const name of ["US streaming", "Ads", "Everything else"]) {
-        assert.deepEqual(await routeRow(page, name).evaluate((el) => [el.tagName, el.getAttribute("role"), el.querySelector("button, a") === null]), ["DIV", "listitem", true], `${name} is read-only`)
-      }
-      assert.equal(await routes(page).locator("svg.lucide-chevron-right").count(), 0, "no row opens anything")
+      /* Pool Exit is a clickable link, live server opens ServerFact on hover, and matches open a Fact card. */
+      assert.equal(await routeRow(page, "US streaming").getByRole("link", { name: "All Aurora" }).count(), 1, "pool Exit is a link")
+      const srv = routeRow(page, "US streaming").locator("[data-slot=route-server]")
+      assert.match(await srv.getAttribute("aria-label"), /^Server: Amsterdam\. Ping 15/, "live server opens its ServerFact card")
+      await srv.hover()
+      await until(async () => (await page.locator("[role=tooltip]").innerText().catch(() => "")).includes("Amsterdam"), "hovering the live server shows its ServerFact card")
+      await page.mouse.move(0, 0)
+      await page.locator("[role=tooltip]").waitFor({ state: "detached" })
+      assert.equal(await routeRow(page, "US streaming").getByRole("button", { name: "US streaming" }).count(), 1, "matches open a Fact card")
+      assert.equal(await routes(page).locator("svg.lucide-chevron-right").count(), 0, "no row has a chevron")
       assert.equal(await routes(page).getAttribute("tabindex"), "0", "the list takes the keys, so they scroll it")
       await page.keyboard.press("Escape")
       await routes(page).waitFor({ state: "detached" })
       await splitLine(page).focus()
       await page.keyboard.press("Enter")
+      const headerLink = page.locator("[data-slot=popover-content]").getByRole("link", { name: "Home", exact: true })
+      await headerLink.waitFor()
       await until(() => routes(page).evaluate((el) => el === document.activeElement), "opened by the keys, the list has them")
       assert.equal(await routes(page).evaluate((el) => el.matches(":focus-visible") && getComputedStyle(el).boxShadow !== "none"), true, "its ring shows where the keys are")
-      await routeRow(page, "US streaming").click()
-      await page.waitForTimeout(200)
-      assert.equal(await page.locator("[cmdk-list]").count(), 0, "a pool's row opens no menu of its servers")
-      assert.equal(await routes(page).count(), 1, "and the routes stay")
+      await page.keyboard.press("Shift+Tab")
+      await until(() => headerLink.evaluate((el) => el === document.activeElement), "Shift+Tab reaches the route header link")
+      await routeRow(page, "US streaming").getByRole("link", { name: "All Aurora" }).click()
+      await page.waitForURL(/\/groups\/all-aurora$/)
+      await routes(page).waitFor({ state: "detached" })
       assert.equal(requests("POST", "api/groups/all-aurora/preferred/l-par").length, 0)
     } finally {
       await close()
@@ -2223,13 +2231,14 @@ describe("a routed tile's routes on the board", () => {
     }
   })
 
-  test("17. the routes end in Edit route, which opens its page", async () => {
+  test("17. the route's header links directly to its page, with no separate Edit route footer", async () => {
     seedHome()
     const { page, close } = await open("")
     try {
       await splitLine(page).click()
       await routes(page).waitFor()
-      await page.getByRole("link", { name: "Edit route" }).click()
+      assert.equal(await page.getByRole("link", { name: "Edit route" }).count(), 0, "no redundant Edit route footer")
+      await page.locator("[data-slot=popover-content]").getByRole("link", { name: "Home", exact: true }).click()
       await page.waitForURL(/\/routes\/sr-tv$/)
       await routes(page).waitFor({ state: "detached" })
     } finally {

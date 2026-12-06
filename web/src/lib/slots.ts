@@ -377,9 +377,14 @@ export const ruleWords = (rules: readonly { readonly id: RuleId }[], rule: RuleI
   return n === null ? "removed rule" : `rule ${n}`
 }
 
+/** Every match in a rule, in order: its refs' labels then its inline entries. */
+export function ruleItems(rule: Pick<RouteRuleView, "inline" | "refs">, lists: readonly MatchSourceView[]): string[] {
+  return [...rule.refs.map((r) => refLabel(r, lists)), ...rule.inline.map(entryText)]
+}
+
 /** A rule in a few words: its first ref or entry, and how many more it holds, "geosite.dat:youtube +4". */
 export function ruleSummary(rule: Pick<RouteRuleView, "inline" | "refs">, lists: readonly MatchSourceView[]): string {
-  const items = [...rule.refs.map((r) => refLabel(r, lists)), ...rule.inline.map(entryText)]
+  const items = ruleItems(rule, lists)
   return items.length > 1 ? `${items[0]} +${items.length - 1}` : (items[0] ?? "Nothing yet")
 }
 
@@ -458,19 +463,18 @@ export function poolKind(exit: Exit, sources: readonly Pick<SourceView, "id" | "
 export const SINGLE_SERVER = "Single server"
 
 /** One route a server carries: its client, as a Used by names it; how it reaches the server, the route it is on with its rule's place,
- * or else the pool it goes through where that says more than the server; and its Exit in words with its pool's kind, both null when
- * the route is straight on the server. */
+ * or else the pool it goes through where that says more than the server; and `via`, the pool a route's rule goes through (clickable
+ * via `UseLink`), null when straight on one server. */
 export type Carry = {
   readonly client: Extract<Use, { kind: "client" }>
   readonly how: Extract<Use, { kind: "route" | "pool" }> | null
-  readonly exit: string | null
-  readonly pool: PoolKind | null
+  readonly via: Extract<Use, { kind: "pool" }> | null
 }
 
 /** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
-export const carryExit = ({ exit }: Pick<Carry, "exit">): string => exit ?? SINGLE_SERVER
+export const carryExit = ({ via }: Pick<Carry, "via">): string => via?.name ?? SINGLE_SERVER
 
-/** A carry by name: its client's, then how it reaches the server, "Apple TV · Home · rule 2". */
+/** A carry by name: its client's, then how it reaches the server, "Apple TV · Home #2". */
 export const carryName = ({ client, how }: Pick<Carry, "client" | "how">): string => (how ? `${client.name} · ${usageWords(how)}` : client.name)
 
 /** What one carry's Used by names: its client, then the route or the pool it reaches the server through. */
@@ -516,8 +520,8 @@ export const routeTone = (route: RouteView, view: RouteReading): Tone | null => 
 /** A route's rule a reference names, by its place from 1, null for one its route no longer holds. */
 type UsedRule = { readonly id: RuleId; readonly n: number | null }
 
-/** A used rule in words: "rule 2", or "removed rule". */
-export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? "removed rule" : `rule ${n}`)
+/** A used rule in words: "#2", or "removed rule". */
+export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? "removed rule" : `#${n}`)
 
 /** One reference in a Used by run, as plain data, so a row that holds it draws again only when what it says moves: a client, by its
  * dot, opening its tile on the Dashboard, `reverts` where its timed switch returns to what the run is of; a route, by its trouble's
@@ -537,11 +541,11 @@ export const routeUse = (route: RouteView, view: RouteReading, at: { rule?: Used
 export const poolUse = (exit: Exit, view: Pick<View, "groups" | "sources" | "routes">): Extract<Use, { kind: "pool" }> =>
   ({ kind: "pool", exit, name: exitWords(exit, view.groups, view.sources, new Map(), view.routes), pool: poolKind(exit, view.sources) })
 
-/** A reference's words, as a search and a screen reader read them: "Apple TV (reverts)", "Home · rule 2", "EU". */
+/** A reference's words, as a search and a screen reader read them: "Apple TV (reverts)", "Home #2", "EU". */
 export function usageWords(use: Use): string {
   switch (use.kind) {
     case "client": return use.reverts ? `${use.name} (reverts)` : use.name
-    case "route": return use.rule ? `${use.name} · ${ruleWordsOf(use.rule)}` : use.name
+    case "route": return use.rule ? (use.rule.n === null ? `${use.name} · ${ruleWordsOf(use.rule)}` : `${use.name} ${ruleWordsOf(use.rule)}`) : use.name
     case "pool": return use.name
   }
 }

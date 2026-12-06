@@ -149,11 +149,11 @@ describe("routes on the board, in deletes and in Events", () => {
       await moves.first().waitFor()
       await until(async () => (await moves.count()) === 3, "three moves")
       const named = await moves.evaluateAll((lis) => lis.map((li) => [...li.querySelectorAll("a")].map((a) => a.title)))
-      for (const names of [["Apple TV", "Home · rule 1"], ["Apple TV", "Home · removed rule"], ["EU", "Apple TV"]]) assert.ok(named.some((n) => JSON.stringify(n) === JSON.stringify(names)), `a move links ${names}: ${JSON.stringify(named)}`)
+      for (const names of [["Apple TV", "Home #1"], ["Apple TV", "Home · removed rule"], ["EU", "Apple TV"]]) assert.ok(named.some((n) => JSON.stringify(n) === JSON.stringify(names)), `a move links ${names}: ${JSON.stringify(named)}`)
       await page.goto(`${daemon.url}servers`)
       const carries = rowOf(page, "Frankfurt").locator("td[data-col=usedBy] a")
-      await until(async () => JSON.stringify(await carries.evaluateAll((as) => as.map((a) => a.title))) === JSON.stringify(["Apple TV", "Home · rule 1"]), "the server says which client and which route's rule it carries, never a bare rule")
-      assert.equal(await carries.nth(1).getAttribute("aria-label"), "Home · rule 1", "the rule's link is named by its route and its place")
+      await until(async () => JSON.stringify(await carries.evaluateAll((as) => as.map((a) => a.title))) === JSON.stringify(["Apple TV", "Home #1"]), "the server says which client and which route's rule it carries, never a bare rule")
+      assert.equal(await carries.nth(1).getAttribute("aria-label"), "Home #1", "the rule's link is named by its route and its place")
     } finally {
       await close()
     }

@@ -39,12 +39,12 @@ function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<
     const on = (rule: { id: RuleId } | null) => stored && routeUse(stored, view, { rule: rule && { id: rule.id, n: ruleNumber(slot.rules, rule.id) } })
     return [{ ...defaultRoute(slot, view.routes), client, route: on(null) ?? null }, ...slot.rules.map((rule) => ({ ...rule, client, route: on(rule) ?? null }))]
   }).flatMap(({ exit, appliedServer, client, route }): Carry[] => {
-    if (exit.kind === "server") return exit.server === server.id ? [{ client, how: route, exit: null, pool: null }] : []
+    if (exit.kind === "server") return exit.server === server.id ? [{ client, how: route, via: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
     const named = !(gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit)))
     const pool = poolUse(exit, view)
-    return [{ client, how: route ?? (named ? pool : null), exit: pool.name, pool: pool.pool }]
+    return [{ client, how: route ?? (named ? pool : null), via: gone ? null : pool }]
   })
 }
 

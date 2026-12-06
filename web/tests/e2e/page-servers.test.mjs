@@ -1558,7 +1558,7 @@ describe("a pasted source's servers one at a time", () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       for (const [serverLabel, wantShown] of [
-        ["Frankfurt", ["Apple TV", "Home · rule 5"]],
+        ["Frankfurt", ["Apple TV", "Home #5"]],
         ["Amsterdam", ["EU", "All Aurora"]],
         ["Paris", ["NL only Work +1"]],
       ]) {

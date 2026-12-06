@@ -9,11 +9,11 @@
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ArrowRightIcon, LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet, TONE_TEXT } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
-import { exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type PoolKind, type Use } from "@/lib/slots"
+import { carryUses, exitAt, revealing, routeAt, ruleAt, ruleWordsOf, SINGLE_SERVER, usageWords, type Carry, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -73,7 +73,7 @@ export function UseLink({ use, wrap = false, onFollow, className }: { use: Use; 
             <EntityMark kind="route" />
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
             {rule && " "}
-            {rule && <span className="shrink-0 whitespace-nowrap">· {ruleWordsOf(rule)}</span>}
+            {rule && <span className="text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">{rule.n === null ? `· ${ruleWordsOf(rule)}` : ruleWordsOf(rule)}</span>}
           </Link>
         </TextLink>
       )
@@ -170,5 +170,22 @@ export function UsedBy({ uses, labelled = false, wrap = false, dense = false, on
       <UsedByLabel />
       <UseRun uses={uses} wrap={wrap} onFollow={onFollow} className="flex-1" />
     </div>
+  )
+}
+
+/** One live carry on a server: its client and route (or pool), followed inline by `→ pool` when a route goes through a pool
+ * (or `→ Single server` when pinned directly), wrapping cleanly only if space runs out. */
+export function CarryLine({ carry, onFollow }: { carry: Carry; onFollow?: () => void }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      {/* `UseRun` shifts its clipped dot left by 1rem, leaving 1rem of trailing overhang; trim it before `→`. */}
+      <UsedBy uses={carryUses(carry)} wrap onFollow={onFollow} className={carry.how?.kind === "route" ? "-mr-4" : undefined} />
+      {carry.how?.kind === "route" && (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+          <ArrowRightIcon aria-hidden className="text-muted-foreground/60 size-3 shrink-0" />
+          {carry.via ? <UseLink use={carry.via} onFollow={onFollow} /> : <Quiet>{SINGLE_SERVER}</Quiet>}
+        </span>
+      )}
+    </span>
   )
 }

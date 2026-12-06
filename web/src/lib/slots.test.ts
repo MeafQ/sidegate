@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryUses, poolKind, type Carry, type PoolKind, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryCell, carryUses, poolKind, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -521,7 +521,7 @@ describe("a route's owner and its names", () => {
     const dot = { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false } as const
     assert.equal(usageWords({ kind: "client", id: "tv" as SlotId, name: "Apple TV", dot }), "Apple TV")
     assert.equal(usageWords({ kind: "client", id: "tv" as SlotId, name: "Apple TV", dot, reverts: true }), "Apple TV (reverts)")
-    assert.equal(usageWords({ kind: "route", id: "home" as RouteId, name: "Home", tone: null, rule: { id: "r2" as RuleId, n: 2 } }), "Home · rule 2")
+    assert.equal(usageWords({ kind: "route", id: "home" as RouteId, name: "Home", tone: null, rule: { id: "r2" as RuleId, n: 2 } }), "Home #2")
     assert.equal(usageWords({ kind: "route", id: "home" as RouteId, name: "Home", tone: "bad" }), "Home")
     assert.equal(usageWords({ kind: "pool", exit: FAST, name: "Fast EU", pool: "group" }), "Fast EU")
   })
@@ -596,17 +596,17 @@ describe("the Servers table's Used by cell", () => {
   const client = (name: string) => ({ kind: "client", id: name as SlotId, name, dot }) as const
   const home = (n: number | null = null) => ({ kind: "route", id: "home" as RouteId, name: "Home", tone: null, rule: n === null ? null : { id: `r${n}` as RuleId, n } }) as const
   const eu = { kind: "pool", exit: { kind: "group", group: "eu" } as Exit, name: "EU", pool: "group" } as const
-  const carry = (slot: string, how: Carry["how"] = null, exit: string | null = null, pool: PoolKind | null = null): Carry => ({ client: client(slot), how, exit, pool })
+  const carry = (slot: string, how: Carry["how"] = null, via: Carry["via"] = null): Carry => ({ client: client(slot), how, via })
   test("a single server's route is a Single server's, never Direct, the WAN's Exit", () => {
     assert.equal(SINGLE_SERVER, "Single server")
     assert.equal(carryExit(carry("Slot 1")), "Single server")
-    assert.equal(carryExit(carry("Slot 1", eu, "EU", "group")), "EU")
+    assert.equal(carryExit(carry("Slot 1", eu, eu)), "EU")
   })
   test("names a carry by its client, then its route with its rule, never a bare rule, or the pool it goes through", () => {
     assert.equal(carryName(carry("Slot 1")), "Slot 1")
-    assert.equal(carryName(carry("Slot 1", home(2), "EU", "group")), "Slot 1 · Home · rule 2")
+    assert.equal(carryName(carry("Slot 1", home(2), eu)), "Slot 1 · Home #2")
     assert.equal(carryName(carry("Slot 1", home())), "Slot 1 · Home")
-    assert.equal(carryName(carry("Slot 1", eu, "EU", "group")), "Slot 1 · EU")
+    assert.equal(carryName(carry("Slot 1", eu, eu)), "Slot 1 · EU")
     assert.deepEqual(carryUses(carry("Slot 1", home(2))), [client("Slot 1"), home(2)])
     assert.deepEqual(carryUses(carry("Slot 1")), [client("Slot 1")])
   })

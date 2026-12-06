@@ -17,11 +17,11 @@ import { EmptyState, useRead, type Read } from "@/components/page"
 import { ActionButton, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
 import { showTile } from "@/components/nav"
-import { ServerName } from "@/components/server"
+import { ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, ExternalLink, Fact, LinkWords, TextLink, type Line } from "@/components/card"
-import { EntityMark } from "@/components/entity"
+import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, type Line } from "@/components/card"
+import { EntityMark, UseLink } from "@/components/entity"
 import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
@@ -33,7 +33,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -225,8 +225,8 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
 }
 
 /** What a route of a route does now, at its row's end, as the route's page shows it: Switching while it moves; on a
- * pool, the flag and ping of the server it is on; on a server, its ping; or Offline or Checking. Block and Direct say no more than
- * their Exit does, so they have nothing here. */
+ * pool, the flag and ping of the server it is on (opening its `ServerFact` card); on a server, its ping (`ServerFact`); or
+ * Offline or Checking. Block and Direct say no more than their Exit does, so they have nothing here. */
 function routeNow(route: Route, servers: Map<ServerView["id"], ServerView>) {
   if (route.pending) return <Quiet className="whitespace-nowrap">Switching…</Quiet>
   if (route.exit.kind === "block" || route.exit.kind === "direct") return null
@@ -236,37 +236,33 @@ function routeNow(route: Route, servers: Map<ServerView["id"], ServerView>) {
     case "serving": {
       const on = drawnServer(route)
       const server = on === null ? undefined : servers.get(on)
+      const ping = <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
+      if (!server) return ping
       return (
-        <>
-          {server && route.exit.kind !== "server" && <Flag code={server.country.code} />}
-          <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{ms(server?.health.pingP50Ms ?? null)}</Quiet>
-        </>
+        <ServerFact server={server} lastKnown={lastKnown(route)} side="right">
+          <button type="button" data-slot="route-server" className={cn("-mx-1.5 inline-flex min-h-6 items-center gap-1.5 rounded-md px-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:ring-inset", HOVER_GROUND)}>
+            <span aria-hidden className="contents">
+              {route.exit.kind !== "server" && <Flag code={server.country.code} />}
+              {ping}
+            </span>
+          </button>
+        </ServerFact>
       )
     }
     default: return null
   }
 }
 
-/** A route's row in words, for its title: its Exit, then the server it is on with its ping, or what stands in its way. */
-function routeWords(route: Route, exit: string, servers: Map<ServerView["id"], ServerView>) {
-  if (route.pending) return `${exit} · Switching…`
-  if (route.status === "failed") return `${exit} · Offline`
-  if (route.status === "checking") return `${exit} · Checking…`
-  if (route.status !== "serving") return exit
-  const on = drawnServer(route)
-  const server = on === null ? undefined : servers.get(on)
-  return [exit, route.exit.kind !== "server" && server?.label, ms(server?.health.pingP50Ms ?? null)].filter(Boolean).join(" · ")
-}
-
-/** A route's Exit as the route's page draws it: Block and Direct with their marks, a server by its flag and name, a pool by its name. */
-function RouteExit({ route, view, servers }: { route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
+/** A route's Exit as the route's page draws it: Block and Direct with their marks, a server by its flag and name, a pool as its
+ * clickable `UseLink`. */
+function RouteExit({ route, view, servers, onFollow }: { route: Route; view: View; servers: Map<ServerView["id"], ServerView>; onFollow: () => void }) {
   const { exit } = route
   if (exit.kind === "block" || exit.kind === "direct") {
     const Icon = exit.kind === "block" ? BanIcon : GlobeIcon
     return <span className="text-muted-foreground flex min-w-0 items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? "Block" : "Direct"}</span></span>
   }
   if (exit.kind === "server") return <span className="flex min-w-0"><ServerName id={exit.server} servers={servers} sources={view.sources} withProvider={false} /></span>
-  return <PoolWords exit={exit} view={view} servers={servers} className="text-foreground" />
+  return <UseLink use={poolUse(exit, view)} onFollow={onFollow} />
 }
 
 /** A pool as an Exit, its mark before its name: a group's, a source's, All servers'. */
@@ -292,7 +288,7 @@ function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Ro
 }
 
 /** One route of a routed slot as its tile's routes name it: a rule by what it matches, or Everything else, with its Exit. */
-type RouteRow = { key: string; name: string; route: Route }
+type RouteRow = { key: string; name: string; items: readonly string[]; route: Route }
 
 function routeRows(slot: SlotView, view: View): RouteRow[] {
   const [def, ...rules] = routesOf(slot, view.routes)
@@ -300,9 +296,9 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
   return [
     ...slot.rules.map((rule, i) => {
       const of = stored?.rules.find((r) => r.id === rule.id)
-      return { key: rule.id, name: of ? ruleSummary(of, view.lists) : "Removed rule", route: rules[i] }
+      return { key: rule.id, name: of ? ruleSummary(of, view.lists) : "Removed rule", items: of ? ruleItems(of, view.lists) : [], route: rules[i] }
     }),
-    { key: "default", name: "Everything else", route: def },
+    { key: "default", name: "Everything else", items: [], route: def },
   ]
 }
 
@@ -312,9 +308,8 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
 const ROUTE_COLUMNS = "@min-[30rem]/menu:grid @min-[30rem]/menu:min-h-9 @min-[30rem]/menu:grid-cols-[1.25rem_minmax(0,0.85fr)_auto_minmax(0,1fr)_minmax(8.75rem,max-content)] @min-[30rem]/menu:items-center @min-[30rem]/menu:gap-x-2 @min-[30rem]/menu:px-3 @min-[30rem]/menu:py-2"
 const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:size-3.5"
 
-/** The tile's routes, in the popover its last line opens: the route's name, then every rule and Everything else as its
- * page lists them, each with its Exit and what it does now, read-only. The list scrolls by the keys too. The way to the split
- * route's page ends it. */
+/** The tile's routes, in the popover its last line opens: the route's name linking to its page, then every rule and Everything else
+ * with hover cards for full match lists and live servers plus clickable pool Exits. The list scrolls by the keys too. */
 function RouteRows({ slot, rows, name, view, servers, onClose }: {
   slot: SlotView; rows: readonly RouteRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
 }) {
@@ -322,26 +317,47 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
   const stored = view.routes.find((r) => r.id === routeId)
   return (
     <>
-      <div className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b px-3">
-        <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} />
-        <span className="truncate font-medium">{name}</span>
+      <div className="flex min-w-0 shrink-0 border-b p-1">
+        {routeId ? (
+          <Button asChild variant="ghost" size="sm" className="h-8 w-full min-w-0 justify-between gap-2 px-2 font-medium">
+            <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose} title={`Open ${name}`}>
+              <span className="flex min-w-0 items-center gap-2">
+                <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} />
+                <span className="truncate">{name}</span>
+              </span>
+              <ChevronRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+            </Link>
+          </Button>
+        ) : (
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
+            <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} />
+            <span className="truncate font-medium">{name}</span>
+          </div>
+        )}
       </div>
       <div data-slot="route-rows" role="list" aria-label={`Routes of ${slot.name}`} tabIndex={0}
         className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">
         {rows.map((row, i) => {
-          const exit = exitWords(row.route.exit, view.groups, view.sources, servers, view.routes)
           const fallback = i === rows.length - 1
           const flat = row.route.exit.kind === "block" || row.route.exit.kind === "direct"
           const status = routeNow(row.route, servers)
           const mark = fallback
             ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
             : <span className="text-muted-foreground w-4 shrink-0 text-2xs pointer-coarse:text-xs font-medium tabular-nums @min-[30rem]/menu:w-auto">{i + 1}</span>
-          const list = <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")} title={row.name}>{row.name}</span>
+          const list = row.items.length > 0 ? (
+            <span className="flex min-w-0 flex-1">
+              <Fact lines={row.items.map((words) => ({ words }))} label={row.items.join(", ")} side="left" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+                <span className="truncate">{row.name}</span>
+              </Fact>
+            </span>
+          ) : (
+            <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{row.name}</span>
+          )
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 @min-[30rem]/menu:ml-0 @min-[30rem]/menu:justify-end">{status}</span>
           const body = flat ? (
             <>
               {mark}{list}<ArrowRightIcon aria-hidden className={ROUTE_ARROW} />
-              <span className="flex shrink-0 @min-[30rem]/menu:min-w-0"><RouteExit route={row.route} view={view} servers={servers} /></span>
+              <span className="flex shrink-0 @min-[30rem]/menu:min-w-0"><RouteExit route={row.route} view={view} servers={servers} onFollow={onClose} /></span>
               {end}
             </>
           ) : (
@@ -350,26 +366,19 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
               <span className="flex min-w-0 items-center gap-2 @min-[30rem]/menu:contents">
                 <CornerDownRightIcon className="text-muted-foreground/60 ml-1 size-3.5 shrink-0 @min-[30rem]/menu:hidden" aria-hidden />
                 <ArrowRightIcon aria-hidden className={cn(ROUTE_ARROW, "@max-[30rem]/menu:hidden")} />
-                <span className="flex min-w-0 flex-1"><RouteExit route={row.route} view={view} servers={servers} /></span>
+                <span className="flex min-w-0 flex-1"><RouteExit route={row.route} view={view} servers={servers} onFollow={onClose} /></span>
                 {end}
               </span>
             </>
           )
           return (
-            <div key={row.key} role="listitem" data-slot="route-row" data-route={row.key} title={`${row.name} → ${routeWords(row.route, exit, servers)}`}
+            <div key={row.key} role="listitem" data-slot="route-row" data-route={row.key}
               className={cn("w-full min-w-0 text-left", ROUTE_COLUMNS, flat ? "flex min-h-10 items-center gap-2 px-3 py-2" : "flex flex-col gap-1 px-3 py-2", fallback && "bg-muted/20")}>
               {body}
             </div>
           )
         })}
       </div>
-      {routeId && (
-        <div className="flex border-t p-1">
-          <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground w-full justify-between font-normal">
-            <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose}>Edit route<ChevronRightIcon aria-hidden /></Link>
-          </Button>
-        </div>
-      )}
     </>
   )
 }

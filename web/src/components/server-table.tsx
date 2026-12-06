@@ -14,7 +14,7 @@ import { countryDrawing } from "@/components/flag"
 import { CarryingMark, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { EntityMark, NameRun, UsedBy } from "@/components/entity"
+import { CarryLine, EntityMark, NameRun, UsedBy } from "@/components/entity"
 import { ageLine, DotMark, PingFigures, Quiet, RatingMark } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
@@ -22,7 +22,7 @@ import { stabilityOf } from "@/lib/failures"
 import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
-import { carryCell, carryExit, carryName, carryUses, exitAt, type Carry } from "@/lib/slots"
+import { carryCell, carryName, carryUses, exitAt, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
@@ -51,16 +51,11 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
             <NameRun names={cell.lead.map(({ id, name, dot }) => ({ key: id, name, mark: <DotMark look={dot} decorative /> }))} more={cell.more} end={MORE_CHEVRON} />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="left" align="start" aria-label={`Used by ${carries.length} routes`} className="w-auto max-w-[min(24rem,calc(100vw-2rem))] gap-1.5">
+        <PopoverContent side="left" align="start" aria-label={`Used by ${carries.length} routes`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
           <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
             {carries.map((c, i) => (
-              <li key={i} data-slot="carry" className="flex min-w-0 flex-col">
-                <UsedBy uses={carryUses(c)} wrap onFollow={() => setOpen(false)} />
-                {c.how?.kind === "route" && (
-                  <Quiet className="flex min-w-0 items-center gap-1.5 pl-0.5">
-                    <span aria-hidden>→</span>{c.pool !== null && <EntityMark kind={c.pool} className="size-3" />}<span className="min-w-0 truncate">{carryExit(c)}</span>
-                  </Quiet>
-                )}
+              <li key={i} data-slot="carry" className="min-w-0">
+                <CarryLine carry={c} onFollow={() => setOpen(false)} />
               </li>
             ))}
           </ul>
