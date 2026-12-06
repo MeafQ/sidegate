@@ -338,6 +338,7 @@ const RemoteOrigin = z.strictObject({
   userAgent: z.string(),
   refreshEverySeconds: Seconds,
   paused: z.boolean(),
+  seenAnnouncement: z.string(),
   provider: z.strictObject({
     title: z.string(),
     announcement: z.string(),

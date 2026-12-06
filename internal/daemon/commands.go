@@ -164,6 +164,15 @@ type RefreshSource struct {
 	UserAgent string
 }
 
+// MarkAnnouncement records the provider announcement text the owner last marked read (or clears it
+// when Seen is empty), at once and with no precondition, so marking a notice read never collides
+// with Settings or a rename.
+type MarkAnnouncement struct {
+	Request domain.RequestID
+	ID      domain.SourceID
+	Seen    string
+}
+
 // PutGroup creates a group when Expected is zero, and replaces one otherwise. Ticked is a create's,
 // each server once: a replace keeps the ticks stored, which change only by TickServer.
 type PutGroup struct {
@@ -223,7 +232,8 @@ func (cmd returnSlot) request() domain.RequestID    { return "" }
 func (cmd DeleteSlot) request() domain.RequestID    { return cmd.Request }
 func (cmd PutSource) request() domain.RequestID     { return cmd.Request }
 func (cmd DeleteSource) request() domain.RequestID  { return cmd.Request }
-func (cmd RefreshSource) request() domain.RequestID { return cmd.Request }
+func (cmd RefreshSource) request() domain.RequestID    { return cmd.Request }
+func (cmd MarkAnnouncement) request() domain.RequestID { return cmd.Request }
 func (cmd PutGroup) request() domain.RequestID      { return cmd.Request }
 func (cmd DeleteGroup) request() domain.RequestID   { return cmd.Request }
 func (cmd TickServer) request() domain.RequestID    { return cmd.Request }
@@ -247,6 +257,9 @@ func (cmd DeleteSlot) digest() string   { return fmt.Sprintf("delslot %s %d", cm
 func (cmd DeleteSource) digest() string { return fmt.Sprintf("delsub %s %d", cmd.ID, cmd.Expected) }
 func (cmd RefreshSource) digest() string {
 	return fmt.Sprintf("refresh %s %q", cmd.ID, cmd.UserAgent)
+}
+func (cmd MarkAnnouncement) digest() string {
+	return fmt.Sprintf("announcement %s %q", cmd.ID, cmd.Seen)
 }
 func (cmd PutGroup) digest() string {
 	wire, _ := encodeGroup(domain.Group{Name: cmd.Name, Members: cmd.Members, Ticked: cmd.Ticked})
@@ -302,10 +315,19 @@ func (c *controller) slotAnswer(s *stage, id domain.SlotID) (int, any) {
 }
 
 func (cmd PutSource) answer(c *controller, s *stage) (int, any) { return c.sourceAnswer(s) }
+func (cmd MarkAnnouncement) answer(c *controller, s *stage) (int, any) {
+	if len(s.tx.Sources) > 0 {
+		return c.sourceAnswer(s)
+	}
+	return c.sourceAnswerFor(s, c.state.sources[cmd.ID])
+}
 
 // sourceAnswer is the source a write staged, with the diff of the document it read.
 func (c *controller) sourceAnswer(s *stage) (int, any) {
-	source := s.tx.Sources[0]
+	return c.sourceAnswerFor(s, s.tx.Sources[0])
+}
+
+func (c *controller) sourceAnswerFor(s *stage, source domain.Source) (int, any) {
 	fs := c.state.fetches[source.ID]
 	var diff *refreshEvent
 	if d, ok := c.diffs[source.ID]; ok {

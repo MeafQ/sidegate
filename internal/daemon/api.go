@@ -634,6 +634,7 @@ type RemoteOriginDTO struct {
 	UserAgent           string      `json:"userAgent"`
 	RefreshEverySeconds float64     `json:"refreshEverySeconds"`
 	Paused              bool        `json:"paused"`
+	SeenAnnouncement    string      `json:"seenAnnouncement"`
 	Provider            ProviderDTO `json:"provider"`
 	Fetch               FetchDTO    `json:"fetch"`
 	DueAt               time.Time   `json:"dueAt"`
@@ -1385,7 +1386,7 @@ func diagnosticDTOs(diagnostics []catalogue.Diagnostic) []DiagnosticDTO {
 func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Time) *RemoteOriginDTO {
 	meta, status := fs.Provider(), fs.Status()
 	view := &RemoteOriginDTO{
-		Host: fetch.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
+		Host: fetch.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, SeenAnnouncement: remote.SeenAnnouncement, DueAt: due,
 		Provider: ProviderDTO{Title: meta.Title, Announcement: meta.Announcement, SupportURL: meta.SupportURL, ProfileURL: meta.ProfileURL,
 			Quota: QuotaDTO{Upload: meta.Quota.Upload, Download: meta.Quota.Download, Limit: meta.Quota.Limit, Expires: meta.Quota.Expires, Refills: meta.Quota.Refills}},
 		Fetch: fetchDTO(status.CheckedAt, status.UpdatedAt, status.Failures, status.FailureCode),

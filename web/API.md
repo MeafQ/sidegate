@@ -30,6 +30,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `PUT api/sources/{id}` | `SourceInput`, with a precondition | `SourceView` |
 | `DELETE api/sources/{id}` | no body | any 2xx. `409 referenced` naming the routes, see below |
 | `POST api/sources/{id}/refresh` | no body, or `{ userAgent }`, no precondition | `202`. `422` on a pasted source. See "Saving a source" |
+| `PUT api/sources/{id}/announcement/seen` | `{ seen }`, no precondition | `SourceView`, storing the provider announcement text last marked read (`""` marks unread) without moving `source.revision`. `422 notRemote` on a pasted source |
 | `GET api/sources/{id}/refreshes` | | `RefreshEvent[]`, newest first. `404` for a source that isn't there |
 | `GET api/sources/{id}/url` | | `{ url }`, the source's URL with its token, for its editor. `404` for a pasted source |
 | `GET api/sources/{id}/text` | | `{ text }`, a pasted source's servers as one document, for its editor. `404 sourceGone` for no source, `422 notManual` for one with a URL, `422 mixedFormats` for servers no one text can show. See "A pasted source's servers" |

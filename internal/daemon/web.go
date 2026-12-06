@@ -252,6 +252,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
 	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
+	write("PUT "+base+"api/sources/{id}/announcement/seen", parseMarkAnnouncement)
 	mux.Handle("POST "+base+"api/sources/{id}/servers", w.mutation(maxSourceBody, w.parseAddServers))
 	mux.Handle("PUT "+base+"api/sources/{id}/servers/{server}", w.mutation(maxSourceBody, w.parsePutServer))
 	write("DELETE "+base+"api/sources/{id}/servers/{server}", parseDeleteServer)
@@ -1064,6 +1065,25 @@ func parseRefreshSource(r *http.Request, body []byte) (Command, *Answer) {
 		cmd.UserAgent = cmp.Or(*dto.UserAgent, catalogue.DefaultUserAgent)
 	}
 	return cmd, nil
+}
+
+const maxAnnouncementSeen = 4096
+
+func parseMarkAnnouncement(r *http.Request, body []byte) (Command, *Answer) {
+	var dto struct {
+		Seen *string `json:"seen"`
+	}
+	if refused := decode(body, &dto); refused != nil {
+		return nil, refused
+	}
+	if dto.Seen == nil {
+		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "seen is required.")
+	}
+	seen := strings.TrimSpace(*dto.Seen)
+	if len(seen) > maxAnnouncementSeen {
+		return nil, invalid(RefusedMalformed, "Announcement text is too long.")
+	}
+	return MarkAnnouncement{ID: domain.SourceID(r.PathValue("id")), Seen: seen}, nil
 }
 
 // sentence words a domain admission error for the page. These errors quote what the page

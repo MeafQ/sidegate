@@ -9,12 +9,13 @@ import (
 
 // Remote is a list of servers fetched from a URL on a schedule.
 type Remote struct {
-	Location     SecretRef // Token-bearing URL; never appears in public DTOs.
-	Host         string    // The URL's host alone, which carries no token: a source's name when nothing better is known.
-	UserAgent    string    // Providers pick a format by User-Agent. Empty is the default.
-	HWID         SecretRef // Empty sends no device headers. Never derived from a serial.
-	RefreshEvery time.Duration
-	Paused       bool
+	Location         SecretRef // Token-bearing URL; never appears in public DTOs.
+	Host             string    // The URL's host alone, which carries no token: a source's name when nothing better is known.
+	UserAgent        string    // Providers pick a format by User-Agent. Empty is the default.
+	HWID             SecretRef // Empty sends no device headers. Never derived from a serial.
+	RefreshEvery     time.Duration
+	Paused           bool
+	SeenAnnouncement string // The provider announcement text the owner last marked read, or empty.
 }
 
 // Manual is a list of servers the owner pasted, a server at a time or all at once. Items are its present

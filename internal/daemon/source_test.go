@@ -230,7 +230,7 @@ func TestAMovedServerKeepsItsExitAndSaysReplaced(t *testing.T) {
 
 func TestSourceCodecRoundTrip(t *testing.T) {
 	for _, source := range []domain.Source{
-		{ID: "a", Revision: 3, Name: "A", Origin: domain.RemoteOrigin(domain.Remote{Location: "l", UserAgent: "u", HWID: "h", RefreshEvery: time.Hour, Paused: true}),
+		{ID: "a", Revision: 3, Name: "A", Origin: domain.RemoteOrigin(domain.Remote{Location: "l", UserAgent: "u", HWID: "h", RefreshEvery: time.Hour, Paused: true, SeenAnnouncement: "Maintenance on Sunday night."}),
 			Feed: &domain.Feed{Configs: []domain.FeedConfig{{Key: "k", Place: 1, Name: "Config", Servers: 1}}}, Added: t0},
 		{ID: "c", Revision: 1, Name: "C", Origin: domain.ManualOrigin(domain.Manual{Items: []domain.ManualItem{{Lineage: "l", Text: "t"}}})},
 	} {
@@ -1039,5 +1039,73 @@ func TestAnEndedSubscriptionsNoticesKeepTheServers(t *testing.T) {
 	}
 	if exp := r.c.state.fetches["acme"].Provider().Quota.Expires; exp == nil || !exp.Equal(start.Add(time.Hour+time.Minute)) {
 		t.Errorf("expires = %v, want the 200's", exp)
+	}
+}
+
+func TestMarkAnnouncementPersistsAndPreservesRevision(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := newRig(t, dir)
+	remoteSource(t, r, "acme")
+	revBefore := r.c.state.sources["acme"].Revision
+
+	if _, err := r.c.accept(ctx, r.c.now(), MarkAnnouncement{Request: "seen-1", ID: "acme", Seen: "Maintenance on Sunday night."}); err != nil {
+		t.Fatalf("mark seen: %v", err)
+	}
+	got, ok := r.c.state.sources["acme"].Origin.Remote()
+	if !ok || got.SeenAnnouncement != "Maintenance on Sunday night." {
+		t.Fatalf("seen = %q, want Maintenance on Sunday night.", got.SeenAnnouncement)
+	}
+	if r.c.state.sources["acme"].Revision != revBefore {
+		t.Fatalf("revision moved from %d to %d; marking announcement read must not collide with settings If-Match", revBefore, r.c.state.sources["acme"].Revision)
+	}
+	// Idempotent repeat does not panic or alter state.
+	if _, err := r.c.accept(ctx, r.c.now(), MarkAnnouncement{Request: "seen-2", ID: "acme", Seen: "Maintenance on Sunday night."}); err != nil {
+		t.Fatalf("idempotent mark seen: %v", err)
+	}
+	// Editing the source preserves SeenAnnouncement.
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{
+		Request: "rename-1", Expected: domain.IntentRevision(revBefore), ID: "acme",
+		Input: SourceInput{Name: "Acme Renamed", Remote: &RemoteInput{UserAgent: catalogue.DefaultUserAgent, RefreshEvery: time.Hour}},
+	}); err != nil {
+		t.Fatalf("put source: %v", err)
+	}
+	got, _ = r.c.state.sources["acme"].Origin.Remote()
+	if got.SeenAnnouncement != "Maintenance on Sunday night." {
+		t.Fatalf("seen lost after PutSource: %q", got.SeenAnnouncement)
+	}
+	// Persists across store reopen.
+	reopened, _, err := openStore(ctx, dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer reopened.close()
+	loaded, _, err := reopened.recover(ctx, r.clock, defaultTimings())
+	if err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	persisted, _ := loaded.sources["acme"].Origin.Remote()
+	if persisted.SeenAnnouncement != "Maintenance on Sunday night." {
+		t.Fatalf("persisted seen = %q, want Maintenance on Sunday night.", persisted.SeenAnnouncement)
+	}
+	// Clearing marks unread.
+	if _, err := r.c.accept(ctx, r.c.now(), MarkAnnouncement{Request: "unread-1", ID: "acme", Seen: ""}); err != nil {
+		t.Fatalf("mark unread: %v", err)
+	}
+	got, _ = r.c.state.sources["acme"].Origin.Remote()
+	if got.SeenAnnouncement != "" {
+		t.Fatalf("seen after clear = %q, want empty", got.SeenAnnouncement)
+	}
+	// Manual source is refused with RefusedNotRemote.
+	manualText := trojanLink("m.example.net", 443, "M")
+	if _, err := r.c.accept(ctx, r.c.now(), PutSource{
+		Request: "manual-1", ID: "pasted",
+		Input: SourceInput{Name: "Pasted", Manual: &ManualInput{Text: domain.NewSecret(manualText), Document: ptrTo(parsedAcme(t, manualText))}},
+	}); err != nil {
+		t.Fatalf("put manual: %v", err)
+	}
+	var refusal *CommandError
+	if _, err := r.c.accept(ctx, r.c.now(), MarkAnnouncement{Request: "manual-seen", ID: "pasted", Seen: "hi"}); !errors.As(err, &refusal) || refusal.Reason != RefusedNotRemote {
+		t.Fatalf("manual mark seen err = %v, want RefusedNotRemote", err)
 	}
 }

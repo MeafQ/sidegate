@@ -74,6 +74,8 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a new source", command: func() Command { return PutSource{ID: "acme", Input: remote("")} }},
 		{name: "a refresh with the stored agent", command: func() Command { return RefreshSource{ID: "acme"} }},
 		{name: "a refresh with another agent", command: func() Command { return RefreshSource{ID: "acme", UserAgent: "Hiddify/2.5.7"} }},
+		{name: "an announcement marked read", command: func() Command { return MarkAnnouncement{ID: "acme", Seen: "Maintenance"} }},
+		{name: "an announcement marked read again", command: func() Command { return MarkAnnouncement{ID: "acme", Seen: "Maintenance"} }},
 		{name: "a source renamed", command: func() Command {
 			in := remote("Hiddify/2.5.7")
 			in.Name = "Acme EU"

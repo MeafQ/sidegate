@@ -130,6 +130,25 @@ func (cmd RefreshSource) perform(c *controller, s *stage) error {
 	return nil
 }
 
+func (cmd MarkAnnouncement) perform(c *controller, s *stage) error {
+	source, ok := c.state.sources[cmd.ID]
+	if !ok {
+		return refuse(KindNotFound, RefusedSourceGone, "That source is gone.")
+	}
+	remote, ok := source.Origin.Remote()
+	if !ok {
+		return refuse(KindValidation, RefusedNotRemote, "Only a source with a URL has provider announcements.")
+	}
+	if remote.SeenAnnouncement == cmd.Seen {
+		return nil
+	}
+	remote.SeenAnnouncement = cmd.Seen
+	source.Origin = domain.RemoteOrigin(remote)
+	s.tx.Sources = append(s.tx.Sources, source)
+	s.then(func() { c.state.sources[cmd.ID] = source })
+	return nil
+}
+
 // newDeviceID is a source's own device ID, for panels that limit devices. It is random, so it
 // never names this gateway's serial, and two sources never look like one device.
 func newDeviceID() domain.Secret {

@@ -30,7 +30,7 @@ export const server = (id, label, cc, ping, rest = {}) => ({
 export const source = (revision) => ({
   id: "aurora", revision, name: "Aurora", nameSet: true, firstChoice: "l-fra", order: ["l-fra", "l-ams", "l-par"], moves7d: 0,
   origin: {
-    kind: "remote", host: "", userAgent: "Happ/3.0.0", refreshEverySeconds: 21600, paused: false,
+    kind: "remote", host: "", userAgent: "Happ/3.0.0", refreshEverySeconds: 21600, paused: false, seenAnnouncement: "",
     provider: {
       title: "Aurora", announcement: "", supportUrl: "", profileUrl: "", suggestedRefreshSeconds: null,
       quota: { upload: null, download: null, limit: null, expires: null, refills: null, observedAt: null },
@@ -1839,6 +1839,21 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (agent !== target.origin.userAgent) s.sources.set(target.id, { ...target, revision: target.revision + 1, origin: { ...target.origin, userAgent: agent } })
       emit("source", { source: target.id })
       return json(202, {})
+    }
+    const annSeen = rel.match(/^api\/sources\/([^/]+)\/announcement\/seen$/)
+    if (annSeen && req.method === "PUT") {
+      const target = s.sources.get(decodeURIComponent(annSeen[1]))
+      if (!target) return fail({ status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." })
+      if (target.origin.kind !== "remote") return fail({ status: 422, kind: "validation", reason: "notRemote", message: "Only a source with a URL has provider announcements." })
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      if (!goDecode({ seen: "string" }, value) || typeof value?.seen !== "string") return fail(UNFORMED)
+      const seen = value.seen.trim()
+      if (seen.length > 4096) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Announcement text is too long." })
+      const next = target.origin.seenAnnouncement === seen ? target : { ...target, origin: { ...target.origin, seenAnnouncement: seen } }
+      s.sources.set(target.id, next)
+      emit("source", { source: target.id })
+      return json(200, sourceView(next))
     }
     const probe = rel.match(/^api\/servers\/([^/]+)\/probe$/)
     if (probe && req.method === "POST") {

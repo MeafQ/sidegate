@@ -368,6 +368,10 @@ export const actions = {
     control: control(`refresh:${id}`), ways: REFRESH_WAYS, method: "POST", path: `api/sources/${id}/refresh`, settles: "state", answer: accepted,
     body: ({ userAgent }) => (userAgent === undefined ? undefined : { userAgent }),
   }),
+  /** Marks a remote source's provider announcement read (storing its text) or unread (`""`), at once and with no precondition. */
+  announcementSeen: (id: SourceId): Action<{ seen: string }, SourceView> => ({
+    control: control(`announcement:${id}`), method: "PUT", path: `api/sources/${id}/announcement/seen`, body: whole, settles: "state", answer: SourceView,
+  }),
   group: (id: GroupId): Action<GroupInput, GroupView, ItemWay> => ({ control: control(`group:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/groups/${id}`, body: whole, settles: "state", answer: GroupView }),
   deleteGroup: (id: GroupId): Action<void, unknown, ItemWay> => ({ control: control(`group:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/groups/${id}`, body: none, settles: "state", answer: accepted }),
   /** A new group's Save: its name, rule and ticks in one create, on the control the group keeps once it is stored. */
