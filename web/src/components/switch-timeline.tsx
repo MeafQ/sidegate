@@ -106,7 +106,7 @@ function When({ at }: { at: string }) {
   const said = ago(at)
   const [open, setOpen] = useState(false)
   return (
-    <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }} side="bottom" align="end"
+    <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }} side="left"
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
       className="text-muted-foreground tap-none relative z-10 -my-1 min-h-0 shrink-0 justify-center px-0.5 py-1 tabular-nums">
       <span data-slot="when-words">{said}</span>

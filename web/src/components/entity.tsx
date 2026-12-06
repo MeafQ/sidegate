@@ -53,13 +53,13 @@ const nameFit = (wrap: boolean) => (wrap ? "min-w-0 whitespace-normal break-word
 /** A reference as its link: its mark, then its name, the whole of it its title. A client that reverts says so after its link; a
  * route's rule after its name, in the link, which its accessible name says as its title does. A pool with no page of its own is
  * its words. `onFollow` hears a press, as a dialog that closes on one. */
-export function UseLink({ use, wrap = false, onFollow, className }: { use: Use; wrap?: boolean; onFollow?: () => void; className?: string }) {
+export function UseLink({ use, wrap = false, aligned = false, onFollow, className }: { use: Use; wrap?: boolean; aligned?: boolean; onFollow?: () => void; className?: string }) {
   switch (use.kind) {
     case "client": return (
       <>
         <TextLink asChild className={cn(LINK, className)}>
           <Link to="/" state={revealing(use.id)} onClick={onFollow} title={use.reverts ? `${use.name} reverts to this after its timed switch` : use.name}>
-            <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span>
+            {aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />}
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
           </Link>
         </TextLink>
@@ -105,9 +105,9 @@ const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
 export const USED_BY_MORE_TRIGGER = cn(HOVER_GROUND, "text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors outline-none")
 
 /** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
-export function UseMark({ use }: { use: Use }) {
+export function UseMark({ use, aligned = true }: { use: Use; aligned?: boolean }) {
   switch (use.kind) {
-    case "client": return <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span>
+    case "client": return aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />
     case "route": return <EntityMark kind="route" />
     case "pool": return use.pool !== null ? <EntityMark kind={use.pool} /> : null
   }
@@ -117,15 +117,15 @@ export function UseMark({ use }: { use: Use }) {
  * dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for a focus ring, so the dot that would
  * start a line is always cut, at any text size. With `singleLine`, items stay on one horizontal line without wrapping (used when
  * `SingleLineUseRun` has verified every item fits, or for a single link that truncates cleanly). */
-export function UseRun({ uses, wrap = false, dense = false, singleLine = false, onFollow, className }: {
-  uses: readonly Use[]; wrap?: boolean; dense?: boolean; singleLine?: boolean; onFollow?: () => void; className?: string
+export function UseRun({ uses, wrap = false, dense = false, aligned = false, singleLine = false, onFollow, className }: {
+  uses: readonly Use[]; wrap?: boolean; dense?: boolean; aligned?: boolean; singleLine?: boolean; onFollow?: () => void; className?: string
 }) {
   return (
     <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", dense && !singleLine && "-my-1.5 pointer-coarse:my-0", className)}>
       <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center", singleLine ? "flex-nowrap" : ["pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1"])}>
         {uses.map((use, i) => (
           <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", singleLine && uses.length > 1 && "shrink-0", dense ? DENSE_DOT : RUN_DOT)}>
-            <UseLink use={use} wrap={wrap} onFollow={onFollow} />
+            <UseLink use={use} wrap={wrap} aligned={aligned} onFollow={onFollow} />
           </span>
         ))}
       </span>
@@ -185,7 +185,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
                 <span key={usageKey(u, i)} data-inline-item data-use={u.kind}
                   className={cn("inline-flex min-w-0 items-center", i === 0 ? "shrink" : "shrink-0", i > 0 && (dense ? DENSE_DOT : RUN_DOT))}>
                   <span className={cn("inline-flex min-w-0 items-center gap-1.5", u.kind === "route" && u.wins === true && "font-medium", u.kind === "route" && u.wins === false && "text-muted-foreground")}>
-                    <UseMark use={u} />
+                    <UseMark use={u} aligned={false} />
                     <span className="min-w-0 truncate">{u.name}</span>
                     {u.kind === "route" && u.rule && <span className="text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">{u.rule.n === null ? `· ${ruleWordsOf(u.rule)}` : ruleWordsOf(u.rule)}</span>}
                     {u.kind === "client" && u.reverts && <span className="text-muted-foreground shrink-0">(reverts)</span>}
@@ -204,7 +204,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
           <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
             {uses.map((u, i) => (
               <li key={usageKey(u, i)} className="min-w-0">
-                <UseLink use={u} wrap onFollow={() => { onOpenChange(false); onFollow?.() }} />
+                <UseLink use={u} wrap aligned onFollow={() => { onOpenChange(false); onFollow?.() }} />
               </li>
             ))}
           </ul>
@@ -228,7 +228,7 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
   const itemEls = uses.map((u) => {
     const el = document.createElement("span")
     el.className = "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
-    const markSize = u.kind === "client" || u.kind === "route" || u.pool !== null ? "size-3.5" : null
+    const markSize = u.kind === "client" ? "size-2" : u.kind === "route" || u.pool !== null ? "size-3.5" : null
     if (markSize) {
       const m = document.createElement("span")
       m.className = `inline-block shrink-0 ${markSize}`
@@ -352,12 +352,12 @@ export function CarryGroups({ groups, onFollow }: { groups: readonly CarryGroup[
       {groups.map((g) => (
         <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-2.5 pointer-coarse:py-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <UseLink use={g.parent} wrap onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
+            <UseLink use={g.parent} wrap aligned onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
             {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">active for</Quiet>}
           </span>
           {g.through.length > 0 && (
             <span className="pl-5">
-              <UseRun uses={g.through} wrap onFollow={onFollow} />
+              <UseRun uses={g.through} wrap aligned onFollow={onFollow} />
             </span>
           )}
         </li>
