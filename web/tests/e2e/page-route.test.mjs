@@ -839,7 +839,32 @@ describe("Deleting a route", () => {
       await seg.hover()
       const tip = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
       await tip.waitFor()
-      assert.match(await tip.innerText(), /Server\s+Paris[\s\S]*Status\s+Offline · Not responding[\s\S]*Last ping\s+19 \/ 27 ms/)
+      assert.match(await tip.innerText(), /Server\s+Paris[\s\S]*Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("clicking empty space in MatchBox opens and closes the match popover, while clicking a chip pill does not", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 1280 })
+    try {
+      await card(page, 2).waitFor()
+      const well = card(page, 2).locator("[data-slot=match-well]")
+      await well.waitFor()
+      const wellBox = await well.boundingBox()
+      /* Click empty well area near the right side, clear of the chips on the left. */
+      await page.mouse.click(wellBox.x + wellBox.width - 8, wellBox.y + wellBox.height / 2)
+      await smart(page, 2).waitFor()
+      /* Clicking empty well again closes cleanly without reopening. */
+      await page.mouse.click(wellBox.x + wellBox.width - 8, wellBox.y + wellBox.height / 2)
+      await until(async () => (await opened(page).count()) === 0, "clicking empty well while open closes popover")
+      /* Clicking an inline custom chip text (not a link, not ×) does not open the popover. */
+      const customChip = chips(page, 1).locator("[data-chip]", { hasText: "custom.com" })
+      const chipBox = await customChip.boundingBox()
+      await page.mouse.click(chipBox.x + 12, chipBox.y + chipBox.height / 2)
+      await page.waitForTimeout(150)
+      assert.equal(await opened(page).count(), 0, "clicking a chip pill does not open the match popover")
     } finally {
       await close()
     }

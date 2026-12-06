@@ -398,9 +398,10 @@ export function ExternalLink({ href, label, icon, children, ...props }: Omit<Com
   )
 }
 
-/** A text link's words, underlined faintly at rest and in ink under the pointer. */
+/** A text link's words, underlined faintly at rest and in full ink under the pointer. Uses `currentColor` so muted, warning, and
+ * foreground links all follow the same solid-underline navigation grammar. */
 export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
-  <span className={cn("decoration-foreground/40 group-hover/link:decoration-foreground underline underline-offset-2", className)}>{children}</span>
+  <span className={cn("decoration-current/40 group-hover/link:decoration-current underline underline-offset-2", className)}>{children}</span>
 
 /** A count underlined in dots, in a fact or an action card's trigger: its card says what the count leaves out, as skipped lines. */
 export const Dotted = ({ children }: { children: ReactNode }) =>

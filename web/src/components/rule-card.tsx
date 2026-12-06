@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FieldError } from "@/components/ui/field"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
-import { Tip, type Line } from "@/components/card"
+import { LinkWords, Tip, type Line } from "@/components/card"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
@@ -125,6 +125,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
             <PopoverAnchor asChild>
               <MatchBox className="min-w-0 flex-1" rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
+                editing={editing} onEditing={onEditing}
                 onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
             </PopoverAnchor>
             {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
@@ -153,7 +154,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
 /** Chips and their × remove button: 24px tall on a pointer, 30px under a finger (holding a 24px × inset 3px from every border, with an
  * expanded hit area), capped at 18rem wide. In a light theme a chip is a white pill raised in the box's grey well; in a dark one, a muted fill. A lit or
  * troubled chip mixes its tint into the page's ground, so its words keep their contrast in either theme. */
-const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 items-center gap-1 rounded-[5px] border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-2xs pointer-coarse:text-xs font-medium pointer-coarse:h-7.5 dark:border-transparent dark:bg-muted dark:shadow-none"
+const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 cursor-default items-center gap-1 rounded-[5px] border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-2xs pointer-coarse:text-xs font-medium pointer-coarse:h-7.5 dark:border-transparent dark:bg-muted dark:shadow-none"
 const CHIP_LIT = {
   won: "border-brand bg-brand-tint text-foreground shadow-none dark:border-brand dark:bg-brand/12",
   shadowed: "border-foreground/45 bg-background text-foreground shadow-none dark:border-foreground/45 dark:bg-transparent",
@@ -170,20 +171,22 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
   const trouble = lit ? null : item.trouble
   const why = useId()
   const to = item.ref !== null && item.kind !== "gone" ? listAt(item.ref.source) : null
-  const name = (
-    <>
-      {trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <EntityMark kind={rulesetKind(item.kind)} className="size-3" />}
-      <span className={cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")}><Found text={item.label} query={words} /></span>
-    </>
-  )
+  const mark = trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <EntityMark kind={rulesetKind(item.kind)} className="size-3" />
+  const labelClass = cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")
   const chip = (
     <span data-chip data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble && TONE_CHIP[trouble.tone])} title={item.ref === null ? item.label : undefined}>
       {to ? (
         <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={`${item.label}, open in Rulesets`} aria-describedby={trouble ? why : undefined}
-          className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset">
-          {name}
+          className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-inset">
+          {mark}
+          <LinkWords className={labelClass}><Found text={item.label} query={words} /></LinkWords>
         </Link>
-      ) : name}
+      ) : (
+        <>
+          {mark}
+          <span className={labelClass}><Found text={item.label} query={words} /></span>
+        </>
+      )}
       {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
       <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} title={trouble ? undefined : "Remove"} disabled={locked} onClick={onRemove}
         className={cn(REMOVE,
@@ -205,9 +208,11 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
 const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count === null ? trouble.reason : `${trouble.reason} · using cached snapshot (${trouble.count})`)
 
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
- * to the right edge that stretches as the box grows. The box itself is no press: it anchors the popover. */
-function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, ref, className, ...anchor }: {
+ * to the right edge that stretches as the box grows. Clicking empty space in the well also opens the match popover (clicking a
+ * chip does not), while `+` remains the keyboard and assistive trigger. */
+function MatchBox({ rule, n, lists, words, verdict, lit, locked, editing, onEditing, onRemoveItem, ref, className, ...anchor }: {
   rule: DraftRule; n: number; lists: readonly MatchSourceView[]; words: string; verdict: RuleVerdict | null; lit: Lit; locked: boolean
+  editing: boolean; onEditing: (open: boolean) => void
   onRemoveItem: (item: Item) => void
   ref?: Ref<HTMLDivElement>
 } & ComponentProps<"div">) {
@@ -217,6 +222,9 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, r
   const sorted = items.toSorted((a, b) => rank(a) - rank(b))
   const root = useRef<HTMLDivElement | null>(null)
   const chips = useRef<HTMLDivElement>(null)
+  /* Remember whether the popover was already open on pointerdown so clicking empty space closes it cleanly instead of reopening. */
+  const openOnDown = useRef(false)
+  const inEmptyWell = (target: EventTarget | null) => target instanceof Element && target.closest("[data-chip]") === null
   /* A removed chip's × had the keys: the × now in its place takes them, else the one before it, else the box's `+` button. */
   const refocus = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -245,7 +253,15 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, onRemoveItem, r
         </PopoverTrigger>
       ) : (
         <>
-          <div className="flex min-w-0 flex-1 items-center px-1.5 py-1.5">
+          <div data-slot="match-well"
+            onPointerDown={() => { openOnDown.current = editing }}
+            onClick={(e) => {
+              const wasOpen = openOnDown.current
+              openOnDown.current = false
+              if (locked || wasOpen || !inEmptyWell(e.target) || window.getSelection()?.toString()) return
+              onEditing(true)
+            }}
+            className={cn("flex min-w-0 flex-1 items-center px-1.5 py-1.5", !locked && "cursor-text")}>
             <div ref={chips} data-slot="chips" className={CHIPS}>
               {sorted.map(({ item, meta, lit }, place) => <Chip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
             </div>

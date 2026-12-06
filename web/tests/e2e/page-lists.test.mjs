@@ -376,8 +376,19 @@ describe("Rulesets", () => {
       const [metaBox, deleteBox] = [await workMeta.boundingBox(), await workMeta.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
       assert.ok(metaBox.x + metaBox.width - (deleteBox.x + deleteBox.width) < 2, "Delete flush at Row 2's right edge")
       const roscom = page.locator('[data-slot=lists-cards] li[data-list="roscom"]')
-      assert.deepEqual(await roscom.locator("[data-slot=card-meta]").getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)),
+      const roscomMeta = roscom.locator("[data-slot=card-meta]")
+      const roscomMore = roscomMeta.locator("[data-slot=used-by-more]")
+      await roscomMore.waitFor()
+      assert.match(await roscomMore.innerText(), /Home\s*\+1/, "narrow card Used by collapses overflowing routes into +N popover button")
+      assert.ok((await roscomMeta.boundingBox()).height < 48, "collapsed Used by keeps Row 2 on a single line beside actions")
+      assert.deepEqual(await roscomMeta.getByRole("button").evaluateAll((bs) => bs.filter((b) => b.getAttribute("data-slot") !== "used-by-more").map((b) => b.getAttribute("aria-label") ?? b.textContent)),
         ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
+      await roscomMore.click()
+      const usedPopover = page.getByRole("dialog", { name: "Used by 2" })
+      await usedPopover.waitFor()
+      assert.deepEqual(await usedPopover.getByRole("link").allInnerTexts(), ["Home", "Work"], "popover reveals every route link")
+      await page.keyboard.press("Escape")
+      await usedPopover.waitFor({ state: "detached" })
       assert.equal(await noSideScroll(page), true)
       /* A route link's hit area takes nothing of the name's controls above it. */
       const streaming = page.locator('[data-slot=lists-cards] li[data-list="streaming"]')
@@ -406,43 +417,27 @@ describe("Rulesets", () => {
   })
 })
 
-describe("Used by over several lines", () => {
-  /** Each line of a run of links: each name on it, and whether the dot before it shows. */
-  const runLines = (locator) => locator.evaluate((run) => {
-    const lines = new Map()
-    for (const item of run.querySelectorAll("[data-inline-item]")) {
-      const top = Math.round(item.getBoundingClientRect().top)
-      const dot = item.getBoundingClientRect().left + 8 > run.getBoundingClientRect().left
-      lines.set(top, [...(lines.get(top) ?? []), { name: item.textContent.trim(), dot }])
-    }
-    return [...lines.values()]
-  })
+describe("Used by adaptive single-line collapse", () => {
   const NAMES = ["Living room television", "Office laptop", "Guests", "Kids tablet", "Home"]
 
-  test("a dot stands between two routes on one line and never at a line's start or end, at a phone's width and at 150% text", async () => {
+  test("collapses overflowing routes into a single-line +N popover trigger with all links inside, at a phone's width and at 150% text", async () => {
     const routes = NAMES.map((name, i) => routeOf(`r${i}`, name, { kind: "direct" }, [rule(`x${i}`, { kind: "direct" }, { refs: [{ source: "many", slice: "" }] })]))
     daemon.set(library([manualList("many", "Many")], routes))
     for (const scale of [1, 1.5]) {
       const { page, close } = await open("rulesets", { width: 360, height: 800, touch: true })
       try {
         if (scale !== 1) await page.addStyleTag({ content: `html { font-size: ${scale * 100}% }` })
-        const run = page.locator('[data-slot=lists-cards] li[data-list="many"] [data-inline-links]')
-        await run.waitFor()
-        const lines = await runLines(run)
-        const said = JSON.stringify(lines)
-        assert.ok(lines.length > 1, `${scale}: the routes wrap: ${said}`)
-        for (const line of lines) assert.deepEqual(line.map((l) => l.dot), line.map((_, i) => i > 0), `${scale}: a dot between two on a line, none at its start: ${said}`)
-        assert.deepEqual(lines.flat().map((l) => l.name).toSorted(), NAMES.toSorted(), "every route once")
-        assert.equal(await page.locator('[data-slot=lists-cards] li[data-list="many"]').evaluate((li) => li.innerText.includes("·")), false, "the dots are drawn, not text a copy takes")
+        const card = page.locator('[data-slot=lists-cards] li[data-list="many"]')
+        const more = card.locator("[data-slot=used-by-more]")
+        await more.waitFor()
+        assert.match(await more.innerText(), /\+\d+/, `${scale}: shows +N count`)
+        assert.equal(await card.evaluate((li) => li.innerText.includes("·")), false, "dots stay CSS-drawn, not copyable text")
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${scale}: nothing past the screen's edge`)
-        /* Each link's 44px hit area under a finger is whole: the run clips sideways only. */
-        const links = run.getByRole("link")
-        for (let i = 0; i < await links.count(); i++) {
-          const box = await links.nth(i).boundingBox()
-          const reach = Math.max(1, (44 - box.height) / 2 - 1)
-          const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.textContent ?? null, { x: box.x + box.width / 2, y: box.y - reach })
-          assert.equal(hit, await links.nth(i).textContent(), `${scale}: ${reach}px over ${await links.nth(i).textContent()} is still its own`)
-        }
+        await more.click()
+        const pop = page.getByRole("dialog", { name: `Used by ${NAMES.length}` })
+        await pop.waitFor()
+        assert.deepEqual(await pop.getByRole("link").allInnerTexts(), NAMES, `${scale}: popover lists every route`)
+        await page.keyboard.press("Escape")
       } finally {
         await close()
       }

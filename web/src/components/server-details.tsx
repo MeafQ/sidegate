@@ -10,7 +10,7 @@ import { CarryLine, UseLink } from "@/components/entity"
 import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
-import { RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
+import { lastOnlineWords, RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
 import { COUNTRY_SOURCE_WORDS } from "@/lib/feed"
 import { Drawn } from "@/components/facet"
 import { countryDrawing } from "@/components/flag"
@@ -140,6 +140,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
             </Fact>
           </Detail>
           <Detail label="Health"><Health server={server} /></Detail>
+          {offline && <Detail label="Last online">{lastOnlineWords(h, now)}</Detail>}
           <Detail label="Ping p50 / p95">
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
             {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span> · before it went offline</Quiet>

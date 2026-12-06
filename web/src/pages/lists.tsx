@@ -323,8 +323,8 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
 }
 
 /** Below 40rem: each list a 2-row compact card with no mid-card divider — Row 1 pairs [chevron · kind icon · NameEdit] with its
- * count (mirroring desktop's Name column), Row 2 pairs Used by on the left with actions on the right (wrapping cleanly when narrow),
- * and an expanded card opens its detail below a single divider on the same soft ground as the desktop table. */
+ * count (mirroring desktop's Name column), Row 2 pairs single-line Used by (collapsing overflowing runs into a popover) on the
+ * left with actions on the right, and an expanded card opens its detail below a single divider on the same soft ground as desktop. */
 function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2">
@@ -336,8 +336,8 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
             className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3 transition-colors", open && row.found === null && "bg-muted/30 dark:bg-muted/20 border-foreground/15", CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount alignCount />
-            <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
-              {uses.length > 0 && <UsedBy labelled dense uses={uses} className="max-w-full" />}
+            <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              {uses.length > 0 && <UsedBy labelled dense uses={uses} className="min-w-0 flex-1 basis-32" />}
               <span className="ml-auto flex shrink-0 items-center"><RowActions list={row.list} onDelete={opens.onDelete} /></span>
             </div>
             {open && <div data-slot="card-detail" className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}

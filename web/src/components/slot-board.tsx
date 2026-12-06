@@ -332,7 +332,7 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
 /** The rows of the tile's routes share one set of columns in a popover 30rem wide (`@container/menu`), as the route's page lines its
  * rules up: the rule's number, its list, the arrow, its Exit and what it does now. Narrower, a route on Block or Direct keeps one
  * line, and any other takes two, its Exit under its list as the page's are. */
-const ROUTE_COLUMNS = "@min-[30rem]/menu:grid @min-[30rem]/menu:min-h-9 @min-[30rem]/menu:grid-cols-[1.25rem_minmax(0,0.85fr)_auto_minmax(0,1fr)_minmax(8.75rem,max-content)] @min-[30rem]/menu:items-center @min-[30rem]/menu:gap-x-2 @min-[30rem]/menu:px-3 @min-[30rem]/menu:py-2"
+const ROUTE_COLUMNS = "@min-[30rem]/menu:grid @min-[30rem]/menu:min-h-9 @min-[30rem]/menu:grid-cols-[1.25rem_minmax(0,1.5fr)_auto_minmax(0,0.9fr)_minmax(5.5rem,max-content)] @min-[30rem]/menu:items-center @min-[30rem]/menu:gap-x-2 @min-[30rem]/menu:px-3 @min-[30rem]/menu:py-2"
 const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:size-3.5"
 
 /** The tile's routes, in the popover its last line opens: the route's name linking to its page, then every rule and Everything else
@@ -447,7 +447,7 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
           <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="@container/menu w-[min(31rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
+      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
         <RouteRows slot={slot} rows={routeRows(slot, view)} name={name} view={view} servers={servers} onClose={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
@@ -703,7 +703,7 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">
           <TextLink aria-label={`Show ${slot.name}`} className="text-current font-medium" onClick={() => showTile(slot.id)}>
-            <LinkWords className="decoration-current/50 group-hover/link:decoration-current truncate">{slot.name}</LinkWords>
+            <LinkWords className="truncate">{slot.name}</LinkWords>
           </TextLink>
           {i < failed.length - 1 && <span aria-hidden>,</span>}
         </span>

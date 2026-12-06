@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Fact, HOVER_GROUND, TextLink, Tip, type Held, type Line } from "@/components/card"
+import { Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Held, type Line } from "@/components/card"
 import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
@@ -14,12 +14,12 @@ import { countryDrawing } from "@/components/flag"
 import { CarryingMark, offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
-import { CarryLine, EntityMark, NameRun, UsedBy } from "@/components/entity"
+import { CarryLine, EntityMark, NameRun, USED_BY_MORE_TRIGGER, UsedBy } from "@/components/entity"
 import { ageLine, DotMark, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { failedAt, stabilityOf } from "@/lib/failures"
-import { RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
+import { lastOnlineWords, RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
 import { carryCell, carryName, carryUses, exitAt, type Carry } from "@/lib/slots"
@@ -47,7 +47,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" data-slot="used-by-more" aria-label={label}
-            className={cn(HOVER_GROUND, "hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 -my-1.5 block min-h-7 min-w-0 rounded-md px-1.5 py-0.5 text-left whitespace-normal transition-colors outline-none")}>
+            className={cn(USED_BY_MORE_TRIGGER, "-my-1.5 block min-h-7 min-w-0 whitespace-normal")}>
             <NameRun names={cell.lead.map(({ id, name, dot }) => ({ key: id, name, mark: <DotMark look={dot} decorative /> }))} more={cell.more} end={MORE_CHEVRON} />
           </button>
         </PopoverTrigger>
@@ -65,8 +65,8 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   )
 }
 
-/** A server's source, opening its tab, muted as the column is until the pointer is on it. Drawn through `SOURCE`'s facet drawing
- * so filter options and chips match the cell verbatim. A source no longer listed is its word. */
+/** A server's source, opening its tab, drawn with `SOURCE`'s facet mark and `LinkWords` solid underline so navigation links read
+ * apart from hover-card triggers at rest and under the pointer. A source no longer listed is its word. */
 function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[] }) {
   const source = sources.find((x) => x.id === id)
   if (!source) return <Quiet>Removed</Quiet>
@@ -76,7 +76,10 @@ function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[
     <span {...ownPress} className="flex min-w-0">
       <TextLink asChild className="max-w-full min-w-0 text-muted-foreground hover:text-foreground">
         <Link to={to!} title={source.name}>
-          <Drawn facet="source" drawing={drawing} wordsClassName="group-hover/link:underline underline-offset-4" />
+          <span data-facet="source" className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+            {drawing.mark && <span aria-hidden className="inline-flex shrink-0 items-center">{drawing.mark}</span>}
+            <LinkWords className="min-w-0 truncate">{drawing.words}</LinkWords>
+          </span>
         </Link>
       </TextLink>
     </span>
@@ -267,9 +270,9 @@ function NameWeekCard({ server, opening, open, draw }: { server: ServerView; ope
 /** Whether a server's row says it is offline: its check failed in the last 10 minutes, as its dot says. */
 const isOffline = (server: ServerView) => rate(server).rating === "bad"
 
-/** The server's name, which opens its details as a press anywhere on the row does. Under the pointer anywhere on the row it takes
- * the ink, and the name itself under the pointer takes an underline and the accent ground every ghost control has, so a press on
- * it reads apart from one on the row. Its words cut inside it. An offline row says so by its dot, its tint and its struck ping. */
+/** The server's name, which opens its details as a press anywhere on the row does, and previews the server's week on hover. Under
+ * the pointer anywhere on the row it takes the ink, and on itself it takes the rounded hover ground shared by all popup/detail
+ * triggers (no solid underline, reserving underlines for page navigation links). */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
   const { underHome } = r
@@ -283,7 +286,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
       <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
         {/* Its click opens the details, which stand in for the card. */}
         <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-sm px-1 text-left underline-offset-4 transition-colors outline-none hover:underline")}>
+          className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-md px-1 text-left transition-colors outline-none")}>
           <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
@@ -323,14 +326,16 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
   const status = offlineStatusLine(server, now)
   if (status !== null) {
     const pingText = pingPair(health)
+    const lastOnline = lastOnlineWords(health, now)
     const lines: Line[] = [
       { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
+      { name: "Last online", words: lastOnline },
       { name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> },
       ...(age ? [ageLine(`Measured ${age}`, age)] : []),
       ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
     ]
     return (
-      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}${age ? `, measured ${age}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
+      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}, last online ${lastOnline}${age ? `, measured ${age}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
         <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
       </Fact>
     )

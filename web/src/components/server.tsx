@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
-import { pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { lastOnlineWords, pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { failedAt, LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, type Stability, type StabilityMarked } from "@/lib/failures"
 import { useMainWide } from "@/lib/main-width"
 import { exitWords, ownerOf, poolOnline, type OwnerExit } from "@/lib/slots"
@@ -143,11 +143,13 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
   const statusLine = offlineStatusLine(server, now, offline)
   const isBad = statusLine !== null
+  const lastOnline = isBad ? lastOnlineWords(server.health, now) : null
   const pingText = pingPair(server.health)
   const hasPing = server.health.pingP50Ms !== null && server.health.pingP95Ms !== null
   const lines = (): Line[] => [
     { name: named, words: server.label },
     ...(statusLine !== null ? [{ name: "Status", words: statusLine, drawn: <Toned tone="bad">{statusLine}</Toned> }] : []),
+    ...(lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
     ...(isBad && !hasPing ? [] : [{
       name: isBad ? "Last ping" : "Ping",
       words: pingText,
@@ -156,8 +158,9 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
     ...cardLines(stability),
   ]
   const prefix = statusWords !== null ? `${statusWords}. ` : ""
+  const onlineLabel = lastOnline !== null ? ` Last online ${lastOnline}.` : ""
   const pingLabel = isBad && !hasPing ? "" : ` ${isBad ? "Last ping" : "Ping"} ${pingSpoken(server.health, wide)}.`
-  return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${pingLabel} ${stability.heard}`} side={side}>{children}</Fact>
+  return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${onlineLabel}${pingLabel} ${stability.heard}`} side={side}>{children}</Fact>
 }
 
 /** The one card of an offline pool (group, source, or All servers), across the Route page, Dashboard tiles, and Route popovers:

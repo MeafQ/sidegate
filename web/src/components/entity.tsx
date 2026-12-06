@@ -7,10 +7,11 @@
  * Worst-case fit: a run wraps between its links, never inside one, a `·` between two on a line and none at a line's start or end; a
  * long name cuts inside its link, its whole name its title; under a finger a link's hit area is 44px (`TextLink`'s `tap`); in a
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
-import type { ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
-import { LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
-import { LinkWords, TextLink } from "@/components/card"
+import { ChevronDownIcon, LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { HOVER_GROUND, LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet, TONE_TEXT } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
 import { carryUses, exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type Carry, type PoolKind, type Use } from "@/lib/slots"
@@ -100,20 +101,30 @@ const DENSE_DOT = "before:text-muted-foreground before:inline-flex before:w-3 be
 const RUN_SHIFT = "relative -left-4 flex w-[calc(100%+1rem)] flex-wrap"
 const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
 
-/** Links that wrap inline, a `·` between two that share a line and none at a line's start or end: "Home · Work". Each item draws its
+/** Shared trigger styling for collapsed `Used by` popovers (`UsedBy` and `UsedByCell`). */
+export const USED_BY_MORE_TRIGGER = cn(HOVER_GROUND, "text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors outline-none")
+
+/** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` triggers and sizers. */
+function UseMark({ use }: { use: Use }) {
+  switch (use.kind) {
+    case "client": return <DotMark look={use.dot} decorative />
+    case "route": return <EntityMark kind="route" />
+    case "pool": return use.pool !== null ? <EntityMark kind={use.pool} /> : null
+  }
+}
+
+/** Links that run inline, a `·` between two that share a line and none at a line's start or end: "Home · Work". Each item draws its
  * dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for a focus ring, so the dot that would
- * start a line is always cut, at any text size. It is moved, not pulled by a margin, so a run as wide as its words, as a line of
- * words beside a mark, still holds them on one line. It clips sideways only, so a link's 44px hit area under a finger stays whole above
- * and below it. Under a finger wrapped lines stand 10px apart: a 28px link's hit area reaches 8px past it, short of the next line's
- * link, so no press lands on a neighbour. The dot is drawn, not text, so a copy, a find on the page and a screen reader meet the
- * names alone. A table's cell is `dense`: each link keeps its 24px minimum target height while trimming vertical gaps and separator
- * width so typical single-route cells stay on one 41px line and never drop below WCAG 2.5.8 target height when they wrap. */
-export function UseRun({ uses, wrap = false, dense = false, onFollow, className }: { uses: readonly Use[]; wrap?: boolean; dense?: boolean; onFollow?: () => void; className?: string }) {
+ * start a line is always cut, at any text size. With `singleLine`, items stay on one horizontal line without wrapping (used when
+ * `SingleLineUseRun` has verified every item fits, or for a single link that truncates cleanly). */
+export function UseRun({ uses, wrap = false, dense = false, singleLine = false, onFollow, className }: {
+  uses: readonly Use[]; wrap?: boolean; dense?: boolean; singleLine?: boolean; onFollow?: () => void; className?: string
+}) {
   return (
-    <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", dense && "-my-1.5 pointer-coarse:my-0", className)}>
-      <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1")}>
+    <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", dense && !singleLine && "-my-1.5 pointer-coarse:my-0", className)}>
+      <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center", singleLine ? "flex-nowrap" : ["pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1"])}>
         {uses.map((use, i) => (
-          <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", dense ? DENSE_DOT : RUN_DOT)}>
+          <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", singleLine && uses.length > 1 && "shrink-0", dense ? DENSE_DOT : RUN_DOT)}>
             <UseLink use={use} wrap={wrap} onFollow={onFollow} />
           </span>
         ))}
@@ -156,19 +167,179 @@ export function NameRun({ names, more, end }: { names: readonly { key: string; m
   )
 }
 
+/** Collapsed `Used by` popover button matching `UsedByCell`'s chrome: shows the leading items that fit on one line plus `+N ⌄`,
+ * and opens a vertical popover of every clickable `UseLink`. */
+function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
+  uses: readonly Use[]; lead: readonly Use[]; more: number; dense: boolean; open: boolean; onOpenChange: (open: boolean) => void; onFollow?: () => void
+}) {
+  const visible = `${lead.map(usageWords).join(" ")} +${more}`
+  const label = `Used by ${visible}: ${uses.map(usageWords).join(", ")}`
+  return (
+    <span className="flex max-w-full min-w-0" onClick={(e) => e.stopPropagation()}>
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverTrigger asChild>
+          <button type="button" data-slot="used-by-more" aria-label={label}
+            className={cn(USED_BY_MORE_TRIGGER, "inline-flex min-h-6 max-w-[calc(100%+0.75rem)] min-w-0 items-center pointer-coarse:min-h-7")}>
+            <span aria-hidden data-inline-links className="flex min-w-0 items-center">
+              {lead.map((u, i) => (
+                <span key={usageKey(u, i)} data-inline-item data-use={u.kind}
+                  className={cn("inline-flex min-w-0 items-center", i === 0 ? "shrink" : "shrink-0", i > 0 && (dense ? DENSE_DOT : RUN_DOT))}>
+                  <span className={cn("inline-flex min-w-0 items-center gap-1.5", u.kind === "route" && u.wins === true && "font-medium", u.kind === "route" && u.wins === false && "text-muted-foreground")}>
+                    <UseMark use={u} />
+                    <span className="min-w-0 truncate">{u.name}</span>
+                    {u.kind === "route" && u.rule && <span className="text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">{u.rule.n === null ? `· ${ruleWordsOf(u.rule)}` : ruleWordsOf(u.rule)}</span>}
+                    {u.kind === "client" && u.reverts && <span className="text-muted-foreground shrink-0">(reverts)</span>}
+                  </span>
+                  {i < lead.length - 1 && " "}
+                </span>
+              ))}
+              <span className="ml-1 inline-flex shrink-0 items-center whitespace-nowrap">
+                <Quiet className="tabular-nums">+{more}</Quiet>
+                <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 size-3 shrink-0" />
+              </span>
+            </span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" aria-label={`Used by ${uses.length}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
+          <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
+            {uses.map((u, i) => (
+              <li key={usageKey(u, i)} className="min-w-0">
+                <UseLink use={u} wrap onFollow={() => { onOpenChange(false); onFollow?.() }} />
+              </li>
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
+    </span>
+  )
+}
+
+/** Measures how many leading `uses` fit on one line inside `box` using a transient probe that inherits the box's exact font,
+ * rem scale, and icon/gap metrics, leaving zero extra DOM nodes behind after measurement. */
+function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boolean): number | null {
+  const avail = box.getBoundingClientRect().width
+  if (avail <= 0) return null
+  const probe = document.createElement("span")
+  probe.setAttribute("aria-hidden", "true")
+  probe.style.cssText = "position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;white-space:nowrap;display:inline-flex;align-items:center;"
+  const dot = document.createElement("span")
+  dot.className = dense ? "inline-block shrink-0 w-3" : "inline-block shrink-0 w-4"
+  probe.append(dot)
+  const itemEls = uses.map((u) => {
+    const el = document.createElement("span")
+    el.className = "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
+    const markSize = u.kind === "client" ? "size-2" : u.kind === "route" || u.pool !== null ? "size-3.5" : null
+    if (markSize) {
+      const m = document.createElement("span")
+      m.className = `inline-block shrink-0 ${markSize}`
+      el.append(m)
+    }
+    const name = document.createElement("span")
+    if (u.kind === "route" && u.wins === true) name.className = "font-medium"
+    name.textContent = u.name
+    el.append(name)
+    if (u.kind === "route" && u.rule) {
+      const r = document.createElement("span")
+      r.className = "shrink-0 whitespace-nowrap tabular-nums"
+      r.textContent = u.rule.n === null ? `· ${ruleWordsOf(u.rule)}` : ruleWordsOf(u.rule)
+      el.append(r)
+    }
+    if (u.kind === "client" && u.reverts) {
+      const rev = document.createElement("span")
+      rev.className = "shrink-0"
+      rev.textContent = "(reverts)"
+      el.append(rev)
+    }
+    probe.append(el)
+    return el
+  })
+  const more = document.createElement("span")
+  more.className = "ml-1 inline-flex shrink-0 items-center whitespace-nowrap tabular-nums"
+  more.textContent = `+${uses.length}`
+  const chev = document.createElement("span")
+  chev.className = "ml-1 inline-block size-3 shrink-0"
+  more.append(chev)
+  probe.append(more)
+  box.append(probe)
+  try {
+    const dotW = dot.getBoundingClientRect().width
+    const moreW = more.getBoundingClientRect().width
+    const widths = itemEls.map((el) => el.getBoundingClientRect().width)
+    const total = widths.reduce((sum, w) => sum + w, 0) + Math.max(0, widths.length - 1) * dotW
+    if (total <= avail + 0.5) return uses.length
+    let acc = 0
+    let fit = 1
+    for (let i = 0; i < widths.length - 1; i++) {
+      const next = acc + (i > 0 ? dotW : 0) + (widths[i] as number)
+      if (next + moreW <= avail + 0.5) {
+        acc = next
+        fit = i + 1
+      } else {
+        break
+      }
+    }
+    return fit
+  } finally {
+    probe.remove()
+  }
+}
+
+/** Adaptive single-line run: renders direct clickable links while all items fit on one line, and collapses into `UsedByMore`
+ * whenever the run would otherwise wrap onto a second line. */
+function SingleLineUseRun({ uses, dense = false, onFollow, className }: {
+  uses: readonly Use[]; dense?: boolean; onFollow?: () => void; className?: string
+}) {
+  const host = useRef<HTMLSpanElement>(null)
+  const [shown, setShown] = useState<number>(uses.length)
+  const [open, setOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const box = host.current
+    if (!box) return
+    const compute = () => {
+      const fit = measureSingleLineFit(box, uses, dense)
+      if (fit !== null) setShown(fit)
+    }
+    compute()
+    const ro = new ResizeObserver(compute)
+    ro.observe(box)
+    const stop = new AbortController()
+    document.fonts?.ready.then(() => { if (!stop.signal.aborted) compute() })
+    return () => { stop.abort(); ro.disconnect() }
+  }, [uses, dense])
+
+  const collapsed = shown < uses.length
+  const lead = collapsed ? uses.slice(0, shown) : uses
+  const rest = uses.length - lead.length
+
+  return (
+    <span ref={host} data-slot="used-by-fit" className={cn("relative block max-w-full min-w-0", className)}>
+      {collapsed
+        ? <UsedByMore uses={uses} lead={lead} more={rest} dense={dense} open={open} onOpenChange={setOpen} onFollow={onFollow} />
+        : <UseRun uses={uses} dense={dense} singleLine onFollow={onFollow} />}
+    </span>
+  )
+}
+
 /** "Used by" before a run, as tall as a link so it stands level with the run's first line. */
 const UsedByLabel = () => <span className="flex min-h-6 shrink-0 items-center pointer-coarse:min-h-7">Used by</span>
 
 /** What takes a thing, the app's one Used by: "Used by" and its run under a heading or in a card (`labelled`), else the run alone, as
- * a table's cell is, a muted dash while nothing takes it. Labelled and empty, nothing. Under a finger a labelled run under a heading
- * stands clear of the controls above it (`!dense`); inside a card row beside inline actions (`dense`), it aligns level with them. */
+ * a table's cell is, a muted dash while nothing takes it. Labelled and empty, nothing. Unless `wrap` is set (inside already-expanded
+ * popovers and details), runs stay on one line and automatically collapse into a `UsedByCell`-style `+N ⌄` popover when they would
+ * wrap onto a second line. */
 export function UsedBy({ uses, labelled = false, wrap = false, dense = false, onFollow, className }: { uses: readonly Use[]; labelled?: boolean; wrap?: boolean; dense?: boolean; onFollow?: () => void; className?: string }) {
   if (uses.length === 0) return labelled ? null : <Quiet>—</Quiet>
-  if (!labelled) return <UseRun uses={uses} wrap={wrap} dense={dense} onFollow={onFollow} className={className} />
+  const run = (fitClass?: string) => (
+    !wrap && uses.length > 1
+      ? <SingleLineUseRun uses={uses} dense={dense} onFollow={onFollow} className={fitClass} />
+      : <UseRun uses={uses} wrap={wrap} dense={dense} singleLine={!wrap} onFollow={onFollow} className={fitClass} />
+  )
+  if (!labelled) return run(className)
   return (
-    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-start gap-x-2", !dense && "pointer-coarse:pt-1.5", className)}>
+    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-center gap-x-2", !dense && "pointer-coarse:pt-1.5", className)}>
       <UsedByLabel />
-      <UseRun uses={uses} wrap={wrap} onFollow={onFollow} className="flex-1" />
+      {run("flex-1")}
     </div>
   )
 }

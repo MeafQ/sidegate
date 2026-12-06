@@ -926,7 +926,7 @@ describe("the Servers table at rest", () => {
     }
   })
 
-  test("17. a fact is bare at rest and opens a card, its words and the bars on a ground under the pointer, and the name underlines under the pointer alone", async () => {
+  test("17. a fact is bare at rest and opens a card, its words, bars and server name take a hover ground without a solid underline, while Source links carry a solid underline without a hover ground", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       const row = rowOf(page, "Frankfurt")
@@ -944,11 +944,20 @@ describe("the Servers table at rest", () => {
       await until(async () => (await ground()) !== before, "the bars' ground under the pointer")
       const name = row.getByRole("button", { name: "Frankfurt", exact: true })
       const line = () => name.evaluate((el) => getComputedStyle(el).textDecorationLine)
+      const nameBefore = await groundOf(name)()
       await row.locator("[data-col=protocol]").hover()
       await page.waitForTimeout(200)
       assert.equal(await line(), "none", "no underline from elsewhere on its row")
       await name.hover()
-      await until(async () => (await line()) === "underline", "the name underlined under the pointer")
+      await until(async () => (await groundOf(name)()) !== nameBefore, "the name takes a hover ground under the pointer")
+      assert.equal(await line(), "none", "popup/detail triggers never take a solid underline")
+      const sourceLink = row.locator("td[data-col=source] a")
+      const sourceWords = sourceLink.locator("span.underline")
+      assert.equal(await sourceWords.evaluate((el) => getComputedStyle(el).textDecorationLine), "underline", "Source link carries a solid underline at rest")
+      const sourceBefore = await groundOf(sourceLink)()
+      await sourceLink.hover()
+      await page.waitForTimeout(150)
+      assert.equal(await groundOf(sourceLink)(), sourceBefore, "Source link takes no hover ground pill")
     } finally {
       await close()
     }
@@ -1005,7 +1014,7 @@ describe("the Servers table at rest", () => {
 describe("the Servers table's rest cues, tap areas and keys", () => {
   const size = (locator) => locator.evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] })
 
-  test("17. a server's name has no underline at rest, goes to the ink under the pointer on its row, and to an underline and the accent ground on itself", async () => {
+  test("17. a server's name has no underline at rest or on hover, goes to the ink under the pointer on its row, and to the rounded hover ground on itself", async () => {
     const { page, close } = await open("servers", { theme: "light" })
     try {
       const name = rowOf(page, "Paris").locator("[data-slot=server-name]")
@@ -1021,10 +1030,10 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       const onRow = await drawn()
       assert.equal(onRow.line, "none", "none on the row's hover")
       await name.hover()
-      await until(async () => (await drawn()).ground !== onRow.ground, "the name's own hover takes the accent ground")
+      await until(async () => (await drawn()).ground !== onRow.ground, "the name's own hover takes the rounded hover ground")
       await page.waitForTimeout(300)
       const onName = await drawn()
-      assert.equal(onName.line, "underline", "and the underline")
+      assert.equal(onName.line, "none", "no solid underline on popup/detail trigger")
       assert.equal(onName.color, onRow.color, "in the ink, not the primary")
     } finally {
       await close()
@@ -1667,7 +1676,12 @@ describe("a pasted source's servers one at a time", () => {
       await pingBtn.hover()
       const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
       await card.waitFor()
-      assert.match(await card.innerText(), /Status\s+Offline · Not responding[\s\S]*Last ping\s+19 \/ 27 ms/)
+      assert.match(await card.innerText(), /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/)
+      await rowOf(page, "Paris").locator("[data-slot=server-name]").click()
+      const details = page.getByRole("dialog", { name: "Paris" })
+      await details.waitFor()
+      assert.match(await details.innerText(), /Health\s+Offline[\s\S]*Last online\s+\S+/, "offline ServerDetails includes Last online")
+      await page.keyboard.press("Escape")
     } finally {
       await close()
     }

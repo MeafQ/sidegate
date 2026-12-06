@@ -9,7 +9,7 @@ import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { Fact, TextLink } from "@/components/card"
+import { Fact, LinkWords, TextLink } from "@/components/card"
 import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -413,7 +413,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
                   <TextLink className="text-warning mr-auto gap-1.5" onClick={toMissing}>
                     <FaultIcon tone="warn" />
-                    <span className="truncate underline-offset-4 group-hover/link:underline">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</span>
+                    <LinkWords className="truncate">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</LinkWords>
                   </TextLink>
                 ) : isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
                   : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>

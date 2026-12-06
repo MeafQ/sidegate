@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
-import { ActionCard, Dotted, ExternalLink, Fact, Tip, type Line } from "@/components/card"
+import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { DeleteButton } from "@/components/delete-dialog"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
@@ -517,5 +517,5 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
   const action = fix.kind === "support"
     ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />Support</ExternalLink></Button>
     : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
-  return <ActionCard lines={lines} label={label} peek className={cn(quiet, "hover:bg-muted dark:hover:bg-muted/50 hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
+  return <ActionCard lines={lines} label={label} peek className={cn(quiet, HOVER_GROUND, "hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

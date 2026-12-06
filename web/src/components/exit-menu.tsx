@@ -17,7 +17,7 @@ import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } 
 import { Fact, OptionFact, type Held, type Line } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
-import { pingAge, pingPair, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { lastOnlineWords, pingAge, pingPair, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
@@ -67,7 +67,7 @@ type OptionCards = ReturnType<typeof optionCards>
 
 /** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. Offline servers strike and
  * mute their last ping and show the shared status and last-ping lines in the card, matching `ServerFact` and the Servers table. */
-function Stats({ health, age, stability, offlineStatus = null, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offlineStatus?: string | null; hover: Held }) {
+function Stats({ health, age, stability, offlineStatus = null, lastOnline = null, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offlineStatus?: string | null; lastOnline?: string | null; hover: Held }) {
   const offline = offlineStatus !== null
   const p50 = health?.pingP50Ms ?? null
   const p95 = health?.pingP95Ms ?? null
@@ -75,6 +75,7 @@ function Stats({ health, age, stability, offlineStatus = null, hover }: { health
   const pingText = health && hasPing ? pingPair(health) : null
   const lines: Line[] = [
     ...(offlineStatus !== null ? [{ name: "Status", words: offlineStatus, drawn: <Toned tone="bad">{offlineStatus}</Toned> }] : []),
+    ...(offline && lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
     ...(offline && pingText !== null ? [{ name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> }] : []),
     ...cardLines(stability),
     ...(age ? [ageLine(`Ping measured ${age}`, age)] : []),
@@ -84,13 +85,14 @@ function Stats({ health, age, stability, offlineStatus = null, hover }: { health
     <OptionFact lines={lines} side="right" {...hover} className={cn(CELLS, "-my-1.5 py-1.5")}>
       <span className={cn(COL.ping, (offline || age !== null || ping === "—") && "text-muted-foreground", offline && ping !== "—" && "line-through")}>{ping}</span>
       <span className={cn(COL.stability, "flex justify-end")}><StabilityMark stability={stability} /></span>
-      <span className="sr-only">{offlineStatus !== null ? `${offlineStatus}. ${stability.heard}` : stability.heard}</span>
+      <span className="sr-only">{offlineStatus !== null ? `${offlineStatus}.${lastOnline !== null ? ` Last online ${lastOnline}.` : ""} ${stability.heard}` : stability.heard}</span>
     </OptionFact>
   )
 }
 
 function ServerStats({ server, now, hover }: { server: ServerView; now: number; hover: Held }) {
-  return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} offlineStatus={offlineStatusLine(server, now)} hover={hover} />
+  const offlineStatus = offlineStatusLine(server, now)
+  return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} offlineStatus={offlineStatus} lastOnline={offlineStatus !== null ? lastOnlineWords(server.health, now) : null} hover={hover} />
 }
 
 /** A group's, source's or All servers' facts are its first choice's. One with no first choice, or with one the page hasn't read, has
