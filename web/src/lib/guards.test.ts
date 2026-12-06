@@ -86,7 +86,7 @@ describe("the page's source", () => {
   })
 
   test("draws an inline rename pencil only through name-edit.tsx, in one 14px size", () => {
-    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx"]), [], "NameEdit or RenameButton instead")
+    assert.deepEqual(found(/\bPencilIcon\b/, [NAME_EDIT, "components/server-table.tsx"]), [], "NameEdit instead")
   })
 
   test("keeps Add/Remove dialog copy direct and non-repetitive", () => {

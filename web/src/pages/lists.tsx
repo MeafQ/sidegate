@@ -29,7 +29,7 @@ import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discar
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { ListDetail, type HoldDraft } from "@/components/list-detail"
 import { foundIn, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
-import { NAME_REFUSALS, NameEdit, RenameButton } from "@/components/name-edit"
+import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
@@ -41,7 +41,6 @@ import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTro
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt, type Use } from "@/lib/slots"
-import { focusLost } from "@/lib/focus"
 import { useMainWide } from "@/lib/main-width"
 import { NAME_IN_USE, workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
@@ -107,55 +106,32 @@ function Found({ row }: { row: Row }) {
 const renamed = (list: MatchSourceView, name: string): MatchSourceInput =>
   (list.kind === "manual" ? { kind: "manual", name } : { kind: "feed", name, refreshEverySeconds: list.refreshEverySeconds, paused: list.paused })
 
-/** A row's name: [chevron · kind icon · name], the press that expands it, then its pencil, which swaps it for `NameEdit`'s field in
- * place. The rename commits at once; a name the daemon refuses opens the field again on what was sent. A troubled list's kind icon
- * carries its trouble's dot on its corner, as the Menu button carries the list's, so no name moves and the row stays one line. The
- * dot is not heard: the row's failing Refresh or its count of nothing says the trouble. */
+/** A row's name: [chevron · kind icon] to expand/collapse (clicking the row ground does the same), then `NameEdit` inline, matching
+ * every other heading and client tile across the app. The rename commits at once; a name the daemon refuses opens the field again on
+ * what was sent. A troubled list's kind icon carries its trouble's dot on its corner, as the Menu button carries the list's, so no
+ * name moves and the row stays one line. The dot is not heard: the row's failing Refresh or its count of nothing says the trouble. */
 function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceView; view: View; open: boolean; detail: string; onToggle: () => void }) {
   const rename = useControl(actions.list(list.id), "rename")
-  const [renaming, setRenaming] = useState(false)
-  /* The refusal last answered, by Cancel or a commit; one standing from before mounted is drawn as a toast. */
-  const [answered, setAnswered] = useState(rename.refusal)
   const pending = isPending(rename.phase)
-  /* Its own rename out, not the control's Save or Delete, which only disable the pencil. */
+  /* Its own rename out, not the control's Save or Delete, which only disable the name button. */
   const renamingOut = pending && rename.way === "rename"
-  const refusedName = rename.refusal !== null && rename.refusal !== answered && NAME_REFUSALS.has(rename.refusal.reason)
-  const editing = renaming || renamingOut || refusedName
-  /* The field gone, on a commit's landing or a Cancel, gives the focus it held back to the pencil. */
-  const pencil = useRef<HTMLButtonElement>(null)
-  const edited = useRef(false)
-  useEffect(() => {
-    if (editing) edited.current = true
-    else if (edited.current) {
-      edited.current = false
-      if (focusLost()) pencil.current?.focus({ preventScroll: true })
-    }
-  }, [editing])
   const press = (name: string, canDraw: () => boolean) => rename.press(renamed(list, name), {
     what: list.name, precondition: { kind: "replace", revision: list.revision },
     shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
   })
-  if (editing) {
-    return (
-      <span className="flex min-w-0 flex-1 items-center gap-1.5 pl-10">
-        <NameEdit as="span" autoOpen={renaming} maxLength={MAX_NAME_LENGTH} shown={rename.sent?.name || list.name} start={list.name}
-          pending={renamingOut} waits={pending} refusal={rename.refusal}
-          refuse={(text) => (listNameTaken(text, view.lists, list.id) ? NAME_IN_USE : null)} onCommit={press}
-          onOpenChange={(on) => { setRenaming(on); if (!on) setAnswered(rename.refusal) }} />
-      </span>
-    )
-  }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon
   return (
-    <span className="flex min-w-0 items-center gap-1">
-      <button type="button" aria-expanded={open} aria-controls={open ? detail : undefined} onClick={onToggle}
-        className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -mx-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
+    <span className="flex min-w-0 items-center gap-2 has-[[data-editing]]:flex-1">
+      <button type="button" aria-label={list.name} aria-expanded={open} aria-controls={open ? detail : undefined} onClick={onToggle}
+        className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -ml-1 inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
         <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
         <TroubledKind list={list} />
-        <span className={cn("min-w-0 truncate font-medium", list.kind === "feed" && list.holds.kind === "geodat" && "font-mono")} title={list.name}>{list.name}</span>
       </button>
       <span className="sr-only">{kindWords(list)}</span>
-      <RenameButton ref={pencil} name={list.name} disabled={pending} className="ml-1" onClick={() => setRenaming(true)} />
+      <NameEdit as="span" mono={list.kind === "feed" && list.holds.kind === "geodat"} maxLength={MAX_NAME_LENGTH}
+        shown={rename.sent?.name || list.name} start={list.name}
+        pending={renamingOut} waits={pending} refusal={rename.refusal}
+        refuse={(text) => (listNameTaken(text, view.lists, list.id) ? NAME_IN_USE : null)} onCommit={press} />
     </span>
   )
 }

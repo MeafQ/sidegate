@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { HOVER_GROUND, Tip } from "@/components/card"
 import { focusLost } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
 import { refusalWords, REQUIRED } from "@/lib/troubles"
@@ -27,21 +26,6 @@ export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMis
 /** Opens the field from outside it, as a taken name's Rename does. */
 export type NameEditHandle = { readonly open: () => void }
 
-/** A row's separate Rename trigger beside a name that has another click of its own: ghost `icon-sm` with the same 14px pencil as `NameEdit`. */
-export function RenameButton({ name, disabled = false, className, ref, onClick }: {
-  name: string; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onClick: () => void
-}) {
-  return (
-    <Tip lines={[{ words: "Rename" }]}>
-      <Button ref={ref} size="icon-sm" variant="ghost"
-        className={cn("text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND, className)}
-        aria-label={`Rename ${name}`} disabled={disabled} onClick={onClick}>
-        <PencilIcon className="size-3.5" />
-      </Button>
-    </Tip>
-  )
-}
-
 type Size = "h2" | "span"
 
 /** The name's line at rest and the field's, one height, so opening the field moves nothing; a finger's line is 28px. */
@@ -53,7 +37,7 @@ const FIELD: Record<Size, string> = {
 }
 /** The name's button: the muted ground under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
  * another write is out it dims as a disabled button does, and while its own rename is out it spins. */
-const TRIGGER = "group/name tap rounded-md px-1 text-left transition-colors outline-none not-aria-disabled:hover:bg-muted/60 dark:not-aria-disabled:hover:bg-muted/50 focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
+const TRIGGER = "group/name tap rounded-md px-1 text-left transition-colors outline-none not-aria-disabled:hover:bg-foreground/[0.06] dark:not-aria-disabled:hover:bg-muted/50 focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50"
 const MARK = "text-muted-foreground size-3.5 shrink-0"
 const PENCIL = "group-hover/name:text-foreground group-aria-disabled/name:group-hover/name:text-muted-foreground transition-colors"
 
@@ -167,6 +151,8 @@ export type NameEditProps = {
   /** Another write of its control is out: the name takes no press, and the field no Enter. */
   waits?: boolean
   as?: Size
+  /** Monospace for filenames such as bundle names. */
+  mono?: boolean
   lines?: 1 | 2 | 3
   /** A name just made, open to type over as it mounts. */
   autoOpen?: boolean
@@ -185,7 +171,7 @@ export type NameEditProps = {
  * field open, ringed, with the reason under it. One the daemon refuses (`refusal`) opens the field again on what was sent, its
  * reason under it until the next edit, taking the keys only from nothing. Closed from its keys or its buttons, the field gives
  * the focus back to the name, which stays a stop while its rename is out. */
-export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", lines = 1, autoOpen = false, commit = "inline", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
+export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", mono = false, lines = 1, autoOpen = false, commit = "inline", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
   const opening = start ?? shown
   const { naming, start: begin, type, finish: close } = useNaming(autoOpen ? opening : null)
   const field = useRef<HTMLInputElement>(null)
@@ -260,7 +246,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
       <Root data-slot="name-edit" aria-label={as === "h2" ? shown : undefined} className={cn("-mx-1 min-w-0 max-w-[calc(100%+0.5rem)]", ROOT[as])}>
         {lines > 1 ? <LongName {...props} button={trigger} lines={lines} line={LINE[as]} /> : (
           <button ref={trigger} {...triggerProps(props)} className={cn(TRIGGER, LINE[as], "inline-flex max-w-full min-w-0 items-center gap-1.5")}>
-            <span className="min-w-0 truncate">{shown}</span>
+            <span className={cn("min-w-0 truncate", mono && "font-mono")}>{shown}</span>
             {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={MARK} /> : <PencilIcon aria-hidden className={cn(MARK, PENCIL)} />}
           </button>
         )}
@@ -278,7 +264,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
           e.stopPropagation()
           finish(false, true)
         }}>
-        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className={cn("min-w-32 flex-1 px-1.5", FIELD[as])} value={text} placeholder={placeholder} maxLength={maxLength}
+        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className={cn("min-w-32 flex-1 px-1.5", FIELD[as], mono && "font-mono")} value={text} placeholder={placeholder} maxLength={maxLength}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
           onKeyDown={(e) => {
