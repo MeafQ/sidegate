@@ -791,12 +791,12 @@ describe("Deleting a route", () => {
     }
   })
 
-  test("narrowing across @row/main and reordering in webkit keeps every rule's match box inside its card without shrinking", async () => {
+  test("narrowing across 52rem in webkit keeps every rule's match box inside its card without shrinking, and mid-widths stack early", async () => {
     seed()
-    const { page, close } = await open("routes/home", { width: 650, height: 800, engine: "webkit" })
+    const { page, close } = await open("routes/home", { width: 1120, height: 800, engine: "webkit" })
     try {
       await card(page, 5).waitFor()
-      for (const width of [620, 560, 520, 480]) {
+      for (const width of [1040, 960, 720, 560, 480]) {
         await page.setViewportSize({ width, height: 800 })
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
         const overflowed = await page.evaluate(() => [...document.querySelectorAll("[data-rule]")].map((li) => {
@@ -806,6 +806,12 @@ describe("Deleting a route", () => {
         }).filter((r) => r.topDiff < 0 || r.bottomDiff < 0))
         assert.deepEqual(overflowed, [], `width ${width}px: match box stays inside card`)
       }
+      /* At 960px (main ~696px, 43.5rem) cards use the stacked 2-row arrangement so MatchBox stays wide instead of cramping chips. */
+      await page.setViewportSize({ width: 960, height: 800 })
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      assert.equal(await card(page, 1).locator("[data-part=exit-lead]").isVisible(), true, "960px stacks exit under matches")
+      const mbWidth = (await card(page, 1).locator("[data-slot=match-box]").boundingBox()).width
+      assert.ok(mbWidth >= 500, `960px MatchBox keeps generous width: ${Math.round(mbWidth)}px`)
     } finally {
       await close()
     }

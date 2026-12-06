@@ -30,36 +30,37 @@ import type { MatchSourceView } from "@/lib/schema"
 import { listAt } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** A rule card's layout: narrow (`< @row/main`) two stacked flex rows so WebKit never caches a stale CSS-grid row height when
- * wrapping chips; wide (`@row/main`) one horizontal flex row via `@row/main:contents` on each wrapper, matching `HEADER`. */
-const RULE_BODY = "flex min-h-11 flex-col gap-y-2.5 py-1.5 pr-2 pl-1 @row/main:flex-row @row/main:items-center @row/main:gap-x-2"
-const RULE_ROW = "flex min-w-0 items-center gap-x-2 @row/main:contents"
+/** A rule card's layout: narrow (`< 52rem` of `@container/main`) two stacked flex rows so WebKit never caches a stale CSS-grid row
+ * height when wrapping chips and `MatchBox` never cramps below ~345px; wide (`@min-[52rem]/main`) one horizontal flex row via
+ * `@min-[52rem]/main:contents` on each wrapper, matching `HEADER`. */
+const RULE_BODY = "flex min-h-11 flex-col gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:flex-row @min-[52rem]/main:items-center @min-[52rem]/main:gap-x-2"
+const RULE_ROW = "flex min-w-0 items-center gap-x-2 @min-[52rem]/main:contents"
 /** Everything else's grid (no wrapping chips): aligns its columns identically with `RULE_BODY` at every width. */
-export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @row/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
 /** The leading track: the grip with the rule's number under it, 32px, on a narrow page; wider, the number beside the grip, 54px.
  * Everything else's ↳ takes the same, so every match box starts in one line. */
-export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-0.5 @row/main:w-13.5 @row/main:flex-row @row/main:gap-0.5"
-/** The matches' track: the row's width beside the grip on a phone; wider, the column before the Exit. */
-export const MATCHES = "col-span-2 @row/main:col-span-1"
-/** The Exit and what it does: column 2 on a phone (aligned with the match box, after its ↳ in column 1); wider, a column the matches
- * point into with an →. */
+export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-0.5 @min-[52rem]/main:w-13.5 @min-[52rem]/main:flex-row @min-[52rem]/main:gap-0.5"
+/** The matches' track: the row's width beside the grip on a narrow page; wider, the column before the Exit. */
+export const MATCHES = "col-span-2 @min-[52rem]/main:col-span-1"
+/** The Exit and what it does: column 2 on a narrow page (aligned with the match box, after its ↳ in column 1); wider, a column the
+ * matches point into with an →. */
 export const RIGHT = "flex min-w-0 items-center gap-2"
-export const EXIT_WIDTH = "min-w-0 flex-1 @row/main:w-44 @row/main:flex-none"
+export const EXIT_WIDTH = "min-w-0 flex-1 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
 /** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. */
-export const LATENCY = "flex min-w-22 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
+export const LATENCY = "flex min-w-22 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @min-[52rem]/main:w-28"
 /** The controls' track, one icon button, which Everything else keeps empty so its Exit lines up. */
 export const CONTROLS = "flex w-7 shrink-0 items-center justify-end"
-/** What leads the Exit on a phone: a ↳ centred in column 1, straight under the grip and rule number. */
+/** What leads the Exit on a narrow page: a ↳ centred in column 1, straight under the grip and rule number. */
 export function NarrowExitLead() {
   return (
-    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @row/main:hidden">
+    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @min-[52rem]/main:hidden">
       <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0" />
     </span>
   )
 }
 /** What leads the Exit on a wide page: an → from the matches into the Exit column. */
 export function ExitLead() {
-  return <ArrowRightIcon aria-hidden className="text-muted-foreground/60 hidden size-3.5 shrink-0 @row/main:block" />
+  return <ArrowRightIcon aria-hidden className="text-muted-foreground/60 hidden size-3.5 shrink-0 @min-[52rem]/main:block" />
 }
 
 /** A card: a destination test draws the winning one with the brand's edge and a tint of it, red where its Exit is offline, a
@@ -115,7 +116,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           <span className={LEAD}>
             <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"}
               aria-disabled={still || undefined}
-              className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @row/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+              className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
               <GripVerticalIcon aria-hidden />
             </Button>
             <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
@@ -130,13 +131,13 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
         </div>
         <div className={RULE_ROW}>
           <NarrowExitLead />
-          <div className={cn(RIGHT, "flex-1 @row/main:flex-none")}>
+          <div className={cn(RIGHT, "flex-1 @min-[52rem]/main:flex-none")}>
             <ExitLead />
             <div className={EXIT_WIDTH}>{exit}</div>
             <span className={LATENCY}>{segment}</span>
           </div>
           <span className={CONTROLS}>
-            <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={onRemove} className="hidden @row/main:inline-flex">
+            <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={onRemove} className="hidden @min-[52rem]/main:inline-flex">
               <XIcon />
             </Button>
             <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
@@ -279,7 +280,7 @@ function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" data-part="actions" variant="ghost" size="icon" className="@row/main:hidden" aria-label={`More for ${named}`} title="More">
+        <Button type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={`More for ${named}`} title="More">
           <EllipsisIcon />
         </Button>
       </DropdownMenuTrigger>
