@@ -611,7 +611,8 @@ describe("the board", () => {
       await card.waitFor()
       const words = (await card.innerText()).replace(/\s+/g, " ")
       assert.match(words, /Server Amsterdam/, "opens the shared ServerFact card")
-      assert.doesNotMatch(words, /Ping 15 \/ 21 ms/, "delta-only peek omits ping already visible on trigger")
+      assert.match(words, /Ping 15 \/ 21 ms/, "entity hovercard shows complete summary including ping")
+      assert.equal(await card.locator("[data-side]").first().getAttribute("data-side"), "bottom", "ServerFact opens below its trigger")
       assert.match(words, /Failures/)
       assert.match(words, /Seen working/)
     } finally {
@@ -635,7 +636,7 @@ describe("the board", () => {
       await card.waitFor()
       const words = (await card.innerText()).replace(/\s+/g, " ")
       assert.match(words, /Last active server Amsterdam/)
-      assert.doesNotMatch(words, /Ping 15 \/ 21 ms/, "delta-only peek omits ping already visible beside Last active")
+      assert.match(words, /Ping 15 \/ 21 ms/, "entity hovercard shows complete summary beside Last active")
     } finally {
       await close()
     }

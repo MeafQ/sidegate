@@ -14,18 +14,12 @@ import { dotWords, type Dot } from "@/lib/troubles"
 import type { LineageId, ServerView, SourceView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
-/** The mark of a server a slot is on now, before its name, so the row in use stands out at any width: green, as the row in use is
- * tinted, since violet is for actions and what is chosen. */
-export function CarryingMark({ label }: { label: string }) {
-  return <span role="img" aria-label={label} title={label} className="bg-success size-1.5 shrink-0 rounded-full" />
-}
-
 /** A server as people read it: its provider's label, and the provider's name in muted words after it. One a slot can't take over
  * on has its name muted and its standing after it, Missing or Unsupported, in quiet words. Until the server `list` is
  * read it is Pending in its shape, a flag's place and its name's; once that read has failed, the muted cross stands in the name's
  * place, its card holding the reason and Retry. */
-export function ServerName({ id, servers, sources, active = false, withProvider = true, list }: {
-  id: LineageId; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; active?: boolean; withProvider?: boolean; list?: Read<unknown>
+export function ServerName({ id, servers, sources, withProvider = true, list }: {
+  id: LineageId; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; withProvider?: boolean; list?: Read<unknown>
 }) {
   const server = servers.get(id)
   const failed = list && failureOf(list)
@@ -36,7 +30,6 @@ export function ServerName({ id, servers, sources, active = false, withProvider 
   const standing = STANDING_WORDS[serverStanding(server)]
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      {active && <CarryingMark label="Carrying traffic" />}
       <Flag code={server.country.code} />
       <span className={cn("truncate", standing !== null && "text-muted-foreground")}>{server.label}</span>
       {withProvider && provider && <span className="text-muted-foreground shrink-0">· {provider.name}</span>}
@@ -109,7 +102,7 @@ export const cardLines = (stability: Stability): Line[] => [
 /** A server's mark, bare against the column's right edge, on the muted ground under the pointer. A tap or keyboard focus opens
  * its card beside it, or where `side` and `align` say, and a screen reader hears its level and its card. Its tap area is 28px
  * tall, and takes no more of the row's height than its line. */
-export function StabilityCell({ stability, side = "left", align, className }: { stability: Stability; side?: Side; align?: Align; className?: string }) {
+export function StabilityCell({ stability, side = "bottom", align, className }: { stability: Stability; side?: Side; align?: Align; className?: string }) {
   return (
     <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
       <StabilityMark stability={stability} />
@@ -130,11 +123,11 @@ export function offlineStatusLine(server: ServerView, now: number, offline: stri
   return detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
 }
 
-/** The one card of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles, and Route
- * popovers: delta-only peek omitting `Server` or full `p50 / p95` `Ping` when the trigger already displays them verbatim (`showsName`,
- * `showsPing`), while keeping `LAST_KNOWN`, offline status, `Last online`, hidden p95 (`compact` / narrow), and stability. */
-export function ServerFact({ server, lastKnown = false, offline = null, compact = false, showsName = false, showsPing = false, side = "left", align, children }: {
-  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; showsName?: boolean; showsPing?: boolean; side?: Side; align?: Align; children: ReactElement
+/** The one entity hovercard of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles,
+ * and Route popovers: always renders a complete, consistent summary (Server / Last active, offline Status + Last online, Ping /
+ * struck-through Last ping, and 7d stability) opening below/above its trigger by default. */
+export function ServerFact({ server, lastKnown = false, offline = null, compact = false, side = "bottom", align, children }: {
+  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; side?: Side; align?: Align; children: ReactElement
 }) {
   const now = useNow()
   const wide = useMainWide(40) && !compact
@@ -146,13 +139,11 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const lastOnline = isBad ? lastOnlineWords(server.health, now) : null
   const pingText = pingPair(server.health)
   const hasPing = server.health.pingP50Ms !== null && server.health.pingP95Ms !== null
-  const includeName = !showsName || lastKnown
-  const includePing = !showsPing && (!isBad || hasPing)
   const lines = (): Line[] => [
-    ...(includeName ? [{ name: named, words: server.label }] : []),
+    { name: named, words: server.label },
     ...(statusLine !== null ? [{ name: "Status", words: statusLine, drawn: <Toned tone="bad">{statusLine}</Toned> }] : []),
     ...(lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
-    ...(includePing ? [{
+    ...(!isBad || hasPing ? [{
       name: isBad ? "Last ping" : "Ping",
       words: pingText,
       drawn: isBad ? <span className="text-muted-foreground line-through">{pingText}</span> : pingText,
@@ -167,7 +158,7 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
 
 /** The one card of an offline pool (group, source, or All servers), across the Route page, Dashboard tiles, and Route popovers:
  * the pool's name, its status, how many of its servers are online, and the most recent failure across its members. */
-export function PoolFact({ exit, view, servers, reason = "Offline", side = "left", align, children }: {
+export function PoolFact({ exit, view, servers, reason = "Offline", side = "bottom", align, children }: {
   exit: OwnerExit; view: Pick<View, "groups" | "sources" | "builtIns">; servers: ReadonlyMap<LineageId, ServerView>; reason?: string; side?: Side; align?: Align; children: ReactElement
 }) {
   const now = useNow()

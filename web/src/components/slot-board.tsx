@@ -373,7 +373,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
             : <span className="text-muted-foreground w-4 shrink-0 text-2xs pointer-coarse:text-xs font-medium tabular-nums @min-[30rem]/menu:w-auto">{i + 1}</span>
           const list = row.items.length > 0 ? (
             <span className="flex min-w-0 flex-1">
-              <Fact lines={row.items.map((words) => ({ words }))} label={row.items.length > 1 ? `${row.name}: ${row.items.join(", ")}` : row.items.join(", ")} side="left" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+              <Fact lines={row.items.map((words) => ({ words }))} label={row.items.length > 1 ? `${row.name}: ${row.items.join(", ")}` : row.items.join(", ")} side="bottom" align="start" className="min-h-6 max-w-full min-w-0 flex-row items-center">
                 <span className="truncate">{row.name}</span>
               </Fact>
             </span>

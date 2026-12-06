@@ -11,7 +11,7 @@ import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
-import { CarryingMark, offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
+import { offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { ServerStats, useServerWeek } from "@/components/server-stats"
 import { CarryGroups, EntityMark, NameRun, USED_BY_MORE_TRIGGER, UsedBy, UseMark } from "@/components/entity"
@@ -51,7 +51,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
             <NameRun names={cell.lead.map((u, i) => ({ key: `${i}:${u.kind}:${usageWords(u)}`, name: usageWords(u), mark: <UseMark use={u} /> }))} more={cell.more} end={MORE_CHEVRON} />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="left" align="start" aria-label={`Used by ${groups.length} ${groups.length === 1 ? "exit" : "exits"}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
+        <PopoverContent side="bottom" align="end" aria-label={`Used by ${groups.length} ${groups.length === 1 ? "exit" : "exits"}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
           <CarryGroups groups={groups} onFollow={() => setOpen(false)} />
         </PopoverContent>
       </Popover>
@@ -284,8 +284,6 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
           <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
         </button>
       </Tip>
-      {/* After the name, so every row's name stands flush: the row a slot uses now says so by a mark as well as its tint. */}
-      {r.inUse && <CarryingMark label="Carrying traffic" />}
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
       {words.length > 0 && (
         <Quiet className="min-w-0 shrink-[100] truncate [&>*+*]:ml-2">
@@ -325,7 +323,7 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
     const lines: Line[] = [
       { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
       { name: "Last online", words: lastOnline },
-      ...(!wide ? [{ name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> }] : []),
+      { name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> },
       ...(measured ? [{ name: "Measured", words: measured }] : []),
       ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
     ]
@@ -402,7 +400,7 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
   if (col.about) {
     return (
-      <Fact lines={col.about} label={col.label} side="left" className="inline-flex justify-center align-middle @max-[51.5rem]/main:-mx-0.5 @max-[51.5rem]/main:px-0.5">
+      <Fact lines={col.about} label={col.label} side="bottom" align="end" className="inline-flex justify-center align-middle @max-[51.5rem]/main:-mx-0.5 @max-[51.5rem]/main:px-0.5">
         <span className="inline-flex items-center gap-1">{col.label}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[51.5rem]/main:hidden" /></span>
       </Fact>
     )

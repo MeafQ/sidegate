@@ -1681,8 +1681,7 @@ describe("a pasted source's servers one at a time", () => {
       const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
       await card.waitFor()
       const cardText = await card.innerText()
-      assert.match(cardText, /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+/)
-      assert.doesNotMatch(cardText, /Last ping/, "delta-only peek omits Last ping on wide where p50 / p95 is already shown")
+      assert.match(cardText, /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/, "offline PingCell shows complete consistent entity summary")
       assert.equal(await card.locator("svg.lucide-history").count(), 0, "offline PingCell never emits an unlabeled clock row duplicating Last online")
       await rowOf(page, "Paris").locator("[data-slot=server-name]").click()
       const details = page.getByRole("dialog", { name: "Paris" })
@@ -1692,10 +1691,12 @@ describe("a pasted source's servers one at a time", () => {
     } finally {
       await close()
     }
-    /* On a group's own page, UsedByCell omits listing the group itself. */
+    /* On a group's own page, UsedByCell omits listing the group itself, and the green-tinted row carries no duplicate green dot beside its name. */
     const groupPage = await open("groups/all-aurora", { width: 1280 })
     try {
-      const more = rowOf(groupPage.page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+      const fraRow = rowOf(groupPage.page, "Frankfurt")
+      assert.equal(await fraRow.locator("td[data-col=name] [role=img][aria-label='Carrying traffic']").count(), 0, "no duplicate green dot beside server name on tinted in-use row")
+      const more = fraRow.locator("td[data-col=usedBy] [data-slot=used-by-more]")
       await more.waitFor()
       assert.equal(await shownWords(more), "Home #1", "group page omits repeating its own pool name")
     } finally {
