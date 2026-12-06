@@ -102,6 +102,19 @@ const TROUBLES = [
 /** Whether its troubles already say it has no server, so its count would say nothing more. */
 export const saysEmpty = (troubles: readonly Trouble[]) => troubles.some((t) => t.kind === "empty" || t.kind === "initial")
 
+/** A remote source's provider announcement state: absent, unread (new or changed since the owner last marked read), or read. */
+export type AnnouncementState =
+  | { kind: "none" }
+  | { kind: "unread"; text: string }
+  | { kind: "read"; text: string }
+
+export function announcementOf(source: Pick<SourceView, "origin">): AnnouncementState {
+  if (source.origin.kind !== "remote") return { kind: "none" }
+  const text = source.origin.provider.announcement.trim()
+  if (text === "") return { kind: "none" }
+  return source.origin.seenAnnouncement.trim() === text ? { kind: "read", text } : { kind: "unread", text }
+}
+
 function troublesOf(readings: Readings): Trouble[] {
   return TROUBLES.flatMap(({ kind, of }) => { const t = of(readings); return t ? [{ kind, tone: t[0], words: t[1] }] : [] })
 }

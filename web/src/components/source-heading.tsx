@@ -1,13 +1,15 @@
 import { useMemo, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowDownIcon, ArrowUpIcon, CalendarPlusIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, CalendarPlusIcon, CheckIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, MegaphoneIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
+import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import { FailedMark, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
@@ -19,10 +21,10 @@ import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWo
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
 import { analyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
-import { isPending, useControls } from "@/lib/use-write"
+import { isPending, useControl, useControls } from "@/lib/use-write"
 import type { Shown } from "@/lib/write"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { dotWords, fetchedOf, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
+import { announcementOf, dotWords, fetchedOf, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 type Remote = Extract<SourceView["origin"], { kind: "remote" }>
@@ -389,9 +391,35 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
 
 type Link = { label: string; href: string; icon: LucideIcon }
 
-/** Wide: Settings, then Account and Support, then Delete. Narrow: a menu of them. A pasted source has Settings and
- * Delete at every width. */
-function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { source: SourceView; remote: Remote | null; openSettings: () => void; onDelete: () => void; deleteWaits: boolean }) {
+/** Re-openable popover button in the source action bar for an announcement the owner has already marked read. */
+function AnnouncementButton({ text, busy, onMarkUnread }: { text: string; busy: boolean; onMarkUnread: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tip lines={[{ words: "Provider message" }]} held={open ? { open: false, onOpenChange: () => {} } : undefined}>
+        <PopoverTrigger asChild>
+          <Button size="icon" variant="outline" data-slot="announcement-trigger" aria-label="Provider message">
+            <MegaphoneIcon />
+          </Button>
+        </PopoverTrigger>
+      </Tip>
+      <PopoverContent align="end" aria-label="Provider message" className="w-auto max-w-[min(22rem,calc(100vw-2rem))] gap-2.5 p-3">
+        <p data-slot="announcement-text" className="whitespace-pre-line break-words text-xs/relaxed pointer-coarse:text-sm/relaxed">{text}</p>
+        <div className="flex items-center justify-between gap-3 border-t pt-2">
+          <Quiet>Provider message</Quiet>
+          <BusyButton size="sm" variant="ghost" busy={busy} className="-my-1 -mr-1.5 text-muted-foreground hover:text-foreground" onClick={onMarkUnread}>Mark unread</BusyButton>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** Wide: Settings, then read Announcement (if any), Account and Support, then Delete. Narrow: read Announcement stays beside
+ * More so it remains 1-tap reachable and focus-clean; the rest sit in More. A pasted source has Settings and Delete at every width. */
+function Actions({ source, remote, readAnnouncement, onMarkUnread, marking, openSettings, onDelete, deleteWaits }: {
+  source: SourceView; remote: Remote | null; readAnnouncement: string | null; onMarkUnread: () => void; marking: boolean
+  openSettings: () => void; onDelete: () => void; deleteWaits: boolean
+}) {
   const settings = <Tip lines={[{ words: "Settings" }]}><Button size="icon" variant="outline" aria-label={`Settings for ${source.name}`} onClick={openSettings}><Settings2Icon /></Button></Tip>
   const remove = <DeleteButton name={source.name} disabled={deleteWaits} onDelete={onDelete} />
   if (!remote) return <>{settings}{remove}</>
@@ -401,7 +429,8 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { sour
   ].filter((l): l is Link => l !== "")
   return (
     <>
-      {/* From 880px of page width the actions are buttons, and below it all but Refresh sit in a menu. */}
+      {readAnnouncement !== null && <AnnouncementButton text={readAnnouncement} busy={marking} onMarkUnread={onMarkUnread} />}
+      {/* From 880px of page width the actions are buttons, and below it all but Refresh and read Announcement sit in a menu. */}
       <span className="hidden items-center gap-1.5 @min-[55rem]/main:flex">
         {settings}
         {links.map(({ label, href, icon: Icon }) => (
@@ -427,8 +456,9 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: { sour
   )
 }
 
-/** The provider's announcement in one line, three on a narrow page. Only a line cut short opens its card, in full. */
-function Announcement({ text }: { text: string }) {
+/** An unread provider announcement: inline notice strip under the heading with an explicit Mark read action. A line cut short
+ * (past 2 lines wide, 3 narrow) opens its full text in a Fact card on hover/tap/focus. */
+function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boolean; onMarkRead: () => void }) {
   const [cut, setCut] = useState(false)
   const measured = useRef<ResizeObserver>(null)
   const measure = (el: HTMLSpanElement | null) => {
@@ -437,9 +467,16 @@ function Announcement({ text }: { text: string }) {
     measured.current = new ResizeObserver(() => setCut(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1))
     measured.current.observe(el)
   }
-  const line = <span ref={measure} className="text-muted-foreground line-clamp-1 whitespace-pre-line @max-row/main:line-clamp-3">{text}</span>
-  if (!cut) return <p data-slot="announcement" className="w-fit max-w-full">{line}</p>
-  return <Fact lines={[{ words: text }]} label={text} className="w-fit max-w-full">{line}</Fact>
+  const line = <span ref={measure} className="text-foreground line-clamp-2 min-w-0 whitespace-pre-line break-words @max-row/main:line-clamp-3">{text}</span>
+  return (
+    <div data-slot="announcement" className="bg-muted/40 mt-1 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 @max-row/main:flex-wrap @max-row/main:items-start">
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <MegaphoneIcon aria-hidden className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
+        {cut ? <Fact lines={[{ words: text }]} label={text} className="min-w-0 max-w-full flex-1">{line}</Fact> : <p className="min-w-0 flex-1">{line}</p>}
+      </div>
+      <BusyButton size="sm" variant="outline" busy={busy} icon={<CheckIcon />} className="ml-auto shrink-0" onClick={onMarkRead}>Mark read</BusyButton>
+    </div>
+  )
 }
 
 /** A source's heading: the dot, the name, the facts, Refresh and the actions on one centre line, the actions at its right end. The
@@ -460,11 +497,14 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const week = answer ? weekOf(answer.buckets, source, answer.at) : null
   const { fetched, autoOff, facts, troubles, dot } = standingOf(source, servers, week?.failovers ?? null, now)
   const remote = source.origin.kind === "remote" ? source.origin : null
+  const announcement = announcementOf(source)
+  const markAnnouncement = useControl(actions.announcementSeen(source.id))
+  const marking = isPending(markAnnouncement.phase)
   const servedTrouble = servers?.length === 0 ? null : troubles.find((t) => t.kind === "empty" || t.kind === "servers") ?? null
   const expiry = facts?.expiry?.kind === "expires" || facts?.expiry?.kind === "expired" ? facts.expiry : null
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   return (
-    <div data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control}`} className="group/source-heading flex flex-col gap-1">
+    <div data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className="group/source-heading flex flex-col gap-1">
       <div className="flex items-start gap-x-4 @max-[30rem]/main:grid @max-[30rem]/main:grid-cols-[minmax(0,1fr)_auto] @max-[30rem]/main:gap-y-1 @max-[30rem]/main:pointer-coarse:gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-[30rem]/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
@@ -483,11 +523,15 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
         </div>
         <span className="flex shrink-0 items-center gap-1.5 @max-[30rem]/main:col-start-2 @max-[30rem]/main:row-start-1 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@max-[30rem]/main:hidden">
           {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} autoOff={autoOff} />}
-          <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
+          <Actions source={source} remote={remote} readAnnouncement={announcement.kind === "read" ? announcement.text : null} marking={marking}
+            onMarkUnread={() => markAnnouncement.press({ seen: "" }, { what: source.name })}
+            openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>
       {usage}
-      {remote?.provider.announcement && <Announcement text={remote.provider.announcement} />}
+      {announcement.kind === "unread" && (
+        <AnnouncementBar text={announcement.text} busy={marking} onMarkRead={() => markAnnouncement.press({ seen: announcement.text }, { what: source.name })} />
+      )}
     </div>
   )
 }

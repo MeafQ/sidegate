@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { ActivityIcon, ChevronDownIcon, LayoutDashboardIcon, ListTreeIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import { ActivityIcon, ChevronDownIcon, LayoutDashboardIcon, ListTreeIcon, MegaphoneIcon, PlusIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -18,7 +18,7 @@ import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
-import { groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble } from "@/lib/troubles"
+import { announcementOf, groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble } from "@/lib/troubles"
 import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
 import type { AnalyticsBucket, GroupView, ServerView, SlotView, SourceView } from "@/lib/schema"
@@ -135,10 +135,19 @@ const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/3
 /** An entry's mark, a line of its name tall, so a second line of troubles hangs under the name. */
 const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
 
+/** An unread provider announcement cue on a source's sidebar row: monochrome megaphone with a small brand dot so it never
+ * collides with red/amber outage dots. */
+const AnnouncementMark = () => (
+  <span data-slot="announcement-mark" role="img" aria-label="New provider message" title="New provider message" className="text-foreground relative inline-flex shrink-0 items-center">
+    <MegaphoneIcon aria-hidden className="size-3.5" />
+    <span aria-hidden className="bg-brand absolute -top-0.5 -right-0.5 size-1.5 rounded-full" />
+  </span>
+)
+
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
  * order. Each wraps whole, and a muted " ·" ends the line it parts. `aside` is a control in the count's place, outside the link,
- * as a failed read's mark is. `offered` is the release a newer one's mark names there. */
-function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered, onClick }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string; onClick?: (e: MouseEvent) => void }) {
+ * as a failed read's mark is. `offered` is the release a newer one's mark names there. `notice` marks an unread provider message. */
+function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered, notice = false, onClick }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string; notice?: boolean; onClick?: (e: MouseEvent) => void }) {
   const item = (
     <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
       <Link to={to} aria-current={at ? "page" : undefined} onClick={onClick}>
@@ -146,8 +155,13 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, aside, o
         <ItemContent className="gap-1">
           <ItemTitle className="justify-between gap-2 font-normal">
             <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
-            {aside ? <span aria-hidden className="size-3.5 shrink-0" /> : count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
-            {offered !== undefined && <UpdateMark version={offered} />}
+            {(notice || aside || count !== undefined || offered !== undefined) && (
+              <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                {notice && <AnnouncementMark />}
+                {aside ? <span aria-hidden className="size-3.5 shrink-0" /> : count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
+                {offered !== undefined && <UpdateMark version={offered} />}
+              </span>
+            )}
           </ItemTitle>
           {troubles.length > 0 && (
             <span data-slot="troubles" className="text-muted-foreground">
@@ -230,7 +244,8 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
         /* "No servers", and what stands for it, already says the count. */
         const count = dot.kind === "first" && servers.state !== "failed" ? "pending" : saysEmpty(troubles) ? undefined : listed(row.members.length)
         const media = <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><GroupDot state={dot} said={troubles.map((t) => t.words)} /></span>
-        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={media} troubles={troubles} rating={dot.rating} />
+        const notice = row.kind === "source" && announcementOf(row.source).kind === "unread"
+        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={media} troubles={troubles} rating={dot.rating} notice={notice} />
       })}
     </div>
   )

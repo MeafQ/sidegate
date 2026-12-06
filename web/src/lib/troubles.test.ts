@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { CLIENT_TROUBLES, dotWords, groupState, NAME_IN_USE, REQUIRED, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { announcementOf, CLIENT_TROUBLES, dotWords, groupState, NAME_IN_USE, REQUIRED, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -458,5 +458,20 @@ describe("a route's refusal", () => {
     assert.equal(refusalWords(refusal("nameTaken")), NAME_IN_USE)
     assert.equal(CLIENT_TROUBLES.nameTaken.words, NAME_IN_USE, "UniFi's own name clash says it so too")
     for (const reason of ["nameMissing", "urlMissing", "textMissing"]) assert.equal(refusalWords(refusal(reason)), REQUIRED, reason)
+  })
+})
+
+describe("a source's provider announcement state", () => {
+  const withAnnouncement = (announcement: string, seenAnnouncement = ""): SourceView => {
+    const s = sub()
+    if (s.origin.kind !== "remote") throw new Error("expected remote")
+    return { ...s, origin: { ...s.origin, seenAnnouncement, provider: { ...s.origin.provider, announcement } } }
+  }
+  test("is none for manual or blank, unread for new or changed text, and read when seen matches", () => {
+    assert.deepEqual(announcementOf(MANUAL), { kind: "none" })
+    assert.deepEqual(announcementOf(withAnnouncement("   ")), { kind: "none" })
+    assert.deepEqual(announcementOf(withAnnouncement("Maintenance tonight.")), { kind: "unread", text: "Maintenance tonight." })
+    assert.deepEqual(announcementOf(withAnnouncement("Maintenance tonight.", "Maintenance tonight.")), { kind: "read", text: "Maintenance tonight." })
+    assert.deepEqual(announcementOf(withAnnouncement("New outage notice.", "Maintenance tonight.")), { kind: "unread", text: "New outage notice." })
   })
 })

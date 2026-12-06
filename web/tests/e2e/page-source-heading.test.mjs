@@ -11,7 +11,7 @@ servePage()
 
 /** Each state as its heading reads after the name, its dot and its toned words, and its list entry. */
 const STATES = {
-  steady: { dot: "Online", words: "Expires in 40d 80.0 GB 10d 7d 24m ago Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes.",
+  steady: { dot: "Online", words: "Expires in 40d 80.0 GB 10d 7d 24m ago Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes. Mark read",
     tones: { "Expires in": "muted", "Expires in 40d": "plain", "80.0 GB": "plain", "10d": "plain", "7d": "muted", "24m ago": "plain" }, list: "3" },
   soon: { dot: "Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing", words: "Expires in 3d 5.0 GB 7d 9 6h ago",
     tones: { "Expires in 3d": "warn", "5.0 GB": "warn", "7d": "muted", "9": "warn", "6h ago": "warn" }, listTones: { "5.0 GB left": "warn", "9 failovers in 7d": "warn", "Refresh failing": "warn" }, list: "3 Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing" },
@@ -108,7 +108,8 @@ describe("a source's heading", () => {
           if (/[A-Za-z]/.test(words)) assert.equal(await entry.getByRole("img").count(), 0, `${id}: its dot is drawn, its troubles heard`)
           else await entry.getByRole("img", { name: want.dot, exact: true }).waitFor()
           assert.equal(await entry.locator("[data-slot=spinner]").count(), want.list === "" ? 1 : 0, `${id}: a spinner where its count goes while its first refresh runs`)
-          assert.equal(await entry.locator("svg:not([data-slot=spinner])").count(), 0, `${id}: no mark in the list`)
+          assert.equal(await entry.locator("svg:not([data-slot=spinner]):not([data-slot=announcement-mark] svg)").count(), 0, `${id}: no trouble mark in the list`)
+          assert.equal(await entry.locator("[data-slot=announcement-mark]").count(), id === "steady" ? 1 : 0, `${id}: unread announcement mark only on steady`)
           assert.equal(await entry.locator("[data-slot=progress]").count(), 0, `${id}: no bar`)
           if (!/[A-Za-z]/.test(words)) continue
           const { words: troubles, dots } = await listTones(entry)
@@ -360,7 +361,7 @@ describe("a source's heading", () => {
     try {
       const heading = headingOf(wide.page)
       await heading.getByRole("link", { name: "Account" }).waitFor()
-      const shown = (await actions(wide.page)).filter((n) => !/^(Rename|Expires|80\.0|7d: 2 failovers|Maintenance)/.test(n))
+      const shown = (await actions(wide.page)).filter((n) => !/^(Rename|Expires|80\.0|7d: 2 failovers|Maintenance|Mark read)/.test(n))
       assert.deepEqual(shown, ["Refresh, last worked 24 minutes ago", "Settings for Steady", "Account (opens in new tab)", "Support (opens in new tab)", "Delete Steady"])
       assert.equal(await heading.getByRole("link", { name: "Account" }).getAttribute("href"), "https://panel.example/me")
       const look = (control) => control.evaluate((el) => { const { color, backgroundColor, borderColor } = getComputedStyle(el); return { color, backgroundColor, borderColor } })
@@ -886,7 +887,7 @@ describe("a source's heading", () => {
       const entry = nav(page).locator('a[href$="/sources/steady"]')
       await entry.waitFor()
       const seen = new Set()
-      const look = async () => seen.add(`${await shownWords(entry)} ${await entry.getByRole("img").getAttribute("aria-label")} ${await headingOf(page).getByRole("img", { name: /^(Online|Unstable|Offline)$/ }).getAttribute("aria-label")}`)
+      const look = async () => seen.add(`${await shownWords(entry)} ${await entry.getByRole("img", { name: /^(Online|Unstable|Offline)$/ }).getAttribute("aria-label")} ${await headingOf(page).getByRole("img", { name: /^(Online|Unstable|Offline)$/ }).getAttribute("aria-label")}`)
       await look()
       while (!(await weekButton(page).isVisible())) await look()
       await look()
@@ -1670,6 +1671,51 @@ describe("a source's heading", () => {
         return { right: Math.max(box.getBoundingClientRect().right, words.getBoundingClientRect().right), width: innerWidth, overflow: box.scrollWidth - box.clientWidth }
       })
       assert.ok(fit.right <= fit.width && fit.overflow <= 0, `the card's words stay on the screen: ${JSON.stringify(fit)}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("an unread announcement shows a sidebar mark and notice bar; Mark read hides both across reload into a re-openable toolbar popover; new text re-shows unread", async () => {
+    seedTroubled()
+    const firstText = "Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes."
+    const { page, close } = await open("sources/steady", { width: 1280 })
+    try {
+      const steadyRow = nav(page).locator("a[href$='/sources/steady']")
+      await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
+      const bar = headingOf(page).locator("[data-slot=announcement]")
+      await bar.getByText(firstText).waitFor()
+      assert.equal(await headingOf(page).locator("[data-slot=announcement-trigger]").count(), 0, "no toolbar button while unread")
+
+      await bar.getByRole("button", { name: "Mark read" }).click()
+      await until(async () => (await bar.count()) === 0, "notice bar hides after Mark read")
+      await until(async () => (await steadyRow.locator("[data-slot=announcement-mark]").count()) === 0, "sidebar mark clears after Mark read")
+      const trigger = headingOf(page).locator("[data-slot=announcement-trigger]")
+      await trigger.waitFor()
+
+      // Persists across reload.
+      await page.reload()
+      await headingOf(page).locator("[data-slot=announcement-trigger]").waitFor()
+      assert.equal(await headingOf(page).locator("[data-slot=announcement]").count(), 0, "still hidden after reload")
+      assert.equal(await steadyRow.locator("[data-slot=announcement-mark]").count(), 0, "sidebar mark stays clear after reload")
+
+      // Re-openable popover shows message and Mark unread restores notice bar + sidebar mark.
+      await headingOf(page).locator("[data-slot=announcement-trigger]").click()
+      const pop = page.getByRole("dialog", { name: "Provider message" })
+      await pop.getByText(firstText).waitFor()
+      await pop.getByRole("button", { name: "Mark unread" }).click()
+      await bar.getByText(firstText).waitFor()
+      await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
+
+      // Mark read again, then provider updates text -> automatically flips back to unread.
+      await bar.getByRole("button", { name: "Mark read" }).click()
+      await until(async () => (await bar.count()) === 0, "hidden again")
+      const nextText = "Scheduled upgrade on Tuesday at 01:00 UTC."
+      const steady = daemon.source("steady")
+      daemon.set({ sources: new Map(daemon.sources().map((x) => [x.id, x.id === "steady" ? { ...steady, origin: { ...steady.origin, provider: { ...steady.origin.provider, announcement: nextText } } } : x])) })
+      await page.reload()
+      await bar.getByText(nextText).waitFor()
+      await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
     } finally {
       await close()
     }
