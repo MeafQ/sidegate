@@ -322,7 +322,7 @@ export function PickerContent({ floor, align = "start", children }: { floor: key
     return () => cancelAnimationFrame(frame)
   }, [open, setHighlighted])
   return (
-    <PopoverContent ref={content} align={align} className={cn("@container/menu p-0", FLOOR[floor])}
+    <PopoverContent ref={content} align={align} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
       onKeyDown={menuKeyHandOff(search, setSearch)}
       {...CLOSING_TAKES_NOTHING}>

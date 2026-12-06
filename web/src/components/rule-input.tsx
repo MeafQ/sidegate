@@ -182,7 +182,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     </CommandGroup>
   )
   return (
-    <PopoverContent ref={content} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 p-0"
+    <PopoverContent ref={content} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 overflow-hidden p-0"
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
       onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
       <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={setHighlight} onType={(c) => type(text + c)} className="min-h-0 flex-1">

@@ -269,7 +269,7 @@ export function AppShell() {
   const nav = (reveal: typeof worst, beside = false) => <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} reveal={reveal} beside={beside} /></div>
 
   return (
-    <div className="bg-sidebar text-sidebar-foreground flex h-svh">
+    <div className="bg-sidebar text-sidebar-foreground flex h-svh overflow-hidden">
       {/* The keyboard's first stop, shown only while it has the keys: past the list, to the page. */}
       <a href={`#${CONTENT}`} className={cn(buttonVariants({ variant: "outline" }), "bg-background fixed top-2 left-2 z-50 transition-none not-focus:sr-only")}
         onClick={(e) => { e.preventDefault(); skipToContent() }}>Skip to content</a>
@@ -317,7 +317,7 @@ export function AppShell() {
         </header>
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
-        <div ref={scroller} id={CONTENT} data-scroller className="outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
+        <div ref={scroller} id={CONTENT} data-scroller className="relative outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and
               bottom and between its blocks (`BLOCK_GAP`). What reaches out to the page's edges, as `DraftBar`, reads them. */}
