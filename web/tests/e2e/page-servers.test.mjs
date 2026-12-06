@@ -1623,22 +1623,44 @@ describe("a pasted source's servers one at a time", () => {
     }
   })
 
-  test("active column-header filter highlights with brand tint and aria-description, and offline PingCell opens structured status card", async () => {
+  test("active column-header filter highlights with brand tint, neutral foreground ink, and aria-description; offline PingCell opens structured status card; Used by popover matches 1-route 2-hop format", async () => {
+    const lib = library([], [routeOf("home", "Home", { kind: "direct" }, [routeRule("r1", { kind: "group", group: AURORA }, { inline: ["a.example"] })])])
+    const routed = (id, name) => slotView(id, 1, { name, exit: { kind: "route", route: "home" }, rules: [ruleView("r1", { kind: "group", group: AURORA }, { server: "l-fra", appliedServer: "l-fra", applied: { kind: "up", server: "l-fra" } })] }, lib.routes)
     daemon.set({
+      ...lib,
       catalogue: daemon.catalogue().map((s) => (s.id === "l-par" ? { ...s, health: { ...s.health, verdict: "failed", current: true, incidents7d: 4 } } : s)),
+      slots: new Map([["tv", routed("tv", "Apple TV")], ["lr", routed("lr", "Living room")]]),
     })
     const { page, close } = await open("servers", { width: 1280 })
     try {
       await rowOf(page, "Paris").waitFor()
       const countryBtn = page.locator("thead").getByRole("button", { name: "Filter servers by Country", exact: true })
+      const sourceBtn = page.locator("thead").getByRole("button", { name: "Filter servers by Source", exact: true })
       assert.equal(await countryBtn.getAttribute("data-active"), null)
       assert.equal(await countryBtn.getAttribute("aria-description"), null)
       await openFilter(page, "Country")
-      await page.getByRole("dialog").getByRole("option", { name: /France/ }).click()
+      await page.getByRole("dialog").getByRole("option", { name: /France|Germany/ }).first().click()
       await page.keyboard.press("Escape")
-      assert.equal(await countryBtn.getAttribute("data-active"), "true", "active header marked data-active")
-      assert.equal(await countryBtn.getAttribute("aria-description"), "Active filter", "active header announced to screen readers")
-      assert.match(await countryBtn.getAttribute("class"), /bg-brand-tint/, "active header tinted with brand pill")
+      await openFilter(page, "Source")
+      await page.getByRole("dialog").getByRole("option", { name: /Aurora/ }).click()
+      await page.keyboard.press("Escape")
+      for (const btn of [countryBtn, sourceBtn]) {
+        assert.equal(await btn.getAttribute("data-active"), "true", "active header marked data-active")
+        assert.equal(await btn.getAttribute("aria-description"), "Active filter", "active header announced to screen readers")
+        assert.match(await btn.getAttribute("class"), /bg-brand-tint/, "active header tinted with brand pill")
+        assert.equal(await btn.locator("svg.text-brand").count(), 0, "icon and chevron keep uniform foreground ink")
+      }
+      await page.getByRole("button", { name: "Remove Country filter" }).click()
+      await page.getByRole("button", { name: "Remove Source filter" }).click()
+
+      const more = rowOf(page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+      await more.click()
+      const popover = page.getByRole("dialog", { name: "Used by 2 routes" })
+      await popover.waitFor()
+      const carryLines = await popover.locator("[data-slot=carry]").evaluateAll((els) => els.map((el) => [...el.querySelectorAll("a")].map((a) => a.title)))
+      assert.deepEqual(carryLines, [["Apple TV", "Home #1"], ["Living room", "Home #1"]], "popover matches 1-route 2-hop client · route format without extra pool suffix")
+      assert.equal(await popover.locator("svg.lucide-arrow-right").count(), 0, "no extra arrow hop in Used by popover")
+      await page.keyboard.press("Escape")
 
       const pingBtn = rowOf(page, "Paris").locator("td[data-col=ping] button")
       await pingBtn.waitFor()

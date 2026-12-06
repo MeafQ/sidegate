@@ -9,11 +9,11 @@
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
 import type { ReactNode } from "react"
 import { Link } from "react-router"
-import { ArrowRightIcon, LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet, TONE_TEXT } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
-import { carryUses, exitAt, revealing, routeAt, ruleAt, ruleWordsOf, SINGLE_SERVER, usageWords, type Carry, type PoolKind, type Use } from "@/lib/slots"
+import { carryUses, exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type Carry, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -160,32 +160,20 @@ export function NameRun({ names, more, end }: { names: readonly { key: string; m
 const UsedByLabel = () => <span className="flex min-h-6 shrink-0 items-center pointer-coarse:min-h-7">Used by</span>
 
 /** What takes a thing, the app's one Used by: "Used by" and its run under a heading or in a card (`labelled`), else the run alone, as
- * a table's cell is, a muted dash while nothing takes it. Labelled and empty, nothing. Under a finger a labelled run stands clear of
- * the controls above it. */
+ * a table's cell is, a muted dash while nothing takes it. Labelled and empty, nothing. Under a finger a labelled run under a heading
+ * stands clear of the controls above it (`!dense`); inside a card row beside inline actions (`dense`), it aligns level with them. */
 export function UsedBy({ uses, labelled = false, wrap = false, dense = false, onFollow, className }: { uses: readonly Use[]; labelled?: boolean; wrap?: boolean; dense?: boolean; onFollow?: () => void; className?: string }) {
   if (uses.length === 0) return labelled ? null : <Quiet>—</Quiet>
   if (!labelled) return <UseRun uses={uses} wrap={wrap} dense={dense} onFollow={onFollow} className={className} />
   return (
-    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-start gap-x-2 pointer-coarse:pt-1.5", className)}>
+    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-start gap-x-2", !dense && "pointer-coarse:pt-1.5", className)}>
       <UsedByLabel />
       <UseRun uses={uses} wrap={wrap} onFollow={onFollow} className="flex-1" />
     </div>
   )
 }
 
-/** One live carry on a server: its client and route (or pool), followed inline by `→ pool` when a route goes through a pool
- * (or `→ Single server` when pinned directly), wrapping cleanly only if space runs out. */
+/** One live carry on a server: its client and route (or pool), matching the 1-route table cell across popovers and details. */
 export function CarryLine({ carry, onFollow }: { carry: Carry; onFollow?: () => void }) {
-  return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      {/* `UseRun` shifts its clipped dot left by 1rem, leaving 1rem of trailing overhang; trim it before `→`. */}
-      <UsedBy uses={carryUses(carry)} wrap onFollow={onFollow} className={carry.how?.kind === "route" ? "-mr-4" : undefined} />
-      {carry.how?.kind === "route" && (
-        <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
-          <ArrowRightIcon aria-hidden className="text-muted-foreground/60 size-3 shrink-0" />
-          {carry.via ? <UseLink use={carry.via} onFollow={onFollow} /> : <Quiet>{SINGLE_SERVER}</Quiet>}
-        </span>
-      )}
-    </span>
-  )
+  return <UsedBy uses={carryUses(carry)} wrap onFollow={onFollow} />
 }
