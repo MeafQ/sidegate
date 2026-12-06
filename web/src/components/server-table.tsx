@@ -321,15 +321,16 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
   if (status !== null) {
     const pingText = pingPair(health)
     const lastOnline = lastOnlineWords(health, now)
+    const measured = age !== null && age !== lastOnline ? age : null
     const lines: Line[] = [
       { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
       { name: "Last online", words: lastOnline },
       ...(!wide ? [{ name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> }] : []),
-      ...(age ? [ageLine(`Measured ${age}`, age)] : []),
+      ...(measured ? [{ name: "Measured", words: measured }] : []),
       ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
     ]
     return (
-      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}, last online ${lastOnline}${age ? `, measured ${age}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
+      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}, last online ${lastOnline}${measured ? `, measured ${measured}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
         <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
       </Fact>
     )

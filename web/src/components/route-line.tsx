@@ -140,10 +140,10 @@ function OfflineSegment({ exit, reason, kind, servers, view, className }: {
   const trigger = <button type="button" data-slot="route-segment" data-segment={kind} className={cn(className, FACT_CELL, "text-destructive")}>{words}</button>
   if (exit?.kind === "server") {
     const server = servers.get(exit.server)
-    if (server) return <ServerFact server={server} offline={reason}>{trigger}</ServerFact>
+    if (server) return <ServerFact server={server} offline={reason} side="bottom" align="end">{trigger}</ServerFact>
   }
   const owner = exit ? ownerOf(exit, view) : null
-  if (owner) return <PoolFact exit={owner.exit} view={view} servers={servers} reason={reason}>{trigger}</PoolFact>
+  if (owner) return <PoolFact exit={owner.exit} view={view} servers={servers} reason={reason} side="bottom" align="end">{trigger}</PoolFact>
   return <span data-slot="route-segment" data-segment={kind} className={cn(className, "text-destructive")}>{words}</span>
 }
 
@@ -172,7 +172,7 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
       if (segment.line.kind === "failed") return <OfflineSegment exit={exit} reason={segment.line.reason} kind={segment.kind} servers={servers} view={view} className={at} />
       const { server } = segment.line
       return (
-        <ServerFact server={server} showsPing={wide}>
+        <ServerFact server={server} showsPing={wide} side="bottom" align="end">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL)}>
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
@@ -193,7 +193,7 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
       }
       const { server } = line
       return (
-        <ServerFact server={server} lastKnown={line.lastKnown} showsPing={wide}>
+        <ServerFact server={server} lastKnown={line.lastKnown} showsPing={wide} side="bottom" align="end">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
             <Flag code={server.country.code} />
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>

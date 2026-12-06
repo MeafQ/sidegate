@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
   entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
-  refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
+  refKindCount, refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
 } from "./lists.ts"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
 
@@ -33,6 +33,9 @@ describe("a ref", () => {
     assert.equal(refMeta(ref("profile", "block:domains"), lists), "Profile · 2")
     assert.equal(refMeta(ref("ads", ""), lists), "Manual · 1")
     assert.equal(refMeta(ref("single", ""), lists), "Feed · 1 + 1 range")
+    assert.equal(refKindCount(ref("profile", "block:domains"), lists), "Profile · 2 domains")
+    assert.equal(refKindCount(ref("ads", ""), lists), "Manual ruleset · 1 domain")
+    assert.equal(refKindCount(ref("single", ""), lists), "Feed · 1 domain, 1 IP range")
   })
 
   test("says a frozen tag or profile bucket at warn while cached, a gone list at bad, and leaves feed fetch failures to Rulesets", () => {

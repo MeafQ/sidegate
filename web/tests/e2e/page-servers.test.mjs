@@ -1683,6 +1683,7 @@ describe("a pasted source's servers one at a time", () => {
       const cardText = await card.innerText()
       assert.match(cardText, /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+/)
       assert.doesNotMatch(cardText, /Last ping/, "delta-only peek omits Last ping on wide where p50 / p95 is already shown")
+      assert.equal(await card.locator("svg.lucide-history").count(), 0, "offline PingCell never emits an unlabeled clock row duplicating Last online")
       await rowOf(page, "Paris").locator("[data-slot=server-name]").click()
       const details = page.getByRole("dialog", { name: "Paris" })
       await details.waitFor()
@@ -1690,6 +1691,15 @@ describe("a pasted source's servers one at a time", () => {
       await page.keyboard.press("Escape")
     } finally {
       await close()
+    }
+    /* On a group's own page, UsedByCell omits listing the group itself. */
+    const groupPage = await open("groups/all-aurora", { width: 1280 })
+    try {
+      const more = rowOf(groupPage.page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+      await more.waitFor()
+      assert.equal(await shownWords(more), "Home #1", "group page omits repeating its own pool name")
+    } finally {
+      await groupPage.close()
     }
   })
 })

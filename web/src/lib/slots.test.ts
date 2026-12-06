@@ -634,6 +634,15 @@ describe("the Servers table's Used by cell", () => {
       carry("Apple TV", home(1), eu),
       carry("Living room TV", home(1), eu),
     ]), { lead: [acme, eu], more: 0 })
+    const selfOmitted = groupCarries([
+      carry("EU", acme, acme),
+      { ...carry("Apple TV", home(1), eu), viaSelf: true },
+      { ...carry("Living room TV", home(1), eu), viaSelf: true },
+    ])
+    assert.deepEqual(selfOmitted.map(carryGroupWords), [
+      "Home #1 (Apple TV, Living room TV)",
+      "Acme (EU)",
+    ], "viaSelf unwraps the current pool page so it never lists itself")
   })
 })
 

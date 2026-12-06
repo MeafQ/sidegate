@@ -463,12 +463,14 @@ export function poolKind(exit: Exit, sources: readonly Pick<SourceView, "id" | "
 export const SINGLE_SERVER = "Single server"
 
 /** One route a server carries: its client, as a Used by names it; how it reaches the server, the route it is on with its rule's place,
- * or else the pool it goes through where that says more than the server; and `via`, the pool a route's rule goes through (clickable
- * via `UseLink`), null when straight on one server. */
+ * or else the pool it goes through where that says more than the server; `via`, the pool a route's rule goes through (clickable
+ * via `UseLink`), null when straight on one server; and `viaSelf`, true when `via` is the current source/group page so `groupCarries`
+ * omits repeating the page itself. */
 export type Carry = {
   readonly client: Extract<Use, { kind: "client" }>
   readonly how: Extract<Use, { kind: "route" | "pool" }> | null
   readonly via: Extract<Use, { kind: "pool" }> | null
+  readonly viaSelf?: boolean
 }
 
 /** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
@@ -503,7 +505,7 @@ export function groupCarries(carries: readonly Carry[]): CarryGroup[] {
   const directRoutes = new Map<string, { parent: Use; through: Map<string, Use> }>()
   const pools = new Map<string, { parent: Use; through: Map<string, Use> }>()
   for (const c of carries) {
-    if (c.via === null) {
+    if (c.via === null || c.viaSelf) {
       if (c.how?.kind === "route") {
         const key = keyOfUse(c.how)
         let entry = directRoutes.get(key)

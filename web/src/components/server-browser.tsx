@@ -42,9 +42,10 @@ function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<
     if (exit.kind === "server") return exit.server === server.id ? [{ client, how: route, via: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
-    const named = !(gone || exit.kind === "direct" || exit.kind === "block" || (here && isExit(here, exit)))
+    const onSelf = Boolean(here && isExit(here, exit))
+    const named = !(gone || exit.kind === "direct" || exit.kind === "block" || onSelf)
     const pool = poolUse(exit, view)
-    return [{ client, how: route ?? (named ? pool : null), via: gone ? null : pool }]
+    return [{ client, how: route ?? (named ? pool : null), via: gone ? null : pool, ...(onSelf && !gone && { viaSelf: true }) }]
   })
 }
 

@@ -133,8 +133,8 @@ export function offlineStatusLine(server: ServerView, now: number, offline: stri
 /** The one card of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles, and Route
  * popovers: delta-only peek omitting `Server` or full `p50 / p95` `Ping` when the trigger already displays them verbatim (`showsName`,
  * `showsPing`), while keeping `LAST_KNOWN`, offline status, `Last online`, hidden p95 (`compact` / narrow), and stability. */
-export function ServerFact({ server, lastKnown = false, offline = null, compact = false, showsName = false, showsPing = false, side = "left", children }: {
-  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; showsName?: boolean; showsPing?: boolean; side?: Side; children: ReactElement
+export function ServerFact({ server, lastKnown = false, offline = null, compact = false, showsName = false, showsPing = false, side = "left", align, children }: {
+  server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; showsName?: boolean; showsPing?: boolean; side?: Side; align?: Align; children: ReactElement
 }) {
   const now = useNow()
   const wide = useMainWide(40) && !compact
@@ -162,13 +162,13 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const prefix = statusWords !== null ? `${statusWords}. ` : ""
   const onlineLabel = lastOnline !== null ? ` Last online ${lastOnline}.` : ""
   const pingLabel = isBad && !hasPing ? "" : ` ${isBad ? "Last ping" : "Ping"} ${pingSpoken(server.health, wide)}.`
-  return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${onlineLabel}${pingLabel} ${stability.heard}`} side={side}>{children}</Fact>
+  return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${onlineLabel}${pingLabel} ${stability.heard}`} side={side} align={align}>{children}</Fact>
 }
 
 /** The one card of an offline pool (group, source, or All servers), across the Route page, Dashboard tiles, and Route popovers:
  * the pool's name, its status, how many of its servers are online, and the most recent failure across its members. */
-export function PoolFact({ exit, view, servers, reason = "Offline", side = "left", children }: {
-  exit: OwnerExit; view: Pick<View, "groups" | "sources" | "builtIns">; servers: ReadonlyMap<LineageId, ServerView>; reason?: string; side?: Side; children: ReactElement
+export function PoolFact({ exit, view, servers, reason = "Offline", side = "left", align, children }: {
+  exit: OwnerExit; view: Pick<View, "groups" | "sources" | "builtIns">; servers: ReadonlyMap<LineageId, ServerView>; reason?: string; side?: Side; align?: Align; children: ReactElement
 }) {
   const now = useNow()
   const name = exitWords(exit, view.groups, view.sources, servers as Map<LineageId, ServerView>)
@@ -186,5 +186,5 @@ export function PoolFact({ exit, view, servers, reason = "Offline", side = "left
     ...(latestFail ? [{ name: "Last failure", words: failedAt(latestFail, now) }] : []),
   ]
   const failPart = latestFail ? ` Last failure ${failedAt(latestFail, now)}.` : ""
-  return <Fact asChild lines={lines} label={`${reason}, ${online} of ${of} online. Pool: ${name}.${failPart}`} side={side}>{children}</Fact>
+  return <Fact asChild lines={lines} label={`${reason}, ${online} of ${of} online. Pool: ${name}.${failPart}`} side={side} align={align}>{children}</Fact>
 }

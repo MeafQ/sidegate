@@ -91,10 +91,12 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
   return lead === null ? count : `${lead} · ${count}`
 }
 
-/** What a ref is and holds, every kind named with explicit units: "Bundle tag · 1,906 domains", "Profile · 743 domains". */
+/** What a ref is and holds, every kind named with explicit units: "Bundle tag · 1,906 domains", "Profile · 743 domains",
+ * "Manual ruleset · 17 domains, 1 IP range" (disambiguated from hand-typed dashed literal chips). */
 export function refKindCount(ref: SliceRef, lists: readonly MatchSourceView[]): string {
   const counts = refCounts(ref, lists)
-  const kind = REF_KIND_WORDS[refKind(ref, lists)]
+  const rawKind = refKind(ref, lists)
+  const kind = rawKind === "manual" ? "Manual ruleset" : REF_KIND_WORDS[rawKind]
   if (counts === null) return kind
   const held = heldWords(counts)
   return `${kind} · ${held || "0 entries"}`

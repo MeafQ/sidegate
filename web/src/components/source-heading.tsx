@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowDownIcon, ArrowUpIcon, CalendarPlusIcon, CheckIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, MegaphoneIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,7 @@ import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } fr
 import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
+import { focusBack, focusLost } from "@/lib/focus"
 import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
 import { analyticsRead, useRefreshes } from "@/lib/queries"
@@ -500,11 +501,33 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const announcement = announcementOf(source)
   const markAnnouncement = useControl(actions.announcementSeen(source.id))
   const marking = isPending(markAnnouncement.phase)
+  const headingRef = useRef<HTMLDivElement>(null)
+  const focusAfter = useRef<"trigger" | "bar" | null>(null)
+  const prevAnnouncement = useRef(announcement.kind)
+  useLayoutEffect(() => {
+    const prev = prevAnnouncement.current
+    prevAnnouncement.current = announcement.kind
+    const next = focusAfter.current
+    if (prev === announcement.kind || next === null) return
+    focusAfter.current = null
+    const selector = next === "trigger" && announcement.kind === "read"
+      ? "[data-slot=announcement-trigger]"
+      : next === "bar" && announcement.kind === "unread"
+        ? "[data-slot=announcement] button"
+        : null
+    if (!selector) return
+    const host = headingRef.current
+    /* After Radix finishes closing any unmounting popover so keyboard focus never falls to <body>. */
+    queueMicrotask(() => {
+      const target = host?.querySelector<HTMLElement>(selector)
+      if (target?.isConnected && (focusLost() || host?.contains(document.activeElement))) focusBack(target, { preventScroll: true })
+    })
+  }, [announcement.kind])
   const servedTrouble = servers?.length === 0 ? null : troubles.find((t) => t.kind === "empty" || t.kind === "servers") ?? null
   const expiry = facts?.expiry?.kind === "expires" || facts?.expiry?.kind === "expired" ? facts.expiry : null
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   return (
-    <div data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className="group/source-heading flex flex-col gap-1">
+    <div ref={headingRef} data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className="group/source-heading flex flex-col gap-1">
       <div className="flex items-start gap-x-4 @max-[30rem]/main:grid @max-[30rem]/main:grid-cols-[minmax(0,1fr)_auto] @max-[30rem]/main:gap-y-1 @max-[30rem]/main:pointer-coarse:gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-[30rem]/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
@@ -524,13 +547,13 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
         <span className="flex shrink-0 items-center gap-1.5 @max-[30rem]/main:col-start-2 @max-[30rem]/main:row-start-1 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@max-[30rem]/main:hidden">
           {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} autoOff={autoOff} />}
           <Actions source={source} remote={remote} readAnnouncement={announcement.kind === "read" ? announcement.text : null} marking={marking}
-            onMarkUnread={() => markAnnouncement.press({ seen: "" }, { what: source.name })}
+            onMarkUnread={() => { focusAfter.current = "bar"; markAnnouncement.press({ seen: "" }, { what: source.name }) }}
             openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>
       </div>
       {usage}
       {announcement.kind === "unread" && (
-        <AnnouncementBar text={announcement.text} busy={marking} onMarkRead={() => markAnnouncement.press({ seen: announcement.text }, { what: source.name })} />
+        <AnnouncementBar text={announcement.text} busy={marking} onMarkRead={() => { focusAfter.current = "trigger"; markAnnouncement.press({ seen: announcement.text }, { what: source.name }) }} />
       )}
     </div>
   )

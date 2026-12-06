@@ -848,6 +848,9 @@ describe("Deleting a route", () => {
       const tip = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
       await tip.waitFor()
       assert.match(await tip.innerText(), /Server\s+Paris[\s\S]*Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/)
+      const [comboBox, tipBox] = await Promise.all([card(page, 5).getByRole("combobox").boundingBox(), tip.boundingBox()])
+      const overlapsExit = !(tipBox.x + tipBox.width <= comboBox.x || comboBox.x + comboBox.width <= tipBox.x || tipBox.y + tipBox.height <= comboBox.y || comboBox.y + comboBox.height <= tipBox.y)
+      assert.equal(overlapsExit, false, "route segment hover card opens clear of the Exit picker")
     } finally {
       await close()
     }

@@ -1687,11 +1687,14 @@ describe("a source's heading", () => {
       await bar.getByText(firstText).waitFor()
       assert.equal(await headingOf(page).locator("[data-slot=announcement-trigger]").count(), 0, "no toolbar button while unread")
 
-      await bar.getByRole("button", { name: "Mark read" }).click()
+      const markRead = bar.getByRole("button", { name: "Mark read" })
+      await markRead.focus()
+      await page.keyboard.press("Enter")
       await until(async () => (await bar.count()) === 0, "notice bar hides after Mark read")
       await until(async () => (await steadyRow.locator("[data-slot=announcement-mark]").count()) === 0, "sidebar mark clears after Mark read")
       const trigger = headingOf(page).locator("[data-slot=announcement-trigger]")
       await trigger.waitFor()
+      await until(async () => (await page.evaluate(() => document.activeElement?.getAttribute("data-slot"))) === "announcement-trigger", "Mark read hands keyboard focus to toolbar megaphone")
 
       // Persists across reload.
       await page.reload()
@@ -1699,13 +1702,16 @@ describe("a source's heading", () => {
       assert.equal(await headingOf(page).locator("[data-slot=announcement]").count(), 0, "still hidden after reload")
       assert.equal(await steadyRow.locator("[data-slot=announcement-mark]").count(), 0, "sidebar mark stays clear after reload")
 
-      // Re-openable popover shows message and Mark unread restores notice bar + sidebar mark.
+      // Re-openable popover shows message and Mark unread restores notice bar + sidebar mark and hands focus back.
       await headingOf(page).locator("[data-slot=announcement-trigger]").click()
       const pop = page.getByRole("dialog", { name: "Provider message" })
       await pop.getByText(firstText).waitFor()
-      await pop.getByRole("button", { name: "Mark unread" }).click()
+      const markUnread = pop.getByRole("button", { name: "Mark unread" })
+      await markUnread.focus()
+      await page.keyboard.press("Enter")
       await bar.getByText(firstText).waitFor()
       await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
+      await until(async () => (await page.evaluate(() => document.activeElement?.textContent?.trim())) === "Mark read", "Mark unread hands keyboard focus back to Mark read")
 
       // Mark read again, then provider updates text -> automatically flips back to unread.
       await bar.getByRole("button", { name: "Mark read" }).click()
