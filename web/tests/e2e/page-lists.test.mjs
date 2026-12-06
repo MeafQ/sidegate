@@ -94,7 +94,7 @@ describe("Rulesets", () => {
     }
   })
 
-  test("multiple rows expand in place with zero height shift, the row and its detail on one soft ground with a 2px edge, and ?inspect= records them", async () => {
+  test("multiple rows expand in place with zero height shift, the row and its detail on one unified soft ground without an inset edge, and ?inspect= records them", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
@@ -109,13 +109,13 @@ describe("Rulesets", () => {
       assert.equal(await name.getAttribute("aria-expanded"), "true")
       assert.match(page.url(), /\?inspect=geosite$/)
       assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 1)
-      /* Zero 1px layout shift; the row and its detail stand on one soft ground with an inset edge. */
+      /* Zero 1px layout shift; the row and its detail stand on one soft ground with no inset edge. */
       await page.mouse.move(0, 0)
       assert.equal((await row(page, "geosite").boundingBox()).height, beforeHeight, "row height unchanged on expand")
       const detailGround = await table(page).locator("[data-slot=list-detail-row]").evaluate(ground)
-      await until(async () => JSON.stringify(await row(page, "geosite").evaluate(ground)) === JSON.stringify(detailGround), "the row and its detail on one ground and edge, once its colour settles")
+      await until(async () => JSON.stringify(await row(page, "geosite").evaluate(ground)) === JSON.stringify(detailGround), "the row and its detail on one ground, once its colour settles")
       assert.notEqual(detailGround[0], beforeBg, "an expanded row stands on its own ground")
-      assert.match(detailGround[1], /inset/, "with its 2px edge, inset")
+      assert.equal(detailGround[1], "none", "no inset left stripe on expanded rows")
       /* Under the pointer the row's name draws no box of its own: the row's hover is the only one. */
       await name.hover()
       assert.equal(await name.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)", "no inner box around the name")
@@ -355,7 +355,7 @@ describe("Rulesets", () => {
     }
   })
 
-  test("below 40rem each list is a card of its Name, Used by and a bar of its count and actions, expanding in place, and nothing scrolls sideways", async () => {
+  test("below 40rem each list is a 2-row compact card (Name + count on Row 1, Used by + actions on Row 2, no mid-card divider), expanding in place on one unified ground, and nothing scrolls sideways", async () => {
     seed()
     const { page, close } = await open("rulesets", { width: 390, height: 844, touch: true })
     try {
@@ -364,18 +364,19 @@ describe("Rulesets", () => {
       assert.equal(await cards.count(), 6)
       assert.equal(await table(page).isVisible(), false)
       const work = page.locator('[data-slot=lists-cards] li[data-list="work"]')
-      const usedLine = (card) => card.locator("> div").filter({ hasText: /^Used by/ })
+      const usedLine = (card) => card.locator("[data-slot=used-by]")
       assert.equal(await shownWords(usedLine(work)), "Used by Home · Work", "Used by inline, its routes after it")
       const top = work.locator("> :first-child")
-      assert.equal(await top.getByRole("button", { name: /^Delete / }).count(), 0, "nothing beside the name")
-      assert.doesNotMatch(await top.innerText(), /entries/, "nor its count")
-      const workBar = work.locator("> .border-t").first()
-      const [barBox, countBox, deleteBox] = [await workBar.boundingBox(), await workBar.getByText("18 entries", { exact: true }).boundingBox(), await workBar.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
-      assert.ok(countBox.x - barBox.x < 1, "a pasted list's count at its bar's start")
-      assert.ok(barBox.x + barBox.width - (deleteBox.x + deleteBox.width) < 1, "its Delete at the end")
-      assert.ok(Math.abs((countBox.y + countBox.height / 2) - (deleteBox.y + deleteBox.height / 2)) <= 1, "the two on one line, centred")
+      assert.equal(await top.getByRole("button", { name: /^Delete / }).count(), 0, "actions stay on Row 2")
+      assert.match(await top.innerText(), /18 entries/, "count sits right-aligned on Row 1 beside the name")
+      const [topBox, countBox] = [await top.boundingBox(), await top.getByText("18 entries", { exact: true }).boundingBox()]
+      assert.ok(topBox.x + topBox.width - (countBox.x + countBox.width) < 2, "count flush at Row 1's right edge")
+      assert.equal(await work.locator("> .border-t").count(), 0, "no mid-card divider while collapsed")
+      const workMeta = work.locator("[data-slot=card-meta]")
+      const [metaBox, deleteBox] = [await workMeta.boundingBox(), await workMeta.getByRole("button", { name: "Delete Work tools" }).boundingBox()]
+      assert.ok(metaBox.x + metaBox.width - (deleteBox.x + deleteBox.width) < 2, "Delete flush at Row 2's right edge")
       const roscom = page.locator('[data-slot=lists-cards] li[data-list="roscom"]')
-      assert.deepEqual(await roscom.locator("> .border-t").first().getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)),
+      assert.deepEqual(await roscom.locator("[data-slot=card-meta]").getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent)),
         ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
       assert.equal(await noSideScroll(page), true)
       /* A route link's hit area takes nothing of the name's controls above it. */
@@ -386,22 +387,19 @@ describe("Rulesets", () => {
         { x: pencil.x + pencil.width / 2, y: pencil.y + pencil.height - 1 })
       assert.equal(held, "Rename Streaming", "the pencil's lower edge is its own")
       /* A list no route uses says nothing of it. */
-      const unused = await cards.evaluateAll((lis) => lis.filter((li) => ![...li.children].some((c) => /^Used by/.test(c.textContent))).map((li) => li.getAttribute("data-list")))
+      const unused = await cards.evaluateAll((lis) => lis.filter((li) => li.querySelector("[data-slot=used-by]") === null).map((li) => li.getAttribute("data-list")))
       for (const id of unused) assert.equal(await page.locator(`[data-slot=lists-cards] li[data-list="${id}"] a`).count(), 0, `${id} has no route link`)
-      /* A feed's count at the bar's start, its Refresh and buttons at its end. */
-      const roscomBar = roscom.locator("> .border-t").first()
-      const [sectionsBox, roscomDelete, roscomBox] = [await roscomBar.getByText("4 rulesets", { exact: true }).boundingBox(), await roscomBar.getByRole("button", { name: "Delete RoscomVPN" }).boundingBox(), await roscomBar.boundingBox()]
-      assert.ok(sectionsBox.x - roscomBox.x < 4 && roscomBox.x + roscomBox.width - (roscomDelete.x + roscomDelete.width) < 4, "the bar balanced")
       const closedBg = await roscom.evaluate((el) => getComputedStyle(el).backgroundColor)
       await roscom.getByRole("button", { name: "RoscomVPN", exact: true }).click()
       const detail = roscom.locator("[data-slot=list-detail]")
       await detail.locator('[data-slice="proxy:domains"]').waitFor()
+      assert.equal(await roscom.locator("> .border-t").count(), 1, "single divider only above the expanded detail")
       assert.equal(await noSideScroll(page), true, "expanded, nothing past the screen's edge")
       const box = await detail.boundingBox()
       const card = await roscom.boundingBox()
       assert.ok(box.x >= card.x && box.x + box.width <= card.x + card.width + 0.5, "the detail inside its card")
       const [openBg, openEdge] = await roscom.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).boxShadow])
-      assert.ok(openBg !== closedBg && /inset/.test(openEdge), "an expanded card stands on its own ground, its 2px edge inset")
+      assert.ok(openBg !== closedBg && openEdge === "none", "an expanded card stands on one soft ground without an inset left stripe")
     } finally {
       await close()
     }

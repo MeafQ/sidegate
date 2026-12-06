@@ -2,10 +2,12 @@
  * IPv4 address, whose answer is drawn in the rows themselves. Any number of rows expand in place to what their list holds and what
  * of it is edited.
  *
- * Slots: [Search · + Add]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a card: its
- * Name, its Used by, and a bar of its count and its actions. A Name is [chevron · kind icon · name] [pencil] [count], a troubled
- * list's kind icon carrying its trouble's dot on its corner and a count of nothing its red mark, the count in a card's bar instead,
- * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row, or card, stands on a soft ground with a 2px edge down its left, its detail under it on the same ground. Actions: a feed's outlined
+ * Slots: [Search · + Add]; the table: Name | Used by | Actions; below 40rem of the page's width each row is a 2-row compact card:
+ * Row 1 pairs Name and count (mirroring desktop's Name column), Row 2 pairs Used by on the left and actions on the right (wrapping
+ * cleanly when narrow), with a single divider only above the expanded detail. A Name is [chevron · kind icon · name] [pencil] [count], a troubled
+ * list's kind icon carrying its trouble's dot on its corner and a count of nothing its red mark,
+ * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row or card stands on one
+ * unified soft ground across desktop and mobile, its detail under it on the same ground. Actions: a feed's outlined
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
  * outlined Create route for a profile and outlined Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
  * when several are open).
@@ -170,15 +172,17 @@ function ListCount({ list }: { list: MatchSourceView }) {
   return <HoldsCount list={list} holds={holds} />
 }
 
-/** A row's Name: its name, its count beside it in the table (`withCount`), a card's in its bar, and what a search found under it. */
-function NameCell({ row, view, opens, detailPrefix, withCount }: { row: Row; view: View; opens: Opens; detailPrefix: string; withCount: boolean }) {
+/** A row's Name: its name, its count beside it in the table (or right-aligned on a mobile card via `alignCount`), and what a search found under it. */
+function NameCell({ row, view, opens, detailPrefix, withCount, alignCount = false }: {
+  row: Row; view: View; opens: Opens; detailPrefix: string; withCount: boolean; alignCount?: boolean
+}) {
   const { list } = row
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <span className="group/list-name -my-0.5 flex min-w-0 items-center gap-3.5">
+      <span className={cn("group/list-name flex min-w-0 items-center gap-3.5", !alignCount && "-my-0.5")}>
         <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
         {/* The count makes way while the name is typed, so the field's Save and Cancel never meet it. */}
-        {withCount && <span className="flex shrink-0 group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden"><ListCount list={list} /></span>}
+        {withCount && <span className={cn("flex shrink-0 group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden", alignCount && "ml-auto")}><ListCount list={list} /></span>}
       </span>
       <Found row={row} />
     </span>
@@ -256,10 +260,8 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
 const HIT_ROW = "data-[hit]:bg-brand/6 data-[hit]:border-brand/50"
 const ROW = `${HIT_ROW} data-[dim]:[&>td]:opacity-45`
 const CARD = "data-[hit]:border-brand data-[hit]:bg-brand-wash data-[dim]:*:opacity-45"
-/** An expanded list's 2px edge down its left, inset so nothing moves as it opens. */
-const OPEN_EDGE = "shadow-[inset_2px_0_0_var(--color-open-edge)]"
-/** An expanded row's ground, its header's and its detail's as one; a row a test found keeps the brand's tint instead. The header's
- * button is `aria-expanded`, and its detail may hold one, so the ground stands over the table's own for such rows. */
+/** An expanded row's or card's unified soft ground across desktop and mobile; a row a test found keeps the brand's tint instead.
+ * The header's button is `aria-expanded`, and its detail may hold one, so the ground stands over the table's own for such rows. */
 const OPEN_GROUND = "bg-muted/30 has-aria-expanded:bg-muted/30 dark:bg-muted/20 dark:has-aria-expanded:bg-muted/20"
 
 /** What an expanded row draws under it, the same in the table and in a card. */
@@ -281,7 +283,7 @@ function RowDetail({ row, detail, idPrefix }: { row: Row; detail: Detail; idPref
 }
 
 /** The table, from 40rem of the page's width: one row a list, each the same height at rest, its cells centred; any expanded row's
- * detail sits directly under it with no background flip, left bar, or 1px border jump. */
+ * detail sits directly under it on the same unified soft ground with zero border jump. */
 function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <div data-slot="lists-table" className="overflow-hidden rounded-lg border">
@@ -300,14 +302,14 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
               <Fragment key={row.list.id}>
                 <TableRow data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
                   onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && ["border-b-transparent", OPEN_EDGE, row.found === null && [OPEN_GROUND, "hover:bg-muted/35"]], ROW)}>
+                  className={cn("group/list-row h-14 cursor-pointer align-middle has-aria-expanded:bg-transparent", open && ["border-b-transparent", row.found === null && [OPEN_GROUND, "hover:bg-muted/35 dark:hover:bg-muted/25"]], ROW)}>
                   <TableCell className="overflow-hidden"><NameCell row={row} view={view} opens={opens} detailPrefix="list-detail" withCount /></TableCell>
                   <TableCell className="min-w-0 overflow-hidden whitespace-normal"><UsedBy uses={usesOf(row, view, test)} /></TableCell>
                   <TableCell className="text-right"><RowActions list={row.list} onDelete={opens.onDelete} /></TableCell>
                 </TableRow>
                 {open && (
                   <TableRow data-slot="list-detail-row" data-hit={row.found !== null || undefined}
-                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", OPEN_EDGE, row.found === null && [OPEN_GROUND, "hover:bg-muted/30"], HIT_ROW)}>
+                    className={cn("has-aria-expanded:bg-transparent hover:bg-transparent", row.found === null && [OPEN_GROUND, "hover:bg-muted/30 dark:hover:bg-muted/20"], HIT_ROW)}>
                     <TableCell colSpan={3} className="pt-1 pr-3 pb-4 pl-9 whitespace-normal"><RowDetail row={row} detail={detail} idPrefix="list-detail" /></TableCell>
                   </TableRow>
                 )}
@@ -320,26 +322,25 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
   )
 }
 
-/** Below 40rem: each list a card, its Name the card's width, its Used by, then a bar of its count and its actions, and its detail
- * under them while it is expanded. */
+/** Below 40rem: each list a 2-row compact card with no mid-card divider — Row 1 pairs [chevron · kind icon · NameEdit] with its
+ * count (mirroring desktop's Name column), Row 2 pairs Used by on the left with actions on the right (wrapping cleanly when narrow),
+ * and an expanded card opens its detail below a single divider on the same soft ground as the desktop table. */
 function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
     <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2">
       {rows.map((row) => {
         const open = opens.expanded.has(row.list.id)
+        const uses = usesOf(row, view, test)
         return (
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-            className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3", open && [OPEN_EDGE, row.found === null && "bg-muted/25 dark:bg-muted/20 border-foreground/20"], CARD)}>
-            <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount={false} />
-            {/* Its top padding keeps a route link's hit area clear of the name's controls; none used, no line. */}
-            <UsedBy labelled uses={usesOf(row, view, test)} className="pt-1" />
-            {/* Every card's bar: its count at the start, its actions at the end. */}
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-2">
-              <span className="mr-auto flex items-center"><ListCount list={row.list} /></span>
-              <RowActions list={row.list} onDelete={opens.onDelete} />
+            className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3 transition-colors", open && row.found === null && "bg-muted/30 dark:bg-muted/20 border-foreground/15", CARD)}>
+            <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount alignCount />
+            <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
+              {uses.length > 0 && <UsedBy labelled dense uses={uses} className="max-w-full" />}
+              <span className="ml-auto flex shrink-0 items-center"><RowActions list={row.list} onDelete={opens.onDelete} /></span>
             </div>
-            {open && <div className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}
+            {open && <div data-slot="card-detail" className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}
           </li>
         )
       })}
