@@ -527,7 +527,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   const openRename = () => rename.current?.open()
   return (
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} tabIndex={down ? -1 : undefined}
-      className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.04] dark:bg-destructive/[0.08]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+      className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
       <div className="group/tile-header flex min-h-6 items-start gap-2">
         <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} /></span>

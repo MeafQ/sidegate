@@ -473,7 +473,7 @@ export const ServerRow = memo(function ServerRow({ server, columns, ticked, wait
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
     <TableRow data-offline={isOffline(server) || undefined} data-in-use={r.inUse || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
-      className={cn("group/row cursor-pointer pointer-coarse:h-tap", isOffline(server) ? "bg-destructive/[0.04] hover:bg-destructive/[0.07]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
+      className={cn("group/row cursor-pointer pointer-coarse:h-tap", isOffline(server) ? "bg-destructive/[0.06] hover:bg-destructive/[0.10] dark:bg-destructive/[0.14] dark:hover:bg-destructive/[0.19]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
       {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>
   )

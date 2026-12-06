@@ -663,4 +663,27 @@ describe("edits in place", () => {
       await close()
     }
   })
+
+  test("expanding and collapsing the last ruleset row causes zero vertical row shift", async () => {
+    seed()
+    const { page, close } = await open("rulesets", { width: 1280 })
+    try {
+      const last = table(page).locator("tbody tr[data-list]").last()
+      const toggle = last.locator("button[aria-expanded]")
+      await toggle.waitFor()
+      const before = await last.boundingBox()
+      await toggle.click()
+      await detailOf(page).waitFor()
+      const expanded = await last.boundingBox()
+      assert.equal(Math.round(expanded.y), Math.round(before.y), "last row y stays fixed when expanded")
+      assert.equal(Math.round(expanded.height), Math.round(before.height), "last row height stays fixed when expanded")
+      await toggle.click()
+      await detailOf(page).waitFor({ state: "detached" })
+      const collapsed = await last.boundingBox()
+      assert.equal(Math.round(collapsed.y), Math.round(before.y), "last row y stays fixed when collapsed")
+      assert.equal(Math.round(collapsed.height), Math.round(before.height), "last row height stays fixed when collapsed")
+    } finally {
+      await close()
+    }
+  })
 })

@@ -318,13 +318,15 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
                     onChange={(e) => set({ text: e.target.value })} />
                 </InputGroup>
               )}
-              <FieldDescription id={`${f}-text-about`}>Links or JSON for all servers in this source.</FieldDescription>
               {refusal("text") !== null && <FieldError id={`${f}-text-error`}>{refusal("text")}</FieldError>}
             </Field>
           )}
         </FieldGroup>
         {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" onSave={save} className="justify-end" />
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+          {pasted && <FieldDescription id={`${f}-text-about`} className="mr-auto text-xs">Links or JSON for all servers in this source.</FieldDescription>}
+          <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" onSave={save} />
+        </div>
       </div>
     </FormDialog>
   )
