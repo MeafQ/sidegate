@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
-import { moves, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
 import { cardLines, GroupDot, offlineStatusLine, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
@@ -49,19 +49,17 @@ function Head({ title }: { title: ReactNode }) {
   )
 }
 
-/** Which of the menu's cards is open and why: the keyboard's, which is the highlighted option's, or the one card its trigger
- * opened, by the pointer, a tap or the focus. One state, so the last of the two to act has the only open card. */
-type Opened = { by: "keys" } | { by: "trigger"; card: string } | null
-const endKeys = (o: Opened): Opened => (o?.by === "keys" ? null : o)
+/** The one option card a mouse's rest opened, or none: a key, a press or the menu's closing shuts it. */
+type Opened = string | null
 
-/** Which of the menu's cards is open, held by the menu so one is open at a time: the picker's highlight and what opened one.
+/** Which of the menu's cards is open, held by the menu so one is open at a time, and the picker's highlight, which Show all moves.
  * `held` gives a card its state. */
-function optionCards(highlighted: string, setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void) {
+function optionCards(setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void) {
   const held = (card: string): Held => ({
-    open: opened?.by === "keys" ? highlighted === card : opened?.card === card,
-    onOpenChange: (on) => setOpened((o) => (on ? { by: "trigger", card } : o?.by === "trigger" && o.card === card ? null : o)),
+    open: opened === card,
+    onOpenChange: (on) => setOpened((o) => (on ? card : o === card ? null : o)),
   })
-  return { highlighted, setHighlighted, setOpened, held }
+  return { setHighlighted, held }
 }
 type OptionCards = ReturnType<typeof optionCards>
 
@@ -528,15 +526,15 @@ function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [
 }
 
 /** The Exit menu's popover: the band of a timed switch, the search, the server list's failed read, the options and Switch for.
- * A tap or a click on an option's card's face closes the card and does nothing else: the card stands outside the menu's frame,
- * and its click would reach its row through React's tree and pick it. */
+ * A key or a press anywhere in it, an option card's face too, closes the open card; the card goes before a press on its face
+ * ends, so that press picks nothing. */
 function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold, words }: {
   menu: ExitMenuProps; exits: ReturnType<typeof useStandings>; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
 }) {
   const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude } = props
-  const { search, highlighted, setHighlighted, setOpen } = usePicker()
+  const { search, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
-  const cards = optionCards(highlighted, setHighlighted, opened, setOpened)
+  const cards = optionCards(setHighlighted, opened, setOpened)
   const now = useNow()
   const timed = props.allowRoute ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
@@ -559,12 +557,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
     else if (exit.kind !== "route") props.onChange(exit)
   }
   return (
-    <PickerList label="Exits" onKeyDown={(e) => setOpened(moves(e) ? { by: "keys" } : endKeys)} onPointerMove={() => setOpened(endKeys)} onPointerDown={() => setOpened(endKeys)}
-      onClickCapture={(e) => {
-        if (e.target instanceof Node && e.currentTarget.contains(e.target)) return
-        e.stopPropagation()
-        setOpened(null)
-      }}
+    <PickerList label="Exits" onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
       header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
       failed={failed && <FailedList what="Server list" read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */

@@ -45,7 +45,7 @@ export function NumberChoices({ label, offered, kept, value, word, title, disabl
 }
 
 /** The keys that move cmdk's highlight. */
-export const moves = (e: KeyboardEvent) => ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || (e.ctrlKey && ["n", "p", "j", "k"].includes(e.key))
+const moves = (e: KeyboardEvent) => ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || (e.ctrlKey && ["n", "p", "j", "k"].includes(e.key))
 
 /** Hands keys pressed on a popover's frame — as on a touch screen where the search stays unfocused until tapped — on to its cmdk
  * search, so a hardware keyboard still moves the highlight, picks on Enter and types into Search. */

@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: a slot's Exit menu.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, server, slotView, troubledSources } from "./fake-daemon.mjs"
+import { groupView, library, manualList, routeOf, rule, server, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
   servePage, BASE, daemon, ENGINES, highlightOf, manyServers, nav, open, opened, readsAnswered, requests, shownWords, tile, toneOf,
   until,
@@ -657,7 +657,7 @@ describe("the Exit menu", () => {
     return { side, gap: Math.round(side === "right" ? c.left - t.right : t.left - c.right), top: Math.round(c.top - t.top) }
   })
   for (const width of [1280, 900]) {
-    test(`17. at ${width} px a server row's Stability card opens right beside its own Ping and Stability, by the pointer and by the keys, never across the menu`, async () => {
+    test(`17. at ${width} px a server row's Stability card peeks right beside its own Ping and Stability under a resting mouse, never across the menu, and a click there picks the row and leaves no card`, async () => {
       daemon.set(onAmsterdam())
       const { page, close } = await open("", { width })
       try {
@@ -680,12 +680,107 @@ describe("the Exit menu", () => {
         if (width === 900) assert.equal(pointed.side, "left", "no room on the right: it flips to its trigger's own left")
         await page.mouse.move(0, 0)
         await until(async () => (await cards().count()) === 0, "the card goes with the pointer")
-        await menu.locator("[cmdk-input]").focus()
-        await page.keyboard.type("Paris")
-        await page.keyboard.press("ArrowDown")
-        await until(async () => (await cards().count()) === 1, "the highlighted row's card")
-        const keyed = await besideOf(page, trigger)
-        assert.ok(keyed.side !== "over" && keyed.gap <= 8 && Math.abs(keyed.top) <= 2, `${width} px: the keys' card ${JSON.stringify(keyed)} from its trigger`)
+        await page.mouse.move(b.x + 2, b.y + 2)
+        await page.mouse.move(b.x + 5, b.y + 4)
+        await until(async () => (await cards().count()) === 1, "the pointer's card again")
+        await page.mouse.click(b.x + 5, b.y + 4)
+        await until(() => slotWrites().length === 1, "the click picks the row")
+        assert.deepEqual(daemon.slot("eu").exit, { kind: "server", server: "l-par" })
+        await menu.waitFor({ state: "hidden" })
+        await page.waitForTimeout(400)
+        assert.equal(await cards().count(), 0, "no card stays behind")
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("17. the arrow keys open no option's card: ArrowDown four times, Up and End leave none open, and Enter picks the highlighted row", async () => {
+    daemon.set(onAmsterdam())
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").getByText("15 / 21 ms").waitFor()
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const menu = page.getByRole("dialog")
+      await menu.locator('[data-value="server:l-par"] [data-slot=bars]').waitFor()
+      /* A mouse at rest over the list, which the keys scroll rows under. */
+      const list = await menu.locator("[cmdk-list]").boundingBox()
+      await page.mouse.move(list.x + list.width - 20, list.y + 40)
+      const cards = () => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
+      await menu.locator("[cmdk-input]").focus()
+      for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home", "ArrowDown"]) {
+        await page.keyboard.press(key)
+        await page.waitForTimeout(120)
+      }
+      await page.waitForTimeout(500)
+      assert.equal(await cards().count(), 0, "no option's card opens for the keys")
+      const named = (await highlightOf(menu)).drawn[0]
+      assert.ok(named && named !== "server:l-ams", `a row other than the current one is highlighted: ${named}`)
+      await page.keyboard.press("Enter")
+      await until(() => slotWrites().length === 1, "Enter picks the highlighted row")
+      assert.equal(await cards().count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  for (const engine of ENGINES) test(`17. a click on a peeking option card's face, in ${engine}, closes it and picks nothing, the menu open`, async () => {
+    daemon.set(onAmsterdam())
+    const { page, close } = await open("", { width: 1280, engine })
+    try {
+      await tile(page, "EU").getByText("15 / 21 ms").waitFor()
+      await page.getByRole("combobox", { name: "Exit of EU" }).click()
+      const menu = page.getByRole("dialog")
+      const bars = menu.locator('[data-value="server:l-par"] [data-slot=bars]')
+      await bars.waitFor()
+      const cards = () => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
+      await bars.scrollIntoViewIfNeeded()
+      const b = await bars.boundingBox()
+      await page.mouse.move(b.x + 2, b.y + 2)
+      await page.mouse.move(b.x + 5, b.y + 4)
+      await until(async () => (await cards().count()) === 1, "the pointer's card")
+      const face = await cards().first().locator("> *").boundingBox()
+      await page.mouse.move(face.x + face.width / 2, face.y + face.height / 2, { steps: 4 })
+      await page.mouse.click(face.x + face.width / 2, face.y + face.height / 2)
+      await until(async () => (await cards().count()) === 0, "the card closes")
+      await page.waitForTimeout(300)
+      assert.equal(slotWrites().length, 0, "no slot write")
+      assert.equal(await menu.isVisible(), true, "the menu stays open")
+    } finally {
+      await close()
+    }
+  })
+
+  /** Home, a route with one rule, beside the board's servers. */
+  const withHome = () => ({
+    ...onAmsterdam(),
+    ...library([manualList("us", "US streaming", "video.example\n")], [routeOf("home", "Home", { kind: "direct" }, [rule("r1", { kind: "block" }, { refs: [{ source: "us", slice: "" }] })])]),
+  })
+  for (const [what, value, exit, shown, face] of [
+    ["a server's Ping and Stability", "server:l-par", { kind: "server", server: "l-par" }, "Paris", (row) => row.locator("[data-slot=bars]")],
+    ["a route's summary", "route:home", { kind: "route", route: "home" }, "Home", (row) => row.getByText("1 rule · Direct")],
+  ]) {
+    test(`17. on a 390 px phone a tap on ${what} at an Exit row's right picks the row at once, opening no card, and a reload reads it back`, async () => {
+      daemon.set(withHome())
+      const { page, close } = await open("", { width: 390, height: 844, touch: true })
+      try {
+        await tile(page, "EU").getByText("15 / 21 ms").waitFor()
+        await page.getByRole("combobox", { name: "Exit of EU" }).tap()
+        const menu = page.getByRole("dialog")
+        const row = menu.locator(`[data-value="${value}"]`)
+        await row.waitFor()
+        const target = face(row)
+        await target.scrollIntoViewIfNeeded()
+        const t = await target.boundingBox()
+        const r = await row.boundingBox()
+        assert.ok(t.x + t.width / 2 > r.x + r.width / 2, `${what} stands at the row's right`)
+        await page.touchscreen.tap(t.x + t.width / 2, t.y + t.height / 2)
+        await until(() => slotWrites().length === 1, "the tap picks the row")
+        assert.deepEqual(daemon.slot("eu").exit, exit, "the write names the row")
+        await menu.waitFor({ state: "hidden" })
+        assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "no card stays")
+        await page.reload()
+        await until(async () => (await page.getByRole("combobox", { name: "Exit of EU" }).innerText()).includes(shown), "the reload reads the new Exit back")
       } finally {
         await close()
       }

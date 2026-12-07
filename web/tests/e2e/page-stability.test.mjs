@@ -323,81 +323,55 @@ describe("the Stability column", () => {
     }
   })
 
+  /** Long enough for a hover's delay to open a card that was going to open. */
+  const HOVER_SETTLES_MS = 1000
   /** A card the menu opened, which isn't the menu itself. */
   const menuCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.getByRole("listbox") })
   const menuCardLines = async (page) => paired((await menuCard(page).innerText().catch(() => "")).split("\n").map((l) => l.trim()).filter(Boolean))
 
-  test("17. in the Exit menu on a phone a tap on an option's Ping or bars opens its card and picks nothing, a second tap closes it, and a tap elsewhere on the row picks the server", async () => {
+  test("17. in the Exit menu on a phone a tap on an option's Ping or its bars picks the server at once and opens no card", async () => {
     seed()
     const { page, close } = await open("", { width: 360, touch: true })
     try {
-      await openMenu(page)
-      const option = menuOption(page)("Lithuania · proxy")
-      for (const cell of [option.locator("[data-slot=bars]"), option.getByText("36 / 50 ms", { exact: true })]) {
-        await cell.tap()
-        await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "a tap on either cell opens the option's card")
-        assert.ok(await page.getByRole("listbox").isVisible(), "the menu stays open")
-        assert.equal(requests("PUT", "api/slots/eu").length, 0, "the tap picks nothing")
-        await cell.tap()
-        await until(async () => (await menuCard(page).count()) === 0, "a second tap closes it")
+      for (const [n, cell] of [[1, (option) => option.locator("[data-slot=bars]")], [2, (option) => option.getByText("36 / 50 ms", { exact: true })]]) {
+        daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), exit: { kind: "direct" } }]]) })
+        await openMenu(page)
+        await cell(menuOption(page)("Lithuania · proxy")).tap()
+        const put = await until(() => requests("PUT", "api/slots/eu")[n - 1], "the tap picks the server")
+        assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-lt" })
+        await page.getByRole("listbox").waitFor({ state: "hidden" })
+        await page.waitForTimeout(400)
+        assert.equal(await menuCard(page).count(), 0, "no card opens")
       }
-      await option.getByText("Lithuania · proxy · Aurora", { exact: true }).tap()
-      const put = await until(() => requests("PUT", "api/slots/eu")[0], "a tap on the name picks the server")
-      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-lt" })
     } finally {
       await close()
     }
   })
 
   for (const engine of ENGINES) {
-    test(`17. in the Exit menu on a phone, in ${engine}, a tap on an option's card closes it and does nothing else, and with the card open the first tap on another option's name picks that server and the first tap on an empty group's Open opens its page`, async () => {
+    test(`17. in the Exit menu on a phone, in ${engine}, an empty group's Open opens its page and picks nothing, and the first tap on an option's bars picks that server`, async () => {
       seed()
       const among = (values) => ({ not: false, values })
       const nothing = groupView("none", 1, { name: "Nothing", members: { sources: among([]), countries: among(["ZZ"]), protocols: among([]), include: "", exclude: "", box: null } })
       daemon.set({ groups: new Map([...daemon.groups().map((g) => [g.id, g]), ["none", nothing]]) })
       const { page, close } = await open("", { width: 360, touch: true, engine })
-      const opensCard = async () => {
-        await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").tap()
-        await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "a tap on the bars opens the option's card")
-      }
-      /** A point on another server option's name, clear of the open card, and that server. */
-      const onAnotherName = () => page.getByRole("listbox").evaluate((list) => {
-        for (const option of list.querySelectorAll("[cmdk-item]")) {
-          const name = option.querySelector("[data-slot=option-name]")
-          if (!name || name.textContent === "Lithuania · proxy") continue
-          const r = name.getBoundingClientRect()
-          const [x, y] = [r.left + 4, r.top + r.height / 2]
-          if (option.contains(document.elementFromPoint(x, y))) return { x, y, server: option.getAttribute("data-value").replace(/^server:/, "") }
-        }
-        return null
-      })
       try {
         await openMenu(page)
-        await opensCard()
-        const card = await menuCard(page).locator("[data-side]").first().boundingBox()
-        await page.touchscreen.tap(card.x + 8, card.y + card.height / 2)
-        await until(async () => (await menuCard(page).count()) === 0, "a tap on the card closes it")
-        await page.waitForTimeout(300)
-        assert.equal(requests("PUT", "api/slots/eu").length, 0, "the tap on the card picked nothing")
-        assert.ok(await page.getByRole("listbox").isVisible(), "the menu stays open")
-        await opensCard()
         await page.getByRole("dialog").locator('[data-value="group:none"]').getByRole("link", { name: "Open" }).tap()
         await page.waitForURL(/\/groups\/none$/, { timeout: 2_000 })
         assert.equal(requests("PUT", "api/slots/eu").length, 0, "Open picked nothing")
         await openMenu(page)
-        await opensCard()
-        const at = await onAnotherName()
-        assert.ok(at, "another server's name clear of the card")
-        await page.touchscreen.tap(at.x, at.y)
-        const put = await until(() => requests("PUT", "api/slots/eu")[0], "the first tap on another name, the card open, to pick that server", 2_000)
-        assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: at.server })
+        await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").tap()
+        const put = await until(() => requests("PUT", "api/slots/eu")[0], "the first tap on the bars picks that server", 2_000)
+        assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-lt" })
+        assert.equal(await menuCard(page).count(), 0, "no card opens")
       } finally {
         await close()
       }
     })
   }
 
-  test("17. in the Exit menu at 1280 px the option the arrow keys highlight shows its card, and Enter still picks it", async () => {
+  test("17. in the Exit menu at 1280 px the arrow keys open no option's card, and Enter picks the option they highlight", async () => {
     seed()
     const { page, close } = await open("", { width: 1280 })
     const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText().then((s) => s.replace(/\s+/g, " "))
@@ -412,11 +386,10 @@ describe("the Stability column", () => {
         assert.ok(i < 30, "the arrow keys reach Lithuania")
         await page.keyboard.press("ArrowDown")
       }
-      await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "the highlighted option shows its card")
       await page.keyboard.press("ArrowDown")
-      await until(async () => (await menuCardLines(page))[0] !== first("Lithuania · proxy") && (await menuCard(page).count()) === 1, "the card follows the highlight")
       await page.keyboard.press("ArrowUp")
-      await until(async () => (await menuCardLines(page))[0] === first("Lithuania · proxy"), "and comes back with it")
+      await page.waitForTimeout(HOVER_SETTLES_MS)
+      assert.equal(await menuCard(page).count(), 0, "no card for the highlight")
       await page.keyboard.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
       assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-lt" })
@@ -435,10 +408,8 @@ describe("the Stability column", () => {
       const box = cells[0].getBoundingClientRect()
       return { first: cells.map((c) => c.textContent).join(" "), inFront: wrapper.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) }
     }))
-  /** Long enough for a hover's delay to open a card that was going to open. */
-  const HOVER_SETTLES_MS = 1000
 
-  test("17. in the Exit menu at 360 px a key that moves the highlight from under the mouse shows only the highlighted option's card", async () => {
+  test("17. in the Exit menu at 360 px a key closes the card the mouse opened and opens none, and Enter picks the highlighted option", async () => {
     seed()
     const { page, close } = await open("", { width: 360 })
     const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText().then((s) => s.replace(/\s+/g, " "))
@@ -450,8 +421,7 @@ describe("the Stability column", () => {
       await page.keyboard.press("End")
       await until(async () => (await highlighted()).includes("Austria · proxy"), "End highlights Austria")
       await page.waitForTimeout(HOVER_SETTLES_MS)
-      const cards = await menuCards(page)
-      assert.ok(cards.length === 1 && cards[0].first === first("Austria · proxy") && cards[0].inFront, `only the highlighted option's card is open: ${JSON.stringify(cards)}`)
+      assert.deepEqual(await menuCards(page), [], "no card stays open, nor opens for the highlight")
       await page.keyboard.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
       assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-at" })
@@ -460,18 +430,14 @@ describe("the Stability column", () => {
     }
   })
 
-  test("17. in the Exit menu a mouse hover over another option's cells closes the card the arrow keys opened", async () => {
+  test("17. in the Exit menu a mouse hover over another option's cells moves the one open card to it", async () => {
     seed()
     const { page, close } = await open("", { width: 1280 })
-    const highlighted = () => page.getByRole("dialog").locator("[cmdk-item][data-selected=true]").innerText().then((s) => s.replace(/\s+/g, " "))
     try {
       await openMenu(page)
       await page.getByPlaceholder("Search").pressSequentially("proxy")
-      for (let i = 0; !(await highlighted()).includes("Lithuania · proxy"); i++) {
-        assert.ok(i < 30, "the arrow keys reach Lithuania")
-        await page.keyboard.press("ArrowDown")
-      }
-      await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the highlighted option shows its card")
+      await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").hover()
+      await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the mouse opens Lithuania's card")
       await menuOption(page)("Latvia · proxy").locator("[data-slot=bars]").hover()
       await until(async () => (await menuCards(page))[0]?.first === first("Latvia · proxy"), "the mouse opens Latvia's card")
       await page.waitForTimeout(HOVER_SETTLES_MS)

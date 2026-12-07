@@ -16,9 +16,9 @@ import { cn } from "@/lib/utils"
 
 /** How a card opens. A fact that does nothing else opens on hover, keyboard focus and a tap, and a second tap, a tap elsewhere or
  * Esc closes it. A button keeps its click and tap for its action, and opens its card on hover, keyboard focus or a long press. A
- * mark opens on hover alone, since what it says is in words beside it. A fact in a list's option, which takes no focus and whose
- * click picks the option, opens on hover and on a tap, which then doesn't pick, and its list holds whether it is open, so that
- * the list shows one option's card at a time and opens the highlighted option's for the keyboard. */
+ * mark opens on hover alone, since what it says is in words beside it. A fact in a list's option, which takes no focus, opens on a
+ * mouse's rest alone: a press or a tap on it is the option's, picking it, and closes its card. Its list holds whether it is open,
+ * so that the list shows one option's card at a time. */
 type Opens = "fact" | "button" | "hover" | "option"
 
 /** One line of a card: its words, and how it is drawn when that is more than its words, as a legend's marks are. A line with a
@@ -172,7 +172,12 @@ function useCard(opens: Opens, held?: Held) {
     ...hover,
     /* A key scrolls an option's list under a mouse at rest, which enters cells without the user moving it, so only a move opens. */
     ...(opens === "option" && { onPointerEnter: undefined, onPointerMove: (e: PointerEvent) => { if (!open) enter(e) } }),
-    onPointerDown: (e: PointerEvent) => step({ type: "down", by: e.pointerType, long: opens === "button" && e.pointerType !== "mouse" }),
+    /* An option's press is the option's: it calls off a rest's card and closes an open one, so a pick leaves no card behind. */
+    onPointerDown: (e: PointerEvent) => {
+      if (opens !== "option") return step({ type: "down", by: e.pointerType, long: opens === "button" && e.pointerType !== "mouse" })
+      step({ type: "cancel" })
+      if (open) setOpen(false)
+    },
     onPointerUp: () => { if (opens === "button") step({ type: "up" }) },
     onPointerCancel: () => step({ type: "cancel" }),
     onContextMenu: (e: MouseEvent) => { if (opens === "button" && (pointer.current.press.kind === "none" || pointer.current.press.by !== "mouse")) e.preventDefault() },
@@ -192,10 +197,7 @@ function useCard(opens: Opens, held?: Held) {
       }
       const by = was.kind === "none" ? null : was.by
       action?.(e)
-      if (opens === "option" && by !== "mouse") {
-        e.stopPropagation()
-        setOpen(!open)
-      }
+      if (opens === "option" && open) setOpen(false)
       if (opens !== "fact") return
       if (by === "mouse") setOpen(true)
       else setOpen(!open)
@@ -307,8 +309,8 @@ export function Tip({ lines, opens = "button", held, side, align, level, childre
   )
 }
 
-/** A fact in a list's option, whose click picks the option. The list holds whether its card is open, since the keyboard's
- * highlight, not focus, opens it, and only one option's card is open at a time. */
+/** A fact in a list's option, whose press or tap picks the option and whose card a mouse's rest alone opens. The list holds
+ * whether its card is open, so only one option's card is open at a time. */
 export function OptionFact({ lines, className, side, children, ...held }: { lines: Lines; className?: string; side?: Side; children: ReactNode } & Held) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard("option", held)
   return (
