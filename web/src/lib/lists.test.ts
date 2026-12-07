@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
-  entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
+  entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeAddress, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
   refKindCount, refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
 } from "./lists.ts"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
@@ -91,8 +91,17 @@ describe("an entry of a rule's own", () => {
   })
 
   test("a search is a destination when it is one domain or address", () => {
-    for (const q of ["youtube.com", "198.51.100.5", "2001:db8::1"]) assert.equal(looksLikeDestination(q), true, q)
+    for (const q of ["youtube.com", "oisd.nl", "198.51.100.5", "2001:db8::1"]) assert.equal(looksLikeDestination(q), true, q)
     for (const q of ["youtube", "work tools", ""]) assert.equal(looksLikeDestination(q), false, q)
+  })
+
+  test("a search for a ruleset's file name is words, whatever the case of its extension", () => {
+    for (const q of ["geosite.dat", "geoip.dat", "ads.txt", "rules.json", "block.list", "custom.yaml", "GEOSITE.DAT", "ru.geoip."]) assert.equal(looksLikeDestination(q), false, q)
+  })
+
+  test("an address is an IPv4 or IPv6 one, a domain none", () => {
+    for (const q of ["198.51.100.5", "2001:db8::1", " 10.0.0.1 "]) assert.equal(looksLikeAddress(q), true, q)
+    for (const q of ["oisd.nl", "youtube.com", "geosite.dat"]) assert.equal(looksLikeAddress(q), false, q)
   })
 })
 

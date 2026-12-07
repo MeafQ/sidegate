@@ -11,7 +11,8 @@
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
  * outlined Create route for a profile and outlined Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
  * when several are open).
- * Variant predicate: a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
+ * Variant predicate: a destination search that is also a ruleset's name filters by the name, saying so over the rows with the
+ * destination's Test; a destination search says over the rows how many hold it, lifts and lights them, the slices that hold it under
  * their Name and in Used by what each route does with it, and dims the rest; a destination the daemon refuses says why beside the
  * search, and a test that failed says so, as a route's does. Text filters the rows, and the stored tags or lists it found of a
  * bundle or a profile stand under its Name, its detail opening on that search.
@@ -39,7 +40,7 @@ import { Quiet, RatingMark, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, count, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
-import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
+import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeAddress, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt, type Use } from "@/lib/slots"
@@ -108,10 +109,11 @@ function Found({ row }: { row: Row }) {
 const renamed = (list: MatchSourceView, name: string): MatchSourceInput =>
   (list.kind === "manual" ? { kind: "manual", name } : { kind: "feed", name, refreshEverySeconds: list.refreshEverySeconds, paused: list.paused })
 
-/** A row's name: [chevron · kind icon] to expand/collapse (clicking the row ground does the same), then `NameEdit` inline, matching
- * every other heading and client tile across the app. The rename commits at once; a name the daemon refuses opens the field again on
- * what was sent. A troubled list's kind icon carries its trouble's dot on its corner, as the Menu button carries the list's, so no
- * name moves and the row stays one line. The dot is not heard: the row's failing Refresh or its count of nothing says the trouble. */
+/** A row's name: [chevron · kind icon · name] to expand/collapse, as a press on the row's ground does, then `NameEdit`'s pencil alone,
+ * whose field takes the name's place while it is open. A rename's ✓ or Enter commits it; a name the daemon refuses opens the field
+ * again on what was sent. A troubled list's kind icon carries its trouble's dot on its corner, as the Menu button carries the list's,
+ * so no name moves and the row stays one line. The dot is not heard: the row's failing Refresh or its count of nothing says the
+ * trouble. */
 function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceView; view: View; open: boolean; detail: string; onToggle: () => void }) {
   const rename = useControl(actions.list(list.id), "rename")
   const pending = isPending(rename.phase)
@@ -122,16 +124,20 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
     shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
   })
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon
+  const shown = rename.sent?.name || list.name
+  const mono = list.kind === "feed" && list.holds.kind === "geodat"
   return (
-    <span className="flex min-w-0 items-center gap-2 has-[[data-editing]]:flex-1">
-      <button type="button" aria-label={list.name} aria-expanded={open} aria-controls={open ? detail : undefined} aria-description={open ? "Collapse details" : "Expand details"} onClick={onToggle}
-        className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -ml-1 inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
+    <span className="flex min-w-0 items-center gap-1 has-[[data-editing]]:flex-1">
+      <button type="button" aria-label={shown} title={shown} aria-expanded={open} aria-controls={open ? detail : undefined} aria-description={open ? "Collapse details" : "Expand details"} onClick={onToggle}
+        className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -ml-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
         <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
         <TroubledKind list={list} />
+        {/* The field takes the name's place while it is open, the chevron and the icon staying where they are. */}
+        <span className={cn("min-w-0 truncate font-medium group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden", mono && "font-mono")}>{shown}</span>
       </button>
       <span className="sr-only">{kindWords(list)}</span>
-      <NameEdit as="span" mono={list.kind === "feed" && list.holds.kind === "geodat"} maxLength={MAX_NAME_LENGTH}
-        shown={rename.sent?.name || list.name} start={list.name}
+      <NameEdit trigger="pencil" as="span" mono={mono} maxLength={MAX_NAME_LENGTH}
+        shown={shown} start={list.name}
         pending={renamingOut} waits={pending} refusal={rename.refusal}
         refuse={(text) => (listNameTaken(text, view.lists, list.id) ? NAME_IN_USE : null)} onCommit={press} />
     </span>
@@ -322,7 +328,7 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
   )
 }
 
-/** Below 40rem: each list a 2-row compact card with no mid-card divider — Row 1 pairs [chevron · kind icon · NameEdit] with its
+/** Below 40rem: each list a 2-row compact card with no mid-card divider — Row 1 pairs [chevron · kind icon · name] [pencil] with its
  * count (mirroring desktop's Name column), Row 2 pairs single-line Used by (collapsing overflowing runs into a popover) on the
  * left with actions on the right, and an expanded card opens its detail below a single divider on the same soft ground as desktop. */
 function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
@@ -450,7 +456,17 @@ function Lists({ view }: { view: View }) {
   })
 
   const typed = search.trim()
-  const destination = looksLikeDestination(typed)
+  const text = typed.toLowerCase()
+  /* A destination that is also a ruleset's name filters by the name, unless its test was asked for: the search it was asked on. */
+  const [forcedTest, setForcedTest] = useState<string | null>(null)
+  const typeSearch = (next: string) => {
+    setSearch(next)
+    setForcedTest(null)
+  }
+  const canTest = looksLikeDestination(typed)
+  const nameHit = text !== "" && view.lists.some((l) => l.name.toLowerCase().includes(text))
+  const nameCollision = canTest && nameHit
+  const destination = canTest && (!nameCollision || forcedTest === typed)
   const asked = useSettled(destination ? typed.toLowerCase() : "", 300)
   const match = useMatch(destination && asked !== "" ? { query: asked } : null)
   /* An answer stands for the destination it was asked of, never for one typed since. */
@@ -460,7 +476,6 @@ function Lists({ view }: { view: View }) {
   /* A destination still settling or on its way draws nothing on the rows until its answer lands. */
   const pending = destination && test === null && !match.isError
 
-  const text = typed.toLowerCase()
   const has = (word: string) => word.toLowerCase().includes(text)
   /* The stored slices a text finds of a list whose own words it doesn't: what puts the list in the rows. */
   const hitsOf = (list: MatchSourceView): FoundSlice[] =>
@@ -532,7 +547,7 @@ function Lists({ view }: { view: View }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <Toolbar>
-        <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search rulesets, tags, or domain/IP" placeholder="Search rulesets, tags, or domain/IP…"
+        <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label="Search rulesets, tags, or domain/IP" placeholder="Search rulesets, tags, or domain/IP…"
           className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
         <Button className="shrink-0" onClick={add}>
           <PlusIcon />Add
@@ -540,9 +555,17 @@ function Lists({ view }: { view: View }) {
         {failed !== null && <ToneNote tone="warn" role="status" data-slot="test-status" className="basis-full">{failed}</ToneNote>}
       </Toolbar>
       {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
+      {nameCollision && !destination && (
+        <div role="status" data-slot="name-filter-note" className="text-muted-foreground -mt-2 flex flex-wrap items-center gap-2 px-1">
+          <span>Filtered by name</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setForcedTest(typed); searchControl.current?.focus({ preventScroll: true }) }}>
+            Test <span className="font-mono">{typed}</span> as {looksLikeAddress(typed) ? "IP" : "domain"}
+          </Button>
+        </div>
+      )}
       {rows.length === 0 ? (
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-3 py-1.5">
-          <NoMatch onClear={() => { setSearch(""); searchControl.current?.focus({ preventScroll: true }) }} />
+          <NoMatch onClear={() => { typeSearch(""); searchControl.current?.focus({ preventScroll: true }) }} />
         </div>
       ) : (
         wide ? <ListTable rows={rows} view={view} test={test} opens={opens} detail={detail} />

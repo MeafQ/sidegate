@@ -538,6 +538,129 @@ describe("edits in place", () => {
     }
   })
 
+  /** A row's or card's name toggle and its pencil, at rest: their own boxes and their hit areas under a finger, and whether any
+   * two overlap. */
+  const nameControls = (scope) => scope.evaluate((el) => {
+    const hit = (c) => {
+      const b = c.getBoundingClientRect()
+      const after = getComputedStyle(c, "::after")
+      if (after.position !== "absolute" || after.content === "none") return { l: b.left, r: b.right, t: b.top, b: b.bottom }
+      const [w, h] = [parseFloat(after.width), parseFloat(after.height)]
+      const left = b.left + c.clientLeft + parseFloat(after.left)
+      const top = b.top + b.height / 2 - h / 2
+      return { l: Math.min(b.left, left), r: Math.max(b.right, left + w), t: Math.min(b.top, top), b: Math.max(b.bottom, top + h) }
+    }
+    const toggle = el.querySelector("button[aria-expanded]")
+    const pencil = el.querySelector("[data-slot=name-edit] button")
+    const [a, b] = [hit(toggle), hit(pencil)]
+    const overlap = Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5
+    return { toggle: toggle.getAttribute("aria-label"), pencil: pencil.getAttribute("aria-label"), overlap, gap: Math.round(pencil.getBoundingClientRect().left - toggle.getBoundingClientRect().right) }
+  })
+
+  for (const [where, view] of [["the table", { width: 1280 }], ["a 390 px phone's cards", { width: 390, height: 844, touch: true }]]) {
+    test(`in ${where} a press on a ruleset's name expands and collapses its row, and its pencil alone renames it in place`, async () => {
+      seed()
+      const { page, close } = await open("rulesets", view)
+      try {
+        const phone = view.touch === true
+        const at = (id) => (phone ? page.locator(`[data-slot=lists-cards] li[data-list="${id}"]`) : row(page, id))
+        const detail = (id) => (phone ? at(id).locator("[data-slot=list-detail]") : detailOf(page, id))
+        const press = (locator) => (phone ? locator.tap() : locator.click())
+        for (const [id, name] of [["geosite", "geosite.dat"], ["roscom", "RoscomVPN"]]) {
+          const toggle = at(id).getByRole("button", { name, exact: true })
+          await toggle.waitFor()
+          assert.equal(await toggle.getByText(name, { exact: true }).isVisible(), true, `${name} stands inside its toggle`)
+          const controls = await nameControls(at(id))
+          assert.deepEqual([controls.toggle, controls.pencil, controls.overlap], [name, `Rename ${name}`, false], `${name}: the toggle and the pencil apart, ${controls.gap}px`)
+          await press(toggle.getByText(name, { exact: true }))
+          await detail(id).waitFor()
+          assert.equal(await toggle.getAttribute("aria-expanded"), "true")
+          assert.equal(await at(id).getByRole("textbox", { name: /^Name of / }).count(), 0, "a press on the name opens no rename")
+          await press(toggle.getByText(name, { exact: true }))
+          await detail(id).waitFor({ state: "detached" })
+          assert.equal(await toggle.getAttribute("aria-expanded"), "false")
+        }
+        if (phone) {
+          for (const id of ["geosite", "roscom"]) {
+            const top = at(id).locator("> :first-child")
+            assert.ok((await top.boundingBox()).height < 48, `${id}: Row 1 one line`)
+            assert.ok((await at(id).locator("[data-slot=card-meta]").boundingBox()).height < 48, `${id}: Row 2 one line`)
+          }
+          assert.equal(await noSideScroll(page), true)
+        }
+        const toggle = at("geosite").getByRole("button", { name: "geosite.dat", exact: true })
+        const before = await toggle.locator("svg").first().boundingBox()
+        await press(at("geosite").getByRole("button", { name: "Rename geosite.dat", exact: true }))
+        const field = at("geosite").getByRole("textbox", { name: "Name of geosite.dat" })
+        await field.waitFor()
+        assert.equal(await detail("geosite").count(), 0, "the pencil expands nothing")
+        assert.equal(await toggle.getByText("geosite.dat", { exact: true }).isVisible(), false, "the field takes the name's place")
+        const after = await toggle.locator("svg").first().boundingBox()
+        assert.ok(Math.abs(after.x - before.x) < 0.5 && Math.abs(after.y - before.y) < 0.5, "the chevron stays where it was")
+        await field.fill("geo-cn.dat")
+        await press(page.getByRole("heading", { name: "Rulesets", level: 1 }))
+        await until(async () => !(await field.evaluate((el) => el === document.activeElement)), "the keys leave the field")
+        await page.waitForTimeout(300)
+        assert.equal(await field.inputValue(), "geo-cn.dat", "a press away keeps the draft open")
+        assert.equal(requests("PUT", "api/lists/geosite").length, 0, "nothing sent")
+        await press(at("geosite").getByRole("button", { name: "Save name" }))
+        await until(() => requests("PUT", "api/lists/geosite").length === 1, "Save name sends the rename")
+        await at("geosite").getByRole("button", { name: "geo-cn.dat", exact: true }).waitFor()
+        assert.equal(await detail("geosite").count(), 0, "a rename expands nothing")
+        await page.reload()
+        await at("geosite").getByRole("button", { name: "geo-cn.dat", exact: true }).waitFor()
+        await at("geosite").getByRole("button", { name: "Rename geo-cn.dat", exact: true }).waitFor()
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("a search for a ruleset's file name filters by it, testing nothing", async () => {
+    seed()
+    const { page, close } = await open("rulesets")
+    try {
+      await row(page, "geosite").waitFor()
+      await search(page).fill("geosite.dat")
+      await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["geosite"]), "the bundle by its name")
+      await page.waitForTimeout(700)
+      assert.equal(requests("POST", "api/match").length, 0, "no test")
+      assert.equal(await page.locator("[data-slot=test-note], [data-slot=name-filter-note]").count(), 0, "no verdict and no name-filter note")
+      assert.equal(await page.getByRole("status", { name: "Testing" }).count(), 0, "no Testing spinner")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a destination that is also a ruleset's name filters by the name, saying so, and its Test runs the destination's test", async () => {
+    seed([manualList("oisd", "oisd.nl", "ads.example\n")])
+    const { page, close } = await open("rulesets")
+    try {
+      await row(page, "oisd").waitFor()
+      await search(page).fill("oisd.nl")
+      await until(async () => JSON.stringify(await shownIds(page)) === JSON.stringify(["oisd"]), "the ruleset by its name")
+      const note = page.locator("[data-slot=name-filter-note]")
+      await note.waitFor()
+      assert.equal(await note.getAttribute("role"), "status")
+      assert.equal((await note.innerText()).replace(/\s+/g, " ").trim(), "Filtered by name Test oisd.nl as domain")
+      await page.waitForTimeout(700)
+      assert.equal(requests("POST", "api/match").length, 0, "no test of its own")
+      assert.equal(await page.locator("[data-slot=test-note]").count(), 0)
+      await note.getByRole("button", { name: "Test oisd.nl as domain" }).click()
+      await until(() => requests("POST", "api/match").some((r) => bodyOf(r).query === "oisd.nl"), "the button tests the destination")
+      await page.locator("[data-slot=test-note]").waitFor()
+      assert.match(await page.locator("[data-slot=test-note]").innerText(), /rulesets? match(es)? oisd\.nl$|^No ruleset matches oisd\.nl$/)
+      assert.equal(await note.count(), 0, "the verdict stands in the note's place")
+      assert.equal(await search(page).evaluate((el) => el === document.activeElement), true, "the keys back in the search")
+      await search(page).fill("oisd.n")
+      await search(page).fill("oisd.nl")
+      await note.waitFor()
+      assert.equal(await page.locator("[data-slot=test-note]").count(), 0, "an edit of the search ends the test")
+    } finally {
+      await close()
+    }
+  })
+
   test("a feed's URL and refresh save together in its source bar, the URL kept unseen", async () => {
     seed()
     const { page, close } = await open("rulesets")

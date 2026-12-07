@@ -223,14 +223,25 @@ export const splitEntries = (text: string): string[] => [...new Set(text.split(/
 /** The bytes a rule's own entries take, as the daemon counts its 4 KiB. */
 export const inlineBytes = (inline: readonly string[]) => new TextEncoder().encode(inline.join("\n")).length
 
-/** Whether a search looks like a destination to test, a domain or an address, rather than words to find. IPv6 counts, so the page can
- * say it isn't supported. */
+/** The extensions of the files rulesets come as, which a search for a ruleset's file name ends in and no destination does. */
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "dat", "txt", "list", "json", "yaml", "yml", "conf", "cfg", "ini", "csv", "tsv", "mrs", "srs", "acl", "rules", "rule", "toml", "xml", "log",
+  "md", "bak", "zip", "gz", "tar", "bin", "db", "sqlite", "mmdb", "geosite", "geoip",
+])
+
+/** Whether a search is an address, IPv4 or IPv6, rather than a domain. */
+export function looksLikeAddress(query: string): boolean {
+  const q = query.trim()
+  return IPV4.test(q) || (IPV6.test(q) && q.includes(":"))
+}
+
+/** Whether a search looks like a destination to test, a domain or an address, rather than words to find: a file's name, such as
+ * `geosite.dat`, is words. IPv6 counts, so the page can say it isn't supported. */
 export function looksLikeDestination(query: string): boolean {
   const q = query.trim()
   if (q === "" || /\s/.test(q)) return false
-  if (IPV4.test(q)) return true
-  if (IPV6.test(q) && q.includes(":")) return true
-  return DOMAIN.test(q)
+  if (looksLikeAddress(q)) return true
+  return DOMAIN.test(q) && !FILE_EXTENSIONS.has(q.replace(/\.$/, "").split(".").at(-1)?.toLowerCase() ?? "")
 }
 
 /* ── A list as Rulesets rates it ── */
