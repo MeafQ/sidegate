@@ -701,7 +701,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. Tab goes from a tile's name field to its ✓ and × with the field open, and on past them saves, the keys on the next control; a press outside saves too", async () => {
+  test("17. Tab goes from a tile's name field to its ✓ and × with the field open, and on past them keeps the draft open unsent, the keys on the next control, as a press outside does; ✓ saves", async () => {
     const { page, close } = await open("")
     try {
       const box = tile(page, "EU")
@@ -717,15 +717,15 @@ describe("the board", () => {
       assert.equal(await name.inputValue(), "Europe", "the field still open")
       assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing saved yet")
       await page.keyboard.press("Tab")
-      await tile(page, "Europe").waitFor()
-      assert.deepEqual(JSON.parse(requests("PUT", "api/slots/eu")[0].body), { kind: "rename", name: "Europe" }, "Tab past × saves")
-      assert.doesNotMatch(await focused(), /^BODY/, "the keys go on, never to the page's body")
-      const again = tile(page, "Europe")
-      await again.getByRole("button", { name: "Rename Europe" }).click()
-      await again.getByLabel("Name of Europe").fill("Europa")
+      assert.doesNotMatch(await focused(), /^BODY|Save name|Cancel|^INPUT/, "the keys go on, never to the page's body")
+      assert.equal(await name.inputValue(), "Europe", "Tab past × keeps the draft open")
+      await name.fill("Europa")
       await page.mouse.click(700, 800)
+      assert.equal(await name.inputValue(), "Europa", "a press outside keeps it open too")
+      assert.equal(requests("PUT", "api/slots/eu").length, 0, "nothing sent by leaving the field")
+      await box.getByRole("button", { name: "Save name" }).click()
       await tile(page, "Europa").waitFor()
-      assert.equal(requests("PUT", "api/slots/eu").length, 2, "a press outside saves")
+      assert.deepEqual(JSON.parse(requests("PUT", "api/slots/eu")[0].body), { kind: "rename", name: "Europa" }, "✓ saves")
     } finally {
       await close()
     }

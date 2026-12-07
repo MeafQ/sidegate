@@ -12,11 +12,21 @@ const createButton = (page) => saveBar(page).getByRole("button", { name: "Create
 
 /** Each place a name is renamed in: where it opens, the row its name stands on, and the name. */
 const PLACES = [
-  { what: "a VPN Client's tile", path: "", name: "EU", row: (page) => tile(page, "EU").locator("[data-slot=name-edit]").locator("xpath=.."), seed: () => {} },
-  { what: "a group", path: "groups/all-aurora", name: "All Aurora", row: (page) => main(page).locator("[data-slot=group-heading]"), seed: () => {} },
+  { what: "a VPN Client's tile", path: "", name: "EU", put: "api/slots/eu", row: (page) => tile(page, "EU").locator("[data-slot=name-edit]").locator("xpath=.."), seed: () => {} },
+  { what: "a group", path: "groups/all-aurora", name: "All Aurora", put: "api/groups/all-aurora", row: (page) => main(page).locator("[data-slot=group-heading]"), seed: () => {} },
   /* Pasted, so an empty name is refused, as a subscription's isn't. */
-  { what: "a source", path: "sources/pasted", name: "Pasted", row: (page) => headingOf(page).locator("> div").first(), seed: seedTroubled },
+  { what: "a source", path: "sources/pasted", name: "Pasted", put: "api/sources/pasted", row: (page) => headingOf(page).locator("> div").first(), seed: seedTroubled },
 ]
+
+/** A press on the page away from the name, its field and its buttons: the main column's bottom corner, a tap under a finger. */
+async function pressAway(page, touch) {
+  const box = await main(page).boundingBox()
+  const [x, y] = [box.x + 4, box.y + box.height - 4]
+  if (touch) await page.touchscreen.tap(x, y)
+  else await page.mouse.click(x, y)
+}
+
+const focusedIn = (field) => field.evaluate((el) => el === document.activeElement)
 
 /** The presses on a row: each one's own box, and its hit area under a finger, its `tap` square where it has one; and those that
  * overlap, their boxes or, on one line, their hit areas, or stand under 24px. A line's hit area reaching into the gap over the
@@ -68,6 +78,124 @@ describe("a name renamed in place", () => {
       }
     })
   }
+
+  for (const place of PLACES) {
+    for (const touch of [false, true]) {
+      const how = touch ? "a tap" : "a click"
+      test(`${how} away from ${place.what}'s field closes it as it opened, and keeps a draft open, unsent, with its ✓ and ×`, async () => {
+        place.seed()
+        const { page, close } = await open(place.path, touch ? { width: 390, height: 844, touch } : { width: 1440 })
+        try {
+          const name = place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true })
+          await name.click()
+          const field = place.row(page).getByRole("textbox", { name: `Name of ${place.name}` })
+          await field.waitFor()
+          await pressAway(page, touch)
+          await until(async () => (await field.count()) === 0, "nothing typed: the field closes")
+          await name.click()
+          await field.fill("Renamed")
+          await pressAway(page, touch)
+          await until(async () => !(await focusedIn(field)), "the keys leave the field")
+          assert.equal(await field.inputValue(), "Renamed", "the draft stays in its field")
+          assert.equal(await place.row(page).getByRole("button", { name: "Save name" }).isVisible(), true, "its ✓")
+          assert.equal(await place.row(page).getByRole("button", { name: "Cancel", exact: true }).isVisible(), true, "its ×")
+          await page.waitForTimeout(300)
+          assert.equal(requests("PUT", place.put).length, 0, "nothing sent")
+          await place.row(page).getByRole("button", { name: "Cancel", exact: true }).click()
+          await until(async () => (await field.count()) === 0, "× closes it")
+          assert.equal(await name.isVisible(), true, "on the name as stored")
+          assert.equal(requests("PUT", place.put).length, 0, "nothing sent")
+        } finally {
+          await close()
+        }
+      })
+    }
+
+    test(`${place.what}'s refused name stays open past a click away, and Esc puts the name back, nothing sent`, async () => {
+      place.seed()
+      const { page, close } = await open(place.path, { width: 1440 })
+      try {
+        await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).click()
+        const field = place.row(page).getByRole("textbox", { name: `Name of ${place.name}` })
+        await field.fill("")
+        assert.equal(await place.row(page).getByRole("alert").innerText(), "Required")
+        await pressAway(page, false)
+        assert.equal(await field.count(), 1, "the field stays open")
+        assert.equal(await place.row(page).getByRole("alert").innerText(), "Required", "its reason with it")
+        await field.press("Escape")
+        await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).waitFor()
+        assert.equal(await field.count(), 0)
+        assert.equal(requests("PUT", place.put).length, 0, "nothing sent")
+      } finally {
+        await close()
+      }
+    })
+
+    test(`${place.what}'s ✓ and Enter save the name, which a reload reads back`, async () => {
+      place.seed()
+      const { page, close } = await open(place.path, { width: 1440 })
+      try {
+        await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).click()
+        await place.row(page).getByRole("textbox", { name: `Name of ${place.name}` }).fill("Renamed")
+        await place.row(page).getByRole("button", { name: "Save name" }).click()
+        const saved = main(page).getByRole("button", { name: "Rename Renamed", exact: true })
+        await saved.waitFor()
+        await until(() => requests("PUT", place.put).length === 1, "✓ sends the rename")
+        await saved.click()
+        const field = main(page).getByRole("textbox", { name: "Name of Renamed" })
+        await field.fill("Named again")
+        await field.press("Enter")
+        await main(page).getByRole("button", { name: "Rename Named again", exact: true }).waitFor()
+        await until(() => requests("PUT", place.put).length === 2, "Enter sends the rename")
+        await page.reload()
+        await main(page).getByRole("button", { name: "Rename Named again", exact: true }).waitFor()
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  test("a tile's name the daemon refuses stays open on what was sent past a click away, and Esc closes it, nothing more sent", async () => {
+    const { page, close } = await open("", { width: 1440 })
+    try {
+      await page.route("**/api/slots/eu", (r) => r.fulfill({ status: 422, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "nameTaken", message: "Name taken" }) }), { times: 1 })
+      await tile(page, "EU").getByRole("button", { name: "Rename EU" }).click()
+      await tile(page, "EU").getByRole("textbox", { name: "Name of EU" }).fill("US")
+      await page.keyboard.press("Enter")
+      const field = main(page).getByRole("textbox", { name: /^Name of / })
+      await field.waitFor()
+      await main(page).getByRole("alert").waitFor()
+      assert.equal(await field.inputValue(), "US", "open again on what was sent")
+      await pressAway(page, false)
+      await page.waitForTimeout(200)
+      assert.equal(await field.count(), 1, "a click away leaves it open")
+      assert.equal(await field.inputValue(), "US")
+      await field.press("Escape")
+      await tile(page, "EU").getByRole("button", { name: "Rename EU" }).waitFor()
+      assert.equal(await field.count(), 0)
+      assert.equal(daemon.slot("eu").name, "EU", "the name as stored")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a new group's name, a form's, keeps its draft when a click leaves it, sending nothing until Create", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      await draftGroup(page)
+      await page.getByRole("checkbox", { name: "Select Frankfurt", exact: true }).click()
+      await main(page).getByRole("button", { name: "Rename New group" }).click()
+      const field = main(page).getByRole("textbox", { name: "Name of New group" })
+      await field.fill("Kept draft")
+      await page.locator("[data-slot=main] h1").first().click()
+      await main(page).getByRole("button", { name: "Rename Kept draft" }).waitFor()
+      assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("api/groups/")).length, 0, "nothing sent")
+      await createButton(page).click()
+      await until(() => daemon.groups().some((g) => g.name === "Kept draft"), "Create makes it under the draft's name")
+    } finally {
+      await close()
+    }
+  })
 
   test("on a 360 px phone a source's field takes its heading's line, Refresh and More hidden while it is open", async () => {
     const { page, close } = await open("sources/aurora", { width: 360, touch: true })

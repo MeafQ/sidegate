@@ -1,15 +1,17 @@
 /* A name renamed in place: a page's heading, a pane's, a tile's label.
  *
- * Slots: at rest one button, [name] [pencil | spinner]; being named [field] [✓] [×], the reason under them while it is refused.
+ * Slots: at rest one button, [name] [pencil | spinner], or the pencil alone; being named [field] [✓] [×], the reason under them
+ * while it is refused.
  * Variant predicate: `as` is a heading (`h2`) or a tile's label (`span`); `lines` 1 truncates, 2 or 3 cut at a word with the
- * pencil after the last; `commit` "inline" has the ✓ and ×, "form" (a new item, whose page has its own Create and Cancel) the ×
- * alone while the name is refused. The field is 18rem wide from `@row` of its nearest container, and fills its row below it.
+ * pencil after the last; `trigger` "pencil" draws the pencil alone, for a row whose name has a press of its own; `commit` "inline"
+ * has the ✓ and ×, "form" (a new item, whose page has its own Create and Cancel) the × alone while the name is refused. The field is 18rem wide from `@row` of its nearest container, and fills its row below it.
  * Worst-case fit: at rest the name truncates or wraps and the pencil stays beside its last letter; the field holds 8rem whatever
  * its holder (a phone, a docked pane, a tile), takes 16px text under a finger so Safari doesn't zoom, and its ✓ and × reach
  * 44px apart from each other. Opening the field moves nothing: it is as tall as the name's line. */
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react"
+import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react"
 import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { DialogDrafts } from "@/components/form-dialog"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -157,6 +159,8 @@ export type NameEditProps = {
   /** A name just made, open to type over as it mounts. */
   autoOpen?: boolean
   commit?: "inline" | "form"
+  /** What opens the field at rest: the name itself, or a pencil alone beside a name whose row draws it. */
+  trigger?: "name" | "pencil"
   ref?: Ref<NameEditHandle>
   /** A name to save, trimmed and another than it opened on. `canDraw` says whether a refusal of it can open the field again, so
    * the write draws it there rather than as a toast. */
@@ -166,12 +170,13 @@ export type NameEditProps = {
   onOpenChange?: (open: boolean) => void
 }
 
-/** A name renamed in place, as a single control: the text is its own while the field is open, and Enter, the ✓ or leaving the
- * field commits it; Esc or the × puts the name back. A name the page refuses (`refuse`, or empty without a `placeholder`) keeps the
+/** A name renamed in place, as a single control: the text is its own while the field is open, and Enter or the ✓ commits it;
+ * Esc or the × puts the name back. Leaving the field closes it where nothing was typed over the name, and keeps it open on the
+ * draft where something was, nothing sent, which the page's leave asks about; a "form" name's leaving keeps the draft for its form. A name the page refuses (`refuse`, or empty without a `placeholder`) keeps the
  * field open, ringed, with the reason under it. One the daemon refuses (`refusal`) opens the field again on what was sent, its
  * reason under it until the next edit, taking the keys only from nothing. Closed from its keys or its buttons, the field gives
  * the focus back to the name, which stays a stop while its rename is out. */
-export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", mono = false, lines = 1, autoOpen = false, commit = "inline", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
+export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", mono = false, lines = 1, autoOpen = false, commit = "inline", trigger: opens = "name", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
   const opening = start ?? shown
   const { naming, start: begin, type, finish: close } = useNaming(autoOpen ? opening : null)
   const field = useRef<HTMLInputElement>(null)
@@ -185,7 +190,14 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
   const [sent, setSent] = useState("")
   const [answered, setAnswered] = useState(refusal)
   const served = showing && !pending && refusal !== null && refusal !== answered && NAME_REFUSALS.has(refusal.reason) ? refusal : null
-  useUnsaved((naming.kind === "naming" && naming.text !== naming.from) || served !== null)
+  const dirty = (naming.kind === "naming" && naming.text !== naming.from) || served !== null
+  useUnsaved(dirty)
+  /* An inline name's draft outlives its field's blur, so a page that asks before a leave drops a draft hears it; a form's is its
+   * form's own. */
+  const report = useContext(DialogDrafts)
+  const loses = dirty && commit === "inline"
+  useLayoutEffect(() => { report?.(loses) }, [report, loses])
+  useLayoutEffect(() => () => report?.(false), [report])
   /* Whether a refusal can have the field: the name is on the page and nothing is being typed there. */
   const free = useRef(false)
   useLayoutEffect(() => {
@@ -239,9 +251,26 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     onDraft?.(null)
   }
 
+  /* Leaving the field and its buttons: a form keeps the draft for its form; an inline name closes where nothing was typed over it
+   * and no refusal is drawn, and stays open on the draft otherwise, for its ✓ or ×. */
+  const left = () => {
+    if (commit === "form") finish(true)
+    else if (text !== null && text.trim() === opening.trim() && served === null) finish(false)
+  }
+
   const Root = as
   if (!editing) {
     const props = { shown, pending, waits, onOpen: open }
+    if (opens === "pencil") {
+      return (
+        <Root data-slot="name-edit" className={cn("inline-flex shrink-0 items-center", LINE[as])}>
+          <Button ref={trigger} size="icon-sm" variant="ghost" {...triggerProps(props)} title={undefined}
+            className="text-muted-foreground hover:text-foreground aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50 aria-disabled:hover:bg-transparent dark:aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground">
+            {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" /> : <PencilIcon aria-hidden className="size-3.5" />}
+          </Button>
+        </Root>
+      )
+    }
     return (
       <Root data-slot="name-edit" aria-label={as === "h2" ? shown : undefined} className={cn("-mx-1 min-w-0 max-w-[calc(100%+0.5rem)]", ROOT[as])}>
         {lines > 1 ? <LongName {...props} button={trigger} lines={lines} line={LINE[as]} /> : (
@@ -256,7 +285,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
   return (
     <span data-slot="name-edit" data-editing="" className="flex w-72 max-w-full min-w-0 flex-col gap-1 @max-row:w-full @max-row:flex-1">
       <span data-slot="name-edit-row" className="flex min-w-0 items-center gap-1 pointer-coarse:gap-2"
-        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) left() }}
         onKeyDown={(e) => {
           /* Esc from the field or its buttons cancels the naming alone, never a layer or pane around it. */
           if (e.key !== "Escape") return

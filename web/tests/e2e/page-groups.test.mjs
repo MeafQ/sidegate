@@ -898,7 +898,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. Tab goes from a group's name field to its ✓ and × with the field open, and on past them saves; a press outside saves too", async () => {
+  test("17. Tab goes from a group's name field to its ✓ and × with the field open, and on past them keeps the draft open unsent, as a press outside does; ✓ saves", async () => {
     const { page, close } = await open("groups/all-aurora")
     try {
       const heading = page.locator("[data-slot=group-heading]")
@@ -914,12 +914,15 @@ describe("a group's page", () => {
       assert.equal(await name.inputValue(), "Mine", "the field still open")
       assert.equal(requests("PUT", "api/groups/all-aurora").length, 0, "nothing saved yet")
       await page.keyboard.press("Tab")
-      await until(() => daemon.group("all-aurora").name === "Mine", "Tab past × saves")
-      await heading.locator("button[aria-label='Rename Mine']").waitFor()
-      await heading.locator("button[aria-label^='Rename ']").click()
-      await heading.getByLabel("Name of Mine").fill("Ours")
+      assert.doesNotMatch(await focused(), /Save name|Cancel|^INPUT/, "the keys go on")
+      assert.equal(await name.inputValue(), "Mine", "Tab past × keeps the draft open")
+      await name.fill("Ours")
       await page.locator("[data-slot=main] h1").first().click()
-      await until(() => daemon.group("all-aurora").name === "Ours", "a press outside saves")
+      assert.equal(await name.inputValue(), "Ours", "a press outside keeps it open too")
+      assert.equal(requests("PUT", "api/groups/all-aurora").length, 0, "nothing sent by leaving the field")
+      await heading.getByRole("button", { name: "Save name" }).click()
+      await until(() => daemon.group("all-aurora").name === "Ours", "✓ saves")
+      await heading.locator("button[aria-label='Rename Ours']").waitFor()
     } finally {
       await close()
     }
