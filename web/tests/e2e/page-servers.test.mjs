@@ -969,7 +969,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. from 640 px a narrow column's header button keeps its icon and its chevron 4px or more in from its edges, and stays inside its column, on All servers and on a group's tab", async () => {
+  test("17. from 640 px a narrow column's header button keeps its icon and its filter mark 4px or more in from its edges, and stays inside its column, on All servers and on a group's tab", async () => {
     for (const path of ["servers", "groups/all-aurora"]) {
       for (const width of [640, 1280]) {
         const { page, close } = await open(path, { width })
@@ -991,7 +991,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are 32 by 28px buttons, the icon and a chevron, inside their cells", async () => {
+  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are 32 by 28px buttons, the icon and the filter mark, inside their cells", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     for (const width of [360, 1280]) {
       const { page, close } = await open("servers", { width })
@@ -1004,7 +1004,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
             assert.deepEqual(await size(header), [32, 28], `${column}'s header button`)
-            assert.equal(await header.locator("svg.lucide-chevron-down").count(), 1, `${column}'s header has the chevron every filter header has`)
+            assert.equal(await header.locator("svg.lucide-list-filter").count(), 1, `${column}'s header has the filter mark every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }
         }
@@ -1012,6 +1012,31 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         if (width >= 640) {
           assert.deepEqual(await size(rowOf(page, "Paris").getByRole("button", { name: "Test", exact: true })), [28, 28], "Test is a 28px icon button")
           assert.equal(await mark.evaluate((el) => getComputedStyle(el).borderTopStyle), "solid", "Stability's mark is a bordered pill at rest")
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. every filter header draws the filter mark and no chevron, at rest and while set, and opens its filter, which filters the rows", async () => {
+    for (const [path, columns] of [["servers", ["Status", "Country", "Name", "Source", "Protocol"]], ["groups/all-aurora", ["Selection"]]]) {
+      const { page, close } = await open(path, { width: 1280 })
+      try {
+        await rowOf(page, "Paris").waitFor()
+        for (const column of columns) {
+          const header = page.locator("thead").getByRole("button", { name: `Filter servers by ${column}`, exact: true })
+          assert.deepEqual([await header.locator("svg.lucide-list-filter").count(), await header.locator("svg.lucide-chevron-down").count()], [1, 0], `${path}: ${column} at rest`)
+        }
+        const country = page.locator("thead").getByRole("button", { name: "Filter servers by Country", exact: true })
+        if (path === "servers") {
+          const before = await page.locator("tbody tr").count()
+          await country.click()
+          await page.getByRole("dialog").getByRole("option", { name: /^France/ }).click()
+          await page.keyboard.press("Escape")
+          await until(async () => (await page.locator("tbody tr").count()) < before, "the filter filters the rows")
+          assert.equal(await country.getAttribute("data-active"), "true")
+          assert.deepEqual([await country.locator("svg.lucide-list-filter").count(), await country.locator("svg.lucide-chevron-down").count()], [1, 0], "Country while set")
         }
       } finally {
         await close()
@@ -1589,7 +1614,7 @@ describe("a pasted source's servers one at a time", () => {
         assert.equal(await btn.getAttribute("data-active"), "true", "active header marked data-active")
         assert.equal(await btn.getAttribute("aria-description"), "Active filter", "active header announced to screen readers")
         assert.match(await btn.getAttribute("class"), /bg-brand-tint/, "active header tinted with brand pill")
-        assert.equal(await btn.locator("svg.text-brand").count(), 0, "icon and chevron keep uniform foreground ink")
+        assert.equal(await btn.locator("svg.text-brand").count(), 0, "icon and filter mark keep uniform foreground ink")
       }
       await page.getByRole("button", { name: "Remove Country filter" }).click()
       await page.getByRole("button", { name: "Remove Source filter" }).click()

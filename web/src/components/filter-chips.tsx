@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
-import { ChevronDownIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
+import { ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -182,21 +182,21 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
   )
 }
 
-/** A column's header that opens its filters: its label, cut inside its column, or over a narrow column `icon`, then the chevron every
- * filter header has, both 4px in from the button's edges, and the label as its title. A set filter draws the header as a brand-tinted
- * pill with neutral foreground text, icon, and chevron so active columns read consistently across icon and text headers, its chip
+/** A column's header that opens its filters: its label, cut inside its column, or over a narrow column `icon`, then the filter mark
+ * every filter header has, both 4px in from the button's edges, and the label as its title. A set filter draws the header as a
+ * brand-tinted pill with neutral foreground text, icon, and filter mark so active columns read consistently across icon and text headers, its chip
  * above the table saying what it is. On a page under 30rem a narrow column's header is its icon (badged with a brand dot when active)
  * and opens nothing: the chip line's Filter opens it. */
 const ACTIVE_HEADER = "bg-brand-tint text-foreground ring-1 ring-inset ring-brand/45 hover:bg-brand/18 dark:bg-brand/15 dark:ring-brand/50 dark:hover:bg-brand/22"
 
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
-  const Mark = Icon ?? ChevronDownIcon
+  const Mark = Icon ?? ListFilterIcon
   const button = (
     <Button variant="ghost" data-active={on || undefined} aria-description={on ? "Active filter" : undefined} className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(on ? "text-foreground" : "text-muted-foreground")} />
-      {Icon && <ChevronDownIcon aria-hidden className={cn("size-2.5", on ? "text-foreground" : "text-muted-foreground")} />}
+      {Icon && <ListFilterIcon aria-hidden className={cn("size-2.5", on ? "text-foreground" : "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */
