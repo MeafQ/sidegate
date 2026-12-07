@@ -74,6 +74,8 @@ export const SHADOWED = "border-foreground/30"
 /** A card whose Exit can carry nothing now, Offline or No servers: a faint red edge, beside the segment that says so with its mark. */
 export const DOWN = "border-destructive/40"
 export const DIM = "opacity-45"
+/** A held grip's tip, shut while its rule moves so nothing floats over the rules it passes. */
+const SHUT = { open: false, onOpenChange: () => {} }
 /** The rule a drag holds, lifted over the rest. */
 const HELD = "relative z-20 border-foreground/20 bg-card shadow-md dark:shadow-md"
 /** An empty match box the draft waits for: dashed, as every "add here" is, on the warning's edge. */
@@ -116,7 +118,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
       <div className={RULE_BODY}>
         <div className={RULE_ROW}>
           <span className={LEAD}>
-            <Tip lines={[{ words: still ? `Rule ${n}` : "Drag to reorder" }]}>
+            <Tip lines={[{ words: still ? `Rule ${n}` : "Drag to reorder" }]} held={isDragging ? SHUT : undefined}>
               <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`}
                 aria-disabled={still || undefined}
                 className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>

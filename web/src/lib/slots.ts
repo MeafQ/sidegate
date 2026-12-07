@@ -106,7 +106,7 @@ export const failedReason = (route: Pick<Route, "downReason">): string => (route
 /** A slot's default route's status, as its dot begins. */
 export const dotWords = (slot: Pick<SlotView, "status">): string => STATUS_WORDS[slot.status]
 
-/** What a slot's dot is drawn from: faint while UniFi has no client of it present; the worst server its routes serve on, so the box
+/** What a slot's dot is drawn from: faint, saying the client's state, while UniFi has no client of it present; the worst server its routes serve on, so the box
  * and the server's row never disagree, or amber where a rule is down while the rest carries; else a status's colour. */
 type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { kind: "status"; status: SlotView["status"] }
 
@@ -115,8 +115,11 @@ type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { 
  * words. It pulses while any route moves or is checked, whatever its row, so a move never hides what still carries. */
 export type SlotDotLook = { readonly fill: SlotDotFill; readonly words: string; readonly pulse: boolean }
 
+/** A slot's dot's words while UniFi has no client of it present: the client's state, as its tile says it, never what it served. */
+const NO_CLIENT_WORDS: Record<Exclude<SlotView["unifi"]["client"], "present">, string> = { disabled: "VPN Client disabled", deleted: "VPN Client deleted", none: "No VPN Client" }
+
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>): SlotDotLook {
-  if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: dotWords(slot), pulse: false }
+  if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
   const routes = routesOf(slot)
   const rules = routes.slice(1)
   const having = (list: readonly Route[], ...statuses: Route["status"][]) => list.filter((r) => statuses.includes(r.status)).length

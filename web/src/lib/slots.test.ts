@@ -180,8 +180,9 @@ describe("slotDot", () => {
   const dot = (slot: SlotView) => slotDot(slot, servers)
   const on = (server: string) => ({ server: server as SlotView["server"], appliedServer: server as SlotView["server"] })
 
-  test("is faint while UniFi has no client of the slot present, whatever it serves on", () => {
-    for (const client of ["disabled", "deleted", "none"] as const) assert.deepEqual(slotDot({ ...SLOT, pending: true, unifi: { ...SLOT.unifi, client } }, servers), { fill: { kind: "noClient" }, words: "Serving", pulse: false }, client)
+  test("is faint while UniFi has no client of the slot present, and says the client's state, whatever it serves on", () => {
+    const words = { disabled: "VPN Client disabled", deleted: "VPN Client deleted", none: "No VPN Client" } as const
+    for (const client of ["disabled", "deleted", "none"] as const) assert.deepEqual(slotDot({ ...SLOT, pending: true, unifi: { ...SLOT.unifi, client } }, servers), { fill: { kind: "noClient" }, words: words[client], pulse: false }, client)
   })
 
   test("with no rules it is its one route's", () => {

@@ -273,13 +273,22 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }, [ruleKeys])
 
   const missing = missingOf(rules)
-  /* A rule Save waits for says so on its own empty control: its match box, its Exit. */
-  const incomplete = missing !== null && (isNew ? rules.length > 0 : form.dirty)
+  /* A Save or Create pressed while a rule is incomplete, until none is: it cues every incomplete rule. */
+  const [tried, setTried] = useState(false)
+  if (tried && missing === null) setTried(false)
+  /* A rule Save waits for says so on its own empty control, its match box and its Exit: once a Save was pressed for it, or, on a
+   * stored route, as soon as the draft has it and its matches aren't open. A new route starts calm. */
+  const cued = (rule: DraftRule) => missing !== null && (tried || (!isNew && form.dirty && editing !== rule.key))
   const nameTyped = typedName !== name
-  const canSave = (isNew || form.dirty) && !out && missing === null && !nameBlocked && rules.length > 0
-  /* Create takes the name as typed in its open field, as Enter would. */
+  const canSave = (isNew || form.dirty) && !out && !nameBlocked && rules.length > 0
+  /* Create takes the name as typed in its open field, as Enter would. An incomplete rule takes the press instead: it opens. */
   const save = () => {
     if (!canSave) return
+    if (missing !== null) {
+      setTried(true)
+      toMissing()
+      return
+    }
     if (nameTyped) edit({ name: typedName.trim() })
     if (form.retries) form.retry()
     else form.press()
@@ -297,6 +306,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     }
   }
   const discard = () => {
+    setTried(false)
     if (isNew) onCancel()
     else form.discard()
   }
@@ -364,9 +374,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
                 <ol aria-label="Rules" className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (
-                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={incomplete && matchless(rule)}
+                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={cued(rule) && matchless(rule)}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
-                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), incomplete && rule.exit === null)}
+                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule) && rule.exit === null)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
@@ -414,13 +424,13 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {barRefusal !== null && <FieldError>{barRefusal}</FieldError>}
                 {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
                 {isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
-                  : present.length > 0 && !isNew && !incomplete ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>
+                  : present.length > 0 && !isNew && missing === null ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>
                   : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
               </>
             )}
             actions={(
               <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save}
-                onBlocked={incomplete && !out && !nameBlocked ? toMissing : undefined} label={isNew ? "New route" : "Unsaved changes"}
+                label={isNew ? "New route" : "Unsaved changes"}
                 {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
             )} />
         )}

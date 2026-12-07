@@ -135,10 +135,10 @@ const HOVER = "[a]:hover:bg-sidebar-accent/35 dark:[a]:hover:bg-sidebar-accent/3
 /** An entry's mark, a line of its name tall, so a second line of troubles hangs under the name. */
 const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
 
-/** An unread provider announcement cue on a source's sidebar row: a bare monochrome megaphone, so it never collides with red/amber
- * outage dots. Mirrors `UpdateMark`: `role="img"` + `aria-label`, no native `title` inside the nav link. */
+/** An unread provider announcement cue on a source's sidebar row: a bare muted megaphone beside the name, apart from its count,
+ * so it never reads as the count's unit nor collides with red/amber outage dots. Mirrors `UpdateMark`: `role="img"` + `aria-label`, no native `title` inside the nav link. */
 const AnnouncementMark = () => (
-  <span data-slot="announcement-mark" role="img" aria-label="New provider message" className="text-foreground inline-flex shrink-0 items-center">
+  <span data-slot="announcement-mark" role="img" aria-label="New provider message" className="text-muted-foreground inline-flex shrink-0 items-center">
     <MegaphoneIcon aria-hidden className="size-3.5" />
   </span>
 )
@@ -152,11 +152,11 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, offered,
       <Link to={to} aria-current={at ? "page" : undefined} onClick={onClick}>
         {media && <ItemMedia className={MEDIA}>{media}</ItemMedia>}
         <ItemContent className="gap-1">
-          <ItemTitle className="justify-between gap-2 font-normal">
+          <ItemTitle className="font-normal">
             <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
-            {(notice || count !== undefined || offered !== undefined) && (
+            {notice && <AnnouncementMark />}
+            {(count !== undefined || offered !== undefined) && (
               <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                {notice && <AnnouncementMark />}
                 {count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
                 {offered !== undefined && <UpdateMark version={offered} />}
               </span>
