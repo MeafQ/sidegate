@@ -22,7 +22,7 @@ import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
-import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
+import { FaultIcon, MarkIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -92,7 +92,7 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   }
   switch (state.kind) {
     case "clientDisabled":
-      return <><ToneNote tone="warn" className="flex-1"><span className="truncate">VPN Client disabled</span></ToneNote><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
+      return <><span className="text-warning inline-flex min-w-0 flex-1 items-center gap-1.5"><MarkIcon mark="off" /><span className="truncate">VPN Client disabled</span></span><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
     case "clientDeleted": {
       /* Remove asks nothing: UniFi already took the client and its routes, so nothing is left to lose. */
       const busy = isPending(client.phase) || out !== null

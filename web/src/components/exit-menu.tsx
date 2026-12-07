@@ -483,6 +483,7 @@ export function ExitMenu(props: ExitMenuProps) {
   const failed = failureOf(list)
   const exits = useStandings()
   const trouble = exitTrouble(value, props, exits.standings)
+  const tone = trouble !== null && !quietTrouble ? trouble.tone : null
   const [opened, setOpened] = useState<Opened>(null)
   const [hold, setHold] = useState<Hold>("always")
   const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
@@ -493,15 +494,14 @@ export function ExitMenu(props: ExitMenuProps) {
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
-          {/* A troubled Exit keeps its kind's muted mark, and its trouble's one mark follows its name, which the trouble's words name on
-            * hover, unless the card around it says the fault already. */}
-          {value?.kind === "route" && <EntityMark kind="route" />}{pool !== null && <EntityMark kind={pool} />}
+          {/* A troubled Exit tones its kind's own mark, and its name's title says the trouble's words, unless the card around it says the
+            * fault already. */}
+          {value?.kind === "route" && <EntityMark kind="route" tone={tone} />}{pool !== null && <EntityMark kind={pool} tone={tone} />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
             : value.kind === "server" && !servers.has(value.server) && failed ? <FaultIcon tone="bad" muted />
-            : <span className="truncate" title={words(value)}>{words(value)}</span>}
-          {trouble !== null && !quietTrouble && <span data-slot="exit-trouble" title={trouble.words} className="flex shrink-0"><FaultIcon tone={trouble.tone} /></span>}
+            : <span className="truncate" title={tone && trouble ? `${words(value)} · ${trouble.words}` : words(value)}>{words(value)}</span>}
         </span>
       </PickerTrigger>
       <PickerContent floor="32rem" align={props.align}>
@@ -511,16 +511,17 @@ export function ExitMenu(props: ExitMenuProps) {
   )
 }
 
-/** The trouble of the Exit a menu is on, as the menu's own option for it says it: a route's, a source's or a group's worst, or All
- * servers holding none. A server's state stands in its own dot and segment, so it has none here. */
+/** The routing fault of the Exit a menu is on: a route's, a source's or a group's worst but the week's failover count, which a pool
+ * that serves on is no fault of, or All servers holding none. A server's state stands in its own dot and segment, so it has none here. */
 function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [], lists = [], slots = [] }: ExitMenuProps, standings: ReturnType<typeof useStandings>["standings"]): Trouble | null {
+  const actionable = (troubles: readonly Trouble[]) => worstTrouble(troubles.filter((t) => t.kind !== "failovers"))
   switch (value?.kind) {
     case "route": {
       const route = routes.find((r) => r.id === value.route)
-      return route ? worstTrouble(routeTroubles(route, { slots, builtIns, groups, sources, lists })) : null
+      return route ? actionable(routeTroubles(route, { slots, builtIns, groups, sources, lists })) : null
     }
-    case "group": return worstTrouble(standings.get(`group:${value.group}`)?.troubles ?? [])
-    case "source": return worstTrouble(standings.get(`source:${value.source}`)?.troubles ?? [])
+    case "group": return actionable(standings.get(`group:${value.group}`)?.troubles ?? [])
+    case "source": return actionable(standings.get(`source:${value.source}`)?.troubles ?? [])
     case "all": return builtIns.find((b) => b.id === "all")?.resolved.length === 0 ? { kind: "empty", tone: "bad", words: "No servers" } : null
     default: return null
   }

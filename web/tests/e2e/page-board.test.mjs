@@ -1198,6 +1198,9 @@ describe("the board", () => {
     try {
       const box = tile(page, "EU")
       await box.getByText("VPN Client disabled", { exact: true }).waitFor()
+      const disabled = box.locator("[data-slot=slot-line] > span").first()
+      assert.deepEqual([await disabled.locator("svg.lucide-circle-off").count(), await disabled.locator("svg.lucide-circle-alert").count()], [1, 0], "the off mark, not a fault's")
+      assert.equal(await toneOf(disabled), "warn")
       let release
       const held = new Promise((done) => { release = done })
       await page.route("**/api/slots/eu", async (r) => { await held; await r.continue().catch(() => {}) })

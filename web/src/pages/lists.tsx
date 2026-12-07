@@ -37,7 +37,7 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
-import { Quiet, RatingMark, ToneNote } from "@/components/status"
+import { Quiet, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, count, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
@@ -132,7 +132,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
       <button type="button" aria-label={shown} title={shown} aria-expanded={open} aria-controls={open ? detail : undefined} aria-description={open ? "Collapse details" : "Expand details"} onClick={onToggle}
         className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -ml-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
         <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
-        <TroubledKind list={list} />
+        <ListMark list={list} />
         {/* The field takes the name's place while it is open, the chevron and the icon staying where they are. */}
         <span className={cn("min-w-0 truncate font-medium group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden", mono && "font-mono")}>{shown}</span>
       </button>
@@ -141,18 +141,6 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
         shown={shown} start={list.name}
         pending={renamingOut} waits={pending} refusal={rename.refusal}
         refuse={(text) => (listNameTaken(text, view.lists, list.id) ? NAME_IN_USE : null)} onCommit={press} />
-    </span>
-  )
-}
-
-/** A list's kind icon, with its trouble's dot on its corner while it has one. */
-function TroubledKind({ list }: { list: MatchSourceView }) {
-  const trouble = listTrouble(list)
-  if (trouble === null) return <ListMark list={list} />
-  return (
-    <span data-slot="list-trouble" title={trouble.words} className="relative inline-flex shrink-0">
-      <ListMark list={list} />
-      <RatingMark rating={trouble.tone === "bad" ? "bad" : "unstable"} className="absolute -top-0.5 -right-0.5 size-1.5" />
     </span>
   )
 }

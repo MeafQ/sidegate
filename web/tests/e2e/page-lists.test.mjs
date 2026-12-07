@@ -64,6 +64,8 @@ describe("Rulesets", () => {
       const failingRefresh = row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" })
       assert.match(await failingRefresh.getAttribute("class"), /text-warning/, "failing feed Refresh tinted amber as in Sources")
       assert.match(await failingRefresh.innerText(), /3d ago$/)
+      assert.equal(await row(page, "ads").locator("[data-slot=list-trouble]").count(), 0, "the failing Refresh says it once: no dot on the kind's mark")
+      assert.equal(await row(page, "ads").locator(".rounded-full").count(), 0, "no dot at all in the row")
       assert.equal((await cell(page, "work", 2).innerText()).trim(), "", "a pasted list's Delete alone, no age")
       const labels = (id) => cell(page, id, 2).getByRole("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent))
       assert.deepEqual(await labels("roscom"), ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])

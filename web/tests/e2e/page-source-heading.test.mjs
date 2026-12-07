@@ -1707,6 +1707,7 @@ describe("a source's heading", () => {
     try {
       const steadyRow = nav(page).locator("a[href$='/sources/steady']")
       await steadyRow.locator("[data-slot=announcement-mark]").waitFor()
+      assert.deepEqual([await steadyRow.locator("[data-slot=announcement-mark] svg.lucide-megaphone").count(), await steadyRow.locator("[data-slot=announcement-mark] .rounded-full").count()], [1, 0], "a bare megaphone, no dot")
       const bar = headingOf(page).locator("[data-slot=announcement]")
       await bar.getByText(firstText).waitFor()
       assert.equal(await headingOf(page).locator("[data-slot=announcement-trigger]").count(), 0, "no inline fact trigger while unread")

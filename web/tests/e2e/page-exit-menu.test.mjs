@@ -200,6 +200,33 @@ describe("the Exit menu", () => {
     await check(false)
   })
 
+  test("17. an Exit on a source with a routing fault tones its own kind mark in the fault's colour, with no second mark after its name, and a pool whose only trouble is its week's failovers is no fault", async () => {
+    const t = troubledSources()
+    /* Soon's one trouble left is its week's 9 failovers, and Limit's a failing refresh. */
+    const quota = (x, quota) => ({ ...x.origin.provider, quota: { ...x.origin.provider.quota, ...quota } })
+    const failingOver = t.sources.map((x) => (x.id === "soon" ? { ...x, origin: { ...x.origin, fetch: { ...x.origin.fetch, failures: 0, failureCode: null }, provider: quota(x, { limit: null, expires: null }) } }
+      : x.id === "limit" ? { ...x, origin: { ...x.origin, provider: quota(x, { limit: null }) } } : x))
+    daemon.set({
+      catalogue: t.servers, sources: new Map(failingOver.map((x) => [x.id, x])), refreshes: new Map([...t.refreshes].map(([id, r]) => [id, id === "soon" ? [] : r])), analytics: t.analytics,
+      slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "source", source: "soon" } })], ["lab", slotView("lab", 3, { name: "Lab", exit: { kind: "source", source: "limit" } })]]),
+    })
+    const { page, close } = await open("")
+    try {
+      const eu = page.getByRole("combobox", { name: "Exit of EU" })
+      const lab = page.getByRole("combobox", { name: "Exit of Lab" })
+      await eu.getByText("Soon", { exact: true }).waitFor()
+      await nav(page).getByRole("link", { name: /^Soon/ }).getByText(/failovers in 7d/).waitFor()
+      assert.equal(await eu.locator("[data-entity]").getAttribute("data-trouble"), null, "failovers alone tone nothing")
+      assert.equal(await eu.locator("svg[data-fault]").count(), 0, "and draw no fault mark")
+      await until(async () => (await lab.locator("[data-entity]").getAttribute("data-trouble")) === "warn", "a failing refresh tones Limit's mark amber")
+      assert.equal(await toneOf(lab.locator("[data-entity]")), "warn")
+      assert.deepEqual([await lab.locator("[data-slot=exit-trouble]").count(), await lab.locator("svg[data-fault]").count()], [0, 0], "no second mark after its name")
+      assert.match(await lab.getByText("Limit", { exact: true }).getAttribute("title"), /^Limit · /, "its name's title says the fault")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a failed box on an Exit with no servers says No servers in its Trouble words with Open to that Exit's page", async () => {
     const among = (values) => ({ not: false, values })
     daemon.set({
