@@ -264,10 +264,10 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     if (opens === "pencil") {
       return (
         <Root data-slot="name-edit" className={cn("inline-flex shrink-0 items-center", LINE[as])}>
-          <Button ref={trigger} size="icon-sm" variant="ghost" {...triggerProps(props)} title={undefined}
-            className="text-muted-foreground hover:text-foreground aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-50 aria-disabled:hover:bg-transparent dark:aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground">
-            {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" /> : <PencilIcon aria-hidden className="size-3.5" />}
-          </Button>
+          <button ref={trigger} {...triggerProps(props)} title={undefined}
+            className={cn(TRIGGER, "inline-flex size-6 shrink-0 items-center justify-center px-0 pointer-coarse:after:-inset-x-1")}>
+            {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={MARK} /> : <PencilIcon aria-hidden className={cn(MARK, PENCIL)} />}
+          </button>
         </Root>
       )
     }
