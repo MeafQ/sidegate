@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: a source's heading, its week and its refreshes.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, troubledSources } from "./fake-daemon.mjs"
+import { groupView, slotView, troubledSources } from "./fake-daemon.mjs"
 import {
   servePage, BASE, browser, card, daemon, headingOf, nav, open, readoutOf, refreshButton, requests, rowsOf, seedTroubled,
   shownWords, toast, toneOf, until, weekButton, weekPlace,
@@ -128,7 +128,7 @@ describe("a source's heading", () => {
     })
   }
 
-  test("17. until the server list lands every entry's count is one fixed-size spinner and none takes a servers trouble; once its read failed nothing in the list waits, each entry's count the muted dash, the failure in the page and on All servers as the muted cross whose card holds the reason and Retry, at 1280 and 390 px", async () => {
+  test("17. until the server list lands every entry's count is one fixed-size spinner and none takes a servers trouble; once its read failed nothing in the list waits, each entry's count the muted dash, All servers' too, and the failure once in the page with its Retry, at 1280 and 390 px", async () => {
     seedTroubled()
     const shaky = daemon.group("shaky")
     daemon.set({ groups: new Map([["shaky", shaky], ["void", { ...shaky, id: "void", name: "Void", resolved: [], firstChoice: null, moves7d: 0 }]]) })
@@ -168,26 +168,17 @@ describe("a source's heading", () => {
       await failed.page.waitForTimeout(200)
       assert.equal(await nav(failed.page).locator("[data-slot=spinner], [data-slot=skeleton]").count(), 0, "nothing in the list waits for a read that has failed")
       const shown = await counts(failed.page)
-      assert.deepEqual([...new Set(shown.filter((e) => e.name !== "All servers" && e.name !== "Broken").map((e) => e.count))], ["—"], "every entry's count is the muted dash")
+      assert.deepEqual([...new Set(shown.filter((e) => e.name !== "Broken").map((e) => e.count))], ["—"], "every entry's count is the muted dash, All servers' too")
       assert.ok(shown.every((e) => !/No server/.test(e.troubles)), "and no entry reads as having no servers")
       assert.equal(await failed.page.getByRole("alert").count(), 1, "the failure stands once in the page")
       for (const width of [1280, 390]) {
         await failed.page.setViewportSize({ width, height: 844 })
         if (width < 768) await failed.page.getByRole("button", { name: "Menu" }).click()
         const list = failed.page.locator("nav[aria-label=Main]:visible")
-        const mark = list.getByRole("button", { name: "All servers: HTTP 502", exact: true })
-        await mark.waitFor()
-        assert.equal(await toneOf(mark), "muted", `${width} px: All servers carries the muted cross`)
-        const link = await list.locator('a[href$="/servers"]').elementHandle()
-        const gap = await mark.locator("svg").evaluate((svg, a) => a.getBoundingClientRect().right - svg.getBoundingClientRect().right, link)
-        await link.dispose()
-        assert.ok(Math.abs(gap - 10) < 2, `${width} px: in the count's place, ${gap} px from the entry's right edge`)
-        await mark.click()
-        const why = card(failed.page)
-        await why.getByRole("button", { name: "Retry" }).waitFor()
-        assert.equal((await why.innerText()).replace(/\s+/g, " ").trim(), "HTTP 502 Retry", `${width} px: its card holds the reason and Retry`)
-        assert.equal(await toneOf(why.getByText("HTTP 502", { exact: true })), "muted", `${width} px: the reason muted`)
-        await failed.page.keyboard.press("Escape")
+        const all = list.locator('a[href$="/servers"]')
+        await all.waitFor()
+        assert.equal(await shownWords(all), "All servers —", `${width} px: All servers' count the dash`)
+        assert.equal(await list.getByRole("button", { name: /^All servers: / }).count(), 0, `${width} px: no failed mark beside it`)
         if (width < 768) await failed.page.keyboard.press("Escape")
       }
       await failed.page.setViewportSize({ width: 1440, height: 900 })
@@ -218,7 +209,7 @@ describe("a source's heading", () => {
     return { list, viewport, place }
   }
 
-  test("17. at 390 px the sheet opens at the first entry with the Menu's worst dot, and once the server list's read has failed it opens at its top, All servers and its cross in sight", async () => {
+  test("17. at 390 px the sheet opens at the first entry with the Menu's worst dot, and once the server list's read has failed it opens at its top, All servers in sight", async () => {
     seedTroubled()
     {
       const { page, close } = await open("events", { width: 390 })
@@ -236,37 +227,12 @@ describe("a source's heading", () => {
     try {
       await page.getByRole("main").getByRole("button", { name: "Retry" }).waitFor()
       const { list, place } = await sheetList(page)
-      const mark = list.getByRole("button", { name: "All servers: HTTP 502", exact: true })
-      await mark.waitFor()
+      await list.locator('a[href$="/servers"]').waitFor()
       await page.waitForTimeout(300)
       const at = await place(await list.locator('a[href$="/servers"]').elementHandle())
       assert.ok(at.overflows, "the list is longer than the sheet")
       assert.equal(at.scrollTop, 0, "the sheet opens at its top")
       assert.ok(at.top >= 0, "All servers stands in sight")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. at 390 px a row whose card is open stands clear of the list's faded edge, so it keeps its full ink", async () => {
-    seedTroubled()
-    daemon.set({ readFails: { "api/servers": 10 } })
-    const { page, close } = await open("events", { width: 390 })
-    try {
-      const { list, viewport, place } = await sheetList(page)
-      const mark = list.getByRole("button", { name: "All servers: HTTP 502", exact: true })
-      await mark.waitFor()
-      const row = await list.locator("[data-slot=card-row]").elementHandle()
-      /* All servers half under the top edge's fade, its cross still in sight. */
-      await viewport.evaluate((v) => { v.scrollTop = 14 })
-      await until(async () => { const at = await place(row); return at.top < 32 && at.scrollTop > 0 }, `the row under the top edge's fade: ${JSON.stringify(await place(row))}`)
-      await mark.click()
-      await card(page).getByRole("button", { name: "Retry" }).waitFor()
-      await page.waitForTimeout(200)
-      const at = await place(row)
-      assert.ok(at.scrollTop === 0 || at.top >= 32 - 1, `clear of the top edge's fade, or no fade there: ${JSON.stringify(at)}`)
-      assert.ok(at.room <= 1 || at.bottom >= 32 - 1, `clear of the bottom edge's fade: ${JSON.stringify(at)}`)
-      assert.equal(await mark.getAttribute("aria-expanded"), "true", "its card stays open")
     } finally {
       await close()
     }
@@ -841,28 +807,21 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. a week the page can't read keeps 7d and the muted mark in its place, whose card holds the read's reason muted and Retry on one line, and the dot and the list carry no failover trouble", async () => {
+  test("17. a week the page can't read keeps 7d and a quiet dash in the strip's room, with no card of its own, and the dot and the list carry no failover trouble", async () => {
     seedTroubled()
     daemon.set({ analyticsFails: true })
     const { page, close } = await open("sources/soon", { width: 1280 })
     try {
-      const mark = headingOf(page).getByRole("button", { name: "The week: HTTP 502", exact: true })
-      await mark.waitFor()
-      assert.equal(await shownWords(mark), "7d")
-      assert.equal(await mark.locator("svg.lucide-circle-x").count(), 1, "the muted mark in the strip's place")
-      assert.equal(Math.round((await mark.locator("svg.lucide-circle-x").locator("..").boundingBox()).width), 100, "which keeps the strip's 100px, so the heading doesn't move")
-      assert.equal(await toneOf(mark), "muted", "no red")
-      await mark.click()
-      const retry = card(page).getByRole("button", { name: "Retry" })
-      await retry.waitFor()
-      assert.equal((await card(page).innerText()).replace(/\s+/g, " ").trim(), "HTTP 502 Retry")
-      const reason = card(page).getByText("HTTP 502", { exact: true })
-      assert.equal(await toneOf(reason), "muted", "the reason muted, as every failed read's")
-      const [said, button] = [await reason.boundingBox(), await retry.boundingBox()]
-      assert.ok(Math.abs((said.y + said.height / 2) - (button.y + button.height / 2)) < 2 && button.x > said.x + said.width, "Retry beside the reason, on its line")
+      const dash = headingOf(page).getByText("Week unavailable", { exact: true }).locator("..")
+      await dash.waitFor()
+      assert.equal(await dash.locator("[aria-hidden]").innerText(), "—", "the dash")
+      assert.equal(await dash.locator("..").getByText("7d", { exact: true }).count(), 1, "after 7d")
+      assert.equal(Math.round((await dash.boundingBox()).width), 100, "the dash keeps the strip's 100px, so the heading doesn't move")
+      assert.equal(await toneOf(dash), "muted", "no red")
+      assert.equal(await headingOf(page).getByRole("button", { name: /^The week: / }).count(), 0, "no failed mark's button")
       assert.equal(await shownWords(nav(page).locator('a[href$="/sources/soon"]')), "Soon 3 Expires in 3d · 5.0 GB left · Refresh failing", "the list counts no failovers")
       daemon.set({ analyticsFails: false })
-      await retry.click()
+      await page.reload()
       await weekButton(page).waitFor()
     } finally {
       await close()
@@ -1075,28 +1034,27 @@ describe("a source's heading", () => {
         await close()
       }
     }
-    daemon.set({ readFails: { "api/servers": 10 } })
-    for (const pressed of ["row", "list"]) {
-      const { page, close } = await open("servers", { width: 1280 })
+    daemon.set({ readFails: { "api/servers": Infinity }, slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "direct" } })]]) })
+    for (const pressed of ["board", "menu"]) {
+      const { page, close } = await open("", { width: 1280 })
       try {
-        const row = page.locator("[data-slot=table-line]").getByRole("button", { name: "Retry" })
-        await row.waitFor()
+        const board = page.locator("[data-slot=main] [data-read-failed]").getByRole("button", { name: "Retry" })
+        await board.waitFor()
         await page.route("**/api/servers?*", () => {})
-        const mark = nav(page).getByRole("button", { name: "All servers: HTTP 502", exact: true })
-        if (pressed === "row") await row.click()
-        await mark.click()
-        const inCard = card(page).getByRole("button", { name: "Retry" })
-        if (pressed === "list") await inCard.click()
-        const [press, other] = pressed === "row" ? [row, inCard] : [inCard, row]
+        if (pressed === "board") await board.click()
+        await page.getByRole("combobox", { name: "Exit of EU" }).click()
+        const inMenu = page.getByRole("dialog").getByRole("alert").getByRole("button", { name: "Retry" })
+        if (pressed === "menu") await inMenu.click()
+        const [press, other] = pressed === "board" ? [board, inMenu] : [inMenu, board]
         await until(async () => (await spins(press)) === 1, `the server list's Retry in the ${pressed}, pressed, spins`)
-        await waits(other, `its Retry in the ${pressed === "row" ? "list's card" : "page's row"}`)
+        await waits(other, `its Retry in the ${pressed === "board" ? "Exit menu" : "board"}`)
       } finally {
         await close()
       }
     }
   })
 
-  test("17. a failed read has one form wherever it stands: its reason muted, or in its amber Refresh's tone, and Retry the outline button in full ink, in a page's row, the week's card, Refresh's card and the empty block", async () => {
+  test("17. a failed read has one form wherever it stands: its reason muted, or in its amber Refresh's tone, and Retry the outline button in full ink, in a page's row, Refresh's card and the empty block", async () => {
     seedTroubled()
     const { page, close } = await open("sources/soon", { width: 1280 })
     const form = async (place, where, tone = "muted") => {
@@ -1111,10 +1069,6 @@ describe("a source's heading", () => {
       await page.keyboard.press("Escape")
       await page.goto(daemon.url + "sources/broken")
       await form(page.locator("main [data-slot=empty]"), "the empty block")
-      daemon.set({ analyticsFails: true })
-      await page.goto(daemon.url + "sources/soon")
-      await headingOf(page).getByRole("button", { name: /^The week: / }).click()
-      await form(card(page), "the week's card")
       daemon.set({ readFails: { "api/servers": 10 } })
       await page.goto(daemon.url + "servers")
       await form(page.locator("main [data-slot=table-line]"), "a page's row")

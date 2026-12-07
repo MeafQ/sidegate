@@ -1,7 +1,8 @@
-/* A page's frame: how it reads (`useRead`, `Loaded`, and a read that failed, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross`), its
+/* A page's frame: how it reads (`useRead`, `Loaded`, and a read that failed, `ReadFailed`, `RetryRead`, `Unread`, `Cross`), its
  * empty list (`EmptyState`, `NoMatch`), its toolbar and its spacing.
  *
- * Slots: a failed read is [mark] [reason] [Retry] where its value would stand; a toolbar is [search] [filters] [end action].
+ * Slots: a failed read is [mark] [reason] [Retry] once, for its section; a one-fact slot of it a quiet `—`; a toolbar is [search]
+ * [filters] [end action].
  * Variant predicate: a failed read's `place`, a page's own row, a table's `row` or a kept `frame`; a read that fails while older
  * data shows is `stale`, shown over what it dims.
  * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
@@ -101,10 +102,10 @@ export function Cross({ what, words, tone, action, className, markClassName, chi
   return action === undefined ? <Fact {...shared} cue="box" className={cn("justify-center", shared.className)}>{mark}</Fact> : <ActionCard {...shared} action={action}>{mark}</ActionCard>
 }
 
-/** A read that failed, as its place's cross, whose fix is Retry. */
-export function FailedMark({ failed, what, ...place }: { failed: FailedRead; what: string; className?: string; markClassName?: string; children?: ReactNode }) {
-  const here = useId()
-  return <Cross what={what} words={failedWords(failed.error)} action={<RetryRead {...failed} place={here} />} {...place} />
+/** A one-fact slot whose read failed: a quiet dash where its value would stand, and `words` for a screen reader. The failure's
+ * reason and Retry stand once, in its section's `ReadFailed`, or the shell's banner while the gateway is unreachable. */
+export function Unread({ words, className }: { words: string; className?: string }) {
+  return <Quiet className={className}><span aria-hidden>—</span><span className="sr-only">{words}</span></Quiet>
 }
 
 /** A read that failed, with its reason, and whether its Retry is out. */

@@ -1044,11 +1044,35 @@ describe("the board", () => {
     const { page, close } = await open("")
     try {
       const box = tile(page, "EU")
-      await page.getByRole("combobox", { name: "Exit of EU" }).locator("svg.lucide-circle-x").waitFor()
+      await page.getByRole("combobox", { name: "Exit of EU" }).getByText("Server unavailable", { exact: true }).waitFor({ state: "attached" })
       await lineIs(box, "(Switching)")
       await box.locator("[data-slot=slot-line] [role=status] button").click()
       assert.equal((await card(page).innerText()).trim(), "Switching", "its card says the same")
       assert.doesNotMatch(await box.innerText(), /Unknown server/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a failed server list stands once over the board with its reason and Retry, each tile's server a quiet dash, and its Retry from the keys reads it again and hands the keys on", async () => {
+    const eu = slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })
+    daemon.set({ slots: new Map([["eu", eu]]), readFails: { "api/servers": Infinity } })
+    const { page, close } = await open("")
+    try {
+      const failed = page.locator("[data-slot=main] [data-read-failed]")
+      const retry = failed.getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      assert.equal(await failed.count(), 1, "one failed read for the server list")
+      assert.match(await failed.innerText(), /HTTP 502/)
+      assert.ok((await failed.boundingBox()).y < (await board(page).boundingBox()).y, "over the tiles")
+      await page.getByRole("combobox", { name: "Exit of EU" }).getByText("Server unavailable", { exact: true }).waitFor({ state: "attached" })
+      assert.equal(await board(page).locator("svg[data-fault]").count(), 0, "no failed mark on a tile")
+      daemon.set({ readFails: {} })
+      await retry.focus()
+      await page.keyboard.press("Enter")
+      await failed.waitFor({ state: "detached" })
+      await page.getByRole("combobox", { name: "Exit of EU" }).getByText("Amsterdam").waitFor()
+      await until(() => page.evaluate(() => document.activeElement !== document.body), "the keys handed on, not dropped to the body")
     } finally {
       await close()
     }
@@ -1724,17 +1748,17 @@ describe("Dashboard", () => {
     })
   }
 
-  test("20. a failed read's card is one line, its reason and Retry on it, as UniFi's; a card of several rows keeps its action under them", async () => {
+  test("20. a card of one row holds its action on that line, as UniFi's; a card of several rows keeps its action under them", async () => {
     seedTroubled()
     const pasted = daemon.source("pasted")
-    daemon.set({ readFails: { "api/servers": 10 }, sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
+    daemon.set({ unifiTrouble: "keyRefused", sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
     const { page, close } = await open("sources/pasted", { width: 1280 })
     try {
-      await nav(page).getByRole("button", { name: "All servers: HTTP 502", exact: true }).click()
-      const retry = card(page).getByRole("button", { name: "Retry" })
-      await retry.waitFor()
-      assert.equal(await cardWords(page), "HTTP 502 Retry")
-      assert.ok(await sameLine(card(page).getByText("HTTP 502", { exact: true }), retry), "Retry on the reason's line")
+      await page.locator("header").getByRole("button", { name: "UniFi: Key refused", exact: true }).click()
+      const settings = card(page).getByRole("link", { name: "Settings" })
+      await settings.waitFor()
+      assert.equal(await cardWords(page), "UniFi Key refused Settings")
+      assert.ok(await sameLine(card(page).getByText("Key refused", { exact: true }), settings), "Settings on the trouble's line")
       await page.keyboard.press("Escape")
       await card(page).waitFor({ state: "detached" })
       await page.getByRole("button", { name: "1 entry skipped. Entry 2: Malformed" }).click()
@@ -1747,13 +1771,13 @@ describe("Dashboard", () => {
     }
   })
 
-  test("23. a card that holds an action is a dialog named by its trigger's label: UniFi's trouble, a failed read's and Skipped's", async () => {
+  test("23. a card that holds an action is a dialog named by its trigger's label: UniFi's trouble and Skipped's", async () => {
     seedTroubled()
     const pasted = daemon.source("pasted")
     daemon.set({ unifiTrouble: "keyRefused", readFails: { "api/servers": 10 }, sources: new Map(daemon.sources().map((x) => [x.id, x.id === "pasted" ? { ...pasted, diagnostics: [{ entry: 2, code: "malformed_entry", field: "" }] } : x])) })
     const { page, close } = await open("sources/pasted", { width: 1280 })
     try {
-      for (const name of ["UniFi: Key refused", "All servers: HTTP 502", "1 entry skipped. Entry 2: Malformed"]) {
+      for (const name of ["UniFi: Key refused", "1 entry skipped. Entry 2: Malformed"]) {
         await page.getByRole("button", { name, exact: true }).click()
         await page.getByRole("dialog", { name, exact: true }).waitFor({ timeout: 2000 })
         await page.keyboard.press("Escape")

@@ -290,17 +290,19 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. once the server list's read has failed a slot on a server is the muted failed mark on its line and in its Exit, and the Exit menu's servers are the failed read with Retry, never Unknown server or the dash", async () => {
+  test("17. once the server list's read has failed a slot on a server is a quiet dash on its line and in its Exit, and the Exit menu's servers are the failed read with Retry, never Unknown server", async () => {
     daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })]]), readFails: { "api/servers": 10 } })
     const { page, close } = await open("")
     try {
       const box = tile(page, "EU")
-      const mark = box.locator("[data-slot=slot-line]").getByRole("button", { name: "Server: HTTP 502", exact: true })
-      await mark.waitFor()
-      assert.equal(await toneOf(mark), "muted", "muted, as every failed read's mark")
-      assert.doesNotMatch(await box.innerText(), /Unknown server|—/)
+      const dash = box.locator("[data-slot=slot-line]").getByText("Server unavailable", { exact: true })
+      await dash.waitFor({ state: "attached" })
+      assert.equal(await toneOf(dash.locator("..")), "muted", "a muted dash")
+      assert.equal(await box.locator("[data-slot=slot-line]").getByRole("button", { name: /^Server: / }).count(), 0, "no failed mark's button")
+      assert.doesNotMatch(await box.innerText(), /Unknown server/)
       const exit = page.getByRole("combobox", { name: "Exit of EU" })
-      assert.equal(await exit.locator("svg.lucide-circle-x").count(), 1, "the Exit names its server by the failed mark")
+      assert.equal(await exit.getByText("Server unavailable", { exact: true }).count(), 1, "the Exit's server a dash too")
+      assert.equal(await exit.locator("svg[data-fault]").count(), 0, "with no fault mark")
       await exit.click()
       const menu = page.getByRole("dialog")
       const failed = menu.getByRole("alert")
@@ -323,7 +325,7 @@ describe("the Exit menu", () => {
     const { page, close } = await open("")
     try {
       const exit = page.getByRole("combobox", { name: "Exit of EU" })
-      await exit.locator("svg.lucide-circle-x").waitFor()
+      await exit.getByText("Server unavailable", { exact: true }).waitFor({ state: "attached" })
       await exit.click()
       const retry = page.getByRole("dialog").getByRole("alert").getByRole("button", { name: "Retry" })
       await retry.waitFor()
@@ -352,7 +354,7 @@ describe("the Exit menu", () => {
       await until(() => requests("GET", "api/servers").at(-1)?.status === 502, "the re-read failed")
       daemon.changeSlot("eu", { exit: { kind: "server", server: "l-ber" } })
       const exit = page.getByRole("combobox", { name: "Exit of EU" })
-      await exit.locator("svg.lucide-circle-x").waitFor()
+      await exit.getByText("Server unavailable", { exact: true }).waitFor({ state: "attached" })
       await exit.click()
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-ams"]').waitFor()
@@ -969,7 +971,7 @@ describe("the Exit menu", () => {
     const { page, close } = await open("")
     try {
       const exit = page.getByRole("combobox", { name: "Exit of EU" })
-      await exit.locator("svg.lucide-circle-x").waitFor()
+      await exit.getByText("Server unavailable", { exact: true }).waitFor({ state: "attached" })
       await exit.click()
       const menu = page.getByRole("dialog")
       const retry = menu.getByRole("alert").getByRole("button", { name: "Retry" })
@@ -1046,7 +1048,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("17. a Retry of the failed server list out while the board mounts: the board and the list both show the failed read until the Retry lands", async () => {
+  test("17. a Retry of the failed server list out while the board mounts: the board shows the failed read, its Retry out, and its slots a dash until the Retry lands", async () => {
     daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })]]), readFails: { "api/servers": 10 } })
     const { page, close } = await open("servers")
     try {
@@ -1063,15 +1065,17 @@ describe("the Exit menu", () => {
       const box = tile(page, "EU")
       await box.waitFor()
       await page.waitForTimeout(300)
-      assert.equal(await nav(page).getByRole("button", { name: "All servers: HTTP 502", exact: true }).count(), 1, "the list shows the failed read")
+      const failed = page.locator("[data-slot=main] [data-read-failed]")
+      assert.equal(await failed.count(), 1, "the board shows the failed read")
+      assert.equal(await failed.getByRole("button", { name: "Retry" }).getAttribute("aria-disabled"), "true", "its Retry waiting on the one out")
       const exit = page.getByRole("combobox", { name: "Exit of EU" })
-      assert.equal(await exit.locator("svg.lucide-circle-x").count(), 1, "the Exit shows the same failed read")
+      assert.equal(await exit.getByText("Server unavailable", { exact: true }).count(), 1, "the Exit's server a dash")
       assert.equal(await exit.locator("[data-slot=skeleton]").count(), 0, "and waits for nothing")
-      assert.equal(await box.locator("[data-slot=slot-line]").getByRole("button", { name: "Server: HTTP 502", exact: true }).count(), 1, "the line is the failed mark")
+      assert.equal(await box.locator("[data-slot=slot-line]").getByText("Server unavailable", { exact: true }).count(), 1, "the line's too")
       assert.equal(await box.getByRole("status", { name: "Loading servers…" }).count(), 0, "never Loading servers…")
       release()
       await box.getByText("15 / 21 ms").waitFor()
-      assert.equal(await nav(page).getByRole("button", { name: "All servers: HTTP 502", exact: true }).count(), 0, "a read that lands clears the failure")
+      assert.equal(await failed.count(), 0, "a read that lands clears the failure")
     } finally {
       await close()
     }

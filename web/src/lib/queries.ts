@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
@@ -22,34 +22,53 @@ function connectionAfter(c: Connection, e: FeedEvent): Connection {
 
 const STATE_HASH = hashKey(keys.state)
 
+/** The feed's connection, and Reconnect: `reconnect` tries the feed now, and `reconnecting` holds from its press until the try is
+ * lost or a read of the state after it answers or fails. */
+export type LiveUpdates = { connection: Connection; reconnect: () => void; reconnecting: boolean }
+
 /** Keeps every page current from the daemon's event feed; a quiet gateway sends nothing. After a reconnect every
  * read is fetched again, since changes may have gone by unseen. A read still out from before is cancelled first: a refetch of a
  * query with nothing cached joins the request already out, whose answer may be older than the reconnect. */
-export function useLiveUpdates(): Connection {
+export function useLiveUpdates(): LiveUpdates {
   const qc = useQueryClient()
   const [connection, setConnection] = useState<Connection>({ kind: "connected" })
+  const [reconnecting, setReconnecting] = useState(false)
+  const feed = useRef<{ reconnect: () => void } | null>(null)
   useEffect(() => {
     const step = (e: FeedEvent) => setConnection((c) => connectionAfter(c, e))
-    /* Only a read counts: a write's answer patched into the state leaves the rest of it as old as it was. */
+    /* Only a read counts: a write's answer patched into the state leaves the rest of it as old as it was. A state read that fails
+     * ends a Reconnect too, which leaves the page disconnected. */
     const unwatch = qc.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.action.type !== "success" || event.action.manual || event.query.queryHash !== STATE_HASH) return
+      if (event.type !== "updated" || event.query.queryHash !== STATE_HASH) return
+      if (event.action.type === "error") return setReconnecting(false)
+      if (event.action.type !== "success" || event.action.manual) return
+      setReconnecting(false)
       step({ kind: "read" })
     })
-    const unsubscribe = api.events({
+    const events = api.events({
       change: (event) => {
         const stale = event.resync ? undefined : STALE_BY_KIND[event.kind]
         if (!stale) void qc.invalidateQueries()
         else stale.forEach((queryKey) => void qc.invalidateQueries({ queryKey }))
       },
-      lost: () => step({ kind: "lost", at: new Date().toISOString() }),
+      lost: () => {
+        setReconnecting(false)
+        step({ kind: "lost", at: new Date().toISOString() })
+      },
       resync: () => {
         step({ kind: "back" })
         void qc.cancelQueries().then(() => qc.invalidateQueries())
       },
     })
-    return () => { unwatch(); unsubscribe() }
+    feed.current = events
+    return () => { unwatch(); events.close(); feed.current = null }
   }, [qc])
-  return connection
+  const reconnect = () => {
+    if (reconnecting) return
+    setReconnecting(true)
+    feed.current?.reconnect()
+  }
+  return { connection, reconnect, reconnecting }
 }
 
 /** Every read the page shows goes through `read`, so one with no answer in 10 s fails and its place shows the failed form with

@@ -30,8 +30,9 @@ export interface Api {
   /** One press of Update, sent once: what became of it is read from api/update. */
   update(confirmed: { version: string; restartsCore: boolean }): Promise<UpdateView>
   /** Calls `change` for each change, `lost` each time the stream fails, and `resync` after a reconnect, when changes may
-   * have been missed. Returns the unsubscribe. */
-  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; resync: () => void }): () => void
+   * have been missed. Returns `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or,
+   * open already, resyncs. */
+  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; resync: () => void }): { close: () => void; reconnect: () => void }
 }
 
 /** `login`: a 401 or 403 that names no kind, so the login stopped the request: UniFi's in front of the daemon, or the
@@ -294,10 +295,18 @@ function liveApi(): Api & {
         }
       }
       connect()
-      return () => {
-        clearTimeout(retry)
-        clearTimeout(healthy)
-        source?.close()
+      return {
+        close: () => {
+          clearTimeout(retry)
+          clearTimeout(healthy)
+          source?.close()
+        },
+        reconnect: () => {
+          if (source?.readyState === EventSource.OPEN) return resync()
+          if (source?.readyState === EventSource.CONNECTING) return
+          clearTimeout(retry)
+          connect()
+        },
       }
     },
   }

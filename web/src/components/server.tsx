@@ -1,7 +1,7 @@
 import type { ReactElement } from "react"
 import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
-import { FailedMark, failureOf, type Read } from "@/components/page"
+import { Unread, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
@@ -16,14 +16,14 @@ import { cn } from "@/lib/utils"
 
 /** A server as people read it: its provider's label, and the provider's name in muted words after it. One a slot can't take over
  * on has its name muted and its standing after it, Missing or Unsupported, in quiet words. Until the server `list` is
- * read it is Pending in its shape, a flag's place and its name's; once that read has failed, the muted cross stands in the name's
- * place, its card holding the reason and Retry. */
+ * read it is Pending in its shape, a flag's place and its name's; once that read has failed, a quiet dash stands in the name's
+ * place, the failure and its Retry said once where the list's section stands. */
 export function ServerName({ id, servers, sources, withProvider = true, titled = true, list }: {
   id: LineageId; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; withProvider?: boolean; titled?: boolean; list?: Read<unknown>
 }) {
   const server = servers.get(id)
   const failed = list && failureOf(list)
-  if (!server && failed) return <FailedMark failed={failed} what="Server" className="relative h-5" />
+  if (!server && failed) return <Unread words="Server unavailable" />
   if (!server && list?.state === "waiting") return <span role="status" aria-label="Loading servers…" className="inline-flex"><ServerNameWaiting /></span>
   if (!server) return <Quiet>Unknown server</Quiet>
   const provider = sources.find((s) => s.id === server.source)

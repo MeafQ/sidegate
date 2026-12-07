@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExternalLink, Fact, Tip } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
-import { Cross, FailedMark, firstControl, useRead, useRecovered } from "@/components/page"
+import { Cross, Unread, firstControl, useRead, useRecovered } from "@/components/page"
 import { FaultIcon, Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -142,15 +142,15 @@ function UpdateLine({ standing }: { standing: Standing }) {
   )
 }
 
-/** sidegate as About shows it. While it is read, the version's place; a failed read is the cross whose card has Retry, which hands
- * its keys to the line's first button as the read lands. */
+/** sidegate as About shows it. While it is read, the version's place; a failed read is a quiet dash, which hands the keys to the
+ * line's first button as the read lands. */
 export function SidegateFact() {
   const update = useRead(updateRead)
   const recovered = useRecovered(update.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot=update-line]")))
   if (update.state === "read") return <UpdateLine standing={standingOf(update.data)} />
   return (
     <div className="flex min-h-7 items-center" {...recovered}>
-      {update.state === "failed" ? <FailedMark failed={update} what="Version" /> : <VersionWaiting />}
+      {update.state === "failed" ? <Unread words="Version unavailable" /> : <VersionWaiting />}
     </div>
   )
 }

@@ -8,11 +8,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
+import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { ActionCard, Fact, type Line } from "@/components/card"
+import { BusyButton } from "@/components/commit"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
 import { routeAt, RULE_PARAM } from "@/lib/slots"
@@ -22,7 +23,7 @@ import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
-import { useLiveUpdates, useOffered, useView, type Connection } from "@/lib/queries"
+import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
 import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
 import { useUpdateWatch } from "@/lib/use-update"
@@ -82,14 +83,28 @@ function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean 
   )
 }
 
-/** Nothing while connected. Disconnected, the unplug mark, whose card names since when. */
-export function ConnectionMark({ connection }: { connection: Connection }) {
-  if (connection.kind === "connected") return null
-  const since = clock(connection.since)
+/** Nothing while connected. Disconnected, a strip under the top bar, outside the page it dims: the unplug mark, since when, and
+ * Reconnect, which tries the feed now and spins until the try is lost or the state read after it lands. */
+function ConnectionBanner({ connection, ...live }: LiveUpdates) {
+  return connection.kind === "connected" ? null : <Unreachable since={connection.since} {...live} />
+}
+
+/** The banner, which hands the keys to the page's heading as it goes, so a Reconnect that worked leaves them on the page. */
+function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omit<LiveUpdates, "connection">) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      const heading = document.querySelector<HTMLElement>("[data-slot=main] h1")
+      if (el?.contains(document.activeElement) && heading) focusQuietly(heading)
+    }
+  }, [])
   return (
-    <Fact label={`Gateway unreachable since ${since}`} lines={[{ name: "Offline since", words: since }]} cue="box" className={TOP_MARK}>
-      <UnplugIcon aria-hidden className="text-warning" />
-    </Fact>
+    <div ref={box} role="status" data-slot="connection-banner" className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
+      <UnplugIcon aria-hidden className="text-warning size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">Gateway unreachable since {clock(since)}</span>
+      <BusyButton size="sm" variant="outline" className="shrink-0" busy={reconnecting} icon={<RotateCcwIcon />} onClick={reconnect}>Reconnect</BusyButton>
+    </div>
   )
 }
 
@@ -227,7 +242,8 @@ const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All 
 export function AppShell() {
   const { pathname, hash, search } = useLocation()
   const view = useView()
-  const connection = useLiveUpdates()
+  const live = useLiveUpdates()
+  const { connection } = live
   useUpdateWatch()
   const offered = useOffered()
   const stale = connection.kind === "disconnected"
@@ -309,12 +325,12 @@ export function AppShell() {
           </Button>
           <h1 className="max-w-lg truncate text-base font-semibold outline-none">{title}</h1>
           <span className="ml-auto flex items-center gap-2">
-            <ConnectionMark connection={connection} />
             {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
             <ModeToggle />
           </span>
         </header>
+        <ConnectionBanner {...live} />
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
         <div ref={scroller} id={CONTENT} data-scroller className="relative outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">

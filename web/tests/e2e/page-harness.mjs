@@ -91,6 +91,10 @@ export const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.
 
 export const dot = (box, name) => box.getByRole("img", { name })
 export const nav = (page) => page.getByRole("navigation", { name: "Main" })
+/** The shell's banner while the gateway is unreachable, its words, and its Reconnect. */
+export const unreachable = (page) => page.locator("[data-slot=connection-banner]")
+export const unreachableSince = async (page) => (await unreachable(page).getByText(/^Gateway unreachable since /).innerText()).trim()
+export const reconnectOf = (page) => unreachable(page).getByRole("button", { name: "Reconnect", exact: true })
 export const saveBar = (page) => page.getByRole("group", { name: "Unsaved changes" })
 export const saveButton = (page) => saveBar(page).getByRole("button", { name: "Save", exact: true })
 export const discardOf = (page) => saveBar(page).getByRole("button", { name: "Discard", exact: true })

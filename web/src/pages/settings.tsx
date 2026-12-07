@@ -7,7 +7,7 @@ import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 import { ExternalLink, Fact, Tip } from "@/components/card"
 import { DraftActions, NoAnswerRetry, StillSaving, TickBox } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
-import { FailedMark, ReadFailed, firstControl, useRead, useRecovered, type Read } from "@/components/page"
+import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
@@ -43,7 +43,6 @@ function routerTone(standing: UnifiStanding | null): string {
 function UnifiHeading({ state }: { state: Read<View> }) {
   const now = useNow()
   const view = state.state === "read" ? state.data : undefined
-  const recovered = useRecovered(state.state, keyFieldBack)
   const standing = view ? unifiStanding(view) : null
   const trouble = standing?.kind === "trouble" ? UNIFI_TROUBLES[standing.trouble] : null
   const lastWorked = standing?.kind === "trouble" ? standing.lastWorked : null
@@ -51,7 +50,7 @@ function UnifiHeading({ state }: { state: Read<View> }) {
     <div className="flex min-h-6 items-center gap-2">
       <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
       <CardTitle>UniFi</CardTitle>
-      {state.state === "failed" && <div className="contents" {...recovered}><FailedMark failed={state} what="UniFi" /></div>}
+      {state.state === "failed" && <Unread words="Unavailable" />}
       {trouble && (lastWorked
         ? <Fact lines={[{ name: "Last worked", words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
@@ -301,36 +300,27 @@ const CHECK_FIELD = "check-for-updates"
 /** Whether the page checks for a newer release: a box, saved at once, apart from Retention's Save, as a group's tick is. It is a
  * button with the checkbox's role, as a group's tick is. It shows what
  * is stored, or what it sent while its write is out. A busy box takes no click, and after a second stands at half strength, so
- * nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read it is drawn and takes no
- * click; a failed read is the cross in its place. */
+ * nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read, or after their read failed,
+ * whose Retry is Analytics', it is drawn and takes no click. */
 function CheckForUpdatesBox() {
   const settings = useRead(settingsRead)
-  const recovered = useRecovered(settings.state, () => document.getElementById(CHECK_FIELD))
   const write = useControl(actions.checkForUpdates)
   const busy = isPending(write.phase)
   const stored = settings.state === "read" ? settings.data.checkForUpdates : null
   const on = write.sent?.checkForUpdates ?? stored ?? false
   return (
     <Field orientation="horizontal" className="gap-2">
-      {settings.state === "failed"
-        ? <div className="contents" {...recovered}><FailedMark failed={settings} what="Check for updates" className="size-4 min-h-0 justify-center" /></div>
-        : (
-          <TickBox id={CHECK_FIELD} ticked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
-            onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check for updates" })} />
-        )}
-      {/* A failed read's cross names it already, and there is no box for the words to tick. */}
-      {settings.state === "failed"
-        ? <span aria-hidden className="leading-snug">Check for updates</span>
-        : <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>}
+      <TickBox id={CHECK_FIELD} ticked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
+        onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check for updates" })} />
+      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>
     </Field>
   )
 }
 
 /** Xray and the version that runs, always plain. An older core is its version, an arrow, and the release's muted, the value known
- * but not in effect, with nothing offered for it. A version not read is the muted dash alone. */
+ * but not in effect, with nothing offered for it. A version not read is the muted dash alone, as is a state read that failed. */
 function XrayFact({ state }: { state: Read<View> }) {
-  const recovered = useRecovered(state.state, keyFieldBack)
-  if (state.state === "failed") return <div className="flex min-h-7 items-center" {...recovered}><FailedMark failed={state} what="Xray" /></div>
+  if (state.state === "failed") return <div className="flex min-h-7 items-center"><Unread words="Unavailable" /></div>
   if (state.state === "waiting") return <VersionWaiting />
   const core = coreOf(state.data.core)
   if (core.kind === "unknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">Version not known</span></Quiet>
@@ -361,6 +351,9 @@ const SAVES = [actions.unifiKey.control, actions.settings.control].map((c) => `[
  * choice last in, or else a Save. */
 export function SettingsPage() {
   const state = useRead(stateRead)
+  /* The state read's failure stands once, over the parts it leaves at a dash, UniFi's and Xray's; its Retry hands the keys to the
+   * key field as the read lands. */
+  const recovered = useRecovered(state.state, keyFieldBack)
   const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
@@ -368,6 +361,7 @@ export function SettingsPage() {
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
   return (
     <>
+      {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
       <Analytics onDraft={onRetention} />
       <About state={state} />

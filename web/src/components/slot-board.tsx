@@ -13,7 +13,7 @@ import { ExitMenu } from "@/components/exit-menu"
 import { NAME_REFUSALS, NameEdit, type NameEditHandle } from "@/components/name-edit"
 import { BusyButton, DraftActions } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
-import { EmptyState, useRead, type Read } from "@/components/page"
+import { EmptyState, ReadFailed, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { ActionButton, ACTIVE_ROW, routeOf, RouteState, useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { UNIFI_PART, UnifiCard } from "@/components/app-shell"
 import { showTile } from "@/components/nav"
@@ -714,9 +714,11 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   )
 }
 
-/** The board of VPN Clients. */
+/** The board of VPN Clients. A server list whose read failed with nothing to show stands once over the tiles, its Retry handing the
+ * keys to the board's first control as it lands, and leaves each tile's server at a dash. */
 export function Board({ data }: { data: View }) {
   const list = useRead(serversRead)
+  const recovered = useRecovered(list.state, ({ parent }) => firstControl(parent?.querySelector("[aria-label='VPN Clients']")))
   const servers = useServerIndex()
   const board = boardBoxes(data.slots, data.vpnClients)
   const { offline } = boardOutages(data.slots)
@@ -734,6 +736,7 @@ export function Board({ data }: { data: View }) {
   return (
     <>
       {offline.length > 0 && <OfflineSummary failed={offline} />}
+      {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <ul className={BOARD_GRID} aria-label="VPN Clients">
         {board.boxes.map((box) => box.kind === "slot"
           ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>

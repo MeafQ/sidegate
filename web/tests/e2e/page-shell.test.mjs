@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
+  servePage, addMenu, reconnectOf, unreachable, unreachableSince, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
   refreshButton, requests, rowOf, rule, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
@@ -125,13 +125,13 @@ describe("cards on a phone", () => {
 })
 
 describe("an unreachable gateway", () => {
-  test("17. stopping the daemon marks the top bar within 10 s with since when, dims what the page shows without moving it, and the mark goes once the reads after its start land", async () => {
+  test("17. stopping the daemon draws the banner under the top bar within 10 s with since when and Reconnect, dims what the page shows, moves nothing in the top bar or the list, and the banner goes once the reads after its start land", async () => {
     /* A WAN that is up has no mark, so the WAN is down for its globe to be seen dimmed. */
     daemon.set({ wan: "down" })
     const { page, close } = await open("")
     try {
       await tile(page, "EU").waitFor()
-      const mark = page.getByRole("button", { name: /^Gateway unreachable/ })
+      const mark = unreachable(page)
       const looks = (selectors) => page.evaluate((selectors) => selectors.map((selector) => {
         const el = document.querySelector(selector)
         const r = el.getBoundingClientRect()
@@ -141,20 +141,22 @@ describe("an unreachable gateway", () => {
       }), selectors)
       const SHOWN = ['header button[aria-label="WAN down"]', "nav[aria-label=Main]", "[data-slot=main] > div > div > *"]
       const before = await looks(SHOWN)
-      assert.equal(await mark.count(), 0, "no mark while connected")
+      assert.equal(await mark.count(), 0, "no banner while connected")
       assert.deepEqual(before.map((l) => l.opacity), [1, 1, 1], "nothing dimmed while connected")
       daemon.stop()
       const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
       const early = clock()
       await mark.waitFor({ timeout: 10_000 })
-      const said = await mark.getAttribute("aria-label")
+      const said = await unreachableSince(page)
       assert.ok([early, clock()].map((t) => `Gateway unreachable since ${t}`).includes(said), said)
-      await mark.hover()
-      await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ") === `Offline since ${said.split("since ")[1]}`, "its card, the page's Card, names since when")
-      await page.mouse.move(0, 0)
+      await reconnectOf(page).waitFor()
+      assert.equal(await page.locator('header [aria-label^="Gateway unreachable"]').count(), 0, "no mark of it in the top bar")
+      const header = await page.locator("[data-slot=main] > header").boundingBox()
+      const banner = await mark.boundingBox()
+      assert.equal(Math.round(banner.y), Math.round(header.y + header.height), "the banner straight under the top bar")
       await until(async () => (await looks(SHOWN)).every((l) => l.opacity === 0.5), "the WAN globe, the list and the page dimmed")
-      assert.deepEqual((await looks(SHOWN)).map((l) => l.box), before.map((l) => l.box), "nothing moved")
-      assert.equal((await looks(['header button[aria-label^="Gateway unreachable"]']))[0].opacity, 1, "the mark itself at full strength")
+      assert.deepEqual((await looks(SHOWN.slice(0, 2))).map((l) => l.box), before.slice(0, 2).map((l) => l.box), "nothing in the top bar or the list moved")
+      assert.equal((await looks(["[data-slot=connection-banner]"]))[0].opacity, 1, "the banner itself at full strength")
 
       daemon.set({ readDelay: { "api/state": 1500 } })
       const restarted = daemon.log().length
@@ -164,15 +166,43 @@ describe("an unreachable gateway", () => {
       daemon.stop()
       await until(() => stateRead().status === 200, "the read asked before the second stop landed")
       await page.waitForTimeout(300)
-      assert.equal(await mark.count(), 1, "a read landing after a second drop leaves the mark")
-      assert.equal(await mark.getAttribute("aria-label"), said, "a read landing after a second drop leaves the page disconnected since the first")
+      assert.equal(await mark.count(), 1, "a read landing after a second drop leaves the banner")
+      assert.equal(await unreachableSince(page), said, "a read landing after a second drop leaves the page disconnected since the first")
 
       daemon.start()
       await until(() => daemon.sseClients() > 0, "the stream back again", 20_000)
-      assert.equal(await mark.count(), 1, "still marked while the reads after the start are out")
+      assert.equal(await mark.count(), 1, "still drawn while the reads after the start are out")
       await mark.waitFor({ state: "detached", timeout: 5000 })
       assert.deepEqual((await looks(SHOWN)).map((l) => l.opacity), [1, 1, 1], "nothing dimmed once connected")
     } finally {
+      await close()
+    }
+  })
+
+  test("17. Reconnect tries the feed at once: pressed while the gateway is still down it spins and the banner stays since its first time, and pressed once it is back the banner goes long before the feed's own next try, the page current", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      daemon.stop()
+      await unreachable(page).waitFor({ timeout: 10_000 })
+      const said = await unreachableSince(page)
+      /* Four failed tries in, the feed's own next one is 8 s off, and one more failure makes it 16. */
+      await page.waitForTimeout(7500)
+      const reconnect = reconnectOf(page)
+      await reconnect.click()
+      await until(async () => (await reconnect.getAttribute("aria-busy")) === "true", "Reconnect spins while its try is out", 2000).catch(() => {})
+      await until(async () => (await reconnect.getAttribute("aria-busy")) === null, "and stops once the try is lost")
+      assert.equal(await unreachableSince(page), said, "still unreachable since the first drop")
+      daemon.renameSlot("eu", "Europe")
+      daemon.start()
+      const pressed = Date.now()
+      await reconnect.click()
+      await unreachable(page).waitFor({ state: "detached", timeout: 5000 })
+      assert.ok(Date.now() - pressed < 5000, "gone before the feed's own next try")
+      await tile(page, "Europe").waitFor()
+      assert.equal(await page.locator("[data-stale]").count(), 0, "the page no longer dimmed")
+    } finally {
+      daemon.start()
       await close()
     }
   })
@@ -184,7 +214,7 @@ describe("an unreachable gateway", () => {
       const failed = page.locator("[data-slot=main] [data-read-failed]")
       await failed.getByRole("button", { name: "Retry" }).waitFor()
       daemon.stop()
-      await page.getByRole("button", { name: /^Gateway unreachable/ }).waitFor({ timeout: 10_000 })
+      await unreachable(page).waitFor({ timeout: 10_000 })
       const strength = (locator) => locator.evaluate((el) => { let o = 1; for (let n = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity); return o })
       await until(async () => (await strength(page.getByRole("button", { name: "Filter", exact: true }))) === 0.5, "the toolbar dimmed")
       assert.equal(await strength(failed), 1, "the failed read's words at full strength")
@@ -196,14 +226,14 @@ describe("an unreachable gateway", () => {
     }
   })
 
-  test("17. with the stream back and every read answering 502, the mark stays with its first time, and the next state read that lands clears it", async () => {
+  test("17. with the stream back and every read answering 502, the banner stays with its first time, and the next state read that lands clears it", async () => {
     const { page, close } = await open("")
     try {
       await tile(page, "EU").waitFor()
-      const mark = page.getByRole("button", { name: /^Gateway unreachable/ })
+      const mark = unreachable(page)
       daemon.stop()
       await mark.waitFor({ timeout: 10_000 })
-      const said = await mark.getAttribute("aria-label")
+      const said = await unreachableSince(page)
 
       const READS = ["api/session", "api/state", "api/servers", "api/switches", "api/replaced", "api/settings", "api/update"]
       daemon.set({ readFails: Object.fromEntries(READS.map((path) => [path, Infinity])) })
@@ -213,8 +243,8 @@ describe("an unreachable gateway", () => {
       await until(() => daemon.sseClients() > 0, "the stream back", 20_000)
       await until(() => failedStateReads() >= 1, "the state read after the start answered 502, with no retry of its own")
       await page.waitForTimeout(500)
-      assert.equal(await mark.count(), 1, "a failed state read leaves the mark")
-      assert.equal(await mark.getAttribute("aria-label"), said, "a failed state read leaves the page disconnected since the first")
+      assert.equal(await mark.count(), 1, "a failed state read leaves the banner")
+      assert.equal(await unreachableSince(page), said, "a failed state read leaves the page disconnected since the first")
 
       daemon.set({ readFails: {} })
       daemon.renameSlot("eu", "EU")
@@ -224,7 +254,7 @@ describe("an unreachable gateway", () => {
     }
   })
 
-  test("17. a first state read asked before the stream dropped and answered after it is back clears no mark: the page reads the state again and shows the change made meanwhile", async () => {
+  test("17. a first state read asked before the stream dropped and answered after it is back clears no banner: the page reads the state again and shows the change made meanwhile", async () => {
     const { page, close } = await open("")
     try {
       await tile(page, "EU").waitFor()
@@ -242,7 +272,7 @@ describe("an unreachable gateway", () => {
       const stateReads = () => daemon.log().slice(asked).filter((r) => r.method === "GET" && r.path === BASE + "api/state")
       await page.reload({ waitUntil: "commit" })
       await until(() => stateReads().length === 1 && daemon.sseClients() > 0, "the first state read answered by the daemon, held, and the stream open")
-      const mark = page.getByRole("button", { name: /^Gateway unreachable/ })
+      const mark = unreachable(page)
       daemon.set({ eventsFail: 1 })
       daemon.dropEvents()
       await mark.waitFor({ timeout: 10_000 })
@@ -285,9 +315,9 @@ describe("waiting, a failed read and an empty list", () => {
     daemon.set({ analyticsFails: true })
     const { page, close } = await open("sources/unlimited", { width: 1280 })
     try {
-      const mark = headingOf(page).getByRole("button", { name: /^The week: / })
-      await mark.waitFor()
-      assert.equal((await placeOf(mark.locator("svg").locator(".."))).width, 100, "a week that failed keeps the place")
+      const dash = headingOf(page).getByText("Week unavailable", { exact: true }).locator("..")
+      await dash.waitFor()
+      assert.equal((await placeOf(dash)).width, 100, "a week that failed keeps the place")
     } finally {
       await close()
     }
@@ -663,27 +693,17 @@ describe("Events", () => {
     }
   })
 
-  test("17. once the server list's read has failed a move's servers are the muted failed mark, whose card holds the reason and Retry, never Unknown server", async () => {
+  test("17. once the server list's read has failed a move's servers are a quiet dash each, heard as unavailable, with no card of their own, never Unknown server", async () => {
     daemon.set({ switches: [event("s1", "failureMove", [probe])], readFails: { "api/servers": 10 } })
     for (const width of [1280, 390]) {
       const { page, close } = await open("events", { width })
       try {
         const row = page.locator("li").filter({ hasText: "Server failed" })
-        const marks = row.getByRole("button", { name: "Server: HTTP 502", exact: true })
-        await until(async () => (await marks.count()) === 2, `${width} px: from and to, each the failed mark`)
+        const dashes = row.getByText("Server unavailable", { exact: true })
+        await until(async () => (await dashes.count()) === 2, `${width} px: from and to, each the dash`)
         assert.doesNotMatch(await page.locator("main").innerText(), /Unknown server/)
-        assert.equal(await toneOf(marks.first()), "muted", `${width} px: muted, as every failed read's mark`)
-        await marks.first().click()
-        const why = card(page)
-        await why.getByRole("button", { name: "Retry" }).waitFor()
-        assert.equal((await why.innerText()).replace(/\s+/g, " ").trim(), "HTTP 502 Retry", `${width} px: its card holds the reason and Retry`)
-        assert.equal(await row.getByRole("table").count(), 0, `${width} px: the click opened the card, not the move's signals`)
-        if (width === 390) {
-          daemon.set({ readFails: {} })
-          await why.getByRole("button", { name: "Retry" }).click()
-          await row.getByText("Amsterdam").first().waitFor()
-          assert.equal(await marks.count(), 0, "Retry reads the list, and the names stand")
-        }
+        assert.equal(await row.getByRole("button", { name: /^Server: / }).count(), 0, `${width} px: no failed mark's button`)
+        assert.equal(await toneOf(dashes.first().locator("..")), "muted", `${width} px: muted`)
       } finally {
         await close()
       }

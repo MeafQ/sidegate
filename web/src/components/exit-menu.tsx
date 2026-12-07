@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
-import { NoMatch, ReadFailed, failureOf, type FailedRead, type Read } from "@/components/page"
+import { NoMatch, ReadFailed, Unread, failureOf, type FailedRead, type Read } from "@/components/page"
 import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
@@ -500,7 +500,7 @@ export function ExitMenu(props: ExitMenuProps) {
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
-            : value.kind === "server" && !servers.has(value.server) && failed ? <FaultIcon tone="bad" muted />
+            : value.kind === "server" && !servers.has(value.server) && failed ? <Unread words="Server unavailable" />
             : <span className="truncate" title={tone && trouble ? `${words(value)} · ${trouble.words}` : words(value)}>{words(value)}</span>}
         </span>
       </PickerTrigger>

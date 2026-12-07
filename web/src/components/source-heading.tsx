@@ -10,7 +10,7 @@ import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
-import { FailedMark, failureOf, useRead } from "@/components/page"
+import { Unread, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
 import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
@@ -208,12 +208,11 @@ function WeekCard({ week, children }: { week: Week; children: ReactNode }) {
 
 /** "7d" muted, the week's 100px strip, then from 7 failovers their count in the trouble's colour. Its card is the week's readout
  * over the same line larger, for a week never used too. Until the read lands, "7d" stands with a skeleton the strip's width and a
- * spinner where the count goes, so nothing moves when it lands. A read that failed leaves the muted mark in the strip's place,
- * whose card holds the reason and Retry. */
+ * spinner where the count goes, so nothing moves when it lands. A read that failed leaves a quiet dash in the strip's room. */
 function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnType<typeof analyticsRead>; trouble: Trouble | null }) {
   const failed = failureOf(useRead(asked))
   if (!week) {
-    if (failed) return <FailedMark failed={failed} what="The week" className={ON_LINE} markClassName={cn(STRIP, "justify-center")}><span>7d</span></FailedMark>
+    if (failed) return <span className={ON_LINE}><Quiet>7d</Quiet><Unread words="Week unavailable" className={cn(STRIP, "flex items-center justify-center")} /></span>
     return (
       <span role="status" aria-label="Loading history…" className={ON_LINE}>
         <Quiet>7d</Quiet>

@@ -11,7 +11,7 @@ import { NEW_GROUP } from "@/components/group-form"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { boardOutages, LISTS, NEW_ROUTE, referencedServers, routeAt, routeTroubles } from "@/lib/slots"
 import { GroupDot } from "@/components/server"
-import { FailedMark, failureOf, useRead } from "@/components/page"
+import { useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
 import { EntityIcon } from "@/components/entity"
 import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
@@ -144,20 +144,20 @@ const AnnouncementMark = () => (
 )
 
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
- * order. Each wraps whole, and a muted " ·" ends the line it parts. `aside` is a control in the count's place, outside the link,
- * as a failed read's mark is. `offered` is the release a newer one's mark names there. `notice` marks an unread provider message. */
-function ListItem({ to, label, count, media, troubles = [], at, rating, aside, offered, notice = false, onClick }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; aside?: ReactNode; offered?: string; notice?: boolean; onClick?: (e: MouseEvent) => void }) {
-  const item = (
+ * order. Each wraps whole, and a muted " ·" ends the line it parts. A count whose read failed is a quiet dash. `offered` is the
+ * release a newer one's mark names there. `notice` marks an unread provider message. */
+function ListItem({ to, label, count, media, troubles = [], at, rating, offered, notice = false, onClick }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; offered?: string; notice?: boolean; onClick?: (e: MouseEvent) => void }) {
+  return (
     <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
       <Link to={to} aria-current={at ? "page" : undefined} onClick={onClick}>
         {media && <ItemMedia className={MEDIA}>{media}</ItemMedia>}
         <ItemContent className="gap-1">
           <ItemTitle className="justify-between gap-2 font-normal">
             <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
-            {(notice || aside || count !== undefined || offered !== undefined) && (
+            {(notice || count !== undefined || offered !== undefined) && (
               <span className="ml-auto flex shrink-0 items-center gap-1.5">
                 {notice && <AnnouncementMark />}
-                {aside ? <span aria-hidden className="size-3.5 shrink-0" /> : count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
+                {count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
                 {offered !== undefined && <UpdateMark version={offered} />}
               </span>
             )}
@@ -176,8 +176,6 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, aside, o
       </Link>
     </Item>
   )
-  if (!aside) return item
-  return <div data-slot="card-row" className="relative">{item}<span className="absolute inset-y-0 right-1 flex items-center">{aside}</span></div>
 }
 
 const CountSpinner = () => <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3 shrink-0" />
@@ -217,15 +215,14 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
   const { all, rows, standings, list: servers } = useStandings()
   const lists = useListsTrouble()
   const board = useBoardTrouble()
-  const listFailed = failureOf(servers)
   /* Until the server list lands every count waits alike, and once its read failed none does. */
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
   /* Opened only once the menu has closed, since an open menu holds focus and the new draft's name needs it. */
   const draftTo = useRef<string | null>(null)
-  const { ref: list, root: listRoot, mask, clear } = useFadedEdges<HTMLDivElement>((root) => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]"))
+  const { ref: list, root: listRoot, mask } = useFadedEdges<HTMLDivElement>((root) => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]"))
   const read = view.data !== undefined
   /* An entry's dot is its own once the server list is read. Until then, and while that read has failed, the list opens at its
-   * top, where All servers says why every count is a dash. */
+   * top, at All servers. */
   const revealed = servers.state === "read" ? reveal : null
   useEffect(() => {
     if (revealed && read) listRoot?.querySelector(`[data-rating=${revealed}]`)?.scrollIntoView({ block: "start" })
@@ -259,12 +256,10 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
       {/* The scrollbar floats over the list and takes no room, so a row here is as wide as Dashboard. The margin and padding leave
           room for a focused entry's ring, and the block display lets a long name be cut where the scroller's table would grow. */}
       <ScrollArea ref={list} style={{ ["--edges" as string]: mask }} className="-mx-2 -my-1 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:[mask-image:var(--edges)] [&_[data-slot=scroll-area-viewport]>div]:block!">
-        <div className="flex flex-col gap-3 px-2 py-1" onClick={(e) => { const row = e.target instanceof Element && e.target.closest("[data-slot=card-row]"); if (row) clear(row) }}>
+        <div className="flex flex-col gap-3 px-2 py-1">
           {!view.data ? <ListWaiting failed={viewFailed} /> : (
             <>
-              {/* The server list's failed read stands on All servers too, since a phone's sheet covers the page that says it. */}
-              <ListItem to="/servers" at={pathname === "/servers"} label="All servers" count={listed(all.length)} media={<EntityIcon kind="all" />}
-                aside={listFailed && <FailedMark failed={listFailed} what="All servers" className="px-1.5" />} />
+              <ListItem to="/servers" at={pathname === "/servers"} label="All servers" count={listed(all.length)} media={<EntityIcon kind="all" />} />
               {section("Sources", sources)}
               {section("Groups", groups)}
               {routes.length > 0 && (

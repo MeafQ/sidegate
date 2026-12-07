@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: Settings and updates.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { servePage, daemon, nav, open, requests, shownWords, tile, toast, toneOf, until } from "./page-harness.mjs"
+import { servePage, daemon, nav, open, requests, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -285,7 +285,7 @@ describe("Settings", () => {
     }
   })
 
-  test("17. About names sidegate's version as the build says it, a release's tag or a checkout's, and a failed read of it is the cross whose card retries", async () => {
+  test("17. About names sidegate's version as the build says it, a release's tag or a checkout's, and a failed read of it is a quiet dash with no card of its own", async () => {
     const about = (page) => page.locator("main [data-slot=card]").filter({ has: page.getByText("About", { exact: true }) })
     for (const version of ["v0.1.0", "dev-7990743"]) {
       daemon.set({ version, release: version === "v0.1.0" ? "0123456789ab" : null })
@@ -302,8 +302,11 @@ describe("Settings", () => {
     daemon.set({ version: "v0.1.0", release: "0123456789ab", readFails: { "api/update": 1 } })
     const { page, close } = await open("settings", { noCheck: true })
     try {
-      await about(page).getByRole("button", { name: "Version: HTTP 502" }).click()
-      await page.locator("[data-radix-popper-content-wrapper]").getByRole("button", { name: "Retry" }).click()
+      const dash = about(page).getByText("Version unavailable", { exact: true })
+      await dash.waitFor({ state: "attached" })
+      assert.equal(await toneOf(dash.locator("..")), "muted")
+      assert.equal(await about(page).getByRole("button", { name: /^Version: / }).count(), 0, "no failed mark's button")
+      await page.reload()
       await about(page).getByText("v0.1.0", { exact: true }).waitFor()
     } finally {
       await close()
@@ -672,29 +675,29 @@ describe("Settings", () => {
     }
   })
 
-  test("17. a failed state read is UniFi's and Xray's cross, and its Retry pressed from the keys hands them on, never to the body", async () => {
+  test("17. a failed state read stands once over Settings with its reason and Retry, UniFi's and Xray's facts a quiet dash, and its Retry pressed from the keys hands them on, never to the body", async () => {
     let failing = true
     const { page, close } = await open("settings")
     try {
       await page.route("**/api/state", (r) => (failing && r.request().method() === "GET" ? r.fulfill({ status: 500, contentType: "text/html", body: "<h1>500</h1>" }) : r.continue()))
       await page.reload()
-      const unifi = page.getByRole("button", { name: "UniFi: HTTP 500" })
-      await unifi.waitFor()
-      await page.getByRole("button", { name: "Xray: HTTP 500" }).waitFor()
+      const failed = page.locator("[data-slot=main] [data-read-failed]")
+      await failed.getByRole("button", { name: "Retry" }).waitFor()
+      assert.equal(await failed.count(), 1, "one failed read for the state")
+      assert.match(await failed.innerText(), /HTTP 500/)
+      assert.equal(await page.locator("[data-slot=main]").getByText("Unavailable", { exact: true }).count(), 2, "UniFi's and Xray's dash")
+      assert.equal(await page.getByRole("button", { name: /^(UniFi|Xray): / }).count(), 0, "no failed mark's button")
       failing = false
-      await unifi.focus()
+      await failed.getByRole("button", { name: "Retry" }).focus()
       await page.keyboard.press("Enter")
-      const retry = page.locator("[data-radix-popper-content-wrapper]").getByRole("button", { name: "Retry" })
-      await retry.focus()
-      await page.keyboard.press("Enter")
-      await until(async () => (await unifi.count()) === 0, "the state read")
+      await until(async () => (await failed.count()) === 0, "the state read")
       await until(() => focusOffBody(page), "the keys handed on, not dropped to the body")
     } finally {
       await close()
     }
   })
 
-  test("17. a failed settings read keeps Analytics' heading around its Retry, and Retry from the keys, on it or the update read's, hands them on", async () => {
+  test("17. a failed settings read keeps Analytics' heading around its Retry, Check for updates a box that takes no press, and Retry from the keys hands them on", async () => {
     daemon.set({ readFails: { "api/settings": 1 } })
     const { page, close } = await open("settings", { noCheck: true })
     try {
@@ -702,22 +705,15 @@ describe("Settings", () => {
       const retry = analytics.getByRole("button", { name: "Retry" })
       await retry.waitFor()
       assert.equal(await analytics.getByText("Retention", { exact: true }).count(), 1, "its label kept too")
+      const check = page.getByRole("checkbox", { name: "Check for updates" })
+      assert.deepEqual([await check.isDisabled(), await check.getAttribute("aria-checked")], [true, "false"], "Check for updates drawn, taking no press")
+      assert.equal(await page.getByRole("button", { name: /^Check for updates: / }).count(), 0, "no failed mark's button")
       await retry.focus()
       await page.keyboard.press("Enter")
       await settingsRead(page)
       await until(() => focusOffBody(page), "the keys handed on as the settings land")
       assert.equal(await isFocused(retention(page, "30d")), true, "to the stored choice")
-
-      daemon.set({ readFails: { "api/update": 1 } })
-      await page.reload()
-      const version = page.getByRole("button", { name: "Version: HTTP 502" })
-      await version.focus()
-      await page.keyboard.press("Enter")
-      const again = page.locator("[data-radix-popper-content-wrapper]").getByRole("button", { name: "Retry" })
-      await again.focus()
-      await page.keyboard.press("Enter")
-      await page.locator("[data-slot=update-line]").waitFor()
-      await until(() => focusOffBody(page), "the keys handed on as the update read lands")
+      assert.equal(await check.isDisabled(), false, "Check for updates takes a press once the settings land")
     } finally {
       await close()
     }
@@ -764,7 +760,7 @@ describe("Updates", () => {
   const checks = () => requests("POST", "api/update/check")
   const retention = (page, word) => page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio", { name: word, exact: true })
   const picked = async (page) => (await page.getByRole("radiogroup", { name: "Retention" }).getByRole("radio", { checked: true }).innerText()).trim()
-  const unplugged = (page) => page.getByRole("button", { name: /^Gateway unreachable/ })
+  const unplugged = unreachable
   const loads = (page) => page.evaluate(() => performance.getEntriesByType("navigation")[0].type)
   async function press(page) {
     await updateButton(page).click()
