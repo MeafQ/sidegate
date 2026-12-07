@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
-import { ExternalLink, Fact } from "@/components/card"
+import { ExternalLink, Fact, Tip } from "@/components/card"
 import { DraftActions, NoAnswerRetry, StillSaving, TickBox } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { FailedMark, ReadFailed, firstControl, useRead, useRecovered, type Read } from "@/components/page"
@@ -57,9 +57,11 @@ function UnifiHeading({ state }: { state: Read<View> }) {
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
       {/* The green router says it in words too, so the state never rests on colour alone. */}
       {standing?.kind === "answered" && <span className="text-success">Connected</span>}
-      <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
-        <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
-      </Button>
+      <Tip lines={[{ words: "Open UniFi settings" }]}>
+        <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
+          <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
+        </Button>
+      </Tip>
     </div>
   )
 }

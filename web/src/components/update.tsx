@@ -3,7 +3,7 @@ import { ArrowRightIcon, CircleArrowUpIcon, RefreshCwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ExternalLink, Fact } from "@/components/card"
+import { ExternalLink, Fact, Tip } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { Cross, FailedMark, firstControl, useRead, useRecovered } from "@/components/page"
 import { FaultIcon, Quiet, ageLine } from "@/components/status"
@@ -82,7 +82,9 @@ function Check({ keys }: { keys: ReturnType<typeof useHoldsKeys> }) {
   const check = useCheck()
   return (
     <>
-      <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" title="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys} />
+      <Tip lines={[{ words: "Check now" }]}>
+        <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys} />
+      </Tip>
       {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">Up to date</span>}
     </>
   )
@@ -119,9 +121,11 @@ function UpdateLine({ standing }: { standing: Standing }) {
       <span className="flex min-h-7 items-center gap-1.5">
         {to ? <VersionLine running={version} next={to.version} heard=", newer " /> : <span className="tabular-nums">{version}</span>}
         {to?.notes && (
-          <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
-            <ExternalLink href={to.notes} label={`Notes for ${to.version}`} />
-          </Button>
+          <Tip lines={[{ words: `Notes for ${to.version}` }]}>
+            <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
+              <ExternalLink href={to.notes} label={`Notes for ${to.version}`} />
+            </Button>
+          </Tip>
         )}
       </span>
       {press?.kind === "check" && <Check keys={checkKeys} />}

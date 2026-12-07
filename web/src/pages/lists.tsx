@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Dotted, Fact, Tip, type Line } from "@/components/card"
+import { ActionCard, Dotted, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { EntityIcon, UsedBy } from "@/components/entity"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -168,7 +168,8 @@ function HoldsCount({ list, holds }: { list: MatchSourceView; holds: string }) {
     ...(s.ips > 0 ? [{ name: "IPs", words: count(s.ips) }] : []),
     { name: "Skipped", words: `${count(s.skipped)} ${s.skipped === 1 ? "line" : "lines"}` },
   ]
-  return <Fact lines={lines} className={cn("text-muted-foreground justify-center", quiet)}><Dotted>{holds}</Dotted></Fact>
+  const label = [holds, ...lines.map((l) => `${l.name} ${l.words}`)].join(". ")
+  return <ActionCard lines={lines} label={label} className={cn("text-muted-foreground items-center justify-center -mx-1.5 px-1.5 transition-colors hover:text-foreground", HOVER_GROUND, quiet)}><Dotted>{holds}</Dotted></ActionCard>
 }
 
 /** What a list holds, in red with its mark where none of it is usable; nothing before a feed's first snapshot. */
@@ -234,11 +235,9 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
         nextIn={nextIn}
         intervalSeconds={feed.refreshEverySeconds || DEFAULT_REFRESH}
         onRefresh={refresh.go}
-        failure={failing ? {
-          reason: whyFailed(feed),
-          worked,
-          card: <RefreshFailureCard reason={whyFailed(feed)} tone={tone} worked={worked} nextIn={nextIn} paused={feed.paused} pending={refresh.running} spinning={refresh.running} onRetry={refresh.go} />,
-        } : null}
+        failure={failing
+          ? <RefreshFailureCard reason={whyFailed(feed)} tone={tone} worked={worked} nextIn={nextIn} paused={feed.paused} pending={refresh.running} spinning={refresh.running} onRetry={refresh.go} />
+          : null}
       />
     </span>
   )

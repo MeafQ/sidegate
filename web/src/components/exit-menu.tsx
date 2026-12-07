@@ -281,7 +281,7 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
         <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
           {/* Its trouble in words before the rest, so its mark is never all that says it. */}
-          <Quiet className="min-w-0 truncate tabular-nums" title={trouble ? `${trouble.words} · ${summary}` : summary}>{trouble && <><FaultIcon tone={trouble.tone} className="mr-1 inline size-3 align-[-0.125em]" /><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
+          <Quiet className="min-w-0 truncate tabular-nums">{trouble && <><FaultIcon tone={trouble.tone} className="mr-1 inline size-3 align-[-0.125em]" /><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
       )}>
       <span className="min-w-0 flex-1 truncate">{route.name}</span>

@@ -440,7 +440,7 @@ describe("the Servers table", () => {
     })
   })
 
-  test("17. on a phone a tap on a server's chart reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
+  test("17. on a phone a tap on a server's chart in details reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
     const pinged = /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 9 \/ 13 ms$/
     const { page, close } = await open("servers", { width: 390, touch: true })

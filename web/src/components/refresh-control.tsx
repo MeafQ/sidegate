@@ -1,13 +1,12 @@
 /* Shared Refresh control and its failure popover card, used by Sources' heading and Rulesets' rows alike.
  *
  * Healthy: outlined [↻ 2h ago], click refreshes, hover Tip shows Next & Refresh interval.
- * Paused: quiet "Auto-refresh off" beside an untinted [↻]; if its last read failed, hover peeks the failure and click opens its card.
- * Failing: amber [↻ 3d ago] (or red [↻] before any snapshot); hover peeks the reason, Last worked and Next, and click pins the
- * failure card with them and Retry. The peek never stands over the open card. */
+ * Paused: quiet "Auto-refresh off" beside an untinted [↻]; if its last read failed, click opens its failure card.
+ * Failing: amber [↻ 3d ago] (or red [↻] before any snapshot); click opens the failure card with reason, Last worked, Next, and Retry. */
 import { useRef, useState, type ReactNode } from "react"
 import { RefreshCwIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Rows, Tip, type Line } from "@/components/card"
+import { closeActiveCard, Rows, Tip, type Line } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { FaultIcon, Quiet, ToneNote, TONE_TEXT } from "@/components/status"
 import { comesBack } from "@/lib/focus"
@@ -59,10 +58,7 @@ export function RefreshFailureCard({
   )
 }
 
-/** A failing refresh as its Refresh shows it: what its hover peeks, `reason` and `worked`, and the card a click pins. */
-export type RefreshFailing = { readonly reason: string; readonly worked: WorkedMark; readonly card: ReactNode }
-
-/** Outlined Refresh button with its Tip when healthy, and when failing its peek on hover and its failure Popover on a click. */
+/** Outlined Refresh button with its Tip when healthy, and when failing its failure Popover on click/tap (no hover peek). */
 export function RefreshControl({
   shown, heard, tone, autoOff, paused, turning, spinning, showReduced, nextIn, intervalSeconds, onRefresh, failure,
 }: {
@@ -78,17 +74,13 @@ export function RefreshControl({
   nextIn: Span
   intervalSeconds: number
   onRefresh: () => void
-  /** When non-null, hovering Refresh peeks the failure and clicking it opens its card in a Popover instead of firing immediately. */
-  failure: RefreshFailing | null
+  /** When non-null, clicking/tapping Refresh opens this failure card in a Popover instead of firing immediately. */
+  failure: ReactNode | null
 }) {
   const [open, setOpen] = useState(false)
-  const [peek, setPeek] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   /* The card goes with the failure, so the next failure's opens only at a click. */
-  if (!failure && (open || peek)) {
-    setOpen(false)
-    setPeek(false)
-  }
+  if (!failure && open) setOpen(false)
   const next: Line[] = paused
     ? [{ name: "Refresh", words: "Off" }]
     : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(intervalSeconds)}` }]
@@ -106,18 +98,13 @@ export function RefreshControl({
   )
   const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
   if (!failure) return <>{off}<Tip lines={next}>{button(onRefresh)}</Tip></>
-  const peeked: Line[] = [{ words: failure.reason, drawn: <Reason reason={failure.reason} tone={tone} /> }, ...failureRows(failure.worked, nextIn, paused)]
   return (
     <>
       {off}
-      <Popover open={open} onOpenChange={(on) => { setOpen(on); setPeek(false) }}>
-        {/* The peek is shut while the card is open, so the two never stand together. */}
-        <Tip lines={peeked} align="end" held={{ open: peek && !open, onOpenChange: setPeek }}>
-          <PopoverTrigger asChild ref={trigger}>{button()}</PopoverTrigger>
-        </Tip>
-        {/* The keys the card gives back to Refresh as it closes, as Esc does, aren't the reader reaching it: its peek stays shut. */}
+      <Popover open={open} onOpenChange={(on) => { if (on) closeActiveCard(); setOpen(on) }}>
+        <PopoverTrigger asChild ref={trigger} onPointerEnter={(e) => { if (e.pointerType === "mouse") closeActiveCard() }}>{button()}</PopoverTrigger>
         <PopoverContent align="end" className="border-border w-fit max-w-[min(18rem,calc(100vw-2rem))] gap-2 border text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
-          {failure.card}
+          {failure}
         </PopoverContent>
       </Popover>
     </>

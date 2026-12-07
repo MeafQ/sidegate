@@ -115,11 +115,13 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
       <div className={RULE_BODY}>
         <div className={RULE_ROW}>
           <span className={LEAD}>
-            <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`} title={still ? `Rule ${n}` : "Drag to reorder"}
-              aria-disabled={still || undefined}
-              className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
-              <GripVerticalIcon aria-hidden />
-            </Button>
+            <Tip lines={[{ words: still ? `Rule ${n}` : "Drag to reorder" }]}>
+              <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`}
+                aria-disabled={still || undefined}
+                className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+                <GripVerticalIcon aria-hidden />
+              </Button>
+            </Tip>
             <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
           </span>
           <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
@@ -139,9 +141,11 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
             <span className={LATENCY}>{segment}</span>
           </div>
           <span className={CONTROLS}>
-            <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} title="Remove" disabled={locked} onClick={onRemove} className="hidden @min-[52rem]/main:inline-flex">
-              <XIcon />
-            </Button>
+            <Tip lines={[{ words: "Remove" }]}>
+              <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} disabled={locked} onClick={onRemove} className="hidden @min-[52rem]/main:inline-flex">
+                <XIcon />
+              </Button>
+            </Tip>
             <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
           </span>
         </div>
@@ -177,34 +181,6 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
   const to = !manual && item.kind !== "gone" ? listAt(item.ref.source) : null
   const mark = trouble ? <FaultIcon tone={trouble.tone} className="size-3" /> : item.kind !== null && <EntityMark kind={rulesetKind(item.kind)} className="size-3" />
   const labelClass = cn("min-w-0 truncate", item.mono && "font-mono tracking-tight")
-  const chip = (
-    <span data-chip data-manual={manual || undefined} data-lit={lit ?? undefined} data-trouble={trouble?.tone}
-      className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble ? TONE_CHIP[trouble.tone] : manual && CHIP_MANUAL)}
-      title={manual ? item.label : undefined}>
-      {to ? (
-        <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={`${item.label}, open in Rulesets`} aria-describedby={trouble ? why : undefined}
-          className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-inset">
-          {mark}
-          <span ref={labelRef} className={labelClass}>
-            <LinkWords className="decoration-current/25 underline-offset-[3px]"><Found text={item.label} query={words} /></LinkWords>
-          </span>
-        </Link>
-      ) : (
-        <>
-          {mark}
-          <span ref={labelRef} className={labelClass}><Found text={item.label} query={words} /></span>
-        </>
-      )}
-      {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
-      <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} title={trouble ? undefined : "Remove"} disabled={locked} onClick={onRemove}
-        className={cn(REMOVE,
-          trouble ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
-          "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
-        <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
-      </button>
-    </span>
-  )
-  if (manual) return chip
   /* Delta-only peek: omit repeating the chip's full label unless the chip text actually truncated. */
   const lines = (): Line[] => {
     const el = labelRef.current
@@ -216,7 +192,36 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
       ? [{ words: item.label, drawn: <span className={cn(item.mono && "font-mono")}>{item.label}</span> }, detail]
       : [detail]
   }
-  return <Tip lines={lines}>{chip}</Tip>
+  const body = to ? (
+    <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={`${item.label}, open in Rulesets`} aria-describedby={trouble ? why : undefined}
+      className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-inset">
+      {mark}
+      <span ref={labelRef} className={labelClass}>
+        <LinkWords className="decoration-current/25 underline-offset-[3px]"><Found text={item.label} query={words} /></LinkWords>
+      </span>
+    </Link>
+  ) : (
+    <span className="inline-flex min-w-0 items-center gap-1" title={manual ? item.label : undefined}>
+      {mark}
+      <span ref={labelRef} className={labelClass}><Found text={item.label} query={words} /></span>
+    </span>
+  )
+  const removeButton = (
+    <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} disabled={locked} onClick={onRemove}
+      className={cn(REMOVE,
+        trouble ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+        "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
+      <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
+    </button>
+  )
+  return (
+    <span data-chip data-manual={manual || undefined} data-lit={lit ?? undefined} data-trouble={trouble?.tone}
+      className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble ? TONE_CHIP[trouble.tone] : manual && CHIP_MANUAL)}>
+      {manual ? body : <Tip lines={lines}>{body}</Tip>}
+      {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
+      {trouble ? removeButton : <Tip lines={[{ words: "Remove" }]}>{removeButton}</Tip>}
+    </span>
+  )
 }
 
 /** A troubled chip's reason, and what the rule still matches of its last snapshot: "Removed from bundle · using cached snapshot (14 domains)". */
@@ -281,13 +286,15 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, editing, onEdit
               {sorted.map(({ item, meta, lit }, place) => <Chip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
             </div>
           </div>
-          <PopoverTrigger asChild>
-            <button type="button" data-part="matches" aria-label={`Add match to rule ${n}`}
-              title="Add match" aria-disabled={locked || undefined}
-              className="tap-none border-foreground/[0.08] text-muted-foreground hover:bg-foreground/[0.06] dark:border-border/60 dark:hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
-              <PlusIcon aria-hidden className="size-4" />
-            </button>
-          </PopoverTrigger>
+          <Tip lines={[{ words: "Add match" }]}>
+            <PopoverTrigger asChild>
+              <button type="button" data-part="matches" aria-label={`Add match to rule ${n}`}
+                aria-disabled={locked || undefined}
+                className="tap-none border-foreground/[0.08] text-muted-foreground hover:bg-foreground/[0.06] dark:border-border/60 dark:hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
+                <PlusIcon aria-hidden className="size-4" />
+              </button>
+            </PopoverTrigger>
+          </Tip>
         </>
       )}
     </div>
@@ -311,11 +318,13 @@ function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
   }
   return (
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={`More for ${named}`} title="More">
-          <EllipsisIcon />
-        </Button>
-      </DropdownMenuTrigger>
+      <Tip lines={[{ words: "More" }]}>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={`More for ${named}`}>
+            <EllipsisIcon />
+          </Button>
+        </DropdownMenuTrigger>
+      </Tip>
       <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
         <DropdownMenuItem disabled={locked} onSelect={() => { chosen.current = "edit" }}><ListPlusIcon />Edit matches</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />Move up</DropdownMenuItem>
