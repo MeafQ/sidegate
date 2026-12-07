@@ -256,7 +256,7 @@ describe("Rulesets", () => {
     }
   })
 
-  test("a healthy feed's Refresh fires immediately; a failing feed's Refresh peeks its failure on hover and opens the Sources-style failure popover with Retry", async () => {
+  test("a healthy feed's Refresh fires immediately; a failing feed's Refresh opens the Sources-style failure popover on click only (no hover peek)", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
@@ -264,15 +264,14 @@ describe("Rulesets", () => {
       await until(() => requests("POST", "api/lists/geoip/refresh").length === 1, "a healthy feed refreshes immediately")
       const failing = row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" })
       await failing.hover()
-      const peek = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Last worked" }).filter({ hasNotText: "Retry" })
-      await peek.getByText("Timeout", { exact: true }).waitFor()
-      assert.match(await peek.getByText("Timeout", { exact: true }).getAttribute("class"), /text-warning/, "the peek's reason in the button's amber")
+      await page.waitForTimeout(450)
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "hovering failing Refresh opens no duplicate peek popover")
       assert.equal(requests("POST", "api/lists/ads/refresh").length, 0, "a hover refreshes nothing")
       await failing.click()
       const card = page.locator("[data-slot=popover-content]").filter({ has: page.getByRole("button", { name: "Retry", exact: true }) })
       await card.getByText("Timeout", { exact: true }).waitFor()
       assert.match(await card.getByText("Timeout", { exact: true }).getAttribute("class"), /text-warning/, "the card's reason in the same amber")
-      await until(async () => (await peek.count()) === 0, "the peek gives way to the card")
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "only one failure popover opens")
       await card.getByText("Last worked", { exact: true }).waitFor()
       assert.equal(requests("POST", "api/lists/ads/refresh").length, 0, "clicking failing Refresh opens its card first")
       await card.getByRole("button", { name: "Retry", exact: true }).click()
@@ -280,9 +279,12 @@ describe("Rulesets", () => {
       await expand(page, "ads", "Ad feed")
       assert.equal(await detailOf(page, "ads").locator("[data-slot=trouble]").count(), 0, "no failing banner inside expanded detail")
       assert.equal(await detailOf(page, "ads").getByText(/skipped/i).count(), 0, "skipped lines aren't said in the detail")
-      /* A single feed that skipped lines dots its count, whose card says its exact counts and the skipped. */
+      /* A single feed that skipped lines dots its count, whose card opens on click/tap only (no hover peek). */
       const count = cell(page, "ads", 0).getByRole("button", { name: /^48\.2k domains/ })
       assert.equal(await count.locator("[data-slot=dotted]").innerText(), "48.2k domains")
+      await count.hover()
+      await page.waitForTimeout(450)
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "hovering dotted count opens no popover")
       await count.click()
       const facts = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Skipped" })
       assert.match(await facts.innerText(), /Domains\s+48,210\s+Skipped\s+31 lines/)

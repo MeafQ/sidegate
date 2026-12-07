@@ -228,11 +228,9 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
         nextIn={nextIn}
         intervalSeconds={feed.refreshEverySeconds || DEFAULT_REFRESH}
         onRefresh={refresh.go}
-        failure={failing ? {
-          reason: whyFailed(feed),
-          worked,
-          card: <RefreshFailureCard reason={whyFailed(feed)} tone={tone} worked={worked} nextIn={nextIn} paused={feed.paused} pending={refresh.running} spinning={refresh.running} onRetry={refresh.go} />,
-        } : null}
+        failure={failing
+          ? <RefreshFailureCard reason={whyFailed(feed)} tone={tone} worked={worked} nextIn={nextIn} paused={feed.paused} pending={refresh.running} spinning={refresh.running} onRetry={refresh.go} />
+          : null}
       />
     </span>
   )

@@ -427,7 +427,7 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. on touch a tap opens a fact's card, and a second tap, a tap elsewhere or Esc closes it; a long press shows Refresh's card and refreshes nothing, and a tap refreshes", async () => {
+  test("17. on touch a tap toggles a fact's card, a tap on Refresh refreshes, and touch long-press never blocks native contextmenu on links or buttons", async () => {
     seedTroubled()
     const { page, context, close } = await open("sources/steady", { width: 360, touch: true })
     try {
@@ -453,12 +453,11 @@ describe("a source's heading", () => {
       const cdp = await context.newCDPSession(page)
       const at = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }]
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at })
-      await page.waitForTimeout(800)
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-      await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ").trim() === "Next in 3h Refresh every 6h", "a long press shows Refresh's card, its next run and how often")
-      await page.waitForTimeout(300)
-      assert.equal(requests("POST", "api/sources/steady/refresh").length, 0, "a long press refreshes nothing")
-      await page.getByRole("table", { name: "Servers" }).tap({ position: { x: 10, y: 10 } })
+      await page.waitForTimeout(600)
+      const contextCancelled = await refresh.evaluate((el) => !el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })))
+      assert.equal(contextCancelled, false, "long press never blocks native contextmenu")
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] })
+      assert.equal(await open(), false, "long press opens no fake tooltip")
       await refresh.tap()
       await until(() => requests("POST", "api/sources/steady/refresh").length === 1, "a tap refreshes")
       assert.equal(await open(), false, "a tap shows no card")
@@ -467,21 +466,44 @@ describe("a source's heading", () => {
     }
   })
 
-  test("17. on touch a long press the browser cancels takes no later tap from its button: the next tap refreshes", async () => {
+  test("17. hover cards: mouse click closes open Fact, switching Tip buttons is instant with zero overlap, and Account/Support links carry no native title or blocked contextmenu", async () => {
     seedTroubled()
-    const { page, context, close } = await open("sources/steady", { width: 360, touch: true })
+    const { page, close } = await open("sources/steady", { width: 1280 })
     try {
-      const refresh = refreshButton(page)
-      await refresh.waitFor()
-      const box = await refresh.boundingBox()
-      const cdp = await context.newCDPSession(page)
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] })
-      await page.waitForTimeout(800)
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] })
-      await until(() => card(page).isVisible().catch(() => false), "the long press showed Refresh's card")
-      await page.getByRole("table", { name: "Servers" }).tap({ position: { x: 10, y: 10 } })
-      await refresh.tap()
-      await until(() => requests("POST", "api/sources/steady/refresh").length === 1, "the tap refreshes")
+      const heading = headingOf(page)
+      /* 1. No double tooltips (native title) on Tip-wrapped Account/Support links. */
+      const account = heading.getByRole("link", { name: /^Account\b/ })
+      const support = heading.getByRole("link", { name: /^Support\b/ })
+      const settings = heading.getByRole("button", { name: /^Settings for\b/ })
+      assert.equal(await account.getAttribute("title"), null, "Account link has no native title doubling Tip")
+      assert.equal(await support.getAttribute("title"), null, "Support link has no native title doubling Tip")
+      const linkMenuBlocked = await account.evaluate((el) => !el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })))
+      assert.equal(linkMenuBlocked, false, "Account link keeps native contextmenu for copy-link")
+
+      /* 2. Switching between Tip buttons is instant (warm 0ms) with at most 1 popover (zero overlap). */
+      await settings.hover()
+      await until(async () => (await card(page).innerText().catch(() => "")).trim() === "Settings", "cold hover opens Settings tip")
+      const t0 = Date.now()
+      await account.hover()
+      await until(async () => (await card(page).innerText().catch(() => "")).trim() === "Account", "warm switch opens Account tip")
+      const switchMs = Date.now() - t0
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "zero overlapping popovers on switch")
+      assert.ok(switchMs < 200, `warm switch should be immediate (<200ms), got ${switchMs}ms`)
+      await support.hover()
+      await until(async () => (await card(page).innerText().catch(() => "")).trim() === "Support", "warm switch opens Support tip")
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "still only one popover")
+
+      /* 3. Mouse click on an open Fact closes it and keeps it closed until pointer leaves. */
+      const expiry = heading.getByRole("button", { name: /^Expires in 40d/ })
+      await expiry.hover()
+      await until(async () => await card(page).isVisible().catch(() => false), "hover opens Fact card")
+      await expiry.click()
+      await until(async () => (await page.locator("[data-radix-popper-content-wrapper]").count()) === 0, "mouse click closes open Fact card")
+      await page.waitForTimeout(350)
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "Fact stays closed while pointer remains on trigger")
+      await expiry.click()
+      await until(async () => await card(page).isVisible().catch(() => false), "clicking again reopens Fact card")
+      await page.mouse.move(0, 0)
     } finally {
       await close()
     }
@@ -1585,13 +1607,14 @@ describe("a source's heading", () => {
       assert.equal(await page.locator("tbody th", { hasText: "Amsterdam" }).locator("[data-slot=dotted]").count(), 0, "a config that skipped nothing counts its servers plainly")
       assert.match(await page.locator("tbody th", { hasText: "Amsterdam" }).innerText(), /Amsterdam\s+1 server$/)
       const loose = page.getByRole("button", { name: /^(\d+ of )?\d+ servers?\. 2 entries skipped\. Warsaw · proxy: Insecure TLS\. Entry 9: Malformed$/ })
-      /* A hover peeks the entries alone; a click pins them with Support. */
+      /* Click/tap only: hovering opens no duplicate peek popover; clicking opens the card with Support. */
       await page.mouse.move(0, 0)
       await loose.hover()
-      await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed", "the count beside Search peeks its entries")
+      await page.waitForTimeout(450)
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "hovering skipped count opens no peek popover")
       await loose.click()
-      await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed Support", "and a click pins them with Support")
-      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "the peek gives way to the card")
+      await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed Support", "clicking opens the skipped card with Support")
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "only one popover opens")
       const rows = await rowsOf(card(page))
       assert.deepEqual(new Set(rows.map((r) => Math.round(r.value))).size, 1, "the count and the reasons share one edge")
       assert.deepEqual(new Set(rows.slice(1).map((r) => Math.round(r.nameLeft))).size, 1, "the entries line up with Skipped's name")

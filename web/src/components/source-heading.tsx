@@ -384,7 +384,7 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
       nextIn={nextIn}
       intervalSeconds={interval}
       onRefresh={() => r.go("heading")}
-      failure={!worked || !r.refresh.failing || !failing || listsNone ? null : { reason: failedWhy(r.refresh), worked, card: <RefreshFailure r={r} way="card" tone={tone} /> }}
+      failure={!worked || !r.refresh.failing || !failing || listsNone ? null : <RefreshFailure r={r} way="card" tone={tone} />}
     />
   )
 }
