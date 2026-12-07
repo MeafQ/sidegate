@@ -291,11 +291,9 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
 }
 
 /** A card on a control that has its own action: a button's longer name, or what its action will do. Its owner can hold whether it
- * is open, and draw more than lines in it, as a server name's week does: `card` is given what draws the card around its content, and
- * says itself when it stands. That content sets its own width, and the card is as wide as it and no wider than the screen less
- * 32px. `level` places its card as it places a fact's (`Fact`). */
-export function Tip({ lines, opens = "button", held, side, align, level, card, children }: {
-  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; align?: Align; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
+ * is open. `level` places its card as it places a fact's (`Fact`). */
+export function Tip({ lines, opens = "button", held, side, align, level, children }: {
+  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; align?: Align; level?: boolean
   children: ReactElement<{ onClick?: (e: MouseEvent) => void }>
 }) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard(opens, held)
@@ -304,7 +302,7 @@ export function Tip({ lines, opens = "button", held, side, align, level, card, c
   return (
     <>
       <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>
-      {card ? card((content) => <OpenCard {...at} lines={resolveLines(lines)} aria-hidden className="max-w-[calc(100vw-2rem)]">{content}</OpenCard>) : open && <OpenCard {...at} lines={resolveLines(lines)} />}
+      {open && <OpenCard {...at} lines={resolveLines(lines)} />}
     </>
   )
 }

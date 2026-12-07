@@ -4,8 +4,8 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, usePlotArea, XAxis, YAxi
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { Spinner } from "@/components/ui/spinner"
 import { MarkSlot } from "@/components/card"
-import { failedWords, ReadFailed } from "@/components/page"
-import { FaultIcon, Quiet } from "@/components/status"
+import { ReadFailed } from "@/components/page"
+import { Quiet } from "@/components/status"
 import { cn } from "@/lib/utils"
 import { BUCKET_SECONDS, dayTicks, lastWeek, serverHistory, serverWeek, type DayTick, type ServerPoint } from "@/lib/analytics"
 import { useNow } from "@/lib/clock"
@@ -182,24 +182,23 @@ export type ServerWeek = { state: "loading" } | { state: "failed"; error: unknow
 
 const LOADING: ServerWeek = { state: "loading" }
 
-/** Reads a server's last week for the card or dialog's opening `opening`, a number each new opening changes, or for none while it
- * is null, so each opens at the size of what it shows. A week counts once a read has landed since the opening, or the one before
+/** Reads a server's last week for the dialog's opening `opening`, a number each new opening changes, so each opens at the size
+ * of what it shows. A week counts once a read has landed since the opening, or the one before
  * was still fresh when it asked; the query's count of landings tells, since a clock set back would put a landing before its
  * opening. What it shows then stays until the next opening, so no later read resizes what is open. */
-export function useServerWeek(server: ServerView, opening: number | null): ServerWeek {
+export function useServerWeek(server: ServerView, opening: number): ServerWeek {
   const { from, to } = useMemo(() => lastWeek(), [])
   const asked = { from, to, bucketSeconds: BUCKET_SECONDS, lineages: [server.id] }
-  const report = useAnalytics(asked, opening !== null)
+  const report = useAnalytics(asked, true)
   const query = useQueryClient().getQueryState(keys.analytics(asked))
   const landings = (query?.dataUpdateCount ?? 0) + (query?.errorUpdateCount ?? 0)
   const [opened, setOpened] = useState<{ opening: number; landings: number; week: ServerWeek } | null>(null)
   /* Enabling the read fetches a stale week. An opening while it is already enabled has to ask itself. */
   useEffect(() => {
-    if (opening !== null && report.isStale && !report.isFetching) void report.refetch()
+    if (report.isStale && !report.isFetching) void report.refetch()
     // Each opening asks once, from what its own render read.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [opening])
-  if (opening === null) return LOADING
   const current = opened?.opening === opening ? opened : { opening, landings, week: LOADING }
   if (current.week.state !== "loading") return current.week
   const landed = landings > current.landings
@@ -215,9 +214,6 @@ export function useServerWeek(server: ServerView, opening: number | null): Serve
   if (current !== opened || week !== LOADING) setOpened({ ...current, week })
   return week
 }
-
-/** A server's name card's content: the readout's line with the four-digit pair, so it never wraps, and inside the 16px gutter. */
-const CARD_WIDTH = "w-[min(20rem,calc(100vw-4rem))]"
 
 /** The chart's frame with no line in it: the week's days, its failovers' dashed lines as a plot draws them, and what stands in
  * place of the lines. The ms axis draws its unit as its one tick, at the top, so it stands where a week with readings has its top
@@ -242,19 +238,18 @@ function EmptyChart({ points, children }: { points: ServerPoint[]; children: Rea
 /** A week's ping per six hours under its readout. The place the pointer, a finger or the keys are on reads in the readout and is
  * the band on the plot. In the details the chart takes focus, so the arrow keys move the place, and focus leaving it returns to
  * the week. A press off the plot has let the place go already, as it starts and before it moves focus, so the blur is the keys'. */
-function WeekPlot({ points, card }: { points: ServerPoint[]; card: boolean }) {
+function WeekPlot({ points }: { points: ServerPoint[] }) {
   const days = dayTicks(points, useNow())
   const { place, setPlace, plotProps: { ref, ...handlers }, onKeyDown } = usePlace(points.length, (e) => {
     const box = e.currentTarget.getBoundingClientRect()
     return Math.min(points.length - 1, Math.max(0, Math.floor(((e.clientX - box.left) / box.width) * points.length)))
   })
-  const keys = card ? {} : { tabIndex: 0, role: "group", "aria-label": "The week by six hours", onKeyDown, onBlur: () => setPlace(null) }
   return (
     <>
       <ServerReadout points={points} place={place} seen="all" />
       {/* Recharts draws each mark, the axes' too, in a focusable layer over the plot's area, so the pointer passes through all it
         * draws: a press on a dot would take focus from the chart and count as off the plot. */}
-      <ChartContainer config={PING} className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aspect-auto h-32 w-full rounded-md outline-none focus-visible:ring-2 [&_svg]:pointer-events-none" {...keys}>
+      <ChartContainer config={PING} className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aspect-auto h-32 w-full rounded-md outline-none focus-visible:ring-2 [&_svg]:pointer-events-none" tabIndex={0} role="group" aria-label="The week by six hours" onKeyDown={onKeyDown} onBlur={() => setPlace(null)}>
         <LineChart data={points} margin={{ left: 0, right: 4, top: 8 }} accessibilityLayer={false}>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="start" {...AXIS} tickFormatter={dayLetter} scale="band" tick={<DayTick days={new Map(days.map((d) => [d.start, d]))} />} ticks={days.map((d) => d.start)} interval={0} />
@@ -271,22 +266,19 @@ function WeekPlot({ points, card }: { points: ServerPoint[]; card: boolean }) {
 }
 
 /** A server's week from heartbeats and rounds, under its readout: a gap has no probe, a line marks a failover, and the readout's
- * keys name each mark. The name's card (`card`) and the details draw the same. A week with failovers and no reading keeps the
+ * keys name each mark. A week with failovers and no reading keeps the
  * chart's frame with its failovers' lines and a muted dash, under its failovers' count; one with nothing keeps the frame with the
  * dash, one still read keeps it with a spinner, and one that failed to read keeps it with the failed read and, where `retry` is given,
  * Retry, each under the readout's room. */
-export function ServerStats({ server, week, card = false, retry }: {
-  server: ServerView; week: ServerWeek; card?: boolean; retry?: { retry: () => void; retrying: boolean }
-}) {
+export function ServerStats({ server, week, retry }: { server: ServerView; week: ServerWeek; retry: { retry: () => void; retrying: boolean } }) {
   const { from, to } = useMemo(() => lastWeek(), [])
   const none = useMemo(() => serverHistory([], server.id, from, to, BUCKET_SECONDS), [server.id, from, to])
-  if (week.state === "failed" && !retry) return <span className="text-muted-foreground flex items-center gap-2"><FaultIcon tone="bad" muted />{failedWords(week.error)}</span>
-  const block = (inside: ReactNode) => <div className={cn("flex flex-col gap-2", card && CARD_WIDTH)}>{inside}</div>
+  const block = (inside: ReactNode) => <div className="flex flex-col gap-2">{inside}</div>
   const framed = (points: ServerPoint[], seen: Seen, inside: ReactNode) => block(<><ServerReadout points={points} place={null} seen={seen} /><EmptyChart points={points}>{inside}</EmptyChart></>)
   const noReading = <Quiet aria-label="No reading in 7 days">—</Quiet>
   if (week.state === "loading") return framed(none, "none", <Spinner aria-label="Loading 7-day history" className="text-muted-foreground" />)
-  if (week.state === "failed") return framed(none, "none", retry && <ReadFailed place="frame" error={week.error} retry={retry.retry} retrying={retry.retrying} />)
+  if (week.state === "failed") return framed(none, "none", <ReadFailed place="frame" error={week.error} retry={retry.retry} retrying={retry.retrying} />)
   if (week.state === "empty") return framed(none, "none", noReading)
   if (week.state === "facts") return framed(week.points, "failovers", noReading)
-  return block(<WeekPlot points={week.points} card={card} />)
+  return block(<WeekPlot points={week.points} />)
 }

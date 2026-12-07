@@ -6,14 +6,13 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Held, type Line } from "@/components/card"
+import { Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
 import { offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
-import { ServerStats, useServerWeek } from "@/components/server-stats"
 import { CarryGroups, EntityMark, NameRun, USED_BY_MORE_TRIGGER, UsedBy, UseMark } from "@/components/entity"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
@@ -255,35 +254,21 @@ function NameWords({ server, underHome }: { server: ServerView; underHome: boole
   return label
 }
 
-/** A name's card, its server's week. It waits for the week, so it opens at its size, and a week with nothing in it opens none. */
-function NameWeekCard({ server, opening, open, draw }: { server: ServerView; opening: number; open: boolean; draw: (content: ReactNode) => ReactNode }) {
-  const week = useServerWeek(server, opening)
-  return open && week.state !== "loading" && week.state !== "empty" ? draw(<ServerStats server={server} week={week} card />) : null
-}
-
 /** Whether a server's row says it is offline: its check failed in the last 10 minutes, as its dot says. */
 const isOffline = (server: ServerView) => rate(server).rating === "bad"
 
-/** The server's name, which opens its details as a press anywhere on the row does, and previews the server's week on hover. Under
- * the pointer anywhere on the row it takes the ink, and on itself it takes the rounded hover ground shared by all popup/detail
- * triggers (no solid underline, reserving underlines for page navigation links). */
+/** The server's name, which opens its details, its week among them, as a press anywhere on the row does. Under the pointer anywhere
+ * on the row it takes the ink, and on itself it takes the rounded hover ground shared by all popup/detail triggers (no solid
+ * underline, reserving underlines for page navigation links). */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
   const { underHome } = r
-  const [wanted, setWanted] = useState(false)
-  /* Reaching the name asks for the week anew, unless its card is open, so what an open card shows stays. A name not reached yet
-   * reads no week. */
-  const [opening, setOpening] = useState<number | null>(null)
-  const held: Held = { open: wanted, onOpenChange: (on) => { if (on && !wanted) setOpening((n) => (n ?? 0) + 1); setWanted(on) } }
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <Tip lines={[]} held={held} card={(draw) => opening !== null && <NameWeekCard server={server} opening={opening} open={wanted} draw={draw} />}>
-        {/* Its click opens the details, which stand in for the card. */}
-        <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => { setWanted(false); r.open(server, e.currentTarget) }}
-          className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-md px-1 text-left transition-colors outline-none")}>
-          <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
-        </button>
-      </Tip>
+      <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => r.open(server, e.currentTarget)}
+        className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-md px-1 text-left transition-colors outline-none")}>
+        <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
+      </button>
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
       {words.length > 0 && (
         <Quiet className="min-w-0 shrink-[100] truncate [&>*+*]:ml-2">

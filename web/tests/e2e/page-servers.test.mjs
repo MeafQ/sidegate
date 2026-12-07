@@ -48,7 +48,7 @@ async function inMoscow(run) {
   }
 }
 
-/** How a chart's readout in `scope`, a card's wrapper or a dialog, stands: from each key's last name to its value on the first line,
+/** How a chart's readout in `scope`, a dialog, stands: from each key's last name to its value on the first line,
  * from p50's name to p95's key, the tops of each line's names and values, how far the window's left edge stands from Ping's and
  * the Failovers value's right edge from the pair's, each key's left edge, how far it reaches past the content's right edge, the
  * plot's top, the tone of each dash in it and whether any stands outside a value. */
@@ -59,8 +59,7 @@ const readoutBoxes = (scope) => scope.evaluate((el) => {
   const keys = [...readout.querySelectorAll("[data-slot=chart-key]")]
   const names = (k) => [...k.querySelectorAll("[data-slot=chart-name]")]
   const ping = readout.querySelector("[data-key=ping]")
-  const frame = el.matches("[data-slot=dialog-content]") ? el : el.firstElementChild
-  const edge = box(frame).right - parseFloat(getComputedStyle(frame).paddingRight)
+  const edge = box(el).right - parseFloat(getComputedStyle(el).paddingRight)
   const dashes = [...ping.querySelectorAll("*")].filter((n) => [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.includes("—")))
   const muted = getComputedStyle(legend.querySelector("[data-slot=chart-name]")).color
   const tops = (scope, ...more) => [...new Set([...more, ...scope.querySelectorAll("[data-slot=chart-name], [data-slot=chart-value]")].map((n) => Math.round(box(n).top)))]
@@ -83,7 +82,7 @@ const readoutBoxes = (scope) => scope.evaluate((el) => {
 const twoLines = ({ rows: [first, second] }) => first.length === 1 && second.length === 1 && first[0] < second[0]
 
 describe("a long list of servers", () => {
-  test("17. 358 servers on All servers cost one screen-width listener, no popover at rest and no week read until a name is reached", async () => {
+  test("17. 358 servers on All servers cost one screen-width listener, no popover at rest and no week read until a name opens its details", async () => {
     manyServers(358)
     const { page, context, close } = await open("")
     try {
@@ -102,8 +101,11 @@ describe("a long list of servers", () => {
       assert.equal(weeks(), 0)
       const name = page.getByRole("button", { name: "Node 7x", exact: true })
       await name.focus()
-      await until(() => weeks() === 1, "the week of the name reached")
-      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "which keeps the keys")
+      await page.waitForTimeout(500)
+      assert.equal(weeks(), 0, "a name reached reads no week")
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "and keeps the keys")
+      await name.click()
+      await until(() => weeks() === 1, "the details read the week")
     } finally {
       await close()
     }
@@ -288,36 +290,23 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a server with failovers and no reading this week shows Failovers and their count over the empty frame and its failover lines, in its name's card and its details alike, and one with only failed checks opens no card", async () => {
+  test("17. a server with failovers and no reading this week shows Failovers and their count over the empty frame and its failover lines in its details", async () => {
     const health = { ...server("l-fra", "Frankfurt", "DE", 9).health, incidents7d: 3 }
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9, { health }), server("l-ams", "Amsterdam", "NL", 15, { health: { ...health, incidents7d: 4 } })], analytics: failoversOnly })
     const { page, close } = await open("servers")
     try {
-      await page.getByRole("button", { name: "Frankfurt", exact: true }).hover()
-      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await card.locator("[data-slot=chart-frame]").waitFor()
-      assert.equal(await readoutOf(card), "7d Failovers 2", "the window and the week's failovers, the ping keys held unseen")
-      assert.equal(await card.locator("[data-slot=chart-frame] .recharts-reference-line").count(), 2, "the frame draws the week's two failover lines")
-      await card.getByLabel("No reading in 7 days").waitFor()
-      await page.mouse.move(0, 0)
-      await card.waitFor({ state: "detached" })
       await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog")
       await dialog.locator("[data-slot=chart-frame]").waitFor()
-      assert.equal(await readoutOf(dialog), "7d Failovers 2", "the details read the same")
-      assert.equal(await dialog.locator("[data-slot=chart-frame] .recharts-reference-line").count(), 2)
-      await page.keyboard.press("Escape")
-      await page.mouse.move(0, 0)
-      await page.getByRole("button", { name: "Amsterdam", exact: true }).hover()
-      await until(() => daemon.log().filter((r) => r.method === "GET" && r.path === BASE + "api/analytics").length >= 2, "Amsterdam's week asked for")
-      await page.waitForTimeout(700)
-      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "failed checks alone open no card that says Failovers 0")
+      assert.equal(await readoutOf(dialog), "7d Failovers 2", "the window and the week's failovers, the ping keys held unseen")
+      assert.equal(await dialog.locator("[data-slot=chart-frame] .recharts-reference-line").count(), 2, "the frame draws the week's two failover lines")
+      await dialog.getByLabel("No reading in 7 days").waitFor()
     } finally {
       await close()
     }
   })
 
-  /** A week of pings for Frankfurt, read slower than the hover card's open delay, and the heights `selector` takes frame by frame. */
+  /** A week of pings for Frankfurt, read slowly, and the heights `selector` takes frame by frame. */
   const at = (h) => new Date(Math.floor((Date.now() - h * 3600e3) / 21600e3) * 21600e3).toISOString()
   const pinged = (lineage) => (h) => ({
     start: at(h), source: "aurora", lineage, country: "DE", uploaded: 0, downloaded: 0, probeSuccesses: 10, probeAttempts: 10, wanExcluded: 0, unknown: 0,
@@ -342,50 +331,42 @@ describe("the Servers table", () => {
   }, selector)
   const heightsSeen = (page) => page.evaluate(() => window.heights)
 
-  test("17. hovering a server with nothing in its week opens no card", async () => {
-    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9), server("l-ams", "Amsterdam", "NL", 15)], analytics: weekOfPings, readDelay: SLOW_READ })
-    const { page, close } = await open("servers")
-    try {
-      const name = page.getByRole("button", { name: "Amsterdam", exact: true })
-      await name.waitFor()
-      await watchHeights(page, "[data-radix-popper-content-wrapper]")
-      await name.hover()
-      await until(() => daemon.log().some((r) => r.method === "GET" && r.path === BASE + "api/analytics"), "the week asked for")
-      await page.waitForTimeout(SLOW_READ["api/analytics"] + 600)
-      assert.deepEqual(await heightsSeen(page), [null], "no card, not even while the week is read")
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. hovering a server with a week of pings opens its card once, at one size", async () => {
-    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings, readDelay: SLOW_READ })
+  test("17. hovering or tabbing onto a server's name reads no week and opens no card; its click opens the details with the week's chart", async () => {
+    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9), server("l-ams", "Amsterdam", "NL", 15)], analytics: weekOfPings })
     const { page, close } = await open("servers")
     try {
       const name = page.getByRole("button", { name: "Frankfurt", exact: true })
       await name.waitFor()
-      await watchHeights(page, "[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      const weeks = () => requests("GET", "api/analytics").filter((r) => r.search.includes("lineage=l-")).length
+      const floating = () => page.locator("[data-radix-popper-content-wrapper], [role=tooltip], [data-slot=chart]").count()
       await name.hover()
-      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await card.getByText("Failovers").waitFor()
-      await page.waitForTimeout(500)
-      assert.equal(await card.locator("svg.recharts-surface").count(), 1, "the card holds the chart")
-      const heights = await heightsSeen(page)
-      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
-      assert.equal(heights[0], null)
+      await page.waitForTimeout(600)
+      assert.deepEqual([weeks(), await floating()], [0, 0], "a hover reads no week and opens nothing")
+      await page.mouse.move(0, 0)
+      await page.getByRole("textbox", { name: "Search servers" }).focus()
+      for (let i = 0; i < 40 && !(await name.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab")
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, "Tab reaches the name")
+      await page.waitForTimeout(600)
+      assert.deepEqual([weeks(), await floating()], [0, 0], "nor does the keys' focus")
+      await name.click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.locator("[data-slot=chart]").waitFor()
+      assert.equal(await dialog.locator("svg.recharts-surface").count(), 1, "the details hold the week's chart")
+      assert.equal(weeks(), 1, "read once, for the details")
     } finally {
       await close()
     }
   })
 
-  test("17. a server name's card reads 7d and the week's failovers over its chart at rest, names the seven local days ending today, today's bold, and on a place reads its six hours, its failovers and its pair in whole ms, in the line that was there", async () => {
+  test("17. a server's details read 7d and the week's failovers over its chart at rest, name the seven local days ending today, today's bold, and on a place read its six hours, its failovers and its pair in whole ms, in the line that was there", async () => {
     const fractional = (from, to, step, lineages) => weekOfPings(from, to, step, lineages).map((b) => ({ ...b, pingMedianMs: 67.39099999999999, pingP95Ms: 69.601 }))
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: fractional })
     const { page, close } = await open("servers")
     try {
-      await page.getByRole("button", { name: "Frankfurt", exact: true }).hover()
-      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const card = page.getByRole("dialog")
       await card.locator("svg.recharts-surface").waitFor()
+      await card.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       assert.equal(await readoutOf(card), "7d Failovers 0 Ping p50 p95", "at rest: the window, the week's failovers and the ping keys, the pair's place empty")
       const window = card.locator("[data-slot=chart-window]")
       assert.equal(await toneOf(window), "muted", "the window is muted, as a source's week has it")
@@ -428,24 +409,17 @@ describe("the Servers table", () => {
     return readoutOf(scope)
   }
 
-  test("17. a server's readout holds its two lines through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the name's card at 1280 px and the details at 390 px: the window over Ping at the left edge, Failovers' value over the pair at the right, no key moves, Failovers' value 4 px after its name, each line's mark 4 px before its name and 8 px after the name before it, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
+  test("17. a server's readout holds its two lines through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the details at 1280 px and 390 px: the window over Ping at the left edge, Failovers' value over the pair at the right, no key moves, Failovers' value 4 px after its name, each line's mark 4 px before its name and 8 px after the name before it, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: slowWeek })
     await inMoscow(async () => {
-      for (const [width, where] of [[1280, "card"], [390, "details"]]) {
+      for (const width of [1280, 390]) {
         const { page, close } = await openAtEvening("servers", width)
         try {
-          const name = page.getByRole("button", { name: "Frankfurt", exact: true })
-          let scope
-          if (where === "card") {
-            await name.hover()
-            scope = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-          } else {
-            await name.click()
-            scope = page.getByRole("dialog")
-          }
+          await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
+          const scope = page.getByRole("dialog")
           await scope.locator("svg.recharts-surface").waitFor()
           await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-          const label = `${where} at ${width} px`
+          const label = `details at ${width} px`
           assert.equal(await readoutOf(scope), "7d Failovers 2 Ping p50 p95", `${label}: at rest`)
           const rest = await readoutBoxes(scope)
           assert.deepEqual({ gaps: rest.gaps, marks: rest.marks, left: rest.left, right: rest.right, bare: rest.bare }, { gaps: [4], marks: [{ own: 4, before: 8 }, { own: 4, before: 8 }], left: 0, right: 0, bare: 0 }, `${label}: at rest`)
@@ -469,58 +443,45 @@ describe("the Servers table", () => {
   test("17. on a phone a tap on a server's chart reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
     const pinged = /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 9 \/ 13 ms$/
-    for (const where of ["details", "name's card"]) {
-      const { page, context, close } = await open("servers", { width: 390, touch: true })
-      try {
-        const name = page.getByRole("button", { name: "Frankfurt", exact: true })
-        let scope
-        if (where === "details") {
-          await name.tap()
-          scope = page.getByRole("dialog")
-        } else {
-          const at = await name.boundingBox()
-          const cdp = await context.newCDPSession(page)
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 10, y: at.y + at.height / 2 }] })
-          await page.waitForTimeout(800)
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-          scope = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-        }
-        await scope.locator("svg.recharts-surface").waitFor()
-        await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-        const window = scope.locator("[data-slot=chart-window]")
-        const box = await scope.locator("[data-slot=chart]").boundingBox()
-        const placeX = (back) => box.x + 56 + ((27 - back + 0.5) * (box.width - 60)) / 28
-        const y = box.y + 40
-        await page.touchscreen.tap(placeX(0), y)
-        await until(async () => (await window.innerText()) !== "7d", `${where}: a tap reads its place`)
-        const read = await readoutOf(scope)
-        assert.match(read, pinged, where)
-        await page.waitForTimeout(600)
-        assert.equal(await readoutOf(scope), read, `${where}: the place stays after the finger lifts`)
-        assert.equal(await scope.locator("[data-slot=chart-band]").count(), 1, `${where}: and its band`)
-        await page.touchscreen.tap(placeX(0), y)
-        await page.waitForTimeout(600)
-        assert.equal(await readoutOf(scope), read, `${where}: a second tap on the same place reads it still`)
-        await page.touchscreen.tap(placeX(2), y)
-        await until(async () => ![read, "7d"].includes(await window.innerText()) && pinged.test(await readoutOf(scope)), `${where}: a tap on another place reads that place`)
-        await page.waitForTimeout(600)
-        assert.match(await readoutOf(scope), pinged, `${where}: and keeps it`)
-        assert.notEqual(await readoutOf(scope), read, where)
-        await page.touchscreen.tap(placeX(0), box.y + box.height - 6)
-        await until(async () => (await window.innerText()) === "7d", `${where}: a tap on the axis returns to the week`)
-        await page.touchscreen.tap(placeX(0), y)
-        await until(async () => (await window.innerText()) !== "7d", `${where}: after the axis, a tap on the plot reads its place again`)
-        await page.waitForTimeout(600)
-        assert.equal(await readoutOf(scope), read, `${where}: and keeps it`)
-        await (where === "details" ? scope.getByText("Country", { exact: true }) : window).tap()
-        await until(async () => (await window.innerText()) === "7d", `${where}: a tap off the chart returns to the week`)
-        assert.equal(await scope.locator("[data-slot=chart-band]").count(), 0, where)
-        await page.touchscreen.tap(placeX(0), y)
-        await until(async () => (await readoutOf(scope)) === read, `${where}: and the next tap on the plot reads its place`)
-        assert.equal(await scope.count(), 1, `${where}: open through every tap`)
-      } finally {
-        await close()
-      }
+    const { page, close } = await open("servers", { width: 390, touch: true })
+    try {
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).tap()
+      const scope = page.getByRole("dialog")
+      await scope.locator("svg.recharts-surface").waitFor()
+      await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      const window = scope.locator("[data-slot=chart-window]")
+      const box = await scope.locator("[data-slot=chart]").boundingBox()
+      const placeX = (back) => box.x + 56 + ((27 - back + 0.5) * (box.width - 60)) / 28
+      const y = box.y + 40
+      await page.touchscreen.tap(placeX(0), y)
+      await until(async () => (await window.innerText()) !== "7d", "a tap reads its place")
+      const read = await readoutOf(scope)
+      assert.match(read, pinged)
+      await page.waitForTimeout(600)
+      assert.equal(await readoutOf(scope), read, "the place stays after the finger lifts")
+      assert.equal(await scope.locator("[data-slot=chart-band]").count(), 1, "and its band")
+      await page.touchscreen.tap(placeX(0), y)
+      await page.waitForTimeout(600)
+      assert.equal(await readoutOf(scope), read, "a second tap on the same place reads it still")
+      await page.touchscreen.tap(placeX(2), y)
+      await until(async () => ![read, "7d"].includes(await window.innerText()) && pinged.test(await readoutOf(scope)), "a tap on another place reads that place")
+      await page.waitForTimeout(600)
+      assert.match(await readoutOf(scope), pinged, "and keeps it")
+      assert.notEqual(await readoutOf(scope), read)
+      await page.touchscreen.tap(placeX(0), box.y + box.height - 6)
+      await until(async () => (await window.innerText()) === "7d", "a tap on the axis returns to the week")
+      await page.touchscreen.tap(placeX(0), y)
+      await until(async () => (await window.innerText()) !== "7d", "after the axis, a tap on the plot reads its place again")
+      await page.waitForTimeout(600)
+      assert.equal(await readoutOf(scope), read, "and keeps it")
+      await scope.getByText("Country", { exact: true }).tap()
+      await until(async () => (await window.innerText()) === "7d", "a tap off the chart returns to the week")
+      assert.equal(await scope.locator("[data-slot=chart-band]").count(), 0)
+      await page.touchscreen.tap(placeX(0), y)
+      await until(async () => (await readoutOf(scope)) === read, "and the next tap on the plot reads its place")
+      assert.equal(await scope.count(), 1, "open through every tap")
+    } finally {
+      await close()
     }
   })
 
@@ -614,32 +575,6 @@ describe("the Servers table", () => {
       await page.waitForTimeout(500)
       assert.equal(await page.getByRole("dialog").getByLabel("No reading in 7 days").count(), 0, "the new week's pings, not the stale empty week")
       assert.ok(await page.getByRole("dialog").locator(".recharts-line").count() > 0, "the new week's ping lines")
-      const heights = await heightsSeen(page)
-      assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
-      assert.equal(heights[0], null)
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. a hover card opened after its week went stale, on returning to the tab, waits for the new read and opens once at its size", async () => {
-    daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: failoversOnly, readDelay: SLOW_READ })
-    const { page, close } = await open("servers")
-    try {
-      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
-      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await name.hover()
-      await card.getByText("Failovers").waitFor()
-      await nav(page).locator('a[href$="/sources/aurora"]').click()
-      await page.getByPlaceholder("Search").waitFor()
-      await page.waitForTimeout(STALE_MS)
-      daemon.set({ analytics: weekOfPings })
-      await page.goBack()
-      await name.waitFor()
-      await watchHeights(page, "[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await name.hover()
-      await card.locator("svg.recharts-surface").waitFor()
-      await page.waitForTimeout(500)
       const heights = await heightsSeen(page)
       assert.equal(heights.length, 2, `closed, then one height: ${heights}`)
       assert.equal(heights[0], null)
@@ -814,7 +749,7 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a server's details show no score, their facts as rows each value 12 px after the names, and the readout the name's card has over the chart, its days told apart", async () => {
+  test("17. a server's details show no score, their facts as rows each value 12 px after the names, and the readout over the chart, its days told apart", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
     const { page, close } = await open("servers")
     try {
@@ -843,12 +778,6 @@ describe("the Servers table", () => {
       const named = days.slice(1)
       assert.equal(new Set(named).size, named.length, `the axis tells its days apart: ${days.join(" ")}`)
       assert.ok(days.every((d) => /^[A-Z][a-z]$/.test(d)), `each by its two letters: ${days.join(" ")}`)
-      await page.keyboard.press("Escape")
-      await page.mouse.move(0, 0)
-      await page.getByRole("button", { name: "Frankfurt" }).hover()
-      const card = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-      await card.locator("svg.recharts-surface").waitFor()
-      assert.equal(await readoutOf(card), readout, "the card and the details read one line")
     } finally {
       await close()
     }
