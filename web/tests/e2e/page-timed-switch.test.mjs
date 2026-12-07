@@ -126,7 +126,7 @@ describe("a timed switch", () => {
       const group = tile(page, "EU").locator("[data-slot=button-group]")
       assert.deepEqual(await group.evaluate((g) => [...g.children].map((c) => c.getAttribute("role") ?? c.dataset.slot)), ["combobox", "timer-segment"], "[US | ⏱ 4h left]")
       assert.equal(await timer(page).getAttribute("aria-label"), "Temporary switch: reverts to Home in 4 hours")
-      assert.match(await timer(page).getAttribute("title"), /^Reverts to Home at \d\d:\d\d$/)
+      assert.equal(await timer(page).getAttribute("title"), null, "click-only ActionCard carries no native title tooltip")
       assert.equal(await tileHeight(page), height, "the tile keeps its three rows")
       assert.ok(!(await tile(page, "EU").getAttribute("class")).includes("border-dashed"))
       const [exitBox, timerBox] = [await exitOf(page).boundingBox(), await timer(page).boundingBox()]

@@ -466,61 +466,49 @@ describe("the Servers table", () => {
     })
   })
 
-  test("17. on a phone a tap on a server's chart reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
+  test("17. on a phone a tap on a server's chart in details reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
     const pinged = /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 9 \/ 13 ms$/
-    for (const where of ["details", "name's card"]) {
-      const { page, context, close } = await open("servers", { width: 390, touch: true })
-      try {
-        const name = page.getByRole("button", { name: "Frankfurt", exact: true })
-        let scope
-        if (where === "details") {
-          await name.tap()
-          scope = page.getByRole("dialog")
-        } else {
-          const at = await name.boundingBox()
-          const cdp = await context.newCDPSession(page)
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + 10, y: at.y + at.height / 2 }] })
-          await page.waitForTimeout(800)
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-          scope = page.locator("[data-radix-popper-content-wrapper]:has([data-slot=chart-readout])")
-        }
-        await scope.locator("svg.recharts-surface").waitFor()
-        await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-        const window = scope.locator("[data-slot=chart-window]")
-        const box = await scope.locator("[data-slot=chart]").boundingBox()
-        const placeX = (back) => box.x + 56 + ((27 - back + 0.5) * (box.width - 60)) / 28
-        const y = box.y + 40
-        await page.touchscreen.tap(placeX(0), y)
-        await until(async () => (await window.innerText()) !== "7d", `${where}: a tap reads its place`)
-        const read = await readoutOf(scope)
-        assert.match(read, pinged, where)
-        await page.waitForTimeout(600)
-        assert.equal(await readoutOf(scope), read, `${where}: the place stays after the finger lifts`)
-        assert.equal(await scope.locator("[data-slot=chart-band]").count(), 1, `${where}: and its band`)
-        await page.touchscreen.tap(placeX(0), y)
-        await page.waitForTimeout(600)
-        assert.equal(await readoutOf(scope), read, `${where}: a second tap on the same place reads it still`)
-        await page.touchscreen.tap(placeX(2), y)
-        await until(async () => ![read, "7d"].includes(await window.innerText()) && pinged.test(await readoutOf(scope)), `${where}: a tap on another place reads that place`)
-        await page.waitForTimeout(600)
-        assert.match(await readoutOf(scope), pinged, `${where}: and keeps it`)
-        assert.notEqual(await readoutOf(scope), read, where)
-        await page.touchscreen.tap(placeX(0), box.y + box.height - 6)
-        await until(async () => (await window.innerText()) === "7d", `${where}: a tap on the axis returns to the week`)
-        await page.touchscreen.tap(placeX(0), y)
-        await until(async () => (await window.innerText()) !== "7d", `${where}: after the axis, a tap on the plot reads its place again`)
-        await page.waitForTimeout(600)
-        assert.equal(await readoutOf(scope), read, `${where}: and keeps it`)
-        await (where === "details" ? scope.getByText("Country", { exact: true }) : window).tap()
-        await until(async () => (await window.innerText()) === "7d", `${where}: a tap off the chart returns to the week`)
-        assert.equal(await scope.locator("[data-slot=chart-band]").count(), 0, where)
-        await page.touchscreen.tap(placeX(0), y)
-        await until(async () => (await readoutOf(scope)) === read, `${where}: and the next tap on the plot reads its place`)
-        assert.equal(await scope.count(), 1, `${where}: open through every tap`)
-      } finally {
-        await close()
-      }
+    const { page, close } = await open("servers", { width: 390, touch: true })
+    try {
+      const name = page.getByRole("button", { name: "Frankfurt", exact: true })
+      await name.tap()
+      const scope = page.getByRole("dialog")
+      await scope.locator("svg.recharts-surface").waitFor()
+      await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      const window = scope.locator("[data-slot=chart-window]")
+      const box = await scope.locator("[data-slot=chart]").boundingBox()
+      const placeX = (back) => box.x + 56 + ((27 - back + 0.5) * (box.width - 60)) / 28
+      const y = box.y + 40
+      await page.touchscreen.tap(placeX(0), y)
+      await until(async () => (await window.innerText()) !== "7d", "details: a tap reads its place")
+      const read = await readoutOf(scope)
+      assert.match(read, pinged, "details")
+      await page.waitForTimeout(600)
+      assert.equal(await readoutOf(scope), read, "details: the place stays after the finger lifts")
+      assert.equal(await scope.locator("[data-slot=chart-band]").count(), 1, "details: and its band")
+      await page.touchscreen.tap(placeX(0), y)
+      await page.waitForTimeout(600)
+      assert.equal(await readoutOf(scope), read, "details: a second tap on the same place reads it still")
+      await page.touchscreen.tap(placeX(2), y)
+      await until(async () => ![read, "7d"].includes(await window.innerText()) && pinged.test(await readoutOf(scope)), "details: a tap on another place reads that place")
+      await page.waitForTimeout(600)
+      assert.match(await readoutOf(scope), pinged, "details: and keeps it")
+      assert.notEqual(await readoutOf(scope), read, "details")
+      await page.touchscreen.tap(placeX(0), box.y + box.height - 6)
+      await until(async () => (await window.innerText()) === "7d", "details: a tap on the axis returns to the week")
+      await page.touchscreen.tap(placeX(0), y)
+      await until(async () => (await window.innerText()) !== "7d", "details: after the axis, a tap on the plot reads its place again")
+      await page.waitForTimeout(600)
+      assert.equal(await readoutOf(scope), read, "details: and keeps it")
+      await scope.getByText("Country", { exact: true }).tap()
+      await until(async () => (await window.innerText()) === "7d", "details: a tap off the chart returns to the week")
+      assert.equal(await scope.locator("[data-slot=chart-band]").count(), 0, "details")
+      await page.touchscreen.tap(placeX(0), y)
+      await until(async () => (await readoutOf(scope)) === read, "details: and the next tap on the plot reads its place")
+      assert.equal(await scope.count(), 1, "details: open through every tap")
+    } finally {
+      await close()
     }
   })
 

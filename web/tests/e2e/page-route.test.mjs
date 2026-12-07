@@ -58,6 +58,7 @@ describe("A route's rules", () => {
       const why = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Removed from bundle" })
       assert.equal((await why.innerText()).trim(), "Removed from bundle · using cached snapshot (14 domains)", "delta-only peek omits untruncated chip label")
       const healthyChip = chips(page, 1).locator("[data-chip]:not([data-manual])").first()
+      assert.equal(await healthyChip.locator("[title]").count(), 0, "linked ruleset chip carries no native title doubling Tip")
       await healthyChip.hover()
       const healthyTip = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: /domains|IP range/ })
       await healthyTip.waitFor()
@@ -851,6 +852,9 @@ describe("Deleting a route", () => {
       const [comboBox, tipBox] = await Promise.all([card(page, 5).getByRole("combobox").boundingBox(), tip.boundingBox()])
       const overlapsExit = !(tipBox.x + tipBox.width <= comboBox.x || comboBox.x + comboBox.width <= tipBox.x || tipBox.y + tipBox.height <= comboBox.y || comboBox.y + comboBox.height <= tipBox.y)
       assert.equal(overlapsExit, false, "route segment hover card opens clear of the Exit picker")
+      assert.equal(await page.locator("[data-slot=route-segment] img[title]").count(), 0, "flags inside ServerFact segments carry no native title")
+      await seg.click()
+      await until(async () => (await page.locator("[data-radix-popper-content-wrapper]").count()) === 0, "mouse click closes open ServerFact card")
     } finally {
       await close()
     }

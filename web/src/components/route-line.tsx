@@ -116,7 +116,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
           <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
             {single
               ? state.lastKnown && <Quiet className="truncate">Last active</Quiet>
-              : <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /></span>}
+              : <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} titled={false} /></span>}
             <Quiet className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
           </button>
         </ServerFact>
@@ -195,7 +195,7 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
       return (
         <ServerFact server={server} lastKnown={line.lastKnown} side="bottom" align="end">
           <button type="button" data-slot="route-segment" data-segment={segment.kind} className={cn(at, FACT_CELL, line.lastKnown && "text-muted-foreground")}>
-            <Flag code={server.country.code} />
+            <Flag code={server.country.code} titled={false} />
             <span aria-hidden className="contents">{ping(server.health, wide)}</span>
           </button>
         </ServerFact>

@@ -18,8 +18,8 @@ import { cn } from "@/lib/utils"
  * on has its name muted and its standing after it, Missing or Unsupported, in quiet words. Until the server `list` is
  * read it is Pending in its shape, a flag's place and its name's; once that read has failed, the muted cross stands in the name's
  * place, its card holding the reason and Retry. */
-export function ServerName({ id, servers, sources, withProvider = true, list }: {
-  id: LineageId; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; withProvider?: boolean; list?: Read<unknown>
+export function ServerName({ id, servers, sources, withProvider = true, titled = true, list }: {
+  id: LineageId; servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name">[]; withProvider?: boolean; titled?: boolean; list?: Read<unknown>
 }) {
   const server = servers.get(id)
   const failed = list && failureOf(list)
@@ -30,7 +30,7 @@ export function ServerName({ id, servers, sources, withProvider = true, list }: 
   const standing = STANDING_WORDS[serverStanding(server)]
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <Flag code={server.country.code} />
+      <Flag code={server.country.code} titled={titled} />
       <span className={cn("truncate", standing !== null && "text-muted-foreground")}>{server.label}</span>
       {withProvider && provider && <span className="text-muted-foreground shrink-0">· {provider.name}</span>}
       {standing !== null && <span className="text-muted-foreground shrink-0">· {standing}</span>}

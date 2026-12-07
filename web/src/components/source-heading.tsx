@@ -546,9 +546,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
 /** What fixes skipped entries, where something can: the provider's support, or adding the fixed links to the pasted ones. */
 export type SkippedFix = { kind: "support"; href: string } | { kind: "add"; open: () => void }
 
-/** A quiet server count, `count` its words, or the skipped entries' own count while the servers are unread. Where the feed listed entries the gateway refused, it is underlined in dots and its card
- * is rows: Skipped and their count, then each entry and why, so the count and the reasons share one edge. With `withConfig` each
- * names its config, for the count beside Search. A fix makes it a card whose lines peek on hover and a click pins with the fix. */
+/** A quiet server count, `count` its words, or the skipped entries' own count while the servers are unread. Where the feed listed entries the gateway refused, it is underlined in dots and opens on click/tap with rows: Skipped and their count, then each entry and why, plus its fix (Support or Add) when available. With `withConfig` each names its config, for the count beside Search. */
 export function SkippedCount({ count, entries, withConfig = false, fix }: { count: string; entries: readonly SkippedEntry[]; withConfig?: boolean; fix?: SkippedFix | null }) {
   const quiet = "text-muted-foreground shrink-0 items-center tabular-nums whitespace-nowrap"
   if (entries.length === 0) return <Quiet className={quiet}>{count}</Quiet>
@@ -563,10 +561,10 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
   const said = skippedWords(entries.length)
   const label = [count, ...(count === said ? [] : [said]), ...named.map((l) => `${l.name}: ${l.words}`)].join(". ")
   const words = <Dotted>{count}</Dotted>
-  /* A fact stacks its words, so they centre on its 28px line down it; an action card's trigger lays them along it. */
-  if (!fix) return <Fact lines={lines} label={label} className={cn(quiet, "justify-center")}>{words}</Fact>
-  const action = fix.kind === "support"
-    ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />Support</ExternalLink></Button>
-    : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
-  return <ActionCard lines={lines} label={label} peek className={cn(quiet, HOVER_GROUND, "hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
+  const action = fix
+    ? fix.kind === "support"
+      ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />Support</ExternalLink></Button>
+      : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
+    : undefined
+  return <ActionCard lines={lines} label={label} className={cn(quiet, HOVER_GROUND, "hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

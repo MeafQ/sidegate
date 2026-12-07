@@ -20,7 +20,7 @@ import { showTile } from "@/components/nav"
 import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, type Line } from "@/components/card"
+import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
 import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
@@ -269,7 +269,7 @@ function routeNow(route: Route, view: View, servers: Map<ServerView["id"], Serve
         <ServerFact server={server} lastKnown={lastKnown(route)} compact side="right">
           <button type="button" data-slot="route-server" className={ROUTE_SERVER_BTN}>
             <span aria-hidden className="contents">
-              {route.exit.kind !== "server" && <Flag code={server.country.code} />}
+              {route.exit.kind !== "server" && <Flag code={server.country.code} titled={false} />}
               {ping}
             </span>
           </button>
@@ -491,7 +491,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
     </span>
   )
   return (
-    <ActionCard lines={lines} action={action} slot="timer-segment" label={`Temporary switch: reverts to ${back} in ${left.heard}`} title={`Reverts to ${back} at ${at}`}
+    <ActionCard lines={lines} action={action} slot="timer-segment" label={`Temporary switch: reverts to ${back} in ${left.heard}`}
       className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
       <span ref={mark}>{left.shown} left</span>
@@ -562,9 +562,11 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className="ml-auto flex shrink-0">
-          <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
-            <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
-          </Button>
+          <Tip lines={[{ words: "Open UniFi settings" }]}>
+            <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
+              <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
+            </Button>
+          </Tip>
         </span>
       </div>
       {trouble ? <ToneNote tone={CLIENT_TROUBLES[trouble].tone}><span className="truncate">{CLIENT_TROUBLES[trouble].words}</span></ToneNote> : <Quiet>Managed in UniFi</Quiet>}

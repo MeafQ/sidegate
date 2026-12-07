@@ -1,25 +1,25 @@
 /* Facts and their cards: what a word, a mark or a control says past itself, and the words that move the page.
  *
  * Slots: `Fact` [words | mark | box] opening a card of lines; `Tip` a card on a control with its own action; `OptionFact` a fact in
- * a list's option; `ActionCard` a trigger whose card holds one fix, its lines peeking on hover with `peek`; `Dotted` a count in a fact or an action card's trigger whose card
- * says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words
- * that move the page, their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
- * Variant predicate: how a card opens (`Opens`: fact, button, hover, option); `cue`, how a fact is drawn at rest; `level`, a card
+ * a list's option; `ActionCard` a click/tap trigger whose card holds lines and an optional fix; `Dotted` a count in a click card's
+ * trigger whose card says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words that move the page,
+ * their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
+ * Variant predicate: how a card opens (`Opens`: fact, button, option); `cue`, how a fact is drawn at rest; `level`, a card
  * beside its trigger on a phone too. On a phone every other card opens under its trigger, 16px in from the screen's edge.
  * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
  * action card's hit area is 44px tall under a finger (`tap`). */
-import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
 import { focusCameBack } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 
-/** How a card opens. A fact that does nothing else opens on hover, keyboard focus and a tap, and a second tap, a tap elsewhere or
- * Esc closes it. A button keeps its click and tap for its action, and opens its card on hover, keyboard focus or a long press. A
- * mark opens on hover alone, since what it says is in words beside it. A fact in a list's option, which takes no focus and whose
- * click picks the option, opens on hover and on a tap, which then doesn't pick, and its list holds whether it is open, so that
- * the list shows one option's card at a time and opens the highlighted option's for the keyboard. */
-type Opens = "fact" | "button" | "hover" | "option"
+/** How a card opens. A fact that does nothing else opens on hover, keyboard focus, click and tap, and clicking/tapping it again,
+ * clicking elsewhere or Esc closes it. A button keeps its click, tap and mobile long-press for its own action/OS menu, opening its
+ * card on hover or keyboard focus and closing it as soon as the button is pressed. A fact in a list's option, which takes no focus
+ * and whose click picks the option, opens on hover and on a tap (which doesn't pick), held by its list so one option's card is open
+ * at a time. */
+type Opens = "fact" | "button" | "option"
 
 /** One line of a card: its words, and how it is drawn when that is more than its words, as a legend's marks are. A line with a
  * `name` is a row: a muted name and a plain value, and the card lines its values up in one column, 12px after the names. A name
@@ -105,100 +105,156 @@ const useWide = () => useSyncExternalStore(subscribeWide, () => { watchWide(); r
 
 const HOVER_OPEN_MS = 300
 const HOVER_CLOSE_MS = 150
-const LONG_PRESS_MS = 500
+const WARM_MS = 300
 
-/** The press on a card's trigger: none; a pointer's, from its pointerdown until its click, or the blur after a press with none,
- * since a tap's focus and click can come frames after its pointerup; or a pointer's held long enough to open a button's card, whose
- * click then isn't the button's. A new press, a cancelled one or a click ends what came before; a blur ends a press, not a hold. */
-type Press = { kind: "none" } | { kind: "down"; by: string } | { kind: "held"; by: string }
+type OpenedBy = "hover" | "click" | "focus"
+type ActiveCard = { id: string; by: OpenedBy; close: () => void }
+let activeCard: ActiveCard | null = null
+let warmUntil = 0
 
-/** What the card's one timer will do: open it once a mouse has rested on the trigger or the card, close it once the mouse has
- * left them, or hold a press that lasts as a long press. A new one replaces what was due. */
-type Due = "open" | "close" | "hold" | null
-const DUE_MS = { open: HOVER_OPEN_MS, close: HOVER_CLOSE_MS, hold: LONG_PRESS_MS } as const
+/** Warm while a hover card is open or within `WARM_MS` of one closing on leave, so moving across adjacent triggers switches at 0ms. */
+const isWarm = () => activeCard?.by === "hover" || Date.now() < warmUntil
 
-/** The pointer on a card: its press, and what is due. A mouse's enter and leave set what is due and restart its time, so a mouse
- * still moving over an option opens nothing; a long press's down does the same. `fire` is the time running out. */
-type Pointer = { press: Press; due: Due }
-type PointerStep = { type: "enter" } | { type: "leave" } | { type: "down"; by: string; long: boolean } | { type: "up" } | { type: "fire" } | { type: "cancel" } | { type: "blur" } | { type: "end" }
-
-const NO_PRESS: Press = { kind: "none" }
-const RESTING: Pointer = { press: NO_PRESS, due: null }
-
-function moved({ press, due }: Pointer, e: PointerStep): Pointer {
-  switch (e.type) {
-    case "enter": return { press, due: "open" }
-    case "leave": return { press, due: "close" }
-    case "down": return { press: { kind: "down", by: e.by }, due: e.long ? "hold" : due }
-    case "up": return press.kind === "held" ? { press, due } : { press, due: null }
-    case "fire": return { press: due === "hold" && press.kind === "down" ? { kind: "held", by: press.by } : press, due: null }
-    case "cancel": return RESTING
-    case "blur": return { press: press.kind === "held" ? press : NO_PRESS, due }
-    case "end": return { press: NO_PRESS, due }
-  }
+function activateCard(id: string, by: OpenedBy, close: () => void) {
+  if (activeCard && activeCard.id !== id) activeCard.close()
+  activeCard = { id, by, close }
+  if (by === "hover") warmUntil = Date.now() + WARM_MS
 }
 
-/** The steps that start what they make due over again. */
-const restarts = (e: PointerStep) => e.type === "enter" || e.type === "leave" || (e.type === "down" && e.long)
+function deactivateCard(id: string, keepWarm: boolean) {
+  if (activeCard?.id === id) activeCard = null
+  warmUntil = keepWarm ? Date.now() + WARM_MS : 0
+}
+
+/** Closes whichever hover/focus card is open now, e.g. when a click popover opens. */
+export function closeActiveCard() {
+  const current = activeCard
+  activeCard = null
+  warmUntil = 0
+  current?.close()
+}
+
+/** The press on a card's trigger: none, or a pointer's from pointerdown until click/blur/cancel, so a press's focus isn't taken for the keyboard's. */
+type Press = { kind: "none" } | { kind: "down"; by: string }
+const NO_PRESS: Press = { kind: "none" }
 
 /** Whether a card is open, when its owner holds it rather than the card. */
 export type Held = { open: boolean; onOpenChange: (open: boolean) => void }
 
 function useCard(opens: Opens, held?: Held) {
+  const id = useId()
   const [own, setOwn] = useState(false)
   const open = held?.open ?? own
   const setOpen = held?.onOpenChange ?? setOwn
+  const setOpenRef = useRef(setOpen)
+  const openRef = useRef(open)
+  useLayoutEffect(() => {
+    setOpenRef.current = setOpen
+    openRef.current = open
+  })
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  /** The pointer on the card, so a press's focus and click aren't taken for the keyboard's. */
-  const pointer = useRef<Pointer>(RESTING)
-  const step = (e: PointerStep) => {
-    const was = pointer.current.due
-    pointer.current = moved(pointer.current, e)
-    const { due } = pointer.current
-    if (due === was && !restarts(e)) return
+  const hovering = useRef(false)
+  const suppressed = useRef(false)
+  const press = useRef<Press>(NO_PRESS)
+  const clearTimer = () => {
     clearTimeout(timer.current)
-    if (due) timer.current = setTimeout(() => { step({ type: "fire" }); setOpen(due !== "close") }, DUE_MS[due])
+    timer.current = undefined
+  }
+  const forceClose = () => {
+    clearTimer()
+    openRef.current = false
+    setOpenRef.current(false)
+  }
+  const commitOpen = (next: boolean, by: OpenedBy, keepWarm = false) => {
+    clearTimer()
+    openRef.current = next
+    if (next) activateCard(id, by, forceClose)
+    else deactivateCard(id, keepWarm)
+    setOpenRef.current(next)
   }
   const trigger = useRef<Element | null>(null)
   const focuses = opens === "fact" || opens === "button"
-  useEffect(() => () => clearTimeout(timer.current), [])
-  const enter = (e: PointerEvent) => { if (e.pointerType === "mouse") step({ type: "enter" }) }
-  const hover = {
-    onPointerEnter: enter,
-    onPointerLeave: (e: PointerEvent) => { if (e.pointerType === "mouse") step({ type: "leave" }) },
+  useEffect(() => {
+    if (open && activeCard?.id !== id) activateCard(id, "focus", forceClose)
+  }, [id, open])
+  useEffect(() => () => {
+    clearTimer()
+    if (activeCard?.id === id) activeCard = null
+  }, [id])
+  const enter = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse") return
+    hovering.current = true
+    clearTimer()
+    if (suppressed.current) return
+    if (openRef.current) {
+      if (activeCard?.id === id && activeCard.by === "hover") warmUntil = Date.now() + WARM_MS
+      return
+    }
+    if (isWarm()) {
+      commitOpen(true, "hover")
+      return
+    }
+    timer.current = setTimeout(() => {
+      timer.current = undefined
+      commitOpen(true, "hover")
+    }, HOVER_OPEN_MS)
+  }
+  const leave = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse") return
+    hovering.current = false
+    suppressed.current = false
+    clearTimer()
+    if (!openRef.current) return
+    timer.current = setTimeout(() => {
+      timer.current = undefined
+      commitOpen(false, "hover", true)
+    }, HOVER_CLOSE_MS)
+  }
+  const hover = { onPointerEnter: enter, onPointerLeave: leave }
+  const onOpenChange = (on: boolean) => {
+    if (on) {
+      commitOpen(true, "focus")
+    } else {
+      if (hovering.current) suppressed.current = true
+      commitOpen(false, "click", false)
+    }
   }
   const triggerProps = {
     ref: (el: Element | null) => { trigger.current = el },
     ...hover,
     /* A key scrolls an option's list under a mouse at rest, which enters cells without the user moving it, so only a move opens. */
-    ...(opens === "option" && { onPointerEnter: undefined, onPointerMove: (e: PointerEvent) => { if (!open) enter(e) } }),
-    onPointerDown: (e: PointerEvent) => step({ type: "down", by: e.pointerType, long: opens === "button" && e.pointerType !== "mouse" }),
-    onPointerUp: () => { if (opens === "button") step({ type: "up" }) },
-    onPointerCancel: () => step({ type: "cancel" }),
-    onContextMenu: (e: MouseEvent) => { if (opens === "button" && (pointer.current.press.kind === "none" || pointer.current.press.by !== "mouse")) e.preventDefault() },
-    /* The keys coming back from a dialog or menu that closed aren't the reader reaching it, so its card stays shut. */
-    onFocus: (e: FocusEvent) => { if (!focusCameBack(e.currentTarget) && focuses && pointer.current.press.kind === "none") setOpen(true) },
-    onBlur: () => {
-      step({ type: "blur" })
-      if (focuses) setOpen(false)
-    },
-    /** A long press opened the card, so the click that ends it isn't the button's. */
-    onClick: (e: MouseEvent, action?: (e: MouseEvent) => void) => {
-      const was = pointer.current.press
-      step({ type: "end" })
-      if (was.kind === "held") {
-        e.preventDefault()
-        return
+    ...(opens === "option" && { onPointerEnter: undefined, onPointerMove: (e: PointerEvent) => { if (!openRef.current) enter(e) } }),
+    onPointerDown: (e: PointerEvent) => {
+      press.current = { kind: "down", by: e.pointerType }
+      clearTimer()
+      if (opens === "button") {
+        if (e.pointerType === "mouse") suppressed.current = true
+        if (openRef.current) commitOpen(false, "click", false)
       }
+    },
+    onPointerCancel: () => {
+      press.current = NO_PRESS
+      clearTimer()
+    },
+    /* The keys coming back from a dialog or menu that closed aren't the reader reaching it, so its card stays shut. */
+    onFocus: (e: FocusEvent) => { if (!focusCameBack(e.currentTarget) && focuses && press.current.kind === "none") commitOpen(true, "focus") },
+    onBlur: () => {
+      press.current = NO_PRESS
+      if (focuses && openRef.current) commitOpen(false, "focus", false)
+    },
+    onClick: (e: MouseEvent) => {
+      const was = press.current
+      press.current = NO_PRESS
       const by = was.kind === "none" ? null : was.by
-      action?.(e)
       if (opens === "option" && by !== "mouse") {
         e.stopPropagation()
-        setOpen(!open)
+        commitOpen(!openRef.current, "click", false)
+        return
       }
       if (opens !== "fact") return
-      if (by === "mouse") setOpen(true)
-      else setOpen(!open)
+      const next = !openRef.current
+      if (by === "mouse") suppressed.current = !next
+      commitOpen(next, "click", false)
     },
   }
   const contentProps = {
@@ -208,23 +264,24 @@ function useCard(opens: Opens, held?: Held) {
     onPointerDown: (e: PointerEvent) => { if (e.currentTarget.querySelector("[data-slot=chart]")) e.preventDefault() },
     onOpenAutoFocus: (e: Event) => e.preventDefault(),
     onCloseAutoFocus: (e: Event) => e.preventDefault(),
-    /* A tap on the trigger toggles it, so it mustn't also count as a tap elsewhere. */
+    /* A tap or click on the trigger toggles it, so it mustn't also count as a press elsewhere. */
     onInteractOutside: (e: Event) => { if (trigger.current?.contains(e.target as Node)) e.preventDefault() },
   }
-  return { open, setOpen, trigger, triggerProps, contentProps }
+  return { open, onOpenChange, trigger, triggerProps, contentProps }
 }
 
 /** A card's lines, each in its own row and in the text's colour, the widest fitting the screen and wrapping. Named lines are rows,
- * their names in one muted column and their values in the next. A card that holds a control is read by a screen reader, a dialog;
- * one that holds only words is not, since its trigger says them, and is a tooltip, so no focus is held in it. */
-function CardContent({ scope, lines, side = "bottom", align, level = false, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: Align; level?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
+ * their names in one muted column and their values in the next. A click card (dialog) is read by a screen reader; a hover/focus
+ * card holding only words is not, since its trigger says them, and is a tooltip, so no focus is held in it. */
+function CardContent({ scope, lines, side = "bottom", align, level = false, dialog, className, children, ...props }: { scope: CardScope; lines: readonly Line[]; side?: Side; align?: Align; level?: boolean; dialog?: boolean; children?: ReactNode } & Omit<ComponentProps<typeof P.Content>, "side" | "align">) {
   const beside = useWide() || level
   const named = lines.some((l) => l.name !== undefined)
   const marked = lines.some((l) => l.mark !== undefined)
+  const isDialog = dialog ?? Boolean(children)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={children ? undefined : true}
-        role={children && !props["aria-hidden"] ? "dialog" : "tooltip"}
+      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={isDialog ? undefined : true}
+        role={isDialog && !props["aria-hidden"] ? "dialog" : "tooltip"}
         className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed pointer-coarse:text-sm/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
@@ -256,11 +313,11 @@ const FACT_CUE = {
   box: `rounded-md transition-colors ${HOVER_GROUND} hover:text-foreground`,
 } as const
 
-/** A fact in a line of facts whose card says more. It does nothing else, so a tap opens its card, and it is a stop for the keyboard
- * in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. A screen reader hears its words and its
- * card's lines. Its tap area is 28px tall, 44px under a finger. Each child is its own row, so a run of words and elements goes in one element. `cue` says
- * what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds, as a chip's word is drawn, named by
- * `label`. */
+/** A fact in a line of facts whose card says more. It does nothing else, so a click or tap toggles its card, and it is a stop for
+ * the keyboard in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. A screen reader hears its
+ * words and its card's lines. Its tap area is 28px tall, 44px under a finger. Each child is its own row, so a run of words and
+ * elements goes in one element. `cue` says what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds,
+ * named by `label`. */
 export function Fact({ lines, className, label, side, align, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
   lines: Lines; className?: string; label?: string; side?: Side; align?: Align
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
@@ -275,7 +332,7 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
   asChild?: boolean
   children: ReactNode
 }) {
-  const { open, setOpen, trigger, triggerProps, contentProps } = useCard("fact", held)
+  const { open, onOpenChange, trigger, triggerProps, contentProps } = useCard("fact", held)
   const own = { "aria-label": label, "aria-disabled": disabled || undefined, tabIndex, onKeyDown, ...triggerProps }
   return (
     <>
@@ -285,25 +342,24 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
           {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
         </button>
       )}
-      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={onOpenChange} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} />}
     </>
   )
 }
 
-/** A card on a control that has its own action: a button's longer name, or what its action will do. Its owner can hold whether it
- * is open, and draw more than lines in it, as a server name's week does: `card` is given what draws the card around its content, and
- * says itself when it stands. That content sets its own width, and the card is as wide as it and no wider than the screen less
- * 32px. `level` places its card as it places a fact's (`Fact`). */
-export function Tip({ lines, opens = "button", held, side, align, level, card, children }: {
-  lines: Lines; opens?: "button" | "hover"; held?: Held; side?: Side; align?: Align; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
-  children: ReactElement<{ onClick?: (e: MouseEvent) => void }>
+/** A card on a control that has its own action: a button's longer name, or what its action will do. Opens on hover or keyboard
+ * focus and closes as soon as the control is pressed; touch taps act directly and touch long-press stays native. Its owner can hold
+ * whether it is open, and draw more than lines in it, as a server name's week does: `card` is given what draws the card around its
+ * content, and says itself when it stands. `level` places its card as it places a fact's (`Fact`). */
+export function Tip({ lines, held, side, align, level, card, children }: {
+  lines: Lines; held?: Held; side?: Side; align?: Align; level?: boolean; card?: (draw: (content: ReactNode) => ReactNode) => ReactNode
+  children: ReactElement
 }) {
-  const { open, setOpen, trigger, triggerProps, contentProps } = useCard(opens, held)
-  const action = children.props.onClick
-  const at = { trigger, onOpenChange: setOpen, side, align, level, ...contentProps }
+  const { open, onOpenChange, trigger, triggerProps, contentProps } = useCard("button", held)
+  const at = { trigger, onOpenChange, side, align, level, ...contentProps }
   return (
     <>
-      <Slot.Root {...triggerProps} onClick={(e: MouseEvent) => triggerProps.onClick(e, action)}>{cloneElement(children, { onClick: undefined })}</Slot.Root>
+      <Slot.Root {...triggerProps}>{children}</Slot.Root>
       {card ? card((content) => <OpenCard {...at} lines={resolveLines(lines)} aria-hidden className="max-w-[calc(100vw-2rem)]">{content}</OpenCard>) : open && <OpenCard {...at} lines={resolveLines(lines)} />}
     </>
   )
@@ -312,48 +368,47 @@ export function Tip({ lines, opens = "button", held, side, align, level, card, c
 /** A fact in a list's option, whose click picks the option. The list holds whether its card is open, since the keyboard's
  * highlight, not focus, opens it, and only one option's card is open at a time. */
 export function OptionFact({ lines, className, side, children, ...held }: { lines: Lines; className?: string; side?: Side; children: ReactNode } & Held) {
-  const { open, setOpen, trigger, triggerProps, contentProps } = useCard("option", held)
+  const { open, onOpenChange, trigger, triggerProps, contentProps } = useCard("option", held)
   return (
     <>
       <span {...triggerProps} className={className}>{children}</span>
-      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={onOpenChange} lines={resolveLines(lines)} side={side} {...contentProps} />}
     </>
   )
 }
 
-/** A card that holds an action, opened by a click on what it describes, and closed by a second click, a click elsewhere or Esc, or
- * by a press of a link or of a control marked `data-close` in it. A card of one line holds its action at that line's end; a card of
- * several keeps it under them. A screen reader hears it by its trigger's label. Closed, it gives the focus back to its trigger only
- * while nothing else has taken it. With `peek`, a mouse resting on the trigger shows its lines alone, and a click pins them with the
- * action; the peek never stands over the card. */
-export function ActionCard({ lines, label, title, slot, className, side, action, disabled, peek = false, children }: {
-  lines: readonly Line[]; label: string; title?: string
+/** A click/tap card that holds lines and an optional action, closed by a second click/tap, a click elsewhere or Esc, or by a press
+ * of a link or of a control marked `data-close` in it. Never peeks on hover. A card of one line with an action holds its action at
+ * that line's end; a card of several keeps it under them. A screen reader hears it by its trigger's label. Closed, it gives the
+ * focus back to its trigger only while nothing else has taken it. */
+export function ActionCard({ lines, label, slot, className, side, action, disabled, children }: {
+  lines: readonly Line[]; label: string
   /** The trigger's `data-slot`, as a button group reads its buttons by. */
   slot?: string
-  className?: string; side?: Side; action: ReactNode
+  className?: string; side?: Side; action?: ReactNode
   /** A control that can't act now, whose card says why and holds the fix: it still opens its card. */
   disabled?: boolean
-  peek?: boolean
   children: ReactNode
 }) {
   const [open, setOpenState] = useState(false)
-  const peeked = useCard("hover")
-  const setOpen = (on: boolean) => { setOpenState(on); peeked.setOpen(false) }
+  const setOpen = (on: boolean) => {
+    if (on) closeActiveCard()
+    setOpenState(on)
+  }
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   /* A press or a focus outside the card, which closes it and keeps its own focus. */
   const left = useRef(false)
-  const only = lines.length === 1 ? lines[0] : null
+  const only = action !== undefined && lines.length === 1 ? lines[0] : null
   return (
     <>
-      <button ref={trigger} type="button" data-slot={slot} title={title} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
-        onPointerEnter={peek ? peeked.triggerProps.onPointerEnter : undefined} onPointerLeave={peek ? peeked.triggerProps.onPointerLeave : undefined}
+      <button ref={trigger} type="button" data-slot={slot} aria-label={label} aria-disabled={disabled || undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)}
+        onPointerEnter={(e) => { if (e.pointerType === "mouse") closeActiveCard() }}
         className={cn("tap flex min-h-7 rounded-md outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80", className)}>{children}</button>
-      {peek && peeked.open && !open && <OpenCard trigger={trigger} onOpenChange={peeked.setOpen} lines={lines} side={side} {...peeked.contentProps} />}
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
-        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) { if (e.target.closest("a")) left.current = true; setOpen(false) } }}
+        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} dialog id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) { if (e.target.closest("a")) left.current = true; setOpen(false) } }}
           onInteractOutside={(e) => {
             left.current = true
             /* A press on the trigger toggles the card, so it mustn't also count as a press elsewhere. */
@@ -381,11 +436,11 @@ export function TextLink({ asChild = false, className, ...props }: ComponentProp
 
 /** A link out of the app, the app's one: it opens in a new tab with no referrer, and is heard so. With words, its words then the
  * external mark, muted, at their end, the mark heard as "(opens in new tab)" after them; without, a mark alone, `icon` or the
- * external mark, `label` its name and title. `label` also names a link whose words say less than it opens. A `Button` or a menu's
- * item draws it with `asChild`, which sizes its marks. */
+ * external mark, `label` its accessible name (wrap icon-only links in `Tip` for hover labels, never native `title`). A `Button` or
+ * a menu's item draws it with `asChild`, which sizes its marks. */
 export function ExternalLink({ href, label, icon, children, ...props }: Omit<ComponentProps<"a">, "href" | "target" | "rel" | "title" | "aria-label"> & { href: string; label?: string; icon?: ReactNode }) {
   return (
-    <a {...props} href={href} target="_blank" rel="noreferrer" aria-label={label === undefined ? undefined : `${label} (opens in new tab)`} title={label}>
+    <a {...props} href={href} target="_blank" rel="noreferrer" aria-label={label === undefined ? undefined : `${label} (opens in new tab)`}>
       {children === undefined ? icon ?? <ExternalLinkIcon aria-hidden /> : (
         <>
           {children}
@@ -403,6 +458,6 @@ export function ExternalLink({ href, label, icon, children, ...props }: Omit<Com
 export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
   <span className={cn("decoration-current/40 group-hover/link:decoration-current underline underline-offset-2 [text-decoration-skip-ink:auto]", className)}>{children}</span>
 
-/** A count underlined in dots, in a fact or an action card's trigger: its card says what the count leaves out, as skipped lines. */
+/** A count underlined in dots, in a click card's trigger: its card says what the count leaves out, as skipped lines. */
 export const Dotted = ({ children }: { children: ReactNode }) =>
   <span data-slot="dotted" className="decoration-muted-foreground/65 underline decoration-dotted underline-offset-4">{children}</span>
