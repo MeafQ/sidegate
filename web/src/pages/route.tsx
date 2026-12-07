@@ -9,7 +9,7 @@ import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { Fact, LinkWords, TextLink } from "@/components/card"
+import { Fact } from "@/components/card"
 import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -18,13 +18,13 @@ import { DialogDrafts } from "@/components/form-dialog"
 import { UsedBy } from "@/components/entity"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
-import { bodyOf, drawnOf, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
+import { bodyOf, drawnOf, matchless, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
 import { CARD, CONTROLS, DIM, DOWN, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
 import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
-import { FaultIcon, Quiet, RatingMark, TONE_TEXT, ToneNote } from "@/components/status"
+import { Quiet, RatingMark, TONE_TEXT, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
 import { counted, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
@@ -238,19 +238,16 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }, [rules.length])
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(PointerSensor),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
   const ruleKeys = useMemo(() => rules.map((r) => r.key), [rules])
   const at = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id))
-  /* The rule held by a drag, which lifts it and quiets the rest. */
-  const [dragging, setDragging] = useState<UniqueIdentifier | null>(null)
   /* Reordering moves a rule from above the scroll anchor to below it, which makes Chromium's scroll anchoring and WebKit's
    * layout shift jump `[data-scroller].scrollTop` upward by the moved rule's height. Lock the scroll offset across a pointer drop. */
   const dropScroll = useRef<number | null>(null)
   const dropped = ({ active, over, activatorEvent }: DragEndEvent) => {
-    setDragging(null)
     if (!over || active.id === over.id) return
     const scroller = box.current?.closest<HTMLElement>("[data-scroller]")
     if (scroller && !(activatorEvent instanceof KeyboardEvent)) dropScroll.current = scroller.scrollTop
@@ -276,6 +273,8 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }, [ruleKeys])
 
   const missing = missingOf(rules)
+  /* A rule Save waits for says so on its own empty control: its match box, its Exit. */
+  const incomplete = missing !== null && (isNew ? rules.length > 0 : form.dirty)
   const nameTyped = typedName !== name
   const canSave = (isNew || form.dirty) && !out && missing === null && !nameBlocked && rules.length > 0
   /* Create takes the name as typed in its open field, as Enter would. */
@@ -291,7 +290,11 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     const card = box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.key)}"]`)
     card?.scrollIntoView({ block: "nearest" })
     if (missing.what === "matches") setEditing(rule.key)
-    else card?.querySelector<HTMLElement>("[role=combobox]")?.focus({ preventScroll: true })
+    else {
+      const exit = card?.querySelector<HTMLElement>("[role=combobox]")
+      exit?.focus({ preventScroll: true })
+      exit?.click()
+    }
   }
   const discard = () => {
     if (isNew) onCancel()
@@ -306,8 +309,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   useLayoutEffect(() => { if (page.asks && saving) page.blocker.reset?.() }, [page.asks, page.blocker, saving])
 
   /* A card whose segment says its Exit is down has its fault there, beside the Exit, so the Exit's trigger doesn't again. */
-  const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void) => (
-    <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down} className="w-full" onChange={onChange} />
+  const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void, needs = false) => (
+    <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down}
+      className={cn("w-full", needs && "border-warning/60 dark:border-warning/60")} onChange={onChange} />
   )
   const shownName = rename?.shown ?? (name.trim() || "New route")
   const defState = drawn === null ? null : drawn.winner === null ? "won" : "missed"
@@ -356,14 +360,13 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className="flex flex-col gap-2">
           {rules.length > 0 && (
-            <DndContext sensors={sensors} collisionDetection={ruleCollision} modifiers={RULE_MODIFIERS} onDragStart={({ active }) => setDragging(active.id)} onDragEnd={dropped}
-              onDragCancel={() => setDragging(null)} accessibility={accessibility}>
+            <DndContext sensors={sensors} collisionDetection={ruleCollision} modifiers={RULE_MODIFIERS} onDragEnd={dropped} accessibility={accessibility}>
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
                 <ol aria-label="Rules" className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (
-                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} sorting={dragging !== null}
+                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={incomplete && matchless(rule)}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
-                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }))}
+                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), incomplete && rule.exit === null)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
@@ -410,18 +413,14 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <>
                 {barRefusal !== null && <FieldError>{barRefusal}</FieldError>}
                 {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
-                {missing !== null && (isNew ? rules.length > 0 : form.dirty) ? (
-                  <TextLink className="text-warning mr-auto gap-1.5" onClick={toMissing}>
-                    <FaultIcon tone="warn" />
-                    <LinkWords className="truncate">{missing.what === "exit" ? `Pick an exit for rule ${missing.at + 1}` : `Add a match to rule ${missing.at + 1}`}</LinkWords>
-                  </TextLink>
-                ) : isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
-                  : present.length > 0 && !isNew ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>
+                {isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
+                  : present.length > 0 && !isNew && !incomplete ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>
                   : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
               </>
             )}
             actions={(
-              <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save} label={isNew ? "New route" : "Unsaved changes"}
+              <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save}
+                onBlocked={incomplete && !out && !nameBlocked ? toMissing : undefined} label={isNew ? "New route" : "Unsaved changes"}
                 {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
             )} />
         )}

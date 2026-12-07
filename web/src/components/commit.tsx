@@ -7,7 +7,8 @@
  * [mark + "Request timed out" | "Server error (HTTP N)"] [Retry]; `TickBox` is a 16px box saved at once.
  * Variant predicate: `busy`, a write the button sends is out, keeps its keys and takes no press (`aria-disabled`, never `disabled`),
  * at half strength; `spinning`, its own press is out, puts the spinner in its icon's place, or over its word; `disabled`, nothing to
- * send, is native and only while idle; `slow`, a write out a second or more, shows Still saving… and dims a TickBox. Labels, size
+ * send, is native and only while idle; `onBlocked`, a Save that waits only for something the draft can point to, keeps the keys at
+ * half strength (`aria-disabled`) and a press goes there instead of sending; `slow`, a write out a second or more, shows Still saving… and dims a TickBox. Labels, size
  * and the Button's own variant are the only other variants.
  * Worst-case fit: a busy button is as wide as it is idle, its spinner the icon's size or laid over its kept word; a word that
  * truncates still truncates. The action row never wraps inside itself (`shrink-0`, `whitespace-nowrap`); a line too narrow takes
@@ -42,9 +43,9 @@ const ButtonSpinner = ({ size, className }: { size?: ButtonSize | null; classNam
  * no press, a submit or a popover's trigger included, so the focus never drops to the body as it waits; `spinning`, its own press
  * is out, the spinner stands in its `icon`'s place, or, with no icon, over its word, kept for its name and its width, so nothing
  * beside it moves. `disabled` is a button with nothing to send. */
-export function BusyButton({ busy, spinning = busy, disabled = false, icon, size, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean; icon?: ReactNode }) {
+export function BusyButton({ busy, spinning = busy, disabled = false, icon, size, onClick, className, children, "aria-disabled": held, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean; icon?: ReactNode }) {
   return (
-    <Button {...props} size={size} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={spinning || undefined}
+    <Button {...props} size={size} disabled={disabled && !busy} aria-disabled={busy || held || undefined} aria-busy={spinning || undefined}
       className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", className)}
       onClick={(e) => { if (busy || disabled) e.preventDefault(); else onClick?.(e) }}>
       {icon !== undefined ? <>{spinning ? <ButtonSpinner size={size} /> : icon}{children}</> : (
@@ -60,10 +61,11 @@ export function BusyButton({ busy, spinning = busy, disabled = false, icon, size
 /** An edit's Discard and Save, at the end of its row, with Still saving… before them while the write is slow. Save takes the keys
  * back once its write ends with it still on screen and enabled, as after a refusal. With no `onDiscard` there is nothing to put
  * back; with no `onSave` the row holds Discard alone, as a guard bar's while its Save isn't offered. `closes` makes Discard the
- * dialog's own close, so it asks as × does, and needs no `onDiscard`. A `label` makes the row a group a screen reader names. */
-export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onDiscard, saveLabel = "Save", discardLabel = "Discard", closes = false, size, label, control, saveRef, className }: {
+ * dialog's own close, so it asks as × does, and needs no `onDiscard`. A `label` makes the row a group a screen reader names.
+ * `onBlocked`, while Save can't send, keeps Save pressable at half strength, and a press runs it to show what Save waits for. */
+export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onBlocked, onDiscard, saveLabel = "Save", discardLabel = "Discard", closes = false, size, label, control, saveRef, className }: {
   busy: boolean; spinning?: boolean; slow?: boolean; canSave: boolean
-  onSave?: () => void; onDiscard?: () => void
+  onSave?: () => void; onBlocked?: () => void; onDiscard?: () => void
   saveLabel?: string; discardLabel?: string; closes?: boolean
   size?: "sm" | "default"; label?: string
   /** Save's `data-control`, the write it sends. */
@@ -75,12 +77,14 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
   const save = saveRef ?? own
   const pressed = useKeysBack(busy, save)
   const discard = (closes || onDiscard) && <Button variant="outline" size={size} disabled={busy} onClick={onDiscard}>{discardLabel}</Button>
+  const blocked = !canSave && !busy && onBlocked !== undefined
   return (
     <span role={label ? "group" : undefined} aria-label={label} className={cn("flex shrink-0 items-center gap-2 whitespace-nowrap", className)}>
       <StillSaving slow={slow} />
       {discard && (closes ? <DialogClose asChild>{discard}</DialogClose> : discard)}
       {onSave && (
-        <BusyButton ref={save} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</BusyButton>
+        <BusyButton ref={save} size={size} busy={busy} spinning={spinning} disabled={!canSave && !blocked} aria-disabled={blocked || undefined} data-control={control}
+          onClick={() => { if (blocked) onBlocked(); else { pressed(); onSave() } }}>{saveLabel}</BusyButton>
       )}
     </span>
   )

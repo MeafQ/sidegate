@@ -27,9 +27,12 @@ export const bodyOf = (draft: RouteDraft): RouteInput => ({
 /** What a draft still lacks before it can be saved, the first one: a rule with nothing to match, or with no Exit. */
 export type Missing = { readonly at: number; readonly what: "matches" | "exit" } | null
 
+/** A rule with nothing to match yet. */
+export const matchless = (r: DraftRule) => r.inline.length === 0 && r.refs.length === 0
+
 export function missingOf(rules: readonly DraftRule[]): Missing {
   for (const [at, r] of rules.entries()) {
-    if (r.inline.length === 0 && r.refs.length === 0) return { at, what: "matches" }
+    if (matchless(r)) return { at, what: "matches" }
     if (r.exit === null) return { at, what: "exit" }
   }
   return null

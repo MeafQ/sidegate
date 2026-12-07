@@ -7,8 +7,9 @@
  * first. A chip is the name of a ref or an entry, a troubled one led by its tone's fault mark whose card says why; lit by a
  * destination test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
- * where the winning Exit is offline; a rule whose own Exit can carry nothing now (`down`) keeps a faint red edge at rest; `still` while the grip moves nothing; `locked` while the route's Save is out. Held by a drag, a rule
- * lifts on the brand's edge and ring with a deep shadow, its grip lit, and the others quiet to 60% while it is held (`sorting`).
+ * where the winning Exit is offline; a rule whose own Exit can carry nothing now (`down`) keeps a faint red edge at rest; `still` while the grip moves nothing; `locked` while the route's Save is out;
+ * `needsMatch` while the draft can't be saved for want of this rule's match, an amber dashed edge on its empty match box. Held by a
+ * drag, a rule lifts on a firmer neutral edge with a shadow, its grip lit, and the others stay as they are.
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
 import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
@@ -73,19 +74,20 @@ export const SHADOWED = "border-foreground/30"
 /** A card whose Exit can carry nothing now, Offline or No servers: a faint red edge, beside the segment that says so with its mark. */
 export const DOWN = "border-destructive/40"
 export const DIM = "opacity-45"
-/** The rule a drag holds, lifted over the rest, and the rules beside it while it is held. */
-const HELD = "relative z-20 border-brand ring-2 ring-brand shadow-[0_14px_28px_-8px_rgb(0_0_0_/_0.22)] dark:shadow-[0_16px_32px_-8px_rgb(0_0_0_/_0.7)]"
-const HELD_ASIDE = "opacity-75"
+/** The rule a drag holds, lifted over the rest. */
+const HELD = "relative z-20 border-foreground/20 bg-card shadow-md dark:shadow-md"
+/** An empty match box the draft waits for: dashed, as every "add here" is, on the warning's edge. */
+const NEEDS = "border-dashed border-warning/60 dark:border-warning/60"
 
 /** What a search draws on a rule: the words to mark, a destination's verdict, whether the rule misses (`dim`), and whether the
  * winning rule's Exit is offline (`down`). */
 export type RuleSearch = { readonly words: string; readonly verdict: RuleVerdict | null; readonly dim: boolean; readonly down: boolean }
 
-export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting, search, exit, segment, down, pin, editing, onEditing, onChange, onRemove, onMove }: {
+export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMatch, search, exit, segment, down, pin, editing, onEditing, onChange, onRemove, onMove }: {
   rule: DraftRule; n: number; total: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]
   still: boolean; locked: boolean
-  /** Some rule is held by a drag. */
-  sorting: boolean
+  /** The draft can't be saved for want of a match of this rule's. */
+  needsMatch: boolean
   search: RuleSearch | null
   /** The rule's Exit picker, an ExitMenu. */
   exit: ReactNode
@@ -110,8 +112,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
   return (
     <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={`Rule ${n}`}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
-      className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim ? DIM : sorting && !isDragging && HELD_ASIDE,
-        isDragging && HELD)}>
+      className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim && DIM, isDragging && HELD)}>
       <div className={RULE_BODY}>
         <div className={RULE_ROW}>
           <span className={LEAD}>
@@ -126,7 +127,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, sorting,
           </span>
           <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
             <PopoverAnchor asChild>
-              <MatchBox className="min-w-0 flex-1" rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
+              <MatchBox className="min-w-0 flex-1" needs={needsMatch} rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
                 editing={editing} onEditing={onEditing}
                 onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
             </PopoverAnchor>
@@ -230,8 +231,10 @@ const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count ==
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
  * to the right edge that stretches as the box grows. Clicking empty space in the well also opens the match popover (clicking a
  * chip does not), while `+` remains the keyboard and assistive trigger. */
-function MatchBox({ rule, n, lists, words, verdict, lit, locked, editing, onEditing, onRemoveItem, ref, className, ...anchor }: {
+function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing, onEditing, onRemoveItem, ref, className, ...anchor }: {
   rule: DraftRule; n: number; lists: readonly MatchSourceView[]; words: string; verdict: RuleVerdict | null; lit: Lit; locked: boolean
+  /** The draft waits for a match here. */
+  needs: boolean
   editing: boolean; onEditing: (open: boolean) => void
   onRemoveItem: (item: Item) => void
   ref?: Ref<HTMLDivElement>
@@ -261,8 +264,8 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, editing, onEdit
     onRemoveItem(item)
   }
   return (
-    <div ref={(el) => { root.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el }} {...anchor} data-slot="match-box"
-      className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", className)}>
+    <div ref={(el) => { root.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el }} {...anchor} data-slot="match-box" data-needs={needs || undefined}
+      className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", needs && NEEDS, className)}>
       {sorted.length === 0 ? (
         <PopoverTrigger asChild>
           <button type="button" data-part="matches" aria-label={`Matches of rule ${n}`} aria-disabled={locked || undefined}
