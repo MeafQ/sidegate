@@ -8,10 +8,10 @@
  * Worst-case fit: at rest the name truncates or wraps and the pencil stays beside its last letter; the field holds 8rem whatever
  * its holder (a phone, a docked pane, a tile), takes 16px text under a finger so Safari doesn't zoom, and its ✓ and × reach
  * 44px apart from each other. Opening the field moves nothing: it is as tall as the name's line. */
-import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react"
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react"
 import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { DialogDrafts } from "@/components/form-dialog"
+import { useDialogDraft } from "@/components/form-dialog"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -61,7 +61,7 @@ const triggerProps = ({ shown, pending, waits, onOpen }: Trigger) => ({
 function LongName({ lines, line, button, ...trigger }: Trigger & { lines: number; line: string; button: RefObject<HTMLButtonElement | null> }) {
   const { shown: name, pending } = trigger
   const text = useRef<HTMLSpanElement>(null)
-  const pencil = useRef<SVGSVGElement>(null)
+  const pencil = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const [el, words, mark] = [button.current, text.current, pencil.current]
     if (!el || !words || !mark) return
@@ -84,8 +84,11 @@ function LongName({ lines, line, button, ...trigger }: Trigger & { lines: number
   return (
     <button ref={button} {...triggerProps(trigger)} className={cn(TRIGGER, line, "py-1 [overflow-wrap:anywhere]")}>
       <span ref={text} />
-      {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={cn(MARK, "ml-1.5 inline align-[-2px]")} />
-        : <PencilIcon ref={pencil} aria-hidden className={cn(MARK, PENCIL, "ml-1.5 inline align-[-2px]")} />}
+      {/* The mark's frame outlives the swap of pencil and spinner, so the name is measured and drawn while its rename is out. */}
+      <span ref={pencil} className="ml-1.5">
+        {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={cn(MARK, "inline align-[-2px]")} />
+          : <PencilIcon aria-hidden className={cn(MARK, PENCIL, "inline align-[-2px]")} />}
+      </span>
     </button>
   )
 }
@@ -194,10 +197,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
   useUnsaved(dirty)
   /* An inline name's draft outlives its field's blur, so a page that asks before a leave drops a draft hears it; a form's is its
    * form's own. */
-  const report = useContext(DialogDrafts)
-  const loses = dirty && commit === "inline"
-  useLayoutEffect(() => { report?.(loses) }, [report, loses])
-  useLayoutEffect(() => () => report?.(false), [report])
+  useDialogDraft(dirty && commit === "inline")
   /* Whether a refusal can have the field: the name is on the page and nothing is being typed there. */
   const free = useRef(false)
   useLayoutEffect(() => {

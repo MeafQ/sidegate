@@ -5,7 +5,7 @@
  * Variant predicate: none of its own; `name` names the draft when the caller knows it, and where the focus goes on close is the
  * caller's (`onCloseAutoFocus`, `back`).
  * Worst-case fit: a long name wraps anywhere in the title; on a phone the buttons stack, Keep editing first. */
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useBlocker, type Blocker, type Location } from "react-router"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
@@ -92,9 +92,16 @@ export type DialogHolds = "page" | "address"
 export function useLeaveBlocker({ leaves = () => false, holds = "page", exempt = () => false }: {
   leaves?: (current: Location, next: Location) => boolean; holds?: DialogHolds; exempt?: (next: Location) => boolean
 }) {
-  const [held, setHeld] = useState(false)
+  const [held, setHeld] = useState<ReadonlySet<string>>(() => new Set())
+  const drafts = useCallback((key: string, dirty: boolean) => setHeld((was) => {
+    if (was.has(key) === dirty) return was
+    const next = new Set(was)
+    if (dirty) next.add(key)
+    else next.delete(key)
+    return next
+  }), [])
   const moves = (current: Location, next: Location) => current.pathname !== next.pathname || (holds === "address" && current.search !== next.search)
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
-    !exempt(nextLocation) && (leaves(currentLocation, nextLocation) || (held && moves(currentLocation, nextLocation))))
-  return { blocker, asks: blocker.state === "blocked", drafts: setHeld }
+    !exempt(nextLocation) && (leaves(currentLocation, nextLocation) || (held.size > 0 && moves(currentLocation, nextLocation))))
+  return { blocker, asks: blocker.state === "blocked", drafts }
 }

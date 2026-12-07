@@ -7,7 +7,7 @@
  * and tells a page that holds `DialogDrafts` so its leave asks too; `givesBack` off leaves the focus to the page a close lands on.
  * Under a finger it opens with the keys on the dialog itself, so no keyboard comes up over it until a field is tapped.
  * Worst-case fit: 2xl wide at most and the screen less 2rem tall, scrolling inside itself, close button and all. */
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -17,8 +17,17 @@ import { cn } from "@/lib/utils"
 
 const FIELDS = "input:not([type=hidden]), textarea, select, [role=combobox]"
 
-/** A page that asks before a leave drops a draft hears here whether a dialog over it holds one. */
-export const DialogDrafts = createContext<((dirty: boolean) => void) | null>(null)
+/** A page that asks before a leave drops a draft hears here whether a dialog or a name over it holds one, each by its own key, so
+ * one's going clean never hides another's draft. */
+export const DialogDrafts = createContext<((key: string, dirty: boolean) => void) | null>(null)
+
+/** Tells the page's `DialogDrafts`, where there is one, whether this draft would be lost by a leave, and that it is not once it goes. */
+export function useDialogDraft(loses: boolean) {
+  const report = useContext(DialogDrafts)
+  const key = useId()
+  useLayoutEffect(() => { report?.(key, loses) }, [report, key, loses])
+  useLayoutEffect(() => () => report?.(key, false), [report, key])
+}
 
 /** The dialog a source's or a rule list's settings open in, to add one or to change one. While its write is out nothing closes it, Cancel, ×,
  * Escape and a click outside alike, so nothing that looks like stopping the write can be pressed. While `dirty`, each of them asks
@@ -38,10 +47,7 @@ export function FormDialog({ title, description, described = false, held, dirty 
   const [asking, setAsking] = useState(false)
   const [opener] = useState(() => from ?? openerOf())
   const content = useRef<HTMLDivElement>(null)
-  const report = useContext(DialogDrafts)
-  const loses = dirty && !kept
-  useLayoutEffect(() => { report?.(loses) }, [report, loses])
-  useLayoutEffect(() => () => report?.(false), [report])
+  useDialogDraft(dirty && !kept)
   /* Under a finger the first field would bring a keyboard up over what the dialog says: the dialog takes the keys itself. */
   const quietOpen = (e: Event) => {
     if (!fingerPointer() || !content.current) return

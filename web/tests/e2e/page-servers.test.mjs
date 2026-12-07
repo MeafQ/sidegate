@@ -1004,7 +1004,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
             assert.deepEqual(await size(header), [32, 28], `${column}'s header button`)
-            assert.equal(await header.locator("svg.lucide-list-filter").count(), 1, `${column}'s header has the filter mark every filter header has`)
+            assert.equal(await header.locator("svg.lucide-funnel").count(), 1, `${column}'s header has the filter mark every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }
         }
@@ -1026,7 +1026,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         await rowOf(page, "Paris").waitFor()
         for (const column of columns) {
           const header = page.locator("thead").getByRole("button", { name: `Filter servers by ${column}`, exact: true })
-          assert.deepEqual([await header.locator("svg.lucide-list-filter").count(), await header.locator("svg.lucide-chevron-down").count()], [1, 0], `${path}: ${column} at rest`)
+          assert.deepEqual([await header.locator("svg.lucide-funnel").count(), await header.locator("svg.lucide-chevron-down").count()], [1, 0], `${path}: ${column} at rest`)
         }
         const country = page.locator("thead").getByRole("button", { name: "Filter servers by Country", exact: true })
         if (path === "servers") {
@@ -1036,7 +1036,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           await page.keyboard.press("Escape")
           await until(async () => (await page.locator("tbody tr").count()) < before, "the filter filters the rows")
           assert.equal(await country.getAttribute("data-active"), "true")
-          assert.deepEqual([await country.locator("svg.lucide-list-filter").count(), await country.locator("svg.lucide-chevron-down").count()], [1, 0], "Country while set")
+          assert.deepEqual([await country.locator("svg.lucide-funnel").count(), await country.locator("svg.lucide-chevron-down").count()], [1, 0], "Country while set")
         }
       } finally {
         await close()

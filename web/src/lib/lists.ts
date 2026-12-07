@@ -226,7 +226,7 @@ export const inlineBytes = (inline: readonly string[]) => new TextEncoder().enco
 /** The extensions of the files rulesets come as, which a search for a ruleset's file name ends in and no destination does. */
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "dat", "txt", "list", "json", "yaml", "yml", "conf", "cfg", "ini", "csv", "tsv", "mrs", "srs", "acl", "rules", "rule", "toml", "xml", "log",
-  "md", "bak", "zip", "gz", "tar", "bin", "db", "sqlite", "mmdb", "geosite", "geoip",
+  "bak", "gz", "tar", "bin", "db", "sqlite", "mmdb", "geosite", "geoip",
 ])
 
 /** Whether a search is an address, IPv4 or IPv6, rather than a domain. */

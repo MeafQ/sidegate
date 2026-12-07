@@ -14,7 +14,7 @@ import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
 import { cardLines, GroupDot, offlineStatusLine, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
-import { Fact, OptionFact, type Held, type Line } from "@/components/card"
+import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { lastOnlineWords, pingAge, pingPair, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
@@ -54,10 +54,11 @@ type Opened = string | null
 
 /** Which of the menu's cards is open, held by the menu so one is open at a time, and the picker's highlight, which Show all moves.
  * `held` gives a card its state. */
-function optionCards(setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void) {
-  const held = (card: string): Held => ({
+function optionCards(setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void, close: () => void) {
+  const held = (card: string): OptionHeld => ({
     open: opened === card,
     onOpenChange: (on) => setOpened((o) => (on ? card : o === card ? null : o)),
+    onEscape: close,
   })
   return { setHighlighted, held }
 }
@@ -65,7 +66,7 @@ type OptionCards = ReturnType<typeof optionCards>
 
 /** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. Offline servers strike and
  * mute their last ping and show the shared status and last-ping lines in the card, matching `ServerFact` and the Servers table. */
-function Stats({ health, age, stability, offlineStatus = null, lastOnline = null, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offlineStatus?: string | null; lastOnline?: string | null; hover: Held }) {
+function Stats({ health, age, stability, offlineStatus = null, lastOnline = null, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offlineStatus?: string | null; lastOnline?: string | null; hover: OptionHeld }) {
   const offline = offlineStatus !== null
   const p50 = health?.pingP50Ms ?? null
   const p95 = health?.pingP95Ms ?? null
@@ -88,14 +89,14 @@ function Stats({ health, age, stability, offlineStatus = null, lastOnline = null
   )
 }
 
-function ServerStats({ server, now, hover }: { server: ServerView; now: number; hover: Held }) {
+function ServerStats({ server, now, hover }: { server: ServerView; now: number; hover: OptionHeld }) {
   const offlineStatus = offlineStatusLine(server, now)
   return <Stats health={server.health} age={pingAge(server.health, now)} stability={stabilityOf(server.health, now)} offlineStatus={offlineStatus} lastOnline={offlineStatus !== null ? lastOnlineWords(server.health, now) : null} hover={hover} />
 }
 
 /** A group's, source's or All servers' facts are its first choice's. One with no first choice, or with one the page hasn't read, has
  * none. */
-function GroupStats({ group, servers, now, hover }: { group: Parameters<typeof groupState>[0]; servers: Map<ServerView["id"], ServerView>; now: number; hover: Held }) {
+function GroupStats({ group, servers, now, hover }: { group: Parameters<typeof groupState>[0]; servers: Map<ServerView["id"], ServerView>; now: number; hover: OptionHeld }) {
   const { first } = groupState(group, servers)
   return first ? <ServerStats server={first} now={now} hover={hover} /> : <Dashes />
 }
@@ -261,7 +262,7 @@ const MOST_ROUTE_PREVIEW = 6
 /** A route option in the Exit menu, showing its rule count and fallback exit, with its rules breakdown on hover or highlight. */
 function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, hover, onPick }: {
   route: RouteView; chosen: boolean; trouble: Trouble | null; groups: GroupView[]; sources: SourceView[]; servers: Map<ServerView["id"], ServerView>; lists: readonly MatchSourceView[]
-  hover: Held; onPick: () => void
+  hover: OptionHeld; onPick: () => void
 }) {
   const defaultWords = exitWords(route.default, groups, sources, servers)
   const summary = route.rules.length > 0 ? `${counted(route.rules.length, "rule")} · ${defaultWords}` : defaultWords
@@ -534,12 +535,12 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
   const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude } = props
   const { search, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
-  const cards = optionCards(setHighlighted, opened, setOpened)
+  const close = () => setOpen(false)
+  const cards = optionCards(setHighlighted, opened, setOpened, close)
   const now = useNow()
   const timed = props.allowRoute ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
   const base = timed?.revert?.exit ?? value
-  const close = () => setOpen(false)
   const pick = (exit: Exit) => {
     close()
     if (props.allowRoute && props.timed) {

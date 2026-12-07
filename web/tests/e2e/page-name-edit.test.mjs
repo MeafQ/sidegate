@@ -3,7 +3,8 @@
 // a phone, a refusal's field, and its presses under a finger.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { daemon, draftGroup, headingOf, open, requests, saveBar, seedTroubled, servePage, tile, until } from "./page-harness.mjs"
+import { homeLibrary } from "./fake-daemon.mjs"
+import { daemon, draftGroup, headingOf, holdWrites, open, requests, saveBar, seedTroubled, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -153,6 +154,38 @@ describe("a name renamed in place", () => {
         await close()
       }
     })
+  }
+
+  /* A heading of several lines draws its words itself, measured to fit beside the mark after them, whichever mark that is. */
+  for (const [what, path, name, put, seed] of [
+    ["a source's", "sources/pasted", "Pasted", "**/api/sources/pasted", seedTroubled],
+    ["a route's", "routes/home", "Home", "**/api/routes/home", () => daemon.set(homeLibrary())],
+  ]) {
+    for (const how of ["Enter", "✓"]) {
+      test(`${what} heading of several lines shows the name sent by ${how} while its write is out and once it lands, no reload`, async () => {
+        seed()
+        const { page, close } = await open(path, { width: 1440 })
+        try {
+          const door = holdWrites(page, put)
+          await door.install()
+          await main(page).getByRole("button", { name: `Rename ${name}`, exact: true }).click()
+          const field = main(page).getByRole("textbox", { name: `Name of ${name}` })
+          await field.fill("Renamed")
+          if (how === "Enter") await field.press("Enter")
+          else await main(page).getByRole("button", { name: "Save name" }).click()
+          const named = main(page).getByRole("button", { name: "Rename Renamed", exact: true })
+          await named.waitFor()
+          assert.equal(await named.getAttribute("aria-busy"), "true", "the write is out")
+          assert.equal((await named.innerText()).trim(), "Renamed", "the name shows while its write is out")
+          await door.release()
+          await until(async () => (await named.getAttribute("aria-busy")) === null, "the write lands")
+          assert.equal((await named.innerText()).trim(), "Renamed", "the name shows once its write lands")
+          assert.ok((await named.boundingBox()).width > 40, "the name takes its width")
+        } finally {
+          await close()
+        }
+      })
+    }
   }
 
   test("a tile's name the daemon refuses stays open on what was sent past a click away, and Esc closes it, nothing more sent", async () => {

@@ -18,7 +18,7 @@
  * bundle or a profile stand under its Name, its detail opening on that search.
  * Worst-case fit: names and addresses truncate inside their cell, the count never; on a phone a card's lines wrap and its count and
  * actions keep their bar. */
-import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState, type ComponentProps, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -30,6 +30,7 @@ import { EntityIcon, UsedBy } from "@/components/entity"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
+import { DialogDrafts } from "@/components/form-dialog"
 import { ListDetail, type HoldDraft } from "@/components/list-detail"
 import { foundIn, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
@@ -367,10 +368,16 @@ const testRank = ({ found }: Row) => (found === null ? 2 : found.slices.some((s)
 /** A destination test's verdict, over the rows: how many lists hold it. */
 function TestNote({ host, matched }: { host: string; matched: number }) {
   return (
-    <p role="status" data-slot="test-note" className="text-muted-foreground -mt-2 px-1">
+    <p role="status" data-slot="test-note">
       {matched === 0 ? "No ruleset matches" : matched === 1 ? "1 ruleset matches" : `${matched} rulesets match`} <span className="font-mono">{host}</span>
     </p>
   )
+}
+
+/** The line over the rows that says how the search reads them: a test's verdict, or a name filter, with the press that reads the
+ * search the other way. */
+function SearchLine(props: ComponentProps<"div">) {
+  return <div data-slot="search-line" {...props} className="text-muted-foreground -mt-2 flex flex-wrap items-center gap-2 px-1" />
 }
 
 /** The expanded row IDs encoded in `?inspect=`, filtered to lists currently in the view. */
@@ -445,7 +452,7 @@ function Lists({ view }: { view: View }) {
     const el = [...document.querySelectorAll<HTMLElement>(`tr[data-list="${id}"], li[data-list="${id}"]`)].find((e) => e.getClientRects().length > 0)
     el?.scrollIntoView({ block: "nearest" })
   })
-  const { blocker, asks } = useLeaveBlocker({
+  const { blocker, asks, drafts: heard } = useLeaveBlocker({
     /* Away from the page, or a URL move that drops an expanded row holding a draft (such as clicking Rulesets in the sidebar). */
     leaves: (current, next) => {
       if (drafts.current.size === 0) return false
@@ -535,44 +542,55 @@ function Lists({ view }: { view: View }) {
 
   if (view.lists.length === 0) {
     return (
-      <div className="min-w-0">
-        <EmptyState icon={<ListTreeIcon />} title="No rulesets">
-          <Button onClick={add}><PlusIcon />Add</Button>
-        </EmptyState>
-        {dialogsDrawn}
-      </div>
+      <DialogDrafts.Provider value={heard}>
+        <div className="min-w-0">
+          <EmptyState icon={<ListTreeIcon />} title="No rulesets">
+            <Button onClick={add}><PlusIcon />Add</Button>
+          </EmptyState>
+          {dialogsDrawn}
+        </div>
+      </DialogDrafts.Provider>
     )
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <Toolbar>
-        <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label="Search rulesets, tags, or domain/IP" placeholder="Search rulesets, tags, or domain/IP…"
-          className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
-        <Button className="shrink-0" onClick={add}>
-          <PlusIcon />Add
-        </Button>
-        {failed !== null && <ToneNote tone="warn" role="status" data-slot="test-status" className="basis-full">{failed}</ToneNote>}
-      </Toolbar>
-      {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
-      {nameCollision && !destination && (
-        <div role="status" data-slot="name-filter-note" className="text-muted-foreground -mt-2 flex flex-wrap items-center gap-2 px-1">
-          <span>Filtered by name</span>
-          <Button type="button" size="sm" variant="outline" onClick={() => { setForcedTest(typed); searchControl.current?.focus({ preventScroll: true }) }}>
-            Test <span className="font-mono">{typed}</span> as {looksLikeAddress(typed) ? "IP" : "domain"}
+    <DialogDrafts.Provider value={heard}>
+      <div className="flex min-w-0 flex-col gap-4">
+        <Toolbar>
+          <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label="Search rulesets, tags, or domain/IP" placeholder="Search rulesets, tags, or domain/IP…"
+            className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
+          <Button className="shrink-0" onClick={add}>
+            <PlusIcon />Add
           </Button>
-        </div>
-      )}
-      {rows.length === 0 ? (
-        <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-3 py-1.5">
-          <NoMatch onClear={() => { typeSearch(""); searchControl.current?.focus({ preventScroll: true }) }} />
-        </div>
-      ) : (
-        wide ? <ListTable rows={rows} view={view} test={test} opens={opens} detail={detail} />
-          : <ListCards rows={rows} view={view} test={test} opens={opens} detail={detail} />
-      )}
-      {dialogsDrawn}
-    </div>
+          {failed !== null && <ToneNote tone="warn" role="status" data-slot="test-status" className="basis-full">{failed}</ToneNote>}
+        </Toolbar>
+        {nameCollision && destination ? (
+          <SearchLine>
+            {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
+            <Button type="button" size="sm" variant="outline" onClick={() => { setForcedTest(null); searchControl.current?.focus({ preventScroll: true }) }}>
+              Filter by name
+            </Button>
+          </SearchLine>
+        ) : test !== null && matched !== null && <SearchLine><TestNote host={test.normalized} matched={matched} /></SearchLine>}
+        {nameCollision && !destination && (
+          <SearchLine role="status" data-slot="name-filter-note">
+            <span>Filtered by name</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => { setForcedTest(typed); searchControl.current?.focus({ preventScroll: true }) }}>
+              Test <span className="font-mono">{typed}</span> as {looksLikeAddress(typed) ? "IP" : "domain"}
+            </Button>
+          </SearchLine>
+        )}
+        {rows.length === 0 ? (
+          <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-3 py-1.5">
+            <NoMatch onClear={() => { typeSearch(""); searchControl.current?.focus({ preventScroll: true }) }} />
+          </div>
+        ) : (
+          wide ? <ListTable rows={rows} view={view} test={test} opens={opens} detail={detail} />
+            : <ListCards rows={rows} view={view} test={test} opens={opens} detail={detail} />
+        )}
+        {dialogsDrawn}
+      </div>
+    </DialogDrafts.Provider>
   )
 }
 

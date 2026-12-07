@@ -309,14 +309,18 @@ export function Tip({ lines, opens = "button", held, side, align, level, childre
   )
 }
 
+/** An option card's state, held by its list, and the list's close: the Esc that shuts an open card shuts its list too, as it does
+ * with none open, since the card is the top layer and takes the key. */
+export type OptionHeld = Held & { onEscape: () => void }
+
 /** A fact in a list's option, whose press or tap picks the option and whose card a mouse's rest alone opens. The list holds
  * whether its card is open, so only one option's card is open at a time. */
-export function OptionFact({ lines, className, side, children, ...held }: { lines: Lines; className?: string; side?: Side; children: ReactNode } & Held) {
+export function OptionFact({ lines, className, side, children, onEscape, ...held }: { lines: Lines; className?: string; side?: Side; children: ReactNode } & OptionHeld) {
   const { open, setOpen, trigger, triggerProps, contentProps } = useCard("option", held)
   return (
     <>
       <span {...triggerProps} className={className}>{children}</span>
-      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} {...contentProps} />}
+      {open && <OpenCard trigger={trigger} onOpenChange={setOpen} lines={resolveLines(lines)} side={side} {...contentProps} onEscapeKeyDown={onEscape} />}
     </>
   )
 }

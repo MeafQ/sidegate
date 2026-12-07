@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
-import { ListFilterIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
+import { FunnelIcon, PlusIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -191,12 +191,12 @@ const ACTIVE_HEADER = "bg-brand-tint text-foreground ring-1 ring-inset ring-bran
 
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
-  const Mark = Icon ?? ListFilterIcon
+  const Mark = Icon ?? FunnelIcon
   const button = (
     <Button variant="ghost" data-active={on || undefined} aria-description={on ? "Active filter" : undefined} className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
-      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(on ? "text-foreground" : "text-muted-foreground")} />
-      {Icon && <ListFilterIcon aria-hidden className={cn("size-2.5", on ? "text-foreground" : "text-muted-foreground")} />}
+      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(!Icon && "size-3.5", on ? "text-foreground" : "text-muted-foreground")} />
+      {Icon && <FunnelIcon aria-hidden className={cn("size-2.5", on ? "text-foreground" : "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */

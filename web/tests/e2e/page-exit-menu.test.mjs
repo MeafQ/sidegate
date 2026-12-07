@@ -751,6 +751,32 @@ describe("the Exit menu", () => {
     }
   })
 
+  for (const engine of ENGINES) test(`17. one Esc over a peeking option card, in ${engine}, closes both the card and the menu, writing nothing`, async () => {
+    daemon.set(onAmsterdam())
+    const { page, close } = await open("", { width: 1280, engine })
+    try {
+      await tile(page, "EU").getByText("15 / 21 ms").waitFor()
+      const trigger = page.getByRole("combobox", { name: "Exit of EU" })
+      await trigger.click()
+      const menu = page.getByRole("dialog")
+      const bars = menu.locator('[data-value="server:l-par"] [data-slot=bars]')
+      await bars.waitFor()
+      const cards = () => page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
+      await bars.scrollIntoViewIfNeeded()
+      const b = await bars.boundingBox()
+      await page.mouse.move(b.x + 2, b.y + 2)
+      await page.mouse.move(b.x + 5, b.y + 4)
+      await until(async () => (await cards().count()) === 1, "the pointer's card")
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "hidden" })
+      await until(async () => (await cards().count()) === 0, "the card closes with the menu")
+      assert.equal(await trigger.getAttribute("aria-expanded"), "false")
+      assert.equal(slotWrites().length, 0, "no slot write")
+    } finally {
+      await close()
+    }
+  })
+
   /** Home, a route with one rule, beside the board's servers. */
   const withHome = () => ({
     ...onAmsterdam(),

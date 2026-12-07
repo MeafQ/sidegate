@@ -91,7 +91,7 @@ describe("an entry of a rule's own", () => {
   })
 
   test("a search is a destination when it is one domain or address", () => {
-    for (const q of ["youtube.com", "oisd.nl", "198.51.100.5", "2001:db8::1"]) assert.equal(looksLikeDestination(q), true, q)
+    for (const q of ["youtube.com", "oisd.nl", "example.md", "archive.zip", "198.51.100.5", "2001:db8::1"]) assert.equal(looksLikeDestination(q), true, q)
     for (const q of ["youtube", "work tools", ""]) assert.equal(looksLikeDestination(q), false, q)
   })
 
