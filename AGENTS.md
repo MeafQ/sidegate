@@ -6,7 +6,7 @@
 | A name renamed in place: a heading's, a pane's, a tile's, a row's | `web/src/components/name-edit.tsx`: `NameEdit` |
 | A form in a dialog, and a page's leave hearing its draft; the ask before a draft or a leave drops it, and the page's blocker that asks it | `web/src/components/form-dialog.tsx`: `FormDialog`, `DialogDrafts`; `web/src/components/discard-dialog.tsx`: `DiscardDialog`, `LeaveDialog`, `useLeaveBlocker` |
 | Delete button (outlined in headings and bars, ghost on tiles); Delete with what it takes repointed inline | `web/src/components/delete-dialog.tsx`: `DeleteButton`, `DeleteDialog` |
-| A read's waiting, failed and stale states | `web/src/components/page.tsx`: `useRead`, `Loaded`, `ReadFailed`, `RetryRead`, `FailedMark`, `Cross` |
+| A read's waiting, failed and stale states | `web/src/components/page.tsx`: `useRead`, `Loaded`, `ReadFailed`, `RetryRead`, `Unread`, `Cross` |
 | Empty list, no match, toolbar, page spacing | `web/src/components/page.tsx`: `EmptyState`, `NoMatch`, `Toolbar`, `BLOCK_GAP`, `HEADING_STACK` |
 | Search and filter input; a searchable picker popover, its trigger, list and rows, and its cmdk search | `web/src/components/search-field.tsx`: `SearchField`; `web/src/components/pickers.tsx`: `Picker`, `PickerTrigger`, `PickerContent`, `PickerList`, `PickerItem`, `ListSearch` |
 | A fact's card, a control's card, a card holding a fix, a text link; a link out of the app, its mark, new tab and cue | `web/src/components/card.tsx`: `Fact`, `Tip`, `OptionFact`, `ActionCard`, `Rows`, `TextLink`, `ExternalLink` |
@@ -18,6 +18,7 @@
 | Shell, sidebar and content container | `web/src/components/app-shell.tsx` |
 
 Commits: an edit holds a draft until `DraftActions` saves it; a busy button keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.
+Reads: an unreachable gateway recovers once in the shell banner (`Reconnect`), a failed read once per section (`ReadFailed`), and one-fact slots fall back to a quiet `—` or `Unread`.
 Widths: page content lays out on `@container/main` (`@row` 40rem, `@dock` 60rem); only the shell, dialogs, and portalled popovers read the viewport (`md:`).
 Touch: primitives own it (`tap` 44px hit area, `pointer-coarse:min-h-tap` picked rows, 36px `h-field`: `SearchField` everywhere, `Toolbar`'s buttons and selects); pages hold no `pointer-coarse:`.
 Cards: terse 1-line tooltips omit text already visible on the trigger; entity hovercards (`ServerFact`, `PoolFact`) stay complete and uniform, defaulting to `side="bottom"` (`side="right"` inside cascading menus).
