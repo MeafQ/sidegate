@@ -365,7 +365,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           {/* While the name is typed its trouble makes way for it, and on a narrow page Delete too; matches GroupHeader. */}
           <div ref={heading} data-slot="route-heading" className="group/heading flex min-h-7 min-w-0 items-start gap-2">
             <span aria-hidden className="flex h-7 shrink-0 items-center"><EntityMark kind="route" className="size-4" /></span>
-            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-0.5">
               <span className="min-w-0 max-w-[min(100%,24rem)]">
                 {rename !== null ? (
                   /* A rename saves at once, and carries none of the rules' edits along. */
