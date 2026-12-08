@@ -611,30 +611,34 @@ describe("the Servers table's Used by cell", () => {
     assert.deepEqual(carryUses(carry("Slot 1", home(2))), [client("Slot 1"), home(2)])
     assert.deepEqual(carryUses(carry("Slot 1")), [client("Slot 1")])
   })
-  test("groups carries by immediate exit/parent (direct pins first, deduplicated active pool riders) and leads cell with first two parents", () => {
+  test("groups carries by legit parent (clients, routes, and groups — never sources or All servers) and leads cell with first two parents", () => {
     const acme = { kind: "pool", exit: { kind: "source", source: "acme" } as Exit, name: "Acme", pool: "remote" } as const
+    const all = { kind: "pool", exit: { kind: "all" } as Exit, name: "All servers", pool: "all" } as const
+    const work = { kind: "route", id: "work" as RouteId, name: "Work", tone: null, rule: null } as const
     assert.equal(carryCell([]), null)
     assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2")]), { lead: [client("Slot 1"), client("Slot 2")], more: 0 })
     assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2"), carry("Slot 3")]), { lead: [client("Slot 1"), client("Slot 2")], more: 1 })
     assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", home(1))]), { lead: [client("Slot 1"), home(1)], more: 0 })
     const grouped = groupCarries([
-      carry("EU", acme, acme),
-      carry("Lab", acme, acme),
+      carry("EU", null, acme),
+      carry("Lab", null, acme),
+      carry("Work laptop", work, all),
       carry("Apple TV", home(1), eu),
       carry("Living room TV", home(1), eu),
       carry("NL only"),
     ])
     assert.deepEqual(grouped.map(carryGroupWords), [
+      "EU",
+      "Lab",
       "NL only",
-      "Acme (EU, Lab)",
+      "Work (Work laptop)",
       "EU (Home #1)",
     ])
     assert.deepEqual(carryCell([
-      carry("EU", acme, acme),
-      carry("Lab", acme, acme),
+      carry("Lab", null, acme),
+      carry("Work laptop", work, all),
       carry("Apple TV", home(1), eu),
-      carry("Living room TV", home(1), eu),
-    ]), { lead: [acme, eu], more: 0 })
+    ]), { lead: [client("Lab"), work], more: 1 })
   })
 })
 

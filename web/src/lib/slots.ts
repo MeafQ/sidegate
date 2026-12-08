@@ -499,41 +499,39 @@ const keyOfUse = (u: Use): string => {
   }
 }
 
-/** Groups a server's live carries by immediate exit/parent: direct client pins first, then direct route-rule pins, then pools/sources
- * with their deduplicated active routes or clients. */
+/** Groups a server's live carries by legit parent — clients (slots), routes, and groups (never sources or All servers):
+ * clients first, then routes (with their active clients), then groups (with their deduplicated active routes or clients). */
 export function groupCarries(carries: readonly Carry[]): CarryGroup[] {
-  const directClients = new Map<string, CarryGroup>()
-  const directRoutes = new Map<string, { parent: Use; through: Map<string, Use> }>()
-  const pools = new Map<string, { parent: Use; through: Map<string, Use> }>()
+  const clients = new Map<string, CarryGroup>()
+  const routes = new Map<string, { parent: Use; through: Map<string, Use> }>()
+  const groups = new Map<string, { parent: Use; through: Map<string, Use> }>()
   for (const c of carries) {
-    if (c.via === null) {
-      if (c.how?.kind === "route") {
-        const key = keyOfUse(c.how)
-        let entry = directRoutes.get(key)
-        if (!entry) {
-          entry = { parent: c.how, through: new Map() }
-          directRoutes.set(key, entry)
-        }
-        entry.through.set(keyOfUse(c.client), c.client)
-      } else {
-        const key = keyOfUse(c.client)
-        if (!directClients.has(key)) directClients.set(key, { key, parent: c.client, through: [] })
-      }
-    } else {
+    if (c.via?.exit.kind === "group") {
       const key = keyOfUse(c.via)
-      let entry = pools.get(key)
+      let entry = groups.get(key)
       if (!entry) {
         entry = { parent: c.via, through: new Map() }
-        pools.set(key, entry)
+        groups.set(key, entry)
       }
       const rider: Use = c.how?.kind === "route" ? c.how : c.client
       entry.through.set(keyOfUse(rider), rider)
+    } else if (c.how?.kind === "route") {
+      const key = keyOfUse(c.how)
+      let entry = routes.get(key)
+      if (!entry) {
+        entry = { parent: c.how, through: new Map() }
+        routes.set(key, entry)
+      }
+      entry.through.set(keyOfUse(c.client), c.client)
+    } else {
+      const key = keyOfUse(c.client)
+      if (!clients.has(key)) clients.set(key, { key, parent: c.client, through: [] })
     }
   }
   return [
-    ...directClients.values(),
-    ...[...directRoutes.entries()].map(([key, { parent, through }]) => ({ key, parent, through: [...through.values()] })),
-    ...[...pools.entries()].map(([key, { parent, through }]) => ({ key, parent, through: [...through.values()] })),
+    ...clients.values(),
+    ...[...routes.entries()].map(([key, { parent, through }]) => ({ key, parent, through: [...through.values()] })),
+    ...[...groups.entries()].map(([key, { parent, through }]) => ({ key, parent, through: [...through.values()] })),
   ]
 }
 
