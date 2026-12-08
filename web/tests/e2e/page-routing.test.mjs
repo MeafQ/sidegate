@@ -231,8 +231,8 @@ describe("All servers", () => {
     try {
       await page.getByRole("button", { name: "Delete Aurora" }).click()
       const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
-      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "All servers")
-      assert.match(await shownWords(usedBy.getByRole("listitem")), /^EU\b/)
+      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "Select new exit")
+      assert.match(await shownWords(usedBy.getByRole("listitem")), /^EU · on All servers\b/)
     } finally {
       await close()
     }

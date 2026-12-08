@@ -28,7 +28,7 @@ import { useNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { counted, listed, timeLeft } from "@/lib/format"
-import { exitWords, routeTone, ruleWords, sameExit } from "@/lib/slots"
+import { exitWords, routeTone, ruleWords } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
@@ -45,6 +45,20 @@ export function DeleteButton({ name, surface = "bar", disabled = false, classNam
             : "hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/40 dark:hover:bg-destructive/20",
           className,
         )} onClick={onDelete}>
+        <Trash2Icon />
+      </Button>
+    </Tip>
+  )
+}
+
+/** An immediate draft-remove icon button (no confirmation dialog), sharing `DeleteButton`'s ghost Trash mark and subtle red hover. */
+export function RemoveButton({ name, disabled = false, className, onRemove, part }: {
+  name: string; disabled?: boolean; className?: string; onRemove: () => void; part?: string
+}) {
+  return (
+    <Tip lines={[{ words: "Remove" }]}>
+      <Button type="button" size="icon" variant="ghost" data-part={part} aria-label={`Remove ${name}`} disabled={disabled}
+        className={cn("text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20 shrink-0", className)} onClick={onRemove}>
         <Trash2Icon />
       </Button>
     </Tip>
@@ -178,15 +192,6 @@ function MovedRow({ name, to, low }: { name: string; to: string | null; low: boo
   )
 }
 
-const doomedExitOf = (doomed: Doomed): Exit | undefined => {
-  switch (doomed.kind) {
-    case "group": return { kind: "group", group: doomed.group.id }
-    case "source": return { kind: "source", source: doomed.source.id }
-    case "route": return { kind: "route", route: doomed.route.id }
-    case "list": return undefined
-  }
-}
-
 /** The Exits a delete takes with it, which a blocker's replacement can't be: the doomed group or route, or a source with its
  * servers, the groups it removes, and All servers when it holds the last of them. */
 function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], ServerView>): ((exit: Exit) => boolean) | undefined {
@@ -200,7 +205,11 @@ function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], 
       return (exit) => {
         switch (exit.kind) {
           case "source": return exit.source === id
-          case "group": return removes.includes(exit.group)
+          case "group": {
+            if (removes.includes(exit.group)) return true
+            const group = view.groups.find((g) => g.id === exit.group)
+            return group !== undefined && group.resolved.length > 0 && group.resolved.every((s) => resolved.includes(s))
+          }
           case "server": return servers.get(exit.server)?.source === id
           case "all": return lastOfAll
           default: return false
@@ -214,17 +223,18 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
   const write = useSlotWrite(slot, servers, "repoint")
   const here = write.out === "exit"
   const current = write.shown.exit
-  const doomedExit = doomedExitOf(doomed)
-  const needsPick = doomedExit !== undefined && sameExit(current, doomedExit)
+  const exclude = doomedExits(doomed, view, servers)
+  const needsPick = exclude !== undefined && exclude(current)
+  const via = doomed.kind === "source" && slot.exit.kind !== "source" ? exitWords(slot.exit, view.groups, view.sources, servers, view.routes) : null
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SlotDot slot={slot} servers={servers} />
         {/* A new Exit is for good, so it ends a timed switch, and with it any way back to what is deleted. */}
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{via && <Quiet> · on {via}</Quiet>}{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={doomedExits(doomed, view, servers)}
+        <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={exclude}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
@@ -267,11 +277,12 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
   const of = rule ? `rule ${at + 1}` : "Everything else"
   const named = `${route.name} (${of})`
   const unref = doomed.kind === "list" && rule !== null ? doomed.list.id : null
-  const shown = rule ? `${of} → ${exitWords(rule.exit, view.groups, view.sources, servers, view.routes)}` : of
+  const via = rule && doomed.kind === "source" && rule.exit.kind === "server" ? ` (${exitWords(rule.exit, view.groups, view.sources, servers, view.routes)})` : ""
+  const shown = rule ? `${of}${via}` : of
   const here = acting && write.pending
   const current = rule ? write.shown.rules.find((r) => r.id === rule.id)?.exit ?? rule.exit : write.shown.default
-  const doomedExit = doomedExitOf(doomed)
-  const needsPick = doomedExit !== undefined && sameExit(current, doomedExit)
+  const exclude = doomedExits(doomed, view, servers)
+  const needsPick = exclude !== undefined && exclude(current)
   const takes = unref !== null && rule !== null && write.takesRule(rule.id, unref)
   return (
     <li className={ROW}>
@@ -285,7 +296,7 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
             onClick={() => { setActing(true); onPress(); write.unref(rule.id, unref) }}>{takes ? "Remove rule" : "Remove from rule"}</BusyButton>
         ) : (
           <>
-            <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" exclude={doomedExits(doomed, view, servers)}
+            <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" exclude={exclude}
               onChange={(exit) => { setActing(true); onPress(); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
               label={`Exit of ${named}`} className="w-full sm:w-44" />

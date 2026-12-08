@@ -358,7 +358,7 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       const row = usedBy.getByRole("listitem")
       await row.waitFor()
       assert.equal(await row.count(), 1, "one row for the slot")
-      assert.match(await row.innerText(), /^EU · ends its timed switch/)
+      assert.match(await row.innerText(), /^EU · on Amsterdam · ends its timed switch/)
       await row.getByRole("combobox", { name: "Exit of EU" }).click()
       await opened(page).locator('[cmdk-item][data-value="direct"]').click()
       await usedBy.waitFor({ state: "detached" })

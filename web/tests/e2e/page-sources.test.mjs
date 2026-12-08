@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { server } from "./fake-daemon.mjs"
+import { groupView, homeLibrary, server } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, nav, open, readsAnswered,
   refreshButton, requests, rowOf, seedTroubled, shownWords, toast, until,
@@ -1458,7 +1458,8 @@ describe("a source's page", () => {
       await usedBy.getByText("EU", { exact: true }).waitFor()
       const remove = dialog.getByRole("button", { name: "Delete", exact: true })
       assert.equal(await remove.isDisabled(), true, "Delete waits while a slot would refuse it")
-      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "All Aurora", "the slot's own Exit, a group the delete removes")
+      assert.equal(await shownWords(usedBy.getByRole("combobox", { name: "Exit of EU" })), "Select new exit", "doomed group exit asks for a new exit instead of prefilling itself")
+      assert.match(await usedBy.locator("li").filter({ hasText: "EU" }).innerText(), /EU · on All Aurora/, "names the doomed group currently backing the slot")
       assert.equal(await dialog.getByRole("region", { name: "Removes" }).count(), 0)
       let release
       const held = new Promise((done) => { release = done })
@@ -2004,6 +2005,39 @@ describe("adding a source", () => {
         })
         return fit.overflow <= 1 && fit.insideDialog && fit.insideViewport
       }, "short 320x568 phone keeps Delete visible inside the dialog with zero outer scroll")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. deleting a source shows Select new exit (not the doomed server) for clients and rules on servers inside that source, and names the current server clearly", async () => {
+    const baseSlot = daemon.slot("eu")
+    const deOnly = groupView("de-only", 1, { name: "DE only", members: { sources: { not: false, values: [] }, countries: { not: false, values: ["DE"] }, protocols: { not: false, values: [] }, include: "", exclude: "", box: null } }, [], daemon.catalogue())
+    daemon.set({
+      ...homeLibrary(),
+      groups: new Map([...daemon.groups().map((g) => [g.id, g]), ["de-only", deOnly]]),
+      slots: new Map([
+        ["eu", baseSlot],
+        ["nl", { ...baseSlot, id: "nl", name: "NL only", exit: { kind: "server", server: "l-ams" }, unifi: { ...baseSlot.unifi, name: "NL only", interface: "pxnl" } }],
+      ]),
+    })
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const dialog = page.getByRole("alertdialog", { name: "Delete Aurora?" })
+      await dialog.waitFor()
+      const nlRow = dialog.locator("li").filter({ hasText: "NL only" })
+      await nlRow.waitFor()
+      assert.match(await nlRow.innerText(), /NL only · on Amsterdam/, "slot blocker names the doomed server it currently uses")
+      assert.equal(await nlRow.getByRole("combobox", { name: "Exit of NL only" }).innerText(), "Select new exit", "single-server slot blocker never prefills the doomed server")
+      await nlRow.getByRole("combobox", { name: "Exit of NL only" }).click()
+      assert.equal(await page.locator("[data-radix-popper-content-wrapper]").getByText("DE only", { exact: true }).count(), 0, "replacement picker excludes groups that deleting this source would empty")
+      await page.keyboard.press("Escape")
+      const routeRow = dialog.locator("li").filter({ hasText: "Home" }).filter({ hasText: "rule 2" })
+      await routeRow.waitFor()
+      assert.match(await routeRow.innerText(), /Home · rule 2 \(Amsterdam\)/, "route blocker uses parenthetical server label instead of arrow")
+      assert.equal(await routeRow.getByRole("combobox").innerText(), "Select new exit", "single-server route blocker asks for a new exit instead of prefilling the doomed server")
+      assert.equal(await dialog.getByRole("button", { name: "Delete", exact: true }).isDisabled(), true, "Delete stays disabled until every blocker is repointed")
     } finally {
       await close()
     }
