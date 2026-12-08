@@ -212,12 +212,15 @@ describe("Settings", () => {
     try {
       await settingsRead(page)
       const words = page.locator("[data-slot=main] label", { hasText: "Check for updates" })
-      const box = page.getByRole("checkbox", { name: "Check for updates" })
+      const box = page.getByRole("switch", { name: "Check for updates" })
       const was = await box.isChecked()
       await words.tap()
       await until(async () => (await box.isChecked()) !== was, "a tap on the words ticks the box")
       await box.tap()
       await until(async () => (await box.isChecked()) === was, "a tap on the box ticks it back")
+      const labelBox = await words.boundingBox()
+      const cardBox = await words.locator("xpath=ancestor::*[@data-slot='card']").boundingBox()
+      assert.ok(labelBox.width < cardBox.width * 0.7, "Check for updates label does not stretch across empty card space")
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing runs off the side")
     } finally {
       await close()
@@ -377,6 +380,43 @@ describe("Settings", () => {
       release()
       await until(async () => (await settingsSave(page).count()) === 0 && (await page.getByText(/Saving deletes analytics/).count()) === 0, "landed, Save gone and warning cleared")
       await until(() => retention(page, "7d").evaluate((el) => el === document.activeElement), "focus returns to the chosen radio after Save lands")
+    } finally {
+      await close()
+    }
+  })
+
+  test("API key field is masked by default with a reveal toggle and Discard+Save", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await settingsRead(page)
+      const part = page.locator("#unifi")
+      const field = page.locator("#unifi-key")
+      assert.equal(await field.getAttribute("type"), "password", "masked by default")
+      assert.equal(await part.getByRole("button", { name: /^(Show|Hide) API key$/ }).count(), 0, "no reveal toggle while empty")
+      assert.equal(await part.getByRole("button", { name: "Discard", exact: true }).count(), 0, "no Discard while empty")
+      await field.fill("secret-key-123")
+      assert.equal(await field.getAttribute("type"), "password", "still masked after typing")
+      const show = part.getByRole("button", { name: "Show API key", exact: true })
+      await show.click()
+      assert.equal(await field.getAttribute("type"), "text", "reveal shows plain text")
+      const hide = part.getByRole("button", { name: "Hide API key", exact: true })
+      await hide.click()
+      assert.equal(await field.getAttribute("type"), "password", "hide re-masks text")
+      const discard = part.getByRole("button", { name: "Discard", exact: true })
+      assert.equal(await discard.isVisible(), true, "Discard shown alongside Save")
+      assert.equal(await part.getByRole("button", { name: "Save", exact: true }).isVisible(), true, "Save shown alongside Discard")
+      await discard.click()
+      assert.equal(await field.inputValue(), "", "Discard empties the field")
+      assert.equal(await part.getByRole("button", { name: /^(Show|Hide) API key$/ }).count(), 0, "reveal toggle hides after Discard")
+      assert.equal(await part.getByRole("button", { name: "Discard", exact: true }).count(), 0, "Discard hides after clearing")
+      await until(() => field.evaluate((el) => el === document.activeElement), "Discard returns focus to API key field")
+      await field.fill("saved-secret-key")
+      await part.getByRole("button", { name: "Show API key", exact: true }).click()
+      assert.equal(await field.getAttribute("type"), "text", "revealed before Save")
+      await part.getByRole("button", { name: "Save", exact: true }).click()
+      await until(async () => (await field.inputValue()) === "", "Save lands and empties the field")
+      await field.fill("next-key")
+      assert.equal(await field.getAttribute("type"), "password", "reveal resets to masked after Save")
     } finally {
       await close()
     }
@@ -705,7 +745,7 @@ describe("Settings", () => {
       const retry = analytics.getByRole("button", { name: "Retry" })
       await retry.waitFor()
       assert.equal(await analytics.getByText("Retention", { exact: true }).count(), 1, "its label kept too")
-      const check = page.getByRole("checkbox", { name: "Check for updates" })
+      const check = page.getByRole("switch", { name: "Check for updates" })
       assert.deepEqual([await check.isDisabled(), await check.getAttribute("aria-checked")], [true, "false"], "Check for updates drawn, taking no press")
       assert.equal(await page.getByRole("button", { name: /^Check for updates: / }).count(), 0, "no failed mark's button")
       await retry.focus()
@@ -966,8 +1006,8 @@ describe("Updates", () => {
     }, async (page) => assert.equal(await page.getByLabel(/^Name of /).inputValue(), "Boreal")],
     ["a write out", "settings", async (page) => {
       await page.route("**/api/settings/check-for-updates", () => {})
-      await page.getByRole("checkbox", { name: "Check for updates" }).click()
-    }, async (page) => assert.equal(await page.getByRole("checkbox", { name: "Check for updates" }).isChecked(), false)],
+      await page.getByRole("switch", { name: "Check for updates" }).click()
+    }, async (page) => assert.equal(await page.getByRole("switch", { name: "Check for updates" }).isChecked(), false)],
   ]) {
     test(`17. a page with ${what} isn't reloaded: a toast names the release that came back and its Reload does it`, async () => {
       const { page, close } = await open(path)

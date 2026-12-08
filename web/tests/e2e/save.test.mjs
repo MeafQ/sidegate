@@ -224,7 +224,7 @@ describe("a form's write, against a fake daemon", () => {
     const { page, close } = await open("settings")
     try {
       const retention = page.getByRole("radiogroup", { name: "Retention" })
-      const box = page.getByRole("checkbox", { name: "Check for updates" })
+      const box = page.getByRole("switch", { name: "Check for updates" })
       const save = page.locator("button[data-control=settings]")
       await until(async () => (await box.getAttribute("aria-checked")) === "true", "the box as stored")
       await retention.getByRole("radio", { name: "90d", exact: true }).click()
@@ -248,7 +248,7 @@ describe("a form's write, against a fake daemon", () => {
   test("the update check's box shows what it sent while its write is out, and takes no second press", async () => {
     const { page, close } = await open("settings")
     try {
-      const box = page.getByRole("checkbox", { name: "Check for updates" })
+      const box = page.getByRole("switch", { name: "Check for updates" })
       await until(async () => (await box.getAttribute("aria-checked")) === "true", "the box as stored")
       let release
       const held = new Promise((r) => { release = r })
@@ -276,7 +276,7 @@ describe("a form's write, against a fake daemon", () => {
   test("the update check's box refused goes back to what is stored, and its toast says so", async () => {
     const { page, close } = await open("settings")
     try {
-      const box = page.getByRole("checkbox", { name: "Check for updates" })
+      const box = page.getByRole("switch", { name: "Check for updates" })
       await until(async () => (await box.getAttribute("aria-checked")) === "true", "the box as stored")
       await fated(page, "**/api/settings/check-for-updates", (route) => route.fulfill({ status: 400, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "malformed", message: "checkForUpdates is true or false." }) }))
       await box.click()

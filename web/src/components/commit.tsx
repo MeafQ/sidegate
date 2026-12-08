@@ -4,20 +4,22 @@
  * Slots: `DraftActions` is [Still saving…] [Discard | Cancel] [Save | Create | Add], at its row's end; `DraftBar` is a page draft's
  * [status: what the draft waits for, or what Save does] [DraftActions], stuck to the bottom of the page; `BusyButton` is a `Button`
  * whose [icon] or word gives its place to the spinner while its press is out; `RetryButton` is [↺ Retry]; `NoAnswerRetry` is
- * [mark + "Request timed out" | "Server error (HTTP N)"] [Retry]; `TickBox` is a 16px box saved at once.
+ * [mark + "Request timed out" | "Server error (HTTP N)"] [Retry]; `TickBox` is a 16px box saved at once; `LiveSwitch` is a switch
+ * saved at once.
  * Variant predicate: `busy`, a write the button sends is out, keeps its keys and takes no press (`aria-disabled`, never `disabled`),
  * at half strength; `spinning`, its own press is out, puts the spinner in its icon's place, or over its word; `disabled`, nothing to
- * send, is native and only while idle; `slow`, a write out a second or more, shows Still saving… and dims a TickBox. Labels, size
+ * send, is native and only while idle; `slow`, a write out a second or more, shows Still saving… and dims a TickBox or LiveSwitch. Labels, size
  * and the Button's own variant are the only other variants.
  * Worst-case fit: a busy button is as wide as it is idle, its spinner the icon's size or laid over its kept word; a word that
  * truncates still truncates. The action row never wraps inside itself (`shrink-0`, `whitespace-nowrap`); a line too narrow takes
- * it whole to a line of its own. A no answer's words wrap beside Retry. A TickBox's 44px coarse hit area fits the 44px row it
+ * it whole to a line of its own. A no answer's words wrap beside Retry. A TickBox's and LiveSwitch's 44px coarse hit area fits the 44px row it
  * stands in. */
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { CheckIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DialogClose } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { MarkIcon } from "@/components/status"
 import { useKeysBack } from "@/lib/focus"
 import { httpStatus } from "@/lib/format"
@@ -159,5 +161,18 @@ export function TickBox({ ticked, waits, disabled, onToggle, className, ...props
         waits === "slow" && "opacity-50", className)}>
       <BoxMark ticked={ticked} />
     </button>
+  )
+}
+
+/** A switch saved at once, for an instant-save setting. While its write is out (`waits`) it keeps the keys and takes no click
+ * (`aria-disabled`, never `disabled`), and after a second stands at half strength, so nothing unconfirmed looks stored. `disabled`
+ * is a switch with nothing known to show yet. Its coarse hit area is 44px square via `Switch`. */
+export function LiveSwitch({ checked, waits, disabled, onToggle, className, ...props }: { checked: boolean; waits: "quick" | "slow" | null; disabled?: boolean; onToggle: () => void; className?: string }
+  & Pick<ComponentProps<"button">, "id" | "aria-label"> & { "data-control"?: string }) {
+  return (
+    <Switch {...props} checked={checked} disabled={disabled}
+      aria-disabled={waits !== null || undefined} aria-busy={waits === "slow" || undefined}
+      onCheckedChange={() => { if (waits === null) onToggle() }}
+      className={cn(waits === "slow" && "opacity-50", className)} />
   )
 }

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { RouterIcon } from "lucide-react"
+import { EyeIcon, EyeOffIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
-import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { ExternalLink, Fact, Tip } from "@/components/card"
-import { DraftActions, NoAnswerRetry, StillSaving, TickBox } from "@/components/commit"
+import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
@@ -71,11 +71,11 @@ const keyFieldBack = () => (fingerPointer() ? null : document.getElementById(KEY
 /** The refusals the key's field draws itself: UniFi refused the key it was sent, or didn't answer its try. */
 const KEY_REFUSALS = new Set(["keyRefused", "notAnswering"])
 
-/** The field that replaces the key. It is write-only: a stored key is the placeholder's dots, since no route returns it, and a pasted
- * key shows plain until it is saved, so a paste cut short shows and the browser offers no password to save over UniFi's login. Its
- * mono is the field's own size, 16px on a phone so focusing it never zooms the page, and it stops at 320px, so Save stays beside
- * it; Still saving… goes after Save, under them on a narrow card. The daemon tries it on UniFi before storing it: a refusal keeps
- * the text, in the invalid field, until it changes; UniFi's silence is this press's amber line, and Save tries again. */
+/** The field that replaces the key. It is write-only: a stored key is the placeholder's dots, since no route returns it, and a typed
+ * or pasted key stays masked by default with an inline reveal toggle while text is present. It stops at 320px, with Discard and Save
+ * beside it on wide layouts and cleanly underneath on narrow ones (`EDITOR_ROW`); Still saving… goes after Save. The daemon tries it
+ * on UniFi before storing it: a refusal keeps the text, in the invalid field, until it changes or is discarded; UniFi's silence is
+ * this press's amber line, and Save tries again. */
 /** The key field's text: as typed, or as the last press sent it while the field still holds it, with the control's landings before
  * that press, so a landing since empties the field. */
 type KeyDraft = { readonly kind: "typed"; readonly text: string } | { readonly kind: "sent"; readonly text: string; readonly landings: number }
@@ -84,11 +84,13 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
   /* Its no answer is the line under the field, with its Retry, while Settings is open; left first, the toast says it. */
   const write = useControlOwningNoAnswer(actions.unifiKey)
   const [draft, setDraft] = useState<KeyDraft>({ kind: "typed", text: "" })
+  const [shownAt, setShownAt] = useState<number | null>(null)
   const pending = isPending(write.phase)
   const reason = pending ? null : write.refusal?.reason ?? null
   /* A save that landed empties the field back to the dots. Any other ending keeps the text, a refusal only a toast says included. */
   const landed = draft.kind === "sent" && write.landings > draft.landings
   const text = landed ? "" : draft.text
+  const revealed = shownAt === write.landings && text !== ""
   useUnsaved(text.trim() !== "")
   /* The field holds the key its last press sent until it is typed over or a landing empties it: only then are that key's refusal
    * and UniFi's silence over it lines under the field. */
@@ -96,7 +98,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
   /* A leave asks first over a key typed and not out; while it is out, or after its no answer, the toast takes it on. */
   const leaves = text.trim() !== "" && !pending && !(holds && write.phase === "lost")
   useEffect(() => {
-    onDraft(leaves ? () => setDraft({ kind: "typed", text: "" }) : null)
+    onDraft(leaves ? () => { setDraft({ kind: "typed", text: "" }); setShownAt(null) } : null)
     return () => onDraft(null)
   }, [leaves, onDraft])
   const refused = reason === "keyRefused" && holds
@@ -119,6 +121,11 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
   useEffect(() => {
     if ((landed || refused) && (focusLost() || document.activeElement === save.current)) field.current?.focus({ preventScroll: true })
   }, [landed, refused])
+  const discard = () => {
+    setDraft({ kind: "typed", text: "" })
+    setShownAt(null)
+    field.current?.focus({ preventScroll: true })
+  }
   const press = () => {
     const sent = text
     setDraft({ kind: "sent", text: sent, landings: write.landings })
@@ -130,21 +137,36 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
   return (
     <Field>
       <FieldLabel htmlFor={KEY_FIELD}>API key</FieldLabel>
-      <div className={SAVE_ROW}>
-        <InputGroup className={cn("min-w-0 max-w-80 flex-1", pending && "text-muted-foreground")}>
-          <InputGroupInput ref={field} id={KEY_FIELD} type="text" autoComplete="off" autoCapitalize="off" spellCheck={false} className="font-mono"
+      <div className={EDITOR_ROW}>
+        <InputGroup className={cn("w-full max-w-80 min-w-0", pending && "text-muted-foreground")}>
+          <InputGroupInput ref={field} id={KEY_FIELD} type={revealed ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false} className="font-mono"
             placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
-            aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`} onChange={(e) => setDraft({ kind: "typed", text: e.target.value })}
+            aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`}
+            onChange={(e) => { if (e.target.value === "") setShownAt(null); setDraft({ kind: "typed", text: e.target.value }) }}
             onKeyDown={(e) => {
               /* Enter saves while Save would: a key to send, none out, and not the one refused. The keys stay in the field. */
               if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || pending || refused || text.trim() === "") return
               e.preventDefault()
               press()
             }} />
+          {text !== "" && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton size="icon-xs" aria-label={revealed ? "Hide API key" : "Show API key"} title={revealed ? "Hide API key" : "Show API key"}
+                aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
+                onMouseDown={(e) => e.preventDefault()} onClick={() => setShownAt((v) => (v === write.landings ? null : write.landings))}>
+                {revealed ? <EyeOffIcon /> : <EyeIcon />}
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
         </InputGroup>
-        {/* Save stands while there is a key to save, as every editor's does while it holds an edit. */}
-        {(pending || text.trim() !== "") && <DraftActions label="API key changes" saveRef={save} busy={pending} canSave={!refused} control={actions.unifiKey.control} onSave={press} />}
-        <StillSaving slow={pending && write.slow} className="@max-row/main:basis-full" />
+        {/* Discard and Save stand while there is a key to save, as every editor's do while it holds an edit. */}
+        {(pending || text.trim() !== "") && (
+          <div className={SAVE_ROW}>
+            <DraftActions label="API key changes" saveRef={save} busy={pending} canSave={!refused} control={actions.unifiKey.control} onSave={press}
+              onDiscard={text.trim() !== "" ? discard : undefined} />
+            <StillSaving slow={pending && write.slow} />
+          </div>
+        )}
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
@@ -190,10 +212,9 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   ownsNoAnswer: true,
 }
 
-/** Retention's choices, then Discard while the pick differs, then Save, as every editor orders them: on a row's width on one line,
- * narrower Discard and Save on a line of their own under the choices, so Save never reads as one more choice, and 16px under
- * them, so under a finger their 44px hit areas never meet. */
-const RETENTION_ROW = "flex flex-col items-start gap-4 @row/main:flex-row @row/main:items-center @row/main:gap-2"
+/** A control, then Discard while it holds a draft, then Save, as every editor orders them: on a row's width on one line,
+ * narrower Discard and Save on a line of their own under the control, 16px under it so under a finger their 44px hit areas never meet. */
+const EDITOR_ROW = "flex flex-col items-start gap-4 @row/main:flex-row @row/main:items-center @row/main:gap-2"
 
 /** The card around Retention, its heading and label kept whatever the settings' read shows. */
 function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
@@ -203,7 +224,7 @@ function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choice
       <CardContent>
         <Field>
           <FieldLabel>Retention</FieldLabel>
-          <div className={RETENTION_ROW}>{choices}{children && <div className={SAVE_ROW}>{children}</div>}</div>
+          <div className={EDITOR_ROW}>{choices}{children && <div className={SAVE_ROW}>{children}</div>}</div>
           {under}
         </Field>
       </CardContent>
@@ -297,22 +318,21 @@ function coreOf({ version, running }: View["core"]): Core {
 
 const CHECK_FIELD = "check-for-updates"
 
-/** Whether the page checks for a newer release: a box, saved at once, apart from Retention's Save, as a group's tick is. It is a
- * button with the checkbox's role, as a group's tick is. It shows what
- * is stored, or what it sent while its write is out. A busy box takes no click, and after a second stands at half strength, so
+/** Whether the page checks for a newer release: a switch, saved at once, apart from Retention's Save. It shows what is stored, or
+ * what it sent while its write is out. A busy switch takes no click and keeps focus, and after a second stands at half strength, so
  * nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read, or after their read failed,
  * whose Retry is Analytics', it is drawn and takes no click. */
-function CheckForUpdatesBox() {
+function CheckForUpdatesSwitch() {
   const settings = useRead(settingsRead)
   const write = useControl(actions.checkForUpdates)
   const busy = isPending(write.phase)
   const stored = settings.state === "read" ? settings.data.checkForUpdates : null
   const on = write.sent?.checkForUpdates ?? stored ?? false
   return (
-    <Field orientation="horizontal" className="gap-2">
-      <TickBox id={CHECK_FIELD} ticked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
+    <Field orientation="horizontal" className="w-fit gap-2">
+      <LiveSwitch id={CHECK_FIELD} checked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
         onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check for updates" })} />
-      <FieldLabel htmlFor={CHECK_FIELD} className="font-normal">Check for updates</FieldLabel>
+      <FieldLabel htmlFor={CHECK_FIELD} className="flex-none font-normal">Check for updates</FieldLabel>
     </Field>
   )
 }
@@ -337,7 +357,7 @@ function About({ state }: { state: Read<View> }) {
     <Card>
       <CardHeader><CardTitle>About</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesBox />}</div>
+        <div className="flex flex-col gap-1"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesSwitch />}</div>
         <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
       </CardContent>
     </Card>
