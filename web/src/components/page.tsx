@@ -8,7 +8,7 @@
  * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
 import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
-import { RotateCcwIcon, XIcon } from "lucide-react"
+import { RotateCcwIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
@@ -203,13 +203,24 @@ export function EmptyState({ icon, title, className, children }: { icon?: ReactN
   )
 }
 
-/** A list emptied by a search: muted "No match", and Clear, which empties the search alone. Inside a popover it has no button,
- * since the search's own × empties it. */
-export function NoMatch({ onClear, label = "Clear" }: { onClear?: () => void; label?: string }) {
+/** A list emptied by a search or filter: inside a popover (no `onClear`), muted "No match"; in a table or list (with `onClear`), a
+ * centered shadcn `Empty` block with its clear button directly beneath. */
+export function NoMatch({ onClear, label = "Clear", title = "No match" }: { onClear?: () => void; label?: string; title?: string }) {
+  if (!onClear) {
+    return (
+      <span className="flex min-h-7 w-full items-center justify-between gap-2">
+        <Quiet>{title}</Quiet>
+      </span>
+    )
+  }
   return (
-    <span className="flex min-h-7 w-full items-center justify-between gap-2">
-      <Quiet>No match</Quiet>
-      {onClear && <Button size="sm" variant="ghost" onClick={onClear}><XIcon />{label}</Button>}
-    </span>
+    <Empty className="flex-none gap-2.5 border-0 px-4 py-6">
+      <EmptyHeader>
+        <EmptyTitle className="text-muted-foreground text-xs/relaxed font-normal">{title}</EmptyTitle>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button size="sm" variant="outline" onClick={onClear}>{label}</Button>
+      </EmptyContent>
+    </Empty>
   )
 }

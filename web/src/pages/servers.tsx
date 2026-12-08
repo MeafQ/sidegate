@@ -9,13 +9,12 @@ import { ExternalLink } from "@/components/card"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
-import { EntityIcon, UsedBy } from "@/components/entity"
+import { EntityIcon, EntityMark, UsedBy } from "@/components/entity"
 import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/filter-chips"
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/components/page"
 import { SearchField } from "@/components/search-field"
-import { GroupDot } from "@/components/server"
 import { BEST, FEED, SERVER_SEARCH, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
@@ -29,20 +28,19 @@ import { skippedOf } from "@/lib/feed"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { poolUses } from "@/lib/slots"
 import { Protocol, type GroupView, type Members, type ServerView, type SourceId, type SourceView, type View } from "@/lib/schema"
-import { groupState, isExpired } from "@/lib/troubles"
+import { dotWords, groupState, isExpired, worstTrouble } from "@/lib/troubles"
 
-/** A group's heading, in one line: its dot, its name and its troubles in their words and colours, as a source's heading, then
- * Delete; under it, while any route takes the group, what takes it and its switch. The table below shows each server's dot and
- * ping. A group has no week, so its failover trouble stands alone. Its Delete waits while another write of the group is out
- * (`deleteWaits`). */
+/** A group's heading, in one line: its entity icon (neutral when healthy, tinted on trouble), its name and its troubles, then
+ * Delete; under it, while any route takes the group, what takes it and its switch. */
 function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
   const state = groupState(group, servers)
   const exit = { kind: "group", group: group.id } as const
+  const tone = worstTrouble(state.troubles)?.tone ?? null
   return (
     <div className={HEADING_STACK}>
       {/* Each part stands on the name's 28px line, so a refused name's reason under its field moves none of them. */}
       <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-        <span className="flex h-7 shrink-0 items-center"><GroupDot state={state} said={state.troubles.map((t) => t.words)} card /></span>
+        <span role="img" aria-label={dotWords(state)} className="flex h-7 shrink-0 items-center"><EntityMark kind="group" tone={tone} className="size-4" /></span>
         {name}
         {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3 leading-7">{t.words}</Toned>)}
         <span className="ml-auto shrink-0">
@@ -84,15 +82,15 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
     include: name.include, exclude: name.exclude, box: null,
   }
   /* A pattern Go refuses makes no group: its chip is ringed, its editor says why, and the line's end is empty. */
-  /* Filters that match no server make no group: Save as group stands, and says why it takes no press in quiet words beside it.
-   * A Status set beside them is left out of the group, which says so in the same place. */
+  /* Filters that match no server disable Save as group (the adjacent "0 of N servers" count already says why).
+   * A Status filter set beside a ruleable filter stays out of the saved group, which says so quietly beside Save as group. */
   const saveAs = (matches: number | null) => {
     if (!anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null) return null
-    const why = matches === 0 ? "No servers match" : anySet(fields.filter((f) => f.key === "status")) ? "Status isn't saved" : null
+    const why = matches !== 0 && anySet(fields.filter((f) => f.key === "status")) ? "Status isn't saved" : null
     return (
       <span className="flex items-center gap-2">
         {why !== null && <span id={whyId} className="text-muted-foreground">{why}</span>}
-        <BusyButton variant="outline" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</BusyButton>
+        <BusyButton variant="default" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</BusyButton>
       </span>
     )
   }

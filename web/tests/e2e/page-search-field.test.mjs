@@ -45,7 +45,7 @@ describe("a search field", () => {
       assert.equal(await search.evaluate((el) => Math.round(el.closest("[data-slot=input-group]").getBoundingClientRect().width)), 224, "as wide as a source's, 14rem")
       await search.click()
       await page.keyboard.type("zz")
-      await page.getByText("No match", { exact: true }).waitFor()
+      await page.getByText("No servers match", { exact: true }).waitFor()
       await page.keyboard.press("Escape")
       assert.equal(await search.inputValue(), "", "Escape empties it")
       assert.ok(await focused(search), "and keeps the keys in it")

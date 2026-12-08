@@ -743,7 +743,7 @@ describe("the reference feed", () => {
         await all.page.getByRole("dialog").getByRole("option", { name: /Germany/ }).click()
         await all.page.keyboard.press("Escape")
         await all.page.getByRole("textbox", { name: "Search servers" }).fill("zzzz")
-        await all.page.getByText("No match", { exact: true }).waitFor()
+        await all.page.getByText("No servers match", { exact: true }).waitFor()
         await inReach(all.page, `Country beside an open search at ${width} px`)
       } finally {
         await all.close()
@@ -783,7 +783,7 @@ describe("the reference feed", () => {
         await row(page, "USA · proxy").waitFor()
         const before = await headers(page)
         await page.getByPlaceholder("Search").fill("no-such-name")
-        await page.getByText("No match", { exact: true }).waitFor()
+        await page.getByText("No servers match", { exact: true }).waitFor()
         assert.deepEqual(await headers(page), before, `${width} px: every header keeps its width with no row in sight`)
       } finally {
         await close()

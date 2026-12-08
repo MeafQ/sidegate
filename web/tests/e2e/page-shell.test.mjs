@@ -518,7 +518,7 @@ describe("waiting, a failed read and an empty list", () => {
       await page.keyboard.press("Escape")
       await page.getByRole("textbox", { name: "Search servers" }).fill("zzzz")
       const line = page.locator("[data-slot=table-line]")
-      await line.getByText("No match", { exact: true }).waitFor()
+      await line.getByText("No servers match", { exact: true }).waitFor()
       await line.getByRole("button", { name: "Clear" }).click()
       await page.locator("tbody tr").first().waitFor()
       await page.getByRole("button", { name: "Edit Country filter" }).waitFor()

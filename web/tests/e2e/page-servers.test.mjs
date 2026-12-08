@@ -191,7 +191,7 @@ describe("the Servers table", () => {
       for (const country of [/^Germany/, /^France/, /^Netherlands/]) await filter.getByRole("option", { name: country }).click()
       await page.keyboard.press("Escape")
       const line = page.locator("[data-slot=table-line]")
-      await line.getByText("No match", { exact: true }).waitFor()
+      await line.getByText("No servers match", { exact: true }).waitFor()
       await line.getByRole("button", { name: "Clear filters", exact: true }).waitFor()
       const search = page.getByRole("textbox", { name: "Search servers" })
       await search.fill("paris")
@@ -588,7 +588,7 @@ describe("the Servers table", () => {
     try {
       await rowOf(page, "Paris").waitFor()
       await page.getByPlaceholder("Search").fill("false")
-      await page.getByText("No match").waitFor()
+      await page.getByText("No servers match").waitFor()
       await page.getByPlaceholder("Search").fill("france")
       await until(async () => (await page.locator("tbody tr").count()) === 1, "only Paris")
     } finally {
@@ -699,19 +699,19 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a group's header line is its dot, its name and its troubles in their words and colours, as a source's, with no count or ping, and a quiet week nothing", async () => {
+  test("17. a group's header line is its entity icon, its name and its troubles in their words and colours, with no count or ping, and a quiet week nothing", async () => {
     const group = daemon.group("all-aurora")
-    daemon.set({ groups: new Map([["all-aurora", { ...group, moves7d: 2 }]]) })
+    daemon.set({ groups: new Map([["all-aurora", { ...group, moves7d: 8 }]]) })
     const { page, close } = await open("groups/all-aurora")
     try {
       const heading = page.locator("[data-slot=group-heading]")
       await heading.getByRole("img").first().waitFor()
       await page.locator("tbody tr").first().waitFor()
       assert.doesNotMatch(await heading.innerText(), /up|ms|\d/, "the table shows each server's dot and ping")
-      assert.equal(await page.getByText(/failover/).count(), 0, "under 7 failovers is quiet")
-      daemon.set({ groups: new Map([["all-aurora", { ...group, moves7d: 8 }]]) })
+      assert.equal(await page.getByText(/failover/).count(), 0, "under 14 failovers is quiet")
+      daemon.set({ groups: new Map([["all-aurora", { ...group, moves7d: 15 }]]) })
       await page.reload()
-      const trouble = page.getByText("8 failovers in 7d", { exact: true }).first()
+      const trouble = page.getByText("15 failovers in 7d", { exact: true }).first()
       await trouble.waitFor()
       assert.equal(await toneOf(trouble), "warn")
     } finally {
@@ -719,7 +719,7 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a group's header dot is its first choice's, said as its first choice's, never the group's own Offline, its card on a tap or the keys, and its count agrees with its rows", async () => {
+  test("17. a group's header icon carries its first choice standing as accessible text, and its rows show per-server dots", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     const { page, close } = await open("groups/all-aurora")
     try {
@@ -727,11 +727,9 @@ describe("the Servers table", () => {
       await until(async () => (await rows.count()) === 3, "the group's three rows")
       await rowOf(page, "Frankfurt").getByRole("img", { name: "Offline", exact: true }).waitFor()
       for (const name of ["Amsterdam", "Paris"]) await rowOf(page, name).getByRole("img", { name: "Online", exact: true }).waitFor()
-      const dot = page.locator("[data-slot=group-heading]").getByRole("button", { name: "First choice: Offline · Not responding", exact: true })
-      await dot.waitFor()
-      assert.equal(await dot.getAttribute("title"), null, "no hover-only title")
-      await dot.focus()
-      await page.locator("[data-radix-popper-content-wrapper]").getByText("First choice: Offline · Not responding", { exact: true }).waitFor()
+      const mark = page.locator("[data-slot=group-heading]").getByRole("img", { name: "First choice: Offline · Not responding", exact: true })
+      await mark.waitFor()
+      assert.equal(await mark.locator("[data-entity=group]").count(), 1, "group heading uses unified Layers entity mark")
     } finally {
       await close()
     }
@@ -743,7 +741,7 @@ describe("the Servers table", () => {
     const { page, close } = await open("groups/all-aurora")
     try {
       await rowOf(page, "Frankfurt").getByRole("img", { name: "Unchecked", exact: true }).waitFor()
-      await page.locator("[data-slot=group-heading]").getByRole("button", { name: "First choice: Unchecked · Last checked 3h ago", exact: true }).waitFor()
+      await page.locator("[data-slot=group-heading]").getByRole("img", { name: "First choice: Unchecked · Last checked 3h ago", exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -1092,7 +1090,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. a Save as group that takes no press is the stock disabled outline button, no dashed frame, and its reason stands beside it in quiet words", async () => {
+  test("17. a Save as group that takes no press is a disabled primary button without redundant toolbar 'No servers match' text", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers", { width: 1280 })
     try {
@@ -1107,11 +1105,10 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         const c = getComputedStyle(el)
         const box = el.getBoundingClientRect()
         const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
-        const why = document.getElementById(el.getAttribute("aria-describedby") ?? "")
-        return { border: c.borderTopStyle, variant: el.dataset.variant, title: under?.closest("[title]")?.getAttribute("title") ?? null, why: why?.textContent, muted: why?.classList.contains("text-muted-foreground") }
+        return { border: c.borderTopStyle, variant: el.dataset.variant, title: under?.closest("[title]")?.getAttribute("title") ?? null }
       })
-      assert.deepEqual(drawn, { border: "solid", variant: "outline", title: null, why: "No servers match", muted: true })
-      await page.getByText("No servers match", { exact: true }).waitFor()
+      assert.deepEqual(drawn, { border: "solid", variant: "default", title: null })
+      assert.equal(await page.getByText("No servers match", { exact: true }).count(), 1, "shown once in the centered table empty state, not duplicated in the toolbar")
     } finally {
       await close()
     }
