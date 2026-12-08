@@ -9,39 +9,70 @@
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
-import { ChevronDownIcon, LayersIcon, ListIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { HOVER_GROUND, LinkWords, TextLink } from "@/components/card"
-import { DotMark, Quiet, TONE_TEXT } from "@/components/status"
+import { DotMark, Quiet } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
 import { exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
-/** Each kind of thing's one mark: a pool's by where its servers come from, a route's split, and a ruleset's by what it holds. */
+/** Each kind of thing's one mark: a pool's by where its servers come from, a route's split, a ruleset's by what it holds, and
+ * the nav's top-level Dashboard and Rulesets icons. */
 const ICON = {
+  dashboard: LayoutDashboardIcon,
   group: LayersIcon, remote: RssIcon, manual: ServerIcon, all: ServerIcon,
   route: SplitIcon,
+  rulesets: ListTreeIcon,
   list: ListIcon, feed: RssIcon, tag: TagIcon, profile: PackageIcon,
-} as const satisfies Record<PoolKind | "route" | "list" | "feed" | "tag" | "profile", LucideIcon>
+} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile", LucideIcon>
 
 type EntityKind = keyof typeof ICON
+
+/** The surface behind a badged icon, so its corner status dot's cutout ring matches the background in both themes. */
+export type BadgeSurface = "page" | "sidebar" | "popover" | "card"
+
+const SURFACE_RING: Record<BadgeSurface, string> = {
+  page: "ring-background",
+  sidebar: "ring-sidebar",
+  popover: "ring-popover",
+  card: "ring-card",
+}
+
+const TONE_DOT: Record<Tone, string> = {
+  warn: "bg-warning",
+  bad: "bg-destructive",
+}
 
 /** A ruleset's mark by its kind, or by the kind a rule's ref to it has: pasted, a single feed, a bundle's tag or a profile. */
 const RULESET = { manual: "list", single: "feed", geosite: "tag", geoip: "tag", tag: "tag", profile: "profile", gone: "list" } as const satisfies Record<ListKind | RefKind, EntityKind>
 export const rulesetKind = (kind: ListKind | RefKind): EntityKind => RULESET[kind]
 
-/** A kind's icon where a control or a sign draws it, sized and inked by what holds it: a sidebar's entry, a menu's item, a button, an
- * empty page's sign. Its words say what it is, so it is not heard. */
-export function EntityIcon({ kind, className }: { kind: EntityKind; className?: string }) {
+/** A kind's icon where a control or a sign draws it, sized and inked neutrally by what holds it: a sidebar's entry, a menu's item,
+ * a button, an empty page's sign. When `tone` is set, a small corner status dot reports health without tinting the object icon. */
+export function EntityIcon({ kind, tone = null, surface = "page", className }: { kind: EntityKind; tone?: Tone | null; surface?: BadgeSurface; className?: string }) {
   const Icon = ICON[kind]
-  return <Icon aria-hidden className={className} />
+  if (tone === null) return <Icon aria-hidden className={className} />
+  return (
+    <span data-entity={kind} data-trouble={tone} className="relative inline-flex shrink-0 items-center justify-center">
+      <Icon aria-hidden className={className} />
+      <span data-slot="status-dot" data-tone={tone} aria-hidden className={cn("pointer-events-none absolute -right-0.5 -bottom-0.5 size-[7px] rounded-full ring-[1.5px]", TONE_DOT[tone], SURFACE_RING[surface])} />
+    </span>
+  )
 }
 
-/** A thing's mark before its name, muted, or in its trouble's colour where it has one. Its name says what it is, so it is not heard. */
-export function EntityMark({ kind, tone = null, className }: { kind: EntityKind; tone?: Tone | null; className?: string }) {
+/** A thing's mark before its name: neutral object icon, with a small corner status dot when in trouble. Its name says what it is,
+ * so it is not heard. */
+export function EntityMark({ kind, tone = null, surface = "page", className }: { kind: EntityKind; tone?: Tone | null; surface?: BadgeSurface; className?: string }) {
   const Icon = ICON[kind]
-  return <Icon aria-hidden data-entity={kind} data-trouble={tone ?? undefined} className={cn("size-3.5 shrink-0", tone ? TONE_TEXT[tone] : "text-muted-foreground", className)} />
+  if (tone === null) return <Icon aria-hidden data-entity={kind} className={cn("text-muted-foreground size-3.5 shrink-0", className)} />
+  return (
+    <span data-entity={kind} data-trouble={tone} className="relative inline-flex shrink-0 items-center justify-center">
+      <Icon aria-hidden className={cn("text-muted-foreground size-3.5 shrink-0", className)} />
+      <span data-slot="status-dot" data-tone={tone} aria-hidden className={cn("pointer-events-none absolute -right-0.5 -bottom-0.5 size-[7px] rounded-full ring-[1.5px]", TONE_DOT[tone], SURFACE_RING[surface])} />
+    </span>
+  )
 }
 
 const LINK = "max-w-full min-w-0 gap-1.5"

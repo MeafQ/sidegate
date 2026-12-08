@@ -20,7 +20,7 @@
  * actions keep their bar. */
 import { Fragment, useCallback, useEffect, useRef, useState, type ComponentProps, type MouseEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
-import { ChevronDownIcon, ChevronRightIcon, ListTreeIcon, PlusIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -531,7 +531,7 @@ function Lists({ view }: { view: View }) {
     return (
       <DialogDrafts.Provider value={heard}>
         <div className="min-w-0">
-          <EmptyState icon={<ListTreeIcon />} title="No rulesets">
+          <EmptyState icon={<EntityIcon kind="rulesets" />} title="No rulesets">
             <Button onClick={add}><PlusIcon />Add</Button>
           </EmptyState>
           {dialogsDrawn}

@@ -104,9 +104,11 @@ describe("a source's heading", () => {
           const entry = list.locator(`a[href$="/sources/${id}"]`)
           const words = want.list
           assert.equal(await shownWords(entry), [t.sources.find((x) => x.id === id).name, words].filter(Boolean).join(" "), `${id}'s list entry at ${width} px`)
-          /* Sources use unified entity icons tinted by worst trouble; sidebar sublines stay calm (outages and persistent refresh failures only). */
+          /* Sources use unified neutral entity icons with corner status dots when troubled; sidebar sublines stay calm (outages and persistent refresh failures only). */
           assert.equal(await entry.locator("[role=img]:not([data-slot=announcement-mark])").count(), 0, `${id}: entity icon is decorative in the sidebar`)
-          assert.equal(await toneOf(entry.locator("svg").first()), want.iconTone, `${id}: entity icon tint`)
+          const badge = entry.locator("[data-slot=status-dot]")
+          assert.equal(await badge.count(), want.iconTone === "plain" ? 0 : 1, `${id}: corner status dot presence`)
+          if (want.iconTone !== "plain") assert.equal(await badge.getAttribute("data-tone"), want.iconTone, `${id}: corner status dot tone`)
           assert.equal(await entry.locator("[data-slot=spinner]").count(), want.list === "" ? 1 : 0, `${id}: a spinner where its count goes while its first refresh runs`)
           assert.equal(await entry.locator("svg:not([data-slot=spinner]):not([data-slot=announcement-mark] svg)").count(), 1, `${id}: only its entity icon in the list`)
           assert.equal(await entry.locator("[data-slot=announcement-mark]").count(), id === "steady" ? 1 : 0, `${id}: unread announcement mark only on steady`)
@@ -118,7 +120,7 @@ describe("a source's heading", () => {
           for (const [trouble, tone] of troubles) assert.equal(tone, heading[trouble], `${id}: ${trouble} in the heading's colour`)
         }
         assert.equal(await shownWords(list.locator('a[href$="/groups/shaky"]')), "Shaky 3", "a group with amber-only pool warning stays calm without a sidebar subline")
-        assert.equal(await toneOf(list.locator('a[href$="/groups/shaky"] svg').first()), "warn", "the group tints its entity icon amber for its pool warning")
+        assert.equal(await list.locator('a[href$="/groups/shaky"] [data-slot=status-dot][data-tone=warn]').count(), 1, "the group carries an amber corner status dot for its pool warning")
         assert.equal(await shownWords(list.getByText("Sources", { exact: true })), "Sources", "the section's heading is its name alone")
         assert.equal(await list.getByText("servers", { exact: true }).count(), 0, "with no word for the count")
         assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${width} px: no sideways scrolling`)
@@ -858,7 +860,7 @@ describe("a source's heading", () => {
       await week.hover()
       assert.match(await weekPlace(page, { failover: 0 }), /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 7 /, "its card's six hours")
       const entry = nav(page).locator('a[href$="/sources/steady"]')
-      await until(async () => (await toneOf(entry.locator("svg").first())) === "warn", "the list tints the entity icon amber for drop-rate trouble")
+      await until(async () => (await entry.locator("[data-slot=status-dot][data-tone=warn]").count()) === 1, "the list adds an amber corner status dot for drop-rate trouble")
       assert.equal(await shownWords(entry), "Steady 3", "amber-only warnings stay quiet without a sidebar subline")
     } finally {
       await close()

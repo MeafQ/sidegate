@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, open, opened, requests, saveButton, toneOf, until } from "./page-harness.mjs"
+import { servePage, daemon, open, opened, requests, saveButton, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -68,7 +68,7 @@ describe("A route's rules", () => {
       assert.equal(await healthyChip.evaluate((el) => getComputedStyle(el).borderTopStyle), "solid", "linked ruleset chip keeps solid elevated pill (C2)")
       assert.equal(await page.locator("[data-slot=route-heading]").getByText(/Removed from ruleset|rulesets? need attention/).count(), 0, "the heading leaves a ruleset's trouble to its chip")
       assert.equal(await page.locator('a[href$="routes/home"] [data-slot=troubles]').count(), 0, "amber-only route warning keeps sidebar subline calm")
-      assert.equal(await toneOf(page.locator('a[href$="routes/home"] svg').first()), "warn", "route entity icon tints amber on warning")
+      assert.equal(await page.locator('a[href$="routes/home"] [data-slot=status-dot][data-tone=warn]').count(), 1, "route entity icon carries amber corner status dot on warning")
       assert.equal(await page.locator("[data-part=expand], [data-part=summary-toggle]").count(), 0, "no rule opens or closes")
       assert.equal(await page.getByRole("button", { name: /^(Expand|Collapse) rule/ }).count(), 0)
       assert.equal(await card(page, 4).getByRole("combobox", { name: "Exit of rule 4" }).innerText(), "Direct")

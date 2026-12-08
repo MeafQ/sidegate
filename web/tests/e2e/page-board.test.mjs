@@ -2009,10 +2009,12 @@ describe("the board at a glance", () => {
       const { page, close } = await open("", { width })
       try {
         await tile(page, "Apple TV").waitFor()
+        const routeState = tile(page, "Apple TV").locator("[data-slot=route-state]")
+        assert.equal(await shownWords(routeState), "0 of 1 active 1 offline", "degraded route tile states active/total rules and offline count instead of bare fallback")
         if (width === 1280) {
           const link = nav(page).getByRole("link", { name: /^Dashboard/ })
           assert.equal(await link.locator("[data-slot=troubles]").count(), 0, "amber degraded state stays calm without a sidebar subline")
-          assert.equal(await toneOf(link.locator("svg").first()), "warn", "Dashboard icon tints amber")
+          assert.equal(await link.locator("[data-slot=status-dot][data-tone=warn]").count(), 1, "Dashboard icon carries amber corner status dot")
         } else {
           const menu = page.getByRole("button", { name: "Menu" })
           await until(async () => (await menu.locator("span.bg-warning").count()) === 1, "the Menu's dot is amber")

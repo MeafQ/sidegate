@@ -56,9 +56,11 @@ describe("the page's source", () => {
     assert.deepEqual(found(/<Quiet\b[^>]*\btext-(?:warning|destructive)\b/), [])
   })
 
-  test("draws an entity's mark only through entity.tsx: no kind-to-icon map elsewhere, and a route's, a pool's or a ruleset's icon nowhere else", () => {
+  test("draws an entity's mark and status-dot badge only through entity.tsx: no kind-to-icon map elsewhere, no GroupDot in ExitMenu, and no icon tinting in nav", () => {
     assert.deepEqual(found(/Record<[^>]*(?:Kind|Pool)[^>]*,\s*(?:LucideIcon|typeof \w+Icon)>/, [ENTITY]), [], "EntityMark and rulesetKind instead")
-    assert.deepEqual(found(/\b(?:Split|Layers|Rss|Tag|Package)Icon\b/, [ENTITY]), [], "EntityMark, or EntityIcon on a control")
+    assert.deepEqual(found(/\b(?:Split|Layers|Rss|Tag|Package|LayoutDashboard|ListTree)Icon\b/, [ENTITY]), [], "EntityMark, or EntityIcon on a control")
+    assert.deepEqual(found(/data-slot=["']status-dot["']/, [ENTITY]), [], "entity.tsx owns corner status-dot badges")
+    assert.equal(TEXT.get("components/exit-menu.tsx")?.includes("GroupDot") ?? false, false, "ExitMenu pools use EntityMark, never GroupDot")
   })
 
   test("runs a Used by only through entity.tsx: no run of links or \"Used by\" label of its own", () => {
