@@ -217,11 +217,11 @@ describe("the Exit menu", () => {
       const eu = page.getByRole("combobox", { name: "Exit of EU" })
       const lab = page.getByRole("combobox", { name: "Exit of Lab" })
       await eu.getByText("Soon", { exact: true }).waitFor()
-      await until(async () => (await toneOf(nav(page).getByRole("link", { name: /^Soon/ }).locator("svg").first())) === "warn", "Soon's sidebar icon tints amber once analytics land")
+      await until(async () => (await nav(page).getByRole("link", { name: /^Soon/ }).locator("[data-slot=status-dot][data-tone=warn]").count()) === 1, "Soon's sidebar icon carries amber corner status dot once analytics land")
       assert.equal(await eu.locator("[data-entity]").getAttribute("data-trouble"), null, "failovers alone tone nothing")
       assert.equal(await eu.locator("svg[data-fault]").count(), 0, "and draw no fault mark")
-      await until(async () => (await lab.locator("[data-entity]").getAttribute("data-trouble")) === "warn", "a failing refresh tones Limit's mark amber")
-      assert.equal(await toneOf(lab.locator("[data-entity]")), "warn")
+      await until(async () => (await lab.locator("[data-entity]").getAttribute("data-trouble")) === "warn", "a failing refresh adds Limit's amber corner dot")
+      assert.equal(await lab.locator("[data-slot=status-dot][data-tone=warn]").count(), 1)
       assert.deepEqual([await lab.locator("[data-slot=exit-trouble]").count(), await lab.locator("svg[data-fault]").count()], [0, 0], "no second mark after its name")
       assert.match(await lab.getByText("Limit", { exact: true }).getAttribute("title"), /^Limit · /, "its name's title says the fault")
     } finally {
@@ -815,7 +815,7 @@ describe("the Exit menu", () => {
   })
   for (const [what, value, exit, shown, face] of [
     ["a server's Ping and Stability", "server:l-par", { kind: "server", server: "l-par" }, "Paris", (row) => row.locator("[data-slot=bars]")],
-    ["a route's summary", "route:home", { kind: "route", route: "home" }, "Home", (row) => row.getByText("1 rule · Direct")],
+    ["a route's summary", "route:home", { kind: "route", route: "home" }, "Home", (row) => row.getByText("1 rule · else Direct")],
   ]) {
     test(`17. on a 390 px phone a tap on ${what} at an Exit row's right picks the row at once, opening no card, and a reload reads it back`, async () => {
       daemon.set(withHome())
@@ -1115,7 +1115,7 @@ describe("the Exit menu", () => {
     }
   })
 
-  test("selected offline single server keeps its Offline subline and struck ping alongside the current check", async () => {
+  test("selected offline single server stays single-line with red dot on left, Offline in ping column, and check on right", async () => {
     const failed = daemon.catalogue().map((s) => (s.id === "l-par" ? { ...s, health: { ...s.health, verdict: "failed", current: true, incidents7d: 4 } } : s))
     daemon.set({
       catalogue: failed,
@@ -1128,9 +1128,10 @@ describe("the Exit menu", () => {
       const paris = menu.locator('[cmdk-item][data-value="server:l-par"]')
       await paris.waitFor()
       assert.equal(await paris.getAttribute("data-current"), "true")
-      assert.equal(await paris.locator("svg.lucide-check.text-primary").count(), 1, "selected check stays in lead slot")
-      assert.match(await paris.innerText(), /Paris[\s\S]*Offline/, "selected offline server still displays Offline")
-      assert.equal(await paris.locator(".line-through").count(), 1, "offline server ping is struck through")
+      assert.equal(await paris.locator("svg.lucide-check.text-primary").count(), 1, "selected check sits in trailing slot")
+      assert.equal(await paris.locator(".bg-destructive").count(), 1, "red status dot stays visible on the left when selected")
+      assert.match(await paris.innerText(), /Paris[\s\S]*Offline/, "offline server shows Offline inline in the stats column")
+      assert.equal(await paris.locator(".line-through").count(), 0, "no struck ping beside Offline in row (hover card keeps last ping)")
     } finally {
       await close()
     }

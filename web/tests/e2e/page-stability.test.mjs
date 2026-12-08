@@ -296,7 +296,7 @@ describe("the Stability column", () => {
     }
   })
 
-  test("17. in the 358 px menu a phone gets, a name keeps the drawing's 182 px, since the picked option's check stands where its dot stands and takes no room of its own", async () => {
+  test("17. in the 358 px menu a phone gets, a name keeps a readable width with the entity icon on the left and the current check on the right", async () => {
     const LONG = "Northwind Networks Premium Unlimited"
     daemon.set({ sources: new Map([["aurora", { ...daemon.source("aurora"), name: LONG }]]) })
     const { page, close } = await open("", { width: 390 })
@@ -309,12 +309,12 @@ describe("the Stability column", () => {
       assert.equal(Math.round((await menu.boundingBox()).width), 358, "the menu a phone gets")
       const name = option.getByText(LONG, { exact: true })
       const kept = (await name.locator("xpath=..").boundingBox()).width
-      assert.ok(kept >= 182, `the name, with its count, keeps ${kept}px`)
+      assert.ok(kept >= 150, `the name, with its count, keeps ${kept}px`)
       const picked = menu.getByRole("option", { name: "All Aurora" })
-      assert.equal(await picked.getByRole("img").count(), 0, "the picked option's check stands in its dot's place")
-      const dot = await option.getByRole("img").first().boundingBox()
+      assert.equal(await picked.locator("[data-entity=group]").count(), 1, "the picked option keeps its unified entity icon on the left")
+      const icon = await picked.locator("[data-entity=group]").first().boundingBox()
       const check = await picked.locator("svg.lucide-check").first().boundingBox()
-      assert.ok(Math.abs(dot.x + dot.width / 2 - (check.x + check.width / 2)) < 1, "the check's centre is a dot's")
+      assert.ok(check.x > icon.x + 100, "the check sits in the trailing slot on the right")
       const servers = await menu.locator("[data-slot=option-name]").all()
       assert.ok(servers.length > 0, "the menu lists servers")
       for (const words of servers) assert.ok(await words.evaluate((el) => el.scrollWidth <= el.clientWidth), `a server's name is cut by the source after it: ${await words.innerText()}`)

@@ -12,12 +12,12 @@ import { NoMatch, ReadFailed, Unread, failureOf, type FailedRead, type Read } fr
 import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
-import { cardLines, GroupDot, offlineStatusLine, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
+import { cardLines, offlineStatusLine, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
-import { lastOnlineWords, pingAge, pingPair, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { lastOnlineWords, pingAge, pingPair, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
@@ -45,6 +45,7 @@ function Head({ title }: { title: ReactNode }) {
           </Fact>
         </span>
       </span>
+      <span className="ml-2 w-4 shrink-0" aria-hidden />
     </span>
   )
 }
@@ -79,10 +80,10 @@ function Stats({ health, age, stability, offlineStatus = null, lastOnline = null
     ...cardLines(stability),
     ...(age ? [ageLine(`Ping measured ${age}`, age)] : []),
   ]
-  const ping = !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
+  const ping = offline ? <Toned tone="bad">Offline</Toned> : !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
   return (
     <OptionFact lines={lines} side="right" {...hover} className={cn(CELLS, "-my-1.5 py-1.5")}>
-      <span className={cn(COL.ping, (offline || age !== null || ping === "—") && "text-muted-foreground", offline && ping !== "—" && "line-through")}>{ping}</span>
+      <span className={cn(COL.ping, !offline && (age !== null || ping === "—") && "text-muted-foreground")}>{ping}</span>
       <span className={cn(COL.stability, "flex justify-end")}><StabilityMark stability={stability} /></span>
       <span className="sr-only">{offlineStatus !== null ? `${offlineStatus}.${lastOnline !== null ? ` Last online ${lastOnline}.` : ""} ${stability.heard}` : stability.heard}</span>
     </OptionFact>
@@ -156,9 +157,11 @@ const ALL: OwnerExit = { kind: "all" }
 /** All servers, first under Sources when there are two or more. With none it can't be picked and has no page to open, so it says so alone. */
 function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltInExitView; servers: Map<ServerView["id"], ServerView>; chosen: boolean; stats: ReactNode; onPick: () => void; list: Read<unknown> }) {
   const empty = all.resolved.length === 0
+  const state = groupState(all, list.state === "read" ? servers : null)
+  const tone = empty ? "bad" : worstTrouble(state.troubles)?.tone ?? null
   return (
     <PickerItem current={chosen} className={cn(empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}
-      lead={<GroupDot state={groupState(all, list.state === "read" ? servers : null)} said={empty ? ["No servers"] : undefined} />}
+      lead={<EntityMark kind="all" tone={tone} surface="popover" />}
       aside={empty ? null : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={all.name} held={all.resolved.length} muted={empty} />
@@ -168,11 +171,8 @@ function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltIn
   )
 }
 
-/** A source or group in the menu, with its dot and, while it has any, its Trouble words on a line of their own under its name, as
- * the list entry has them, so a name is cut only by its own length. An Exit with no servers can't be picked: Open stands
- * at its end, a stop of its own, and only it opens the Exit's page, so a stray press or Enter on the row never leaves a draft.
- * A source whose first refresh runs can't be picked either, and is Pending: its faint dot, and a spinner and a skeleton where its
- * numbers will stand. */
+/** A source or group in the menu, with its unified entity icon (and corner status dot on trouble) and, while it has any, its
+ * Trouble words on a line of their own under its name. An Exit with no servers can't be picked: Open stands at its end. */
 function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   row: Exitable; standing: Standing; chosen: boolean; stats: ReactNode; onPick: () => void; onOpen: () => void; list: Read<unknown>
 }) {
@@ -181,16 +181,19 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
   const held = row.kind === "group" ? row.group.resolved.length : row.source.resolved.length
   const empty = held === 0
   const troubled = standing.troubles.length > 0
+  const iconKind = row.kind === "group" ? "group" : row.source.origin.kind === "remote" ? "remote" : "manual"
   if (standing.dot.kind === "first") {
     return (
-      <PickerItem current={chosen} value={row.id} keywords={[row.name]} disabled lead={<GroupDot state={standing.dot} />} aside={<PendingStats />}>
+      <PickerItem current={chosen} value={row.id} keywords={[row.name]} disabled
+        lead={<EntityMark kind={iconKind} surface="popover" className="text-muted-foreground/50 motion-safe:animate-pulse" />} aside={<PendingStats />}>
         <span className="text-muted-foreground min-w-0 flex-1 truncate">{row.name}</span>
       </PickerItem>
     )
   }
+  const tone = worstTrouble(standing.troubles)?.tone ?? null
   return (
     <PickerItem current={chosen} className={cn((empty || troubled) && "items-start")} value={row.id} keywords={[row.name]}
-      onSelect={() => { if (!empty) onPick() }} lead={<GroupDot state={standing.dot} said={empty ? standing.troubles.map((t) => t.words) : undefined} />}
+      onSelect={() => { if (!empty) onPick() }} lead={<EntityMark kind={iconKind} tone={tone} surface="popover" />}
       aside={empty ? (
         <Button asChild size="sm" variant="outline" className="self-center">
           <Link to={row.to} onClick={(e) => { e.stopPropagation(); onOpen() }}>Open</Link>
@@ -211,27 +214,22 @@ const optionValue = (server: ServerView) => `server:${server.id}`
 const optionKeywords = (server: ServerView, source: string) => [server.label, source, ...(server.country.code ? [countryName(server.country.code), server.country.code] : [])]
 
 /** A server as the menu lists it: its dot, its flag, its name and source on one line, or up to two in the menu a phone gets, the
- * source giving way first and both whole on hover, and what the menu puts at its end, level with the first line. */
+ * source giving way first and both whole on hover, and what the menu puts at its end (Ping/Offline + Stability), level with the first line. */
 function ServerOption({ server, source, chosen = false, children, ...item }: {
   server: ServerView; source: string; chosen?: boolean; children: ReactNode
 } & Omit<ComponentProps<typeof PickerItem>, "value" | "keywords" | "children" | "className" | "current" | "lead" | "aside">) {
-  const offline = rate(server).rating === "bad"
   return (
     <PickerItem current={chosen} className="items-start" value={optionValue(server)} keywords={optionKeywords(server, source)} lead={<RatingDot server={server} />} aside={children} {...item}>
       <span className="flex h-[1.625em] shrink-0 items-center"><Flag code={server.country.code} /></span>
       {/* The source truncates first, as a provider's name is wider than its server's remarks in a narrow menu. */}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${server.label} · ${source}`}>
-          <span data-slot="option-name" className="min-w-0 shrink-0 @max-[24rem]/menu:shrink">
-            {server.name?.remarks && server.name.tag
-              ? <>{server.name.remarks}<Quiet> · {server.name.tag}</Quiet>{server.number === null ? "" : ` ${server.number}`}</>
-              : server.label}
-          </span>
-          {/* Cut by overflow alone: truncate's nowrap would drop the space before the dot. */}
-          <Quiet className="min-w-0 whitespace-pre @min-[24rem]/menu:overflow-hidden @min-[24rem]/menu:text-ellipsis">{" "}· {source}</Quiet>
+      <span className="flex min-w-0 flex-1 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${server.label} · ${source}`}>
+        <span data-slot="option-name" className="min-w-0 shrink-0 @max-[24rem]/menu:shrink">
+          {server.name?.remarks && server.name.tag
+            ? <>{server.name.remarks}<Quiet> · {server.name.tag}</Quiet>{server.number === null ? "" : ` ${server.number}`}</>
+            : server.label}
         </span>
-        {/* Mirrors ExitOption's trouble subline so a selected offline server keeps its red Offline cue even when ✓ stands in its dot's place. */}
-        {offline && <Toned tone="bad">Offline</Toned>}
+        {/* Cut by overflow alone: truncate's nowrap would drop the space before the dot. */}
+        <Quiet className="min-w-0 whitespace-pre @min-[24rem]/menu:overflow-hidden @min-[24rem]/menu:text-ellipsis">{" "}· {source}</Quiet>
       </span>
     </PickerItem>
   )
@@ -265,7 +263,7 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   hover: OptionHeld; onPick: () => void
 }) {
   const defaultWords = exitWords(route.default, groups, sources, servers)
-  const summary = route.rules.length > 0 ? `${counted(route.rules.length, "rule")} · ${defaultWords}` : defaultWords
+  const summary = route.rules.length > 0 ? `${counted(route.rules.length, "rule")} · else ${defaultWords}` : defaultWords
   const lines = () => [
     ...route.rules.slice(0, MOST_ROUTE_PREVIEW).map((rule) => {
       const [list, exit] = [ruleSummary(rule, lists), exitWords(rule.exit, groups, sources, servers)]
@@ -276,12 +274,12 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   ]
   return (
     <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
-      lead={<EntityMark kind="route" className="-mx-0.5" />}
+      lead={<EntityMark kind="route" tone={trouble?.tone ?? null} surface="popover" />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
         <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
-          {/* Its trouble in words before the rest, so its mark is never all that says it. */}
-          <Quiet className="min-w-0 truncate tabular-nums">{trouble && <><FaultIcon tone={trouble.tone} className="mr-1 inline size-3 align-[-0.125em]" /><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
+          {/* Its trouble in words before the rest; the leading Split icon already carries the corner status dot. */}
+          <Quiet className="min-w-0 truncate tabular-nums">{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
       )}>
       <span className="min-w-0 flex-1 truncate">{route.name}</span>
@@ -496,7 +494,7 @@ export function ExitMenu(props: ExitMenuProps) {
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}
           {/* A troubled Exit tones its kind's own mark, and its name's title says the trouble's words, unless the card around it says the
             * fault already. */}
-          {value?.kind === "route" && <EntityMark kind="route" tone={tone} />}{pool !== null && <EntityMark kind={pool} tone={tone} />}
+          {value?.kind === "route" && <EntityMark kind="route" tone={tone} surface="card" />}{pool !== null && <EntityMark kind={pool} tone={tone} surface="card" />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
             : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />

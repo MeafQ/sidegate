@@ -362,17 +362,21 @@ export function PickerList({ label, placeholder = "Search", header, failed, empt
   )
 }
 
-/** A picker's row. The current one, the value the picker holds, reads in the medium weight beside the violet check, which stands
- * in its lead's place, so cmdk's highlight, on the first row as the menu opens, is never taken for it, and the words stay in line
- * with every other row's. `aside` stands at its end. */
+/** A picker's row. `lead` stays visible on the left (entity icon or server status dot), `aside` stands at its end, and when
+ * `current` is passed a trailing check slot marks the selected row without overwriting its icon or dot. */
 export function PickerItem({ current, lead, aside, className, children, ...props }: ComponentProps<typeof CommandItem> & { current?: boolean; lead?: ReactNode; aside?: ReactNode }) {
   return (
     <CommandItem data-current={current || undefined} className={cn(current && "font-medium", className)} {...props}>
-      {(current !== undefined || lead !== undefined) && (
-        <span className="flex h-[1.625em] w-2 shrink-0 items-center justify-center">{current ? <CheckIcon className="text-primary size-3.5 shrink-0" aria-hidden /> : lead}</span>
+      {lead !== undefined && (
+        <span className="flex h-[1.625em] w-4 shrink-0 items-center justify-center">{lead}</span>
       )}
       {children}
       {aside}
+      {current !== undefined && (
+        <span className="flex h-[1.625em] w-4 shrink-0 items-center justify-center">
+          {current && <CheckIcon className="text-primary size-3.5 shrink-0" aria-hidden />}
+        </span>
+      )}
     </CommandItem>
   )
 }
