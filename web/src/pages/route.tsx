@@ -15,27 +15,28 @@ import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ExitMenu } from "@/components/exit-menu"
 import { DialogDrafts } from "@/components/form-dialog"
-import { UsedBy } from "@/components/entity"
+import { EntityMark, UsedBy } from "@/components/entity"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
-import { bodyOf, drawnOf, matchless, missingOf, ruleHas, unchanged, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
+import { bodyOf, drawnOf, matchless, missingOf, ruleHas, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
 import { CARD, CONTROLS, DIM, DOWN, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
 import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
-import { Quiet, RatingMark, TONE_TEXT, ToneNote } from "@/components/status"
+import { Quiet, TONE_TEXT, ToneNote } from "@/components/status"
+import { say } from "@/components/toast"
 import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
 import { counted, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
-import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules } from "@/lib/lists"
+import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
-import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type View } from "@/lib/schema"
+import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
 import { NAME_IN_USE, NAME_TOO_LONG, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
-import type { Form, Refusal } from "@/lib/write"
+import type { ControlKey, Form, Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -161,16 +162,17 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* What an Exit does now: the live route's segment while a slot carries it as the page shows it, After save for one the draft
    * changed, else what it would do. */
   const segmentOf = (exit: Exit | null, route: Route | null, edited: boolean): { node: ReactNode; down: boolean } => {
-    if (exit === null) return { node: <Quiet>—</Quiet>, down: false }
+    if (exit === null) return { node: null, down: false }
     if (edited && exit.kind !== "direct" && exit.kind !== "block") return { node: <Quiet>After save</Quiet>, down: false }
     const now = route && exitSegment(exit, { empty: emptyOwner(exit), line: routeLine(route, factsOf(route)) })
     const segment = now && now.kind !== "none" ? now : previewSegment(exit, view, servers)
-    return segment === null ? { node: <Quiet>—</Quiet>, down: false } : { node: <RouteSegment segment={segment} exit={exit} view={view} servers={servers} className={SEGMENT} />, down: isDown(segment) }
+    return segment === null ? { node: null, down: false } : { node: <RouteSegment segment={segment} exit={exit} view={view} servers={servers} className={SEGMENT} />, down: isDown(segment) }
   }
   const segments = rules.map((rule) => {
-    const same = unchanged(rule, stored)
-    const slotRule = same && live ? live.rules.find((r) => r.id === rule.id) : undefined
-    return segmentOf(rule.exit, live && slotRule ? ruleRoute(live, slotRule) : null, !isNew && !same)
+    const storedRule = stored?.rules.find((r) => r.id === rule.id)
+    const sameExitAsStored = storedRule !== undefined && rule.exit !== null && sameExit(storedRule.exit, rule.exit)
+    const slotRule = sameExitAsStored && live ? live.rules.find((r) => r.id === rule.id) : undefined
+    return segmentOf(rule.exit, live && slotRule ? ruleRoute(live, slotRule) : null, !isNew && !sameExitAsStored)
   })
   const defSame = stored !== null && sameExit(stored.default, defaultExit)
   const defSegment = segmentOf(defaultExit, live && defSame ? defaultRoute(live, view.routes) : null, !isNew && !defSame)
@@ -223,6 +225,34 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const moveRule = (from: number, to: number) => {
     if (out || to === from || to < 0 || to >= rules.length) return
     setRules(rules.toSpliced(from, 1).toSpliced(to, 0, rules[from] as DraftRule))
+  }
+  const latestRules = useRef(rules)
+  const latestSetRules = useRef(setRules)
+  useLayoutEffect(() => {
+    latestRules.current = rules
+    latestSetRules.current = setRules
+  })
+  const moveRef = (fromIndex: number, toKey: string, ref: SliceRef, label: string) => {
+    if (out) return
+    const donor = rules[fromIndex]
+    if (!donor || donor.key === toKey) return
+    const key = refKey(ref)
+    const fromKey = donor.key
+    const fromN = fromIndex + 1
+    setRules(rules.map((r) => {
+      if (r.key === fromKey) return { ...r, refs: r.refs.filter((x) => refKey(x) !== key) }
+      if (r.key === toKey) return { ...r, refs: r.refs.some((x) => refKey(x) === key) ? r.refs : [...r.refs, ref] }
+      return r
+    }))
+    say({ id: "route-move-ref" as ControlKey, mark: "ok", what: label, why: `moved from rule ${fromN}`, muted: null, stays: false, button: { word: "Undo" } }, () => {
+      const now = latestRules.current
+      if (!now.some((r) => r.key === fromKey) || !now.some((r) => r.key === toKey)) return
+      latestSetRules.current(now.map((r) => {
+        if (r.key === toKey) return { ...r, refs: r.refs.filter((x) => refKey(x) !== key) }
+        if (r.key === fromKey) return { ...r, refs: r.refs.some((x) => refKey(x) === key) ? r.refs : [...r.refs, ref] }
+        return r
+      }))
+    })
   }
   const removeRule = (i: number) => {
     if (out) return
@@ -334,7 +364,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
         <div className={HEADING_STACK}>
           {/* While the name is typed its trouble makes way for it, and on a narrow page Delete too; matches GroupHeader. */}
           <div ref={heading} data-slot="route-heading" className="group/heading flex min-h-7 min-w-0 items-start gap-2">
-            {troubles.length > 0 && <span className="flex h-7 shrink-0 items-center"><RatingMark rating={troubleTone === "bad" ? "bad" : "unstable"} label={troubles.map((t) => t.words).join(", ")} /></span>}
+            <span role="img" aria-label={troubles.length > 0 ? troubles.map((t) => t.words).join(", ") : "Route"} className="flex h-7 shrink-0 items-center"><EntityMark kind="route" tone={troubles.length > 0 ? troubleTone : null} className="size-4" /></span>
             <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span className="min-w-0 max-w-[min(100%,24rem)]">
                 {rename !== null ? (
@@ -378,7 +408,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
                       exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule) && rule.exit === null)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
-                      onChange={(patch) => changeRule(rule.key, patch)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
+                      onChange={(patch) => changeRule(rule.key, patch)} onMoveRef={(ref, fromIndex, label) => moveRef(fromIndex, rule.key, ref, label)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
                 </ol>
               </SortableContext>

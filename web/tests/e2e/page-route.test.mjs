@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, open, opened, requests, saveButton, until } from "./page-harness.mjs"
+import { servePage, daemon, open, opened, requests, saveButton, toneOf, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -67,11 +67,13 @@ describe("A route's rules", () => {
       assert.equal(await manualChip.evaluate((el) => getComputedStyle(el).borderTopStyle), "dashed", "manual literal chip uses recessed dashed border (C2)")
       assert.equal(await healthyChip.evaluate((el) => getComputedStyle(el).borderTopStyle), "solid", "linked ruleset chip keeps solid elevated pill (C2)")
       assert.equal(await page.locator("[data-slot=route-heading]").getByText(/Removed from ruleset|rulesets? need attention/).count(), 0, "the heading leaves a ruleset's trouble to its chip")
-      assert.match(await page.locator('a[href$="routes/home"] [data-slot=troubles]').innerText(), /Removed from ruleset/, "the sidebar still tells it before the route is opened")
+      assert.equal(await page.locator('a[href$="routes/home"] [data-slot=troubles]').count(), 0, "amber-only route warning keeps sidebar subline calm")
+      assert.equal(await toneOf(page.locator('a[href$="routes/home"] svg').first()), "warn", "route entity icon tints amber on warning")
       assert.equal(await page.locator("[data-part=expand], [data-part=summary-toggle]").count(), 0, "no rule opens or closes")
       assert.equal(await page.getByRole("button", { name: /^(Expand|Collapse) rule/ }).count(), 0)
       assert.equal(await card(page, 4).getByRole("combobox", { name: "Exit of rule 4" }).innerText(), "Direct")
-      assert.match(await card(page, 4).innerText(), /—/, "Direct does nothing to show")
+      assert.doesNotMatch(await card(page, 4).innerText(), /—/, "Direct leaves latency blank instead of showing a dash beside remove")
+      assert.equal(await card(page, 4).locator("[data-part=remove] svg.lucide-trash-2").count(), 1, "rule remove uses Trash icon")
       assert.equal(await page.getByText(/\/ 64 inline/).count(), 0, "no count of entries")
       await page.getByRole("region", { name: "Everything else" }).getByRole("combobox", { name: /^Everything else exit/ }).waitFor()
       assert.equal(await page.getByRole("group", { name: "Unsaved changes" }).count(), 0, "nothing to save at rest")
@@ -264,7 +266,7 @@ describe("A rule's match popover", () => {
     }
   })
 
-  test("a bundle's tag is ticked in, ticked out again, and one another rule holds is not offered", async () => {
+  test("a bundle's tag is ticked in, ticked out again, and one another rule holds can be moved in the draft with Undo", async () => {
     seed()
     const { page, close } = await open("routes/home")
     try {
@@ -274,8 +276,18 @@ describe("A rule's match popover", () => {
       await input.fill("youtube")
       const taken = menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:youtube" })
       await taken.waitFor()
-      assert.equal(await taken.getAttribute("aria-disabled"), "true", "rule 1 has it")
-      await taken.getByText("In rule 1").waitFor()
+      assert.notEqual(await taken.getAttribute("aria-disabled"), "true", "used tag stays movable in the draft")
+      await taken.getByText(/In rule 1|Move from rule 1/).waitFor()
+      await taken.click()
+      await until(async () => (await chips(page, 3).innerText()).includes("youtube"), "moved into rule 3")
+      assert.equal((await chips(page, 1).innerText()).includes("youtube"), false, "removed from rule 1")
+      assert.doesNotMatch(await card(page, 1).innerText(), /After save/, "moving matches keeps rule 1's live latency")
+      assert.doesNotMatch(await card(page, 3).innerText(), /After save/, "moving matches keeps rule 3's live latency")
+      const undo = page.locator("[data-sonner-toast]").getByRole("button", { name: "Undo", exact: true })
+      await undo.waitFor()
+      await undo.click()
+      await until(async () => (await chips(page, 1).innerText()).includes("youtube"), "Undo restores tag to rule 1")
+      assert.equal((await chips(page, 3).innerText()).includes("youtube"), false, "Undo removes tag from rule 3")
       await input.fill("netflix")
       const row = menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:netflix" })
       await row.click()
@@ -314,9 +326,11 @@ describe("A rule's match popover", () => {
     }
   })
 
-  test("a list is ticked from Rulesets, and one the route holds already is not", async () => {
+  test("a list is ticked from Rulesets, and moving a list that is the only match of another rule arms inline confirm first", async () => {
     const lib = homeLibrary()
     lib.lists.set("misc", manualList("misc", "Misc", "misc.example\n"))
+    const home = lib.routes.get("home")
+    lib.routes.set("home", { ...home, rules: home.rules.map((r, i) => (i === 2 ? { ...r, inline: [], refs: [{ source: "streaming", slice: "" }] } : r)) })
     daemon.set(lib)
     const { page, close } = await open("routes/home")
     try {
@@ -325,7 +339,14 @@ describe("A rule's match popover", () => {
       const menu = opened(page)
       await menu.locator("[cmdk-group-heading]").filter({ hasText: "Rulesets" }).waitFor()
       await input.fill("strea")
-      assert.equal(await menu.locator("[cmdk-item]").filter({ hasText: "Streaming" }).getAttribute("aria-disabled"), "true", "rule 3 holds it")
+      const streaming = menu.locator("[cmdk-item]").filter({ hasText: "Streaming" })
+      assert.notEqual(await streaming.getAttribute("aria-disabled"), "true", "used ruleset is interactive")
+      await streaming.click()
+      await streaming.getByText("Empties rule 3").waitFor()
+      await streaming.getByText("Move here").waitFor()
+      assert.equal((await chips(page, 5).innerText()).includes("Streaming"), false, "first click arms confirm without moving yet")
+      await streaming.click()
+      await until(async () => (await chips(page, 5).innerText()).includes("Streaming"), "second click completes move")
       await input.fill("misc")
       assert.equal(await menu.locator("[cmdk-item][data-value=add]").count(), 0, "a word that names a list is a search, not an entry to add")
       await menu.locator("[cmdk-item]").filter({ hasText: "Misc" }).click()

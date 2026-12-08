@@ -68,7 +68,7 @@ function adding(text: string, inline: readonly string[]): { add: string[]; refus
 }
 
 /** A rule's match popover, the content of the Popover its match box opens. */
-export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit, pin, onChange }: {
+export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit, pin, onChange, onMoveRef }: {
   rule: DraftRule; at: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]; locked: boolean
   /** A text search's words, marked in the rows' names. */
   words: string
@@ -77,10 +77,12 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   /** Where the daemon pinned a refusal of the Save on this rule. */
   pin: Pin | null
   onChange: (patch: Partial<Pick<DraftRule, "inline" | "refs">>) => void
+  onMoveRef?: (ref: SliceRef, fromIndex: number, label: string) => void
 }) {
   const n = at + 1
   const [text, setText] = useState("")
   const [highlight, setHighlight] = useState("")
+  const [armed, setArmed] = useState<string | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const content = useRef<HTMLDivElement>(null)
   const q = text.trim().toLowerCase()
@@ -134,6 +136,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const type = (next: string) => {
     setText(next)
     setRefused(null)
+    setArmed(null)
     setHighlight(next.trim() === "" ? "" : "add")
   }
   const addText = (from = text) => {
@@ -144,14 +147,31 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     const left = splitEntries(from).filter((e) => typedEntry(e).kind === "fault")
     setText(left.join(", "))
     setRefused(why)
+    setArmed(null)
     setHighlight(left.length > 0 ? "add" : "")
   }
-  /* A tick puts a ref in the rule, or takes it out again; the menu stays open for the next. */
+  /* A tick puts a ref in the rule, takes it out, or moves it from another rule in the draft (arming an inline confirm only if
+   * moving it would leave that other rule empty). */
   const pick = (row: Row) => {
     if (locked) return
-    if (row.held?.kind === "here") onChange({ refs: rule.refs.filter((r) => refKey(r) !== refKey(row.ref)) })
-    else if (row.held === null && !row.full) onChange({ refs: [...rule.refs, row.ref] })
-    else return
+    if (row.held?.kind === "here") {
+      setArmed(null)
+      onChange({ refs: rule.refs.filter((r) => refKey(r) !== refKey(row.ref)) })
+    } else if (row.held === null && !row.full) {
+      setArmed(null)
+      onChange({ refs: [...rule.refs, row.ref] })
+    } else if (row.held?.kind === "elsewhere" && !row.full && onMoveRef) {
+      const fromIndex = row.held.n - 1
+      const donor = rules[fromIndex]
+      const empties = donor !== undefined && donor.refs.length === 1 && donor.inline.length === 0
+      if (empties && armed !== row.value) {
+        setArmed(row.value)
+        setHighlight(row.value)
+        return
+      }
+      setArmed(null)
+      onMoveRef(row.ref, fromIndex, row.label)
+    } else return
     setText("")
     setRefused(null)
     setHighlight(row.value)
@@ -170,11 +190,24 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     <CommandGroup heading={heading}>
       {rows.map((row) => {
         const here = row.held?.kind === "here"
+        const elsewhere = row.held?.kind === "elsewhere" ? row.held : null
+        const canMove = elsewhere !== null && !row.full && onMoveRef !== undefined
+        const isArmed = armed === row.value && elsewhere !== null
+        const aside = isArmed ? (
+          <span className="flex shrink-0 items-center gap-2 pl-3">
+            <span className={TONE_TEXT.warn}>Empties rule {elsewhere.n}</span>
+            <span className="bg-primary text-primary-foreground rounded px-1.5 py-0.5 text-2xs font-medium">Move here</span>
+          </span>
+        ) : canMove && highlight === row.value ? (
+          <span className="text-foreground shrink-0 pl-3">Move from rule {elsewhere.n} →</span>
+        ) : (
+          <span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>
+        )
         return (
           <PickerItem key={row.value} value={row.value} current={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}
             data-ref={here ? refKey(row.ref) : undefined} data-lit={row.lit ?? undefined} className={cn(row.lit && LIT_ROW[row.lit])}
-            disabled={locked || (!here && (row.held !== null || row.full))} onSelect={() => pick(row)}
-            aside={<span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>}>
+            disabled={locked || (!here && (row.full || (row.held !== null && !canMove)))} onSelect={() => pick(row)}
+            aside={aside}>
             <span className={cn("min-w-0 flex-1 truncate", row.kind !== "manual" && row.ref.slice !== "" && "font-mono text-2xs tracking-tight")} title={row.label}>{row.label}</span>
           </PickerItem>
         )
@@ -185,7 +218,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     <PopoverContent ref={content} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 overflow-hidden p-0"
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
       onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
-      <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={setHighlight} onType={(c) => type(text + c)} className="min-h-0 flex-1">
+      <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
         <div data-part="smart-input" className="shrink-0"
           onKeyDown={(e) => {
             /* Enter adds what is typed unless the highlight is on a list to tick, so a refused entry says why under the field. */

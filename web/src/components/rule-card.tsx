@@ -22,13 +22,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { FieldError } from "@/components/ui/field"
 import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
 import { LinkWords, Tip, type Line } from "@/components/card"
+import { RemoveButton } from "@/components/delete-dialog"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
 import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/components/rule-input"
 import { focusBack } from "@/lib/focus"
 import { refKindCount } from "@/lib/lists"
-import type { MatchSourceView } from "@/lib/schema"
+import type { MatchSourceView, SliceRef } from "@/lib/schema"
 import { listAt } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -86,7 +87,7 @@ const NEEDS = "border-dashed border-warning/60 dark:border-warning/60"
  * winning rule's Exit is offline (`down`). */
 export type RuleSearch = { readonly words: string; readonly verdict: RuleVerdict | null; readonly dim: boolean; readonly down: boolean }
 
-export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMatch, search, exit, segment, down, pin, editing, onEditing, onChange, onRemove, onMove }: {
+export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMatch, search, exit, segment, down, pin, editing, onEditing, onChange, onMoveRef, onRemove, onMove }: {
   rule: DraftRule; n: number; total: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]
   still: boolean; locked: boolean
   /** The draft can't be saved for want of a match of this rule's. */
@@ -103,6 +104,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   editing: boolean
   onEditing: (open: boolean) => void
   onChange: (patch: Partial<Pick<DraftRule, "inline" | "refs">>) => void
+  onMoveRef?: (ref: SliceRef, fromIndex: number, label: string) => void
   onRemove: () => void
   onMove: (by: -1 | 1) => void
 }) {
@@ -134,7 +136,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
                 editing={editing} onEditing={onEditing}
                 onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
             </PopoverAnchor>
-            {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} />}
+            {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} onMoveRef={onMoveRef} />}
           </Popover>
         </div>
         <div className={RULE_ROW}>
@@ -145,11 +147,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
             <span className={LATENCY}>{segment}</span>
           </div>
           <span className={CONTROLS}>
-            <Tip lines={[{ words: "Remove" }]}>
-              <Button type="button" variant="ghost" size="icon" data-part="remove" aria-label={`Remove ${named}`} disabled={locked} onClick={onRemove} className="hidden @min-[52rem]/main:inline-flex">
-                <XIcon />
-              </Button>
-            </Tip>
+            <RemoveButton name={named} part="remove" disabled={locked} onRemove={onRemove} className="hidden @min-[52rem]/main:inline-flex" />
             <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
           </span>
         </div>

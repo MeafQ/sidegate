@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { LogInIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { LogInIcon, RotateCcwIcon, Undo2Icon, XIcon } from "lucide-react"
 import { toast as sonner } from "sonner"
 import { Fact } from "@/components/card"
 import { MarkIcon } from "@/components/status"
@@ -9,7 +9,7 @@ import { focusLost, focusQuietly } from "@/lib/focus"
 import type { ControlKey, Toast } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
-const ICONS = { Retry: <RotateCcwIcon />, Reload: <RotateCcwIcon />, "Sign in": <LogInIcon />, "Keep mine": null, Open: null } as const
+const ICONS = { Retry: <RotateCcwIcon />, Reload: <RotateCcwIcon />, "Sign in": <LogInIcon />, Undo: <Undo2Icon />, "Keep mine": null, Open: null } as const
 
 /** A toast to say: a write's own, or the page's over another release, whose button reloads. `act` is what the button does. */
 export type Said = Omit<Toast, "button"> & { readonly button: { readonly word: keyof typeof ICONS } | null }
