@@ -281,24 +281,26 @@ export function AppShell() {
   useEffect(() => { document.title = tab }, [tab])
   const lists = useListsTrouble()
   const board = useBoardTrouble()
-  const worst = worstOf(standings, [...lists, ...board.troubles])
-  const nav = (reveal: typeof worst, beside = false) => <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} reveal={reveal} beside={beside} /></div>
+  const worst = worstOf(standings, [...lists, ...board])
+  const nav = <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} /></div>
 
   return (
     <div className="bg-sidebar text-sidebar-foreground flex h-svh overflow-hidden">
       {/* The keyboard's first stop, shown only while it has the keys: past the list, to the page. */}
       <a href={`#${CONTENT}`} className={cn(buttonVariants({ variant: "outline" }), "bg-background fixed top-2 left-2 z-50 transition-none not-focus:sr-only")}
         onClick={(e) => { e.preventDefault(); skipToContent() }}>Skip to content</a>
-      <aside className="w-64 shrink-0 max-md:hidden">{nav(null, true)}</aside>
+      <aside className="w-64 shrink-0 max-md:hidden">{nav}</aside>
       <Sheet open={menu} onOpenChange={setMenu}>
         {/* It opens on the page it was opened over, as its link stands in the list. Closed with no other page opened, it gives the keys
             back to Menu; a page opened from it keeps the focus it takes, its heading or a new group's name. */}
         <SheetContent ref={sheet} side="left" className="bg-sidebar w-72 p-0"
           onOpenAutoFocus={(e) => {
             openedOver.current = window.location.pathname
-            const at = sheet.current?.querySelector<HTMLElement>("a[aria-current=page]") ?? sheet.current?.querySelector<HTMLElement>("nav a, a[href]")
+            const current = sheet.current?.querySelector<HTMLElement>("a[aria-current=page]")
+            const at = current ?? sheet.current?.querySelector<HTMLElement>("nav a, a[href]")
             if (!at) return
             e.preventDefault()
+            if (current) current.scrollIntoView({ block: "nearest" })
             at.focus({ preventScroll: true })
           }}
           onCloseAutoFocus={(e) => {
@@ -311,12 +313,12 @@ export function AppShell() {
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SheetDescription className="sr-only">Pages, sources, groups, and routes</SheetDescription>
           {/* Following a link closes the sheet, so the page it opened is in sight. */}
-          <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav(worst)}</div>
+          <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav}</div>
         </SheetContent>
       </Sheet>
       <main data-slot="main" className="@container/main bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
-          {/* Folded away, the list still says its worst dot, and opens where that dot first stands. A newer release's mark has the other
+          {/* Folded away, the list still says its worst dot. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
           <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? `Menu, update to ${offered.version}` : "Menu"} onClick={() => setMenu(true)}>
             <MenuIcon />

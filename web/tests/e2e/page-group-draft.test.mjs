@@ -33,7 +33,7 @@ describe("a new group's draft", () => {
         await boxOf(page, "Paris").click()
         await until(async () => (await bar.getByText("Add a filter or select servers", { exact: true }).count()) === 0, `${width} px: and stops once a tick gives it something`)
         if (width < 768) await page.getByRole("button", { name: "Menu" }).click()
-        assert.equal(await add(page).getAttribute("aria-current"), "page", `${width} px: Add is the current entry`)
+        assert.equal(await add(page).getAttribute("aria-current"), null, `${width} px: Add does not highlight as current page`)
         assert.equal(await nav(page).getByRole("link", { name: /Hand picked|New group/ }).count(), 0, `${width} px: no entry of its own`)
         if (width < 768) await page.keyboard.press("Escape")
         const other = await context.newPage()
@@ -263,7 +263,7 @@ describe("a new group's draft", () => {
       assert.deepEqual([stored.name, stored.members.box, stored.ticked, stored.resolved.toSorted()], ["Picked", "ticked", ["l-ams", "l-par"], ["l-ams", "l-par"]])
       await nav(page).getByRole("link", { name: /Picked/ }).getByText("2", { exact: true }).waitFor()
       assert.ok(await tickedOf(page, "Paris") && (await tickedOf(page, "Amsterdam")), "the group's tab has its ticks")
-      assert.equal(await add(page).getAttribute("aria-current"), null, "Add is no longer the current entry")
+      assert.equal(await add(page).getAttribute("aria-current"), null, "Add is not a current-page entry")
     } finally {
       await close()
     }

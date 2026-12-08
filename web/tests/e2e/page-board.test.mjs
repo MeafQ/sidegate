@@ -1975,7 +1975,7 @@ describe("the board at a glance", () => {
     }
   })
 
-  test("17. beside the list nothing stands above the board when a client goes down: Dashboard says how many under its name, and its press brings the first one's tile into view with the keys", async () => {
+  test("17. beside the list nothing stands above the board when a client goes down: Dashboard says how many under its name without auto-jumping to offline tiles", async () => {
     const second = { ...slotView("a-later", 1, { name: "Second", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
     const ours = Array.from({ length: 6 }, (_, i) => [`f${i}`, { ...slotView(`f${i}`, 1, { name: `Filler ${i}`, exit: { kind: "block" } }), createdAt: new Date(Date.now() - (i + 1) * 60_000).toISOString() }])
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ...ours, ["a-later", second]]) })
@@ -1994,8 +1994,7 @@ describe("the board at a glance", () => {
       assert.equal((await board(page).boundingBox()).y, top, "the board did not move")
       await tile(page, "Second").locator("[data-slot=offline-badge]").waitFor()
       await dashboard.click()
-      await until(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Second"), "its tile has the keys")
-      await until(() => tile(page, "Second").evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight }), "its tile in view")
+      assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Second", "clicking Dashboard does not auto-jump to offline tile")
     } finally {
       await close()
     }

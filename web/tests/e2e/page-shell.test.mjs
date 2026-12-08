@@ -61,7 +61,7 @@ describe("the list", () => {
 })
 
 describe("the list folded away", () => {
-  test("17. on a phone the Menu button carries the list's worst dot, and Menu opens the list at the first entry whose dot has that colour", async () => {
+  test("17. on a phone the Menu button carries the list's worst dot, and Menu opens without auto-scrolling to offline entries", async () => {
     seedTroubled()
     const { page, close } = await open("", { width: 360 })
     try {
@@ -69,13 +69,8 @@ describe("the list folded away", () => {
       await until(async () => (await menu.locator("span.bg-destructive").count()) === 1, "the Menu button's dot is red")
       await menu.click()
       const viewport = nav(page).locator("[data-slot=scroll-area-viewport]")
-      const first = nav(page).locator("[data-rating=bad]").first()
-      await first.waitFor()
-      await until(async () => {
-        const [entry, frame] = await Promise.all([first.boundingBox(), viewport.boundingBox()])
-        return entry.y >= frame.y && entry.y + entry.height <= frame.y + frame.height
-      }, "the first red entry is in sight")
-      assert.ok(await viewport.evaluate((el) => el.scrollTop > 0), "the list opened scrolled to it")
+      await nav(page).getByRole("link", { name: /^All servers/ }).waitFor()
+      assert.equal(await viewport.evaluate((el) => el.scrollTop), 0, "the list stays at the top without auto-jumping to offline items")
     } finally {
       await close()
     }

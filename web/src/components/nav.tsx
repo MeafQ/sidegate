@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react"
+import { Fragment, useMemo, useRef, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 import { ActivityIcon, ChevronDownIcon, LayoutDashboardIcon, ListTreeIcon, MegaphoneIcon, PlusIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -102,11 +102,11 @@ export function useListsTrouble(): Trouble[] {
   return listsTrouble(view.data?.lists ?? [])
 }
 
-/** The Dashboard's trouble, how many of its clients are down, or none, and the first of them on the board, offline before degraded. */
-export function useBoardTrouble(): { troubles: Trouble[]; first: SlotView | null } {
+/** The Dashboard's trouble: how many of its clients are down, or none. */
+export function useBoardTrouble(): Trouble[] {
   const view = useView()
-  const { offline, degraded, trouble } = boardOutages(view.data?.slots ?? [])
-  return { troubles: trouble ? [{ kind: "clients", ...trouble }] : [], first: offline[0] ?? degraded[0] ?? null }
+  const { trouble } = boardOutages(view.data?.slots ?? [])
+  return trouble ? [{ kind: "clients", ...trouble }] : []
 }
 
 /** Brings a down slot's tile into view and gives it the keys, its ring showing where it is. */
@@ -146,10 +146,10 @@ const AnnouncementMark = () => (
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
  * order. Each wraps whole, and a muted " ·" ends the line it parts. A count whose read failed is a quiet dash. `offered` is the
  * release a newer one's mark names there. `notice` marks an unread provider message. */
-function ListItem({ to, label, count, media, troubles = [], at, rating, offered, notice = false, onClick }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; offered?: string; notice?: boolean; onClick?: (e: MouseEvent) => void }) {
+function ListItem({ to, label, count, media, troubles = [], at, rating, offered, notice = false }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; offered?: string; notice?: boolean }) {
   return (
     <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
-      <Link to={to} aria-current={at ? "page" : undefined} onClick={onClick}>
+      <Link to={to} aria-current={at ? "page" : undefined}>
         {media && <ItemMedia className={MEDIA}>{media}</ItemMedia>}
         <ItemContent className="gap-1">
           <ItemTitle className="font-normal">
@@ -202,11 +202,8 @@ function ListWaiting({ failed }: { failed: boolean }) {
   )
 }
 
-/** The whole app's list: the dashboard, then every source, group and route, then the pages about the daemon itself. `reveal` opens it at
- * the first entry whose dot has that colour, as the Menu button's dot promises. Under Dashboard stand how many of its clients are
- * down; where the list stands beside the page (`beside`), a press of it there brings the first of them into view, so one below the
- * fold is a press away and nothing above the board moves it. */
-export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => void; reveal?: Rating | null; beside?: boolean }) {
+/** The whole app's list: the dashboard, then every source, group and route, then the pages about the daemon itself. */
+export function Nav({ onAdd }: { onAdd: () => void }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const view = useView()
@@ -219,18 +216,10 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
   /* Opened only once the menu has closed, since an open menu holds focus and the new draft's name needs it. */
   const draftTo = useRef<string | null>(null)
-  const { ref: list, root: listRoot, mask } = useFadedEdges<HTMLDivElement>((root) => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]"))
-  const read = view.data !== undefined
-  /* An entry's dot is its own once the server list is read. Until then, and while that read has failed, the list opens at its
-   * top, at All servers. */
-  const revealed = servers.state === "read" ? reveal : null
-  useEffect(() => {
-    if (revealed && read) listRoot?.querySelector(`[data-rating=${revealed}]`)?.scrollIntoView({ block: "start" })
-  }, [revealed, read, listRoot])
+  const { ref: list, mask } = useFadedEdges<HTMLDivElement>((root) => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]"))
   const sources = rows.filter((r) => r.kind === "source")
   const groups = rows.filter((r) => r.kind === "group")
   const routes = view.data?.routes ?? []
-  const draftActive = pathname === NEW_GROUP || pathname === NEW_ROUTE
   const listsAt = pathname === LISTS
   const section = (title: string, list: Exitable[]) => list.length > 0 && (
     <div className="flex flex-col gap-0.5">
@@ -251,8 +240,7 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>
-      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon className={troubleTint(board.troubles)} />} troubles={board.troubles} rating={troubleRating(board.troubles)}
-        onClick={(e) => { if (beside && pathname === "/" && board.first) { e.preventDefault(); showTile(board.first.id) } }} />
+      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon className={troubleTint(board)} />} troubles={board} rating={troubleRating(board)} />
       {/* The scrollbar floats over the list and takes no room, so a row here is as wide as Dashboard. The margin and padding leave
           room for a focused entry's ring, and the block display lets a long name be cut where the scroller's table would grow. */}
       <ScrollArea ref={list} style={{ ["--edges" as string]: mask }} className="-mx-2 -my-1 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:[mask-image:var(--edges)] [&_[data-slot=scroll-area-viewport]>div]:block!">
@@ -276,11 +264,10 @@ export function Nav({ onAdd, reveal = null, beside = false }: { onAdd: () => voi
           )}
         </div>
       </ScrollArea>
-      {/* Add stands under the list, never scrolled away: a new group's or route's draft has no entry of its own until it is saved, so
-          Add stands for it. */}
+      {/* Add stands under the list, never scrolled away. It is a menu trigger, not a page link, so it never highlights as current. */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" disabled={!view.data} aria-current={draftActive ? "page" : undefined} className={cn("w-full", draftActive && "border-transparent bg-muted dark:bg-muted")}><PlusIcon />Add<ChevronDownIcon /></Button>
+          <Button variant="outline" disabled={!view.data} className="w-full"><PlusIcon />Add<ChevronDownIcon /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftTo.current) { e.preventDefault(); navigate(draftTo.current, { state: { inApp: true } }) } draftTo.current = null }}>
           <DropdownMenuItem onSelect={onAdd}><PlusIcon />Source</DropdownMenuItem>
