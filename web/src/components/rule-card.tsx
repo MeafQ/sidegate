@@ -26,6 +26,7 @@ import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
 import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/components/rule-input"
+import { focusBack } from "@/lib/focus"
 import { refKindCount } from "@/lib/lists"
 import type { MatchSourceView } from "@/lib/schema"
 import { listAt } from "@/lib/slots"
@@ -311,6 +312,7 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
 function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
   named: string; locked: boolean; first: boolean; last: boolean; onEdit: () => void; onMove: (by: -1 | 1) => void; onRemove: () => void
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const chosen = useRef<"edit" | "up" | "down" | "remove" | null>(null)
   const afterClose = (e: Event) => {
     const was = chosen.current
@@ -319,13 +321,16 @@ function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
     e.preventDefault()
     if (was === "edit") onEdit()
     else if (was === "remove") onRemove()
-    else onMove(was === "up" ? -1 : 1)
+    else {
+      onMove(was === "up" ? -1 : 1)
+      requestAnimationFrame(() => { if (trigger.current) focusBack(trigger.current, { preventScroll: true }) })
+    }
   }
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu>
       <Tip lines={[{ words: "More" }]}>
         <DropdownMenuTrigger asChild>
-          <Button type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={`More for ${named}`}>
+          <Button ref={trigger} type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={`More for ${named}`}>
             <EllipsisIcon />
           </Button>
         </DropdownMenuTrigger>

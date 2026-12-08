@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowDownIcon, ArrowUpIcon, CalendarPlusIcon, CheckIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, MegaphoneIcon, PlusIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, MegaphoneIcon, PlusIcon, RepeatIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -74,7 +74,7 @@ function trafficLines(t: Extract<Traffic, { kind: "left" }>, trouble: Trouble | 
   const moved = [
     t.upload !== null && { icon: ArrowUpIcon, words: `sent ${size(t.upload)}`, shown: size(t.upload) },
     t.download !== null && { icon: ArrowDownIcon, words: `received ${size(t.download)}`, shown: size(t.download) },
-    refillDay !== null && { icon: CalendarPlusIcon, words: `resets ${refillDay}`, shown: refillDay },
+    refillDay !== null && { icon: RepeatIcon, words: `resets ${refillDay}`, shown: refillDay },
   ].filter((m) => m !== false)
   return [
     { words: `${sizeOf(t.left, t.limit)} left`, drawn: <span className="flex items-center gap-2"><TrafficBar share={t.share} tone={trafficTone(t)} long /><span className={leftInk(t, trouble)}>{sizeOf(t.left, t.limit, "/")}</span></span> },
@@ -96,7 +96,7 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
       <Fact label={`Traffic unknown: reset was due ${monthDay(traffic.due)}`}
         lines={[{
           words: `Reset was due ${due}, read ${spanWords(traffic.read)} ago`,
-          drawn: <span className="flex items-center gap-3"><Signed icon={CalendarPlusIcon}><Quiet>{due}</Quiet></Signed><Signed icon={HistoryIcon}>{spanWords(traffic.read)} ago</Signed></span>,
+          drawn: <span className="flex items-center gap-3"><Signed icon={RepeatIcon}><Quiet>{due}</Quiet></Signed><Signed icon={HistoryIcon}>{spanWords(traffic.read)} ago</Signed></span>,
         }]}
         className={ON_LINE}>
         <Quiet>— {unitOf(traffic.limit)}</Quiet>
@@ -108,7 +108,7 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
       <TrafficBar share={traffic.share} tone={trafficTone(traffic)} />
       <span className={leftInk(traffic, trouble)}>{leftAmount(traffic)}</span>
       <span className="sr-only">left</span>
-      {traffic.refill && <span className="flex items-center gap-1"><Sign icon={CalendarPlusIcon} className="size-3.5" /><span className="sr-only">resets in </span><span>{spanWords(traffic.refill)}</span></span>}
+      {traffic.refill && <span className="flex items-center gap-1"><Sign icon={RepeatIcon} className="size-3.5" /><span className="sr-only">resets in </span><span>{spanWords(traffic.refill)}</span></span>}
     </Fact>
   )
 }
@@ -409,6 +409,7 @@ function ReadAnnouncementFact({ text }: { text: string }) {
 function Actions({ source, remote, openSettings, onDelete, deleteWaits }: {
   source: SourceView; remote: Remote | null; openSettings: () => void; onDelete: () => void; deleteWaits: boolean
 }) {
+  const opening = useRef(false)
   const settings = <Tip lines={[{ words: "Settings" }]}><Button size="icon" variant="outline" aria-label={`Settings for ${source.name}`} onClick={openSettings}><Settings2Icon /></Button></Tip>
   const remove = <DeleteButton name={source.name} disabled={deleteWaits} onDelete={onDelete} />
   if (!remote) return <>{settings}{remove}</>
@@ -428,16 +429,16 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: {
         ))}
         {remove}
       </span>
-      <DropdownMenu modal={false}>
+      <DropdownMenu>
         <Tip lines={[{ words: "More" }]}>
           <DropdownMenuTrigger asChild><Button size="icon" variant="outline" aria-label={`More for ${source.name}`} className="@min-[55rem]/main:hidden"><EllipsisIcon /></Button></DropdownMenuTrigger>
         </Tip>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={openSettings}><Settings2Icon />Settings</DropdownMenuItem>
+        <DropdownMenuContent align="end" onCloseAutoFocus={(e) => { if (opening.current) { e.preventDefault(); opening.current = false } }}>
+          <DropdownMenuItem onSelect={() => { opening.current = true; openSettings() }}><Settings2Icon />Settings</DropdownMenuItem>
           {links.map(({ label, href, icon: Icon }) => (
             <DropdownMenuItem key={label} asChild><ExternalLink href={href}><Icon />{label}</ExternalLink></DropdownMenuItem>
           ))}
-          <DropdownMenuItem variant="destructive" disabled={deleteWaits} onSelect={onDelete}><Trash2Icon />Delete</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" disabled={deleteWaits} onSelect={() => { opening.current = true; onDelete() }}><Trash2Icon />Delete</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>

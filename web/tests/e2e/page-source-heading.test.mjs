@@ -209,15 +209,17 @@ describe("a source's heading", () => {
     return { list, viewport, place }
   }
 
-  test("17. at 390 px the sheet opens at the first entry with the Menu's worst dot, and once the server list's read has failed it opens at its top, All servers in sight", async () => {
+  test("17. at 390 px the sheet opens at its top without auto-scrolling to troubled entries, both normally and when the server list read fails", async () => {
     seedTroubled()
     {
       const { page, close } = await open("events", { width: 390 })
       try {
         const { list, place } = await sheetList(page)
         const allServers = list.locator('a[href$="/servers"]')
-        const handle = await allServers.elementHandle()
-        await until(async () => (await place(handle)).scrollTop > 0, "the list scrolled to its first red entry")
+        await allServers.waitFor()
+        const at = await place(await allServers.elementHandle())
+        assert.ok(at.overflows, "the list is longer than the sheet")
+        assert.equal(at.scrollTop, 0, "the list stays at its top without auto-scrolling to offline entries")
       } finally {
         await close()
       }
@@ -345,10 +347,12 @@ describe("a source's heading", () => {
     try {
       const heading = headingOf(narrow.page)
       await heading.getByRole("button", { name: "More for Steady" }).click()
+      assert.equal(await narrow.page.evaluate(() => getComputedStyle(document.body).pointerEvents), "none", "More dropdown is modal")
       assert.deepEqual(await narrow.page.getByRole("menuitem").allInnerTexts(), ["Settings", "Account", "Support", "Delete"])
       await narrow.page.getByRole("menuitem", { name: "Settings" }).click()
       await narrow.page.getByRole("dialog", { name: "Settings" }).getByLabel("URL", { exact: true }).waitFor()
       await narrow.page.keyboard.press("Escape")
+      await until(async () => (await narrow.page.evaluate(() => getComputedStyle(document.body).pointerEvents)) !== "none", "body pointer-events restored after closing dialog")
       await narrow.page.goto(daemon.url + "sources/pasted")
       await heading.getByRole("button", { name: "Delete Pasted" }).waitFor()
       assert.equal(await heading.getByRole("button", { name: "Settings for Pasted" }).isVisible(), true, "a pasted source keeps Settings as a button")

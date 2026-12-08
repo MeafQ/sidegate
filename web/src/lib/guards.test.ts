@@ -100,6 +100,10 @@ describe("the page's source", () => {
     assert.deepEqual(found(/pointer-coarse:/, BUT_PAGES), [], "the primitive's own touch size instead")
   })
 
+  test("keeps every DropdownMenu modal", () => {
+    assert.deepEqual(found(/<DropdownMenu\b[^>]*\bmodal=\{false\}/), [], "keep DropdownMenu modal")
+  })
+
   test("declares every concrete router path in ui-sensor.json routes", () => {
     const slots = TEXT.get("lib/slots.ts") ?? ""
     const routerPaths = [...(TEXT.get("main.tsx") ?? "").matchAll(/\{\s*path:\s*(?:"([^"]+)"|([A-Z_]+))/g)]
