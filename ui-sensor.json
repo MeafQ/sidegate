@@ -3,5 +3,16 @@
   "allowWrite": [
     "/sidegate/api/update/check",
     "/sidegate/api/groups/preview"
-  ]
+  ],
+  "routes": {
+    "/": "/sidegate/",
+    "/servers": "/sidegate/servers",
+    "/sources/:id": "/sidegate/sources/acme",
+    "/groups/:id": "/sidegate/groups/mine",
+    "/routes/:id": "/sidegate/routes/home",
+    "/route/new": "/sidegate/route/new",
+    "/rulesets": "/sidegate/rulesets",
+    "/events": "/sidegate/events",
+    "/settings": "/sidegate/settings"
+  }
 }
