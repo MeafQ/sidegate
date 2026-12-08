@@ -17,7 +17,7 @@ import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } 
 import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
-import { lastOnlineWords, pingAge, pingPair, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { lastOnlineWords, pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
@@ -65,20 +65,18 @@ function optionCards(setHighlighted: (row: string) => void, opened: Opened, setO
 }
 type OptionCards = ReturnType<typeof optionCards>
 
-/** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. Offline servers strike and
- * mute their last ping and show the shared status and last-ping lines in the card, matching `ServerFact` and the Servers table. */
+/** An option's Ping and Stability under one card, in the columns' order, which opens over either cell. Offline servers show their
+ * status, last online time, and 7d stability breakdown without dead last-ping clutter. */
 function Stats({ health, age, stability, offlineStatus = null, lastOnline = null, hover }: { health: ServerView["health"] | null; age: string | null; stability: Stability; offlineStatus?: string | null; lastOnline?: string | null; hover: OptionHeld }) {
   const offline = offlineStatus !== null
   const p50 = health?.pingP50Ms ?? null
   const p95 = health?.pingP95Ms ?? null
   const hasPing = p50 !== null && p95 !== null
-  const pingText = health && hasPing ? pingPair(health) : null
   const lines: Line[] = [
     ...(offlineStatus !== null ? [{ name: "Status", words: offlineStatus, drawn: <Toned tone="bad">{offlineStatus}</Toned> }] : []),
     ...(offline && lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
-    ...(offline && pingText !== null ? [{ name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> }] : []),
     ...cardLines(stability),
-    ...(age ? [ageLine(`Ping measured ${age}`, age)] : []),
+    ...(!offline && age ? [ageLine(`Ping measured ${age}`, age)] : []),
   ]
   const ping = offline ? <Toned tone="bad">Offline</Toned> : !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
   return (

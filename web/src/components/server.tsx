@@ -5,9 +5,9 @@ import { Unread, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
-import { ago } from "@/lib/format"
+import { ago, count } from "@/lib/format"
 import { lastOnlineWords, pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
-import { failedAt, LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, type Stability, type StabilityMarked } from "@/lib/failures"
+import { failedAt, LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, stabilityWord, type Stability, type StabilityMarked } from "@/lib/failures"
 import { useMainWide } from "@/lib/main-width"
 import { exitWords, ownerOf, poolOnline, type OwnerExit } from "@/lib/slots"
 import { dotWords, type Dot } from "@/lib/troubles"
@@ -99,60 +99,81 @@ export const cardLines = (stability: Stability): Line[] => [
   ...stability.lines.map(({ name, value }) => ({ name, words: value })),
 ]
 
-/** A server's mark, bare against the column's right edge, on the muted ground under the pointer. A tap or keyboard focus opens
- * its card beside it, or where `side` and `align` say, and a screen reader hears its level and its card. Its tap area is 28px
- * tall, and takes no more of the row's height than its line. */
-export function StabilityCell({ stability, side = "bottom", align, className }: { stability: Stability; side?: Side; align?: Align; className?: string }) {
+/** A server's mark, bare against the column's right edge, on the muted ground under the pointer. With `worded`, shows its plain-language
+ * level (`High`, `Moderate`, `Low`, `Limited history`, `Not checked`) beside the bars. A tap or keyboard focus opens its 7-day
+ * breakdown card, and a screen reader hears its level and card. */
+export function StabilityCell({ stability, worded = false, side = "bottom", align, className }: { stability: Stability; worded?: boolean; side?: Side; align?: Align; className?: string }) {
   return (
-    <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
+    <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
       <StabilityMark stability={stability} />
+      {worded && <span className={cn(stability.confidence === "none" && "text-muted-foreground")}>{stabilityWord(stability)}</span>}
     </Fact>
   )
 }
 
 /** A server's offline status words shared across `ServerFact`, the Servers table's offline `PingCell`, and `ExitMenu`:
- * `"Offline · Not responding"`, `"Offline · Missing since …"`, or `"Offline · Xray can't run it"`. Returns `null` when online. */
+ * plain `"Offline"` when probes fail, or `"Offline · Missing since …"` / `"Offline · Xray can't run it"` when a distinct cause applies.
+ * Returns `null` when online. */
 export function offlineStatusLine(server: ServerView, now: number, offline: string | null = null): string | null {
   const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
   if (statusWords === null) return null
   const standing = serverStanding(server)
   const detail = standing === "unsupported" ? "Xray can't run it"
     : standing === "missing" ? (server.missingSince ? `Missing since ${ago(server.missingSince, now)}` : "Removed from source")
-    : rate(server).rating === "bad" ? "Not responding"
     : null
   return detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
 }
 
+/** Compact one-line stability summary for `ServerFact` hovercards: bars + plain word, appending the 7d failure count only when non-zero. */
+function stabilitySummary(stability: Stability): { words: string; drawn: ReactElement } {
+  const word = stabilityWord(stability)
+  const n = stability.incidents7d
+  const suffix = n !== null && n > 0 ? ` (${count(n)} ${n === 1 ? "failure" : "failures"}, 7d)` : ""
+  return {
+    words: `${word}${suffix}`,
+    drawn: (
+      <span className="inline-flex items-center gap-1.5">
+        <StabilityMark stability={stability} />
+        <span className={cn(stability.confidence === "none" && "text-muted-foreground")}>
+          {word}{suffix && <Quiet>{suffix}</Quiet>}
+        </span>
+      </span>
+    ),
+  }
+}
+
 /** The one entity hovercard of a server a route is on or trying to use, active or offline, across the Route page, Dashboard tiles,
- * and Route popovers: always renders a complete, consistent summary (Server / Last active, offline Status + Last online, Ping /
- * struck-through Last ping, and 7d stability) opening below/above its trigger by default. */
+ * and Route popovers: keeps 3 scannable rows (Server / Last active, Ping or Offline status + last online, and Stability summary).
+ * Not raw 7d math rows (raw Failures/Active 7d breakdown lives behind `StabilityCell`, and offline last ping lives in `ServerDetails`). */
 export function ServerFact({ server, lastKnown = false, offline = null, compact = false, side = "bottom", align, children }: {
   server: ServerView; lastKnown?: boolean; offline?: string | null; compact?: boolean; side?: Side; align?: Align; children: ReactElement
 }) {
   const now = useNow()
   const wide = useMainWide(40) && !compact
   const stability = stabilityOf(server.health, now)
+  const summary = stabilitySummary(stability)
   const named = lastKnown ? LAST_KNOWN : "Server"
   const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
   const statusLine = offlineStatusLine(server, now, offline)
   const isBad = statusLine !== null
   const lastOnline = isBad ? lastOnlineWords(server.health, now) : null
+  const lastOnlinePhrase = lastOnline === null ? null : lastOnline === "Never" ? "never online" : `last online ${lastOnline}`
   const pingText = pingPair(server.health)
-  const hasPing = server.health.pingP50Ms !== null && server.health.pingP95Ms !== null
   const lines = (): Line[] => [
     { name: named, words: server.label },
-    ...(statusLine !== null ? [{ name: "Status", words: statusLine, drawn: <Toned tone="bad">{statusLine}</Toned> }] : []),
-    ...(lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
-    ...(!isBad || hasPing ? [{
-      name: isBad ? "Last ping" : "Ping",
+    ...(isBad ? [{
+      name: "Status",
+      words: lastOnlinePhrase ? `${statusLine} · ${lastOnlinePhrase}` : statusLine,
+      drawn: <span><Toned tone="bad">{statusLine}</Toned>{lastOnlinePhrase && <Quiet> · {lastOnlinePhrase}</Quiet>}</span>,
+    }] : [{
+      name: "Ping",
       words: pingText,
-      drawn: isBad ? <span className="text-muted-foreground line-through">{pingText}</span> : pingText,
-    }] : []),
-    ...cardLines(stability),
+    }]),
+    { name: "Stability", words: summary.words, drawn: summary.drawn },
   ]
   const prefix = statusWords !== null ? `${statusWords}. ` : ""
   const onlineLabel = lastOnline !== null ? ` Last online ${lastOnline}.` : ""
-  const pingLabel = isBad && !hasPing ? "" : ` ${isBad ? "Last ping" : "Ping"} ${pingSpoken(server.health, wide)}.`
+  const pingLabel = isBad ? "" : ` Ping ${pingSpoken(server.health, wide)}.`
   return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${onlineLabel}${pingLabel} ${stability.heard}`} side={side} align={align}>{children}</Fact>
 }
 

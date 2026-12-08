@@ -13,7 +13,7 @@ export const RATING_WORDS = { good: "Online", unstable: "Unstable", bad: "Offlin
 export function rate({ health }: Pick<ServerView, "health">): { rating: ServerRating; why: string[] } {
   const { current, verdict, checkedAt } = health
   if (current && verdict === "succeeded") return { rating: "good", why: [] }
-  if (current && verdict === "failed") return { rating: "bad", why: ["Not responding"] }
+  if (current && verdict === "failed") return { rating: "bad", why: [] }
   return { rating: "none", why: checkedAt ? [`Last checked ${ago(checkedAt)}`] : [] }
 }
 

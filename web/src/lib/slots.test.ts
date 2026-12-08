@@ -187,7 +187,7 @@ describe("slotDot", () => {
 
   test("with no rules it is its one route's", () => {
     assert.deepEqual(dot(inState("serving")), { fill: { kind: "rated", rating: "good" }, words: "Serving", pulse: false })
-    assert.deepEqual(dot(inState("serving", [], on("bad"))), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline · Not responding", pulse: false })
+    assert.deepEqual(dot(inState("serving", [], on("bad"))), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline", pulse: false })
     assert.deepEqual(slotDot(inState("serving"), new Map()), { fill: { kind: "status", status: "serving" }, words: "Serving", pulse: false }, "the server isn't read")
     assert.deepEqual(dot(inState("checking")), { fill: { kind: "status", status: "checking" }, words: "Checking", pulse: true })
     assert.deepEqual(dot(inState("failed")), { fill: { kind: "status", status: "failed" }, words: "Offline", pulse: false })
@@ -225,14 +225,14 @@ describe("slotDot", () => {
 
   test("row 6: a default checked beside rules that serve", () => {
     assert.deepEqual(dot(inState("checking", [ruleOf("serving"), ruleOf("block")])), { fill: { kind: "rated", rating: "good" }, words: "Checking default · 1 rule active", pulse: true })
-    assert.equal(dot(inState("checking", [ruleOf("serving", "bad")])).words, "Checking default · 1 rule active · Offline · Not responding")
+    assert.equal(dot(inState("checking", [ruleOf("serving", "bad")])).words, "Checking default · 1 rule active · Offline")
   })
 
   test("row 7: served, by the default or by rules alone, with the worst server's reasons and what is still checked", () => {
     assert.deepEqual(dot(inState("serving", [ruleOf("serving", "good")])), { fill: { kind: "rated", rating: "good" }, words: "Serving", pulse: false })
     assert.deepEqual(dot(inState("direct", [ruleOf("serving"), ruleOf("serving", "good")])), { fill: { kind: "rated", rating: "good" }, words: "Serving (2 rules)", pulse: false })
     assert.equal(dot(inState("block", [ruleOf("serving")])).words, "Serving (1 rule)")
-    assert.deepEqual(dot(inState("serving", [ruleOf("serving", "bad")])), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline · Not responding", pulse: false }, "bad over good")
+    assert.deepEqual(dot(inState("serving", [ruleOf("serving", "bad")])), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline", pulse: false }, "bad over good")
     assert.equal(dot(inState("serving", [ruleOf("serving", "dormant")])).fill.kind === "rated" && dot(inState("serving", [ruleOf("serving", "dormant")])).words, "Serving", "good over unrated")
     assert.equal(dot(inState("serving", [ruleOf("serving", "dormant")], on("dormant"))).words, "Serving · Unchecked · Last checked just now")
     assert.deepEqual(dot(inState("serving", [ruleOf("checking")])), { fill: { kind: "rated", rating: "good" }, words: "Serving · Checking rules", pulse: true })

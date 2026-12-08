@@ -81,7 +81,7 @@ describe("the board", () => {
     try {
       const box = tile(page, "EU")
       await box.getByText("Amsterdam").waitFor()
-      assert.match(await dot(box, "Serving · Offline · Not responding").getAttribute("class"), /bg-destructive/)
+      assert.match(await dot(box, "Serving · Offline").getAttribute("class"), /bg-destructive/)
       assert.equal(await box.getByRole("img", { name: "Offline", exact: true }).count(), 0, "the server line has no dot of its own")
       await page.goto(daemon.url + "servers")
       await rowOf(page, "Amsterdam").getByRole("img", { name: "Offline", exact: true }).waitFor()
@@ -613,8 +613,7 @@ describe("the board", () => {
       assert.match(words, /Server Amsterdam/, "opens the shared ServerFact card")
       assert.match(words, /Ping 15 \/ 21 ms/, "entity hovercard shows complete summary including ping")
       assert.equal(await card.locator("[data-side]").first().getAttribute("data-side"), "bottom", "ServerFact opens below its trigger")
-      assert.match(words, /Failures/)
-      assert.match(words, /Seen working/)
+      assert.match(words, /Stability High/, "shows compact stability summary instead of raw daemon math")
     } finally {
       await close()
     }

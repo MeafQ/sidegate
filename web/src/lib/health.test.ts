@@ -18,7 +18,7 @@ describe("a server's dot", () => {
     assert.deepEqual(rate(server("a", { incidents7d: 40, factor: 3.4, pingP50Ms: 80, pingP95Ms: 900, newConnectionP95Ms: 9000 })), { rating: "good", why: [] })
   })
   test("is red for a failure in the last 10 minutes", () => {
-    assert.deepEqual(rate(server("a", { verdict: "failed", checkedAt: H(0.05) })), { rating: "bad", why: ["Not responding"] })
+    assert.deepEqual(rate(server("a", { verdict: "failed", checkedAt: H(0.05) })), { rating: "bad", why: [] })
   })
   test("is grey with nothing in the last 10 minutes, whatever came before, with when it was last checked", () => {
     for (const verdict of ["succeeded", "failed"] as const) {

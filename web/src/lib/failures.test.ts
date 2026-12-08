@@ -2,7 +2,7 @@ process.env.TZ = "Asia/Tokyo"
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { barsOf, failedAt, MARKS_NAMED, STARTING_FACTOR, stabilityOf } from "./failures.ts"
+import { barsOf, failedAt, MARKS_NAMED, STARTING_FACTOR, stabilityOf, stabilityWord } from "./failures.ts"
 import type { ServerView } from "./schema.ts"
 
 const [MIN, HOUR, DAY] = [60_000, 3_600_000, 86_400_000]
@@ -26,30 +26,37 @@ describe("a server's stability", () => {
   test("starts where every server starts, two of four, for one the daemon knows nothing of or has no record of", () => {
     assert.equal(of({ factor: 1.25, checkedAt: null }).bars, 2)
     assert.deepEqual(stabilityOf(null, NOW), {
-      confidence: "none", bars: 2, lines: [{ name: "Failures", value: "—", heard: "Stability not checked yet" }, { name: "Seen working", value: "—", heard: "" }], heard: "Stability not checked yet.",
+      confidence: "none", bars: 2, incidents7d: null, lines: [{ name: "Failures (7d)", value: "—", heard: "Stability not checked yet" }, { name: "Active (7d)", value: "—", heard: "" }], heard: "Stability not checked yet.",
     })
+    assert.equal(stabilityWord({ confidence: "measured", bars: 4 }), "High")
+    assert.equal(stabilityWord({ confidence: "measured", bars: 3 }), "High")
+    assert.equal(stabilityWord({ confidence: "measured", bars: 2 }), "Moderate")
+    assert.equal(stabilityWord({ confidence: "measured", bars: 1 }), "Low")
+    assert.equal(stabilityWord({ confidence: "measured", bars: 0 }), "Low")
+    assert.equal(stabilityWord({ confidence: "low", bars: 2 }), "Limited history")
+    assert.equal(stabilityWord({ confidence: "none", bars: 2 }), "Not checked")
   })
-  test("its card is the week's failures, the time seen working and the last failure, as names and values, before the week too", () => {
-    assert.deepEqual(words(), ["Failures 0", "Seen working 7d"])
-    assert.deepEqual(words({ seenWorking7dMs: 2 * DAY }), ["Failures 0", "Seen working 2d"])
-    assert.deepEqual(words({ seenWorking7dMs: 12 * HOUR }), ["Failures 0", "Seen working 12h"])
-    assert.deepEqual(words({ seenWorking7dMs: 20 * MIN }), ["Failures 0", "Seen working 20m"])
-    assert.deepEqual(words({ incidents7d: 3, lastFailureAt: THURSDAY }), ["Failures 3", "Seen working 7d", "Last failure Thu 14:10"])
-    assert.deepEqual(words({ lastFailureAt: "2026-11-06T12:15:00Z" }), ["Failures 0", "Seen working 7d", "Last failure Nov 6, 21:15"])
-    assert.deepEqual(words({ incidents7d: 1204 }), ["Failures 1,204", "Seen working 7d"])
+  test("its card is the week's failures, active time and last failure, with explicit 7d scope", () => {
+    assert.deepEqual(words(), ["Failures (7d) 0", "Active (7d) 7d"])
+    assert.deepEqual(words({ seenWorking7dMs: 2 * DAY }), ["Failures (7d) 0", "Active (7d) 2d"])
+    assert.deepEqual(words({ seenWorking7dMs: 12 * HOUR }), ["Failures (7d) 0", "Active (7d) 12h"])
+    assert.deepEqual(words({ seenWorking7dMs: 20 * MIN }), ["Failures (7d) 0", "Active (7d) 20m"])
+    assert.deepEqual(words({ incidents7d: 3, lastFailureAt: THURSDAY }), ["Failures (7d) 3", "Active (7d) 7d", "Last failure Thu 14:10"])
+    assert.deepEqual(words({ lastFailureAt: "2026-11-06T12:15:00Z" }), ["Failures (7d) 0", "Active (7d) 7d", "Last failure Nov 6, 21:15"])
+    assert.deepEqual(words({ incidents7d: 1204 }), ["Failures (7d) 1,204", "Active (7d) 7d"])
   })
   test("a dash where there is no reading: never checked, not checked in the week, or no time given; zero when none was seen", () => {
-    assert.deepEqual(words({ incidents7d: 4, seenWorking7dMs: 0, lastFailureAt: "2026-11-13T00:12:00Z" }), ["Failures 4", "Seen working 0m", "Last failure today 09:12"])
-    assert.deepEqual(words({ incidents7d: 2, seenWorking7dMs: null }), ["Failures 2", "Seen working —"])
-    assert.deepEqual(words({ checkedAt: null }), ["Failures —", "Seen working —"])
-    assert.deepEqual(words({ checkedAt: ago(7 * DAY), lastFailureAt: "2026-11-02T12:15:00Z" }), ["Failures —", "Seen working —", "Last failure Nov 2, 21:15"])
-    assert.deepEqual(words({ checkedAt: ago(7 * DAY - MIN) }), ["Failures 0", "Seen working 7d"], "checked within the week")
+    assert.deepEqual(words({ incidents7d: 4, seenWorking7dMs: 0, lastFailureAt: "2026-11-13T00:12:00Z" }), ["Failures (7d) 4", "Active (7d) 0m", "Last failure today 09:12"])
+    assert.deepEqual(words({ incidents7d: 2, seenWorking7dMs: null }), ["Failures (7d) 2", "Active (7d) —"])
+    assert.deepEqual(words({ checkedAt: null }), ["Failures (7d) —", "Active (7d) —"])
+    assert.deepEqual(words({ checkedAt: ago(7 * DAY), lastFailureAt: "2026-11-02T12:15:00Z" }), ["Failures (7d) —", "Active (7d) —", "Last failure Nov 2, 21:15"])
+    assert.deepEqual(words({ checkedAt: ago(7 * DAY - MIN) }), ["Failures (7d) 0", "Active (7d) 7d"], "checked within the week")
   })
   test("a screen reader hears its level and its card, with no unit against a number", () => {
-    assert.equal(of({ factor: 1.1, seenWorking7dMs: 2 * DAY }).heard, "Stability 3 of 4. No failure in the last 7 days. Seen working 2 days.")
+    assert.equal(of({ factor: 1.1, seenWorking7dMs: 2 * DAY }).heard, "Stability 3 of 4. No failure in the last 7 days. Active 2 days in the last 7 days.")
     assert.equal(of({ factor: 3, checkedAt: ago(8 * DAY) }).heard, "Stability not checked in the last 7 days.")
-    assert.equal(of({ seenWorking7dMs: 0 }).heard, "Stability 4 of 4. No failure in the last 7 days. Not seen working in the last 7 days.")
-    assert.equal(of({ incidents7d: 2, seenWorking7dMs: null, lastFailureAt: THURSDAY }).heard, "Stability 4 of 4. 2 failures in the last 7 days. Time seen working not known. Last failure Thu 14:10.")
+    assert.equal(of({ seenWorking7dMs: 0 }).heard, "Stability 4 of 4. No failure in the last 7 days. Not seen active in the last 7 days.")
+    assert.equal(of({ incidents7d: 2, seenWorking7dMs: null, lastFailureAt: THURSDAY }).heard, "Stability 4 of 4. 2 failures in the last 7 days. Active time not known. Last failure Thu 14:10.")
   })
   test("the last failure is in local time: today, a weekday within the week, a date before it, with its year more than 12 months back", () => {
     assert.equal(failedAt("2026-11-13T00:20:00Z", NOW), "today 09:20")
@@ -87,11 +94,11 @@ describe("how much stands behind a server's bars", () => {
     assert.equal(barsOf(STARTING_FACTOR), 2)
   })
   test("limited history is heard once, with its last failure from before the week, and isn't a line of its card's rows", () => {
-    assert.equal(of({ ...START, seenWorking7dMs: 2 * HOUR }).heard, "Limited history. No failure in the last 7 days. Seen working 2 hours.")
-    assert.equal(of({ ...START, seenWorking7dMs: 0 }).heard, "Limited history. No failure in the last 7 days. Not seen working in the last 7 days.")
-    assert.equal(of({ ...START, seenWorking7dMs: null, lastFailureAt: "2026-11-02T12:15:00Z" }).heard, "Limited history. No failure in the last 7 days. Time seen working not known. Last failure Nov 2, 21:15.")
-    assert.deepEqual(words({ ...START, seenWorking7dMs: 2 * HOUR }), ["Failures 0", "Seen working 2h"])
-    assert.deepEqual(words({ ...START, seenWorking7dMs: null, lastFailureAt: "2026-11-02T12:15:00Z" }), ["Failures 0", "Seen working —", "Last failure Nov 2, 21:15"])
+    assert.equal(of({ ...START, seenWorking7dMs: 2 * HOUR }).heard, "Limited history. No failure in the last 7 days. Active 2 hours in the last 7 days.")
+    assert.equal(of({ ...START, seenWorking7dMs: 0 }).heard, "Limited history. No failure in the last 7 days. Not seen active in the last 7 days.")
+    assert.equal(of({ ...START, seenWorking7dMs: null, lastFailureAt: "2026-11-02T12:15:00Z" }).heard, "Limited history. No failure in the last 7 days. Active time not known. Last failure Nov 2, 21:15.")
+    assert.deepEqual(words({ ...START, seenWorking7dMs: 2 * HOUR }), ["Failures (7d) 0", "Active (7d) 2h"])
+    assert.deepEqual(words({ ...START, seenWorking7dMs: null, lastFailureAt: "2026-11-02T12:15:00Z" }), ["Failures (7d) 0", "Active (7d) —", "Last failure Nov 2, 21:15"])
   })
   test("the header names each mark", () => {
     assert.deepEqual(MARKS_NAMED.map(({ mark, name }) => `${mark.confidence} ${mark.bars} ${name}`), ["measured 4 High", "measured 2 Moderate", "measured 0 Low", "low 2 Limited history", "none 2 Not checked"])

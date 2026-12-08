@@ -12,26 +12,26 @@ describe("the Stability column", () => {
   const LAST = /^Last failure (today|Mon|Tue|Wed|Thu|Fri|Sat|Sun|[A-Z][a-z]{2} \d{1,2},) \d\d:\d\d$/
   /** Each state's lit bars, none for the dash of one not checked, and what a screen reader hears of its card, in the card's order. */
   const CELLS = {
-    "Germany · proxy": [4, ["No failure in 7d", "Seen working 7d"]],
-    "Netherlands · proxy": [3, ["1 failure in 7d", "Seen working 7d", LAST]],
-    "Netherlands · proxy-2": [2, ["2 failures in 7d", "Seen working 7d", LAST]],
-    "Finland · proxy": [1, ["4 failures in 7d", "Seen working 7d", LAST]],
-    "Finland · proxy-2": [1, ["9 failures in 7d", "Seen working 7d", LAST]],
-    "Sweden · proxy": [0, ["23 failures in 7d", "Seen working 7d", LAST]],
-    "Poland · proxy": [2, ["No failure in 7d", "Seen working 7h"]],
-    "Lithuania · proxy": [1, ["1 failure in 7d", "Seen working 12h", LAST]],
-    "Latvia · proxy": [1, ["3 failures in 7d", "Seen working 3d", LAST]],
-    "Iceland · proxy": [1, ["1 failure in 7d", "Seen working 2d", LAST]],
-    "Norway · proxy": [0, ["No failure in 7d", "Not seen working in 7d", LAST]],
+    "Germany · proxy": [4, ["No failure in 7d", "Active 7d in 7d"]],
+    "Netherlands · proxy": [3, ["1 failure in 7d", "Active 7d in 7d", LAST]],
+    "Netherlands · proxy-2": [2, ["2 failures in 7d", "Active 7d in 7d", LAST]],
+    "Finland · proxy": [1, ["4 failures in 7d", "Active 7d in 7d", LAST]],
+    "Finland · proxy-2": [1, ["9 failures in 7d", "Active 7d in 7d", LAST]],
+    "Sweden · proxy": [0, ["23 failures in 7d", "Active 7d in 7d", LAST]],
+    "Poland · proxy": [2, ["No failure in 7d", "Active 7h in 7d"]],
+    "Lithuania · proxy": [1, ["1 failure in 7d", "Active 12h in 7d", LAST]],
+    "Latvia · proxy": [1, ["3 failures in 7d", "Active 3d in 7d", LAST]],
+    "Iceland · proxy": [1, ["1 failure in 7d", "Active 2d in 7d", LAST]],
+    "Norway · proxy": [0, ["No failure in 7d", "Not seen active in 7d", LAST]],
     "Estonia · proxy": [null, ["Not checked yet"]],
     "Ireland · proxy": [null, ["Not checked in 7d", LAST]],
-    "Denmark · proxy": [0, ["1,200 failures in 7d", "Seen working 7d", LAST]],
-    "Czechia · proxy": [2, ["No failure in 7d", "Seen working 20h"]],
-    "Austria · proxy": [1, ["2 failures in 7d", "Time seen working not known", LAST]],
+    "Denmark · proxy": [0, ["1,200 failures in 7d", "Active 7d in 7d", LAST]],
+    "Czechia · proxy": [2, ["No failure in 7d", "Active 20h in 7d"]],
+    "Austria · proxy": [1, ["2 failures in 7d", "Active time not known", LAST]],
   }
   const UNITS = { m: "minute", h: "hour", d: "day" }
   const spoken = (line) => (line instanceof RegExp ? line.source.slice(1, -1)
-    : line.replace(/ in 7d$/, " in the last 7 days").replace(/(\d+)(m|h|d)$/, (_, n, u) => `${n} ${UNITS[u]}${n === "1" ? "" : "s"}`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    : line.replace(/ in 7d$/, " in the last 7 days").replace(/(\d+)(m|h|d)\b/, (_, n, u) => `${n} ${UNITS[u]}${n === "1" ? "" : "s"}`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   /** The sentence a screen reader hears for a state's cell. */
   const heard = (label) => {
     const [lit, lines] = CELLS[label]
@@ -40,11 +40,12 @@ describe("the Stability column", () => {
   }
   /** What a state's card shows for each sentence heard: a name and its value. */
   const shownOf = (line) => line instanceof RegExp ? [line]
-    : line === "Not checked yet" || line === "Not checked in 7d" ? ["Failures —", "Seen working —"]
-    : line === "No failure in 7d" ? ["Failures 0"]
-    : /^[\d,]+ failures? in 7d$/.test(line) ? [`Failures ${line.split(" ")[0]}`]
-    : line === "Not seen working in 7d" ? ["Seen working 0m"]
-    : line === "Time seen working not known" ? ["Seen working —"]
+    : line === "Not checked yet" || line === "Not checked in 7d" ? ["Failures (7d) —", "Active (7d) —"]
+    : line === "No failure in 7d" ? ["Failures (7d) 0"]
+    : /^[\d,]+ failures? in 7d$/.test(line) ? [`Failures (7d) ${line.split(" ")[0]}`]
+    : /^Active \d+(m|h|d) in 7d$/.test(line) ? [`Active (7d) ${line.split(" ")[1]}`]
+    : line === "Not seen active in 7d" ? ["Active (7d) 0m"]
+    : line === "Active time not known" ? ["Active (7d) —"]
     : [line]
   const shown = (label) => CELLS[label][1].flatMap(shownOf)
   /** A card's lines, each name joined to its value, as the card's grid shows them side by side. */
@@ -284,7 +285,7 @@ describe("the Stability column", () => {
       assert.ok(reach >= 44, `its tap area is 44 px tall under a finger: ${reach}`)
       assert.equal(await page.locator("tbody tr").first().evaluate((tr) => tr.getBoundingClientRect().height), 44, "a row as tall as the finger's tap area, no taller")
       await cell.tap()
-      await until(async () => (await opened()) && paired((await card(page).innerText()).split("\n").filter(Boolean)).join("|").startsWith("Failures 1|Seen working 12h|"), "a tap opens the card")
+      await until(async () => (await opened()) && paired((await card(page).innerText()).split("\n").filter(Boolean)).join("|").startsWith("Failures (7d) 1|Active (7d) 12h|"), "a tap opens the card")
       await cell.tap()
       await until(async () => !(await opened()), "a second tap closes it")
       await cell.tap()
@@ -597,7 +598,7 @@ describe("the reference feed", () => {
         assert.ok(servers.find((x) => x.label === name).seen.length > 1, `${name} sits in more than one config`)
         assert.doesNotMatch(words, /Configs/, `${name}: the details list no config, since the name says its home`)
         assert.equal(await dialog.getByRole("listitem").count(), 0, `${name}: no config is listed`)
-        assert.match(words, /\nTest\nCountry\n/, `${name}: Country leads the details, right under the title's line`)
+        assert.match(words, new RegExp(`${country}[\\s\\S]*Ping p50 / p95`), `${name}: Country stands in the header above Ping p50 / p95`)
         const where = dialog.getByRole("button", { name: `${country}: From the tag's flag`, exact: true })
         assert.equal(await shownWords(where), country, `${name}: its country's name beside its flag, where it came from not written`)
         assert.equal(await where.locator("img").count(), 1, `${name}: the flag`)

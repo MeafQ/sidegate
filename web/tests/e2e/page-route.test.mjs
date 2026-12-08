@@ -952,7 +952,7 @@ describe("Deleting a route", () => {
     }
   })
 
-  test("offline rule segment opens ServerFact hover card with status and struck last ping", async () => {
+  test("offline rule segment opens ServerFact hover card with status, last online, and stability", async () => {
     const home = homeLibrary()
     const failed = daemon.catalogue().map((s) => (s.id === "l-par" ? { ...s, health: { ...s.health, verdict: "failed", current: true, incidents7d: 4 } } : s))
     daemon.set({ ...home, catalogue: failed })
@@ -962,9 +962,9 @@ describe("Deleting a route", () => {
       await seg.waitFor()
       assert.match(await seg.innerText(), /Offline/)
       await seg.hover()
-      const tip = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
+      const tip = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · last online" })
       await tip.waitFor()
-      assert.match(await tip.innerText(), /Server\s+Paris[\s\S]*Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/)
+      assert.match(await tip.innerText(), /Server\s+Paris[\s\S]*Status\s+Offline · last online \S+[\s\S]*Stability\s+\S+ \(4 failures, 7d\)/)
       const [comboBox, tipBox] = await Promise.all([card(page, 5).getByRole("combobox").boundingBox(), tip.boundingBox()])
       const overlapsExit = !(tipBox.x + tipBox.width <= comboBox.x || comboBox.x + comboBox.width <= tipBox.x || tipBox.y + tipBox.height <= comboBox.y || comboBox.y + comboBox.height <= tipBox.y)
       assert.equal(overlapsExit, false, "route segment hover card opens clear of the Exit picker")
