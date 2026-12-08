@@ -226,19 +226,19 @@ type PutCheckForUpdates struct {
 	On      bool
 }
 
-func (cmd PutSlot) request() domain.RequestID       { return cmd.Request }
-func (cmd EditSlot) request() domain.RequestID      { return cmd.Request }
-func (cmd returnSlot) request() domain.RequestID    { return "" }
-func (cmd DeleteSlot) request() domain.RequestID    { return cmd.Request }
-func (cmd PutSource) request() domain.RequestID     { return cmd.Request }
-func (cmd DeleteSource) request() domain.RequestID  { return cmd.Request }
+func (cmd PutSlot) request() domain.RequestID          { return cmd.Request }
+func (cmd EditSlot) request() domain.RequestID         { return cmd.Request }
+func (cmd returnSlot) request() domain.RequestID       { return "" }
+func (cmd DeleteSlot) request() domain.RequestID       { return cmd.Request }
+func (cmd PutSource) request() domain.RequestID        { return cmd.Request }
+func (cmd DeleteSource) request() domain.RequestID     { return cmd.Request }
 func (cmd RefreshSource) request() domain.RequestID    { return cmd.Request }
 func (cmd MarkAnnouncement) request() domain.RequestID { return cmd.Request }
-func (cmd PutGroup) request() domain.RequestID      { return cmd.Request }
-func (cmd DeleteGroup) request() domain.RequestID   { return cmd.Request }
-func (cmd TickServer) request() domain.RequestID    { return cmd.Request }
-func (cmd PutSettings) request() domain.RequestID   { return cmd.Request }
-func (cmd EnableClient) request() domain.RequestID  { return cmd.Request }
+func (cmd PutGroup) request() domain.RequestID         { return cmd.Request }
+func (cmd DeleteGroup) request() domain.RequestID      { return cmd.Request }
+func (cmd TickServer) request() domain.RequestID       { return cmd.Request }
+func (cmd PutSettings) request() domain.RequestID      { return cmd.Request }
+func (cmd EnableClient) request() domain.RequestID     { return cmd.Request }
 func (cmd RecreateClient) request() domain.RequestID {
 	return cmd.Request
 }
