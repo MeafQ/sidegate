@@ -5,7 +5,7 @@ import { Unread, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
-import { ago, count } from "@/lib/format"
+import { ago } from "@/lib/format"
 import { lastOnlineWords, pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { failedAt, LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, stabilityWord, type Stability, type StabilityMarked } from "@/lib/failures"
 import { useMainWide } from "@/lib/main-width"
@@ -100,7 +100,7 @@ export const cardLines = (stability: Stability): Line[] => [
 ]
 
 /** A server's mark, bare against the column's right edge, on the muted ground under the pointer. With `worded`, shows the shared
- * stability summary (`High`, `Low (4 failures, 7d)`, `Limited history`, or a single `—` when unchecked) beside the bars so
+ * stability summary (`High`, `Moderate`, `Low`, `Limited history`, or a single `—` when unchecked) beside the bars so
  * `ServerDetails` and `ServerFact` agree. A tap or keyboard focus opens its 7-day breakdown card. */
 export function StabilityCell({ stability, worded = false, side = "bottom", align, className }: { stability: Stability; worded?: boolean; side?: Side; align?: Align; className?: string }) {
   const label = worded && stability.confidence !== "none" ? `${stabilitySummary(stability).words}. ${stability.heard}` : stability.heard
@@ -125,20 +125,16 @@ export function offlineStatusLine(server: ServerView, now: number, offline: stri
 }
 
 /** Compact one-line stability summary shared by `ServerFact` hovercards and worded `StabilityCell` in `ServerDetails`:
- * bars + plain word, appending the 7d failure count only when non-zero (and plain `Not checked` without a duplicate dash when unchecked). */
+ * bars + plain scale word (raw 7d failure/active numbers live behind `StabilityCell`'s breakdown card on `/servers`). */
 function stabilitySummary(stability: Stability): { words: string; drawn: ReactElement } {
   const word = stabilityWord(stability)
   if (stability.confidence === "none") return { words: word, drawn: <Quiet>{word}</Quiet> }
-  const n = stability.incidents7d
-  const suffix = n !== null && n > 0 ? ` (${count(n)} ${n === 1 ? "failure" : "failures"}, 7d)` : ""
   return {
-    words: `${word}${suffix}`,
+    words: word,
     drawn: (
       <span className="inline-flex items-center gap-1.5">
         <StabilityMark stability={stability} />
-        <span>
-          {word}{suffix && <Quiet>{suffix}</Quiet>}
-        </span>
+        <span>{word}</span>
       </span>
     ),
   }

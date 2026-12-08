@@ -440,9 +440,9 @@ describe("the Exit menu", () => {
       const menu = page.getByRole("dialog")
       await menu.locator('[data-value="server:l-ams"]').waitFor()
       assert.deepEqual(await menu.locator("[cmdk-item][data-current=true]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-value"))), ["server:l-ams"])
-      const look = (value) => menu.locator(`[cmdk-item][data-value="${value}"]`).evaluate((r) => ({ weight: getComputedStyle(r).fontWeight, check: r.querySelector("svg.lucide-check.text-primary") !== null }))
-      assert.deepEqual(await look("server:l-ams"), { weight: "500", check: true })
-      assert.deepEqual(await look("direct"), { weight: "400", check: false }, "Direct, highlighted first, isn't taken for it")
+      const look = (value) => menu.locator(`[cmdk-item][data-value="${value}"]`).evaluate((r) => ({ weight: getComputedStyle(r).fontWeight, bar: getComputedStyle(r, "::before").content !== "none", check: r.querySelector("svg.lucide-check") !== null }))
+      assert.deepEqual(await look("server:l-ams"), { weight: "500", bar: true, check: false })
+      assert.deepEqual(await look("direct"), { weight: "400", bar: false, check: false }, "Direct, highlighted first, isn't taken for it")
     } finally {
       await close()
     }
@@ -1128,7 +1128,8 @@ describe("the Exit menu", () => {
       const paris = menu.locator('[cmdk-item][data-value="server:l-par"]')
       await paris.waitFor()
       assert.equal(await paris.getAttribute("data-current"), "true")
-      assert.equal(await paris.locator("svg.lucide-check.text-primary").count(), 1, "selected check sits in trailing slot")
+      assert.equal(await paris.evaluate((r) => getComputedStyle(r, "::before").content !== "none"), true, "selected row draws leading accent bar")
+      assert.equal(await paris.locator("svg.lucide-check").count(), 0, "no trailing check icon")
       assert.equal(await paris.locator(".bg-destructive").count(), 1, "red status dot stays visible on the left when selected")
       assert.match(await paris.innerText(), /Paris[\s\S]*Offline/, "offline server shows Offline inline in the stats column")
       assert.equal(await paris.locator(".line-through").count(), 0, "no struck ping beside Offline in row (hover card keeps last ping)")

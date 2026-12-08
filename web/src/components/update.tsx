@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowRightIcon, CircleArrowUpIcon, RefreshCwIcon } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ExternalLink, Fact, Tip } from "@/components/card"
+import { ExternalLink, Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { Cross, Unread, firstControl, useRead, useRecovered } from "@/components/page"
 import { FaultIcon, Quiet, ageLine } from "@/components/status"
@@ -75,33 +76,33 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   )
 }
 
-/** Check now: explicit small outline button that asks for a release at once, cleanly separated from the "Check automatically"
- * background schedule switch below it. A press that found nothing newer says Up to date beside it for a moment. */
-function Check({ keys }: { keys: ReturnType<typeof useHoldsKeys> }) {
+/** Check: explicit small outline button in Updates' header that asks for a release at once. A press that found nothing newer says
+ * Up to date beside it for a moment. */
+function Check({ keys, unchecked }: { keys: ReturnType<typeof useHoldsKeys>; unchecked: { readonly words: string; readonly at: string | null } | null }) {
   const check = useCheck()
   return (
     <>
-      <BusyButton variant="outline" size="sm" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys}>Check now</BusyButton>
       {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">Up to date</span>}
+      {unchecked && <Unchecked {...unchecked} />}
+      <BusyButton variant="outline" size="sm" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys}>Check</BusyButton>
     </>
   )
 }
 
-/** sidegate's line: the version that runs, the release offered over it with its notes, and what can be pressed. It is as tall in
- * every state, where its buttons are. Update is the page's one call to act while a release is offered, in the primary at Save's
- * size; on a narrow screen it is a line of its own, full width, standing far enough under the Notes link and over Check for
- * updates that under a finger their 44px hit areas never meet. */
-function UpdateLine({ standing }: { standing: Standing }) {
+/** Updates card body for a release build: header action (`Check`, `Up to date`, check failure card, or primary `Update` / failure
+ * `EndedMark`), an inline offer bar (`v0.1.0 → v0.2.0` + `Release notes`) whenever a newer release is offered or updating, and the
+ * `Automatic checks` switch slot below. */
+function UpdatesHeader({ standing }: { standing: Standing }) {
   const { version, to, ended, press, guide } = standing
   const update = useUpdate()
   const [asking, setAsking] = useState<Offer | null>(null)
-  const line = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
   const pending = update.out || (press?.kind === "update" && press.running)
   const offer = press?.kind === "update" || press?.kind === "retry" ? press.offer : null
   const ask = offer && (() => setAsking(offer))
   /* A press that is out stands in Update, whatever the last one left. */
   const drawn = press?.kind === "retry" && update.out ? "update" : press?.kind
-  /* Check now leaves as the release it found is offered: the keys it held as it left go to Update. A release the load's own check
+  /* Check leaves as the release it found is offered: the keys it held as it left go to Update. A release the load's own check
    * found takes no keys. */
   const updateButton = useRef<HTMLButtonElement>(null)
   const checkHeld = useRef(false)
@@ -114,40 +115,59 @@ function UpdateLine({ standing }: { standing: Standing }) {
     if (found && focusLost()) updateButton.current?.focus({ preventScroll: true })
   }, [drawn])
   return (
-    <div ref={line} data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="flex min-h-7 items-center gap-1.5">
-        {to ? <VersionLine running={version} next={to.version} heard=", newer " /> : <span className="tabular-nums">{version}</span>}
-        {to?.notes && (
-          <Tip lines={[{ words: `Notes for ${to.version}` }]}>
-            <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -mx-1.5">
-              <ExternalLink href={to.notes} label={`Notes for ${to.version}`} />
-            </Button>
-          </Tip>
+    <>
+      <div data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex flex-col gap-(--card-spacing)">
+        <CardHeader className="items-center">
+          <CardTitle>Updates</CardTitle>
+          <CardAction ref={actionsRef} className="flex min-h-7 flex-wrap items-center justify-end gap-2">
+            {press?.kind === "check" && <Check keys={checkKeys} unchecked={press.unchecked} />}
+            {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
+            {drawn === "update" && (
+              <BusyButton ref={updateButton} icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
+            )}
+          </CardAction>
+        </CardHeader>
+        {to && (
+          <div className="bg-muted/50 mx-(--card-spacing) flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
+            <VersionLine running={version} next={to.version} heard=", newer " />
+            {to.notes && (
+              <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 h-6 px-1.5 text-xs">
+                <ExternalLink href={to.notes} label={`Release notes for ${to.version}`}>Release notes</ExternalLink>
+              </Button>
+            )}
+          </div>
         )}
-      </span>
-      {press?.kind === "check" && <Check keys={checkKeys} />}
-      {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
-      {drawn === "update" && (
-        <BusyButton ref={updateButton} className="@max-row/main:mt-3.5 @max-row/main:mb-4.5 @max-row/main:w-full" icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
-      )}
-      {press?.kind === "check" && press.unchecked && <Unchecked {...press.unchecked} />}
+      </div>
       {asking && (
         <Confirm offer={asking} onUpdate={() => update.press(asking)} onClose={() => setAsking(null)}
-          onClosed={() => { const buttons = line.current?.querySelectorAll("button"); const last = buttons?.item(buttons.length - 1); if (last) focusBack(last) }} />
+          onClosed={() => { const buttons = actionsRef.current?.querySelectorAll("button"); const last = buttons?.item(buttons.length - 1); if (last) focusBack(last) }} />
       )}
-    </div>
+    </>
   )
 }
 
-/** sidegate as About shows it. While it is read, the version's place; a failed read is a quiet dash, which hands the keys to the
- * line's first button as the read lands. */
-export function SidegateFact() {
+/** The Updates card on Settings: Check / Update action in the header, offered release banner when newer, and the Automatic checks
+ * switch. Omitted completely on development builds (which have no releases to check for). Keeps `automatic` in one stable tree slot
+ * so the switch never remounts when the update read lands. */
+export function UpdatesCard({ automatic }: { automatic: ReactNode }) {
   const update = useRead(updateRead)
   const recovered = useRecovered(update.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot=update-line]")))
-  if (update.state === "read") return <UpdateLine standing={standingOf(update.data)} />
+  if (update.state === "read" && !update.data.releases) return null
   return (
-    <div className="flex min-h-7 items-center" {...recovered}>
-      {update.state === "failed" ? <Unread words="Version unavailable" /> : <VersionWaiting />}
-    </div>
+    <Card {...recovered}>
+      {update.state === "read" ? (
+        <UpdatesHeader standing={standingOf(update.data)} />
+      ) : (
+        <CardHeader className="items-center"><CardTitle>Updates</CardTitle></CardHeader>
+      )}
+      <CardContent>{automatic}</CardContent>
+    </Card>
   )
+}
+
+/** sidegate's installed version for About: plain version once read, skeleton while loading, quiet dash on failed read. */
+export function SidegateVersion() {
+  const update = useRead(updateRead)
+  if (update.state === "read") return <span className="tabular-nums">{update.data.version}</span>
+  return update.state === "failed" ? <Unread words="Version unavailable" /> : <VersionWaiting />
 }

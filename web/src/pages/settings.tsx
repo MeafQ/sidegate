@@ -11,12 +11,12 @@ import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } fr
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
-import { SidegateFact, VersionLine, VersionWaiting } from "@/components/update"
+import { SidegateVersion, UpdatesCard, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
-import { settingsRead, stateRead, updateRead } from "@/lib/queries"
+import { settingsRead, stateRead } from "@/lib/queries"
 import type { Settings, SettingsView, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
@@ -329,10 +329,10 @@ function CheckForUpdatesSwitch() {
   const stored = settings.state === "read" ? settings.data.checkForUpdates : null
   const on = write.sent?.checkForUpdates ?? stored ?? false
   return (
-    <Field orientation="horizontal" className="w-fit gap-2">
+    <Field orientation="horizontal" className="items-center justify-between gap-4 *:data-[slot=field-label]:flex-none">
+      <FieldLabel htmlFor={CHECK_FIELD} className="w-fit font-normal">Automatic checks</FieldLabel>
       <LiveSwitch id={CHECK_FIELD} checked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
-        onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check automatically" })} />
-      <FieldLabel htmlFor={CHECK_FIELD} className="flex-none font-normal">Check automatically</FieldLabel>
+        onToggle={() => write.press({ checkForUpdates: !on }, { what: "Automatic checks" })} />
     </Field>
   )
 }
@@ -340,7 +340,7 @@ function CheckForUpdatesSwitch() {
 /** Xray and the version that runs, always plain. An older core is its version, an arrow, and the release's muted, the value known
  * but not in effect, with nothing offered for it. A version not read is the muted dash alone, as is a state read that failed. */
 function XrayFact({ state }: { state: Read<View> }) {
-  if (state.state === "failed") return <div className="flex min-h-7 items-center"><Unread words="Unavailable" /></div>
+  if (state.state === "failed") return <Unread words="Unavailable" />
   if (state.state === "waiting") return <VersionWaiting />
   const core = coreOf(state.data.core)
   if (core.kind === "unknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">Version not known</span></Quiet>
@@ -350,15 +350,12 @@ function XrayFact({ state }: { state: Read<View> }) {
 }
 
 function About({ state }: { state: Read<View> }) {
-  const build = useRead(updateRead)
-  /* A development build has no releases to check for. */
-  const checks = build.state !== "read" || build.data.releases
   return (
     <Card>
       <CardHeader><CardTitle>About</CardTitle></CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2"><div className="flex flex-col gap-0.5"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesSwitch />}</div>
-        <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
+      <CardContent className="flex flex-col gap-2">
+        <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>sidegate</Quiet><SidegateVersion /></div>
+        <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
       </CardContent>
     </Card>
   )
@@ -384,6 +381,7 @@ export function SettingsPage() {
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
       <Analytics onDraft={onRetention} />
+      <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
       <About state={state} />
       <LeaveDialog open={asks} blocker={blocker} back={saves} onDiscard={() => { drafts.current.key?.(); drafts.current.retention?.() }} />
     </>

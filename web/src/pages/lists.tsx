@@ -37,7 +37,7 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
 import { SearchField } from "@/components/search-field"
-import { Quiet, ToneNote } from "@/components/status"
+import { Quiet, Toned, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, count, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
@@ -164,7 +164,7 @@ function HoldsCount({ list, holds }: { list: MatchSourceView; holds: string }) {
 function ListCount({ list }: { list: MatchSourceView }) {
   const holds = holdsWords(list)
   if (holds === null) return null
-  if (listTrouble(list)?.kind === "empty") return <ToneNote tone="bad" className="shrink-0 gap-1 whitespace-nowrap tabular-nums">{holds}</ToneNote>
+  if (listTrouble(list)?.kind === "empty") return <Toned tone="bad" className="shrink-0 whitespace-nowrap tabular-nums">{holds}</Toned>
   return <HoldsCount list={list} holds={holds} />
 }
 

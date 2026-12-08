@@ -14,8 +14,9 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from "react"
 import { flushSync } from "react-dom"
 import { Command as CommandPrimitive } from "cmdk"
-import { CheckIcon, ChevronsUpDownIcon } from "lucide-react"
+import { ChevronsUpDownIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Command, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
@@ -362,21 +363,29 @@ export function PickerList({ label, placeholder = "Search", header, failed, empt
   )
 }
 
-/** A picker's row. `lead` stays visible on the left (entity icon or server status dot), `aside` stands at its end, and when
- * `current` is passed a trailing check slot marks the selected row without overwriting its icon or dot. */
-export function PickerItem({ current, lead, aside, className, children, ...props }: ComponentProps<typeof CommandItem> & { current?: boolean; lead?: ReactNode; aside?: ReactNode }) {
+/** A picker's row. Single-select rows pass `current` (marked with a leading accent bar + subtle fill, no trailing check);
+ * multi-select rows pass `checked` (marked with a leading checkbox). `lead` stays visible on the left (entity icon or server
+ * status dot) and `aside` stands at its end. */
+export function PickerItem({ current, checked, lead, aside, className, children, ...props }: ComponentProps<typeof CommandItem> & { current?: boolean; checked?: boolean; lead?: ReactNode; aside?: ReactNode }) {
+  const active = checked ?? current
   return (
-    <CommandItem data-current={current || undefined} className={cn(current && "font-medium", className)} {...props}>
+    <CommandItem
+      aria-checked={checked}
+      data-current={active || undefined}
+      className={cn(
+        current && "bg-muted/60 font-medium before:bg-foreground before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-r-full",
+        className
+      )}
+      {...props}
+    >
+      {checked !== undefined && (
+        <Checkbox checked={checked} tabIndex={-1} aria-hidden className="pointer-events-none" />
+      )}
       {lead !== undefined && (
         <span className="flex h-[1.625em] w-4 shrink-0 items-center justify-center">{lead}</span>
       )}
       {children}
       {aside}
-      {current !== undefined && (
-        <span className="flex h-[1.625em] w-4 shrink-0 items-center justify-center">
-          {current && <CheckIcon className="text-primary size-3.5 shrink-0" aria-hidden />}
-        </span>
-      )}
     </CommandItem>
   )
 }

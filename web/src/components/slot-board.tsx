@@ -22,7 +22,7 @@ import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
-import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, Toned, ToneNote } from "@/components/status"
+import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -249,9 +249,9 @@ function routeNow(route: Route, view: View, servers: Map<ServerView["id"], Serve
   switch (route.status) {
     case "failed": {
       const owner = ownerOf(route.exit, view)
-      if (owner && owner.view.resolved.length === 0) return <ToneNote tone="bad" className="whitespace-nowrap">No servers</ToneNote>
+      if (owner && owner.view.resolved.length === 0) return <Toned tone="bad" className="whitespace-nowrap">No servers</Toned>
       const reason = owner && (route.downReason === null || route.downReason === "confirmedDead" || route.downReason === "noUsableServer") ? "Offline" : failedReason(route)
-      const note = <ToneNote tone="bad" className="whitespace-nowrap">{reason}</ToneNote>
+      const note = <Toned tone="bad" className="whitespace-nowrap">{reason}</Toned>
       if (route.exit.kind === "server") {
         const server = servers.get(route.exit.server)
         if (server) return <ServerFact server={server} offline={reason} side="right"><button type="button" data-slot="route-server" className={ROUTE_SERVER_BTN}>{note}</button></ServerFact>

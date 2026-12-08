@@ -25,7 +25,6 @@ import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
 import { Quiet, TONE_TEXT, ToneNote } from "@/components/status"
-import { say } from "@/components/toast"
 import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
 import { counted, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
@@ -36,7 +35,7 @@ import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, 
 import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
 import { NAME_IN_USE, NAME_TOO_LONG, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
-import type { ControlKey, Form, Refusal } from "@/lib/write"
+import type { Form, Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
 type Servers = Map<ServerView["id"], ServerView>
@@ -226,33 +225,17 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     if (out || to === from || to < 0 || to >= rules.length) return
     setRules(rules.toSpliced(from, 1).toSpliced(to, 0, rules[from] as DraftRule))
   }
-  const latestRules = useRef(rules)
-  const latestSetRules = useRef(setRules)
-  useLayoutEffect(() => {
-    latestRules.current = rules
-    latestSetRules.current = setRules
-  })
-  const moveRef = (fromIndex: number, toKey: string, ref: SliceRef, label: string) => {
+  const moveRef = (fromIndex: number, toKey: string, ref: SliceRef) => {
     if (out) return
     const donor = rules[fromIndex]
     if (!donor || donor.key === toKey) return
     const key = refKey(ref)
     const fromKey = donor.key
-    const fromN = fromIndex + 1
     setRules(rules.map((r) => {
       if (r.key === fromKey) return { ...r, refs: r.refs.filter((x) => refKey(x) !== key) }
       if (r.key === toKey) return { ...r, refs: r.refs.some((x) => refKey(x) === key) ? r.refs : [...r.refs, ref] }
       return r
     }))
-    say({ id: "route-move-ref" as ControlKey, mark: "ok", what: label, why: `moved from rule ${fromN}`, muted: null, stays: false, button: { word: "Undo" } }, () => {
-      const now = latestRules.current
-      if (!now.some((r) => r.key === fromKey) || !now.some((r) => r.key === toKey)) return
-      latestSetRules.current(now.map((r) => {
-        if (r.key === toKey) return { ...r, refs: r.refs.filter((x) => refKey(x) !== key) }
-        if (r.key === fromKey) return { ...r, refs: r.refs.some((x) => refKey(x) === key) ? r.refs : [...r.refs, ref] }
-        return r
-      }))
-    })
   }
   const removeRule = (i: number) => {
     if (out) return
@@ -408,7 +391,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
                       exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule) && rule.exit === null)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
-                      onChange={(patch) => changeRule(rule.key, patch)} onMoveRef={(ref, fromIndex, label) => moveRef(fromIndex, rule.key, ref, label)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
+                      onChange={(patch) => changeRule(rule.key, patch)} onMoveRef={(ref, fromIndex) => moveRef(fromIndex, rule.key, ref)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
                 </ol>
               </SortableContext>

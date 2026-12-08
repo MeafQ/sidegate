@@ -8,7 +8,7 @@ import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { HOVER_GROUND } from "@/components/card"
-import { FaultIcon, Pending, PingFigures, Quiet, Toned } from "@/components/status"
+import { Pending, PingFigures, Quiet, Toned } from "@/components/status"
 import { focusLost } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { pingPair } from "@/lib/health"
@@ -85,7 +85,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       const owner = ownerOf(state.exit, view)
       const { online, of } = owner ? poolOnline(owner.view, servers) : { online: 0, of: 0 }
       return (
-        <PoolFact exit={state.exit} view={view} servers={servers} align="start">
+        <PoolFact exit={state.exit} view={view} servers={servers}>
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <Toned tone="bad" className="min-w-0 flex-1 truncate">Offline</Toned>{" "}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet>
@@ -97,7 +97,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       const server = route.exit.kind === "server" ? servers.get(route.exit.server) : undefined
       if (!server) return <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
       return (
-        <ServerFact server={server} offline={state.reason} align="start">
+        <ServerFact server={server} offline={state.reason}>
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
             <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
           </button>
@@ -112,7 +112,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       /* One ServerFact row whether the Exit is a pool or a single server: a pool names the server it chose on the left, while a
        * single server is already named in the Exit above so the row shows only Last active (when unconfirmed) and the ping. */
       return (
-        <ServerFact server={state.server} lastKnown={state.lastKnown} align="start">
+        <ServerFact server={state.server} lastKnown={state.lastKnown} align={single && !state.lastKnown ? "end" : "center"}>
           <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
             {single
               ? state.lastKnown && <Quiet className="truncate">Last active</Quiet>
@@ -136,7 +136,7 @@ const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], wide: bo
 function OfflineSegment({ exit, reason, kind, servers, view, className }: {
   exit?: Exit | null; reason: string; kind: ExitSegment["kind"]; servers: Servers; view: View; className: string
 }) {
-  const words = <><FaultIcon tone="bad" /><span className="truncate">{reason}</span></>
+  const words = <span className="truncate">{reason}</span>
   const trigger = <button type="button" data-slot="route-segment" data-segment={kind} className={cn(className, FACT_CELL, "text-destructive")}>{words}</button>
   if (exit?.kind === "server") {
     const server = servers.get(exit.server)
@@ -158,10 +158,10 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
     case "none": return null
     case "noServers": {
       const to = routeOf(segment.exit)
-      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}><FaultIcon tone="bad" />No servers</span>
+      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>No servers</span>
       return (
         <Button asChild variant="ghost" data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive hover:text-destructive")}>
-          <Link to={to} title={`No servers: open ${exitWords(segment.exit, view.groups, view.sources, servers)}`}><FaultIcon tone="bad" />No servers<ChevronRightIcon aria-hidden /></Link>
+          <Link to={to} title={`No servers: open ${exitWords(segment.exit, view.groups, view.sources, servers)}`}>No servers<ChevronRightIcon aria-hidden /></Link>
         </Button>
       )
     }

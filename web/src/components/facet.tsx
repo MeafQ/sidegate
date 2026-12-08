@@ -65,10 +65,9 @@ export function Checklist({ facet, label, options, value, onChange, set, onClear
             {section.map((o) => {
               const on = value.includes(o.value)
               return (
-                <PickerItem key={o.value} value={rowOf(o)} aria-checked={on} className={cn(o.other && !on && "text-muted-foreground")}
+                <PickerItem key={o.value} value={rowOf(o)} checked={on} className={cn(o.other && !on && "text-muted-foreground")}
                   onSelect={() => onChange(on ? value.filter((v) => v !== o.value) : [...value, o.value])}
                   aside={<span className="text-muted-foreground ml-auto pl-3 tabular-nums">{o.aside}</span>}>
-                  <Checkbox checked={on} tabIndex={-1} aria-hidden className="pointer-events-none" />
                   <Drawn facet={facet} drawing={o.drawing} />
                 </PickerItem>
               )

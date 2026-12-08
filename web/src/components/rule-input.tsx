@@ -9,6 +9,7 @@
 import { useRef, useState } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
 import { FieldError } from "@/components/ui/field"
 import { PopoverContent } from "@/components/ui/popover"
@@ -77,7 +78,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   /** Where the daemon pinned a refusal of the Save on this rule. */
   pin: Pin | null
   onChange: (patch: Partial<Pick<DraftRule, "inline" | "refs">>) => void
-  onMoveRef?: (ref: SliceRef, fromIndex: number, label: string) => void
+  onMoveRef?: (ref: SliceRef, fromIndex: number) => void
 }) {
   const n = at + 1
   const [text, setText] = useState("")
@@ -150,8 +151,16 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     setArmed(null)
     setHighlight(left.length > 0 ? "add" : "")
   }
-  /* A tick puts a ref in the rule, takes it out, or moves it from another rule in the draft (arming an inline confirm only if
-   * moving it would leave that other rule empty). */
+  const confirmMove = (row: Row, fromIndex: number) => {
+    if (locked || !onMoveRef) return
+    setArmed(null)
+    onMoveRef(row.ref, fromIndex)
+    setText("")
+    setRefused(null)
+    setHighlight(row.value)
+  }
+
+  /* A tick puts a ref in the rule, takes it out, or arms an inline confirmation before moving it from another rule in the draft. */
   const pick = (row: Row) => {
     if (locked) return
     if (row.held?.kind === "here") {
@@ -161,16 +170,13 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
       setArmed(null)
       onChange({ refs: [...rule.refs, row.ref] })
     } else if (row.held?.kind === "elsewhere" && !row.full && onMoveRef) {
-      const fromIndex = row.held.n - 1
-      const donor = rules[fromIndex]
-      const empties = donor !== undefined && donor.refs.length === 1 && donor.inline.length === 0
-      if (empties && armed !== row.value) {
+      if (armed !== row.value) {
         setArmed(row.value)
         setHighlight(row.value)
         return
       }
-      setArmed(null)
-      onMoveRef(row.ref, fromIndex, row.label)
+      confirmMove(row, row.held.n - 1)
+      return
     } else return
     setText("")
     setRefused(null)
@@ -194,17 +200,24 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
         const canMove = elsewhere !== null && !row.full && onMoveRef !== undefined
         const isArmed = armed === row.value && elsewhere !== null
         const aside = isArmed ? (
-          <span className="flex shrink-0 items-center gap-2 pl-3">
-            <span className={TONE_TEXT.warn}>Empties rule {elsewhere.n}</span>
-            <span className="bg-primary text-primary-foreground rounded px-1.5 py-0.5 text-2xs font-medium">Move here</span>
+          <span className="flex shrink-0 items-center gap-1.5 pl-3">
+            <Quiet className="whitespace-nowrap">Move from rule {elsewhere.n}?</Quiet>
+            <Button type="button" size="xs" variant="outline"
+              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+              onClick={(e) => { e.stopPropagation(); setArmed(null) }}>
+              Cancel
+            </Button>
+            <Button type="button" size="xs"
+              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+              onClick={(e) => { e.stopPropagation(); confirmMove(row, elsewhere.n - 1) }}>
+              Move
+            </Button>
           </span>
-        ) : canMove && highlight === row.value ? (
-          <span className="text-foreground shrink-0 pl-3">Move from rule {elsewhere.n} →</span>
         ) : (
           <span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>
         )
         return (
-          <PickerItem key={row.value} value={row.value} current={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}
+          <PickerItem key={row.value} value={row.value} checked={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}
             data-ref={here ? refKey(row.ref) : undefined} data-lit={row.lit ?? undefined} className={cn(row.lit && LIT_ROW[row.lit])}
             disabled={locked || (!here && (row.full || (row.held !== null && !canMove)))} onSelect={() => pick(row)}
             aside={aside}>
@@ -217,8 +230,9 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   return (
     <PopoverContent ref={content} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 overflow-hidden p-0"
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
+      onEscapeKeyDown={(e) => { if (armed !== null) { e.preventDefault(); setArmed(null) } }}
       onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
-      <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
+      <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== "" && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
         <div data-part="smart-input" className="shrink-0"
           onKeyDown={(e) => {
             /* Enter adds what is typed unless the highlight is on a list to tick, so a refused entry says why under the field. */
@@ -256,7 +270,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
                 const bad = pinnedOn(item, pin) ?? (fault ? FAULT_WORDS[fault] : typedAs.kind === "fault" ? FAULT_WORDS[typedAs.fault] : null)
                 const shown = litOf(item, verdict, lit)
                 return (
-                  <PickerItem key={item.key} value={`in:${item.at}`} current data-entry={item.label} data-lit={shown ?? undefined}
+                  <PickerItem key={item.key} value={`in:${item.at}`} checked data-entry={item.label} data-lit={shown ?? undefined}
                     className={cn(shown && LIT_ROW[shown], bad && !shown && "ring-destructive/45 ring-1 ring-inset")} disabled={locked} onSelect={() => untick(item)}
                     aside={<span className={cn("shrink-0 pl-3 tabular-nums", bad ? TONE_TEXT.bad : "text-muted-foreground")}>{bad ?? entryKind(entry)}</span>}>
                     <span className="min-w-0 flex-1 truncate font-mono text-2xs tracking-tight" title={item.label}><Found text={item.label} query={words} /></span>

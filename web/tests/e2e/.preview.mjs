@@ -154,6 +154,8 @@ function seed(daemon) {
     switches: SWITCHES,
     refreshes: REFRESHES,
     analytics: fakeAnalytics,
+    latest: "v0.2.0",
+    latestRestartsCore: true,
   })
 }
 

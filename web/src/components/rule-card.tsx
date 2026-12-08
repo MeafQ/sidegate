@@ -104,7 +104,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   editing: boolean
   onEditing: (open: boolean) => void
   onChange: (patch: Partial<Pick<DraftRule, "inline" | "refs">>) => void
-  onMoveRef?: (ref: SliceRef, fromIndex: number, label: string) => void
+  onMoveRef?: (ref: SliceRef, fromIndex: number) => void
   onRemove: () => void
   onMove: (by: -1 | 1) => void
 }) {
