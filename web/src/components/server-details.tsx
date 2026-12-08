@@ -7,14 +7,14 @@ import { Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { CarryGroups, UseLink } from "@/components/entity"
-import { ageLine, Quiet, RatingMark, Signed } from "@/components/status"
+import { ageLine, Quiet, RatingMark, Signed, Toned } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
 import { lastOnlineWords, RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
 import { COUNTRY_SOURCE_WORDS } from "@/lib/feed"
 import { Drawn } from "@/components/facet"
 import { countryDrawing } from "@/components/flag"
-import { ago, countryName, ms, msPair, protocolWords } from "@/lib/format"
+import { ago, countryName, ms, protocolWords } from "@/lib/format"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
@@ -33,13 +33,30 @@ function DotWord({ rating, words, reason }: { rating: ServerRating; words: strin
   return <Fact lines={reason} label={`${words}: ${reason.map((l) => l.words).join(", ")}`} className={FACT_IN_ROW}>{drawn}</Fact>
 }
 
-/** Health is the Dot and its word. A server nothing checked lately has no reason beyond its age, which the subtitle holds. */
-function Health({ server }: { server: ServerView }) {
+/** Health badge in the dialog header: status dot beside the title and plain status word (`Online`, `Offline`, `Unchecked`,
+ * `Unsupported`, `Missing`), opening a card only when standing adds a distinct reason (`Xray can't run it` or `Missing since`). */
+function HeaderStatus({ server }: { server: ServerView }) {
   const standing = serverStanding(server)
-  if (standing === "unsupported") return <DotWord rating="none" words="Unsupported" reason={[{ words: "Xray can't run it" }]} />
-  if (standing !== "usable") return <DotWord rating="none" words="Missing" reason={server.missingSince ? [{ name: "Since", words: ago(server.missingSince) }] : []} />
-  const { rating, why } = rate(server)
-  return <DotWord rating={rating} words={RATING_WORDS[rating]} reason={rating === "none" ? [] : why.map((words) => ({ words }))} />
+  if (standing === "unsupported") {
+    return (
+      <Fact lines={[{ words: "Xray can't run it" }]} label="Unsupported: Xray can't run it" className={cn(FACT_IN_ROW, "text-muted-foreground text-xs font-normal")}>
+        <span>Unsupported</span>
+      </Fact>
+    )
+  }
+  if (standing !== "usable") {
+    const reason = server.missingSince ? [{ name: "Since", words: ago(server.missingSince) }] : []
+    const words = <span className="text-muted-foreground text-xs font-normal">Missing</span>
+    return reason.length > 0 ? <Fact lines={reason} label={`Missing: Since ${ago(server.missingSince!)}`} className={FACT_IN_ROW}>{words}</Fact> : words
+  }
+  const { rating } = rate(server)
+  return rating === "bad"
+    ? <Toned tone="bad" className="text-xs font-normal">{RATING_WORDS[rating]}</Toned>
+    : <Quiet className="text-xs font-normal">{RATING_WORDS[rating]}</Quiet>
+}
+
+function headerRating(server: ServerView): ServerRating {
+  return serverStanding(server) === "usable" ? rate(server).rating : "none"
 }
 
 /** What a Test answered: the ping it got, or a Dot and its word with the reason in its card. Where one card serves a whole
@@ -66,7 +83,7 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
   /* From the press the gauge's place in the button spins, whether the daemon answers, waits or is out of reach. */
   const mark = testing ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={worded ? "size-3" : "size-3.5"} /> : <GaugeIcon />
   return (
-    <span className="flex h-6 items-center justify-end gap-1.5" data-control={actions.probe(server.id).control}>
+    <span data-slot="server-test" className="flex h-6 items-center justify-end gap-1.5" data-control={actions.probe(server.id).control}>
       {testing ? <span className="sr-only" role="status" aria-label="Testing">Testing</span> : result && <TestAnswer result={result} />}
       {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}>{mark}Test</Button>
         : <Tip lines={[{ words: "Test" }]}><Button size="icon" variant="ghost" aria-label="Test" {...waits} className={cn(HOVER_GROUND, "-my-0.5", waits.className)} onClick={run}>{mark}</Button></Tip>}
@@ -112,43 +129,48 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent
         onOpenAutoFocus={(e) => {
-          if (serverStanding(server) === "usable") return
-          const close = (e.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-slot=dialog-close]")
-          if (!close) return
+          const root = e.currentTarget as HTMLElement
+          const target = (serverStanding(server) === "usable" ? root.querySelector<HTMLElement>("[data-slot=server-test] button") : null)
+            ?? root.querySelector<HTMLElement>("[data-slot=dialog-close]")
+          if (!target) return
           e.preventDefault()
-          close.focus({ preventScroll: true })
+          target.focus({ preventScroll: true })
         }}
         onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); focusBack(from) } }}
       >
         <DialogHeader>
-          <DialogTitle>{server.label}</DialogTitle>
+          <div className="flex flex-wrap items-center gap-2 pr-6">
+            <RatingMark rating={headerRating(server)} />
+            <DialogTitle className="min-w-0 break-words">{server.label}</DialogTitle>
+            <span className="text-muted-foreground text-xs" aria-hidden>·</span>
+            <HeaderStatus server={server} />
+          </div>
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pointer-coarse:gap-y-4">
-            <DialogDescription className="flex flex-wrap items-center gap-x-2">
+            <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}
+                <span aria-hidden>·</span>
+                <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>
+                  <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
+                </Fact>
                 <span className="shrink-0">· {protocolWords(server.protocol, server.transport)}</span>
+                {server.udp === "passed" && <span className="shrink-0">· UDP</span>}
+                {server.udp === "failed" && <span className="shrink-0">· <Toned tone="warn">No UDP</Toned></span>}
               </span>
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
             {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
           </div>
         </DialogHeader>
+        {/* Not separate Country, Health, UDP, or Connect rows (settled L1: Country/Health/UDP live in the header; Connect shares Ping's probe sample and doesn't drive routing). */}
         <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 pointer-coarse:gap-y-5 tabular-nums">
-          <Detail label="Country">
-            <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={FACT_IN_ROW}>
-              <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
-            </Fact>
-          </Detail>
-          <Detail label="Health"><Health server={server} /></Detail>
           {offline && <Detail label="Last online">{lastOnlineWords(h, now)}</Detail>}
           <Detail label="Ping p50 / p95">
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
             {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span> · before it went offline</Quiet>
               : old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className={cn("text-muted-foreground", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
-          <Detail label="Connect p50 / p95">{msPair(h.newConnectionP50Ms, h.newConnectionP95Ms)}</Detail>
-          <Detail label="UDP">{{ passed: "Passed", failed: "Failed", unknown: "—" }[server.udp]}</Detail>
-          <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} className="-ml-1.5 mr-0 justify-start" /></Detail>
+          <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} worded className="-ml-1.5 mr-0 justify-start" /></Detail>
           <Detail label="Used by">
             {carries.length === 0 ? <Quiet>—</Quiet> : <CarryGroups groups={groupCarries(carries)} onFollow={onClose} />}
           </Detail>

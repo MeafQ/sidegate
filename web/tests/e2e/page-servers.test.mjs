@@ -147,9 +147,9 @@ describe("the Servers table", () => {
       assert.equal(await row.getByRole("button", { name: /^Test/ }).count(), 0, "no Test")
       await row.getByRole("button", { name: "Paris", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Paris" })
-      const health = dialog.locator("[data-slot=row]").filter({ hasText: "Health" })
-      await health.waitFor()
-      assert.equal((await health.innerText()).replace(/\s+/g, " ").trim(), "Health Unsupported", "the details say what the row says")
+      const unsupported = dialog.getByRole("button", { name: "Unsupported: Xray can't run it" })
+      await unsupported.waitFor()
+      assert.equal((await unsupported.innerText()).trim(), "Unsupported", "the details header says what the row says")
       assert.equal(await dialog.getByRole("button", { name: /^Test/ }).count(), 0, "no Test in the details")
       await page.keyboard.press("Escape")
       await page.goto(daemon.url)
@@ -224,10 +224,10 @@ describe("the Servers table", () => {
       }
       await row.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
-      await dialog.getByText("Country").waitFor()
+      await dialog.getByText("Ping p50 / p95").waitFor()
       assert.equal(await dialog.locator("svg.lucide-history").count(), 1, "the reading's age beside the history sign")
       const labels = await dialog.locator("[data-slot=row] > span:first-child").allInnerTexts()
-      assert.ok(labels.includes("Health") && !labels.includes("Checked"), `no Checked row: ${labels.join(", ")}`)
+      assert.ok(labels.includes("Ping p50 / p95") && !labels.includes("Checked"), `no Checked row: ${labels.join(", ")}`)
       await dialog.getByRole("button", { name: "Test", exact: true }).click()
       await dialog.getByRole("button", { name: "Not run: No route" }).waitFor()
     } finally {
@@ -242,7 +242,7 @@ describe("the Servers table", () => {
       await page.route("**/api/servers/l-fra/probe", (r) => (down ? r.abort() : r.continue()))
       await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
-      await dialog.getByText("Country").waitFor()
+      await dialog.getByText("Ping p50 / p95").waitFor()
       await dialog.getByRole("button", { name: "Test", exact: true }).click()
       await page.clock.fastForward(31_000)
       const said = toast(page, "timed out")
@@ -271,20 +271,20 @@ describe("the Servers table", () => {
     }
   })
 
-  test("17. a server's dialog gives the reason for its status to the keyboard and a screen reader", async () => {
+  test("17. a server's dialog gives the reason for its standing to the keyboard and a screen reader", async () => {
     const frankfurt = server("l-fra", "Frankfurt", "DE", 9)
-    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...frankfurt, health: { ...frankfurt.health, verdict: "failed" } }] })
+    daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...frankfurt, supported: false }] })
     const { page, close } = await open("servers")
     try {
       await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
-      await page.getByRole("dialog").getByText("Offline", { exact: true }).waitFor()
+      await page.getByRole("dialog").getByText("Unsupported", { exact: true }).waitFor()
       let reached = false
       for (let i = 0; i < 20 && !reached; i++) {
         await page.keyboard.press("Tab")
-        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Offline: Not responding")
+        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Unsupported: Xray can't run it")
       }
       assert.ok(reached, "Tab reaches the status, and its reason is part of its name")
-      await until(async () => (await card(page).innerText().catch(() => "")) === "Not responding", "focus opens the reason's card")
+      await until(async () => (await card(page).innerText().catch(() => "")) === "Xray can't run it", "focus opens the reason's card")
     } finally {
       await close()
     }
@@ -474,7 +474,7 @@ describe("the Servers table", () => {
       await until(async () => (await window.innerText()) !== "7d", "after the axis, a tap on the plot reads its place again")
       await page.waitForTimeout(600)
       assert.equal(await readoutOf(scope), read, "and keeps it")
-      await scope.getByText("Country", { exact: true }).tap()
+      await scope.getByText("Ping p50 / p95", { exact: true }).tap()
       await until(async () => (await window.innerText()) === "7d", "a tap off the chart returns to the week")
       assert.equal(await scope.locator("[data-slot=chart-band]").count(), 0)
       await page.touchscreen.tap(placeX(0), y)
@@ -525,7 +525,7 @@ describe("the Servers table", () => {
         await watchHeights(page, "[data-slot=dialog-content]")
         await name.click()
         await page.getByRole("dialog").getByRole("status", { name: "Loading 7-day history" }).waitFor()
-        assert.equal(await page.getByRole("dialog").getByText("Country", { exact: true }).isVisible(), true, `${label}: its facts stand while the week is read`)
+        assert.equal(await page.getByRole("dialog").getByText("Ping p50 / p95", { exact: true }).isVisible(), true, `${label}: its facts stand while the week is read`)
         await (label === "no probes" ? page.getByRole("dialog").getByLabel("No reading in 7 days") : page.getByRole("dialog").getByText("Failovers")).waitFor()
         await page.waitForTimeout(500)
         const heights = await heightsSeen(page)
@@ -727,7 +727,7 @@ describe("the Servers table", () => {
       await until(async () => (await rows.count()) === 3, "the group's three rows")
       await rowOf(page, "Frankfurt").getByRole("img", { name: "Offline", exact: true }).waitFor()
       for (const name of ["Amsterdam", "Paris"]) await rowOf(page, name).getByRole("img", { name: "Online", exact: true }).waitFor()
-      const mark = page.locator("[data-slot=group-heading]").getByRole("img", { name: "First choice: Offline · Not responding", exact: true })
+      const mark = page.locator("[data-slot=group-heading]").getByRole("img", { name: "First choice: Offline", exact: true })
       await mark.waitFor()
       assert.equal(await mark.locator("[data-entity=group]").count(), 1, "group heading uses unified Layers entity mark")
     } finally {
@@ -759,7 +759,7 @@ describe("the Servers table", () => {
       /* The dialog's opening zoom ends first, so every box is measured at one scale. */
       await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const rows = await rowsOf(dialog)
-      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Health", "Ping", "Connect", "UDP", "Stability", "Used"])
+      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Ping", "Stability", "Used"])
       const names = Math.max(...rows.map((r) => r.name))
       assert.deepEqual(rows.map((r) => Math.round(r.value - names)), rows.map(() => 12), "each value 12 px after the names' column, the bars too")
       /* No row's value reaches into the next's, so a press of one is never taken by its neighbour. */
@@ -899,7 +899,7 @@ describe("the Servers table at rest", () => {
         for (const shut of ["Escape", "×"]) {
           if (from === "its name") await name.click()
           else await rowOf(page, "Frankfurt").locator("[data-col=protocol]").click()
-          await dialog.getByText("Country").waitFor()
+          await dialog.getByText("Ping p50 / p95").waitFor()
           if (shut === "Escape") await page.keyboard.press("Escape")
           else await dialog.getByRole("button", { name: "Close" }).click()
           await dialog.waitFor({ state: "detached" })
@@ -1563,9 +1563,12 @@ describe("a pasted source's servers one at a time", () => {
         }))
         assert.equal(active.slot, "dialog-close", `${label}: opening details without Test focuses Close, not ${active.label}`)
         assert.equal(await page.locator("[role=tooltip]").count(), 0, `${label}: no Country tooltip pops over Health on open`)
-        // Keyboard users can still Tab to the Country Fact and intentionally open its tooltip card.
+        // Keyboard users can still Tab through the header status (when focusable), Source link, and Country Fact.
         await page.keyboard.press("Tab")
-        assert.match(await page.evaluate(() => document.activeElement?.getAttribute("href") ?? ""), /\/sources\//, `${label}: Tab reaches its Source's link first`)
+        if (await page.evaluate(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Unsupported:") || document.activeElement?.getAttribute("aria-label")?.startsWith("Missing:"))) {
+          await page.keyboard.press("Tab")
+        }
+        assert.match(await page.evaluate(() => document.activeElement?.getAttribute("href") ?? ""), /\/sources\//, `${label}: Tab reaches its Source's link`)
         await page.keyboard.press("Tab")
         const countryBtn = dialog.getByRole("button", { name: new RegExp(`^${country}:`) })
         assert.equal(await countryBtn.evaluate((el) => document.activeElement === el), true, `${label}: Tab reaches Country Fact`)
@@ -1629,15 +1632,15 @@ describe("a pasted source's servers one at a time", () => {
       const pingBtn = rowOf(page, "Paris").locator("td[data-col=ping] button")
       await pingBtn.waitFor()
       await pingBtn.hover()
-      const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Offline · Not responding" })
+      const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Last online" })
       await card.waitFor()
       const cardText = await card.innerText()
-      assert.match(cardText, /Status\s+Offline · Not responding[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/, "offline PingCell shows complete consistent entity summary")
+      assert.match(cardText, /Status\s+Offline[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/, "offline PingCell shows complete consistent entity summary")
       assert.equal(await card.locator("svg.lucide-history").count(), 0, "offline PingCell never emits an unlabeled clock row duplicating Last online")
       await rowOf(page, "Paris").locator("[data-slot=server-name]").click()
       const details = page.getByRole("dialog", { name: "Paris" })
       await details.waitFor()
-      assert.match(await details.innerText(), /Health\s+Offline[\s\S]*Last online\s+\S+/, "offline ServerDetails includes Last online")
+      assert.match(await details.innerText(), /Paris[\s\S]*Offline[\s\S]*Last online\s+\S+/, "offline ServerDetails shows Offline in header and Last online row")
       await page.keyboard.press("Escape")
     } finally {
       await close()
