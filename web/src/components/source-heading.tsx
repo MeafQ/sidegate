@@ -20,12 +20,12 @@ import { useNow } from "@/lib/clock"
 import { focusBack, focusLost } from "@/lib/focus"
 import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
-import { analyticsRead, useRefreshes, useView } from "@/lib/queries"
+import { analyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
 import { isPending, useControl, useControls } from "@/lib/use-write"
 import type { Shown } from "@/lib/write"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { announcementOf, dotWords, dropRate, fetchedOf, formatDropRate, lastWorked, leftAmount, peerDropMedian, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, worstTrouble, type Dot, type Expiry, type PeerDropBaseline, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
+import { announcementOf, dotWords, dropRate, fetchedOf, formatDropRate, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, worstTrouble, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 type Remote = Extract<SourceView["origin"], { kind: "remote" }>
@@ -178,7 +178,7 @@ function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<
 /** The week's fact and its card: the readout, "7d" and then Failovers and In use at the right, each led by the mark it counts where one is drawn,
  * then the same line larger with its days' letters. The pointer, a tap or, while the card is open, the arrow keys on the strip
  * pick six hours that have come, and the readout reads them; closing the card returns it to the week. */
-function WeekCard({ week, peer, trouble, children }: { week: Week; peer: PeerDropBaseline | null; trouble: Trouble | null; children: ReactNode }) {
+function WeekCard({ week, trouble, children }: { week: Week; trouble: Trouble | null; children: ReactNode }) {
   const layout = weekLayout(week, CARD_WIDTH, CARD_GAP)
   const { place, setPlace, plotProps, onKeyDown } = usePlace(layout.places.length, (e) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -194,16 +194,12 @@ function WeekCard({ week, peer, trouble, children }: { week: Week; peer: PeerDro
     { name: "Failovers", mark: week.failovers > 0 && <FailoverMark />, value: at ? at.place.failovers : rate !== null ? `${week.failovers} (${formatDropRate(rate)})` : week.failovers, fit: "00" },
     { name: "In use", mark: week.runs.length > 0 && <UseMark />, value: inUseWords(at ? at.place.inUse : week.inUse), fit: "00h" },
   ]
-  const peerLine = rate !== null && peer !== null && peer.peers >= 2
-    ? `Peer median ${formatDropRate(peer.median)} across ${peer.peers} active sources`
-    : null
   const lines: Line[] = [{
-    words: `Failovers ${week.failovers}, In use ${inUseWords(week.inUse)}${peerLine ? `, ${peerLine}` : ""}`,
+    words: `Failovers ${week.failovers}, In use ${inUseWords(week.inUse)}`,
     drawn: (
       <span className={cn("flex flex-col gap-2", WEEK_CARD)}>
         <Readout window={at ? hoursWords(at.place.start, at.place.end) : "7d"} keys={keys} />
         <WeekChart week={week} layout={layout} at={at} plot={plotProps} />
-        {peerLine && <Quiet className="text-2xs">{peerLine}</Quiet>}
       </span>
     ),
   }]
@@ -213,9 +209,8 @@ function WeekCard({ week, peer, trouble, children }: { week: Week; peer: PeerDro
   return <Fact label={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
-/** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. Its
- * card shows the full failover count, rate, active hours, and peer comparison across active sources. */
-function WeekFact({ week, peer, asked, trouble }: { week: Week | null; peer: PeerDropBaseline | null; asked: ReturnType<typeof analyticsRead>; trouble: Trouble | null }) {
+/** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. */
+function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnType<typeof analyticsRead>; trouble: Trouble | null }) {
   const failed = failureOf(useRead(asked))
   if (!week) {
     if (failed) return <span className={ON_LINE}><Quiet>7d</Quiet><Unread words="Week unavailable" className={cn(STRIP, "flex items-center justify-center")} /></span>
@@ -237,7 +232,7 @@ function WeekFact({ week, peer, asked, trouble }: { week: Week | null; peer: Pee
       {trouble && rate !== null && <>{" "}<Toned tone={trouble.tone}>{formatDropRate(rate)}</Toned></>}
     </>
   )
-  return <WeekCard week={week} peer={peer} trouble={trouble}>{strip}</WeekCard>
+  return <WeekCard week={week} trouble={trouble}>{strip}</WeekCard>
 }
 
 /** Why a source's refresh failed, in words. */
@@ -491,14 +486,9 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   usage?: ReactNode
 }) {
   const now = useNow()
-  const view = useView()
   const { asked, answer } = useWeekRead()
   const week = answer ? weekOf(answer.buckets, source, answer.at) : null
-  const peer = useMemo(() => {
-    if (!answer || !view.data) return null
-    return peerDropMedian(view.data.sources.map((s) => weekOf(answer.buckets, s, answer.at)))
-  }, [answer, view.data])
-  const { fetched, autoOff, facts, troubles, dot } = standingOf(source, servers, week, now, peer)
+  const { fetched, autoOff, facts, troubles, dot } = standingOf(source, servers, week, now)
   const remote = source.origin.kind === "remote" ? source.origin : null
   const announcement = announcementOf(source)
   const markAnnouncement = useControl(actions.announcementSeen(source.id))
@@ -538,7 +528,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
               {servedTrouble && <span className={ON_LINE}><Toned tone={servedTrouble.tone}>{servedTrouble.words}</Toned></span>}
               {expiry && <ExpiryFact expiry={expiry} trouble={troubleOf(troubles, "expiry")} />}
               {traffic && <TrafficFact traffic={traffic} trouble={troubleOf(troubles, "traffic")} />}
-              {facts && fetched === "worked" && <WeekFact week={week} peer={peer} asked={asked} trouble={troubleOf(troubles, "failovers")} />}
+              {facts && fetched === "worked" && <WeekFact week={week} asked={asked} trouble={troubleOf(troubles, "failovers")} />}
               {announcement.kind === "read" && <ReadAnnouncementFact text={announcement.text} />}
             </div>
           )}

@@ -64,16 +64,16 @@ describe("routes on the board, in deletes and in Events", () => {
     const { page, close } = await open("")
     try {
       const words = async () => shownWords(splitLine(page))
-      await until(async () => (await words()) === "Direct 3 rules", "every rule carries, on a server that fails or not: the dot says that")
+      await until(async () => (await words()) === "3 rules · else Direct", "every rule carries, on a server that fails or not: the dot says that")
       daemon.changeRule("tv", "r1", { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null })
-      await until(async () => (await words()) === "Direct 1 offline", "a rule offline")
+      await until(async () => (await words()) === "2 of 3 active 1 offline", "a rule offline")
       assert.equal(await toneOf(splitLine(page).getByText("1 offline", { exact: true })), "bad")
       await dot(tile(page, "Apple TV"), "Direct · 1 rule offline").waitFor()
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { status: "serving", downReason: null, server: "l-fra", appliedServer: "l-ams", pending: true })
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { appliedServer: "l-fra" })
-      await until(async () => (await words()) === "Direct Switching…", "moving")
+      await until(async () => (await words()) === "3 rules Switching…", "moving")
       for (const id of ["r1", "r2", "r3"]) daemon.changeRule("tv", id, { status: "checking", server: null, appliedServer: null, pending: false })
-      await until(async () => (await words()) === "Direct Checking…", "checked")
+      await until(async () => (await words()) === "3 rules Checking…", "checked")
     } finally {
       await close()
     }

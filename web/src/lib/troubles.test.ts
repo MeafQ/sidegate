@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { announcementOf, CLIENT_TROUBLES, dotWords, dropRate, groupState, isTransientRefresh, NAME_IN_USE, peerDropMedian, REQUIRED, sidebarTroubles, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekFailoverTrouble, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { announcementOf, CLIENT_TROUBLES, dotWords, dropRate, groupState, isTransientRefresh, NAME_IN_USE, REQUIRED, sidebarTroubles, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekFailoverTrouble, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -48,15 +48,11 @@ describe("a source's failovers in a week", () => {
     assert.deepEqual(troubles({ ...sub(), moves7d: 30 }, UP, 14), ["warn 14 failovers in 7d"])
     assert.deepEqual([troubles({ ...sub(), moves7d: 30 }, UP, null), of(sub(), UP, null).dot.rating], [[], "good"])
   })
-  test("normalized drop rate stays calm on hostile-network background churn and warns at >= 1.0/h or >= 2x peer median", () => {
+  test("normalized drop rate stays calm on hostile-network background churn and warns at >= 1.0/h across >= 3 drops and >= 1h active", () => {
     assert.equal(dropRate(5, 30 * 60_000), null, "under 1h active time has no rate")
     assert.equal(weekFailoverTrouble({ failovers: 2, inUse: 2 * HR }), null, "under 3 drops stays calm")
     assert.equal(weekFailoverTrouble({ failovers: 80, inUse: 100 * HR }), null, "0.8/h normal hostile churn stays calm")
     assert.equal(weekFailoverTrouble({ failovers: 12, inUse: 10 * HR })?.words, "1.2/h drops")
-    const peer = peerDropMedian([{ failovers: 20, inUse: 100 * HR }, { failovers: 30, inUse: 100 * HR }, { failovers: 70, inUse: 100 * HR }])
-    assert.deepEqual(peer, { median: 0.3, peers: 3 })
-    assert.equal(weekFailoverTrouble({ failovers: 70, inUse: 100 * HR }, peer)?.words, "0.7/h drops", ">= 2x peer median and >= 0.5/h warns")
-    assert.equal(weekFailoverTrouble({ failovers: 30, inUse: 100 * HR }, peer), null, "at peer median stays calm")
   })
   test("pool reachability warns when fewer than half of checked servers are up (with at least 2 checked)", () => {
     assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c")]), ["warn 1/3 up"])

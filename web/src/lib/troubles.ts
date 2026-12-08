@@ -8,38 +8,24 @@ import { listsAttention } from "./lists.ts"
 export type Tone = "warn" | "bad"
 
 /** Hostile-network thresholds:
- * - Failovers are normalized by active hours (`drops/h`) and compared against peer active sources so normal background churn
- *   doesn't permanently paint every source amber.
+ * - Failovers are normalized by active hours (`drops/h`) so active sources aren't penalized for raw totals while genuinely
+ *   flaky sources (>= 1.0/h across >= 3 drops and >= 1h active) stand out.
  * - Transient refresh errors (timeout, network, 429, 5xx) wait for persistence (`>= 3` failures, or `>= 2` when >24h stale)
  *   before warning; auth/format errors warn immediately.
  * - Groups without active-hour windows warn at >= 14 moves/7d (2/day) or when <50% of checked servers are up. */
 export const FAILOVERS_WARN = 14
 export const DROP_RATE_WARN = 1.0
-export const DROP_RATE_PEER_MIN = 0.5
-export const DROP_RATE_PEER_RATIO = 2
 export const REFRESH_PERSIST_FAILURES = 3
 const HOUR_MS = 3_600_000
 const EXPIRY_WARN_DAYS = 7
 const TRAFFIC_LOW = 0.1
 const READING_OLD_MS = DAY
 
-/** Peer baseline across active sources (`inUse >= 1h`) for relative provider quality comparison. */
-export type PeerDropBaseline = { readonly median: number; readonly peers: number }
-
 /** Forced switch-aways per active hour (null when active time is under 1 hour). */
 export const dropRate = (failovers: number, inUseMs: number): number | null => (inUseMs >= HOUR_MS ? failovers / (inUseMs / HOUR_MS) : null)
 
 /** Concise rate string for headings and cards: "<0.1/h", "0.9/h", "12/h". */
 export const formatDropRate = (rate: number): string => (rate < 0.1 ? "<0.1/h" : rate < 10 ? `${rate.toFixed(1)}/h` : `${Math.round(rate)}/h`)
-
-/** Median drop rate across active sources (`inUse >= 1h`). Null when fewer than 2 active sources exist to compare. */
-export function peerDropMedian(weeks: readonly Pick<Week, "failovers" | "inUse">[]): PeerDropBaseline | null {
-  const rates = weeks.map((w) => dropRate(w.failovers, w.inUse)).filter((r): r is number => r !== null).toSorted((a, b) => a - b)
-  if (rates.length < 2) return null
-  const mid = Math.floor(rates.length / 2)
-  const median = rates.length % 2 === 1 ? (rates[mid] as number) : ((rates[mid - 1] as number) + (rates[mid] as number)) / 2
-  return { median, peers: rates.length }
-}
 
 /** Whether a refresh failure code is transient (likely self-healing in a hostile network) vs permanent (auth/format/404). */
 export const isTransientRefresh = (code: Failure | null): boolean =>
@@ -74,7 +60,6 @@ type Readings = {
   traffic: Traffic | null
   failovers: number | null
   week?: { failovers: number; inUse: number } | null
-  peer?: PeerDropBaseline | null
   refresh: Refresh | null
 }
 
@@ -90,13 +75,10 @@ export const leftAmount = ({ left, limit }: Left) => (left > 0 ? size(left) : no
 export const leftWords = (t: Left) => `${leftAmount(t)} left`
 
 export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_WARN ? "warn" : null)
-export const weekFailoverTrouble = (week: { failovers: number; inUse: number } | null, peer: PeerDropBaseline | null = null): { tone: Tone; words: string; rate: number } | null => {
+export const weekFailoverTrouble = (week: { failovers: number; inUse: number } | null): { tone: Tone; words: string; rate: number } | null => {
   if (week === null || week.failovers < 3) return null
   const r = dropRate(week.failovers, week.inUse)
-  if (r === null) return null
-  const highAbsolute = r >= DROP_RATE_WARN
-  const worseThanPeers = peer !== null && peer.peers >= 2 && r >= Math.max(DROP_RATE_PEER_MIN, peer.median * DROP_RATE_PEER_RATIO)
-  if (!highAbsolute && !worseThanPeers) return null
+  if (r === null || r < DROP_RATE_WARN) return null
   return { tone: "warn", words: `${formatDropRate(r)} drops`, rate: r }
 }
 export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
@@ -138,9 +120,9 @@ const TROUBLES = [
     const tone = t?.kind === "left" ? trafficTone(t) : null
     return t?.kind === "left" && tone ? [tone, leftWords(t)] : null
   } },
-  { kind: "failovers", of: ({ failovers, week, peer }: Readings): [Tone, string] | null => {
+  { kind: "failovers", of: ({ failovers, week }: Readings): [Tone, string] | null => {
     if (week !== undefined) {
-      const w = weekFailoverTrouble(week, peer ?? null)
+      const w = weekFailoverTrouble(week)
       return w ? [w.tone, w.words] : null
     }
     if (failovers === null) return null
@@ -407,7 +389,6 @@ export function standingOf(
   servers: readonly ServerView[] | null,
   week: Pick<Week, "failovers" | "inUse"> | number | null,
   now = Date.now(),
-  peer: PeerDropBaseline | null = null,
 ): Standing {
   const present = (servers ?? []).filter((s) => s.presence === "present")
   const remote = source.origin.kind === "remote" ? source.origin : null
@@ -429,7 +410,7 @@ export function standingOf(
     servers: expired || initial || fetched === "first" || servers === null ? null : { listed: present.length, up: present.filter(isUp).length, down: present.filter(isDown).length, missing },
     expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null,
     failovers: typeof week === "number" ? week : null,
-    ...(typeof week !== "number" ? { week: weekSummary, peer } : {}),
+    ...(typeof week !== "number" ? { week: weekSummary } : {}),
     refresh: expired || initial || autoOff ? null : refresh,
   })
   return { fetched, autoOff, facts, refresh, troubles, dot: fetched === "first" ? { kind: "first", rating: "none", why: [] } : dotOf(troubles, present.some(isUp)) }

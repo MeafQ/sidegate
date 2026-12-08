@@ -33,7 +33,7 @@ import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolKind, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -292,28 +292,6 @@ function RouteExit({ route, view, servers, onFollow }: { route: Route; view: Vie
   return <UseLink use={poolUse(exit, view)} onFollow={onFollow} />
 }
 
-/** A pool as an Exit, its mark before its name: a group's, a source's, All servers'. */
-function PoolWords({ exit, view, servers, className }: { exit: Exit; view: View; servers: Map<ServerView["id"], ServerView>; className?: string }) {
-  const kind = poolKind(exit, view.sources)
-  return (
-    <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
-      {kind !== null && <EntityMark kind={kind} />}
-      <span className="truncate">{exitWords(exit, view.groups, view.sources, servers)}</span>
-    </span>
-  )
-}
-
-/** Where a route's Everything else goes now, at the start of its tile's line: Direct, Block, the server it is on with its flag,
- * the Exit while no server is drawn, or Everything else offline. */
-function DefaultExit({ slot, route, view, servers }: { slot: SlotView; route: Route; view: View; servers: Map<ServerView["id"], ServerView> }) {
-  if (slot.status === "failed") return <OfflineBadge words="Everything else offline" />
-  if (route.exit.kind === "direct") return <span className="flex min-w-0 items-center gap-1.5"><GlobeIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Direct</span></span>
-  if (route.exit.kind === "block") return <span className="flex min-w-0 items-center gap-1.5"><BanIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden /><span className="truncate">Block</span></span>
-  const on = drawnServer(route)
-  if (on && servers.has(on)) return <span className="flex min-w-0"><ServerName id={on} servers={servers} sources={view.sources} withProvider={false} /></span>
-  return <PoolWords exit={route.exit} view={view} servers={servers} className="text-muted-foreground" />
-}
-
 /** One route of a routed slot as its tile's routes name it: a rule by what it matches, or Everything else, with its Exit. */
 type RouteRow = { key: string; name: string; items: readonly string[]; route: Route }
 
@@ -410,8 +388,8 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
   )
 }
 
-/** Row 3 on a routed tile: VPN Client troubles first; otherwise where Everything else goes, and at the end how many rules,
- * how many are offline, or Switching or Checking. It is one control that opens the route's routes on the board. */
+/** Row 3 on a routed tile: VPN Client troubles first; otherwise a clear route summary (active/offline rule counts, or rule count +
+ * fallback exit when healthy) that opens the full per-rule breakdown popover. */
 function RoutedState({ slot, view, servers, list, out, rename }: {
   slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void
 }) {
@@ -427,22 +405,54 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
   }
   const routes = routesOf(slot, view.routes)
   const defRoute = routes[0]
+  const ruleList = routes.slice(1)
+  const totalRules = ruleList.length
+  const failedRules = ruleList.filter((r) => r.status === "failed").length
+  const activeRules = totalRules - failedRules
   const note = routeNote(routes)
   const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
   const name = view.routes.find((r) => r.id === splitId)?.name ?? "Route"
   const words = routeNoteWords(note)
+  const defFailed = slot.status === "failed"
+  const leftText = defFailed
+    ? "Everything else offline"
+    : note.kind === "offline"
+      ? `${activeRules} of ${totalRules} active`
+      : note.kind === "switching" || note.kind === "checking"
+        ? counted(totalRules, "rule")
+        : totalRules > 0
+          ? `${counted(totalRules, "rule")} · else ${defExitWords}`
+          : `Else ${defExitWords}`
+  const rightText = defFailed
+    ? (activeRules > 0 ? `${activeRules} of ${totalRules} active` : null)
+    : note.kind === "offline" || note.kind === "switching" || note.kind === "checking"
+      ? words
+      : null
+  const spoken = [leftText, rightText].filter(Boolean).join(", ")
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" data-slot="route-state"
-          aria-label={`Routing status for ${slot.name}: ${slot.status === "failed" ? "Everything else offline" : defExitWords}, ${words}`}
+          aria-label={`${spoken} — routing status for ${slot.name}`}
           className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
-          {/* Its label says where Everything else goes and the rules' note, so what it draws is not heard. */}
+          {/* Visible text leads the accessible name (WCAG 2.5.3). */}
           <span aria-hidden className="contents">
-            <span className="flex min-w-0 flex-1">
-              <DefaultExit slot={slot} route={defRoute} view={view} servers={servers} />
+            <span className="flex min-w-0 flex-1 items-center">
+              {defFailed ? (
+                <ToneNote tone="bad" className="min-w-0"><span className="truncate">Everything else offline</span></ToneNote>
+              ) : note.kind === "offline" || note.kind === "switching" || note.kind === "checking" ? (
+                <Quiet className="truncate tabular-nums">{leftText}</Quiet>
+              ) : totalRules > 0 ? (
+                <span className="min-w-0 truncate tabular-nums">{counted(totalRules, "rule")}<Quiet> · else {defExitWords}</Quiet></span>
+              ) : (
+                <Quiet className="truncate">Else {defExitWords}</Quiet>
+              )}
             </span>
-            {note.kind === "offline" ? <ToneNote tone="bad" className="shrink-0 whitespace-nowrap">{words}</ToneNote> : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{words}</Quiet>}
+            {rightText !== null && (
+              note.kind === "offline" && !defFailed
+                ? <ToneNote tone="bad" className="shrink-0 whitespace-nowrap">{rightText}</ToneNote>
+                : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{rightText}</Quiet>
+            )}
           </span>
           <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </Button>
