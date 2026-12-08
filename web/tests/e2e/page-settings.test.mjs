@@ -211,8 +211,8 @@ describe("Settings", () => {
     const { page, close } = await open("settings", { width: 360, touch: true })
     try {
       await settingsRead(page)
-      const words = page.locator("[data-slot=main] label", { hasText: "Check for updates" })
-      const box = page.getByRole("switch", { name: "Check for updates" })
+      const words = page.locator("[data-slot=main] label", { hasText: "Check automatically" })
+      const box = page.getByRole("switch", { name: "Check automatically" })
       const was = await box.isChecked()
       await words.tap()
       await until(async () => (await box.isChecked()) !== was, "a tap on the words ticks the box")
@@ -296,7 +296,7 @@ describe("Settings", () => {
       try {
         const shown = about(page).getByText(version, { exact: true })
         await shown.waitFor()
-        assert.equal(await shownWords(shown.locator("xpath=ancestor::*[@data-slot='update-line']/..")), `sidegate ${version}`)
+        assert.equal(await shownWords(shown.locator("xpath=ancestor::*[@data-slot='update-line']/..")), version === "v0.1.0" ? `sidegate ${version} Check now` : `sidegate ${version}`)
         assert.equal(await toneOf(shown), "plain")
       } finally {
         await close()
@@ -745,8 +745,8 @@ describe("Settings", () => {
       const retry = analytics.getByRole("button", { name: "Retry" })
       await retry.waitFor()
       assert.equal(await analytics.getByText("Retention", { exact: true }).count(), 1, "its label kept too")
-      const check = page.getByRole("switch", { name: "Check for updates" })
-      assert.deepEqual([await check.isDisabled(), await check.getAttribute("aria-checked")], [true, "false"], "Check for updates drawn, taking no press")
+      const check = page.getByRole("switch", { name: "Check automatically" })
+      assert.deepEqual([await check.isDisabled(), await check.getAttribute("aria-checked")], [true, "false"], "Check automatically drawn, taking no press")
       assert.equal(await page.getByRole("button", { name: /^Check for updates: / }).count(), 0, "no failed mark's button")
       await retry.focus()
       await page.keyboard.press("Enter")
@@ -964,7 +964,7 @@ describe("Updates", () => {
         await mark(page).waitFor({ state: "detached" })
         if (path === "") await nav(page).getByRole("link", { name: "Settings" }).click()
         await checkButton(page).waitFor()
-        assert.equal(await shownWords(line(page)), "v0.2.0")
+        assert.equal(await shownWords(line(page)), "v0.2.0 Check now")
         assert.equal(await toast(page, "").count(), 0)
         assert.ok(page.url().endsWith(path === "" ? "/settings" : path))
       } finally {
@@ -1006,8 +1006,8 @@ describe("Updates", () => {
     }, async (page) => assert.equal(await page.getByLabel(/^Name of /).inputValue(), "Boreal")],
     ["a write out", "settings", async (page) => {
       await page.route("**/api/settings/check-for-updates", () => {})
-      await page.getByRole("switch", { name: "Check for updates" }).click()
-    }, async (page) => assert.equal(await page.getByRole("switch", { name: "Check for updates" }).isChecked(), false)],
+      await page.getByRole("switch", { name: "Check automatically" }).click()
+    }, async (page) => assert.equal(await page.getByRole("switch", { name: "Check automatically" }).isChecked(), false)],
   ]) {
     test(`17. a page with ${what} isn't reloaded: a toast names the release that came back and its Reload does it`, async () => {
       const { page, close } = await open(path)
@@ -1115,7 +1115,7 @@ describe("Updates", () => {
       const untidy = button(page, "Update: Cleanup failed")
       await untidy.click()
       assert.equal(await shownWords(card(page)), "Cleanup failed")
-      assert.equal(await shownWords(line(page)), "v0.2.0")
+      assert.equal(await shownWords(line(page)), "v0.2.0 Check now")
       assert.equal(await checkButton(page).count(), 1)
       assert.equal(await mark(page).count(), 0)
     } finally {
@@ -1132,7 +1132,7 @@ describe("Updates", () => {
       daemon.set({ latest: "v0.3.0" })
       daemon.endUpdate({ outcome: "failed", reason: "offerChanged" })
       await button(page, "Update: Release changed").waitFor()
-      assert.equal(await shownWords(line(page)), "v0.1.0")
+      assert.equal(await shownWords(line(page)), "v0.1.0 Check now")
       assert.equal(await mark(page).count(), 0)
       await page.reload()
       await updateButton(page).waitFor()
@@ -1254,7 +1254,7 @@ describe("Updates", () => {
     try {
       await checkButton(page).waitFor()
       await until(() => checks().length === 1, "the load's automatic check")
-      assert.equal(await shownWords(line(page)), "v0.1.0", "the load's check says nothing")
+      assert.equal(await shownWords(line(page)), "v0.1.0 Check now", "the load's check says nothing")
       let answer
       const held = new Promise((done) => { answer = done })
       await page.route("**/api/update/check", async (r) => { await held; await r.continue() })
@@ -1264,7 +1264,7 @@ describe("Updates", () => {
       answer()
       await until(() => checkButton(page).isEnabled(), "answered")
       await page.unroute("**/api/update/check")
-      await until(async () => (await shownWords(line(page))) === "v0.1.0 Up to date", "a press that found nothing newer says so")
+      await until(async () => (await shownWords(line(page))) === "v0.1.0 Check now Up to date", "a press that found nothing newer says so")
       assert.equal(await line(page).getByRole("status").innerText(), "Up to date")
       assert.deepEqual(checks().map((r) => r.body), ['{"auto":true}', '{"auto":false}'])
 
@@ -1274,15 +1274,15 @@ describe("Updates", () => {
         const why = line(page).getByRole("button", { name: new RegExp(`^Check for updates: ${words}, `) })
         await why.waitFor()
         assert.equal(await toneOf(why), "muted")
-        assert.equal(await shownWords(line(page)), "v0.1.0")
+        assert.equal(await shownWords(line(page)), "v0.1.0 Check now")
       }
       await line(page).getByRole("button", { name: /^Check for updates: / }).click()
       assert.match(await shownWords(card(page)), /^Unknown format (now|\d+\w+ ago|just now)/)
       await page.keyboard.press("Escape")
       daemon.set({ checkFails: null })
       await checkButton(page).click()
-      await until(async () => (await shownWords(line(page))) === "v0.1.0 Up to date", "the next press that found nothing newer")
-      await until(async () => (await shownWords(line(page))) === "v0.1.0", "Up to date goes after a moment")
+      await until(async () => (await shownWords(line(page))) === "v0.1.0 Check now Up to date", "the next press that found nothing newer")
+      await until(async () => (await shownWords(line(page))) === "v0.1.0 Check now", "Up to date goes after a moment")
       daemon.set({ latest: "v0.2.0" })
       await checkButton(page).click()
       await updateButton(page).waitFor()
@@ -1359,7 +1359,7 @@ describe("Updates", () => {
       await checkButton(page).waitFor()
       const res = await page.evaluate(() => {
         const box = document.querySelector("#check-for-updates")
-        const check = document.querySelector('button[aria-label="Check now"]')
+        const check = document.querySelector("[data-slot=update-line] button")
         const br = box.getBoundingClientRect()
         const cr = check.getBoundingClientRect()
         const [bx, by] = [br.left + br.width / 2, br.top + br.height / 2]

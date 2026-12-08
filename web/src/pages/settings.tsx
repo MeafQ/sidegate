@@ -331,8 +331,8 @@ function CheckForUpdatesSwitch() {
   return (
     <Field orientation="horizontal" className="w-fit gap-2">
       <LiveSwitch id={CHECK_FIELD} checked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
-        onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check for updates" })} />
-      <FieldLabel htmlFor={CHECK_FIELD} className="flex-none font-normal">Check for updates</FieldLabel>
+        onToggle={() => write.press({ checkForUpdates: !on }, { what: "Check automatically" })} />
+      <FieldLabel htmlFor={CHECK_FIELD} className="flex-none font-normal">Check automatically</FieldLabel>
     </Field>
   )
 }
@@ -357,7 +357,7 @@ function About({ state }: { state: Read<View> }) {
     <Card>
       <CardHeader><CardTitle>About</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1"><div className="flex flex-col"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesSwitch />}</div>
+        <div className="flex flex-col gap-2"><div className="flex flex-col gap-0.5"><Quiet>sidegate</Quiet><SidegateFact /></div>{checks && <CheckForUpdatesSwitch />}</div>
         <div className="flex flex-col"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
       </CardContent>
     </Card>

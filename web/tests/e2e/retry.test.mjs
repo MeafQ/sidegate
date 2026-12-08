@@ -605,7 +605,7 @@ describe("an answer after the reader has gone", () => {
       await page.route("**/api/settings/check-for-updates", (r) => (r.request().method() === "PUT" && mode === "fail"
         ? r.fulfill({ status: 429, contentType: "text/html", body: "<h1>429</h1>" }) : r.continue()))
       await box.click()
-      const said = toastSaying(page, "Check for updates")
+      const said = toastSaying(page, "Check automatically")
       await said.waitFor()
       const closeBtn = said.getByRole("button", { name: "Dismiss" })
       await closeBtn.focus()

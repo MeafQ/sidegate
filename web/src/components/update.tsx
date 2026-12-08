@@ -75,16 +75,13 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   )
 }
 
-/** Check now, the icon that asks for a release at once: named apart from the Check for updates box beside it, which turns the
- * automatic check on or off. A press that found nothing newer says Up to date beside it for a moment, quietly, as Still saving… is
- * said. */
+/** Check now: explicit small outline button that asks for a release at once, cleanly separated from the "Check automatically"
+ * background schedule switch below it. A press that found nothing newer says Up to date beside it for a moment. */
 function Check({ keys }: { keys: ReturnType<typeof useHoldsKeys> }) {
   const check = useCheck()
   return (
     <>
-      <Tip lines={[{ words: "Check now" }]}>
-        <BusyButton variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground" aria-label="Check now" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys} />
-      </Tip>
+      <BusyButton variant="outline" size="sm" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys}>Check now</BusyButton>
       {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">Up to date</span>}
     </>
   )
