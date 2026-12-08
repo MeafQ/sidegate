@@ -1642,14 +1642,14 @@ describe("a pasted source's servers one at a time", () => {
     } finally {
       await close()
     }
-    /* On a group's own page, UsedByCell omits listing the group itself, and the green-tinted row carries no duplicate green dot beside its name. */
+    /* On a group's own page, UsedByCell keeps the same pool parent shown on All servers and ServerDetails, and the green-tinted row carries no duplicate green dot beside its name. */
     const groupPage = await open("groups/all-aurora", { width: 1280 })
     try {
       const fraRow = rowOf(groupPage.page, "Frankfurt")
       assert.equal(await fraRow.locator("td[data-col=name] [role=img][aria-label='Carrying traffic']").count(), 0, "no duplicate green dot beside server name on tinted in-use row")
       const more = fraRow.locator("td[data-col=usedBy] [data-slot=used-by-more]")
       await more.waitFor()
-      assert.equal(await shownWords(more), "Home #1", "group page omits repeating its own pool name")
+      assert.equal(await shownWords(more), "All Aurora", "group page shows the same pool parent as All servers and ServerDetails")
     } finally {
       await groupPage.close()
     }

@@ -22,7 +22,7 @@ import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
-import { FaultIcon, MarkIcon, Pending, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
+import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, Toned, ToneNote } from "@/components/status"
 import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -92,13 +92,13 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
   }
   switch (state.kind) {
     case "clientDisabled":
-      return <><span className="text-warning inline-flex min-w-0 flex-1 items-center gap-1.5"><MarkIcon mark="off" /><span className="truncate">VPN Client disabled</span></span><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
+      return <><Toned tone="warn" className="min-w-0 flex-1 truncate">VPN Client disabled</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
     case "clientDeleted": {
       /* Remove asks nothing: UniFi already took the client and its routes, so nothing is left to lose. */
       const busy = isPending(client.phase) || out !== null
       return (
         <>
-          <Fact lines={[{ words: "Deleted in UniFi, with its routes" }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><FaultIcon tone="warn" /><span className="truncate">Deleted</span></Fact>
+          <Fact lines={[{ words: "Deleted in UniFi, with its routes" }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><span className="truncate">Deleted</span></Fact>
           <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>Recreate</ActionButton>
           <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })}>Remove</ActionButton>
         </>
@@ -108,15 +108,15 @@ function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView;
       const { tone, words } = CLIENT_TROUBLES[state.trouble]
       return (
         <>
-          <ToneNote tone={tone} className="flex-1"><span className="truncate">{words}</span></ToneNote>
+          <Toned tone={tone} className="min-w-0 flex-1 truncate">{words}</Toned>
           {state.trouble === "nameTaken" && <Button size="sm" variant="outline" disabled={out !== null} onClick={rename}>Rename</Button>}
         </>
       )
     }
     case "creatingClient": return <Pending words="Creating VPN Client…" />
-    case "noClient": return <ToneNote tone="warn"><span className="truncate">No VPN Client</span></ToneNote>
+    case "noClient": return <Toned tone="warn" className="min-w-0 truncate">No VPN Client</Toned>
     case "connecting": return <Pending words="Connecting…" />
-    case "notConnected": return <ToneNote tone="warn"><span className="truncate">Not connected</span></ToneNote>
+    case "notConnected": return <Toned tone="warn" className="min-w-0 truncate">Not connected</Toned>
     default: return <RouteState route={slot} line={state} view={view} servers={servers} list={list} />
   }
 }
@@ -327,7 +327,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           <Button asChild variant="ghost" size="sm" className="h-8 w-full min-w-0 justify-between gap-2 px-2 font-medium">
             <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose} title={`Open ${name}`}>
               <span className="flex min-w-0 items-center gap-2">
-                <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} />
+                <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} surface="popover" />
                 <span className="truncate">{name}</span>
               </span>
               <ChevronRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
@@ -335,7 +335,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           </Button>
         ) : (
           <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2">
-            <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} />
+            <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} surface="popover" />
             <span className="truncate font-medium">{name}</span>
           </div>
         )}
@@ -436,14 +436,14 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
                   {!defFailed && note.kind === "rules" && <Quiet> · else {defExitWords}</Quiet>}
                 </span>
               ) : defFailed ? (
-                <ToneNote tone="bad" className="min-w-0"><span className="truncate">Everything else offline</span></ToneNote>
+                <Toned tone="bad" className="min-w-0 truncate">Everything else offline</Toned>
               ) : (
                 <Quiet className="truncate">Else {defExitWords}</Quiet>
               )}
             </span>
             {rightText !== null && (
               defFailed || note.kind === "offline"
-                ? <ToneNote tone="bad" className="shrink-0 whitespace-nowrap">{rightText}</ToneNote>
+                ? <Toned tone="bad" className="shrink-0">{rightText}</Toned>
                 : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{rightText}</Quiet>
             )}
           </span>
@@ -503,12 +503,12 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   )
 }
 
-/** What a failed slot says at the start of its tile's last line, in the destructive red: its reason, with its mark, in place of the
- * line's plain words, so the header keeps its width for the name. */
+/** What a failed slot says at the start of its tile's last line, in the destructive red: plain words matching the tile's red dot
+ * and tint, without a redundant fault icon. */
 function OfflineBadge({ words }: { words: string }) {
   return (
-    <span data-slot="offline-badge" className="text-destructive inline-flex min-w-0 items-center gap-1 font-medium">
-      <FaultIcon tone="bad" className="size-3" /><span className="truncate">{words}</span>
+    <span data-slot="offline-badge" className="text-destructive inline-flex min-w-0 items-center font-medium">
+      <span className="truncate">{words}</span>
     </span>
   )
 }
@@ -572,7 +572,7 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
           </Tip>
         </span>
       </div>
-      {trouble ? <ToneNote tone={CLIENT_TROUBLES[trouble].tone}><span className="truncate">{CLIENT_TROUBLES[trouble].words}</span></ToneNote> : <Quiet>Managed in UniFi</Quiet>}
+      {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>Managed in UniFi</Quiet>}
     </Card>
   )
 }

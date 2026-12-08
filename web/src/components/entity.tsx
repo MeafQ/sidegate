@@ -2,7 +2,7 @@
  * leading to its own page; and what takes a pool, a route, a ruleset or a server, its Used by run.
  *
  * Slots: `EntityMark` [mark]; `EntityIcon` a kind's icon on a control; a reference's link [mark · name · rule N] [(reverts)]; `UsedBy` ["Used by"] [link · link · link].
- * Variant predicate: a route's mark in a Used by run stays muted, its own page and its row carrying its trouble; a destination test's route takes the ink where its rule wins,
+ * Variant predicate: a route's mark in a Used by run carries its top-right corner dot when the route (or that specific rule) has trouble; a destination test's route takes the ink where its rule wins,
  * and stays muted where a rule before it does; a run with no label and nothing in it is a muted dash, as a table's empty cell.
  * Worst-case fit: a run wraps between its links, never inside one, a `·` between two on a line and none at a line's start or end; a
  * long name cuts inside its link, its whole name its title; under a finger a link's hit area is 44px (`TextLink`'s `tap`); in a
@@ -84,7 +84,7 @@ const nameFit = (wrap: boolean) => (wrap ? "min-w-0 whitespace-normal break-word
 /** A reference as its link: its mark, then its name, the whole of it its title. A client that reverts says so after its link; a
  * route's rule after its name, in the link, which its accessible name says as its title does. A pool with no page of its own is
  * its words. `onFollow` hears a press, as a dialog that closes on one. */
-export function UseLink({ use, wrap = false, aligned = false, onFollow, className }: { use: Use; wrap?: boolean; aligned?: boolean; onFollow?: () => void; className?: string }) {
+export function UseLink({ use, wrap = false, aligned = false, surface = "page", onFollow, className }: { use: Use; wrap?: boolean; aligned?: boolean; surface?: BadgeSurface; onFollow?: () => void; className?: string }) {
   switch (use.kind) {
     case "client": return (
       <>
@@ -102,7 +102,7 @@ export function UseLink({ use, wrap = false, aligned = false, onFollow, classNam
       return (
         <TextLink asChild data-wins={wins || undefined} className={cn(LINK, wins === true && "font-medium", wins === false && "text-muted-foreground", className)}>
           <Link to={use.to ?? (rule?.n ? ruleAt(use.id, rule.id) : routeAt(use.id))} state={{ inApp: true }} onClick={onFollow} title={usageWords(use)} aria-label={rule ? usageWords(use) : undefined}>
-            <EntityMark kind="route" />
+            <EntityMark kind="route" tone={use.tone} surface={surface} />
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
             {rule && " "}
             {rule && <span className="text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">{rule.n === null ? `· ${ruleWordsOf(rule)}` : ruleWordsOf(rule)}</span>}
@@ -137,10 +137,10 @@ const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
 export const USED_BY_MORE_TRIGGER = "border-border/60 bg-muted/25 hover:border-border hover:bg-muted/60 text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap rounded-md border px-2 py-0.5 text-left transition-colors outline-none"
 
 /** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
-export function UseMark({ use, aligned = true }: { use: Use; aligned?: boolean }) {
+export function UseMark({ use, aligned = true, surface = "page" }: { use: Use; aligned?: boolean; surface?: BadgeSurface }) {
   switch (use.kind) {
     case "client": return aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />
-    case "route": return <EntityMark kind="route" />
+    case "route": return <EntityMark kind="route" tone={use.tone} surface={surface} />
     case "pool": return use.pool !== null ? <EntityMark kind={use.pool} /> : null
   }
 }
@@ -149,15 +149,15 @@ export function UseMark({ use, aligned = true }: { use: Use; aligned?: boolean }
  * dot in the 16px before it, and the run starts 16px to the left, past the 4px its clip keeps for a focus ring, so the dot that would
  * start a line is always cut, at any text size. With `singleLine`, items stay on one horizontal line without wrapping (used when
  * `SingleLineUseRun` has verified every item fits, or for a single link that truncates cleanly). */
-export function UseRun({ uses, wrap = false, dense = false, aligned = false, singleLine = false, onFollow, className }: {
-  uses: readonly Use[]; wrap?: boolean; dense?: boolean; aligned?: boolean; singleLine?: boolean; onFollow?: () => void; className?: string
+export function UseRun({ uses, wrap = false, dense = false, aligned = false, singleLine = false, surface = "page", onFollow, className }: {
+  uses: readonly Use[]; wrap?: boolean; dense?: boolean; aligned?: boolean; singleLine?: boolean; surface?: BadgeSurface; onFollow?: () => void; className?: string
 }) {
   return (
     <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", dense && !singleLine && "-my-1.5 pointer-coarse:my-0", className)}>
       <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center", singleLine ? "flex-nowrap" : ["pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1"])}>
         {uses.map((use, i) => (
           <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", singleLine && uses.length > 1 && "shrink-0", dense ? DENSE_DOT : RUN_DOT)}>
-            <UseLink use={use} wrap={wrap} aligned={aligned} onFollow={onFollow} />
+            <UseLink use={use} wrap={wrap} aligned={aligned} surface={surface} onFollow={onFollow} />
           </span>
         ))}
       </span>
@@ -237,7 +237,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
           <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
             {uses.map((u, i) => (
               <li key={usageKey(u, i)} className="min-w-0">
-                <UseLink use={u} wrap aligned onFollow={() => { onOpenChange(false); onFollow?.() }} />
+                <UseLink use={u} wrap aligned surface="popover" onFollow={() => { onOpenChange(false); onFollow?.() }} />
               </li>
             ))}
           </ul>
@@ -379,18 +379,18 @@ export function UsedBy({ uses, labelled = false, wrap = false, dense = false, on
 
 /** Exit-grouped server `Used by` list (U1) shared by `UsedByCell`'s popover and `ServerDetails`: direct pins first, then pools
  * and sources naming the deduplicated routes or clients currently riding each exit on this server. */
-export function CarryGroups({ groups, onFollow }: { groups: readonly CarryGroup[]; onFollow?: () => void }) {
+export function CarryGroups({ groups, surface = "page", onFollow }: { groups: readonly CarryGroup[]; surface?: BadgeSurface; onFollow?: () => void }) {
   return (
     <ul data-slot="carries" className="flex min-w-0 flex-col divide-y">
       {groups.map((g) => (
         <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-2.5 pointer-coarse:py-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <UseLink use={g.parent} wrap aligned onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
+            <UseLink use={g.parent} wrap aligned surface={surface} onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
             {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">active for</Quiet>}
           </span>
           {g.through.length > 0 && (
             <span className="pl-5">
-              <UseRun uses={g.through} wrap aligned onFollow={onFollow} />
+              <UseRun uses={g.through} wrap aligned surface={surface} onFollow={onFollow} />
             </span>
           )}
         </li>

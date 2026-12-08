@@ -466,14 +466,12 @@ export function poolKind(exit: Exit, sources: readonly Pick<SourceView, "id" | "
 export const SINGLE_SERVER = "Single server"
 
 /** One route a server carries: its client, as a Used by names it; how it reaches the server, the route it is on with its rule's place,
- * or else the pool it goes through where that says more than the server; `via`, the pool a route's rule goes through (clickable
- * via `UseLink`), null when straight on one server; and `viaSelf`, true when `via` is the current source/group page so `groupCarries`
- * omits repeating the page itself. */
+ * or else the pool it goes through where that says more than the server; and `via`, the pool a route's rule goes through (clickable
+ * via `UseLink`), null when straight on one server. */
 export type Carry = {
   readonly client: Extract<Use, { kind: "client" }>
   readonly how: Extract<Use, { kind: "route" | "pool" }> | null
   readonly via: Extract<Use, { kind: "pool" }> | null
-  readonly viaSelf?: boolean
 }
 
 /** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
@@ -508,7 +506,7 @@ export function groupCarries(carries: readonly Carry[]): CarryGroup[] {
   const directRoutes = new Map<string, { parent: Use; through: Map<string, Use> }>()
   const pools = new Map<string, { parent: Use; through: Map<string, Use> }>()
   for (const c of carries) {
-    if (c.via === null || c.viaSelf) {
+    if (c.via === null) {
       if (c.how?.kind === "route") {
         const key = keyOfUse(c.how)
         let entry = directRoutes.get(key)
@@ -581,6 +579,22 @@ export function routeTroubles(sr: RouteView, view: RouteReading): Trouble[] {
 /** A route's worst trouble's tone, which its mark takes wherever it is named; null for a route at ease. */
 export const routeTone = (route: RouteView, view: RouteReading): Tone | null => worstTrouble(routeTroubles(route, view))?.tone ?? null
 
+/** One specific rule's trouble tone on `route`: red when a slot using that rule is failed or its exit pool is empty, or its own
+ * ruleset slice's worst trouble tone; null when that rule itself is healthy (so healthy rules don't inherit another rule's outage). */
+export function routeRuleTone(sr: RouteView, ruleId: RuleId, view: RouteReading): Tone | null {
+  const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
+  if (using.some((s) => s.rules.some((r) => r.id === ruleId && r.status === "failed"))) return "bad"
+  const rule = sr.rules.find((r) => r.id === ruleId)
+  if (!rule) return null
+  if (ownerOf(rule.exit, view)?.view.resolved.length === 0) return "bad"
+  const { lists } = view
+  if (lists) {
+    const refs = rule.refs.flatMap((ref) => { const t = refTrouble(ref, lists); return t ? [t] : [] })
+    if (refs.length > 0) return refs.some((t) => t.tone === "bad") ? "bad" : "warn"
+  }
+  return null
+}
+
 /** A route's rule a reference names, by its place from 1, null for one its route no longer holds. */
 type UsedRule = { readonly id: RuleId; readonly n: number | null }
 
@@ -599,7 +613,7 @@ export type Use =
 export const clientUse = (slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "client" }> => ({ kind: "client", id: slot.id, name: slot.name, dot: slotDot(slot, servers), reverts })
 
 export const routeUse = (route: RouteView, view: RouteReading, at: { rule?: UsedRule | null; to?: string; wins?: boolean } = {}): Extract<Use, { kind: "route" }> =>
-  ({ kind: "route", id: route.id, name: route.name, tone: routeTone(route, view), ...at })
+  ({ kind: "route", id: route.id, name: route.name, tone: at.rule ? (at.rule.n === null ? null : routeRuleTone(route, at.rule.id, view)) : routeTone(route, view), ...at })
 
 /** A pool as an Exit names it, opening its page. */
 export const poolUse = (exit: Exit, view: Pick<View, "groups" | "sources" | "routes">): Extract<Use, { kind: "pool" }> =>

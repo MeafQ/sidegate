@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryGroupWords, carryUses, groupCarries, poolKind, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryCell, carryGroupWords, carryUses, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -635,15 +635,6 @@ describe("the Servers table's Used by cell", () => {
       carry("Apple TV", home(1), eu),
       carry("Living room TV", home(1), eu),
     ]), { lead: [acme, eu], more: 0 })
-    const selfOmitted = groupCarries([
-      carry("EU", acme, acme),
-      { ...carry("Apple TV", home(1), eu), viaSelf: true },
-      { ...carry("Living room TV", home(1), eu), viaSelf: true },
-    ])
-    assert.deepEqual(selfOmitted.map(carryGroupWords), [
-      "Home #1 (Apple TV, Living room TV)",
-      "Acme (EU)",
-    ], "viaSelf unwraps the current pool page so it never lists itself")
   })
 })
 
@@ -685,5 +676,36 @@ describe("boardOutages", () => {
     assert.deepEqual(trouble, { tone: "bad", words: "2 offline" })
     assert.deepEqual(boardOutages([slots[0]]).trouble, { tone: "warn", words: "1 degraded" })
     assert.equal(boardOutages([slots[3], at(inState("direct"), "d", 3)]).trouble, null)
+  })
+})
+
+describe("routeUse", () => {
+  test("whole-route refs carry route trouble while per-rule refs carry only that rule's trouble", () => {
+    const r1 = "r1" as RuleId
+    const r2 = "r2" as RuleId
+    const route = {
+      id: "home" as RouteId,
+      name: "Home",
+      revision: 1,
+      default: { kind: "direct" },
+      rules: [
+        { id: r1, inline: ["a.example"], refs: [], exit: { kind: "server", server: "nl" } },
+        { id: r2, inline: ["b.example"], refs: [], exit: { kind: "server", server: "l-par" } },
+      ],
+    } as unknown as RouteView
+    const slotOn = {
+      ...SLOT,
+      exit: { kind: "route", route: route.id },
+      status: "direct",
+      rules: [
+        { id: r1, exit: { kind: "server", server: "nl" }, status: "serving", downReason: null, server: "nl", appliedServer: "nl", leavingBy: null, pending: false, entriesPending: false },
+        { id: r2, exit: { kind: "server", server: "l-par" }, status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, leavingBy: null, pending: false, entriesPending: false },
+      ],
+    } as unknown as SlotView
+    const view = { groups: [], sources: [], builtIns: [], slots: [slotOn] }
+    assert.equal(routeUse(route, view).tone, "bad", "whole-route reference inherits route trouble")
+    assert.equal(routeUse(route, view, { rule: { id: r1, n: 1 } }).tone, null, "healthy rule #1 stays clean")
+    assert.equal(routeUse(route, view, { rule: { id: r2, n: 2 } }).tone, "bad", "offline rule #2 shows red")
+    assert.equal(routeUse(route, view, { rule: { id: r2, n: null } }).tone, null, "removed rule stays clean")
   })
 })

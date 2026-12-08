@@ -598,25 +598,32 @@ const badExit = (exit, allowRoute = false) => {
 /** Whether two Exits are one: the same arm on the same item. */
 const sameExit = (a, b) => a?.kind === b?.kind && a.server === b.server && a.group === b.group && a.source === b.source && a.route === b.route
 
-const running = (exit) => (exit.kind === "direct"
-  ? { status: "direct", downReason: null, server: null, appliedServer: null, applied: { kind: "direct" } }
-  : exit.kind === "block" ? { status: "block", downReason: null, server: null, appliedServer: null, applied: { kind: "block" } }
-  : { status: "serving", downReason: null, server: exit.server ?? "l-ams", appliedServer: exit.server ?? "l-ams", applied: { kind: "up", server: exit.server ?? "l-ams" } })
+const running = (exit, catalogue = undefined) => {
+  if (exit.kind === "direct") return { status: "direct", downReason: null, server: null, appliedServer: null, applied: { kind: "direct" } }
+  if (exit.kind === "block") return { status: "block", downReason: null, server: null, appliedServer: null, applied: { kind: "block" } }
+  if (exit.kind === "server" && catalogue) {
+    const target = catalogue.find((l) => l.id === exit.server)
+    if (target?.health?.verdict === "failed") {
+      return { status: "failed", downReason: "confirmedDead", server: null, appliedServer: null, applied: { kind: "down", reason: "confirmedDead" } }
+    }
+  }
+  return { status: "serving", downReason: null, server: exit.server ?? "l-ams", appliedServer: exit.server ?? "l-ams", applied: { kind: "up", server: exit.server ?? "l-ams" } }
+}
 
 /** One rule of a slot as Go sends it, running on its Exit: `rest` changes any of it. */
-export const ruleView = (id, exit, rest = {}) => {
-  const { status, downReason, server, appliedServer, applied } = running(exit)
+export const ruleView = (id, exit, rest = {}, catalogue = undefined) => {
+  const { status, downReason, server, appliedServer, applied } = running(exit, catalogue)
   return { id, exit, status, downReason, server, appliedServer, applied, leavingBy: null, pending: false, entriesPending: false, ...rest }
 }
 
 /** A slot running on what was asked of it. On a route (`exit.kind === "route"`) its default and rules are the route's in `routes`, or
  * `input.default` and `input.rules`, each a stored rule or a rule view. */
-export const slotView = (id, version, input, routes = undefined) => {
+export const slotView = (id, version, input, routes = undefined, catalogue = undefined) => {
   const route = input.exit?.kind === "route" ? routes?.get(input.exit.route) : undefined
   const leafExit = input.default ?? route?.default ?? input.exit
-  const { applied, ...now } = running(leafExit)
+  const { applied, ...now } = running(leafExit, catalogue)
   const rawRules = input.rules ?? route?.rules ?? []
-  const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.exit)))
+  const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.exit, {}, catalogue)))
   return {
     createdAt: new Date(wall()).toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
@@ -625,8 +632,8 @@ export const slotView = (id, version, input, routes = undefined) => {
 }
 
 /** A slot after a change: what UniFi holds for it stays, as it does on the gateway. */
-const revised = (existing, id, version, input, routes = undefined) => {
-  const next = slotView(id, version, input, routes)
+const revised = (existing, id, version, input, routes = undefined, catalogue = undefined) => {
+  const next = slotView(id, version, input, routes, catalogue)
   if (existing) next.createdAt = existing.createdAt
   return existing ? { ...next, runtime: { ...existing.runtime, applied: next.runtime.applied }, unifi: { ...existing.unifi, name: input.name } } : next
 }
@@ -977,10 +984,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     const rules = route.rules.map((r) => {
       const old = was.get(r.id)
       if (old && JSON.stringify(old.exit) === JSON.stringify(r.exit)) return old
-      const next = ruleView(r.id, r.exit)
+      const next = ruleView(r.id, r.exit, {}, s.catalogue)
       return s.holdReadback ? { ...next, appliedServer: old?.appliedServer ?? null, applied: old?.applied ?? { kind: "down", reason: "unselected" }, pending: true } : next
     })
-    const { applied, ...now } = running(route.default)
+    const { applied, ...now } = running(route.default, s.catalogue)
     return { ...slot, ...now, rules, runtime: { ...slot.runtime, applied } }
   }
   /** Every slot on route `id` follows it as it now stands. */
@@ -1151,7 +1158,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   const editSlot = (id, existing, intent) => {
     const exitChanged = !sameExit(intent.exit, existing.exit)
     const version = existing.version + 1
-    const made = exitChanged ? revised(existing, id, version, intent, s.routes)
+    const made = exitChanged ? revised(existing, id, version, intent, s.routes, s.catalogue)
       : { ...existing, name: intent.name, revert: intent.revert, version, unifi: { ...existing.unifi, name: intent.name } }
     const next = s.holdReadback && exitChanged
       ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
@@ -1440,7 +1447,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit }, s.routes)
+      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit }, s.routes, s.catalogue)
       s.slots.set(id, next)
       refreshUsedBy()
       emit("slot", { slot: id })
@@ -2149,15 +2156,15 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       /** The runtime shows a held move: what the slot is on is now applied. */
       readback(id) {
         const current = s.slots.get(id)
-        const { applied } = running(leafExitOf(current.exit))
-        const rules = current.rules.map((r) => (r.pending ? { ...r, appliedServer: r.server, pending: false, applied: running(r.exit).applied } : r))
+        const { applied } = running(leafExitOf(current.exit), s.catalogue)
+        const rules = current.rules.map((r) => (r.pending ? { ...r, appliedServer: r.server, pending: false, applied: running(r.exit, s.catalogue).applied } : r))
         s.slots.set(id, { ...current, rules, appliedServer: current.server, pending: false, runtime: { ...current.runtime, applied } })
         emit("slot", { slot: id })
       },
       /** Another writer renames a slot. */
       renameSlot(id, name) {
         const current = s.slots.get(id)
-        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, revert: current.revert, rules: current.rules }, s.routes))
+        s.slots.set(id, revised(current, id, current.version + 1, { name, exit: current.exit, revert: current.revert, rules: current.rules }, s.routes, s.catalogue))
         emit("slot", { slot: id })
       },
       route: (id) => s.routes.get(id),

@@ -30,9 +30,8 @@ const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) 
   new Set(slots.flatMap((slot) => routesOf(slot, routes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
 /** Which routes a server carries, and through what: each by its client, and how it reaches the server, the route it is on with its
- * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use. On `here`'s own tab, a
- * route whose Exit is `here` names no pool. */
-function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>, here?: Exitable): Carry[] {
+ * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use. */
+function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>): Carry[] {
   return slots.flatMap((slot) => {
     const client = clientUse(slot, index)
     const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
@@ -42,10 +41,9 @@ function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<
     if (exit.kind === "server") return exit.server === server.id ? [{ client, how: route, via: null }] : []
     if (appliedServer !== server.id) return []
     const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
-    const onSelf = Boolean(here && isExit(here, exit))
-    const named = !(gone || exit.kind === "direct" || exit.kind === "block" || onSelf)
+    const named = !(gone || exit.kind === "direct" || exit.kind === "block")
     const pool = poolUse(exit, view)
-    return [{ client, how: route ?? (named ? pool : null), via: gone ? null : pool, ...(onSelf && !gone && { viaSelf: true }) }]
+    return [{ client, how: route ?? (named ? pool : null), via: gone ? null : pool }]
   })
 }
 
@@ -194,7 +192,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const lineFields = columns.flatMap(fieldsOf)
 
   const index = useServerIndex()
-  const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, index, here)])), [pool, view, index, here]))
+  const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, index)])), [pool, view, index]))
   const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
     /* Each word narrows further. */

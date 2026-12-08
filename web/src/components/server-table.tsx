@@ -51,7 +51,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
           </button>
         </PopoverTrigger>
         <PopoverContent side="bottom" align="end" aria-label={`Used by ${groups.length} ${groups.length === 1 ? "exit" : "exits"}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
-          <CarryGroups groups={groups} onFollow={() => setOpen(false)} />
+          <CarryGroups groups={groups} surface="popover" onFollow={() => setOpen(false)} />
         </PopoverContent>
       </Popover>
     </span>

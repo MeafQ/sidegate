@@ -8,7 +8,7 @@ import { failureOf, type Read } from "@/components/page"
 import { Flag } from "@/components/flag"
 import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { HOVER_GROUND } from "@/components/card"
-import { FaultIcon, Pending, PingFigures, Quiet, ToneNote } from "@/components/status"
+import { FaultIcon, Pending, PingFigures, Quiet, Toned } from "@/components/status"
 import { focusLost } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { pingPair } from "@/lib/health"
@@ -76,7 +76,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       const to = routeOf(state.exit)
       return (
         <>
-          <ToneNote tone="bad" className="flex-1"><span className="truncate">No servers</span></ToneNote>
+          <Toned tone="bad" className="min-w-0 flex-1 truncate">No servers</Toned>
           {to && <Button asChild size="sm" variant="outline"><Link to={to}>Open</Link></Button>}
         </>
       )
@@ -87,7 +87,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       return (
         <PoolFact exit={state.exit} view={view} servers={servers} align="start">
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
-            <ToneNote tone="bad" className="flex-1"><span className="truncate">Offline</span></ToneNote>{" "}
+            <Toned tone="bad" className="min-w-0 flex-1 truncate">Offline</Toned>{" "}
             <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet>
           </button>
         </PoolFact>
@@ -95,11 +95,11 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
     }
     case "failed": {
       const server = route.exit.kind === "server" ? servers.get(route.exit.server) : undefined
-      if (!server) return <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
+      if (!server) return <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
       return (
         <ServerFact server={server} offline={state.reason} align="start">
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
-            <ToneNote tone="bad" className="flex-1"><span className="truncate">{state.reason}</span></ToneNote>
+            <Toned tone="bad" className="min-w-0 flex-1 truncate">{state.reason}</Toned>
           </button>
         </ServerFact>
       )
