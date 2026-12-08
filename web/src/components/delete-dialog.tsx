@@ -11,7 +11,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, 
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { HOVER_GROUND, Tip } from "@/components/card"
+import { Tip } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
@@ -31,7 +31,7 @@ import { counted, listed, timeLeft } from "@/lib/format"
 import { exitWords, routeTone, ruleWords, sameExit } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** A Delete icon button, plain and unred, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
+/** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
 export function DeleteButton({ name, surface = "bar", disabled = false, className, ref, onDelete }: {
   name: string; surface?: "bar" | "tile"; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
 }) {
@@ -39,7 +39,12 @@ export function DeleteButton({ name, surface = "bar", disabled = false, classNam
   return (
     <Tip lines={[{ words: "Delete" }]}>
       <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={`Delete ${name}`} aria-haspopup="dialog" disabled={disabled}
-        className={cn(ghost && ["text-muted-foreground hover:text-foreground shrink-0", HOVER_GROUND], className)} onClick={onDelete}>
+        className={cn(
+          ghost
+            ? "text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20 shrink-0"
+            : "hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/40 dark:hover:bg-destructive/20",
+          className,
+        )} onClick={onDelete}>
         <Trash2Icon />
       </Button>
     </Tip>
