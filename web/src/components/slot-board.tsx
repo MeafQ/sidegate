@@ -405,26 +405,18 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
   }
   const routes = routesOf(slot, view.routes)
   const defRoute = routes[0]
-  const ruleList = routes.slice(1)
-  const totalRules = ruleList.length
-  const failedRules = ruleList.filter((r) => r.status === "failed").length
-  const activeRules = totalRules - failedRules
+  const totalRules = routes.slice(1).length
   const note = routeNote(routes)
   const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
   const name = view.routes.find((r) => r.id === splitId)?.name ?? "Route"
   const words = routeNoteWords(note)
   const defFailed = slot.status === "failed"
-  const leftText = defFailed
-    ? "Everything else offline"
-    : note.kind === "offline"
-      ? `${activeRules} of ${totalRules} active`
-      : note.kind === "switching" || note.kind === "checking"
-        ? counted(totalRules, "rule")
-        : totalRules > 0
-          ? `${counted(totalRules, "rule")} · else ${defExitWords}`
-          : `Else ${defExitWords}`
+  const rulesText = counted(totalRules, "rule")
+  const leftText = totalRules > 0
+    ? (!defFailed && note.kind === "rules" ? `${rulesText} · else ${defExitWords}` : rulesText)
+    : (defFailed ? "Everything else offline" : `Else ${defExitWords}`)
   const rightText = defFailed
-    ? (activeRules > 0 ? `${activeRules} of ${totalRules} active` : null)
+    ? (totalRules > 0 ? "Default offline" : null)
     : note.kind === "offline" || note.kind === "switching" || note.kind === "checking"
       ? words
       : null
@@ -438,18 +430,19 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
           {/* Visible text leads the accessible name (WCAG 2.5.3). */}
           <span aria-hidden className="contents">
             <span className="flex min-w-0 flex-1 items-center">
-              {defFailed ? (
+              {totalRules > 0 ? (
+                <span className="min-w-0 truncate tabular-nums">
+                  {rulesText}
+                  {!defFailed && note.kind === "rules" && <Quiet> · else {defExitWords}</Quiet>}
+                </span>
+              ) : defFailed ? (
                 <ToneNote tone="bad" className="min-w-0"><span className="truncate">Everything else offline</span></ToneNote>
-              ) : note.kind === "offline" || note.kind === "switching" || note.kind === "checking" ? (
-                <Quiet className="truncate tabular-nums">{leftText}</Quiet>
-              ) : totalRules > 0 ? (
-                <span className="min-w-0 truncate tabular-nums">{counted(totalRules, "rule")}<Quiet> · else {defExitWords}</Quiet></span>
               ) : (
                 <Quiet className="truncate">Else {defExitWords}</Quiet>
               )}
             </span>
             {rightText !== null && (
-              note.kind === "offline" && !defFailed
+              defFailed || note.kind === "offline"
                 ? <ToneNote tone="bad" className="shrink-0 whitespace-nowrap">{rightText}</ToneNote>
                 : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{rightText}</Quiet>
             )}

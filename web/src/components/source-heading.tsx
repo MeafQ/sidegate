@@ -25,7 +25,7 @@ import type { Failure, ServerView, SourceView } from "@/lib/schema"
 import { isPending, useControl, useControls } from "@/lib/use-write"
 import type { Shown } from "@/lib/write"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { announcementOf, dotWords, dropRate, fetchedOf, formatDropRate, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, worstTrouble, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
+import { announcementOf, dotWords, dropRate, fetchedOf, formatDropRate, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 type Remote = Extract<SourceView["origin"], { kind: "remote" }>
@@ -33,12 +33,12 @@ type Remote = Extract<SourceView["origin"], { kind: "remote" }>
 /** The refusals a provider gives a User-Agent it doesn't answer to. */
 const AGENT_REFUSALS: readonly Failure[] = ["http_401", "http_403", "http_404"]
 
-/** The source's entity icon, neutral when healthy and tinted in its worst trouble's colour. Heard as the source's own reasons.
- * While the first refresh runs it pulses faintly. */
-function SourceMark({ kind, dot, tone }: { kind: "remote" | "manual"; dot: Dot; tone: Tone | null }) {
+/** The source's entity icon on its own page: stays neutral because the heading shows every trouble directly beside the name.
+ * Heard as the source's own reasons; pulses faintly while the first refresh runs. */
+function SourceMark({ kind, dot }: { kind: "remote" | "manual"; dot: Dot }) {
   return (
     <span role="img" aria-label={dotWords(dot)} className="flex h-7 shrink-0 items-center">
-      <EntityMark kind={kind} tone={tone} className={cn("size-4", dot.kind === "first" && "motion-safe:animate-pulse")} />
+      <EntityMark kind={kind} className={cn("size-4", dot.kind === "first" && "motion-safe:animate-pulse")} />
     </span>
   )
 }
@@ -512,7 +512,6 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const expiry = facts?.expiry?.kind === "expires" || facts?.expiry?.kind === "expired" ? facts.expiry : null
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   const showFacts = facts !== null || announcement.kind === "read"
-  const markTone = worstTrouble(troubles)?.tone ?? null
   return (
     <div ref={headingRef} data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className="group/source-heading flex flex-col gap-1">
       {/* Keep name and source-facts flowing inline together whenever they fit; wrap naturally only when the row runs out of room. */}
@@ -520,7 +519,7 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
           <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2">
-            <SourceMark kind={source.origin.kind === "remote" ? "remote" : "manual"} dot={dot} tone={markTone} />
+            <SourceMark kind={source.origin.kind === "remote" ? "remote" : "manual"} dot={dot} />
             {name}
           </span>
           {showFacts && (

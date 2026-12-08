@@ -11,7 +11,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { HOVER_GROUND, LinkWords, TextLink } from "@/components/card"
+import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
 import { exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
@@ -57,7 +57,7 @@ export function EntityIcon({ kind, tone = null, surface = "page", className }: {
   return (
     <span data-entity={kind} data-trouble={tone} className="relative inline-flex shrink-0 items-center justify-center">
       <Icon aria-hidden className={className} />
-      <span data-slot="status-dot" data-tone={tone} aria-hidden className={cn("pointer-events-none absolute -right-0.5 -bottom-0.5 size-[7px] rounded-full ring-[1.5px]", TONE_DOT[tone], SURFACE_RING[surface])} />
+      <span data-slot="status-dot" data-tone={tone} aria-hidden className={cn("pointer-events-none absolute -top-0.5 -right-0.5 size-[7px] rounded-full ring-[1.5px]", TONE_DOT[tone], SURFACE_RING[surface])} />
     </span>
   )
 }
@@ -70,7 +70,7 @@ export function EntityMark({ kind, tone = null, surface = "page", className }: {
   return (
     <span data-entity={kind} data-trouble={tone} className="relative inline-flex shrink-0 items-center justify-center">
       <Icon aria-hidden className={cn("text-muted-foreground size-3.5 shrink-0", className)} />
-      <span data-slot="status-dot" data-tone={tone} aria-hidden className={cn("pointer-events-none absolute -right-0.5 -bottom-0.5 size-[7px] rounded-full ring-[1.5px]", TONE_DOT[tone], SURFACE_RING[surface])} />
+      <span data-slot="status-dot" data-tone={tone} aria-hidden className={cn("pointer-events-none absolute -top-0.5 -right-0.5 size-[7px] rounded-full ring-[1.5px]", TONE_DOT[tone], SURFACE_RING[surface])} />
     </span>
   )
 }
@@ -132,8 +132,9 @@ const DENSE_DOT = "before:text-muted-foreground before:inline-flex before:w-3 be
 const RUN_SHIFT = "relative -left-4 flex w-[calc(100%+1rem)] flex-wrap"
 const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
 
-/** Shared trigger styling for collapsed `Used by` popovers (`UsedBy` and `UsedByCell`). */
-export const USED_BY_MORE_TRIGGER = cn(HOVER_GROUND, "text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors outline-none")
+/** Shared trigger styling for collapsed `Used by` popovers (`UsedBy` and `UsedByCell`): subtle outlined surface so expandable
+ * popover triggers read clearly apart from underlined direct navigation links at rest and on hover. */
+export const USED_BY_MORE_TRIGGER = "border-border/60 bg-muted/25 hover:border-border hover:bg-muted/60 text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap rounded-md border px-2 py-0.5 text-left transition-colors outline-none"
 
 /** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
 export function UseMark({ use, aligned = true }: { use: Use; aligned?: boolean }) {
@@ -164,35 +165,36 @@ export function UseRun({ uses, wrap = false, dense = false, aligned = false, sin
   )
 }
 
-/** A name in a run of words: a short one whole on its line, a long one wrapping between its words, `glued` on its last word's line. */
-function RunName({ name, glued }: { name: string; glued?: ReactNode }) {
+/** A name in a run of words: a short one whole on its line, a long one wrapping between its words. */
+function RunName({ name }: { name: string }) {
   const cut = name.length <= 14 ? 0 : name.lastIndexOf(" ") + 1
-  if (cut === 0 && glued === undefined) return <span className="whitespace-nowrap">{name}</span>
-  return <>{name.slice(0, cut)}<span className="whitespace-nowrap">{name.slice(cut)}{glued}</span></>
+  if (cut === 0) return <span className="whitespace-nowrap">{name}</span>
+  return <>{name.slice(0, cut)}<span className="whitespace-nowrap">{name.slice(cut)}</span></>
 }
 
-/** A run's names as words, inside one control of their own, as a table's Used by button draws its first clients: each after its
- * mark, wrapping as a run's links do, a `·` only between two on a line. A name moves to the next line whole, and only one wider than
- * the run wraps, between its words. `end`, a chevron, follows the last name's last word on its line, or with `more` the count of
- * the rest before it, which may take a line of its own: neither stands past the run's edge. Its words are the control's to say, so
- * it is not heard, yet its text holds a space between names so the label contains what it shows (WCAG 2.5.3). */
+/** A run's names as words, inside an expandable Used by button: each item after its mark with the same vertical rhythm as direct
+ * links, wrapping between items (`·` between two on the same line), and `+N` + chevron vertically centred on the right. */
 export function NameRun({ names, more, end }: { names: readonly { key: string; mark: ReactNode; name: string }[]; more: number; end: ReactNode }) {
   return (
-    <span aria-hidden data-inline-links className="block overflow-x-clip">
-      <span className={cn(RUN_SHIFT, "items-baseline")}>
-        {names.map(({ key, mark, name }, i) => {
-          const last = i === names.length - 1
-          return (
-            <span key={key} data-inline-item className={cn("flex max-w-full min-w-0 items-baseline", RUN_DOT)}>
-              <span className="min-w-0 break-words">
-                <span className="mr-1 inline-flex align-middle">{mark}</span>
-                <RunName name={name} glued={last && more === 0 ? end : undefined} />
-                {last && more > 0 && <> <span className="whitespace-nowrap"><Quiet className="tabular-nums">+{more}</Quiet>{end}</span></>}
-                {!last && " "}
+    <span aria-hidden className="flex min-w-0 flex-1 items-center gap-2">
+      <span data-inline-links className="block min-w-0 flex-1 overflow-x-clip">
+        <span className={cn(RUN_SHIFT, "items-center gap-y-1")}>
+          {names.map(({ key, mark, name }, i) => {
+            const last = i === names.length - 1
+            return (
+              <span key={key} data-inline-item className={cn("inline-flex max-w-full min-w-0 items-center", RUN_DOT)}>
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  {mark}
+                  <span className="min-w-0 break-words"><RunName name={name} />{!last && " "}</span>
+                </span>
               </span>
-            </span>
-          )
-        })}
+            )
+          })}
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1 self-center whitespace-nowrap">
+        {more > 0 && <span data-inline-item><Quiet className="tabular-nums">+{more}</Quiet></span>}
+        {end}
       </span>
     </span>
   )
@@ -210,7 +212,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <button type="button" data-slot="used-by-more" aria-label={label}
-            className={cn(USED_BY_MORE_TRIGGER, "inline-flex min-h-6 max-w-[calc(100%+0.75rem)] min-w-0 items-center pointer-coarse:min-h-7")}>
+            className={cn(USED_BY_MORE_TRIGGER, "inline-flex min-h-6 max-w-full min-w-0 items-center pointer-coarse:min-h-7")}>
             <span aria-hidden data-inline-links className="flex min-w-0 items-center">
               {lead.map((u, i) => (
                 <span key={usageKey(u, i)} data-inline-item data-use={u.kind}

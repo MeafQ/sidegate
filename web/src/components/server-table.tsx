@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils"
 /** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
 const ownPress = { onClick: (e: MouseEvent) => e.stopPropagation() }
 
-const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 inline size-3 shrink-0 align-middle" />
+const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foreground size-3 shrink-0" />
 
 /** The Used by cell. One route carried: its client and how it reaches the server, as every Used by links them (`UsedBy`), `dense`. More:
  * its first two immediate parent exits (direct pins or active pools) and how many more past them, opening a grouped popover (`CarryGroups`)
@@ -46,7 +46,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" data-slot="used-by-more" aria-label={label}
-            className={cn(USED_BY_MORE_TRIGGER, "-my-1.5 block min-h-7 min-w-0 whitespace-normal")}>
+            className={cn(USED_BY_MORE_TRIGGER, "-my-0.5 -ml-2 inline-flex min-h-7 max-w-[calc(100%+0.5rem)] min-w-0 items-center whitespace-normal")}>
             <NameRun names={cell.lead.map((u, i) => ({ key: `${i}:${u.kind}:${usageWords(u)}`, name: usageWords(u), mark: <UseMark use={u} /> }))} more={cell.more} end={MORE_CHEVRON} />
           </button>
         </PopoverTrigger>

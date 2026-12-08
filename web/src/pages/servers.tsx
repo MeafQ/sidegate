@@ -28,19 +28,18 @@ import { skippedOf } from "@/lib/feed"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { poolUses } from "@/lib/slots"
 import { Protocol, type GroupView, type Members, type ServerView, type SourceId, type SourceView, type View } from "@/lib/schema"
-import { dotWords, groupState, isExpired, worstTrouble } from "@/lib/troubles"
+import { dotWords, groupState, isExpired } from "@/lib/troubles"
 
-/** A group's heading, in one line: its entity icon (neutral when healthy, tinted on trouble), its name and its troubles, then
- * Delete; under it, while any route takes the group, what takes it and its switch. */
+/** A group's heading, in one line: its neutral entity icon (troubles stand in words directly beside the name), its name and its
+ * troubles, then Delete; under it, while any route takes the group, what takes it and its switch. */
 function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
   const state = groupState(group, servers)
   const exit = { kind: "group", group: group.id } as const
-  const tone = worstTrouble(state.troubles)?.tone ?? null
   return (
     <div className={HEADING_STACK}>
       {/* Each part stands on the name's 28px line, so a refused name's reason under its field moves none of them. */}
       <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-        <span role="img" aria-label={dotWords(state)} className="flex h-7 shrink-0 items-center"><EntityMark kind="group" tone={tone} className="size-4" /></span>
+        <span role="img" aria-label={dotWords(state)} className="flex h-7 shrink-0 items-center"><EntityMark kind="group" className="size-4" /></span>
         {name}
         {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3 leading-7">{t.words}</Toned>)}
         <span className="ml-auto shrink-0">

@@ -2010,7 +2010,7 @@ describe("the board at a glance", () => {
       try {
         await tile(page, "Apple TV").waitFor()
         const routeState = tile(page, "Apple TV").locator("[data-slot=route-state]")
-        assert.equal(await shownWords(routeState), "0 of 1 active 1 offline", "degraded route tile states active/total rules and offline count instead of bare fallback")
+        assert.equal(await shownWords(routeState), "1 rule 1 offline", "degraded route tile keeps rule count on left and offline fault on right")
         if (width === 1280) {
           const link = nav(page).getByRole("link", { name: /^Dashboard/ })
           assert.equal(await link.locator("[data-slot=troubles]").count(), 0, "amber degraded state stays calm without a sidebar subline")
